@@ -16,9 +16,9 @@ import (
 	"github.com/sdougbrown/poo/exec"
 )
 
-// defaultProbeTimeoutMs is how long one probe may run when its spec
+// DefaultProbeTimeoutMs is how long one probe may run when its spec
 // names no timeout.
-const defaultProbeTimeoutMs = 3000
+const DefaultProbeTimeoutMs = 3000
 
 // maxCallArgumentsBytes is the most of a call's arguments the evidence
 // keeps.
@@ -502,7 +502,7 @@ func runToolProbe(ctx context.Context, caller poo.ReadOnlyToolCaller, probe Prob
 // a hook that has run out of time stops the probe with it.
 func probeContext(ctx context.Context, timeoutMs int) (context.Context, context.CancelFunc) {
 	if timeoutMs <= 0 {
-		timeoutMs = defaultProbeTimeoutMs
+		timeoutMs = DefaultProbeTimeoutMs
 	}
 	return context.WithTimeout(ctx, time.Duration(timeoutMs)*time.Millisecond)
 }
