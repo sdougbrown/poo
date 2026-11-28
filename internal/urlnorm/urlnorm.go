@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Canonical returns the canonical form of an absolute http(s) URL. The
@@ -68,6 +69,37 @@ func PrefixMatches(value, prefix string) bool {
 		}
 	}
 	return strings.HasPrefix(value, prefix)
+}
+
+// RefusedPrefix reports whether the URL grammar refuses a prefix.
+//
+// The grammar refuses an authority that carries userinfo, a scheme
+// outside http and https, and a URL the canonical form cannot take. A
+// prefix that spells no URL at all — a command, a path, a sentence — is
+// not refused; it compares as text, and a prefix carrying whitespace
+// spells no URL.
+func RefusedPrefix(prefix string) bool {
+	_, rest, hasScheme := strings.Cut(prefix, "://")
+	if !hasScheme && strings.ContainsFunc(prefix, unicode.IsSpace) {
+		// Text that carries whitespace spells no URL: a command or a
+		// sentence compares as text, whatever it contains.
+		return false
+	}
+	authority := prefix
+	if hasScheme {
+		authority = rest
+	}
+	// The authority ends at the first slash, question mark, or hash.
+	// Past one of those, an @ is a path, a query, or a fragment — not
+	// userinfo.
+	authority, _, _ = strings.Cut(authority, "/")
+	authority, _, _ = strings.Cut(authority, "?")
+	authority, _, _ = strings.Cut(authority, "#")
+	if strings.Contains(authority, "@") {
+		return true
+	}
+	_, ok := CanonicalPrefix("https://example.com/", prefix)
+	return !ok
 }
 
 // CanonicalPrefix returns the canonical form of a rule's prefix under

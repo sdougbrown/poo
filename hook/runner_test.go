@@ -83,7 +83,6 @@ type preparedCall struct{ summary string }
 
 func (p preparedCall) Summary() string { return p.summary }
 
-// bashCall is a bash call that runs the command line.
 // askPrepared is a prepared call whose transcript summary and raw
 // arguments are not what a decision about the call may rest on.
 type askPrepared struct {
@@ -101,6 +100,7 @@ func (p askPrepared) AskSummary() string { return p.ask }
 
 func (p askPrepared) EvidenceArguments() json.RawMessage { return p.args }
 
+// bashCall is a bash call that runs the command line.
 func bashCall(command string) poo.ToolCallInfo {
 	args, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {

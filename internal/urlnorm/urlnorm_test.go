@@ -61,3 +61,30 @@ func TestCanonicalRefusesWhatIsNotAURL(t *testing.T) {
 		}
 	}
 }
+
+// TestARefusedPrefixIsOneTheGrammarCannotRead covers the build-time
+// judgment the matcher shares: the same grammar decides whether a prefix
+// can be judged canonically at all.
+func TestARefusedPrefixIsOneTheGrammarCannotRead(t *testing.T) {
+	tests := []struct {
+		name   string
+		prefix string
+		want   bool
+	}{
+		{name: "a host", prefix: "api.example.com", want: false},
+		{name: "a URL", prefix: "https://api.example.com/v1", want: false},
+		{name: "a command", prefix: "git push", want: false},
+		{name: "a sentence", prefix: "the build is red", want: false},
+		{name: "userinfo", prefix: "attacker@api.example.com", want: true},
+		{name: "userinfo in a scheme", prefix: "https://attacker@api.example.com/v1", want: true},
+		{name: "a foreign scheme", prefix: "ftp://api.example.com", want: true},
+		{name: "an at sign past the authority", prefix: "api.example.com/user@example", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := RefusedPrefix(test.prefix); got != test.want {
+				t.Errorf("RefusedPrefix(%q) is %t, want %t", test.prefix, got, test.want)
+			}
+		})
+	}
+}
