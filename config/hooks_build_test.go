@@ -263,14 +263,18 @@ func TestACommandProbeNeedsAnExecutor(t *testing.T) {
 	if err == nil {
 		t.Fatal("the profile built its command probe without an executor")
 	}
-	if code, _ := config.CodeOf(err); code != config.CodeUnavailable {
-		t.Errorf("the failure is %v, want an unavailable field", err)
+	if code, _ := config.CodeOf(err); code != config.CodeUnsupported {
+		t.Errorf("the failure is %v, want an unsupported field", err)
 	}
-	if field, _ := config.FieldOf(err); field != "hooks.probe" {
-		t.Errorf("the failure names %q, want hooks.probe", field)
+	// One owner refuses a missing executor: the same check that refuses a
+	// feed's, naming the hook and the probe that need it.
+	if field, _ := config.FieldOf(err); field != "tools.bash.executor" {
+		t.Errorf("the failure names %q, want tools.bash.executor", field)
 	}
-	if !strings.Contains(err.Error(), "unformatted") {
-		t.Errorf("the failure is %q, want it to name the probe", err)
+	for _, want := range []string{`"probe"`, `"unformatted"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the failure is %q, want it to name %s", err, want)
+		}
 	}
 
 	runtime, err := config.Build(config.BuildOptions{

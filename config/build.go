@@ -797,42 +797,7 @@ func (r *Runtime) resolveHooks(opts BuildOptions) error {
 			Err:     r.deciderErr,
 		}
 	}
-	if err := r.checkHookExecutor(compiled, opts); err != nil {
-		return err
-	}
 	r.hooks = compiled
-	return nil
-}
-
-// checkHookExecutor holds a command probe to the executor the session's
-// own commands run through.
-//
-// A probe is a command in the run's path, so it runs on the executor the
-// build resolved for the tools and nothing else: a binary that links no
-// executor, or not the one the settings name, cannot run the probe and
-// says so before the session starts.
-func (r *Runtime) checkHookExecutor(compiled []*hook.Compiled, opts BuildOptions) error {
-	executorName := configuredExecutorName(r.Settings)
-	for _, one := range compiled {
-		probe, runs := one.CommandProbe()
-		if !runs {
-			continue
-		}
-		switch {
-		case opts.Executors == nil:
-			return &Error{
-				Code:    CodeUnavailable,
-				Field:   "hooks." + one.Name,
-				Message: fmt.Sprintf("the profile %q runs the hook %q, whose probe %q runs a command, and this binary links no executor", r.profileName(opts), one.Name, probe),
-			}
-		case !opts.Executors.Has(executorName):
-			return &Error{
-				Code:    CodeUnavailable,
-				Field:   "hooks." + one.Name,
-				Message: fmt.Sprintf("the profile %q runs the hook %q, whose probe %q runs a command, and this binary links no executor named %q", r.profileName(opts), one.Name, probe, executorName),
-			}
-		}
-	}
 	return nil
 }
 
@@ -2660,18 +2625,27 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 				}
 			}
 		}
+		// A hook's command probe is one more reason the executor is
+		// needed, and the refusal names it the way it names a feed.
+		hookSource := ""
+		for _, compiled := range r.hooks {
+			if probe, runs := compiled.CommandProbe(); runs {
+				hookSource = fmt.Sprintf("the hook %q runs the probe %q as a command, and ", compiled.Name, probe)
+				break
+			}
+		}
 		if opts.Executors == nil {
 			return &Error{
 				Code:    CodeUnsupported,
 				Field:   "tools.bash.executor",
-				Message: feedSource + "this binary links no executor",
+				Message: feedSource + hookSource + "this binary links no executor",
 			}
 		}
 		if !opts.Executors.Has(executorName) {
 			return &Error{
 				Code:    CodeUnsupported,
 				Field:   "tools.bash.executor",
-				Message: fmt.Sprintf("%sthis binary links no executor named %q", feedSource, executorName),
+				Message: fmt.Sprintf("%s%sthis binary links no executor named %q", feedSource, hookSource, executorName),
 			}
 		}
 	}
