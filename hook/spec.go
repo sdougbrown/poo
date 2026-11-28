@@ -195,6 +195,10 @@ type Match struct {
 	Class poo.ToolKind `json:"class,omitempty"`
 	// CommandPrefix is what the call's command starts with. It needs a
 	// tool, and it excludes CommandContains.
+	//
+	// The comparison is lexical, like every matcher here: the value is
+	// never canonicalized, so a permission rule's URL normalization does
+	// not carry over.
 	CommandPrefix string `json:"command_prefix,omitempty"`
 	// CommandContains are substrings the call's command may hold: any
 	// one of them holding is the matcher holding. It needs a tool, and it
@@ -208,8 +212,9 @@ type Match struct {
 	MinTurn *int `json:"min_turn,omitempty"`
 	// Interrupted matches a turn that was interrupted. after_turn only.
 	Interrupted *bool `json:"interrupted,omitempty"`
-	// Reason is the settle reason this point matches: one of the Reason
-	// values. before_settle only.
+	// Reason is the settle reason this point matches, one of the two
+	// reasons a run stops naturally: ReasonEndTurn or
+	// ReasonOutputTruncated. before_settle only.
 	Reason poo.Reason `json:"reason,omitempty"`
 }
 

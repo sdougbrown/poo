@@ -201,6 +201,9 @@ func reasonOf(status FieldStatus, fallback string) string {
 
 // checkShape checks the keys every point shares.
 func checkShape(name string, spec Spec) error {
+	if spec.Entry == "" {
+		return &Error{Hook: name, Path: "entry", Message: "a hook needs an entry step"}
+	}
 	if len(spec.Steps) == 0 {
 		return &Error{Hook: name, Path: "steps", Message: "a hook needs at least one step"}
 	}
@@ -209,6 +212,13 @@ func checkShape(name string, spec Spec) error {
 	}
 	if _, ok := spec.Steps[spec.Entry]; !ok {
 		return &Error{Hook: name, Path: "entry", Message: fmt.Sprintf("%q is not a step", spec.Entry)}
+	}
+	for _, step := range slices.Sorted(maps.Keys(spec.Steps)) {
+		if step == "" {
+			// A step's name is half of its question ID, and an empty one
+			// would collide with every other unnamed step of the hook.
+			return &Error{Hook: name, Path: "steps", Message: "a step needs a name"}
+		}
 	}
 	return nil
 }

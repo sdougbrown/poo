@@ -800,6 +800,26 @@ func TestValidateWalksADiamond(t *testing.T) {
 	}
 }
 
+// TestValidateRejectsANamelessStepOrEntry proves a step's name is part of
+// its question ID, so an empty one cannot collide with another.
+func TestValidateRejectsANamelessStepOrEntry(t *testing.T) {
+	spec := validSpec(hook.PointBeforeTool)
+	spec.Entry = ""
+	_, err := hook.Validate("h", spec)
+	path, _ := refused(t, err)
+	if path != "entry" {
+		t.Fatalf("an empty entry was refused at %q, want the entry", path)
+	}
+
+	spec = validSpec(hook.PointBeforeTool)
+	spec.Steps[""] = spec.Steps["ask"]
+	_, err = hook.Validate("h", spec)
+	path, message := refused(t, err)
+	if path != "steps" || !strings.Contains(message, "a step needs a name") {
+		t.Fatalf("an empty step name was refused at %q with %q, want the steps", path, message)
+	}
+}
+
 // TestValidateRejectsTooManySteps proves a graph is bounded.
 func TestValidateRejectsTooManySteps(t *testing.T) {
 	spec := validSpec(hook.PointBeforeTool)
