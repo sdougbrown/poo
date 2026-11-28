@@ -205,8 +205,17 @@ func waitRecords(t *testing.T, s *recordingSink, name string, n int) {
 	if err := s.WaitRecords(ctx, name, n); err == nil {
 		return
 	}
+	// The same growing buffer as waitForSink: the dump must not
+	// truncate mid-list.
 	stacks := make([]byte, 1<<20)
-	stacks = stacks[:runtime.Stack(stacks, true)]
+	for {
+		n := runtime.Stack(stacks, true)
+		if n < len(stacks) {
+			stacks = stacks[:n]
+			break
+		}
+		stacks = make([]byte, 2*len(stacks))
+	}
 	t.Fatalf("timed out waiting for %d %s records (the sink holds %d)\n%s", n, name, s.count(name), stacks)
 }
 
@@ -225,11 +234,17 @@ func waitForSink(t *testing.T, sink *recordingSink, what string, cond func() boo
 		return
 	}
 	// The strand's evidence: what every goroutine was doing when the
-	// signal the wait waits on never came. The buffer holds the stacks
-	// of a full session — a run, its feeds, the close and the test —
-	// with room for the race detector's own goroutines.
+	// signal the wait waits on never came. The buffer is doubled until
+	// every stack fits, so a truncated list never hides the holder.
 	stacks := make([]byte, 1<<20)
-	stacks = stacks[:runtime.Stack(stacks, true)]
+	for {
+		n := runtime.Stack(stacks, true)
+		if n < len(stacks) {
+			stacks = stacks[:n]
+			break
+		}
+		stacks = make([]byte, 2*len(stacks))
+	}
 	t.Fatalf("timed out waiting for %s (the sink holds %s)\n%s", what, strings.Join(sink.Names(), " "), stacks)
 }
 

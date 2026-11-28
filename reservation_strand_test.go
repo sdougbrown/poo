@@ -29,7 +29,10 @@ func TestASettledRunUnderAReservationDoesNotStrandTheQueue(t *testing.T) {
 	release := make(chan struct{})
 	opts.BeforeRun = []poo.BeforeRunHook{beforeRunFunc(func(poo.HookContext, poo.RunTrigger) (poo.StartDecision, error) {
 		// The reservation stands here: the run is installed but the
-		// prompt has not cleared it. Queue the result in the window.
+		// prompt has not cleared it. Queue the result in the window. A
+		// second entry would mean the release pump woke a second run
+		// while this hook still held one, so a panic here is evidence
+		// of that, not a test bug to absorb.
 		close(entered)
 		<-release
 		return poo.StartDecision{}, nil
