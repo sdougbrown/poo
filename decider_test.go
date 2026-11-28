@@ -149,7 +149,7 @@ func TestTheSessionGivesTheDeciderToTheHooksAndTheTools(t *testing.T) {
 	tool := &deciderTool{}
 	inner := pootest.NewStubDecider(0.7)
 	opts := poo.Options{
-		Transport:  pootest.NewTransport(pootest.Turn{Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`"x"`), ID: "c1"}}}),
+		Transport:  pootest.NewTransport(pootest.Turn{Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`), ID: "c1"}}}),
 		Tools:      map[string]poo.Tool{"echo": tool},
 		ToolOrder:  []string{"echo"},
 		Sink:       &recordingSink{},

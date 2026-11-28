@@ -275,7 +275,7 @@ func TestNestedResultsNeverReachTheHistory(t *testing.T) {
 func TestNestedCallsShareThePermissionEngine(t *testing.T) {
 	nest := &nestedTool{script: []string{
 		`reader {"text":"one"}`,
-		`bash {"command":"rm -rf /"}`,
+		`bash {"text":"rm -rf /"}`,
 		`reader {"text":"two"}`,
 	}}
 	reader := &namedTool{echoTool: echoTool{result: "ok"}, name: "reader"}
@@ -478,7 +478,7 @@ func TestNestedPrepareFailureIsData(t *testing.T) {
 func TestTheConsumerHooksSeeNestedCalls(t *testing.T) {
 	nest := &nestedTool{script: []string{
 		`reader {"text":"one"}`,
-		`bash {"command":"rm -rf /"}`,
+		`bash {"text":"rm -rf /"}`,
 	}}
 	reader := &namedTool{echoTool: echoTool{result: "the secret"}, name: "reader"}
 	bash := &namedTool{echoTool: echoTool{class: poo.ClassSideEffecting}, name: "bash"}

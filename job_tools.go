@@ -42,15 +42,18 @@ func nestedCallable(name string, spec ToolSpec) bool {
 	return nestedRefusal(name, spec) == ""
 }
 
-// registerJobTools adds the core's own job tools and checks that every
-// linked tool may be registered.
+// registerJobTools adds the core's own job tools, checks that every
+// linked tool may be registered, and compiles the schemas every call
+// is held to.
 //
 // The job tools are registered whenever a tool declares that it may run
 // in the background, and whenever the session runs a feed: a model that
 // can start a job needs a way to see them and a way to stop them, and a
 // feed is listed and stopped through the same two tools. The subscribe
 // tool is registered beside them when the session loads a feed only a
-// subscription starts.
+// subscription starts. A session with neither offers none of them.
+// Its schemas still compile: a call is held to its tool's schema
+// whether or not the job tools are offered.
 //
 // A tool whose own schema defines the reserved background argument
 // cannot be registered: the core would not know whether the model meant
@@ -78,7 +81,7 @@ func (s *Session) registerJobTools() error {
 		}
 	}
 	if !hasBackground && len(s.opts.Feeds) == 0 {
-		return nil
+		return s.compileToolSchemas()
 	}
 	if _, taken := s.opts.Tools[JobsToolName]; taken {
 		return fmt.Errorf("poo: the tool %q is the core's own", JobsToolName)
@@ -100,6 +103,12 @@ func (s *Session) registerJobTools() error {
 	// does not compile is a tool bug, and the construction fails
 	// naming it. The compiled schemas hold every call to the contract
 	// the model was given.
+	return s.compileToolSchemas()
+}
+
+// compileToolSchemas compiles the input schemas of every tool the
+// session offers, the core's own included.
+func (s *Session) compileToolSchemas() error {
 	schemas, err := compileArgSchemas(s.opts.Tools)
 	if err != nil {
 		return err

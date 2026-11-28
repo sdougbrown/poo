@@ -285,7 +285,7 @@ func (t *echoTool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name:        "echo",
 		Description: "echo the argument back",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}`),
+		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"},"n":{"type":"number"},"offset":{"type":"number"}},"additionalProperties":false}`),
 		Class:       class,
 		Background:  t.background,
 		PrimaryArg:  t.primaryArg,

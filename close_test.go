@@ -352,7 +352,7 @@ func (*fenceReadTool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name:        "read",
 		Description: "reads a file",
-		Schema:      json.RawMessage(`{"type": "object", "additionalProperties": false}`),
+		Schema:      json.RawMessage(`{"type": "object", "properties": {"path": {"type": "string"}}, "additionalProperties": false}`),
 		Class:       poo.ClassReadOnly,
 	}
 }

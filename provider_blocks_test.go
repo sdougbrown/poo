@@ -331,7 +331,7 @@ func TestTheReportedBlocksRideAheadOfTheToolCalls(t *testing.T) {
 			Thinking: "weighing",
 			Text:     "calling",
 			Blocks:   []poo.ProviderBlock{companion, lone},
-			Calls:    []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`"ping"`), ID: "call_1"}},
+			Calls:    []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"ping"}`), ID: "call_1"}},
 		},
 		pootest.Turn{Text: "the answer"},
 	)

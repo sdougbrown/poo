@@ -311,7 +311,7 @@ func (h *shortCircuitHook) BeforeTool(ctx poo.HookContext, info poo.ToolCallInfo
 func TestAnInterruptDuringTheBeforeToolChainKeepsTheFirstResult(t *testing.T) {
 	const synthetic = "the synthetic result"
 	tr := scripted([]fakeResponse{
-		{calls: []poo.ToolCall{backgroundCall("quick", "one")}},
+		{calls: []poo.ToolCall{{CallID: "c1", Name: "quick", Arguments: []byte(`{"text":"one"}`)}}},
 		{text: "done"},
 	})
 	sink := &recordingSink{}

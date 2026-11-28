@@ -218,7 +218,7 @@ func TestEverySettleReasonHasAWayToReachIt(t *testing.T) {
 						Arguments: []byte(`{"result":{"answer":"42"}}`),
 					}},
 				}})
-				opts.Tools["finish"] = newFinishTool(t, `{"type":"object"}`)
+				opts.Tools["finish"] = newFinishTool(t, `{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}`)
 				opts.ToolOrder = []string{"echo", "finish"}
 				return newTestSession(t, *opts)
 			},

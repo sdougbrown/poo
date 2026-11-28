@@ -17,7 +17,7 @@ func (p sol2OrderPrepared) Summary() string { return string(p) }
 type sol2OrderTool struct{ slowStarted, fastFinished, release chan struct{} }
 
 func (*sol2OrderTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{Name: "orderread", Class: poo.ClassReadOnly, Schema: json.RawMessage(`{"type":"object"}`)}
+	return poo.ToolSpec{Name: "orderread", Class: poo.ClassReadOnly, Schema: json.RawMessage(`{"type":"object","additionalProperties":true}`)}
 }
 func (*sol2OrderTool) Prepare(raw json.RawMessage, _ poo.PrepareEnv) (poo.Prepared, error) {
 	var a struct{ Path string }

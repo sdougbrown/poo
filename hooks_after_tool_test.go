@@ -314,7 +314,7 @@ func TestAStoppedSyncCallStillRunsItsAfterToolChain(t *testing.T) {
 	for _, mode := range []string{"interrupt", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			tr := scripted([]fakeResponse{
-				{calls: []poo.ToolCall{backgroundCall("slow", "one")}},
+				{calls: []poo.ToolCall{{CallID: "c1", Name: "slow", Arguments: []byte(`{"text":"one"}`)}}},
 				{text: "done"},
 			})
 			sink := &recordingSink{}

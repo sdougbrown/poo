@@ -84,7 +84,7 @@ func TestTheSessionRefusesAModelSwitchWhileARunIsActive(t *testing.T) {
 	}}
 	tr := pootest.NewTransport(pootest.Turn{
 		Text:  "working",
-		Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`"x"`), ID: "c1"}},
+		Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`), ID: "c1"}},
 	})
 	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
 	if _, err := s.Prompt(context.Background(), "go"); err != nil {

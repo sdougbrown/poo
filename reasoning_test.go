@@ -229,7 +229,7 @@ func TestTheSessionRefusesAReasoningLevelWhileARunIsActive(t *testing.T) {
 	}}
 	tr := pootest.NewTransport(pootest.Turn{
 		Text:  "working",
-		Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`"x"`), ID: "c1"}},
+		Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`), ID: "c1"}},
 	})
 	opts := testOptions(t, tr, tool, &recordingSink{})
 	opts.Model = thinkingModel("m")
