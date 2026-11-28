@@ -38,7 +38,10 @@ const (
 	MaxSteps = 8
 	// MaxProbes is the most probes one hook may run.
 	MaxProbes = 4
-	// MaxProbeOutputBytes is the most output one probe may hand back.
+	// MaxProbeOutputBytes is the most output one command probe may hand
+	// back. A tool probe's text is the core's own observation, capped at
+	// HookToolMaxOutputChars in characters, and the evidence carries it
+	// whole.
 	MaxProbeOutputBytes = 8192
 	// MaxEvidenceBytes is the most evidence one hook may hand back.
 	MaxEvidenceBytes = 32768

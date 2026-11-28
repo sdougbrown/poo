@@ -8,6 +8,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/decide"
@@ -185,6 +186,37 @@ func TestACommandProbeKeepsTheHeadOfItsOutput(t *testing.T) {
 	}
 }
 
+// TestACommandProbeCutsOnARuneBoundary covers the cap: a multi-byte rune
+// that straddles it is dropped whole, so the evidence is valid UTF-8 even
+// when the cap lands in the middle of a character.
+func TestACommandProbeCutsOnARuneBoundary(t *testing.T) {
+	// One ASCII byte puts the cap in the middle of a two-byte rune.
+	output := "a" + strings.Repeat("é", MaxProbeOutputBytes/2+8)
+	executor := &fakeExecutor{start: func(_ context.Context, _ exec.Command, out io.Writer) (exec.Process, error) {
+		if _, err := out.Write([]byte(output)); err != nil {
+			t.Errorf("the sink refused the write: %v", err)
+		}
+		return &fakeProcess{}, nil
+	}}
+
+	result, err := runCommandProbe(context.Background(), executor, nil, "/work", Probe{Name: "out", Command: []string{"gofmt"}})
+	if err != nil {
+		t.Fatalf("running the probe: %v", err)
+	}
+	if !utf8.ValidString(result.Output) {
+		t.Fatalf("the probe kept %d bytes that are not valid UTF-8", len(result.Output))
+	}
+	if len(result.Output) > MaxProbeOutputBytes {
+		t.Errorf("the probe kept %d bytes, the most is %d", len(result.Output), MaxProbeOutputBytes)
+	}
+	if !strings.HasPrefix(output, result.Output) {
+		t.Error("the probe's text is not the head of the command's output")
+	}
+	if !result.Truncated {
+		t.Error("the probe dropped the tail of its output without saying so")
+	}
+}
+
 func TestACommandProbeReapsAProbeThatTimesOut(t *testing.T) {
 	proc := &fakeProcess{block: true}
 	executor := &fakeExecutor{start: func(ctx context.Context, _ exec.Command, out io.Writer) (exec.Process, error) {
@@ -286,20 +318,27 @@ func TestAToolProbeIsTheToolsAnswer(t *testing.T) {
 	}
 }
 
-func TestAToolProbeClipsAnAnswerPastTheCap(t *testing.T) {
+// TestAToolProbeKeepsTheCoresAnswer covers the one truncation boundary: the
+// core caps a probe's observation in characters, so the evidence carries
+// what the core kept and never cuts it again in bytes.
+func TestAToolProbeKeepsTheCoresAnswer(t *testing.T) {
+	text := strings.Repeat("é", poo.HookToolMaxOutputChars)
 	caller := &fakeCaller{call: func(context.Context, string, json.RawMessage) (poo.HookToolObservation, error) {
-		return poo.HookToolObservation{Text: strings.Repeat("g", MaxProbeOutputBytes+64)}, nil
+		return poo.HookToolObservation{Text: text, Truncated: true}, nil
 	}}
 
 	result, err := runToolProbe(context.Background(), caller, Probe{Name: "go_mod", Tool: &ToolProbe{Name: "read"}})
 	if err != nil {
 		t.Fatalf("running the probe: %v", err)
 	}
-	if len(result.Output) != MaxProbeOutputBytes {
-		t.Errorf("the probe kept %d bytes, want %d", len(result.Output), MaxProbeOutputBytes)
+	if result.Output != text {
+		t.Errorf("the probe kept %d byte(s), want the core's %d: the evidence caps no tool answer of its own", len(result.Output), len(text))
+	}
+	if !utf8.ValidString(result.Output) {
+		t.Error("the tool's answer is not valid UTF-8")
 	}
 	if !result.Truncated {
-		t.Error("the probe dropped the tail of the tool's answer without saying so")
+		t.Error("the probe dropped the core's word that the answer was cut")
 	}
 }
 
@@ -570,7 +609,8 @@ func TestTheEvidenceFitsTheCap(t *testing.T) {
 		probes = append(probes, Probe{Name: "p" + string(rune('a'+i)), Command: []string{"du"}})
 	}
 	executor := &fakeExecutor{start: func(_ context.Context, _ exec.Command, out io.Writer) (exec.Process, error) {
-		out.Write(bytes.Repeat([]byte("b"), MaxProbeOutputBytes))
+		// One ASCII byte puts every cap in the middle of a two-byte rune.
+		out.Write([]byte("b" + strings.Repeat("é", MaxProbeOutputBytes/2)))
 		return &fakeProcess{}, nil
 	}}
 	compiled := probeSpec(t, ContextSpec{Turns: 20, Probes: probes})
@@ -602,8 +642,38 @@ func TestTheEvidenceFitsTheCap(t *testing.T) {
 		if len(result.Output) > MaxProbeOutputBytes {
 			t.Errorf("the probe %q kept %d bytes, the most is %d", name, len(result.Output), MaxProbeOutputBytes)
 		}
+		if !utf8.ValidString(result.Output) {
+			t.Errorf("the probe %q kept a partial rune, so the evidence is not valid UTF-8", name)
+		}
 	}
 	if !shrunk {
 		t.Error("the evidence fit by shrinking no probe, so the cap did not bound the probes")
+	}
+}
+
+// TestTheEvidenceClipsAMultiByteSummaryAndResult covers the text caps: a
+// summary or a result past its limit is cut on a rune boundary, so the
+// text a decision model reads is valid UTF-8.
+func TestTheEvidenceClipsAMultiByteSummaryAndResult(t *testing.T) {
+	long := strings.Repeat("é", poo.EvidenceTextCap)
+	compiled := probeSpec(t, ContextSpec{IncludeToolCall: true})
+	point := PointData{
+		Call:   &CallData{Tool: "bash", Summary: long, Class: "side_effecting"},
+		Result: &ResultData{Text: long},
+	}
+
+	state, err := gatherState(context.Background(), compiled, poo.HookContext{}, point, ProbeEnv{})
+	if err != nil {
+		t.Fatalf("gathering the evidence: %v", err)
+	}
+	payload := state.(statePayload)
+	if payload.Call == nil || payload.Result == nil {
+		t.Fatal("the evidence dropped the call or the result the spec asked for")
+	}
+	if len(payload.Call.Summary) > poo.EvidenceTextCap || !utf8.ValidString(payload.Call.Summary) {
+		t.Errorf("the summary kept %d byte(s) and valid UTF-8 is %t", len(payload.Call.Summary), utf8.ValidString(payload.Call.Summary))
+	}
+	if len(payload.Result.Text) > poo.EvidenceOutputCap || !utf8.ValidString(payload.Result.Text) {
+		t.Errorf("the result kept %d byte(s) and valid UTF-8 is %t", len(payload.Result.Text), utf8.ValidString(payload.Result.Text))
 	}
 }

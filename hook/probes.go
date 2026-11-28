@@ -27,8 +27,9 @@ const defaultProbeTimeoutMs = 3000
 // middle of a long string value is elided and both ends of a command
 // survive: the evidence is a summary, not a transcript, and a command
 // padded to hide its tail is still the command a question is asked
-// about.
-const maxCallArgumentsBytes = MaxProbeOutputBytes
+// about. It is the evidence's own budget, not a probe's: the two move
+// apart when either one needs to.
+const maxCallArgumentsBytes = 8192
 
 // minElidedArgumentBytes is the length at or below which the evidence
 // leaves a string value whole: a shorter value is not where a command
@@ -100,7 +101,10 @@ type ProbeResult struct {
 	// ExitCode is a command probe's exit status. It is absent for a tool
 	// probe.
 	ExitCode *int `json:"exit_code,omitempty"`
-	// Output is the head of what the probe wrote or returned.
+	// Output is what the probe wrote or returned. A command's is the
+	// head of its output, at most MaxProbeOutputBytes. A tool's is the
+	// core's observation, which the core capped in characters before the
+	// probe ever saw it.
 	Output string `json:"output"`
 	// Truncated reports that Output is the head of a longer answer.
 	Truncated bool `json:"truncated,omitempty"`
@@ -483,9 +487,13 @@ func runToolProbe(ctx context.Context, caller poo.ReadOnlyToolCaller, probe Prob
 	if observed.IsError {
 		return ProbeResult{}, &ProbeError{Name: probe.Name, Reason: fmt.Sprintf("ran the tool %q, which reported an error", probe.Tool.Name)}
 	}
+	// The core caps a probe's observation at HookToolMaxOutputChars in
+	// characters, so the text is already bounded and the evidence keeps
+	// it whole: a second cap in bytes would cut a multi-byte text far
+	// shorter than the one the caller promised.
 	return ProbeResult{
-		Output:    clip(observed.Text, MaxProbeOutputBytes),
-		Truncated: observed.Truncated || len(observed.Text) > MaxProbeOutputBytes,
+		Output:    observed.Text,
+		Truncated: observed.Truncated,
 	}, nil
 }
 
@@ -533,7 +541,7 @@ func fitEvidence(payload *statePayload) error {
 			return fmt.Errorf("hook: the evidence does not fit the %d bytes a hook may carry", MaxEvidenceBytes)
 		}
 		result := payload.Probes[name]
-		result.Output = result.Output[:len(result.Output)/2]
+		result.Output = clipHead(result.Output, len(result.Output)/2)
 		result.Truncated = true
 		payload.Probes[name] = result
 	}
@@ -584,7 +592,24 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 func (b *limitedBuffer) overflowed() bool { return b.over }
 
 // String returns what was kept.
-func (b *limitedBuffer) String() string { return b.buf.String() }
+//
+// A rune the cap or the process split is trimmed, so the evidence is
+// always valid UTF-8: a half-written rune is not text the decision model
+// can read, and JSON would render it as a replacement character.
+func (b *limitedBuffer) String() string { return trimPartialRune(b.buf.String()) }
+
+// trimPartialRune drops an incomplete multi-byte sequence at the end of a
+// text, and nothing else.
+func trimPartialRune(text string) string {
+	for len(text) > 0 {
+		r, size := utf8.DecodeLastRuneInString(text)
+		if r != utf8.RuneError || size > 1 {
+			return text
+		}
+		text = text[:len(text)-1]
+	}
+	return text
+}
 
 // clipMark is what clip appends to a text it cut.
 const clipMark = "..."
@@ -596,5 +621,5 @@ func clip(text string, limit int) string {
 	if limit <= len(clipMark) || len(text) <= limit {
 		return text
 	}
-	return text[:limit-len(clipMark)] + clipMark
+	return clipHead(text, limit-len(clipMark)) + clipMark
 }
