@@ -129,6 +129,6 @@ When the model calls `find_tool` with a natural-language `intent`, `poo` asks th
 
 ### 4. Declarative hooks (`hook/`)
 
-A [decision hook](/capabilities/decision-hooks) is a policy file that declares its own questions and the decision each answer takes. A hook's steps are `Bool`, `Choice`, or `Score` questions with their own instructions, and the answer's confidence is checked against a `min_probability` per branch. No decider means no hook: a profile that activates hooks fails to build without `roles.decider`, rather than failing open at every call.
+A [decision hook](/capabilities/decision-hooks) is a policy file that declares its own questions and the decision each answer takes. Hook steps are `Bool`, `Choice`, or `Score` questions with their own instructions, and each branch checks the answer's confidence against `min_probability`. Profiles with active hooks fail to build without `roles.decider` rather than failing open at runtime.
 
 Each step's question carries the ID `hook:<name>:<step>`, and each ask is recorded like any other decision. Hooks share the decider with the three subsystems above, so `decider.timeout_ms` bounds one hook ask as well.

@@ -201,7 +201,7 @@ See [Decision Model](/capabilities/decision-model).
 
 ## Decision Hooks
 
-See [Decision Hooks](/capabilities/decision-hooks). A profile that runs a hook requires `roles.decider`, and a command probe requires a linked executor matching `tools.bash.executor`.
+See [Decision Hooks](/capabilities/decision-hooks). Profiles with active hooks require `roles.decider`, and command probes require a linked executor matching `tools.bash.executor`.
 
 ### `hooks_files`
 
@@ -211,12 +211,12 @@ See [Decision Hooks](/capabilities/decision-hooks). A profile that runs a hook r
 
 ### `hooks`
 
-Map of `<name>` to hook spec. Every spec is checked at load time; a hook that could not run is a load failure. YAML keys are read as their text (see [Settings Discovery](/configuration/settings-discovery)): an unquoted `true:` description or `0:` branch key is the word it spells. Two keys spelling the same text are refused.
+Map of `<name>` to hook spec. Every spec is validated at load time, and invalid hooks fail the load. YAML keys are read as their text (see [Settings Discovery](/configuration/settings-discovery)): an unquoted `true:` description or `0:` branch key is the word it spells. Two keys spelling the same text are refused.
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `hooks.<name>.point` | `string` | Required | Where the hook runs: `before_run`, `before_tool`, `after_tool`, `after_turn`, or `before_settle`. |
-| `hooks.<name>.match` | `object` | Empty (fires on everything at the point) | Narrows the activity the hook fires on; each point accepts its own fields. Matching is lexical, so a URL is never canonicalized. A `command_prefix` or `command_contains` match on a tool with no primary argument fails the build. |
+| `hooks.<name>.match` | `object` | Empty (fires on everything at the point) | Narrows the activity the hook fires on; each point accepts its own fields. `command_prefix` uses the permission rules' grammar (lexical text, or canonicalized http(s) URL host and subdomains), while `command_contains` matches substrings as written. A command matcher on a tool with no primary argument fails the build. |
 | `hooks.<name>.max_fires_per_run` | `int` | `0` (no cap) | Decisions per run that take effect, counted in memory in the session's runner. Every matching call is judged until the cap is reached. After the cap, a matching call gets the point's neutral decision with no decider call. A deny hook stops denying after N calls. A neutral answer, or a decision that loses the race for the last slot, costs nothing. A `fail_closed` block counts. A late background completion counts against its job. |
 | `hooks.<name>.firing_timeout_ms` | `int` | `10000` | Time the hook has to answer, clamped under the session's hook timeout minus 2 seconds (floor 500 ms). |
 | `hooks.<name>.on_error` | `string` | `fail_open` | What a failed firing does: `fail_open`, `fail_closed`, or `fail_run`. `fail_closed` is refused at `before_run` and `after_tool`. |

@@ -7,7 +7,7 @@ description: Declare hook policies that match tool calls, gather probe evidence,
 
 A **decision hook** is a policy file, not code. It names one of `poo`'s [hook points](/extending/architecture#hook-points), the calls it matches, the evidence it gathers, and a small graph of typed questions. The [decision model](/capabilities/decision-model) answers those questions. Each answer then picks a terminal decision the core carries out.
 
-Hooks never become a second lifecycle owner. A hook returns a typed decision or an error, and the existing owners do the rest. `execute.go` records the paired tool result, the finalizer settles the run, and the job owner closes a background job's completion signal.
+Hooks never become a second lifecycle owner. A hook returns a typed decision or an error, and the existing owners do the rest. The core records the paired tool result, the finalizer settles the run, and the job owner closes a background job's completion signal.
 
 ## A complete `settings.yaml`
 
@@ -84,7 +84,7 @@ profiles:
     hooks_disabled: [pre-push-gofmt]
 ```
 
-Hooks declare inline under `hooks`, or in separate files named by `hooks_files`. A [profile](/configuration/profiles-and-prompts) turns hooks on: `hooks` selects names, and `hooks_disabled` drops names the base chain runs. A profile that runs hooks requires `roles.decider`, and the build fails naming `roles.decider` when the role is unset. A command probe also requires a linked executor matching `tools.bash.executor`.
+Hooks declare inline under `hooks`, or in separate files named by `hooks_files`. A [profile](/configuration/profiles-and-prompts) turns hooks on: `hooks` selects names, and `hooks_disabled` drops names inherited from the base chain. Profiles with active hooks require `roles.decider`; if the role is unset, the build fails and names `roles.decider`. Command probes also require a linked executor matching `tools.bash.executor`.
 
 ## Points and their decisions
 
@@ -100,17 +100,17 @@ A point refuses a matcher field or a decision it does not own. `before_run` and 
 
 `deny` hands the model a message beside the call's error result. `short_circuit` answers the call without running it, and its message is the result text. `redact` replaces the result text with the session's redaction notice. `append` at `after_turn`, and `continue` at `before_settle`, write a user message and send the run back to the model.
 
-## Matching a call
+## Call matching
 
-- A matcher that sets nothing fires on every activity at its point.
-- `tool` and `class` name one thing or the other, never both. `class` is `read_only` or `side_effecting`.
-- `command_prefix` and `command_contains` need a `tool`, and never appear together.
-- `command_contains` is any-of: one substring holding is the matcher holding.
-- The command is the tool's primary argument, compared as text with leading whitespace trimmed. A compound command matches its first part only, so `cd repo && git push` does not hold `command_prefix: git`.
-- A `command_prefix` is judged by the [permission rules](/operations/permissions-and-safety)' own grammar: the text compares lexically, and an absolute http(s) URL compares in its canonical form, within the prefix's host or its subdomains. One operator-written prefix therefore selects the same calls in a hook and in a rule. `command_contains` compares as written, never canonicalized.
-- A command matcher on a tool with no primary argument fails the build: every call would be unmatched, and the hook would never fire.
+- An empty matcher fires on every activity at its point.
+- `tool` and `class` are mutually exclusive. `class` is `read_only` or `side_effecting`.
+- `command_prefix` and `command_contains` require a `tool`, and never appear together.
+- `command_contains` matches if any listed substring appears in the command.
+- The command is the tool's primary argument, compared as text with leading whitespace trimmed. A compound command matches its first part only, so `cd repo && git push` does not match `command_prefix: git`.
+- A `command_prefix` uses the [permission rules](/operations/permissions-and-safety) grammar. Plain commands compare lexically, while absolute http(s) URLs compare in canonical form against the prefix's host or subdomains. One operator-written prefix therefore selects the same calls in a hook and in a rule. `command_contains` compares as written, never canonicalized.
+- A command matcher on a tool with no primary argument fails the build, because every call would be unmatched.
 
-An unmatched call costs nothing: no probe and no decision-model call. A matching call after the firing cap is reached costs no decision-model call either, and takes the point's neutral decision (see [Caps and budgets](#caps-and-budgets)).
+An unmatched call costs nothing: no probes run and no decision-model call is made. Once the firing cap is reached, matching calls skip the decision model. They take the point's neutral decision instead (see [Caps and budgets](#caps-and-budgets)).
 
 ## Evidence and probes
 
@@ -123,19 +123,21 @@ An unmatched call costs nothing: no probe and no decision-model call. A matching
 | `command: [...]` | The exit status, plus the head of the command's combined output. |
 | `tool: {name, args}` | The read-only tool's text, which the core caps at 8192 characters; the evidence carries it whole. Every cut is made on a rune boundary, so the text is valid UTF-8. |
 
-A probe runs a command or a tool, never both, and a hook runs at most four probes sequentially. A probe that names no `timeout_ms` gets 3000 milliseconds. A tool probe names `read`, `grep` or `history`, and the built session must offer that tool: a disabled tool fails the build, and so does a tool that only runs in the background, because a probe is a call the hook waits on. A command probe runs on the executor `tools.bash.executor` names, in the session's working directory, with the session's scrubbed environment.
+Each probe runs either a command or a tool, never both, and a hook runs at most four probes sequentially. Probes default to a 3000-millisecond timeout when `timeout_ms` is omitted.
 
-A probe should exit promptly on SIGTERM. The executor sends SIGTERM first and waits a kill grace before SIGKILL, 2 seconds for `local` and `bwrap`. A probe that ignores the signal can push its stop into the hook's deadline.
+Tool probes accept `read`, `grep`, or `history`, and the session must offer the named tool. Disabled tools and background-only tools fail the build because hooks wait synchronously for each probe. Command probes run on the executor named by `tools.bash.executor`, inside the session's working directory with the session's scrubbed environment.
+
+Probes should exit promptly on SIGTERM. The executor sends SIGTERM first, then waits a kill grace period (2 seconds for `local` and `bwrap`) before sending SIGKILL. Ignoring SIGTERM can cause a probe to overrun the hook's deadline.
 
 ### Probe trust model
 
-A probe runs in the run's path, so its reach is the session's. With the `local` executor a probe command is **not sandboxed**: it runs in `poo`'s own process space and reaches whatever `poo` reaches. Point `tools.bash.executor` at `bwrap` when a probe must be confined (see [the sandbox](/operations/sandbox)). A probe is operator-written policy, never model output, so a probe's argv is as trusted as the settings file that holds it.
+A probe runs in the run's path, so its reach matches the session's. With the `local` executor a probe command is **not sandboxed**: it runs in `poo`'s own process space and reaches whatever `poo` reaches. Point `tools.bash.executor` at `bwrap` when a probe must be confined (see [the sandbox](/operations/sandbox)). Probes are operator-written policy rather than model output, so their argv carries the same trust level as the settings file.
 
-The [permission engine](/operations/permissions-and-safety) does not see a probe. A probe raises no ask, so a `deny` rule and `ask_outside_working_dir` bound the model's calls and not a hook's: what a probe reaches is what the tool's own restrictions allow, such as `restrict_to_working_dir` and `tools.protected_paths`. A hook that must be confined gets that from the executor, not from a permission rule.
+The [permission engine](/operations/permissions-and-safety) does not see probes. Because probes skip permission asks, `deny` rules and `ask_outside_working_dir` apply only to model calls. Tool probes remain bounded by tool restrictions such as `restrict_to_working_dir` and `tools.protected_paths`. Confine command probes with the executor rather than permission rules.
 
-A **nonzero exit code is evidence, not an error**. `gofmt -l` reports findings with status 1, and a hook that read that status as a failure could never ask about the finding. A probe fails when it cannot start, times out, is stopped, or calls a tool that reports an error; that failure takes `on_error`.
+A **nonzero exit code is evidence, not an error**. Tools like `gofmt -l` report findings with status 1, so hooks pass exit codes to the decision model instead of treating them as failures. A probe fails only when it cannot start, times out, is stopped, or calls a tool that returns an error; those failures follow `on_error`.
 
-Evidence is bounded. A command probe's output cap is 8192 bytes, and the whole payload is held to 32768 bytes. The fit drops turns oldest first, then halves the longest probe output. Evidence that still does not fit is a hook error.
+Evidence is bounded to 8192 bytes per command probe and 32768 bytes for the full payload. To fit within the limit, `poo` drops the oldest turns first, then halves the longest probe output. If the payload still exceeds the limit, the hook triggers `on_error`.
 
 ## Questions and confidence
 
@@ -147,7 +149,7 @@ The runner scores each answer key as `P(key) * label_mass` and takes the best on
 
 ## Fail-open by default
 
-A policy the spec leaves out is `fail_open`, so a hook that cannot answer changes nothing. Silence from the decision model, a probe failure, a malformed answer, and evidence over its cap all take the same default.
+Omitted policies default to `fail_open`, so an unanswered hook changes nothing. Silence from the decision model, probe failures, malformed answers, and oversized evidence all use this default.
 
 | Policy | What the run does |
 |---|---|
@@ -159,7 +161,9 @@ A policy the spec leaves out is `fail_open`, so a hook that cannot answer change
 
 ## Caps and budgets
 
-`max_fires_per_run` caps how many decisions take effect in one run, and the count lives in memory in the session's runner. Every matching call is judged until the cap is reached. Once it is reached, a further matching call gets the point's neutral decision with no decision-model call. A deny hook therefore stops denying after N calls, and the model can retry the call. Only a decision that changes something is charged: a neutral answer costs nothing, and a `fail_closed` block counts. Concurrent calls are all judged, and a call whose decision loses the race for the last slot gets the neutral decision. A late background completion counts against its job, because the run that started the job may already have settled. A new session gets fresh runners, so a resumed session starts its counts again.
+`max_fires_per_run` limits how many hook decisions take effect in one run, tracked in memory by the session's runner. Matching calls are judged until the cap is reached. Further matching calls skip the decision model and take the point's neutral decision. For example, a `deny` hook stops blocking after N denials so the model can retry.
+
+Only decisions that change behavior count against the cap: neutral answers cost nothing, while `fail_closed` blocks count. Under concurrency, all in-flight calls are judged, and any call losing the race for the last slot takes the neutral decision. Late background completions count against their job rather than a settled run, and resumed sessions start with fresh counters.
 
 | Bound | Value |
 |---|---|
@@ -207,10 +211,10 @@ hooks:
             action: { kind: accept }
 ```
 
-A `continue` spends the run's continuation budget (`limits.max_continuations`), and a run that spends it settles `hook_continue_limit` (exit code 12). Keep `max_fires_per_run` small on this point.
+Each `continue` spends one slot of `limits.max_continuations`; exhausting that budget settles the run with `hook_continue_limit` (exit code 12). Keep `max_fires_per_run` small on `before_settle` hooks.
 
 ## Where a hook is visible
 
-Every question carries the ID `hook:<name>:<step>`, and a decision record's questions name the hook that asked. A message a hook writes carries the origin `hook:<name>` in the [session log](/reference/session-log-v0), so a reader can tell the hook's word from the model's.
+Every question carries the ID `hook:<name>:<step>`, tying each decision record back to the hook and step that asked it. Messages injected by a hook carry the origin `hook:<name>` in the [session log](/reference/session-log-v0), separating hook guidance from model output.
 
-A hook that gathers no command probe reports itself idempotent, so a durable session may run it again after a crash. A hook with a command probe is never re-executed on recovery, because the operator's command may not be safe to repeat.
+Hooks without command probes report themselves as idempotent, allowing durable sessions to re-run them safely after a crash. Hooks with command probes are skipped during crash recovery because arbitrary operator commands may not be safe to repeat.
