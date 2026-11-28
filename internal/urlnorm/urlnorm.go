@@ -48,6 +48,28 @@ func Canonical(value string) (string, bool) {
 	return canonical, true
 }
 
+// PrefixMatches reports whether value starts with prefix under the one
+// grammar a prefix is judged by.
+//
+// The comparison is lexical on the text. A value that is an absolute
+// http(s) URL compares in its canonical form instead, and the prefix is
+// judged by CanonicalPrefix: the comparison stays within the prefix's
+// host or its subdomains, the prefix's scheme holds when it names one,
+// and the query and fragment take no part. A prefix whose grammar the
+// canonical form refuses falls back to the lexical comparison.
+//
+// A permission rule and a hook matcher both read this, so the same
+// operator-written prefix judges the same call the same way wherever it
+// is written.
+func PrefixMatches(value, prefix string) bool {
+	if canonical, ok := Canonical(value); ok {
+		if judged, ok := CanonicalPrefix(canonical, prefix); ok {
+			return WithinHost(canonical, judged)
+		}
+	}
+	return strings.HasPrefix(value, prefix)
+}
+
 // CanonicalPrefix returns the canonical form of a rule's prefix under
 // the scheme of the canonical value it will be matched against.
 //

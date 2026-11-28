@@ -199,9 +199,11 @@ type Match struct {
 	// CommandPrefix is what the call's command starts with. It needs a
 	// tool, and it excludes CommandContains.
 	//
-	// The comparison is lexical, like every matcher here: the value is
-	// never canonicalized, so a permission rule's URL normalization does
-	// not carry over.
+	// It is judged by the grammar a permission rule's prefix uses: the
+	// text compares lexically, and an absolute http(s) URL primary
+	// argument compares in its canonical form, within the prefix's host
+	// or its subdomains. One operator-written prefix therefore judges a
+	// call the same way whichever file it is written in.
 	CommandPrefix string `json:"command_prefix,omitempty"`
 	// CommandContains are substrings the call's command may hold: any
 	// one of them holding is the matcher holding. It needs a tool, and it

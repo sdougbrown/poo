@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -132,6 +134,23 @@ func readCall(path string) poo.ToolCallInfo {
 	}
 }
 
+// fetchCall is a call to a tool whose primary argument is a URL.
+func fetchCall(url string) poo.ToolCallInfo {
+	args, err := json.Marshal(map[string]string{"url": url})
+	if err != nil {
+		panic(err)
+	}
+	return poo.ToolCallInfo{
+		Spec: poo.ToolSpec{
+			Name:       "fetch",
+			Class:      poo.ClassReadOnly,
+			PrimaryArg: "url",
+		},
+		Arguments: args,
+		Prepared:  preparedCall{summary: url},
+	}
+}
+
 // runnerOf returns a runner with room under a session's hook timeout.
 func runnerOf(compiled *Compiled, decider decide.Decider) *Runner {
 	return NewRunner(compiled, ProbeEnv{}, 30*time.Second)
@@ -150,6 +169,12 @@ func TestAMatcherReadsTheCall(t *testing.T) {
 		{name: "read-only class", match: Match{Class: ClassReadOnly}, call: readCall("go.mod"), want: true},
 		{name: "side-effecting class", match: Match{Class: ClassReadOnly}, call: bashCall("ls"), want: false},
 		{name: "command prefix", match: Match{Tool: "bash", CommandPrefix: "git push"}, call: bashCall("git push origin main"), want: true},
+		{name: "a fetch host", match: Match{Tool: "fetch", CommandPrefix: "api.example.com"}, call: fetchCall("https://api.example.com/v1/items"), want: true},
+		{name: "a fetch host whose spelling differs", match: Match{Tool: "fetch", CommandPrefix: "API.Example.COM"}, call: fetchCall("https://api.example.com/v1/items"), want: true},
+		{name: "a fetch subdomain", match: Match{Tool: "fetch", CommandPrefix: "example.com"}, call: fetchCall("https://api.example.com/v1"), want: true},
+		{name: "a fetch host that only shares a prefix", match: Match{Tool: "fetch", CommandPrefix: "api.example.com"}, call: fetchCall("https://api.example.com.evil/v1"), want: false},
+		{name: "a fetch path", match: Match{Tool: "fetch", CommandPrefix: "https://api.example.com/v1"}, call: fetchCall("https://api.example.com/v1/items"), want: true},
+		{name: "a fetch path that goes elsewhere", match: Match{Tool: "fetch", CommandPrefix: "https://api.example.com/v1"}, call: fetchCall("https://api.example.com/v2/items"), want: false},
 		{name: "command prefix after whitespace", match: Match{Tool: "bash", CommandPrefix: "git push"}, call: bashCall("   git push"), want: true},
 		{name: "another command", match: Match{Tool: "bash", CommandPrefix: "git push"}, call: bashCall("git pull"), want: false},
 		{name: "either substring", match: Match{Tool: "bash", CommandContains: []string{"git push", "git commit"}}, call: bashCall("git push origin main"), want: true},
@@ -1191,6 +1216,31 @@ func TestAHookWithNoDecisionModelTakesItsOnErrorPolicy(t *testing.T) {
 	}
 	if !decision.Denied || decision.Detail != "the hook has nothing to ask" {
 		t.Errorf("the hook decided %+v, want the on_error decision", decision)
+	}
+}
+
+// TestAHookWithNoDecisionModelRunsNoProbe covers the order: a hook that
+// cannot ask a question gathers no evidence, so the operator's command
+// never runs for a decision that cannot be taken, and a fail-open policy
+// still takes the point's neutral decision.
+func TestAHookWithNoDecisionModelRunsNoProbe(t *testing.T) {
+	spec := oneStep(PointBeforeTool, Action{Kind: ActionDeny, Message: "refused"})
+	spec.OnError = FailOpen
+	spec.Context.Probes = []Probe{{Name: "tree", Command: []string{"rm", "-rf", "nothing"}}}
+	executor := &fakeExecutor{start: func(context.Context, exec.Command, io.Writer) (exec.Process, error) {
+		return &fakeProcess{}, nil
+	}}
+	runner := NewRunner(checkHook(t, spec), ProbeEnv{Executor: executor}, 30*time.Second)
+
+	decision, err := runner.BeforeTool(runContext("run1", nil), bashCall("git push"))
+	if err != nil {
+		t.Fatalf("a hook with no decision model failed with %v", err)
+	}
+	if !decision.Allowed {
+		t.Errorf("a fail_open hook with no decision model refused the call: %+v", decision)
+	}
+	if executor.started != 0 {
+		t.Errorf("the probe ran %d time(s) for a hook that could not ask a question, want none", executor.started)
 	}
 }
 

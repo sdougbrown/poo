@@ -13,6 +13,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/internal/urlnorm"
 )
 
 // The time a hook has to answer.
@@ -262,8 +263,12 @@ func (r *Runner) evaluate(hctx poo.HookContext, in matchInput) (*Action, error) 
 		kind   = failureNone
 		cause  error
 	)
-	state, err := gatherState(ctx, r.compiled, hctx, in.point, r.probes)
-	if err != nil {
+	if hctx.Decider == nil {
+		// Nothing can be asked, so nothing is gathered: a probe is the
+		// operator's own command or a read of the tree, and neither is
+		// worth running for a hook that cannot reach a decision.
+		kind, cause = failureError, errors.New("the hook has no decision model to ask")
+	} else if state, err := gatherState(ctx, r.compiled, hctx, in.point, r.probes); err != nil {
 		kind, cause = failureError, err
 	} else {
 		action, kind, cause = r.walkDAG(ctx, hctx, state)
@@ -278,9 +283,11 @@ func (r *Runner) evaluate(hctx poo.HookContext, in matchInput) (*Action, error) 
 		if kind == failureUncertain {
 			policy = r.compiled.OnUncertain
 		}
-		if action, err = r.policyAction(policy, cause); err != nil {
+		taken, err := r.policyAction(policy, cause)
+		if err != nil {
 			return nil, err
 		}
+		action = taken
 	}
 	if action != nil && !neutralAction(r.compiled.Point, action.Kind) {
 		if !r.commit(key) {
@@ -536,9 +543,10 @@ func blockedKind(point Point) ActionKind {
 // Every field a matcher sets must hold, and a matcher that sets nothing
 // fires on everything at its point. A command substring is one of the
 // ways the call may match: any substring holding is the matcher holding.
-// The command comparison is lexical: the call's primary argument has its
-// leading whitespace trimmed and the rest is compared as text, so a
-// compound command matches its first part.
+// The command comparisons read the call's primary argument with its
+// leading whitespace trimmed, so a compound command matches its first
+// part. A prefix is judged by the grammar a permission rule's prefix
+// uses, URL canonical form included.
 func evalMatch(match Match, in matchInput) bool {
 	if match.Trigger != "" && string(match.Trigger) != in.point.Trigger {
 		return false
@@ -549,7 +557,7 @@ func evalMatch(match Match, in matchInput) bool {
 	if match.Class != "" && (in.point.Call == nil || string(match.Class) != in.point.Call.Class) {
 		return false
 	}
-	if match.CommandPrefix != "" && !strings.HasPrefix(in.command, match.CommandPrefix) {
+	if match.CommandPrefix != "" && !urlnorm.PrefixMatches(in.command, match.CommandPrefix) {
 		return false
 	}
 	if len(match.CommandContains) > 0 && !containsAny(match.CommandContains, in.command) {

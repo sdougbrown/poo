@@ -532,12 +532,7 @@ func (r Rule) matchesCommand(info poo.ToolCallInfo) bool {
 	if !ok {
 		return false
 	}
-	if canonical, ok := urlnorm.Canonical(value); ok {
-		if prefix, ok := urlnorm.CanonicalPrefix(canonical, r.CommandPrefix); ok {
-			return urlnorm.WithinHost(canonical, prefix)
-		}
-	}
-	return strings.HasPrefix(value, r.CommandPrefix)
+	return urlnorm.PrefixMatches(value, r.CommandPrefix)
 }
 
 // matchesContains reports whether the call's primary argument carries
