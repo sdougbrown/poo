@@ -774,14 +774,10 @@ func (r *Runtime) resolveHooks(opts BuildOptions) error {
 	}
 	compiled := make([]*hook.Compiled, 0, len(chain))
 	for _, name := range chain {
-		spec, declared := r.Settings.Hooks[name]
-		if !declared {
-			return &Error{
-				Code:    CodeInvalid,
-				Field:   "hooks." + name,
-				Message: fmt.Sprintf("the profile %q runs a hook the settings do not declare", profile),
-			}
-		}
+		// A name the settings do not declare is refused by
+		// checkProfileHooks, which reads every profile definition before
+		// a chain is resolved; the entry is read here as the name it is.
+		spec := r.Settings.Hooks[name]
 		checked, err := hook.Validate(name, spec)
 		if err != nil {
 			return &Error{
@@ -818,7 +814,7 @@ func (r *Runtime) resolveHooks(opts BuildOptions) error {
 func (r *Runtime) checkHookExecutor(compiled []*hook.Compiled, opts BuildOptions) error {
 	executorName := configuredExecutorName(r.Settings)
 	for _, one := range compiled {
-		probe, runs := commandProbe(one)
+		probe, runs := one.CommandProbe()
 		if !runs {
 			continue
 		}
@@ -896,17 +892,6 @@ func (r *Runtime) checkHookProbes() error {
 		}
 	}
 	return nil
-}
-
-// commandProbe returns the name of the hook's first command probe, and
-// reports whether it has one.
-func commandProbe(compiled *hook.Compiled) (string, bool) {
-	for _, probe := range compiled.Context.Probes {
-		if probe.Tool == nil && len(probe.Command) > 0 {
-			return probe.Name, true
-		}
-	}
-	return "", false
 }
 
 // sessionFeeds returns the feeds the session runs: the feed manifests'
@@ -2085,7 +2070,7 @@ func (r *Runtime) needsExecutor() bool {
 		}
 	}
 	for _, compiled := range r.hooks {
-		if _, runs := commandProbe(compiled); runs {
+		if _, runs := compiled.CommandProbe(); runs {
 			return true
 		}
 	}

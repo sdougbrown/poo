@@ -398,6 +398,9 @@ func TestValidateTakesDefaults(t *testing.T) {
 	if !compiled.Idempotent {
 		t.Fatalf("a hook with no command probe is idempotent")
 	}
+	if name, ok := compiled.CommandProbe(); ok || name != "" {
+		t.Fatalf("a hook with no probe reports the command probe %q", name)
+	}
 	spec := validSpec(hook.PointBeforeTool)
 	spec.Context.Probes = []hook.Probe{{Name: "read", Tool: &hook.ToolProbe{Name: "read"}}}
 	compiled, err = hook.Validate("h", spec)
@@ -407,8 +410,26 @@ func TestValidateTakesDefaults(t *testing.T) {
 	if !compiled.Idempotent {
 		t.Fatalf("a hook whose probes are tool calls is idempotent")
 	}
+	if name, ok := compiled.CommandProbe(); ok || name != "" {
+		t.Fatalf("a tool probe reports the command probe %q", name)
+	}
 	if len(compiled.Context.Probes) != 1 {
 		t.Fatalf("compiled %d probes", len(compiled.Context.Probes))
+	}
+
+	// The one accessor is what makes a hook non-idempotent: a caller that
+	// builds an executor reads the same answer.
+	spec = validSpec(hook.PointBeforeTool)
+	spec.Context.Probes = []hook.Probe{{Name: "tree", Command: []string{"gofmt", "-l", "."}}}
+	compiled, err = hook.Validate("h", spec)
+	if err != nil {
+		t.Fatalf("a command probe was refused: %v", err)
+	}
+	if name, ok := compiled.CommandProbe(); !ok || name != "tree" {
+		t.Fatalf("the command probe is %q with %t, want tree", name, ok)
+	}
+	if compiled.Idempotent {
+		t.Fatalf("a hook with a command probe is not idempotent")
 	}
 }
 
