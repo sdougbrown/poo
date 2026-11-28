@@ -107,7 +107,7 @@ A point refuses a matcher field or a decision it does not own. `before_run` and 
 - `command_prefix` and `command_contains` need a `tool`, and never appear together.
 - `command_contains` is any-of: one substring holding is the matcher holding.
 - The command is the tool's primary argument, compared as text with leading whitespace trimmed. A compound command matches its first part only, so `cd repo && git push` does not hold `command_prefix: git`.
-- Matcher text is lexical, unlike [permission rules](/operations/permissions-and-safety): a `fetch` URL in a matcher is compared as written, never canonicalized.
+- A `command_prefix` is judged by the [permission rules](/operations/permissions-and-safety)' own grammar: the text compares lexically, and an absolute http(s) URL compares in its canonical form, within the prefix's host or its subdomains. One operator-written prefix therefore selects the same calls in a hook and in a rule. `command_contains` compares as written, never canonicalized.
 - A command matcher on a tool with no primary argument fails the build: every call would be unmatched, and the hook would never fire.
 
 An unmatched call costs nothing: no probe and no decision-model call. A matching call after the firing cap is reached costs no decision-model call either, and takes the point's neutral decision (see [Caps and budgets](#caps-and-budgets)).
