@@ -9,40 +9,39 @@ import (
 )
 
 // TestASettledRunUnderAReservationDoesNotStrandTheQueue covers the
-// strand the fault-report waits caught in CI: a prompt's run settles
-// while the prompt's own reservation still stands, and a result that
-// queues in that window must be acted on once the reservation is
-// released, not left on the queue with nothing to pump it.
+// strand the fault-report waits caught in CI: a result that queues while
+// an admission reservation stands is skipped by the idle pump's busy
+// guard, and the reservation's release acts on it.
 //
-// The seam is the transport's second request: the session holds it back
-// until the settle has landed, so the wake the release owes sees a
-// settled session. Without the pump-after-release the second run never
-// starts and the wait below times out.
+// The seam is the before-run-start hook: it holds the prompt inside
+// start's reservation window, and the test queues the result there. The
+// hook's release lets the run settle; the reservation's release then
+// pumps the queued result, and the woken run delivers it. Without the
+// release pump the result strands and the wait below times out.
 func TestASettledRunUnderAReservationDoesNotStrandTheQueue(t *testing.T) {
 	tr := pootest.NewTransport(
 		pootest.Turn{Text: "the first answer"},
 		pootest.Turn{Text: "the second answer"},
 	)
 	sink := &recordingSink{}
-	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	opts.BeforeRun = []poo.BeforeRunHook{beforeRunFunc(func(poo.HookContext, poo.RunTrigger) (poo.StartDecision, error) {
+		// The reservation stands here: the run is installed but the
+		// prompt has not cleared it. Queue the result in the window.
+		close(entered)
+		<-release
+		return poo.StartDecision{}, nil
+	})}
+	s := newTestSession(t, opts)
 
-	// The prompt returns with its reservation standing; the run is on
-	// its way to settling.
-	if _, err := s.Prompt(context.Background(), "the prompt"); err != nil {
-		t.Fatalf("starting the run: %v", err)
-	}
-	// The release clears the reservation after the run has settled.
-	// The settle has to land first: the wait holds until run.settled is
-	// in the sink, and the prompt's own wait inside runSession would
-	// clear the reservation before that only if the runner scheduled it
-	// so — this test pins the window where it does not.
-	if err := tr.WaitRequests(context.Background(), 1); err != nil {
-		t.Fatalf("waiting for the first request: %v", err)
-	}
-	waitForSink(t, sink, "the run to settle", func() bool { return sink.Settled() != nil })
-
-	// A result the reservation released into: queued while the session
-	// showed idle-with-reservation, and the release must act on it.
+	promptErr := make(chan error, 1)
+	go func() {
+		_, err := s.Prompt(context.Background(), "the prompt")
+		promptErr <- err
+	}()
+	<-entered
 	s.QueueJobResult(poo.JobResult{
 		JobID:   "j1",
 		Handle:  "r1",
@@ -50,17 +49,12 @@ func TestASettledRunUnderAReservationDoesNotStrandTheQueue(t *testing.T) {
 		Text:    "the job's output",
 		Outcome: poo.OutcomeOK,
 	})
+	close(release)
+	if err := <-promptErr; err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
 
-	// The released queue wakes a run, and the run delivers the result
-	// the model reads.
-	if err := tr.WaitRequests(context.Background(), 2); err != nil {
-		t.Fatalf("the queued result never woke a second run: %v", err)
-	}
-	res, err := s.Wait(context.Background())
-	if err != nil {
-		t.Fatalf("waiting for the woken run: %v", err)
-	}
-	_ = res
+	// The woken run delivers the result the model reads.
 	waitForSink(t, sink, "the job's result to reach the chat model", func() bool {
 		for _, m := range sink.messages() {
 			if len(m.Content) > 0 && m.Origin == poo.OriginJob {
@@ -69,4 +63,7 @@ func TestASettledRunUnderAReservationDoesNotStrandTheQueue(t *testing.T) {
 		}
 		return false
 	})
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the woken run: %v", err)
+	}
 }

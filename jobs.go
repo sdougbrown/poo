@@ -1562,9 +1562,13 @@ func (s *Session) handleIdleJobResults() {
 		return
 	}
 
+	// The woken run may have settled before the reservation cleared: a
+	// result that queued in that window was skipped by the busy guard,
+	// and the release acts on it the way the prompt's release does.
 	s.mu.Lock()
 	s.reserved = false
 	s.mu.Unlock()
+	s.handleIdleJobResults()
 }
 
 // wakesOnIdleLocked reports whether a queued result may start a run.
