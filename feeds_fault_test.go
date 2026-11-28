@@ -3,6 +3,7 @@ package poo_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -269,8 +270,41 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 		t.Fatalf("waiting for the run the report landed in: %v", err)
 	}
 	// The second call starts the suspended instance again rather than
-	// leaving it down.
-	runSession(t, s, "start it again")
+	// leaving it down. The wake that carried the report may still be
+	// admitting when the prompt arrives — the pump holds the
+	// reservation from the wake's check to the run's install — so a
+	// busy refusal here is the race, not a broken session: retry until
+	// the prompt is accepted, and take the settled result the busy
+	// run leaves behind.
+	var second poo.Result
+	settled := make(chan poo.Result, 1)
+	go func() {
+		res, err := s.Wait(context.Background())
+		if err == nil {
+			settled <- res
+		}
+	}()
+	for {
+		_, err := s.Prompt(context.Background(), "start it again")
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, poo.ErrBusy) {
+			t.Fatalf("starting the run: %v", err)
+		}
+		select {
+		case res := <-settled:
+			second = res
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the session stayed busy; the log holds %s", strings.Join(sink.Names(), " "))
+		}
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting for the second run: %v", err)
+	}
+	_ = second
+	_ = res
 	waitForSink(t, sink, "the instance's second attempt", func() bool { return len(feedStarts(sink)) >= 2 })
 	result := toolResults(sink, poo.SubscribeFeedToolName)
 	if len(result) != 2 || result[1].IsError {
