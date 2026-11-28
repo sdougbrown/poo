@@ -18,8 +18,10 @@
 //   - the perm/decide package may import the standard library, the core
 //     package, the perm package and the decide package
 //   - the hook package may import the standard library, the core
-//     package, the decide package and the exec package, for a hook's
-//     questions are the decision model's and its probes run on an executor
+//     package, the decide package, the exec package and the urlnorm
+//     package, for a hook's questions are the decision model's, its
+//     probes run on an executor, and a command prefix is judged by the
+//     same grammar a permission rule reads
 //   - the session package may import the standard library, the core
 //     package and the decide package
 //   - the session/sqlite package may import the standard library, the
@@ -157,7 +159,11 @@ func (c Checker) rules() []rule {
 		{path: m + "/provider/internal/anthropic", allowed: []string{m, m + "/provider/internal/support", m + "/provider/internal/transport"}},
 		{path: m + "/perm", allowed: []string{m, m + "/internal/urlnorm", m + "/protect"}},
 		{path: m + "/perm/decide", allowed: []string{m, m + "/perm", m + "/decide"}},
-		{path: m + "/hook", allowed: []string{m, m + "/decide", m + "/exec"}},
+		// The hook package: the core's own words, the decision model a
+		// question is asked of, the executor a probe runs on, and the URL
+		// grammar a command prefix is judged by, which the permission
+		// engine reads too.
+		{path: m + "/hook", allowed: []string{m, m + "/decide", m + "/exec", m + "/internal/urlnorm"}},
 		{path: m + "/session", allowed: []string{m, m + "/decide"}},
 		// The SQLite-backed store: the opt-in alternative to the file
 		// store, a binary links it and registers it by the settings'
