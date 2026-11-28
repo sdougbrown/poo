@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -902,6 +905,35 @@ func TestCompiledCopiesThePointersASpecSets(t *testing.T) {
 	*spec.Match.MinTurn = 7
 	if got := *compiled.Match.MinTurn; got != 2 {
 		t.Fatalf("the compiled matcher needs turn %d, want the spec's 2", got)
+	}
+}
+
+// TestTheGeneratedPolicyIsFresh covers the generated check: the schema
+// it is written from and the committed file are the same, so a rule an
+// operator reads cannot drift from the one the check enforces.
+func TestTheGeneratedPolicyIsFresh(t *testing.T) {
+	if testing.Short() {
+		t.Skip("the generator is not run in the short mode")
+	}
+	out := filepath.Join(t.TempDir(), "policy_gen.go")
+	cmd := exec.Command("go", "run", "github.com/umpire-tools/umpire-go-gen@v0.3.1",
+		"-i", "schema/hook.umpire.json", "-output-file", out, "-pkg", "hook")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		if strings.Contains(string(output), "dial tcp") || strings.Contains(string(output), "module lookup disabled") {
+			t.Skipf("the generator is not available: %s", output)
+		}
+		t.Fatalf("running the generator: %v\n%s", err, output)
+	}
+	generated, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("reading the generated file: %v", err)
+	}
+	committed, err := os.ReadFile("policy_gen.go")
+	if err != nil {
+		t.Fatalf("reading the committed file: %v", err)
+	}
+	if string(generated) != string(committed) {
+		t.Error("the generated file is not fresh: run go generate ./hook")
 	}
 }
 
