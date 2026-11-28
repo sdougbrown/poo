@@ -48,13 +48,13 @@ func TestTheExactKeyIsTheCanonicalCall(t *testing.T) {
 // TestAnotherToolDoesNotBreakTheStreak covers the word "consecutive": a
 // call to another tool in the same batch does not reset the count.
 func TestAnotherToolDoesNotBreakTheStreak(t *testing.T) {
-	tool := &echoTool{result: "the effect", primaryArg: "path"}
+	tool := &echoTool{result: "the effect", primaryArg: "text"}
 	other := &namedTool{name: "other", echoTool: echoTool{result: "the other effect"}}
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{
-			{CallID: "c1", Name: "echo", Arguments: []byte(`{"path":"a"}`)},
+			{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"a"}`)},
 			{CallID: "c2", Name: "other", Arguments: []byte(`{"text":"x"}`)},
-			{CallID: "c3", Name: "echo", Arguments: []byte(`{"path":"a"}`)},
+			{CallID: "c3", Name: "echo", Arguments: []byte(`{"text":"a"}`)},
 		}},
 		{text: "done"},
 	})

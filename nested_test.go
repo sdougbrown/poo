@@ -275,7 +275,7 @@ func TestNestedResultsNeverReachTheHistory(t *testing.T) {
 func TestNestedCallsShareThePermissionEngine(t *testing.T) {
 	nest := &nestedTool{script: []string{
 		`reader {"text":"one"}`,
-		`bash {"command":"rm -rf /"}`,
+		`bash {"text":"rm -rf /"}`,
 		`reader {"text":"two"}`,
 	}}
 	reader := &namedTool{echoTool: echoTool{result: "ok"}, name: "reader"}
