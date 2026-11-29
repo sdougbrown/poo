@@ -33,12 +33,19 @@ class FakeExecResult:
 
 
 class FakeEnvironment:
-    def __init__(self, *, log_lines: list[str] | None = None, mount_logs_dir: Path | None = None):
+    def __init__(
+        self,
+        *,
+        log_lines: list[str] | None = None,
+        mount_logs_dir: Path | None = None,
+        has_ca_bundle: bool = True,
+    ):
         self.commands: list[tuple[str, dict[str, str] | None]] = []
         self.uploads: list[tuple[Path, str]] = []
         self.downloads: list[tuple[str, Path]] = []
         self._log_lines = log_lines or []
         self._mount_logs_dir = mount_logs_dir
+        self._has_ca_bundle = has_ca_bundle
 
     async def exec(
         self,
@@ -47,6 +54,8 @@ class FakeEnvironment:
         **kwargs: Any,
     ) -> FakeExecResult:
         self.commands.append((command, env))
+        if "for f in /etc/ssl" in command:
+            return FakeExecResult(return_code=0 if self._has_ca_bundle else 1)
         if self._mount_logs_dir is not None and " run " in command and self._log_lines:
             (self._mount_logs_dir / "session.jsonl").write_text(
                 "\n".join(self._log_lines) + "\n", encoding="utf-8"
@@ -267,6 +276,54 @@ class PooAgentLifecycleTests(unittest.TestCase):
             self.assertEqual(ctx.n_input_tokens, 123)
             self.assertEqual(ctx.n_output_tokens, 45)
             self.assertIn("--settings /logs/agent/settings.yaml", env.commands[-1][0])
+
+
+class PooAgentCABundleTests(unittest.TestCase):
+    def _agent(self, tmp_path: Path) -> PooAgent:
+        fake_bin = tmp_path / "poo-linux-amd64"
+        fake_bin.write_bytes(b"#!/bin/sh\necho dev\n")
+        return PooAgent(
+            logs_dir=tmp_path / "logs",
+            model_name="openai/gpt-4o",
+            poo_bin=str(fake_bin),
+        )
+
+    def _host_bundle(self, tmp_path: Path) -> Path:
+        bundle = tmp_path / "host-bundle.pem"
+        bundle.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+        return bundle
+
+    def test_a_container_without_a_ca_bundle_gets_one_uploaded(self) -> None:
+        # Some task images ship no ca-certificates at all, and every TLS call
+        # then fails with "certificate signed by unknown authority".
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            agent = self._agent(tmp_path)
+            bundle = self._host_bundle(tmp_path)
+            env = FakeEnvironment(has_ca_bundle=False)
+
+            with patch.object(poo_agent_module, "host_ca_bundle", lambda: bundle):
+                asyncio.run(agent.setup(env))
+
+            self.assertIn((bundle, f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"), env.uploads)
+            self.assertEqual(
+                agent.build_run_env(),
+                {"SSL_CERT_FILE": f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"},
+            )
+
+    def test_a_container_with_a_ca_bundle_is_left_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            agent = self._agent(tmp_path)
+            env = FakeEnvironment(has_ca_bundle=True)
+
+            with patch.object(
+                poo_agent_module, "host_ca_bundle", lambda: self._host_bundle(tmp_path)
+            ):
+                asyncio.run(agent.setup(env))
+
+            self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
+            self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
 
 
 class PooAgentMetadataTests(unittest.TestCase):
