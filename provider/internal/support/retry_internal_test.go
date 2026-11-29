@@ -16,11 +16,20 @@ import (
 // limit is worth another attempt only when the endpoint asked for a
 // wait of thirty seconds or less, and a rejection never is.
 
-// TestTheBackoffIsOneSecondThenTwo covers the backoff.
-func TestTheBackoffIsOneSecondThenTwo(t *testing.T) {
+// TestTheBackoffDoublesAlongTheList covers the backoff schedule the
+// plan starts with: one second and two. The schedule itself doubles for
+// as long as a budget covers — the network budget's test pins the four
+// deeper waits — and the last entry serves every later attempt.
+func TestTheBackoffDoublesAlongTheList(t *testing.T) {
 	policy := DefaultPolicy()
 	if policy.Attempts != 3 {
 		t.Errorf("the budget is %d attempts, want 3", policy.Attempts)
+	}
+	if len(policy.Backoff) != 5 {
+		t.Errorf("the backoff list holds %d entries, want the five the plan documents", len(policy.Backoff))
+	}
+	if policy.Backoff[4] != 16*time.Second {
+		t.Errorf("the schedule's last entry is %v, want sixteen seconds", policy.Backoff[4])
 	}
 	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
 	for _, c := range []struct {
