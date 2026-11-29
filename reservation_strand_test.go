@@ -91,3 +91,95 @@ func TestARefusedRunUnderAReservationStillDeliversTheQueue(t *testing.T) {
 		t.Errorf("%d result(s) left queued after the wake, want none", got)
 	}
 }
+
+// TestAResumedRunUnderAReservationStillDeliversTheQueue covers the same
+// strand at the resume's release. A result that queues while the
+// resumption's admission reservation stands is skipped by the idle pump's
+// busy guard. The reservation's release must act on the queue.
+//
+// The resumed run settles on its own goroutine while the ResumeRun caller
+// is inside the deferred release. The BeforeResumeRelease hook holds that
+// release until the settle has landed, then queues the result at the
+// strand's window: the session is idle, and the reservation stands. The
+// release is the only actor left to wake the run that delivers the
+// result.
+func TestAResumedRunUnderAReservationStillDeliversTheQueue(t *testing.T) {
+	tool := &resumeTool{name: "echo"}
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "carry the run on"),
+	)
+	store := resumeStore(t, dir)
+	tr := scripted([]fakeResponse{
+		{text: "the resumed answer"},
+		{text: "the woken answer"},
+	})
+	opts := resumeOptions(t, tr, tool)
+	s := resumeDurable(t, store, opts).Session
+	// The resumed session writes to the store, so the settle is read
+	// from the log the store appends to.
+	settled := func() bool {
+		recs := readResumeLog(t, dir, "s1")
+		return len(namedRecords(recs, "run.settled")) >= 1
+	}
+
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{
+		BeforeResumeRelease: func() {
+			// The resumed run has returned, and the reservation
+			// stands. Wait for the settle and the runless session:
+			// the run's state clears one step after the settle
+			// record lands, and a result queued before that joins
+			// the live run instead of stranding.
+			waitFor(t, "the resumed run to settle", func() bool {
+				return settled() && !s.Running()
+			})
+			s.QueueJobResult(poo.JobResult{
+				JobID:   "j1",
+				Handle:  "r1",
+				Tool:    "job",
+				Text:    "the stranded result",
+				Outcome: poo.OutcomeOK,
+			})
+			if got := s.QueuedJobResults(); got != 1 {
+				t.Errorf("the result is %d queued under the reservation, want 1 held for the release", got)
+			}
+		},
+	})
+	defer restore()
+
+	if _, err := s.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+
+	// The release wakes a run, and the run delivers the result the
+	// model reads.
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting for the woken run: %v", err)
+	}
+	if res.Reason != poo.ReasonEndTurn {
+		t.Errorf("the woken run settled %q, want end_turn", res.Reason)
+	}
+	// The delivery lands in the log: the resumed session writes to
+	// the store. The woken run may start from the release's pump or
+	// from the settle's own pump, so the test waits for the record
+	// rather than reading the live view at once.
+	waitFor(t, "the stranded result to reach the chat model", func() bool {
+		for _, rec := range readResumeLog(t, dir, "s1") {
+			m, ok := rec.(*poo.MessageRecord)
+			if !ok {
+				continue
+			}
+			for _, block := range m.Content {
+				if block.Kind == poo.ContentText && strings.Contains(block.Text, "the stranded result") {
+					return true
+				}
+			}
+		}
+		return false
+	})
+	if got := s.QueuedJobResults(); got != 0 {
+		t.Errorf("%d result(s) left queued after the wake, want none", got)
+	}
+}

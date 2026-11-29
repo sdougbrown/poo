@@ -1253,6 +1253,11 @@ func resumeContextFor(ctx context.Context) context.Context {
 // the store refuses starts nothing.
 func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID string) (string, error) {
 	defer func() {
+		// The seam the resume-release race is tested at: the run has
+		// returned, and the admission reservation still stands. A
+		// result that queues here is skipped by the idle pump's busy
+		// guard, and only the release below can act on it.
+		s.raceHook("resume-release")
 		s.mu.Lock()
 		s.reserved = false
 		s.mu.Unlock()

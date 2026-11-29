@@ -41,6 +41,11 @@ type JobRaceHooks struct {
 	// that queues here sees the session without a run under the
 	// reservation.
 	BeforePromptRelease func()
+	// BeforeResumeRelease is called after a resumed run has returned
+	// and before the resumption clears the admission reservation. A
+	// result that queues here sees the session without a run under the
+	// reservation.
+	BeforeResumeRelease func()
 	// BeforeRunStart is called after a run has taken the session's
 	// reservation and before the run is installed.
 	BeforeRunStart func()
@@ -108,6 +113,10 @@ func (s *Session) raceHook(name string) {
 	case "prompt-release":
 		if hooks.BeforePromptRelease != nil {
 			hooks.BeforePromptRelease()
+		}
+	case "resume-release":
+		if hooks.BeforeResumeRelease != nil {
+			hooks.BeforeResumeRelease()
 		}
 	case "start":
 		if hooks.BeforeRunStart != nil {
