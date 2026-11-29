@@ -1477,3 +1477,39 @@ func TestAnAudioTypeTheTransportCannotNameFailsTheRequest(t *testing.T) {
 		t.Errorf("the transport sent %d requests, want none", len(srv.requests))
 	}
 }
+
+func TestTheDeepseekCacheHitCountIsRead(t *testing.T) {
+	// The official DeepSeek API reports its prompt-cache counts at the
+	// usage's top level, in its own words, not inside
+	// prompt_tokens_details. The counts still reach the usage report, so
+	// a run against the official API accounts its cache the same way a
+	// run against a server that speaks the details object does.
+	body := chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`) +
+		chunk(`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"prompt_cache_hit_tokens":96,"prompt_cache_miss_tokens":24}}`) + done
+
+	srv := newSSEServer(t, body)
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+
+	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	for _, ev := range events {
+		if ev.Kind == "usage" && ev.Usage != nil {
+			if ev.Usage.CacheReadTokens == nil {
+				t.Fatal("the usage report has no cache-read count")
+			}
+			if *ev.Usage.CacheReadTokens != 96 {
+				t.Errorf("the cache-read count is %d, want the 96 cache-hit tokens", *ev.Usage.CacheReadTokens)
+			}
+			if ev.Usage.InputTokens != 120 {
+				t.Errorf("the input count is %d, want the whole prompt's 120", ev.Usage.InputTokens)
+			}
+			return
+		}
+	}
+	t.Fatal("the stream held no usage report")
+}
