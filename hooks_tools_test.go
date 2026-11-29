@@ -177,11 +177,19 @@ func (p *policyCounter) BeforeTool(poo.HookContext, poo.ToolCallInfo) (poo.ToolD
 	return poo.Allow(), nil
 }
 
-// readSchema is the vocabulary of the fake read tool: a path, and the
-// window the real tool also takes. A probe's arguments are held to it the
-// way a call's are, so the fake has to speak the language the tests probe
-// with.
-var readSchema = json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"text":{"type":"string"},"n":{"type":"integer"},"offset":{"type":"integer"}},"additionalProperties":false}`)
+// readSchema is the schema of the real read tool, verbatim: a required
+// path, and the window it takes. A probe's arguments are held to it the
+// way a call's are, so the fake has to refuse and accept exactly what the
+// real tool does.
+var readSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "path": {"type": "string", "description": "The path of the file to read."},
+    "offset": {"type": "integer", "description": "The first line to show, 1-indexed."},
+    "limit": {"type": "integer", "description": "How many lines to show."}
+  },
+  "required": ["path"]
+,"additionalProperties":false}`)
 
 // fakeRead is a tool named read that takes a path, so a probe of it is
 // validated the way a probe of the real tool is.
