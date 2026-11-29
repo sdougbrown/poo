@@ -1539,3 +1539,65 @@ func TestAShowTheServerDoesNotServeStopsTheProbeAtOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
+	// The official DeepSeek API reports its metadata at the entry's top
+	// level, in its own words: context_window, max_output_tokens,
+	// input_modalities, and an effort object carrying the levels. A list
+	// shaped so still fills every field it names.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{
+					"id":                "deepseek-flash",
+					"context_window":    1048576,
+					"max_output_tokens": 393216,
+					"input_modalities":  []string{"text", "image"},
+					"effort": map[string]any{
+						"supported_levels": []string{"low", "high", "max"},
+						"default_level":    "high",
+					},
+				},
+			},
+		})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"deepseek": {Endpoint: server.URL + "/v1"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+
+	flash, err := c.Resolve("deepseek/deepseek-flash")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if flash.ContextLimit != 1048576 || flash.MaxOutput != 393216 {
+		t.Errorf("the limits are %d/%d, want the reported 1048576/393216", flash.ContextLimit, flash.MaxOutput)
+	}
+	if flash.Reasoning.Mode != poo.ReasoningEffort {
+		t.Errorf("the reasoning mode is %q, want effort", flash.Reasoning.Mode)
+	}
+	if strings.Join(flash.ReasoningLevels, ",") != "low,high,max" {
+		t.Errorf("the reasoning levels are %v, want low,high,max", flash.ReasoningLevels)
+	}
+	if !flash.Reads(poo.ModalityText) || !flash.Reads(poo.ModalityImage) {
+		t.Errorf("the inputs are %v, want text and image among them", flash.Inputs)
+	}
+
+	// A level the model declares passes the reasoning check.
+	if err := flash.CheckReasoning("max"); err != nil {
+		t.Errorf("the level max was refused: %v", err)
+	}
+}

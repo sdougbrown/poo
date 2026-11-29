@@ -506,6 +506,13 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 			Modalities struct {
 				Input []string `json:"input"`
 			} `json:"modalities"`
+			// The official DeepSeek API's own words for the same fields,
+			// at the entry's top level.
+			ContextWindow    tokenCount `json:"context_window"`
+			InputModalities  []string   `json:"input_modalities"`
+			Effort           struct {
+				SupportedLevels []string `json:"supported_levels"`
+			} `json:"effort"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -517,12 +524,21 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 			continue
 		}
 		reasoning := item.Capabilities.Reasoning.Effort
+		if len(item.Effort.SupportedLevels) > 0 {
+			// The official DeepSeek API names the levels at the entry's top
+			// level, and its effort parameter takes one of them.
+			reasoning = item.Effort.SupportedLevels
+		}
+		inputs := item.Modalities.Input
+		if len(item.InputModalities) > 0 {
+			inputs = item.InputModalities
+		}
 		model := Discovered{
 			ModelID:     item.ID,
 			InputLimit:  int(cmp.Or(item.Limit.Input, item.MaxInputTokens)),
 			MaxOutput:   int(cmp.Or(item.Limit.Output, item.MaxOutputTokens, item.TopProvider.MaxCompletionTokens)),
 			PrefixCache: item.PrefixCaching,
-			Inputs:      modalities(item.Modalities.Input),
+			Inputs:      modalities(inputs),
 		}
 		if len(reasoning) > 0 {
 			// The model takes a level as the effort parameter, and the levels
@@ -536,7 +552,7 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 		// The limit object wins when the list carries one; max_model_len is
 		// the plain shape's answer, read only when nothing else names the
 		// context.
-		model.ContextLimit = int(cmp.Or(item.Limit.Context, item.ContextLength, item.TopProvider.ContextLength, item.MaxModelLen))
+		model.ContextLimit = int(cmp.Or(item.Limit.Context, item.ContextLength, item.TopProvider.ContextLength, item.MaxModelLen, item.ContextWindow))
 		if item.Capabilities.Tools.Supported != nil {
 			model.Tools = poo.ToolsNone
 			if *item.Capabilities.Tools.Supported {
