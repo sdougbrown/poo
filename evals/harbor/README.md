@@ -31,6 +31,12 @@ metrics back to Harbor.
    runs inside any Linux task image (Debian, Ubuntu, Alpine, etc.) with no libc
    dependencies. Re-run this script whenever you change `poo`.
 
+4. **A CA bundle in the task image**: some task images ship no
+   `ca-certificates` at all, and every HTTPS call then fails with
+   `certificate signed by unknown authority`. The adapter probes the usual
+   paths and, when the image has none, uploads this host's bundle and points
+   `SSL_CERT_FILE` at it. An image that brings its own bundle keeps it.
+
 ## 2. Quick smoke test (3 tasks on Terminal-Bench 4.1)
 
 Start small to verify container networking, auth, and tool execution before
@@ -54,7 +60,10 @@ PYTHONPATH=evals/harbor harbor run \
 Pass `--ak endpoint=...` and `--ak model_id=...` (note: inside a container,
 `localhost` is the container itself, so use your router's LAN hostname like
 `http://grace:4000/v1` or `http://host.containers.internal:4000/v1` /
-`http://host.docker.internal:4000/v1`):
+`http://host.docker.internal:4000/v1`). A LAN hostname only helps when the
+router listens on the address that name resolves to inside the container; on
+rootless Podman it often does not, and the container gets `connection refused`.
+`host.containers.internal` resolves through the Podman host mapping instead.
 
 ```bash
 PYTHONPATH=evals/harbor harbor run \

@@ -18,6 +18,7 @@ import poo_agent as poo_agent_module
 ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
 
 from poo_agent import (
+    CONTAINER_CA_PATHS,
     DEFAULT_BIN_TARGET,
     PooAgent,
     parse_session_log,
@@ -33,12 +34,19 @@ class FakeExecResult:
 
 
 class FakeEnvironment:
-    def __init__(self, *, log_lines: list[str] | None = None, mount_logs_dir: Path | None = None):
+    def __init__(
+        self,
+        *,
+        log_lines: list[str] | None = None,
+        mount_logs_dir: Path | None = None,
+        has_ca_bundle: bool = True,
+    ):
         self.commands: list[tuple[str, dict[str, str] | None]] = []
         self.uploads: list[tuple[Path, str]] = []
         self.downloads: list[tuple[str, Path]] = []
         self._log_lines = log_lines or []
         self._mount_logs_dir = mount_logs_dir
+        self._has_ca_bundle = has_ca_bundle
 
     async def exec(
         self,
@@ -47,6 +55,10 @@ class FakeEnvironment:
         **kwargs: Any,
     ) -> FakeExecResult:
         self.commands.append((command, env))
+        if all(path in command for path in CONTAINER_CA_PATHS):
+            # The CA probe, matched on its contract — every default path
+            # checked — rather than on the probe command's wording.
+            return FakeExecResult(return_code=0 if self._has_ca_bundle else 1)
         if self._mount_logs_dir is not None and " run " in command and self._log_lines:
             (self._mount_logs_dir / "session.jsonl").write_text(
                 "\n".join(self._log_lines) + "\n", encoding="utf-8"
@@ -189,16 +201,6 @@ class PooAgentLifecycleTests(unittest.TestCase):
             fake_bin.write_bytes(b"#!/bin/sh\necho dev\n")
             logs_dir = tmp_path / "logs"
 
-            agent = PooAgent(
-                logs_dir=logs_dir,
-                model_name="openai/gpt-4o",
-                poo_bin=str(fake_bin),
-                context_limit=65536,
-                max_turns=40,
-                tools_mode="native",
-                reasoning_effort="medium",
-            )
-
             log_lines = [
                 json.dumps({"record": "usage", "input_tokens": 2000, "output_tokens": 400, "cache_read_tokens": 800}),
                 json.dumps({"record": "tool.call", "tool": "bash"}),
@@ -208,9 +210,18 @@ class PooAgentLifecycleTests(unittest.TestCase):
             env = FakeEnvironment(log_lines=log_lines, mount_logs_dir=logs_dir)
             ctx = FakeContext()
 
-            # clear=True: a host POO_ENDPOINT or POO_API_KEY_ENV would change the
-            # resolution this test is pinning.
+            # clear=True around construction too: a host POO_ENDPOINT would
+            # otherwise become the run's endpoint instead of openai's.
             with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}, clear=True):
+                agent = PooAgent(
+                    logs_dir=logs_dir,
+                    model_name="openai/gpt-4o",
+                    poo_bin=str(fake_bin),
+                    context_limit=65536,
+                    max_turns=40,
+                    tools_mode="native",
+                    reasoning_effort="medium",
+                )
                 asyncio.run(agent.setup(env))
                 asyncio.run(agent.run("Fix the bug in `foo.py`\nwith 'quotes' & $vars.", env, ctx))
 
@@ -247,12 +258,6 @@ class PooAgentLifecycleTests(unittest.TestCase):
             settings = tmp_path / "settings.yaml"
             settings.write_text("version: 1\n", encoding="utf-8")
             logs_dir = tmp_path / "logs"
-
-            agent = PooAgent(
-                logs_dir=logs_dir,
-                poo_bin=str(fake_bin),
-                settings=str(settings),
-            )
             log_lines = [
                 json.dumps({"record": "usage", "input_tokens": 123, "output_tokens": 45}),
                 json.dumps({"record": "run.settled", "reason": "finished", "turns": 1}),
@@ -260,13 +265,73 @@ class PooAgentLifecycleTests(unittest.TestCase):
             env = FakeEnvironment(log_lines=log_lines, mount_logs_dir=None)
             ctx = FakeContext()
 
-            asyncio.run(agent.setup(env))
-            asyncio.run(agent.run("Do the thing", env, ctx))
+            # clear=True around construction too: the agent names no model,
+            # so the resolution reads ambient POO_ENDPOINT / POO_API_KEY_ENV.
+            with patch.dict(os.environ, {}, clear=True):
+                agent = PooAgent(
+                    logs_dir=logs_dir,
+                    poo_bin=str(fake_bin),
+                    settings=str(settings),
+                )
+                asyncio.run(agent.setup(env))
+                asyncio.run(agent.run("Do the thing", env, ctx))
 
             self.assertEqual(len(env.downloads), 1)
             self.assertEqual(ctx.n_input_tokens, 123)
             self.assertEqual(ctx.n_output_tokens, 45)
             self.assertIn("--settings /logs/agent/settings.yaml", env.commands[-1][0])
+
+
+class PooAgentCABundleTests(unittest.TestCase):
+    def _agent(self, tmp_path: Path) -> PooAgent:
+        fake_bin = tmp_path / "poo-linux-amd64"
+        fake_bin.write_bytes(b"#!/bin/sh\necho dev\n")
+        return PooAgent(
+            logs_dir=tmp_path / "logs",
+            model_name="openai/gpt-4o",
+            poo_bin=str(fake_bin),
+        )
+
+    def _host_bundle(self, tmp_path: Path) -> Path:
+        bundle = tmp_path / "host-bundle.pem"
+        bundle.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+        return bundle
+
+    def test_a_container_without_a_ca_bundle_gets_one_uploaded(self) -> None:
+        # Some task images ship no ca-certificates at all, and every TLS call
+        # then fails with "certificate signed by unknown authority".
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bundle = self._host_bundle(tmp_path)
+            env = FakeEnvironment(has_ca_bundle=False)
+
+            # clear=True around construction too: the agent's model resolution
+            # runs in __init__ and reads the ambient environment.
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path)
+
+                with patch.object(poo_agent_module, "host_ca_bundle", lambda: bundle):
+                    asyncio.run(agent.setup(env))
+
+                self.assertIn((bundle, f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"), env.uploads)
+                self.assertEqual(
+                    agent.build_run_env(),
+                    {"SSL_CERT_FILE": f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"},
+                )
+
+    def test_a_container_with_a_ca_bundle_is_left_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            agent = self._agent(tmp_path)
+            env = FakeEnvironment(has_ca_bundle=True)
+
+            with patch.object(
+                poo_agent_module, "host_ca_bundle", lambda: self._host_bundle(tmp_path)
+            ):
+                asyncio.run(agent.setup(env))
+
+            self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
+            self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
 
 
 class PooAgentMetadataTests(unittest.TestCase):
@@ -414,9 +479,13 @@ class PooAgentFlagTests(unittest.TestCase):
             tmp_path = Path(tmp)
             settings = tmp_path / "settings.yaml"
             settings.write_text("version: 1\n", encoding="utf-8")
-            agent = self._agent(tmp_path, settings=str(settings))
 
-            args = agent.build_run_args()
+            # clear=True around construction too: resolve_endpoint_and_model
+            # runs in __init__ and reads the ambient environment.
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path, settings=str(settings))
+
+                args = agent.build_run_args()
             joined = " ".join(args)
             self.assertIn("--settings /logs/agent/settings.yaml", joined)
             for flag in ("--context-limit", "--endpoint", "--model-id", "--tools-mode", "--api-key-env"):
@@ -429,10 +498,12 @@ class PooAgentFlagTests(unittest.TestCase):
             tmp_path = Path(tmp)
             settings = tmp_path / "settings.yaml"
             settings.write_text("version: 1\n", encoding="utf-8")
-            agent = self._agent(tmp_path, settings=str(settings), tools_mode="native")
 
-            with self.assertRaises(ValueError) as ctx:
-                agent.build_run_args()
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path, settings=str(settings), tools_mode="native")
+
+                with self.assertRaises(ValueError) as ctx:
+                    agent.build_run_args()
             self.assertIn("tools_mode", str(ctx.exception))
 
     def test_a_settings_run_can_name_a_model_explicitly(self) -> None:
@@ -691,6 +762,24 @@ class RealHarborBaseAgentTests(unittest.TestCase):
             )
             self.assertEqual(agent.extra_env.get("HARBOR_TEST"), "1")
             self.assertIn("--endpoint http://localhost:4000/v1", " ".join(agent.build_run_args()))
+
+    def test_the_capability_declaration_holds_against_real_harbor(self) -> None:
+        # The unit tests run against the stub, whose AgentCapabilities swallows
+        # any keyword, so a mistyped declaration would pass them all. Assert
+        # the flag against the real class this module may have imported, and
+        # on an instance: if the base class ever shadowed the class attribute
+        # with its own, the instance is what Harbor would read.
+        capabilities = poo_agent_module.AgentCapabilities(reasoning_effort=True)
+        self.assertTrue(capabilities.reasoning_effort)
+        self.assertTrue(PooAgent.capabilities.reasoning_effort)
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = PooAgent(
+                logs_dir=Path(tmp) / "logs",
+                model_name="openai/gpt-4o",
+                endpoint="http://localhost:4000/v1",
+                model_id="gpt-4o",
+            )
+            self.assertTrue(agent.capabilities.reasoning_effort)
 
 
 if __name__ == "__main__":

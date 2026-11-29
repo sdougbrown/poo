@@ -25,6 +25,7 @@ from typing import Any
 
 try:
     from harbor.agents.base import BaseAgent
+    from harbor.agents.capabilities import AgentCapabilities
     from harbor.environments.base import BaseEnvironment
     from harbor.models.agent.context import AgentContext
     from harbor.models.trial.paths import EnvironmentPaths
@@ -53,6 +54,10 @@ except ImportError:  # pragma: no cover - allows importing/testing without harbo
     BaseEnvironment = Any  # type: ignore[misc,assignment]
     AgentContext = Any  # type: ignore[misc,assignment]
 
+    class AgentCapabilities:  # type: ignore[no-redef]
+        def __init__(self, **kwargs: Any) -> None:
+            self.reasoning_effort: bool = bool(kwargs.get("reasoning_effort", False))
+
     class EnvironmentPaths:  # type: ignore[no-redef]
         agent_dir = Path("/logs/agent")
 
@@ -71,6 +76,33 @@ KNOWN_PROVIDERS: dict[str, tuple[str, str]] = {
 
 DEFAULT_CONTEXT_LIMIT = 131072
 DEFAULT_BIN_TARGET = "/usr/local/bin/poo"
+
+# The paths a task image may already carry a CA bundle on. Setting
+# SSL_CERT_FILE replaces the default bundle list rather than adding to it,
+# so the image's own paths below are consulted only when it is unset.
+CONTAINER_CA_PATHS = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.crt",
+    "/etc/ssl/cert.pem",
+)
+
+# The paths this host's own bundle can come from, in the order they are tried.
+HOST_CA_PATHS = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/cert.pem",
+)
+
+
+def host_ca_bundle() -> Path | None:
+    """The host's CA bundle, for a task image that ships none of its own."""
+    for candidate in HOST_CA_PATHS:
+        path = Path(candidate)
+        if path.is_file() and os.access(path, os.R_OK):
+            return path
+    return None
 
 
 @dataclass
@@ -224,6 +256,10 @@ def resolve_endpoint_and_model(
 class PooAgent(BaseAgent):
     """Harbor adapter that uploads a static Linux `poo` binary and runs `poo run`."""
 
+    # Harbor refuses the `--ak reasoning_effort=` option unless the agent
+    # declares it, and this adapter passes it straight to `poo run`.
+    capabilities = AgentCapabilities(reasoning_effort=True)
+
     def __init__(
         self,
         logs_dir: Path,
@@ -276,6 +312,7 @@ class PooAgent(BaseAgent):
         self.timeout = timeout
         self.append_system_prompt = append_system_prompt
         self._cached_version: str | None = None
+        self._container_ca_bundle: str | None = None
 
     @staticmethod
     def name() -> str:
@@ -418,7 +455,35 @@ class PooAgent(BaseAgent):
         env: dict[str, str] = dict(self.extra_env)
         if self.api_key_env and self.api_key_env in os.environ:
             env[self.api_key_env] = os.environ[self.api_key_env]
+        if self._container_ca_bundle and "SSL_CERT_FILE" not in env:
+            env["SSL_CERT_FILE"] = self._container_ca_bundle
         return env
+
+    def _container_ca_path(self) -> str:
+        return f"{self._agent_dir()}/ca-bundle.pem"
+
+    async def _install_ca_bundle(self, environment: BaseEnvironment) -> None:
+        """Give poo a CA bundle when the task image ships none.
+
+        Some task images carry no ca-certificates at all, so every TLS call the
+        model client makes fails with "certificate signed by unknown authority".
+        The image's own bundle wins when it has one.
+        """
+        probe = "sh -c " + shlex.quote(
+            "for f in "
+            + " ".join(CONTAINER_CA_PATHS)
+            + '; do [ -r "$f" ] && exit 0; done; exit 1'
+        )
+        result = await environment.exec(probe)
+        if result.return_code == 0:
+            return
+        bundle = host_ca_bundle()
+        if bundle is None:
+            return
+        target = self._container_ca_path()
+        await environment.upload_file(source_path=bundle, target_path=target)
+        await environment.exec(f"chmod 644 {shlex.quote(target)}")
+        self._container_ca_bundle = target
 
     async def setup(self, environment: BaseEnvironment) -> None:
         """Upload the static Linux poo binary (and optional config) into the container."""
@@ -435,6 +500,8 @@ class PooAgent(BaseAgent):
             target_path=DEFAULT_BIN_TARGET,
         )
         await environment.exec(f"chmod +x {shlex.quote(DEFAULT_BIN_TARGET)}")
+
+        await self._install_ca_bundle(environment)
 
         if self.settings_path is not None:
             if not self.settings_path.exists():
