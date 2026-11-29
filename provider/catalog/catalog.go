@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -799,16 +800,21 @@ func joinStrings(values []string) string {
 }
 
 // retrySummary renders a model's retry override for the explanation table.
-// Nil means the plan's own, which is not a field a layer set.
+// Nil means the plan's own, which is not a field a layer set. A zero field
+// means the plan's value too, so it renders no number that would contradict
+// the budget the transport actually spends.
 func retrySummary(retry *poo.Retry) string {
 	if retry == nil {
 		return ""
 	}
-	out := fmt.Sprintf("attempts: %d", retry.Attempts)
-	if retry.NetworkAttempts > 0 {
-		out += fmt.Sprintf(", network attempts: %d", retry.NetworkAttempts)
+	var parts []string
+	if retry.Attempts > 0 {
+		parts = append(parts, fmt.Sprintf("attempts: %d", retry.Attempts))
 	}
-	return out
+	if retry.NetworkAttempts > 0 {
+		parts = append(parts, fmt.Sprintf("network attempts: %d", retry.NetworkAttempts))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // itoa renders an int for an explanation.

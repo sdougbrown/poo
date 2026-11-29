@@ -70,12 +70,6 @@ type Options struct {
 	// attempts of one request, and the core writes them to the
 	// session's record.
 	OnAttempt func(Attempt)
-	// MaxAttempts is the number of attempts one request gets. Zero
-	// means the plan's three.
-	MaxAttempts int
-	// Backoff is the wait before the second and the third attempt.
-	// Empty means the plan's one second and then two.
-	Backoff []time.Duration
 	// HTTPClient is the client to use. Nil means a default client.
 	HTTPClient *http.Client
 	// Timeout bounds a whole request, streaming included. Zero means no

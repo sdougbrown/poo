@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/eval"
@@ -62,9 +61,9 @@ func streamEndpoint(t *testing.T, streams ...string) (*httptest.Server, func() [
 func TestTheRecordedEmptyTurnIsRecovered(t *testing.T) {
 	srv, bodies := streamEndpoint(t, emptyToolCallsStream, answerStream)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
 	})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 
@@ -87,9 +86,9 @@ func TestTheRecordedEmptyTurnIsRecovered(t *testing.T) {
 func TestAServerThatKeepsSendingTheEmptyTurnSettles(t *testing.T) {
 	srv, bodies := streamEndpoint(t, emptyToolCallsStream)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
 	})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 
