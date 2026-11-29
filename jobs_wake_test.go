@@ -3,7 +3,6 @@ package poo_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -155,25 +154,8 @@ func TestAClientMessageResetsTheWakeCount(t *testing.T) {
 	}
 	// A client message resets the count, so the next wake is under the
 	// limit again. The run the client starts delivers the held result
-	// before its own text. The wake's run can still be admitting when
-	// the prompt arrives, because the pump holds the reservation until
-	// the run installs. A busy refusal is that race, not a broken
-	// session: wait for the busy run to settle, then prompt again.
-	for {
-		_, err := s.Prompt(context.Background(), "and this")
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, poo.ErrBusy) {
-			t.Fatalf("starting the run: %v", err)
-		}
-		waitFor(t, "the busy run to settle", func() bool {
-			return s.State() == poo.StateSettled
-		})
-	}
-	if _, err := s.Wait(context.Background()); err != nil {
-		t.Fatalf("waiting for the run: %v", err)
-	}
+	// before its own text.
+	promptUntilSettled(t, s, "and this")
 	delivered := false
 	for _, m := range sink.messages() {
 		if m.Origin == poo.OriginJob {

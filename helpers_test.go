@@ -419,6 +419,34 @@ func runSession(t *testing.T, s *poo.Session, prompt string) poo.Result {
 	return res
 }
 
+// promptUntilSettled prompts a session and waits for the run to
+// settle, retrying while a wake still holds the session busy.
+//
+// A wake unwinds on the idle pump's goroutine and can still be
+// admitting when the prompt arrives, so a busy refusal is that race,
+// not a broken session: the prompt retries until it is accepted, and
+// the wait covers the accepted run.
+func promptUntilSettled(t *testing.T, s *poo.Session, prompt string) poo.Result {
+	t.Helper()
+	for {
+		_, err := s.Prompt(context.Background(), prompt)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, poo.ErrBusy) {
+			t.Fatalf("starting the run: %v", err)
+		}
+		waitFor(t, "the busy run to settle", func() bool {
+			return s.State() == poo.StateSettled
+		})
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	return res
+}
+
 // usageReader is a stream reader that fails and reports the usage of
 // the request it read.
 //
