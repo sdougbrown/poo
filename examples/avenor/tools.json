@@ -29,6 +29,10 @@
           "agent": {
             "type": "string",
             "description": "An optional named agent role."
+          },
+          "delegation": {
+            "type": "boolean",
+            "description": "Give this child its own delegation tools (avenor_spawn, avenor_status, avenor_await, avenor_result) on this supervisor. Off by default; enable for orchestrators that spawn nested children."
           }
         },
         "required": [
@@ -57,6 +61,11 @@
           "property": "agent",
           "style": "equals",
           "flag": "--agent"
+        },
+        {
+          "property": "delegation",
+          "style": "equals",
+          "flag": "--delegation"
         }
       ],
       "output": {
