@@ -101,6 +101,9 @@ type ModelSettings struct {
 	// Sampling are the model's own sampling defaults. A model that names none
 	// takes whatever the request asks for.
 	Sampling poo.Sampling
+	// Retry overrides the transport's retry budget. Nil means the plan's
+	// own.
+	Retry *poo.Retry
 }
 
 // layer turns a model into the fields of one layer.
@@ -124,6 +127,7 @@ func (m ModelSettings) layer(name, endpointURL string) poo.ModelInfo {
 		Quirks:          m.Quirks,
 		Sampling:        m.Sampling,
 		ReasoningLevels: m.ReasoningLevels,
+		Retry:           m.Retry,
 	}
 	if m.ToolsMode != "" {
 		info.Tools.Mode = m.ToolsMode

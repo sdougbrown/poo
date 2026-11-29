@@ -813,3 +813,34 @@ func TestADeciderServesTheRoleWithEitherOperation(t *testing.T) {
 		})
 	}
 }
+
+func TestTheModelRetryOverrideReachesTheModelInfo(t *testing.T) {
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{Attempts: 5, NetworkAttempts: 9},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry == nil {
+		t.Fatal("the retry override did not reach the model info")
+	}
+	if info.Retry.Attempts != 5 || info.Retry.NetworkAttempts != 9 {
+		t.Errorf("the retry override is %+v, want 5 and 9", *info.Retry)
+	}
+}
+
+func TestASettingsModelWithoutARetryKeepsThePlanDefault(t *testing.T) {
+	c := catalog.New(catalog.Options{Settings: localSettings()})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry != nil {
+		t.Errorf("the model carries a retry override %+v, want none", *info.Retry)
+	}
+}

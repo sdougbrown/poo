@@ -148,12 +148,6 @@ type Options struct {
 	// Timeout bounds a whole request, streaming included. Zero means no
 	// extra bound beyond the run's context.
 	Timeout time.Duration
-	// MaxAttempts is the number of attempts one request gets. Zero
-	// means the plan's three.
-	MaxAttempts int
-	// Backoff is the wait before the second and the third attempt.
-	// Empty means the plan's one second and then two.
-	Backoff []time.Duration
 	// OnAttempt is called for every attempt that failed, so a consumer can
 	// write the attempt to the log.
 	//
@@ -190,7 +184,7 @@ func New(cfg Options) *Transport {
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		return &redirectError{Location: req.URL.String()}
 	}
-	policy := support.DefaultPolicy().With(cfg.MaxAttempts, cfg.Backoff)
+	policy := support.DefaultPolicy().With(cfg.ModelInfo.Retry)
 	return &Transport{cfg: cfg, http: client, policy: policy}
 }
 

@@ -112,7 +112,7 @@ func New(cfg Options) *Transport {
 			IdleConnTimeout:       90 * time.Second,
 		}}
 	}
-	policy := support.DefaultPolicy().With(cfg.MaxAttempts, cfg.Backoff)
+	policy := support.DefaultPolicy().With(cfg.ModelInfo.Retry)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)

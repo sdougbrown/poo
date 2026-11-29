@@ -98,3 +98,93 @@ func TestTheWaitIsCappedAtThirtySeconds(t *testing.T) {
 		t.Error("the rate limit is retried, want the wait to be over the budget")
 	}
 }
+
+// TestNetworkFailuresGetADeeperBudget covers the network rule: a network
+// failure is the one kind where the transport itself may be the slow
+// party — the request hung before it was answered — so the budget is
+// deeper than the per-request three, and the backoff doubles.
+func TestNetworkFailuresGetADeeperBudget(t *testing.T) {
+	policy := DefaultPolicy()
+	if policy.NetworkAttempts != 6 {
+		t.Errorf("the network budget is %d attempts, want 6", policy.NetworkAttempts)
+	}
+	network := &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: "hung"}
+	for _, c := range []struct {
+		attempt int
+		want    time.Duration
+	}{
+		{1, time.Second},
+		{2, 2 * time.Second},
+		{3, 4 * time.Second},
+		{4, 8 * time.Second},
+		{5, 16 * time.Second},
+	} {
+		wait, ok := policy.Delay(c.attempt, network)
+		if !ok {
+			t.Errorf("attempt %d is not retried, want a wait", c.attempt)
+			continue
+		}
+		if wait != c.want {
+			t.Errorf("the wait after network attempt %d is %v, want %v", c.attempt, wait, c.want)
+		}
+	}
+	if _, ok := policy.Delay(6, network); ok {
+		t.Error("the sixth network attempt is retried, want the budget to be spent")
+	}
+}
+
+// TestTheNetworkBudgetNeverShortensTheOthers covers the boundary: the
+// network budget is the network's alone. A server failure keeps the
+// request budget, and the backoff list carries the waits both need.
+func TestTheNetworkBudgetNeverShortensTheOthers(t *testing.T) {
+	policy := DefaultPolicy()
+	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
+	if _, ok := policy.Delay(2, server); !ok {
+		t.Fatal("the second server attempt is not retried, want a wait")
+	}
+	if _, ok := policy.Delay(3, server); ok {
+		t.Error("the third server attempt is retried, want the request budget to be spent")
+	}
+}
+
+// TestTheRetryOverrideReachesThePolicy covers the configuration: a model
+// that names an override gets it, and a model that names nothing keeps
+// the plan's own. A network budget below the request budget cannot
+// happen: the request budget is the floor.
+func TestTheRetryOverrideReachesThePolicy(t *testing.T) {
+	policy := DefaultPolicy().With(&poo.Retry{Attempts: 2, NetworkAttempts: 8})
+	if policy.Attempts != 2 {
+		t.Errorf("the request budget is %d, want 2", policy.Attempts)
+	}
+	if policy.NetworkAttempts != 8 {
+		t.Errorf("the network budget is %d, want 8", policy.NetworkAttempts)
+	}
+	network := &poo.ProviderError{Kind: poo.ProviderKindNetwork}
+	if _, ok := policy.Delay(2, network); !ok {
+		t.Error("the second network attempt is not retried, want the network budget to hold")
+	}
+	server := &poo.ProviderError{Kind: poo.ProviderKindServer}
+	if _, ok := policy.Delay(2, server); ok {
+		t.Error("the second server attempt is retried, want the request budget to be spent")
+	}
+
+	quiet := DefaultPolicy().With(&poo.Retry{})
+	if quiet.Attempts != 3 || quiet.NetworkAttempts != 6 {
+		t.Errorf("an empty override changed the plan: %d and %d, want 3 and 6",
+			quiet.Attempts, quiet.NetworkAttempts)
+	}
+
+	networkOnly := DefaultPolicy().With(&poo.Retry{NetworkAttempts: 4})
+	if networkOnly.Attempts != 3 {
+		t.Errorf("the request budget is %d, want the plan's 3", networkOnly.Attempts)
+	}
+	if networkOnly.NetworkAttempts != 4 {
+		t.Errorf("the network budget is %d, want 4", networkOnly.NetworkAttempts)
+	}
+
+	pinned := DefaultPolicy().With(&poo.Retry{Attempts: 1})
+	if pinned.Attempts != 1 || pinned.NetworkAttempts != 1 {
+		t.Errorf("an override that names attempts alone got %d and %d, want 1 and 1",
+			pinned.Attempts, pinned.NetworkAttempts)
+	}
+}

@@ -767,6 +767,24 @@ Rules:
 - A quirk never overrides a request parameter already set by the model's `reasoning` or `sampling` controls.
 - Unknown quirk names are skipped with a warning rather than failing the request.
 
+## Retry Budget (`retry`)
+
+The plan: three attempts for the failures an endpoint answered, six for the network failures it never did (a request that hung before it was answered), with a backoff that starts at one second and doubles, capped at the plan's `Retry-After` rule of thirty seconds.
+
+A model that sits behind a provider with slow patches overrides the budget:
+
+```yaml
+models:
+  glm-flash:
+    endpoint: home
+    model_id: glm-flash
+    retry:
+      attempts: 3
+      network_attempts: 6
+```
+
+Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
+
 ## Tool-Calling Modes (`tools_mode`)
 
 `tools_mode` controls how poo advertises tools and parses tool calls for a model:
@@ -4786,6 +4804,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.reasoning` | `object` | Model default | How reasoning is controlled on the wire. Contains `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (wire parameter path, e.g., `reasoning_effort` or `chat_template_kwargs.enable_thinking`). |
 | `models.<name>.reasoning_levels` | `string[]` | Model default | Accepted reasoning levels from lowest to highest (e.g., `[off, minimal, low, medium, high, xhigh]`). Sent verbatim as spelled. |
 | `models.<name>.quirks` | `string[]` | Empty | Named transport adaptations applied in order (e.g., `audio_url`). Unknown names warn and are skipped. |
+| `models.<name>.retry` | `object` | Plan default | Overrides the transport's retry budget: `attempts` (requests the endpoint answered) and `network_attempts` (requests that failed before the endpoint answered — the plan gives those six). Naming `attempts` alone pins both. |
 | `models.<name>.prompt_variant` | `string` | Empty | Variant key used to select model-family prompt sections. |
 
 ### `models_file`
@@ -5295,6 +5314,7 @@ endpoints:
 | `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
+| `retry` | `object` | No | Retry budget override: `attempts` and `network_attempts`. See the settings table for the plan's defaults. |
 | `sampling` | `object` | No | Model sampling defaults: `temperature`, `top_p`, `top_k`, `min_p` (floats). |
 
 ### Literal `api_key` Refusal

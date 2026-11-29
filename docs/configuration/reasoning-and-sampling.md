@@ -170,6 +170,24 @@ Rules:
 - A quirk never overrides a request parameter already set by the model's `reasoning` or `sampling` controls.
 - Unknown quirk names are skipped with a warning rather than failing the request.
 
+## Retry Budget (`retry`)
+
+The plan: three attempts for the failures an endpoint answered, six for the network failures it never did (a request that hung before it was answered), with a backoff that starts at one second and doubles, capped at the plan's `Retry-After` rule of thirty seconds.
+
+A model that sits behind a provider with slow patches overrides the budget:
+
+```yaml
+models:
+  glm-flash:
+    endpoint: home
+    model_id: glm-flash
+    retry:
+      attempts: 3
+      network_attempts: 6
+```
+
+Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
+
 ## Tool-Calling Modes (`tools_mode`)
 
 `tools_mode` controls how poo advertises tools and parses tool calls for a model:

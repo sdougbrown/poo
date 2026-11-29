@@ -557,6 +557,8 @@ type modelsModel struct {
 	Quirks []string `json:"quirks,omitempty"`
 	// Sampling are the model's own sampling defaults.
 	Sampling poo.Sampling `json:"sampling,omitempty"`
+	// Retry overrides the transport's retry budget.
+	Retry *poo.Retry `json:"retry,omitempty"`
 }
 
 // modelsLayer reads poo's own models file and returns the layer it declares.
@@ -639,6 +641,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 				ReasoningLevels: model.ReasoningLevels,
 				PromptVariant:   model.PromptVariant,
 				Quirks:          model.Quirks,
+				Retry:           model.Retry,
 				Sampling:        model.Sampling,
 			}
 		}

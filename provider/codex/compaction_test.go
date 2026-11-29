@@ -415,7 +415,7 @@ func TestACompactionWithoutAViewFails(t *testing.T) {
 func TestACompactionRequestTheEndpointRefusesFails(t *testing.T) {
 	srv := newServer(t, compactionStream(compactionItem))
 	srv.failRequest(0, http.StatusInternalServerError)
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.MaxAttempts = 1 })
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
 
 	res, err := compactResult(t, tr, compactView())
 	var perr *poo.ProviderError
@@ -567,7 +567,7 @@ func TestACompactionThatEndsWithoutAnAnswerStillReportsTheRequest(t *testing.T) 
 func TestACompactionThatNeverReachedTheEndpointIsNotBilled(t *testing.T) {
 	srv := newServer(t, compactionStream(compactionItem))
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.MaxAttempts = 1
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 1}
 		o.Credentials = func(context.Context) (codex.Credential, error) {
 			return codex.Credential{}, errors.New("the token store holds nothing")
 		}

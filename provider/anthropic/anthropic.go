@@ -61,12 +61,6 @@ type Options struct {
 	// OnAttempt is called for every attempt that failed, so a consumer
 	// can write the attempt to its log.
 	OnAttempt func(Attempt)
-	// MaxAttempts is the number of attempts one request gets. Zero means
-	// the plan's three.
-	MaxAttempts int
-	// Backoff is the wait before the second and the third attempt. Empty
-	// means the plan's one second and then two.
-	Backoff []time.Duration
 	// HTTPClient is the client to use. Nil means a default client.
 	HTTPClient *http.Client
 	// Timeout bounds a whole request, streaming included. Zero means no
@@ -103,7 +97,7 @@ func New(cfg Options) *Transport {
 			IdleConnTimeout:       90 * time.Second,
 		}}
 	}
-	policy := support.DefaultPolicy().With(cfg.MaxAttempts, cfg.Backoff)
+	policy := support.DefaultPolicy().With(cfg.ModelInfo.Retry)
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)

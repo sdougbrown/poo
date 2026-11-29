@@ -3045,3 +3045,32 @@ func TestANegativeTruncationRetryIsRefused(t *testing.T) {
 		t.Errorf("the settings refused it with %q, want the retry's own reason", err)
 	}
 }
+
+func TestAModelRetryOverrideIsReadFromTheSettings(t *testing.T) {
+	document := `version: 1
+endpoints:
+  test:
+    endpoint: http://localhost:4000/v1
+    api_key_env: POO_TEST_KEY
+models:
+  test-model:
+    endpoint: test
+    model_id: test-model
+    retry:
+      attempts: 5
+      network_attempts: 9
+roles:
+  chat: test-model
+`
+	settings, err := config.Parse([]byte(document), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	retry := settings.Models["test-model"].Retry
+	if retry == nil {
+		t.Fatal("the retry override did not decode")
+	}
+	if retry.Attempts != 5 || retry.NetworkAttempts != 9 {
+		t.Errorf("the retry override is %+v, want 5 and 9", *retry)
+	}
+}

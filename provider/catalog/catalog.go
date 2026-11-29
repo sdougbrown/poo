@@ -53,6 +53,7 @@ const (
 	fieldPromptCache     = "prompt_cache"
 	fieldPromptVariant   = "prompt_variant"
 	fieldQuirks          = "quirks"
+	fieldRetry           = "retry"
 )
 
 // The layers the catalog merges, in order.
@@ -423,6 +424,7 @@ func (c *Catalog) Explain(name string) (poo.ModelInfo, []Explanation, error) {
 		{Field: fieldPromptCache, Value: string(info.PromptCache), Layer: source[fieldPromptCache]},
 		{Field: fieldPromptVariant, Value: info.PromptVariant, Layer: source[fieldPromptVariant]},
 		{Field: fieldQuirks, Value: joinStrings(info.Quirks), Layer: source[fieldQuirks]},
+		{Field: fieldRetry, Value: retrySummary(info.Retry), Layer: source[fieldRetry]},
 	}
 	return info, out, nil
 }
@@ -752,6 +754,10 @@ func applyLayer(dst *poo.ModelInfo, source map[string]string, layer string, src 
 		dst.Quirks = src.Quirks
 		source[fieldQuirks] = layer
 	}
+	if src.Retry != nil {
+		dst.Retry = src.Retry
+		source[fieldRetry] = layer
+	}
 }
 
 // warn logs a warning, if the catalog has a logger.
@@ -788,6 +794,19 @@ func joinStrings(values []string) string {
 	out := values[0]
 	for _, value := range values[1:] {
 		out += ", " + value
+	}
+	return out
+}
+
+// retrySummary renders a model's retry override for the explanation table.
+// Nil means the plan's own, which is not a field a layer set.
+func retrySummary(retry *poo.Retry) string {
+	if retry == nil {
+		return ""
+	}
+	out := fmt.Sprintf("attempts: %d", retry.Attempts)
+	if retry.NetworkAttempts > 0 {
+		out += fmt.Sprintf(", network attempts: %d", retry.NetworkAttempts)
 	}
 	return out
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/pootest"
@@ -374,8 +373,7 @@ func TestTheRecordedUsageCountsEveryAttempt(t *testing.T) {
 			srv := newServer(t, append(tc.failures, answer)...)
 			opts := sessionOptions(t, srv.URL, sink)
 			tr := newTransport(srv.URL, func(o *codex.Options) {
-				o.MaxAttempts = 3
-				o.Backoff = []time.Duration{time.Millisecond, time.Millisecond}
+				o.ModelInfo.Retry = &poo.Retry{Attempts: 3}
 			})
 			opts.Transport = tr
 			session, err := poo.New(opts)

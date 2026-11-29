@@ -231,6 +231,9 @@ type Model struct {
 	// PromptVariant selects the prompt sections' variant text the model
 	// renders in, the model family's among them.
 	PromptVariant string `json:"prompt_variant,omitempty"`
+	// Retry overrides the transport's retry budget. Nil means the plan's
+	// own.
+	Retry *poo.Retry `json:"retry,omitempty"`
 }
 
 // Decider are the decider's settings.

@@ -2385,6 +2385,7 @@ func (s *Settings) CatalogSettings() catalog.Settings {
 			ReasoningLevels: model.ReasoningLevels,
 			PromptVariant:   model.PromptVariant,
 			Quirks:          model.Quirks,
+			Retry:           model.Retry,
 			Sampling:        sampling(s.Sampling[name]),
 		}
 	}

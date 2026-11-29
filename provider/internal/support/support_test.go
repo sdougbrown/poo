@@ -297,18 +297,18 @@ func TestTheMillisecondWaitIsCappedByThePolicy(t *testing.T) {
 }
 
 // TestThePolicyTakesTheConsumersOverrides covers the configuration a consumer
-// names. A consumer that sets an attempt count or a backoff gets it, and one
-// that names neither keeps the plan's.
+// names. A consumer that sets an attempt count gets it, and one that
+// names neither keeps the plan's.
 func TestThePolicyTakesTheConsumersOverrides(t *testing.T) {
 	base := support.DefaultPolicy()
-	override := base.With(5, []time.Duration{10 * time.Millisecond, 20 * time.Millisecond})
+	override := base.With(&poo.Retry{Attempts: 5, NetworkAttempts: 9})
 	if override.Attempts != 5 {
 		t.Errorf("the attempts are %d, want the consumer's five", override.Attempts)
 	}
-	if len(override.Backoff) != 2 || override.Backoff[0] != 10*time.Millisecond {
-		t.Errorf("the backoff is %v, want the consumer's", override.Backoff)
+	if override.NetworkAttempts != 9 {
+		t.Errorf("the network budget is %d, want the consumer's nine", override.NetworkAttempts)
 	}
-	if kept := base.With(0, nil); kept.Attempts != 3 || len(kept.Backoff) != 2 || kept.Backoff[0] != time.Second {
+	if kept := base.With(&poo.Retry{}); kept.Attempts != 3 || kept.NetworkAttempts != 6 {
 		t.Errorf("a consumer that names neither lost the defaults: %+v", kept)
 	}
 }

@@ -57,6 +57,9 @@ type ModelInfo struct {
 	Temperature TempMode `json:"temperature,omitempty"`
 	// PromptCache is how the model's prompt cache is used.
 	PromptCache CacheMode `json:"prompt_cache,omitempty"`
+	// Retry overrides the transport's retry budget. Nil means the plan's
+	// own.
+	Retry *Retry `json:"retry,omitempty"`
 	// PromptVariant selects the prompt sections' variant text.
 	PromptVariant string `json:"prompt_variant,omitempty"`
 	// Quirks are the named quirk profiles the transport applies, in order.
@@ -131,6 +134,19 @@ type Sampling struct {
 	TopP        *float64 `json:"top_p,omitempty"`
 	TopK        *float64 `json:"top_k,omitempty"`
 	MinP        *float64 `json:"min_p,omitempty"`
+}
+
+// Retry is a model's retry budget override.
+//
+// A zero field means the plan's own value for it.
+type Retry struct {
+	// Attempts is the number of attempts one request gets.
+	Attempts int `json:"attempts,omitempty"`
+	// NetworkAttempts is the attempt budget for a network failure: a
+	// request that failed before the endpoint answered it. A network
+	// failure is the one kind where the transport may be the slow party,
+	// so it gets a deeper budget than the other retryable kinds.
+	NetworkAttempts int `json:"network_attempts,omitempty"`
 }
 
 // ToolCalling is how a model makes tool calls.
