@@ -15,7 +15,8 @@ func TestThePromptSectionIsTheGuidance(t *testing.T) {
 
 	for _, want := range []string{
 		"fresh shell",
-		"Background processes are killed when the command returns",
+		"the command returns",
+		"A command ending in a bare `&` becomes a background job",
 		`"background": true`,
 		`"timeout" in milliseconds, capped at the configured bash timeout or 10 minutes`,
 	} {

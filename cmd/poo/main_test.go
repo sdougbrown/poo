@@ -386,7 +386,7 @@ func TestTheSystemPromptStatesTheOperatingContract(t *testing.T) {
 		"fresh shell",
 		"narrow reads",
 		"Done means",
-		"Background processes are killed",
+		"A command ending in a bare `&` becomes a background job",
 	} {
 		if !strings.Contains(prompt, needle) {
 			t.Errorf("the prompt does not mention %q", needle)
