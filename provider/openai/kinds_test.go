@@ -357,10 +357,14 @@ func TestATransportTimeoutIsANetworkFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	// The timeout is per attempt and the network budget is deep, so the
+	// budget is pinned small: the test covers the failure's kind, not the
+	// plan's patience.
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Timeout:  30 * time.Millisecond,
+		Endpoint:  srv.URL,
+		Model:     "m",
+		Timeout:   30 * time.Millisecond,
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
