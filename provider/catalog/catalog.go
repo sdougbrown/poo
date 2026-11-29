@@ -54,7 +54,6 @@ const (
 	fieldPromptCache     = "prompt_cache"
 	fieldPromptVariant   = "prompt_variant"
 	fieldQuirks          = "quirks"
-	fieldRetry           = "retry"
 )
 
 // The layers the catalog merges, in order.
@@ -425,7 +424,21 @@ func (c *Catalog) Explain(name string) (poo.ModelInfo, []Explanation, error) {
 		{Field: fieldPromptCache, Value: string(info.PromptCache), Layer: source[fieldPromptCache]},
 		{Field: fieldPromptVariant, Value: info.PromptVariant, Layer: source[fieldPromptVariant]},
 		{Field: fieldQuirks, Value: joinStrings(info.Quirks), Layer: source[fieldQuirks]},
-		{Field: fieldRetry, Value: retrySummary(info.Retry), Layer: source[fieldRetry]},
+	}
+	if info.Retry != nil {
+		if info.Retry.Attempts > 0 {
+			out = append(out, Explanation{Field: "retry.attempts", Value: itoa(info.Retry.Attempts), Layer: source["retry.attempts"]})
+		}
+		if info.Retry.NetworkAttempts > 0 {
+			out = append(out, Explanation{Field: "retry.network_attempts", Value: itoa(info.Retry.NetworkAttempts), Layer: source["retry.network_attempts"]})
+		}
+		if len(info.Retry.BackoffMS) > 0 {
+			waits := make([]string, len(info.Retry.BackoffMS))
+			for i, ms := range info.Retry.BackoffMS {
+				waits[i] = fmt.Sprintf("%dms", ms)
+			}
+			out = append(out, Explanation{Field: "retry.backoff_ms", Value: strings.Join(waits, ", "), Layer: source["retry.backoff_ms"]})
+		}
 	}
 	return info, out, nil
 }
@@ -762,15 +775,17 @@ func applyLayer(dst *poo.ModelInfo, source map[string]string, layer string, src 
 		}
 		if src.Retry.Attempts > 0 {
 			merged.Attempts = src.Retry.Attempts
+			source["retry.attempts"] = layer
 		}
 		if src.Retry.NetworkAttempts > 0 {
 			merged.NetworkAttempts = src.Retry.NetworkAttempts
+			source["retry.network_attempts"] = layer
 		}
 		if len(src.Retry.BackoffMS) > 0 {
 			merged.BackoffMS = src.Retry.BackoffMS
+			source["retry.backoff_ms"] = layer
 		}
 		dst.Retry = &merged
-		source[fieldRetry] = layer
 	}
 }
 

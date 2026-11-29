@@ -897,14 +897,55 @@ func TestTheExplainNamesTheBackoffOverride(t *testing.T) {
 	}
 	var row string
 	for _, e := range explanations {
-		if e.Field == "retry" {
+		if e.Field == "retry.backoff_ms" {
 			row = e.Value
 		}
 	}
-	if !strings.Contains(row, "backoff: 500ms, 1000ms") {
-		t.Errorf("the retry row is %q, want the named backoff", row)
+	if !strings.Contains(row, "500ms, 1000ms") {
+		t.Errorf("the backoff row is %q, want the named waits", row)
 	}
 	if info.Retry == nil || len(info.Retry.BackoffMS) != 2 {
 		t.Errorf("the model info's retry is %+v, want the named backoff", info.Retry)
+	}
+}
+
+func TestTheRetryAttributionIsPerField(t *testing.T) {
+	// The explanation table's job is showing which layer set what. A
+	// curated layer that tunes the attempts beside a settings layer that
+	// tunes the network budget reports each value from its own layer —
+	// not both from the last one that touched the retry override.
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{NetworkAttempts: 9},
+	}
+	c := catalog.New(catalog.Options{
+		Settings: settings,
+		File: catalog.FileSettings{
+			Models: map[string]catalog.ModelSettings{
+				"gemma4": {
+					Endpoint: "grace",
+					ModelID:  "gemma4",
+					Retry:    &poo.Retry{Attempts: 5},
+				},
+			},
+		},
+	})
+	_, explanations, err := c.Explain("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	rows := map[string]string{}
+	for _, e := range explanations {
+		if strings.HasPrefix(e.Field, "retry.") {
+			rows[e.Field] = e.Layer
+		}
+	}
+	if rows["retry.attempts"] != catalog.LayerModelsFile {
+		t.Errorf("attempts attributed to %q, want the models file's layer", rows["retry.attempts"])
+	}
+	if rows["retry.network_attempts"] != catalog.LayerSettings {
+		t.Errorf("network attempts attributed to %q, want the settings' layer", rows["retry.network_attempts"])
 	}
 }
