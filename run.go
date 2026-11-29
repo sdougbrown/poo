@@ -47,6 +47,11 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	s.mu.Unlock()
 
 	runID, err := s.start(ctx, text, TriggerPrompt, note)
+	// The seam the prompt-release race is tested at: the run has
+	// returned, and the admission reservation still stands. A result
+	// that queues here is skipped by the idle pump's busy guard, and
+	// only the release below can act on it.
+	s.raceHook("prompt-release")
 	s.mu.Lock()
 	s.reserved = false
 	s.mu.Unlock()

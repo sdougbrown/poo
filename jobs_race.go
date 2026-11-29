@@ -36,6 +36,11 @@ type JobRaceHooks struct {
 	// BeforeWake is called after a wake has taken the session's
 	// reservation and before it starts its run.
 	BeforeWake func()
+	// BeforePromptRelease is called after a prompt's run has returned
+	// and before the prompt clears the admission reservation. A result
+	// that queues here sees the session without a run under the
+	// reservation.
+	BeforePromptRelease func()
 	// BeforeRunStart is called after a run has taken the session's
 	// reservation and before the run is installed.
 	BeforeRunStart func()
@@ -99,6 +104,10 @@ func (s *Session) raceHook(name string) {
 	case "wake":
 		if hooks.BeforeWake != nil {
 			hooks.BeforeWake()
+		}
+	case "prompt-release":
+		if hooks.BeforePromptRelease != nil {
+			hooks.BeforePromptRelease()
 		}
 	case "start":
 		if hooks.BeforeRunStart != nil {
