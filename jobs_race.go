@@ -10,9 +10,10 @@ const raceWaitBudget = 5 * time.Second
 // The seams the job races are tested at.
 //
 // A race is tested at a boundary, and a boundary is reached by a hook
-// the test controls. The hooks are the seams the jobs stage's races
-// need: one before the run enters the waiting state, one at the
-// finalization's input check, and one before the commit point.
+// the test controls. The struct's fields are the seams, and the struct
+// is the authoritative list. The wake path grew the first three: the
+// wait, the finalization's input check, and the commit point. The
+// later races added the rest.
 //
 // The hooks are part of the core's surface on purpose: a consumer that
 // wants to test a race of its own needs the same seams.
@@ -37,14 +38,18 @@ type JobRaceHooks struct {
 	// reservation and before it starts its run.
 	BeforeWake func()
 	// BeforePromptRelease is called after a prompt's run has returned
-	// and before the prompt clears the admission reservation. A result
-	// that queues here sees the session without a run under the
-	// reservation.
+	// and before the prompt clears the admission reservation. The run
+	// may still be settling on its own goroutine. A hook that queues
+	// a result under the reservation waits for the runless session
+	// first. A result queued while the run is installed joins that
+	// run instead of stranding.
 	BeforePromptRelease func()
 	// BeforeResumeRelease is called after a resumed run has returned
-	// and before the resumption clears the admission reservation. A
-	// result that queues here sees the session without a run under the
-	// reservation.
+	// and before the resumption clears the admission reservation. The
+	// run may still be settling on its own goroutine. A hook that
+	// queues a result under the reservation waits for the runless
+	// session first. A result queued while the run is installed joins
+	// that run instead of stranding.
 	BeforeResumeRelease func()
 	// BeforeRunStart is called after a run has taken the session's
 	// reservation and before the run is installed.
