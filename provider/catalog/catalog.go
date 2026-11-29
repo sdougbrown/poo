@@ -827,31 +827,6 @@ func joinStrings(values []string) string {
 	return out
 }
 
-// retrySummary renders a model's retry override for the explanation table.
-// Nil means the plan's own, which is not a field a layer set. A zero field
-// means the plan's value too, so it renders no number that would contradict
-// the budget the transport actually spends.
-func retrySummary(retry *poo.Retry) string {
-	if retry == nil {
-		return ""
-	}
-	var parts []string
-	if retry.Attempts > 0 {
-		parts = append(parts, fmt.Sprintf("attempts: %d", retry.Attempts))
-	}
-	if retry.NetworkAttempts > 0 {
-		parts = append(parts, fmt.Sprintf("network attempts: %d", retry.NetworkAttempts))
-	}
-	if len(retry.BackoffMS) > 0 {
-		waits := make([]string, len(retry.BackoffMS))
-		for i, ms := range retry.BackoffMS {
-			waits[i] = fmt.Sprintf("%dms", ms)
-		}
-		parts = append(parts, "backoff: "+strings.Join(waits, ", "))
-	}
-	return strings.Join(parts, ", ")
-}
-
 // itoa renders an int for an explanation.
 func itoa(v int) string { return fmt.Sprintf("%d", v) }
 
