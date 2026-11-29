@@ -1513,3 +1513,93 @@ func TestTheDeepseekCacheHitCountIsRead(t *testing.T) {
 	}
 	t.Fatal("the stream held no usage report")
 }
+
+func TestAnExplicitZeroDeepseekCacheHitCountIsRead(t *testing.T) {
+	// The official DeepSeek API reports zero when nothing was served
+	// from the cache. A zero is a count, not an absence, so the usage
+	// report carries it as a zero rather than leaving the count unknown.
+	body := chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`) +
+		chunk(`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"prompt_cache_hit_tokens":0}}`) + done
+
+	srv := newSSEServer(t, body)
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+
+	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	for _, ev := range events {
+		if ev.Kind == "usage" && ev.Usage != nil {
+			if ev.Usage.CacheReadTokens == nil {
+				t.Fatal("the usage report has no cache-read count")
+			}
+			if *ev.Usage.CacheReadTokens != 0 {
+				t.Errorf("the cache-read count is %d, want the 0 the endpoint reported", *ev.Usage.CacheReadTokens)
+			}
+			return
+		}
+	}
+	t.Fatal("the stream held no usage report")
+}
+
+func TestAnAbsentDeepseekCacheHitCountLeavesTheCountUnknown(t *testing.T) {
+	// An endpoint that reports no cache count at all leaves the
+	// count unknown, the way a server that speaks the details object
+	// and sends neither does.
+	body := chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`) +
+		chunk(`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8}}`) + done
+
+	srv := newSSEServer(t, body)
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+
+	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	for _, ev := range events {
+		if ev.Kind == "usage" && ev.Usage != nil {
+			if ev.Usage.CacheReadTokens != nil {
+				t.Errorf("the cache-read count is %d, want none", *ev.Usage.CacheReadTokens)
+			}
+			return
+		}
+	}
+	t.Fatal("the stream held no usage report")
+}
+
+func TestTheDetailsObjectWinsOverTheDeepseekTopLevelCount(t *testing.T) {
+	// A server that speaks both words reports the same count twice.
+	// The details object is the one the reader reads first, so its
+	// number is the one the usage report carries.
+	body := chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`) +
+		chunk(`{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":8,"prompt_tokens_details":{"cached_tokens":48},"prompt_cache_hit_tokens":96}}`) + done
+
+	srv := newSSEServer(t, body)
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+
+	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	for _, ev := range events {
+		if ev.Kind == "usage" && ev.Usage != nil {
+			if ev.Usage.CacheReadTokens == nil {
+				t.Fatal("the usage report has no cache-read count")
+			}
+			if *ev.Usage.CacheReadTokens != 48 {
+				t.Errorf("the cache-read count is %d, want the details object's 48", *ev.Usage.CacheReadTokens)
+			}
+			return
+		}
+	}
+	t.Fatal("the stream held no usage report")
+}

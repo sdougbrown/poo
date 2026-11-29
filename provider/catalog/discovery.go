@@ -460,16 +460,22 @@ func (n *tokenCount) UnmarshalJSON(data []byte) error {
 //   - LiteLLM's max_input_tokens and max_output_tokens;
 //   - OpenRouter's context_length and top_provider, which carries its own
 //     context_length and max_completion_tokens;
-//   - vLLM's max_model_len.
+//   - vLLM's max_model_len;
+//   - the official DeepSeek API's top-level names for the same fields:
+//     context_window, input_modalities and effort.supported_levels.
 //
-// The output limit is the first of limit.output, max_output_tokens and
-// top_provider.max_completion_tokens. The context limit is the first of
-// limit.context, context_length, top_provider.context_length and
-// max_model_len. The input limit is the largest prompt the endpoint takes,
-// which can be under the context: the first of limit.input and
-// max_input_tokens. A field the endpoint does not send stays unknown. A
-// server that does not serve the list answers with an error, and the probe
-// reports that the shape is not there.
+// The output limit is the first of limit.output, max_output_tokens,
+// top_provider.max_completion_tokens and the top-level max_completion_tokens
+// the official DeepSeek API and Baseten name. The context limit is the
+// first of limit.context, context_length, top_provider.context_length,
+// max_model_len and context_window. The input limit is the largest prompt
+// the endpoint takes, which can be under the context: the first of
+// limit.input and max_input_tokens. The input modalities are the first of
+// input_modalities and modalities.input, and the effort levels the first
+// of effort.supported_levels and capabilities.reasoning.effort. A field
+// the endpoint does not send stays unknown. A server that does not serve
+// the list answers with an error, and the probe reports that the shape is
+// not there.
 func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint Endpoint, key string) (map[string]Discovered, error) {
 	body, err := c.get(ctx, client, openAIBase(endpoint.Endpoint)+"/models", endpoint, key)
 	if err != nil {

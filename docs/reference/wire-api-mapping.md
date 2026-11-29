@@ -67,7 +67,7 @@ thinking block's signature).
 | C5 | `{"role":"tool","tool_call_id":"call_1","content":"out"}` | `Message{Role:tool, Origin:tool, Content:[{kind:tool_result, tool_call_id:"call_1", name:"bash", text:"out"}]}` | the same message | **yes**, except the two fields the wire has no room for: the tool's `name` (read back from the matching call) and `is_error` (conveyed in the text) |
 | C6 | `delta.reasoning_content` (a server extension, not in the spec) | `Content{kind:thinking, text}` | dropped | **no** — Chat Completions has no field that carries thinking back. The model keeps the thinking in the view; the request loses it. |
 | C7 | `delta.tool_calls[]` fragments | `Content{kind:tool_call}` | reassembled | **yes** |
-| C8 | `usage.prompt_tokens`, `usage.completion_tokens`, `usage.prompt_tokens_details.cached_tokens` | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes** |
+| C8 | `usage.prompt_tokens`, `usage.completion_tokens`, `usage.prompt_tokens_details.cached_tokens`, `usage.prompt_cache_hit_tokens` | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes** — the cache read is `prompt_tokens_details.cached_tokens` when the details object is present, and `prompt_cache_hit_tokens` (the official DeepSeek API's own words for the same count) when it is not |
 | C9 | `finish_reason: "stop"｜"length"｜"tool_calls"` | `FinishReason` | the same | **yes** |
 | C10 | `tools[].function.{name,description,parameters}` | `ToolSpec{Name, Description, Schema}` | the same | **yes** |
 | C11 | `{"role":"assistant","content":null,"refusal":"…"}` — a refusal is a **top-level string** on the message, not a content part | `Content{kind:text}` | a plain string | **no** — see *Scope decisions* |

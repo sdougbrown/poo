@@ -133,14 +133,32 @@ func TestAWelcomeWithNoChatModelStopsWhenDeclined(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "4\ntypesafe-key\nn\n")
+	withStdin(t, "6\ntypesafe-key\nn\n")
 	var stdout, stderr bytes.Buffer
 
 	if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
 		t.Fatalf("the flow finished after the re-sign-in was declined")
 	}
-	if strings.Count(stderr.String(), "Sign in with:") != 1 {
-		t.Errorf("the flow's output is %q, want one sign-in list before the decline", stderr.String())
+	if !strings.Contains(stderr.String(), "no model in the catalog serves chat") {
+		t.Errorf("the flow's output is %q, want the no-chat-model refusal that stalls the flow", stderr.String())
+	}
+	dir, err := config.UserConfigDir()
+	if err != nil {
+		t.Fatalf("the user config directory is not resolvable here: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, config.SettingsFileName)); !os.IsNotExist(err) {
+		t.Errorf("the flow wrote a settings file on a declined re-sign-in")
+	}
+	path, err := config.DefaultAuthFile()
+	if err != nil {
+		t.Fatalf("the default credential file is not resolvable here: %v", err)
+	}
+	credential, err := auth.Credentials{Path: path}.Read(auth.Typesafe)
+	if err != nil {
+		t.Fatalf("the credential file holds no TypeSafe credential: %v", err)
+	}
+	if credential.Key != "typesafe-key" {
+		t.Errorf("the stored TypeSafe credential is %q, want the key the sign-in wrote", credential.Key)
 	}
 }
 
@@ -359,16 +377,16 @@ func TestAWelcomeRefusesWhatIsNotAnAnswer(t *testing.T) {
 		refused(t, "", "nothing was chosen")
 	})
 	t.Run("a word at the model picker", func(t *testing.T) {
-		refused(t, "3\noc-key\nlater\n", "no model was chosen")
+		refused(t, "5\noc-key\nlater\n", "no model was chosen")
 	})
 	t.Run("a number outside the models", func(t *testing.T) {
-		refused(t, "3\noc-key\n9\n", "no model was chosen")
+		refused(t, "5\noc-key\n9\n", "no model was chosen")
 	})
 	t.Run("no answer at the profile picker", func(t *testing.T) {
 		isolatedConfigHome(t)
 		noAmbientKeys(t)
 		t.Setenv("POO_SETTINGS", "")
-		withStdin(t, "3\noc-key\n1\n")
+		withStdin(t, "5\noc-key\n1\n")
 		var stdout, stderr bytes.Buffer
 		if _, ok := runWelcome(defaultsFor(t), &stdout, &stderr); ok {
 			t.Fatalf("the flow finished on an answer that never came")
