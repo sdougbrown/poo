@@ -596,3 +596,48 @@ func TestTheResizeBurstKeepsTheWholeStreamOnScreen(t *testing.T) {
 		}
 	}
 }
+
+// TestASealedStallLaysTheTailOutAtTheLiveWidth covers the seal-time
+// width adoption: the stall is latched through stallForResize, which
+// reads no width, so the renderer's width stays stale while the
+// terminal moves; the run then settles before the debounced rebuild,
+// and the seal's write is the block's last paint. The body must lay
+// out at the live width, or the rows wrap at the stale one and the
+// pane scrolls the head off the region.
+func TestASealedStallLaysTheTailOutAtTheLiveWidth(t *testing.T) {
+	vt := vt10x.New(vt10x.WithSize(40, 12))
+	l := aLayout(t, vt, 40, 12)
+	l.getSize = func() (int, int, bool) {
+		cols, rows := vt.Size()
+		return cols, rows, true
+	}
+	live := 40
+	r := &renderer{out: vt, term: true, layout: l, width: 40, wrap: 38}
+	r.liveWidth = func() int { return live }
+	r.armPalette(func() string { return styles.DarkStyle })
+
+	// The stream paints, the stall latches on the winch alone, and the
+	// terminal grows while the paint is stopped: no width adoption has
+	// run when the seal arrives.
+	for i := 0; i < 12; i++ {
+		r.streamDelta("m1", "thinking", "thought"+itoa(i)+"| ")
+		if i%4 == 3 {
+			r.paintPending()
+		}
+	}
+	r.stallForResize()
+	vt.Resize(60, 20)
+	live = 60
+	r.streamDelta("m1", "thinking", "and it settles.")
+	r.finish()
+
+	// Every word shows once, laid out at the live width: two words to
+	// the row would mean the seal wrapped at the stale width.
+	screen := vt.String()
+	for i := 0; i < 12; i++ {
+		marker := "thought" + itoa(i) + "|"
+		if n := strings.Count(screen, marker); n != 1 {
+			t.Fatalf("%q shows %d time(s) after the seal:\\n%s", marker, n, screen)
+		}
+	}
+}

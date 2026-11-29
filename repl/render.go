@@ -500,6 +500,14 @@ func (r *renderer) clearStall() {
 // painting stops until the resize lays them out again. When the width
 // moves, wrap and markdown renderer move with it here.
 func (r *renderer) stalledNow() bool {
+	return r.adoptLiveWidth()
+}
+
+// adoptLiveWidth moves the width, the wrap and the markdown renderer to
+// the terminal's live size, and reports that it moved: the same rule
+// whether the caller is mid-stream (stalledNow) or sealing a stalled
+// block whose last paint the debounce never rebuilt.
+func (r *renderer) adoptLiveWidth() bool {
 	if r.layout != nil {
 		if w, _, changed := r.layout.sizeChanged(); changed {
 			if w > 4 && w != r.width {
@@ -672,6 +680,11 @@ func (r *renderer) finish() {
 		return
 	}
 	if r.block.stalled {
+		// The stall was a resize the debounce has not rebuilt yet, and
+		// the seal's write is the last paint this block gets: adopt the
+		// terminal's live width before the body renders, or the rows
+		// wrap at the stale width and the pane scrolls the head off.
+		r.adoptLiveWidth()
 		if body := r.pendingBody(); body != "" {
 			r.layout.clearPreview()
 			r.layout.write(body)
