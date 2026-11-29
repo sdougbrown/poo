@@ -147,6 +147,10 @@ type Retry struct {
 	// failure is the one kind where the transport may be the slow party,
 	// so it gets a deeper budget than the other retryable kinds.
 	NetworkAttempts int `json:"network_attempts,omitempty"`
+	// BackoffMS is the wait between attempts, in milliseconds, doubling
+	// along the list the way the plan's own schedule does. Empty means
+	// the plan's schedule.
+	BackoffMS []int `json:"backoff_ms,omitempty"`
 }
 
 // ToolCalling is how a model makes tool calls.

@@ -756,7 +756,20 @@ func applyLayer(dst *poo.ModelInfo, source map[string]string, layer string, src 
 		source[fieldQuirks] = layer
 	}
 	if src.Retry != nil {
-		dst.Retry = src.Retry
+		merged := poo.Retry{}
+		if dst.Retry != nil {
+			merged = *dst.Retry
+		}
+		if src.Retry.Attempts > 0 {
+			merged.Attempts = src.Retry.Attempts
+		}
+		if src.Retry.NetworkAttempts > 0 {
+			merged.NetworkAttempts = src.Retry.NetworkAttempts
+		}
+		if len(src.Retry.BackoffMS) > 0 {
+			merged.BackoffMS = src.Retry.BackoffMS
+		}
+		dst.Retry = &merged
 		source[fieldRetry] = layer
 	}
 }

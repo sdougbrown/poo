@@ -261,7 +261,7 @@ func TestACancellationDuringTheBackoffEndsTheRun(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{500, 500}}},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -325,7 +325,7 @@ func TestTheRetryAfterOverridesTheBackoff(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		OnAttempt: func(a openai.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -367,7 +367,7 @@ func TestTheAttemptsAreReported(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		OnAttempt: func(a openai.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -416,7 +416,7 @@ func TestTheRequestHearsTheAttempts(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 
 	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
@@ -518,7 +518,7 @@ func TestAStoppedWaitDoesNotClaimARetry(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{500, 500}}},
 	})
 	var mu sync.Mutex
 	var attempts []poo.Attempt

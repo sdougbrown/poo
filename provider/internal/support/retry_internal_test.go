@@ -149,8 +149,7 @@ func TestTheNetworkBudgetNeverShortensTheOthers(t *testing.T) {
 
 // TestTheRetryOverrideReachesThePolicy covers the configuration: a model
 // that names an override gets it, and a model that names nothing keeps
-// the plan's own. A network budget below the request budget cannot
-// happen: the request budget is the floor.
+// the plan's own.
 func TestTheRetryOverrideReachesThePolicy(t *testing.T) {
 	policy := DefaultPolicy().With(&poo.Retry{Attempts: 2, NetworkAttempts: 8})
 	if policy.Attempts != 2 {
@@ -186,5 +185,39 @@ func TestTheRetryOverrideReachesThePolicy(t *testing.T) {
 	if pinned.Attempts != 1 || pinned.NetworkAttempts != 1 {
 		t.Errorf("an override that names attempts alone got %d and %d, want 1 and 1",
 			pinned.Attempts, pinned.NetworkAttempts)
+	}
+}
+
+// TestTheOverrideCarriesABackoff covers the backoff override: a model
+// that names milliseconds waits milliseconds, so a test that fails on
+// purpose does not sleep the plan's real schedule.
+func TestTheOverrideCarriesABackoff(t *testing.T) {
+	policy := DefaultPolicy().With(&poo.Retry{
+		Attempts:  3,
+		BackoffMS: []int{1, 1},
+	})
+	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
+	for _, c := range []struct {
+		attempt int
+		want    time.Duration
+	}{
+		{1, time.Millisecond},
+		{2, time.Millisecond},
+	} {
+		wait, ok := policy.Delay(c.attempt, server)
+		if !ok {
+			t.Errorf("attempt %d is not retried, want a wait", c.attempt)
+			continue
+		}
+		if wait != c.want {
+			t.Errorf("the wait after attempt %d is %v, want %v", c.attempt, wait, c.want)
+		}
+	}
+
+	// A model that names no backoff keeps the plan's schedule.
+	quiet := DefaultPolicy().With(&poo.Retry{Attempts: 3})
+	wait, _ := quiet.Delay(1, server)
+	if wait != time.Second {
+		t.Errorf("the plan backoff became %v, want one second", wait)
 	}
 }

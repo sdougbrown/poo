@@ -68,6 +68,13 @@ func (p Policy) With(retry *poo.Retry) Policy {
 	case retry.Attempts > 0:
 		p.NetworkAttempts = retry.Attempts
 	}
+	if len(retry.BackoffMS) > 0 {
+		backoff := make([]time.Duration, len(retry.BackoffMS))
+		for i, ms := range retry.BackoffMS {
+			backoff[i] = time.Duration(ms) * time.Millisecond
+		}
+		p.Backoff = backoff
+	}
 	return p
 }
 

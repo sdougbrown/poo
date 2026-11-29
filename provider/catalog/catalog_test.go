@@ -844,3 +844,38 @@ func TestASettingsModelWithoutARetryKeepsThePlanDefault(t *testing.T) {
 		t.Errorf("the model carries a retry override %+v, want none", *info.Retry)
 	}
 }
+
+func TestTheRetryLayersMergeFieldByField(t *testing.T) {
+	// The documented rule for a model's fields: a layer that names a field
+	// sets it, and one that names none keeps the earlier layers'. A models
+	// file that tunes the network budget beside a settings model that
+	// tunes the attempt budget keeps both.
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{Attempts: 5},
+	}
+	c := catalog.New(catalog.Options{
+		Settings: settings,
+		File: catalog.FileSettings{
+			Models: map[string]catalog.ModelSettings{
+				"gemma4": {
+					Endpoint: "grace",
+					ModelID:  "gemma4",
+					Retry:    &poo.Retry{NetworkAttempts: 9},
+				},
+			},
+		},
+	})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry == nil {
+		t.Fatal("the merged model carries no retry override")
+	}
+	if info.Retry.Attempts != 5 || info.Retry.NetworkAttempts != 9 {
+		t.Errorf("the merged retry is %+v, want 5 and 9", *info.Retry)
+	}
+}
