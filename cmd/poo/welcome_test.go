@@ -29,7 +29,7 @@ func defaultsFor(t *testing.T) *config.Settings {
 // own fixtures wake.
 func noAmbientKeys(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OLLAMA_API_KEY", "OPENCODE_API_KEY", "TYPESAFE_API_KEY"} {
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OLLAMA_API_KEY", "DEEPSEEK_API_KEY", "BASETEN_API_KEY", "OPENCODE_API_KEY", "TYPESAFE_API_KEY"} {
 		t.Setenv(key, "")
 	}
 }
@@ -98,7 +98,7 @@ func TestAWelcomeRecoversFromASignInWithNoChatModel(t *testing.T) {
 	isolatedConfigHome(t)
 	noAmbientKeys(t)
 	t.Setenv("POO_SETTINGS", "")
-	withStdin(t, "4\ntypesafe-key\ny\n3\nopencode-key\n1\n\n")
+	withStdin(t, "6\ntypesafe-key\ny\n5\nopencode-key\n1\n\n")
 	var stdout, stderr bytes.Buffer
 
 	path, ok := runWelcome(defaultsFor(t), &stdout, &stderr)

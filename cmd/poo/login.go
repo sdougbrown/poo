@@ -32,6 +32,22 @@ var ollamaCloud = auth.Flow{
 	Method:   auth.MethodKey,
 }
 
+// deepseek is the official DeepSeek API's way in: an API key the platform
+// issues.
+var deepseek = auth.Flow{
+	Name:     "DeepSeek",
+	Provider: auth.Deepseek,
+	Method:   auth.MethodKey,
+}
+
+// baseten is the Baseten inference provider's way in: an API key the
+// dashboard issues.
+var baseten = auth.Flow{
+	Name:     "Baseten",
+	Provider: auth.Baseten,
+	Method:   auth.MethodKey,
+}
+
 // opencode is the third way in: an OpenCode Console key, which the pay-as-you-go
 // and the Go endpoints both read.
 var opencode = auth.Flow{
@@ -55,7 +71,7 @@ var probeClient *http.Client
 
 // logins are the sign-ins this command offers, in the order the picker shows them.
 func logins() []auth.Flow {
-	return []auth.Flow{auth.CodexLogin, ollamaCloud, opencode, typesafe}
+	return []auth.Flow{auth.CodexLogin, ollamaCloud, deepseek, baseten, opencode, typesafe}
 }
 
 // loginOptions are the flags of `poo login`.
