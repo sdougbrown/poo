@@ -66,6 +66,4 @@ Keep `docs/` in sync in the same PR that changes user-facing behavior:
 
 ## Testing
 
-A rerun does not fix a flaky CI failure. Reproduce it, name the flaky test, and harden it in place: deterministic ordering, no sleeps, pinned time and ports.
-
-These tests are known to flake and still await hardening: `feeds_fault_test.go` (TestAServerFaultReportSpeaksForTheServer, TestResubscribingASuspendedFeedStartsItAgain), the REPL resize test, and `delivery_settle_test.go`. A known flake gets one rerun attempt; if it fails again, file the failure for hardening.
+A rerun does not fix a flaky CI failure. Reproduce it, name the flaky test, and harden it in place: deterministic ordering, no sleeps, pinned time and ports. A known flake gets one rerun attempt; if it fails again, file the failure for hardening.
