@@ -3,7 +3,7 @@ Bash:
 - Every bash call runs in a fresh shell. A cd, an exported variable or a background job from one call is gone by the next one. Use absolute paths, or start each command where you want it.
 - A command runs where the call starts it: `cd build && make` changes the directory for that call only, and `ls` on its own lists the working directory.
 - A command ending in a bare `&` becomes a background job; its result arrives later as a message.
-- Other background processes are killed when the command returns.
+- Any other process the command leaves running is killed when the command returns, inside a job too.
 - A foreground call can pass "timeout" in milliseconds, capped at the configured bash timeout or 10 minutes. A background call runs under the job timeout instead (30 minutes by default), so long work belongs there.
 - Work that has to keep running belongs in a background call. Pass "background": true and the call runs asynchronously, returning at once; the result arrives later as a message.
 - Long output is truncated with the middle elided. Use grep/sed/head/tail to inspect narrower ranges.
