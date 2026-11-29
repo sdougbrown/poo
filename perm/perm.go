@@ -246,7 +246,7 @@ func New(opts Options) (*Policy, error) {
 			}
 			return nil, fmt.Errorf("perm: rule %d matches %q by substrings, and the tool has no primary argument a substring could match", i, rule.Tool)
 		}
-		if rule.CommandPrefix != "" && refusedPrefix(rule.CommandPrefix) {
+		if rule.CommandPrefix != "" && urlnorm.RefusedPrefix(rule.CommandPrefix) {
 			warnings = append(warnings, fmt.Sprintf("the rule %d's prefix for %q spells a URL the prefix grammar refuses; it matches only values that compare as text", i, rule.Tool))
 		}
 	}
@@ -532,12 +532,7 @@ func (r Rule) matchesCommand(info poo.ToolCallInfo) bool {
 	if !ok {
 		return false
 	}
-	if canonical, ok := urlnorm.Canonical(value); ok {
-		if prefix, ok := urlnorm.CanonicalPrefix(canonical, r.CommandPrefix); ok {
-			return urlnorm.WithinHost(canonical, prefix)
-		}
-	}
-	return strings.HasPrefix(value, r.CommandPrefix)
+	return urlnorm.PrefixMatches(value, r.CommandPrefix)
 }
 
 // matchesContains reports whether the call's primary argument carries
@@ -790,35 +785,6 @@ func Warning(policy *Policy, askers []Asker) string {
 			policy.chain.fallback))
 	}
 	return strings.Join(messages, "; ")
-}
-
-// refusedPrefix reports whether the URL grammar refuses the prefix.
-// The grammar refuses an authority that carries userinfo, a scheme
-// outside http and https, and a URL the canonical form cannot take. A
-// prefix that spells no URL at all — a command, a path — is not
-// refused; it compares as text.
-func refusedPrefix(prefix string) bool {
-	_, rest, hasScheme := strings.Cut(prefix, "://")
-	if !hasScheme && strings.ContainsFunc(prefix, unicode.IsSpace) {
-		// Text that carries whitespace spells no URL: a command or a
-		// sentence compares as text, whatever it contains.
-		return false
-	}
-	authority := prefix
-	if hasScheme {
-		authority = rest
-	}
-	// The authority ends at the first slash, question mark, or hash.
-	// Past one of those, an @ is a path, a query, or a fragment — not
-	// userinfo.
-	authority, _, _ = strings.Cut(authority, "/")
-	authority, _, _ = strings.Cut(authority, "?")
-	authority, _, _ = strings.Cut(authority, "#")
-	if strings.Contains(authority, "@") {
-		return true
-	}
-	_, ok := urlnorm.CanonicalPrefix("https://example.com/", prefix)
-	return !ok
 }
 
 // anyCanAnswer reports whether any asker in the chain may answer an
