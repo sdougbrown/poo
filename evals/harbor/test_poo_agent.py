@@ -766,10 +766,20 @@ class RealHarborBaseAgentTests(unittest.TestCase):
     def test_the_capability_declaration_holds_against_real_harbor(self) -> None:
         # The unit tests run against the stub, whose AgentCapabilities swallows
         # any keyword, so a mistyped declaration would pass them all. Assert
-        # the flag against the real class this module may have imported.
+        # the flag against the real class this module may have imported, and
+        # on an instance: if the base class ever shadowed the class attribute
+        # with its own, the instance is what Harbor would read.
         capabilities = poo_agent_module.AgentCapabilities(reasoning_effort=True)
         self.assertTrue(capabilities.reasoning_effort)
         self.assertTrue(PooAgent.capabilities.reasoning_effort)
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = PooAgent(
+                logs_dir=Path(tmp) / "logs",
+                model_name="openai/gpt-4o",
+                endpoint="http://localhost:4000/v1",
+                model_id="gpt-4o",
+            )
+            self.assertTrue(agent.capabilities.reasoning_effort)
 
 
 if __name__ == "__main__":
