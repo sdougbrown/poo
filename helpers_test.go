@@ -262,12 +262,18 @@ type namedTool struct {
 	echoTool
 	// name is the tool's name.
 	name string
+	// schema overrides the echo schema when a test needs the tool to take
+	// the arguments a real tool of that name takes.
+	schema json.RawMessage
 }
 
 // Spec describes the tool under its own name.
 func (t *namedTool) Spec() poo.ToolSpec {
 	spec := t.echoTool.Spec()
 	spec.Name = t.name
+	if len(t.schema) > 0 {
+		spec.Schema = t.schema
+	}
 	return spec
 }
 

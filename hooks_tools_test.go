@@ -177,6 +177,18 @@ func (p *policyCounter) BeforeTool(poo.HookContext, poo.ToolCallInfo) (poo.ToolD
 	return poo.Allow(), nil
 }
 
+// readSchema is the vocabulary of the fake read tool: a path, and the
+// window the real tool also takes. A probe's arguments are held to it the
+// way a call's are, so the fake has to speak the language the tests probe
+// with.
+var readSchema = json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"},"text":{"type":"string"},"n":{"type":"integer"},"offset":{"type":"integer"}},"additionalProperties":false}`)
+
+// fakeRead is a tool named read that takes a path, so a probe of it is
+// validated the way a probe of the real tool is.
+func fakeRead(result string) *namedTool {
+	return &namedTool{name: "read", schema: readSchema, echoTool: echoTool{result: result}}
+}
+
 // probeOptions builds the options for a session whose tools include a
 // probeable read tool and the model's echo tool.
 func probeOptions(t *testing.T, tr poo.ChatTransport, sink poo.RecordSink, echo *echoTool, read *namedTool) poo.Options {
@@ -203,7 +215,7 @@ func countEvents(s *poo.Session, name poo.EventName) int {
 // carries a caller that runs the read tool, and a probe leaves the run's
 // own records, events, asks and counts untouched.
 func TestHookContextOffersWorkingDirAndAReadOnlyProbe(t *testing.T) {
-	read := &namedTool{name: "read", echoTool: echoTool{result: "the tree's files"}}
+	read := fakeRead("the tree's files")
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
 		{text: "done"},
@@ -300,7 +312,7 @@ func TestHookContextOffersWorkingDirAndAReadOnlyProbe(t *testing.T) {
 // leaves the model's streak where it was, so the model's second call
 // counts its two calls and the probes it ran count nothing.
 func TestAProbeLeavesTheDoomLoopsCountersAlone(t *testing.T) {
-	read := &namedTool{name: "read", echoTool: echoTool{result: "the tree's files"}}
+	read := fakeRead("the tree's files")
 	again := []byte(`{"path":"go.mod"}`)
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{{CallID: "c1", Name: "read", Arguments: again}}},
@@ -397,11 +409,12 @@ func (c *callerCapture) Caller() poo.ReadOnlyToolCaller {
 func TestAProbeStopsWithItsHookAndItsSession(t *testing.T) {
 	t.Run("the hook's deadline", func(t *testing.T) {
 		ended := make(chan error, 1)
-		read := &namedTool{name: "read", echoTool: echoTool{call: func(ctx context.Context) (poo.ToolResult, error) {
+		read := fakeRead("")
+		read.call = func(ctx context.Context) (poo.ToolResult, error) {
 			<-ctx.Done()
 			ended <- ctx.Err()
 			return poo.ToolResult{}, ctx.Err()
-		}}}
+		}
 		hook := newDetachedProbeHook("read")
 		tr := scripted([]fakeResponse{
 			{calls: []poo.ToolCall{{CallID: "c1", Name: "read", Arguments: []byte(`{"path":"go.mod"}`)}}},
@@ -436,12 +449,13 @@ func TestAProbeStopsWithItsHookAndItsSession(t *testing.T) {
 	t.Run("the session's close", func(t *testing.T) {
 		started := make(chan struct{})
 		ended := make(chan error, 1)
-		read := &namedTool{name: "read", echoTool: echoTool{call: func(ctx context.Context) (poo.ToolResult, error) {
+		read := fakeRead("")
+		read.call = func(ctx context.Context) (poo.ToolResult, error) {
 			close(started)
 			<-ctx.Done()
 			ended <- ctx.Err()
 			return poo.ToolResult{}, ctx.Err()
-		}}}
+		}
 		hook := newDetachedProbeHook("read")
 		tr := scripted([]fakeResponse{
 			{calls: []poo.ToolCall{{CallID: "c1", Name: "read", Arguments: []byte(`{"path":"go.mod"}`)}}},
@@ -493,7 +507,7 @@ func TestAProbeRefusesEveryToolThatCouldAct(t *testing.T) {
 		"done":   {name: "done", echoTool: echoTool{result: "done"}},
 	}
 	sink := &recordingSink{}
-	opts := probeOptions(t, scripted([]fakeResponse{{text: "done"}}), sink, &echoTool{result: "the effect"}, &namedTool{name: "read", echoTool: echoTool{result: "read"}})
+	opts := probeOptions(t, scripted([]fakeResponse{{text: "done"}}), sink, &echoTool{result: "the effect"}, fakeRead("read"))
 	for name, tool := range tools {
 		opts.Tools[name] = tool
 		opts.ToolOrder = append(opts.ToolOrder, name)
@@ -529,12 +543,14 @@ func TestAProbeRefusesEveryToolThatCouldAct(t *testing.T) {
 // does, so an invalid request never reaches the tool's Prepare.
 func TestAProbeValidatesItsArgumentsBeforePreparing(t *testing.T) {
 	prepareErr := errors.New("the tool prepared the call")
-	read := &namedTool{name: "read", echoTool: echoTool{prepareErr: prepareErr}}
-	// A background-capable tool makes the session compile its argument
-	// schemas, which is the validator both a call and a probe answer to.
-	opts := probeOptions(t, scripted([]fakeResponse{{text: "done"}}), &recordingSink{}, &echoTool{result: "the effect", background: poo.BackgroundAllowed}, read)
-	invalid := newProbeHook("read", `{"text":`)
-	valid := newProbeHook("read", `{"text":"one"}`)
+	read := fakeRead("")
+	read.prepareErr = prepareErr
+	// The session compiles every tool's schema, so the validator a model's
+	// call answers to is the one a probe answers to, with no background
+	// tool needed to switch it on.
+	opts := probeOptions(t, scripted([]fakeResponse{{text: "done"}}), &recordingSink{}, &echoTool{result: "the effect"}, read)
+	invalid := newProbeHook("read", `{"path":`)
+	valid := newProbeHook("read", `{"path":"go.mod"}`)
 	opts.SessionStart = []poo.SessionStartHook{invalid, valid}
 	newTestSession(t, opts)
 
@@ -566,7 +582,7 @@ func TestAProbeTruncatesItsOutput(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			read := &namedTool{name: "read", echoTool: echoTool{result: tt.result}}
+			read := fakeRead(tt.result)
 			opts := probeOptions(t, scripted([]fakeResponse{{text: "done"}}), &recordingSink{}, &echoTool{result: "the effect"}, read)
 			hook := newProbeHook("read", `{"path":"go.mod"}`)
 			opts.SessionStart = []poo.SessionStartHook{hook}
@@ -593,9 +609,10 @@ func TestAProbeTruncatesItsOutput(t *testing.T) {
 // on the hook's own goroutine, where nothing else recovers it, so a tool
 // that panics comes back to the hook as an error and the run finishes.
 func TestAProbeSurvivesAToolThatPanics(t *testing.T) {
-	read := &namedTool{name: "read", echoTool: echoTool{call: func(context.Context) (poo.ToolResult, error) {
+	read := fakeRead("")
+	read.call = func(context.Context) (poo.ToolResult, error) {
 		panic("the tool came apart")
-	}}}
+	}
 	hook := newProbeHook("read", `{"path":"go.mod"}`)
 	opts := probeOptions(t, scripted([]fakeResponse{{text: "done"}}), &recordingSink{}, &echoTool{result: "the effect"}, read)
 	opts.SessionStart = []poo.SessionStartHook{hook}
