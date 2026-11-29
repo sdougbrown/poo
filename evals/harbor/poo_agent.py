@@ -77,8 +77,9 @@ KNOWN_PROVIDERS: dict[str, tuple[str, str]] = {
 DEFAULT_CONTEXT_LIMIT = 131072
 DEFAULT_BIN_TARGET = "/usr/local/bin/poo"
 
-# The paths a task image may already carry a CA bundle on. Go reads
-# SSL_CERT_FILE first and then these.
+# The paths a task image may already carry a CA bundle on. Setting
+# SSL_CERT_FILE replaces the default bundle list rather than adding to it,
+# so the image's own paths below are consulted only when it is unset.
 CONTAINER_CA_PATHS = (
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
