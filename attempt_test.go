@@ -179,7 +179,7 @@ func TestTheRealTransportReportsItsAttempts(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -207,7 +207,7 @@ func TestTheFailedRequestKeepsEveryAttempt(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -268,7 +268,7 @@ func TestARetriedAttemptsUsageIsCounted(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -322,7 +322,7 @@ func TestTheMessageDeltaNamesTheAttempt(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}},
 	})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 	runSession(t, s, "hi")
@@ -417,7 +417,7 @@ func TestAnInterruptDuringTheRetryWait(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{500, 500}}},
 	})
 	sink := &recordingSink{}
 	opts := testOptions(t, tr, &echoTool{}, sink)

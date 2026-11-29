@@ -63,7 +63,7 @@ func TestTheRecordedEmptyTurnIsRecovered(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 
@@ -88,7 +88,7 @@ func TestAServerThatKeepsSendingTheEmptyTurnSettles(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 

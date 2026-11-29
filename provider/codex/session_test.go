@@ -373,7 +373,7 @@ func TestTheRecordedUsageCountsEveryAttempt(t *testing.T) {
 			srv := newServer(t, append(tc.failures, answer)...)
 			opts := sessionOptions(t, srv.URL, sink)
 			tr := newTransport(srv.URL, func(o *codex.Options) {
-				o.ModelInfo.Retry = &poo.Retry{Attempts: 3}
+				o.ModelInfo.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 			})
 			opts.Transport = tr
 			session, err := poo.New(opts)

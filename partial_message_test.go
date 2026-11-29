@@ -41,7 +41,7 @@ func TestThePartialAssistantMessageAfterADeltaIsRecorded(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	tool := &echoTool{}
 	sink := &recordingSink{}
@@ -92,7 +92,7 @@ func TestTheAttemptAfterADeltaKeepsItsKind(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -140,7 +140,7 @@ func TestTheNextRunPairsABrokenStreamsCallsWithResults(t *testing.T) {
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer srv.Close()
-	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}}})
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}}})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 	runSession(t, s, "hi")
 	runSession(t, s, "again")
