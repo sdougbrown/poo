@@ -782,5 +782,46 @@ class RealHarborBaseAgentTests(unittest.TestCase):
             self.assertTrue(agent.capabilities.reasoning_effort)
 
 
+    def test_an_unknown_option_is_refused(self) -> None:
+        # A mistyped --ak would otherwise be silently ignored and the run
+        # would proceed with defaults: an eval-scale misconfiguration no one
+        # sees.
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError) as ctx:
+                PooAgent.parse_options({"max_outpt": 8192})
+            self.assertIn("max_outpt", str(ctx.exception))
+
+    def test_the_known_options_validate(self) -> None:
+        options = PooAgent.parse_options(
+            {
+                "endpoint": "http://localhost:4000/v1",
+                "model_id": "gpt-4o",
+                "context_limit": 65536,
+                "reasoning_effort": "low",
+                "max_turns": 40,
+            }
+        )
+        self.assertIsNotNone(options)
+        self.assertEqual(options.endpoint, "http://localhost:4000/v1")
+        self.assertEqual(options.model_id, "gpt-4o")
+        self.assertEqual(options.context_limit, 65536)
+        self.assertEqual(options.reasoning_effort, "low")
+        self.assertEqual(options.max_turns, 40)
+
+    def test_an_agent_instance_still_takes_the_same_kwargs(self) -> None:
+        # The options model validates the kwargs; the constructor still reads
+        # them, so the two surfaces must accept the same names.
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = PooAgent(
+                logs_dir=Path(tmp) / "logs",
+                model_name="openai/gpt-4o",
+                poo_bin=str(Path(tmp) / "poo"),
+                max_output=8192,
+                truncation_retries=2,
+            )
+            self.assertEqual(agent.max_output, 8192)
+            self.assertEqual(agent.truncation_retries, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
