@@ -154,6 +154,12 @@ func message(m poo.Message) (Message, []ContentPart, error) {
 
 	if text.Len() > 0 {
 		cm.Content = text.String()
+	} else if cm.Role == string(poo.RoleAssistant) && len(calls) == 0 {
+		// An assistant message with neither content nor tool calls is out of
+		// spec: the API only makes content optional when tool_calls are
+		// present, and a strict server answers the bare message with a 400.
+		// A thinking-only turn lands here, so send an empty string.
+		cm.Content = ""
 	}
 	cm.ToolCalls = calls
 	parts, err := attachmentParts(attachments)
