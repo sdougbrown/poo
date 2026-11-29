@@ -29,6 +29,7 @@ import (
 	"github.com/sdougbrown/poo/profile/code"
 	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/skill"
 	"github.com/sdougbrown/poo/tool/bash"
@@ -3072,6 +3073,47 @@ roles:
 	}
 	if retry.Attempts != 5 || retry.NetworkAttempts != 9 {
 		t.Errorf("the retry override is %+v, want 5 and 9", *retry)
+	}
+
+	// The override carries into the catalog's layer: the settings' models
+	// copy it, so a run the settings build sees the budget.
+	carried := settings.CatalogSettings().Models["test-model"].Retry
+	if carried == nil {
+		t.Fatal("the catalog layer carries no retry override")
+	}
+	if carried.Attempts != 5 || carried.NetworkAttempts != 9 {
+		t.Errorf("the carried retry override is %+v, want 5 and 9", *carried)
+	}
+}
+
+func TestAModelRetryOverrideInAModelsFileReachesTheCatalog(t *testing.T) {
+	dir := t.TempDir()
+	models := filepath.Join(dir, config.ModelsFileName)
+	if err := os.WriteFile(models, []byte(`endpoints:
+  home:
+    endpoint: http://127.0.0.1:1/v1
+    models:
+      m:
+        retry:
+          attempts: 7
+`), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	document := "version: 1\nmodels_file: " + models + "\n"
+	settings, err := config.Parse([]byte(document), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	c := catalog.New(settings.CatalogOptions())
+	info, err := c.Resolve("home/m")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry == nil {
+		t.Fatal("the models file's retry override did not reach the model info")
+	}
+	if info.Retry.Attempts != 7 {
+		t.Errorf("the resolved retry override is %+v, want attempts 7", *info.Retry)
 	}
 }
 
