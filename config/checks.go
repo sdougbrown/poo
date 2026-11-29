@@ -138,6 +138,15 @@ func (s *Settings) checkValues() error {
 				Message: "models." + name + ".retry.network_attempts must not be negative",
 			}
 		}
+		for i, ms := range model.Retry.BackoffMS {
+			if ms < 0 {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   fmt.Sprintf("models.%s.retry.backoff_ms[%d]", name, i),
+					Message: fmt.Sprintf("models.%s.retry.backoff_ms[%d] must not be negative", name, i),
+				}
+			}
+		}
 	}
 	if err := s.checkHooks(); err != nil {
 		return err

@@ -10,10 +10,11 @@ import (
 
 // The retry policy, on its own.
 //
-// Three attempts per request, the first try and two retries,
-// with a backoff of one second and then two. A rate limit is worth
-// another attempt only when the endpoint asked for a wait of thirty
-// seconds or less, and a rejection never is.
+// Three attempts per request for the failures an endpoint answered, six
+// for the network failures it never did. The backoff doubles along the
+// plan's list: one second, then two, four, eight and sixteen. A rate
+// limit is worth another attempt only when the endpoint asked for a
+// wait of thirty seconds or less, and a rejection never is.
 
 // TestTheBackoffIsOneSecondThenTwo covers the backoff.
 func TestTheBackoffIsOneSecondThenTwo(t *testing.T) {

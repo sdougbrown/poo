@@ -3083,6 +3083,7 @@ func TestANegativeModelRetryIsRefused(t *testing.T) {
 	}{
 		{"attempts", "attempts: -1", "models.test-model.retry.attempts"},
 		{"network_attempts", "network_attempts: -1", "models.test-model.retry.network_attempts"},
+		{"backoff_ms", "backoff_ms: [500, -1]", "models.test-model.retry.backoff_ms[1]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			document := `version: 1
