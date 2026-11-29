@@ -460,16 +460,22 @@ func (n *tokenCount) UnmarshalJSON(data []byte) error {
 //   - LiteLLM's max_input_tokens and max_output_tokens;
 //   - OpenRouter's context_length and top_provider, which carries its own
 //     context_length and max_completion_tokens;
-//   - vLLM's max_model_len.
+//   - vLLM's max_model_len;
+//   - the official DeepSeek API's top-level names for the same fields:
+//     context_window, input_modalities and effort.supported_levels.
 //
-// The output limit is the first of limit.output, max_output_tokens and
-// top_provider.max_completion_tokens. The context limit is the first of
-// limit.context, context_length, top_provider.context_length and
-// max_model_len. The input limit is the largest prompt the endpoint takes,
-// which can be under the context: the first of limit.input and
-// max_input_tokens. A field the endpoint does not send stays unknown. A
-// server that does not serve the list answers with an error, and the probe
-// reports that the shape is not there.
+// The output limit is the first of limit.output, max_output_tokens,
+// top_provider.max_completion_tokens and the top-level max_completion_tokens
+// the official DeepSeek API and Baseten name. The context limit is the
+// first of limit.context, context_length, top_provider.context_length,
+// max_model_len and context_window. The input limit is the largest prompt
+// the endpoint takes, which can be under the context: the first of
+// limit.input and max_input_tokens. The input modalities are the first of
+// input_modalities and modalities.input, and the effort levels the first
+// of effort.supported_levels and capabilities.reasoning.effort. A field
+// the endpoint does not send stays unknown. A server that does not serve
+// the list answers with an error, and the probe reports that the shape is
+// not there.
 func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint Endpoint, key string) (map[string]Discovered, error) {
 	body, err := c.get(ctx, client, openAIBase(endpoint.Endpoint)+"/models", endpoint, key)
 	if err != nil {
@@ -495,7 +501,10 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 				ContextLength       tokenCount `json:"context_length"`
 				MaxCompletionTokens tokenCount `json:"max_completion_tokens"`
 			} `json:"top_provider"`
-			Capabilities struct {
+			// The official DeepSeek API and Baseten name the completion cap
+			// at the entry's top level.
+			MaxCompletionTokens tokenCount `json:"max_completion_tokens"`
+			Capabilities        struct {
 				Tools struct {
 					Supported *bool `json:"supported"`
 				} `json:"tools"`
@@ -506,6 +515,13 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 			Modalities struct {
 				Input []string `json:"input"`
 			} `json:"modalities"`
+			// The official DeepSeek API's own words for the same fields,
+			// at the entry's top level.
+			ContextWindow   tokenCount `json:"context_window"`
+			InputModalities []string   `json:"input_modalities"`
+			Effort          struct {
+				SupportedLevels []string `json:"supported_levels"`
+			} `json:"effort"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
@@ -517,12 +533,21 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 			continue
 		}
 		reasoning := item.Capabilities.Reasoning.Effort
+		if len(item.Effort.SupportedLevels) > 0 {
+			// The official DeepSeek API names the levels at the entry's top
+			// level, and its effort parameter takes one of them.
+			reasoning = item.Effort.SupportedLevels
+		}
+		inputs := item.Modalities.Input
+		if len(item.InputModalities) > 0 {
+			inputs = item.InputModalities
+		}
 		model := Discovered{
 			ModelID:     item.ID,
 			InputLimit:  int(cmp.Or(item.Limit.Input, item.MaxInputTokens)),
 			MaxOutput:   int(cmp.Or(item.Limit.Output, item.MaxOutputTokens, item.TopProvider.MaxCompletionTokens)),
 			PrefixCache: item.PrefixCaching,
-			Inputs:      modalities(item.Modalities.Input),
+			Inputs:      modalities(inputs),
 		}
 		if len(reasoning) > 0 {
 			// The model takes a level as the effort parameter, and the levels
@@ -536,7 +561,10 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 		// The limit object wins when the list carries one; max_model_len is
 		// the plain shape's answer, read only when nothing else names the
 		// context.
-		model.ContextLimit = int(cmp.Or(item.Limit.Context, item.ContextLength, item.TopProvider.ContextLength, item.MaxModelLen))
+		model.ContextLimit = int(cmp.Or(item.Limit.Context, item.ContextLength, item.TopProvider.ContextLength, item.MaxModelLen, item.ContextWindow))
+		if model.MaxOutput == 0 && item.MaxCompletionTokens > 0 {
+			model.MaxOutput = int(item.MaxCompletionTokens)
+		}
 		if item.Capabilities.Tools.Supported != nil {
 			model.Tools = poo.ToolsNone
 			if *item.Capabilities.Tools.Supported {

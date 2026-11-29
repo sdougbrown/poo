@@ -213,6 +213,8 @@ Sign in to a provider and store the credential in `auth_file` (or poo's default 
 
 - `codex` — OpenAI Codex (browser OAuth sign-in with loopback callback or URL paste fallback)
 - `ollama-cloud` — Ollama Cloud (API key)
+- `deepseek` — DeepSeek (API key)
+- `baseten` — Baseten (API key)
 - `opencode` — OpenCode (API key)
 - `typesafe` — TypeSafe (API key)
 

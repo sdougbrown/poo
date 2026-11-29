@@ -203,3 +203,18 @@ endpoints:
         ops: [systemone]
         inputs: [text]
         context_limit: 64000
+  deepseek:
+    endpoint: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    models:
+      deepseek-flash: {}
+      deepseek-v4-pro: {}
+  baseten:
+    endpoint: https://inference.baseten.co/v1
+    api_key_env: BASETEN_API_KEY
+    models:
+      zai-org/GLM-5.3: {}
+      zai-org/GLM-5.3-Flash: {}
+      deepseek-ai/DeepSeek-V4.1-Flash-1017: {}
+      meta-models/muse-spark-open: {}
+      moonshotai/Kimi-K3: {}

@@ -60,6 +60,11 @@ type streamChunk struct {
 		PromptTokensDetails *struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
+		// PromptCacheHitTokens is the cache-read count the official
+		// DeepSeek API reports at the usage's top level, in its own
+		// words. An endpoint that speaks the details object above leaves
+		// it absent.
+		PromptCacheHitTokens *int `json:"prompt_cache_hit_tokens"`
 	} `json:"usage"`
 	Error *support.ErrorBody `json:"error"`
 }
@@ -358,8 +363,13 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 			OutputTokens: chunk.Usage.CompletionTokens,
 			TTFTMS:       r.ttft.MS(),
 		}
-		if d := chunk.Usage.PromptTokensDetails; d != nil {
-			cached := d.CachedTokens
+		switch {
+		case chunk.Usage.PromptTokensDetails != nil:
+			cached := chunk.Usage.PromptTokensDetails.CachedTokens
+			u.CacheReadTokens = &cached
+		case chunk.Usage.PromptCacheHitTokens != nil:
+			// The official DeepSeek API's own words for the same count.
+			cached := *chunk.Usage.PromptCacheHitTokens
 			u.CacheReadTokens = &cached
 		}
 		r.usage = u

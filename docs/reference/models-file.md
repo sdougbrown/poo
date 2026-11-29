@@ -126,6 +126,8 @@ poo embeds `config/builtin-models.yaml` in the binary using the exact same `mode
 
 - `openai-codex` (Responses API, `skip_probe: true`)
 - `ollama-cloud` (`OLLAMA_API_KEY`)
+- `deepseek` (`DEEPSEEK_API_KEY`)
+- `baseten` (`BASETEN_API_KEY`)
 - `opencode`, `opencode-go`, `opencode-anthropic`, `opencode-go-anthropic` (`OPENCODE_API_KEY`, `session_header: x-opencode-session`)
 - `typesafe` (`TYPESAFE_API_KEY`, `skip_probe: true`, `instructions_per_question: true`, `ops: [systemone]`)
 

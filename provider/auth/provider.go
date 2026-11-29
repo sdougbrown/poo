@@ -55,6 +55,14 @@ var Codex = Provider{
 // credential `poo login` stores. It has no token endpoint and no account.
 var OllamaCloud = Provider{ID: "ollama-cloud", Kind: KindAPIKey, Env: "OLLAMA_API_KEY"}
 
+// Deepseek is the official DeepSeek API provider: a key, read from the
+// environment or from the credential `poo login` stores.
+var Deepseek = Provider{ID: "deepseek", Kind: KindAPIKey, Env: "DEEPSEEK_API_KEY"}
+
+// Baseten is the Baseten inference provider: a key, read from the environment
+// or from the credential `poo login` stores.
+var Baseten = Provider{ID: "baseten", Kind: KindAPIKey, Env: "BASETEN_API_KEY"}
+
 // Opencode is the OpenCode provider: a key the Console issues, read from the
 // environment or from the credential `poo login` stores. The one key serves both
 // the pay-as-you-go and the Go endpoints, which read the same environment
@@ -77,7 +85,7 @@ var Typesafe = Provider{ID: ProviderTypesafe, Kind: KindAPIKey, Env: "TYPESAFE_A
 // added later is a declaration beside these and not a second list to keep
 // in step.
 func KeyProviders() []Provider {
-	return []Provider{OllamaCloud, Opencode, Typesafe}
+	return []Provider{OllamaCloud, Deepseek, Baseten, Opencode, Typesafe}
 }
 
 // validate reports what a credential is missing, or what it carries that its kind or its

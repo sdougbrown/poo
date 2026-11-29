@@ -73,6 +73,8 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | :--- | :--- | :--- | :--- | :--- |
 | `openai-codex` | `poo login codex` | OAuth (`chatgpt.com/backend-api`) | `responses` | No |
 | `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` | Yes |
+| `deepseek` | `poo login deepseek` | Key / `DEEPSEEK_API_KEY` | `chat_completions` | Yes |
+| `baseten` | `poo login baseten` | Key / `BASETEN_API_KEY` | `chat_completions` | Yes |
 | `opencode` / `opencode-go` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `chat_completions` | Yes |
 | `opencode-anthropic` / `opencode-go-anthropic` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `anthropic_messages` | Yes |
 | `typesafe` | `poo login typesafe` | Key / `TYPESAFE_API_KEY` | Decisions (`ops: [systemone]`) | No |
@@ -145,6 +147,41 @@ Stores an API key for `https://ollama.com/v1` (also reachable via `OLLAMA_API_KE
 ```yaml
 roles:
   chat: ollama-cloud/glm-5.3
+```
+
+### DeepSeek (`deepseek`)
+
+```sh
+poo login deepseek
+```
+
+Stores an API key for `https://api.deepseek.com/v1` (also reachable via `DEEPSEEK_API_KEY`). The endpoint is probed after login, and the record declares the two model ids the official API serves, with no declared limits: the live probe fills in the metadata the API advertises (context window, input modalities, effort levels, and the completion cap):
+
+```yaml
+roles:
+  chat: deepseek/deepseek-flash
+  # Or the pro model:
+  # chat: deepseek/deepseek-v4-pro
+```
+
+The API reports its prompt-cache counts in its own words (`prompt_cache_hit_tokens` at the usage's top level), which the transport reads into the same cache-read accounting an OpenAI-shaped server fills through `prompt_tokens_details`. When the model list advertises effort levels, the probe records the model as effort-controlled and the levels are the ones the list named; when it advertises none, reasoning control stays unknown.
+
+### Baseten (`baseten`)
+
+```sh
+poo login baseten
+```
+
+Stores an API key for `https://inference.baseten.co/v1` (also reachable via `BASETEN_API_KEY`). The endpoint is probed after login, and the record names the five models the FrontierHarness leaderboard runs served, without fields. The probe reads the model metadata the gateway's list advertises — `context_length` and `max_completion_tokens` — and fills in the record; a field it cannot fill is declared by the operator:
+
+```yaml
+models:
+  baseten-model:
+    endpoint: baseten
+    model_id: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    context_limit: 1048576
+    tools_mode: native
+    ops: [chat]
 ```
 
 ### OpenCode (`opencode`, `opencode-go`, and Anthropic Messages siblings)
