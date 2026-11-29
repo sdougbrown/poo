@@ -107,7 +107,7 @@ func TestTheCodexTransportRetriesALockedAuthFile(t *testing.T) {
 		Endpoint:    codex.DefaultEndpoint,
 		Model:       "gpt-6.1-sol",
 		Credentials: codexCredentials(auth.Credentials{Path: path, Wait: 20 * time.Millisecond}),
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo:   poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("the transport sent a request without a credential")
 		})},
@@ -143,7 +143,7 @@ func TestTheCodexTransportDoesNotRetryAnUnreadableAuthFile(t *testing.T) {
 		Endpoint:    codex.DefaultEndpoint,
 		Model:       "gpt-6.1-sol",
 		Credentials: codexCredentials(auth.Credentials{Path: path, Wait: 20 * time.Millisecond}),
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		ModelInfo:   poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("the transport sent a request without a credential")
 		})},
@@ -294,8 +294,8 @@ func TestTheCodexTransportStopsAfterATradedTokenIsNotStored(t *testing.T) {
 			TokenURL: endpoint.URL,
 			Wait:     20 * time.Millisecond,
 		}),
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
-		HTTPClient:  mustNotRunHTTPClient(t),
+		ModelInfo:  poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		HTTPClient: mustNotRunHTTPClient(t),
 	})
 	var attempts []poo.Attempt
 	done := make(chan error, 1)
@@ -371,8 +371,8 @@ func TestTheCodexTransportDoesNotRetryAnUncertainRefresh(t *testing.T) {
 			TokenURL: endpoint.URL,
 			Wait:     20 * time.Millisecond,
 		}),
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
-		HTTPClient:  mustNotRunHTTPClient(t),
+		ModelInfo:  poo.ModelInfo{Retry: &poo.Retry{Attempts: 3}},
+		HTTPClient: mustNotRunHTTPClient(t),
 	})
 	var attempts []poo.Attempt
 	_, _, err := transport.Stream(context.Background(), poo.ChatRequest{

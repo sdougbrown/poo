@@ -41,7 +41,7 @@ type Policy struct {
 // the most.
 func DefaultPolicy() Policy {
 	return Policy{
-		Attempts:       3,
+		Attempts:        3,
 		NetworkAttempts: 6,
 		Backoff: []time.Duration{
 			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
