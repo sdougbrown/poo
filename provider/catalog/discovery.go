@@ -495,7 +495,10 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 				ContextLength       tokenCount `json:"context_length"`
 				MaxCompletionTokens tokenCount `json:"max_completion_tokens"`
 			} `json:"top_provider"`
-			Capabilities struct {
+			// The official DeepSeek API and Baseten name the completion cap
+			// at the entry's top level.
+			MaxCompletionTokens tokenCount `json:"max_completion_tokens"`
+			Capabilities        struct {
 				Tools struct {
 					Supported *bool `json:"supported"`
 				} `json:"tools"`
@@ -553,6 +556,9 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 		// the plain shape's answer, read only when nothing else names the
 		// context.
 		model.ContextLimit = int(cmp.Or(item.Limit.Context, item.ContextLength, item.TopProvider.ContextLength, item.MaxModelLen, item.ContextWindow))
+		if model.MaxOutput == 0 && item.MaxCompletionTokens > 0 {
+			model.MaxOutput = int(item.MaxCompletionTokens)
+		}
 		if item.Capabilities.Tools.Supported != nil {
 			model.Tools = poo.ToolsNone
 			if *item.Capabilities.Tools.Supported {

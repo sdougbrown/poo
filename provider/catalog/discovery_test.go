@@ -1571,6 +1571,7 @@ func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
 		Settings: catalog.Settings{
 			Endpoints: map[string]catalog.EndpointSettings{
 				"deepseek": {Endpoint: server.URL + "/v1"},
+				"baseten":  {Endpoint: server.URL + "/v1"},
 			},
 		},
 		StateDir: t.TempDir(),
@@ -1599,5 +1600,46 @@ func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
 	// A level the model declares passes the reasoning check.
 	if err := flash.CheckReasoning("max"); err != nil {
 		t.Errorf("the level max was refused: %v", err)
+	}
+}
+
+func TestTheProbeReadsTheTopLevelCompletionCapBasetenReports(t *testing.T) {
+	// Baseten names the completion cap at the entry's top level, beside
+	// the context length and the modalities the probe already reads.
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{
+					"id":                    "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+					"context_length":        1048576,
+					"max_completion_tokens": 262144,
+					"input_modalities":      []string{"text", "image"},
+				},
+			},
+		})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"baseten": {Endpoint: server.URL + "/v1"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	info, err := c.Resolve("baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.ContextLimit != 1048576 || info.MaxOutput != 262144 {
+		t.Errorf("the limits are %d/%d, want the reported 1048576/262144", info.ContextLimit, info.MaxOutput)
 	}
 }
