@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/pootest"
@@ -71,8 +72,12 @@ func TestARefusedRunUnderAReservationStillDeliversTheQueue(t *testing.T) {
 	}
 
 	// The release wakes a run, and the run delivers the result the
-	// model reads.
-	res, err := s.Wait(context.Background())
+	// model reads. The wait is bounded like the repo's other run
+	// waits: a run that never settles fails the test instead of
+	// hanging the job.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := s.Wait(ctx)
 	if err != nil {
 		t.Fatalf("waiting for the woken run: %v", err)
 	}
@@ -95,14 +100,16 @@ func TestARefusedRunUnderAReservationStillDeliversTheQueue(t *testing.T) {
 // TestAResumedRunUnderAReservationStillDeliversTheQueue covers the same
 // strand at the resume's release. A result that queues while the
 // resumption's admission reservation stands is skipped by the idle pump's
-// busy guard. The reservation's release must act on the queue.
+// busy guard. The reservation's release must act on the queue. Nothing
+// else can during the window: the settle's pump ran under the
+// reservation, and no run exists to deliver the result.
 //
 // The resumed run settles on its own goroutine while the ResumeRun caller
 // is inside the deferred release. The BeforeResumeRelease hook holds that
 // release until the settle has landed, then queues the result at the
-// strand's window: the session is idle, and the reservation stands. The
-// release is the only actor left to wake the run that delivers the
-// result.
+// strand's window: the session is idle, and the reservation stands. Once
+// the reservation clears, the release and the settle's own pump race for
+// the wake, and either may start the run that delivers the result.
 func TestAResumedRunUnderAReservationStillDeliversTheQueue(t *testing.T) {
 	tool := &resumeTool{name: "echo"}
 	dir := writeResumeLog(t,
@@ -153,8 +160,12 @@ func TestAResumedRunUnderAReservationStillDeliversTheQueue(t *testing.T) {
 	}
 
 	// The release wakes a run, and the run delivers the result the
-	// model reads.
-	res, err := s.Wait(context.Background())
+	// model reads. The wait is bounded like the repo's other run
+	// waits: a run that never settles fails the test instead of
+	// hanging the job.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	res, err := s.Wait(ctx)
 	if err != nil {
 		t.Fatalf("waiting for the woken run: %v", err)
 	}
