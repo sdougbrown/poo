@@ -218,6 +218,48 @@ func TestABareEnvReferenceIsMissing(t *testing.T) {
 	}
 }
 
+// TestAnOptionalEnvReferenceOmitsAbsentVariables covers `env?:NAME`: when the
+// host lookup carries the variable it is forwarded, when absent it is omitted
+// without failing the attempt, and bare `env?:` still fails closed.
+func TestAnOptionalEnvReferenceOmitsAbsentVariables(t *testing.T) {
+	set, err := feed.Load(writeManifest(t, map[string]any{
+		"broker": map[string]any{
+			"command": []string{"true"},
+			"env": map[string]string{
+				"PRESENT": "env?:HOST_PRESENT",
+				"ABSENT":  "env?:HOST_ABSENT",
+				"LITERAL": "fixed",
+			},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("loading the manifests: %v", err)
+	}
+	env, err := set.Specs()[0].ResolveEnvScoped(func(name string) (string, bool) {
+		if name == "HOST_PRESENT" {
+			return "val", true
+		}
+		return "", false
+	}, nil)
+	if err != nil {
+		t.Fatalf("resolving optional env: %v", err)
+	}
+	want := []string{"LITERAL=fixed", "PRESENT=val"}
+	if !slices.Equal(env, want) {
+		t.Errorf("the env is %v, want %v", env, want)
+	}
+
+	bare, err := feed.Load(writeManifest(t, map[string]any{
+		"broker": map[string]any{"command": []string{"true"}, "env": map[string]string{"TOKEN": "env?:"}},
+	}))
+	if err != nil {
+		t.Fatalf("loading bare optional manifest: %v", err)
+	}
+	if _, err := bare.Specs()[0].ResolveEnvScoped(func(string) (string, bool) { return "set", true }, nil); err == nil {
+		t.Fatal("a bare env?: reference resolved")
+	}
+}
+
 // TestASessionReferenceStaysUnresolvedUntilTheAttempt covers a
 // manifest's `session:id`: the load keeps it as a session reference,
 // resolving it needs the session's ID, and a reference to a name the

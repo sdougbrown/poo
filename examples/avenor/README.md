@@ -32,7 +32,7 @@ When the inbox delivers a child's ask, answer it with the feed's `avenor_reply` 
 
 To share an existing local supervisor, set `AVENOR_SOCKET` to its socket path in the feed and each tool entry. The feed will attach to that supervisor instead of starting one.
 
-To link the per-session supervisor into a parent (global) Avenor broker tree so this poo session registers as a peer there, forward `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` in `feeds.json`'s `env` block (`"env:AVENOR_PARENT_BROKER_URL"` and `"env:AVENOR_PARENT_BROKER_TOKEN"`). Note that `env:NAME` requires the variable to be set in the host environment; an unset variable fails feed startup.
+To link the per-session supervisor into a parent (global) Avenor broker tree so this poo session registers as a peer there, export `AVENOR_PARENT_BROKER_URL` and `AVENOR_PARENT_BROKER_TOKEN` in the host environment. `feeds.json` forwards both with `env?:NAME`, so they are passed through when set and omitted cleanly when unset.
 
 ## Nested delegation (orchestrator children)
 

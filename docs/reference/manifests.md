@@ -112,7 +112,7 @@ Top-level envelope:
 |---|---|---|---|
 | `command` | `string[]` | Yes | Non-empty argv executed by the session's executor. |
 | `description` | `string` | No | Description rendered in the jobs prompt. |
-| `env` | `map<string, string>` | No | Added on top of benign env vars. Values: literal, `env:NAME` (scrubbed host env), `session:id`, or `scope:NAME` (must match a declared `scope` field). |
+| `env` | `map<string, string>` | No | Added on top of benign env vars. Values: literal, `env:NAME` (required, scrubbed host env), `env?:NAME` (optional, forwarded when present in scrubbed host env and omitted when absent), `session:id`, or `scope:NAME` (must match a declared `scope` field). |
 | `restart` | `bool` | No | Default `false`. Restart with exponential backoff (`1s` to `60s`, reset after `60s` uptime). Ignored when suspended by a command filter fault. |
 | `on_idle` | `"wake" \| "hold"` | No | Whether inputs wake an idle session. Defaults to `jobs.on_idle` (always-on) or `"hold"` (`optional: true`). |
 | `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. |
@@ -175,7 +175,7 @@ Top-level envelope:
 |---|---|---|---|
 | `description` | `string` | Yes | Shown in the catalog prompt and `find_tool` results. |
 | `command` | `string[]` | Yes | Base argv executed through the session's executor. |
-| `env` | `map<string, string>` | No | Added on top of benign env vars. Supports literals, `env:NAME` (scrubbed host env), and `session:id`. |
+| `env` | `map<string, string>` | No | Added on top of benign env vars. Supports literals, `env:NAME` (required, scrubbed host env), `env?:NAME` (optional, forwarded when present in scrubbed host env and omitted when absent), and `session:id`. |
 | `timeout` | `string` | No | Go duration string (e.g. `"36m"`, `"30s"`) overriding default command timeout. |
 | `inputSchema` | `object` | No | JSON Schema validating model arguments before spawning a process. |
 | `bindings` | `Binding[]` | No | Maps `inputSchema` properties onto argv or stdin. Each entry names `property`, `style` (`positional`, `equals`, `stdin`, `json`, etc.), and optional `flag`. |

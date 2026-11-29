@@ -1331,7 +1331,7 @@ Key fields:
 - Feed name: matches `^[a-z0-9][a-z0-9_-]*$` and must be unique across all loaded feed manifests and MCP resource feeds.
 - `command`: required argv array.
 - `description`: rendered in the jobs prompt so the model knows what each feed provides.
-- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Values may be literals, `env:NAME` (from the scrubbed host environment), `session:id` (the session's native ID, preserved across resumes), or `scope:NAME` (for optional feeds). Unresolved references fail the attempt before the command starts.
+- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Values may be literals, `env:NAME` (required, from the scrubbed host environment), `env?:NAME` (optional, omitted when absent from the scrubbed host environment), `session:id` (the session's native ID, preserved across resumes), or `scope:NAME` (for optional feeds). Unresolved required references fail the attempt before the command starts.
 - `max_pending`: caps undelivered queued inputs for the feed (default `16`). Past the cap, the oldest undelivered input is dropped unread.
 
 See the [Manifests Reference](/reference/manifests#feed-manifests) for the complete schema and validation rules.
@@ -2287,7 +2287,7 @@ Once manifests declare `availability` conditions:
 Every registered command runs where `bash` runs:
 
 - **Executor & sandbox**: Runs through the session's configured executor (local or [bubblewrap](/operations/sandbox)), in the session's working directory unless the manifest fixes a directory.
-- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment, so variables removed by `tools.env.scrub` or excluded by `tools.env.passthrough` are unavailable. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
+- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent), and `env?:NAME` forwards the variable when present and omits it when absent; variables removed by `tools.env.scrub` or excluded by `tools.env.passthrough` are unavailable to both. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
 
@@ -5425,7 +5425,7 @@ Top-level envelope:
 |---|---|---|---|
 | `command` | `string[]` | Yes | Non-empty argv executed by the session's executor. |
 | `description` | `string` | No | Description rendered in the jobs prompt. |
-| `env` | `map<string, string>` | No | Added on top of benign env vars. Values: literal, `env:NAME` (scrubbed host env), `session:id`, or `scope:NAME` (must match a declared `scope` field). |
+| `env` | `map<string, string>` | No | Added on top of benign env vars. Values: literal, `env:NAME` (required, scrubbed host env), `env?:NAME` (optional, forwarded when present in scrubbed host env and omitted when absent), `session:id`, or `scope:NAME` (must match a declared `scope` field). |
 | `restart` | `bool` | No | Default `false`. Restart with exponential backoff (`1s` to `60s`, reset after `60s` uptime). Ignored when suspended by a command filter fault. |
 | `on_idle` | `"wake" \| "hold"` | No | Whether inputs wake an idle session. Defaults to `jobs.on_idle` (always-on) or `"hold"` (`optional: true`). |
 | `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. |
@@ -5488,7 +5488,7 @@ Top-level envelope:
 |---|---|---|---|
 | `description` | `string` | Yes | Shown in the catalog prompt and `find_tool` results. |
 | `command` | `string[]` | Yes | Base argv executed through the session's executor. |
-| `env` | `map<string, string>` | No | Added on top of benign env vars. Supports literals, `env:NAME` (scrubbed host env), and `session:id`. |
+| `env` | `map<string, string>` | No | Added on top of benign env vars. Supports literals, `env:NAME` (required, scrubbed host env), `env?:NAME` (optional, forwarded when present in scrubbed host env and omitted when absent), and `session:id`. |
 | `timeout` | `string` | No | Go duration string (e.g. `"36m"`, `"30s"`) overriding default command timeout. |
 | `inputSchema` | `object` | No | JSON Schema validating model arguments before spawning a process. |
 | `bindings` | `Binding[]` | No | Maps `inputSchema` properties onto argv or stdin. Each entry names `property`, `style` (`positional`, `equals`, `stdin`, `json`, etc.), and optional `flag`. |

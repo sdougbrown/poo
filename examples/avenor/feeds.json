@@ -6,7 +6,9 @@
       "command": ["avenor", "feed", "broker"],
       "env": {
         "AVENOR_BIND_HOST": "poo",
-        "AVENOR_BIND_SESSION": "session:id"
+        "AVENOR_BIND_SESSION": "session:id",
+        "AVENOR_PARENT_BROKER_URL": "env?:AVENOR_PARENT_BROKER_URL",
+        "AVENOR_PARENT_BROKER_TOKEN": "env?:AVENOR_PARENT_BROKER_TOKEN"
       },
       "on_idle": "wake",
       "restart": true

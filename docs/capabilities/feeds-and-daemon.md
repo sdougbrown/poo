@@ -77,7 +77,7 @@ Key fields:
 - Feed name: matches `^[a-z0-9][a-z0-9_-]*$` and must be unique across all loaded feed manifests and MCP resource feeds.
 - `command`: required argv array.
 - `description`: rendered in the jobs prompt so the model knows what each feed provides.
-- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Values may be literals, `env:NAME` (from the scrubbed host environment), `session:id` (the session's native ID, preserved across resumes), or `scope:NAME` (for optional feeds). Unresolved references fail the attempt before the command starts.
+- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Values may be literals, `env:NAME` (required, from the scrubbed host environment), `env?:NAME` (optional, omitted when absent from the scrubbed host environment), `session:id` (the session's native ID, preserved across resumes), or `scope:NAME` (for optional feeds). Unresolved required references fail the attempt before the command starts.
 - `max_pending`: caps undelivered queued inputs for the feed (default `16`). Past the cap, the oldest undelivered input is dropped unread.
 
 See the [Manifests Reference](/reference/manifests#feed-manifests) for the complete schema and validation rules.
