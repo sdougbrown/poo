@@ -353,6 +353,21 @@ type Compiled struct {
 	Idempotent bool
 }
 
+// CommandProbe returns the name of the first probe that runs a command,
+// and reports whether the hook has one.
+//
+// It is the one definition of "this hook runs a command", so a caller
+// that builds an executor for it and a caller that asks whether running
+// it again repeats an operator's command cannot disagree.
+func (c *Compiled) CommandProbe() (string, bool) {
+	for _, probe := range c.Context.Probes {
+		if probe.Tool == nil && len(probe.Command) > 0 {
+			return probe.Name, true
+		}
+	}
+	return "", false
+}
+
 // CompiledStep is a step with its question compiled and its answers
 // checked against that question.
 type CompiledStep struct {

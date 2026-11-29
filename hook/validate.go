@@ -98,7 +98,7 @@ func Validate(name string, spec Spec) (*Compiled, error) {
 	if err := checkGraph(name, spec); err != nil {
 		return nil, err
 	}
-	return &Compiled{
+	compiled := &Compiled{
 		Name:              name,
 		Point:             spec.Point,
 		Match:             copyMatch(spec.Match),
@@ -110,8 +110,13 @@ func Validate(name string, spec Spec) (*Compiled, error) {
 		OnError:           policyOrOpen(spec.OnError),
 		OnUncertain:       policyOrOpen(spec.OnUncertain),
 		FailClosedMessage: spec.FailClosedMessage,
-		Idempotent:        commandProbes(spec) == 0,
-	}, nil
+	}
+	// A hook that runs no command is safe to run again, and the one
+	// accessor below is what says so: nothing else asks the probes
+	// separately.
+	_, runsCommand := compiled.CommandProbe()
+	compiled.Idempotent = !runsCommand
+	return compiled, nil
 }
 
 // policyFields pairs a policy key with the field the generated check
@@ -565,17 +570,6 @@ func policyOrOpen(policy FailurePolicy) FailurePolicy {
 		return FailOpen
 	}
 	return policy
-}
-
-// commandProbes counts the probes that run a subprocess.
-func commandProbes(spec Spec) int {
-	count := 0
-	for _, probe := range spec.Context.Probes {
-		if len(probe.Command) > 0 {
-			count++
-		}
-	}
-	return count
 }
 
 // copyMatch copies the matcher, so a change to the spec does not reach
