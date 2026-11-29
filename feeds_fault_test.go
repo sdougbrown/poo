@@ -3,6 +3,7 @@ package poo_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -268,9 +269,26 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run the report landed in: %v", err)
 	}
-	// The second call starts the suspended instance again rather than
-	// leaving it down.
-	runSession(t, s, "start it again")
+	// The second call starts the suspended instance again. The wake
+	// that carried the report can still be admitting when the prompt
+	// arrives, because the pump holds the reservation until the run
+	// installs. A busy refusal is that race, not a broken session:
+	// wait for the busy run to settle, then prompt again.
+	for {
+		_, err := s.Prompt(context.Background(), "start it again")
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, poo.ErrBusy) {
+			t.Fatalf("starting the run: %v", err)
+		}
+		waitFor(t, "the busy run to settle", func() bool {
+			return s.State() == poo.StateSettled
+		})
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the second run: %v", err)
+	}
 	waitForSink(t, sink, "the instance's second attempt", func() bool { return len(feedStarts(sink)) >= 2 })
 	result := toolResults(sink, poo.SubscribeFeedToolName)
 	if len(result) != 2 || result[1].IsError {
