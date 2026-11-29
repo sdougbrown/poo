@@ -63,3 +63,9 @@ Keep `docs/` in sync in the same PR that changes user-facing behavior:
    - `--kind agent-instruction` for `AGENTS.md`
    Resolve all enforced findings (such as the 25-word sentence limit).
 8. **Rebuild & regenerate `llms.txt`:** Run `npm --prefix docs run docs:build`. This regenerates `docs/public/llms.txt` and `docs/public/llms-full.txt` and fails on dead internal links. Commit the updated `llms.txt` and `llms-full.txt` alongside your doc changes.
+
+## Testing
+
+A rerun does not fix a flaky CI failure. Reproduce it, name the flaky test, and harden it in place: deterministic ordering, no sleeps, pinned time and ports.
+
+These tests are known to flake and still await hardening: `feeds_fault_test.go` (TestAServerFaultReportSpeaksForTheServer, TestResubscribingASuspendedFeedStartsItAgain), the REPL resize test, and `delivery_settle_test.go`. A known flake gets one rerun attempt; if it fails again, file the failure for hardening.
