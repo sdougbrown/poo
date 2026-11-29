@@ -508,9 +508,9 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 			} `json:"modalities"`
 			// The official DeepSeek API's own words for the same fields,
 			// at the entry's top level.
-			ContextWindow    tokenCount `json:"context_window"`
-			InputModalities  []string   `json:"input_modalities"`
-			Effort           struct {
+			ContextWindow   tokenCount `json:"context_window"`
+			InputModalities []string   `json:"input_modalities"`
+			Effort          struct {
 				SupportedLevels []string `json:"supported_levels"`
 			} `json:"effort"`
 		} `json:"data"`
