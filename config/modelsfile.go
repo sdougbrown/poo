@@ -627,6 +627,9 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 			if err != nil {
 				return catalog.FileSettings{}, err
 			}
+			if model.Retry != nil && (model.Retry.Attempts < 0 || model.Retry.NetworkAttempts < 0) {
+				return catalog.FileSettings{}, fmt.Errorf("the model %s names a negative retry budget: retry.attempts and retry.network_attempts must not be negative", name+"/"+id)
+			}
 			out.Models[name+"/"+id] = catalog.ModelSettings{
 				Endpoint:        name,
 				ModelID:         modelID,

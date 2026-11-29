@@ -172,7 +172,7 @@ Rules:
 
 ## Retry Budget (`retry`)
 
-The plan: three attempts for the failures an endpoint answered, six for the network failures it never did (a request that hung before it was answered), with a backoff that starts at one second and doubles, capped at the plan's `Retry-After` rule of thirty seconds.
+The plan bounds two budgets. Failures the endpoint answered get three attempts. Network failures get six: a request that hung before it was answered says nothing about the next attempt's odds, and there the transport itself may be the slow party. The backoff starts at one second and doubles. A `Retry-After` overrides the backoff, capped at thirty seconds; a limit that asks for longer settles the run.
 
 A model that sits behind a provider with slow patches overrides the budget:
 
@@ -184,6 +184,9 @@ models:
     retry:
       attempts: 3
       network_attempts: 6
+      # Optional: the waits between attempts, in milliseconds, doubling
+      # along the list. The plan starts at 1000 and doubles.
+      backoff_ms: [500, 1000, 2000, 4000, 8000]
 ```
 
 Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.

@@ -827,6 +827,13 @@ func retrySummary(retry *poo.Retry) string {
 	if retry.NetworkAttempts > 0 {
 		parts = append(parts, fmt.Sprintf("network attempts: %d", retry.NetworkAttempts))
 	}
+	if len(retry.BackoffMS) > 0 {
+		waits := make([]string, len(retry.BackoffMS))
+		for i, ms := range retry.BackoffMS {
+			waits[i] = fmt.Sprintf("%dms", ms)
+		}
+		parts = append(parts, "backoff: "+strings.Join(waits, ", "))
+	}
 	return strings.Join(parts, ", ")
 }
 

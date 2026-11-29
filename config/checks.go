@@ -120,6 +120,25 @@ func (s *Settings) checkValues() error {
 	if err := s.checkRoles(); err != nil {
 		return err
 	}
+	for name, model := range s.Models {
+		if model.Retry == nil {
+			continue
+		}
+		if model.Retry.Attempts < 0 {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "models." + name + ".retry.attempts",
+				Message: "models." + name + ".retry.attempts must not be negative",
+			}
+		}
+		if model.Retry.NetworkAttempts < 0 {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "models." + name + ".retry.network_attempts",
+				Message: "models." + name + ".retry.network_attempts must not be negative",
+			}
+		}
+	}
 	if err := s.checkHooks(); err != nil {
 		return err
 	}

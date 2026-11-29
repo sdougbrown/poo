@@ -879,3 +879,32 @@ func TestTheRetryLayersMergeFieldByField(t *testing.T) {
 		t.Errorf("the merged retry is %+v, want 5 and 9", *info.Retry)
 	}
 }
+
+func TestTheExplainNamesTheBackoffOverride(t *testing.T) {
+	// A model that names a backoff sees it in the explanation table: the
+	// transport spends it, so an operator verifying their config reads it
+	// rather than an empty row.
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{Attempts: 3, BackoffMS: []int{500, 1000}},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, explanations, err := c.Explain("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	var row string
+	for _, e := range explanations {
+		if e.Field == "retry" {
+			row = e.Value
+		}
+	}
+	if !strings.Contains(row, "backoff: 500ms, 1000ms") {
+		t.Errorf("the retry row is %q, want the named backoff", row)
+	}
+	if info.Retry == nil || len(info.Retry.BackoffMS) != 2 {
+		t.Errorf("the model info's retry is %+v, want the named backoff", info.Retry)
+	}
+}
