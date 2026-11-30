@@ -26,9 +26,11 @@ from typing import Any
 try:
     from harbor.agents.base import BaseAgent
     from harbor.agents.capabilities import AgentCapabilities
+    from harbor.agents.options import AgentOptions
     from harbor.environments.base import BaseEnvironment
     from harbor.models.agent.context import AgentContext
     from harbor.models.trial.paths import EnvironmentPaths
+    from pydantic import Field
 except ImportError:  # pragma: no cover - allows importing/testing without harbor installed
 
     class BaseAgent:  # type: ignore[no-redef]
@@ -57,6 +59,26 @@ except ImportError:  # pragma: no cover - allows importing/testing without harbo
     class AgentCapabilities:  # type: ignore[no-redef]
         def __init__(self, **kwargs: Any) -> None:
             self.reasoning_effort: bool = bool(kwargs.get("reasoning_effort", False))
+
+    class AgentOptions:  # type: ignore[no-redef]
+        model_config = {"extra": "forbid"}
+
+        def __init__(self, **kwargs: Any) -> None:
+            # Mirrors pydantic's extra=forbid: an option the subclass does
+            # not declare is refused here too, so the no-harbor suite
+            # exercises the same refusal the real validation makes.
+            declared = {
+                name
+                for cls in type(self).__mro__
+                for name in getattr(cls, "__annotations__", {})
+            }
+            for key, value in kwargs.items():
+                if key not in declared:
+                    raise ValueError(f"unknown option: {key}")
+                setattr(self, key, value)
+
+    def Field(default=None, **kwargs: Any) -> Any:  # noqa: N802 - mirrors pydantic's
+        return default
 
     class EnvironmentPaths:  # type: ignore[no-redef]
         agent_dir = Path("/logs/agent")
@@ -254,12 +276,77 @@ def resolve_endpoint_and_model(
     return resolved_endpoint, resolved_model_id, resolved_api_key_env
 
 
+class PooAgentOptions(AgentOptions):
+    """The user-facing options the poo adapter accepts through `--ak`.
+
+    Declaring the model is what makes a mistyped option a refused run
+    instead of a silently ignored one: Harbor validates the kwargs against
+    this class before a trial starts.
+    """
+
+    model_config = AgentOptions.model_config
+
+    endpoint: str | None = Field(
+        default=None,
+        description="OpenAI-compatible base URL the model is served by.",
+    )
+    model_id: str | None = Field(default=None, description="The model identifier.")
+    context_limit: int | None = Field(
+        default=None, description="The model's context window in tokens."
+    )
+    api_key_env: str | None = Field(
+        default=None,
+        description="Host environment variable holding the API key, forwarded into the container.",
+    )
+    tools_mode: str | None = Field(
+        default=None,
+        description="How the run asks for tool calls: native, text or auto.",
+    )
+    reasoning_effort: str | None = Field(
+        default=None, description="The reasoning level to send."
+    )
+    max_turns: int | None = Field(
+        default=None, description="Turn cap. Zero or omitted leaves the run uncapped."
+    )
+    max_output: int | None = Field(
+        default=None, description="Output token cap. Zero or omitted means the model's default."
+    )
+    truncation_retries: int | None = Field(
+        default=None,
+        description="Turns to retry after an output-limit cut. Zero or omitted settles at once.",
+    )
+    profile: str = Field(default="code", description="The poo profile the run uses.")
+    context_strategy: str | None = Field(
+        default=None, description="Compaction strategy: summary, mine, pointer, handoff or none."
+    )
+    context_keep_recent: int | None = Field(
+        default=None, description="Compaction verbatim tail in tokens."
+    )
+    timeout: str | None = Field(
+        default=None, description="Wall-clock limit, e.g. 15m."
+    )
+    append_system_prompt: str | None = Field(
+        default=None, description="Extra system prompt text."
+    )
+    settings: str | None = Field(
+        default=None,
+        description="Path to a poo settings file uploaded into the container's agent directory.",
+    )
+    poo_bin: str | None = Field(
+        default=None,
+        description="Path to the static Linux poo binary. Defaults to the adapter's build output.",
+    )
+
+
 class PooAgent(BaseAgent):
     """Harbor adapter that uploads a static Linux `poo` binary and runs `poo run`."""
 
     # Harbor refuses the `--ak reasoning_effort=` option unless the agent
     # declares it, and this adapter passes it straight to `poo run`.
     capabilities = AgentCapabilities(reasoning_effort=True)
+    # The kwargs the adapter accepts: a mistyped `--ak` is a refused run
+    # instead of a silently ignored one.
+    options_model = PooAgentOptions
 
     def __init__(
         self,
