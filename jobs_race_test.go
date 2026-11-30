@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -759,72 +760,49 @@ func TestAnAcceptedJobGetsTerminalOutcomes(t *testing.T) {
 
 // TestPromptUntilSettledRetriesPastABusyWake covers the helper the two
 // busy-retry tests share: a prompt that arrives while a wake holds the
-// session busy is retried until it is accepted, the one accepted run
-// settles, and the session ends idle.
+// session busy is refused, and the retry accepts a run that settles.
 //
-// The wake stops at the BeforeWake seam while it holds the reservation,
-// so a probe prompt is refused and nothing it sent is accepted. The
-// helper itself runs on the test's goroutine: its first prompt races
-// the wake's busy run and retries until the wake's run settles, and a
-// helper failure fails the test instead of killing a goroutine.
+// The refusal is deterministic: the wake stops at the BeforeWake seam
+// with the reservation held, the helper prompts into that window, and
+// its refusal hook releases the seam. The runs settle on the turn
+// ceiling, so the retry's accept and the final wait cover whichever
+// run the prompt lands in.
 func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
-	tr := scripted([]fakeResponse{
-		{calls: []poo.ToolCall{jobCall("one", true)}},
-		{text: "the woken answer"},
-	})
-	sink := &recordingSink{}
-	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
-	tool.SetResult("the job's output")
+	s, sink, tool := wakeLimitSession(t, 1)
 
-	s := newTestSession(t, jobOptions(t, tr, tool, sink))
-	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
-		t.Fatalf("starting the run: %v", err)
-	}
-	<-tool.Started()
-	// The run waits on the job; the session settles idle with the job
-	// still running. The job's end wakes the session.
-	s.Cancel("cancel:test")
-	if _, err := s.Wait(context.Background()); err != nil {
-		t.Fatalf("waiting for the run: %v", err)
-	}
-
-	// The wake stops at the seam while it holds the reservation.
+	// The wake stops at the seam while it holds the reservation, and
+	// the hook returns only when the refusal hook hands the release
+	// back.
 	reached := make(chan struct{})
 	release := make(chan struct{})
-	refused := make(chan struct{})
+	var once sync.Once
+	var refusals int32
 	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{
 		BeforeWake: func() {
 			close(reached)
 			<-release
-			// The woken run settles on its own goroutine; wait
-			// for the idle here so the hook returns an idle
-			// session.
-			for s.Running() {
-				time.Sleep(time.Millisecond)
-			}
 		},
 	})
 	defer restore()
 
-	go func() {
-		<-reached
-		// The seam holds the reservation, so the prompt is
-		// refused.
-		if _, err := s.Prompt(context.Background(), "and this"); err != poo.ErrBusy {
-			t.Errorf("the prompt while the seam held failed with %v, want ErrBusy", err)
-		}
-		close(refused)
-	}()
-
+	// The wake's job finishes; the reservation is now held at the
+	// seam, so the helper's first prompt is refused. Its hook
+	// releases the seam, the woken run installs, and the retries run
+	// against whatever the session holds busy until one is accepted.
 	tool.Release()
-	<-refused
-	// One prompt was refused while the wake held the session busy;
-	// releasing the seam installs the wake's run. The helper runs on
-	// the test's goroutine: its first prompt races the wake's busy
-	// run, retries until that run settles, and its final wait covers
-	// the accepted run.
-	close(release)
-	res := promptUntilSettled(t, s, "and this")
+	<-reached
+
+	res := promptUntilSettled(t, s, "and this", func() {
+		atomic.AddInt32(&refusals, 1)
+		once.Do(func() {
+			close(release)
+		})
+	})
+	if atomic.LoadInt32(&refusals) == 0 {
+		t.Error("the helper was never refused, want a busy refusal before the accept")
+	}
+	// The first run, the woken run, and the run the accepted prompt
+	// started.
 	waitRecords(t, sink, "run.settled", 3)
 	if got := wokenRuns(sink); got != 1 {
 		t.Errorf("the log holds %d woken run(s), want 1", got)

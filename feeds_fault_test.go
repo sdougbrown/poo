@@ -269,7 +269,7 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 		t.Fatalf("waiting for the run the report landed in: %v", err)
 	}
 	// The second call starts the suspended instance again.
-	promptUntilSettled(t, s, "start it again")
+	promptUntilSettled(t, s, "start it again", nil)
 	waitForSink(t, sink, "the instance's second attempt", func() bool { return len(feedStarts(sink)) >= 2 })
 	result := toolResults(sink, poo.SubscribeFeedToolName)
 	if len(result) != 2 || result[1].IsError {

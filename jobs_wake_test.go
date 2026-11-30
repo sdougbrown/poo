@@ -155,7 +155,7 @@ func TestAClientMessageResetsTheWakeCount(t *testing.T) {
 	// A client message resets the count, so the next wake is under the
 	// limit again. The run the client starts delivers the held result
 	// before its own text.
-	promptUntilSettled(t, s, "and this")
+	promptUntilSettled(t, s, "and this", nil)
 	delivered := false
 	for _, m := range sink.messages() {
 		if m.Origin == poo.OriginJob {

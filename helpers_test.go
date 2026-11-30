@@ -425,8 +425,9 @@ func runSession(t *testing.T, s *poo.Session, prompt string) poo.Result {
 // A wake unwinds on the idle pump's goroutine and can still be
 // admitting when the prompt arrives, so a busy refusal is that race,
 // not a broken session: the prompt retries until it is accepted, and
-// the wait covers the accepted run.
-func promptUntilSettled(t *testing.T, s *poo.Session, prompt string) poo.Result {
+// the wait covers the accepted run. onBusy, when not nil, runs after
+// each refusal.
+func promptUntilSettled(t *testing.T, s *poo.Session, prompt string, onBusy func()) poo.Result {
 	t.Helper()
 	for {
 		_, err := s.Prompt(context.Background(), prompt)
@@ -435,6 +436,9 @@ func promptUntilSettled(t *testing.T, s *poo.Session, prompt string) poo.Result 
 		}
 		if !errors.Is(err, poo.ErrBusy) {
 			t.Fatalf("starting the run: %v", err)
+		}
+		if onBusy != nil {
+			onBusy()
 		}
 		waitFor(t, "the busy run to settle", func() bool {
 			return s.State() == poo.StateSettled
