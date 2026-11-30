@@ -1931,7 +1931,7 @@ func (s *Session) noteUnusableTurn(run *runState, kind string) turnNote {
 		run.emptyTurns++
 		if run.emptyTurns >= maxEmptyTurns {
 			return turnNote{bound: invalidTurnsCandidate(kind, fmt.Sprintf(
-				"the model sent %d turns in a row that asked for tool calls and sent none",
+				"the model sent %d turns in a row with no tool call or answer",
 				run.emptyTurns))}
 		}
 	}

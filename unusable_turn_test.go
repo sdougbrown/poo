@@ -251,6 +251,9 @@ func TestATextTurnResetsTheEmptyTurnCount(t *testing.T) {
 	if res.Detail.Source != "empty_turns" {
 		t.Errorf("the settle source is %q, want empty_turns", res.Detail.Source)
 	}
+	if !strings.Contains(res.Detail.Text, "2 turns in a row with no tool call or answer") {
+		t.Errorf("the settle text is %q, want it to describe empty turns accurately", res.Detail.Text)
+	}
 	if got := len(tr.Requests()); got != 4 {
 		t.Errorf("the endpoint got %d requests, want 4: the text turn reset the count", got)
 	}
@@ -476,6 +479,9 @@ func TestTheEmptyTurnBoundSettlesInvalidTurns(t *testing.T) {
 	if res.Detail.Source != "empty_turns" {
 		t.Errorf("the settle source is %q, want empty_turns", res.Detail.Source)
 	}
+	if !strings.Contains(res.Detail.Text, "2 turns in a row with no tool call or answer") {
+		t.Errorf("the settle text is %q, want it to describe empty turns accurately", res.Detail.Text)
+	}
 	if !strings.Contains(res.Detail.Text, "2 turns") {
 		t.Errorf("the settle text is %q, want it to name the two turns", res.Detail.Text)
 	}
@@ -661,6 +667,9 @@ func TestConsecutiveThinkingOnlyStopTurnsSettleInvalidTurns(t *testing.T) {
 	}
 	if res.Detail.Source != "empty_turns" {
 		t.Errorf("the settle source is %q, want empty_turns", res.Detail.Source)
+	}
+	if !strings.Contains(res.Detail.Text, "2 turns in a row with no tool call or answer") {
+		t.Errorf("the settle text is %q, want it to describe empty turns accurately", res.Detail.Text)
 	}
 	if got := len(tr.Requests()); got != 2 {
 		t.Errorf("the endpoint got %d requests, want 2", got)
