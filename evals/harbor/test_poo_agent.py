@@ -41,14 +41,12 @@ class FakeEnvironment:
         *,
         log_lines: list[str] | None = None,
         mount_logs_dir: Path | None = None,
-        has_ca_bundle: bool = True,
     ):
         self.commands: list[tuple[str, dict[str, str] | None]] = []
         self.uploads: list[tuple[Path, str]] = []
         self.downloads: list[tuple[str, Path]] = []
         self._log_lines = log_lines or []
         self._mount_logs_dir = mount_logs_dir
-        self._has_ca_bundle = has_ca_bundle
 
     async def exec(
         self,
@@ -57,10 +55,6 @@ class FakeEnvironment:
         **kwargs: Any,
     ) -> FakeExecResult:
         self.commands.append((command, env))
-        if all(path in command for path in CONTAINER_CA_PATHS):
-            # The CA probe, matched on its contract — every default path
-            # checked — rather than on the probe command's wording.
-            return FakeExecResult(return_code=0 if self._has_ca_bundle else 1)
         if self._mount_logs_dir is not None and " run " in command and self._log_lines:
             (self._mount_logs_dir / "session.jsonl").write_text(
                 "\n".join(self._log_lines) + "\n", encoding="utf-8"
@@ -212,9 +206,15 @@ class PooAgentLifecycleTests(unittest.TestCase):
             env = FakeEnvironment(log_lines=log_lines, mount_logs_dir=logs_dir)
             ctx = FakeContext()
 
+            host_bundle = tmp_path / "host-ca.pem"
+            host_bundle.write_text("-----BEGIN CERTIFICATE-----\n", encoding="utf-8")
+
             # clear=True around construction too: a host POO_ENDPOINT would
             # otherwise become the run's endpoint instead of openai's.
-            with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}, clear=True):
+            with (
+                patch.dict(os.environ, {"OPENAI_API_KEY": "sk-test"}, clear=True),
+                patch.object(poo_agent_module, "host_ca_bundle", lambda: host_bundle),
+            ):
                 agent = PooAgent(
                     logs_dir=logs_dir,
                     model_name="openai/gpt-4o",
@@ -242,7 +242,13 @@ class PooAgentLifecycleTests(unittest.TestCase):
             self.assertIn("--permission-unmatched allow", run_cmd)
             self.assertIn("--permission-fallback allow", run_cmd)
             self.assertNotIn("sk-test", run_cmd)
-            self.assertEqual(run_env, {"OPENAI_API_KEY": "sk-test"})
+            self.assertEqual(
+                run_env,
+                {
+                    "OPENAI_API_KEY": "sk-test",
+                    "SSL_CERT_FILE": f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem",
+                },
+            )
 
             # Context populated from session.jsonl.
             self.assertEqual(ctx.n_input_tokens, 2000)
@@ -305,7 +311,7 @@ class PooAgentCABundleTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             bundle = self._host_bundle(tmp_path)
-            env = FakeEnvironment(has_ca_bundle=False)
+            env = FakeEnvironment()
 
             # clear=True around construction too: the agent's model resolution
             # runs in __init__ and reads the ambient environment.
@@ -321,19 +327,51 @@ class PooAgentCABundleTests(unittest.TestCase):
                     {"SSL_CERT_FILE": f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"},
                 )
 
-    def test_a_container_with_a_ca_bundle_is_left_alone(self) -> None:
+    def test_ca_merge_command_appends_container_bundle_under_real_sh(self) -> None:
+        # Execute the recorded sh -c merge command against real temp files so
+        # POSIX positional mapping (`-- "$1"`) is verified end to end.
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            agent = self._agent(tmp_path)
-            env = FakeEnvironment(has_ca_bundle=True)
+            host_bundle = tmp_path / "host-bundle.pem"
+            host_bundle.write_text("HOST_CERT", encoding="utf-8")
+            container_bundle = tmp_path / "container-bundle.pem"
+            container_bundle.write_text("CONTAINER_CERT\n", encoding="utf-8")
+            merged_target = tmp_path / "merged.pem"
+            merged_target.write_text("HOST_CERT", encoding="utf-8")
+            env = FakeEnvironment()
 
-            with patch.object(
-                poo_agent_module, "host_ca_bundle", lambda: self._host_bundle(tmp_path)
-            ):
-                asyncio.run(agent.setup(env))
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path)
+                with patch.object(poo_agent_module, "host_ca_bundle", lambda: host_bundle):
+                    asyncio.run(agent.setup(env))
 
-            self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
-            self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
+                target = f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"
+                self.assertIn((host_bundle, target), env.uploads)
+                self.assertEqual(agent.build_run_env(), {"SSL_CERT_FILE": target})
+
+            merge_cmds = [cmd for cmd, _ in env.commands if 'cat "$f" >> "$1"' in cmd]
+            self.assertEqual(len(merge_cmds), 1, f"expected one merge command, got {env.commands}")
+            real_cmd = merge_cmds[0].replace(
+                " ".join(CONTAINER_CA_PATHS), str(container_bundle)
+            ).replace(target, str(merged_target))
+            subprocess.run(real_cmd, shell=True, check=True)
+            self.assertEqual(
+                merged_target.read_text(encoding="utf-8"),
+                "HOST_CERT\nCONTAINER_CERT\n",
+            )
+
+    def test_missing_host_ca_bundle_leaves_ssl_cert_file_unset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env = FakeEnvironment()
+
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path)
+                with patch.object(poo_agent_module, "host_ca_bundle", lambda: None):
+                    asyncio.run(agent.setup(env))
+
+                self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
+                self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
 
 
 class PooAgentMetadataTests(unittest.TestCase):

@@ -100,9 +100,9 @@ KNOWN_PROVIDERS: dict[str, tuple[str, str]] = {
 DEFAULT_CONTEXT_LIMIT = 131072
 DEFAULT_BIN_TARGET = "/usr/local/bin/poo"
 
-# The paths a task image may already carry a CA bundle on. Setting
-# SSL_CERT_FILE replaces the default bundle list rather than adding to it,
-# so the image's own paths below are consulted only when it is unset.
+# The paths a task image may already carry a CA bundle on. When the host
+# bundle is uploaded, the first readable container bundle is appended to it
+# so container-local CAs stay trusted alongside current host roots.
 CONTAINER_CA_PATHS = (
     "/etc/ssl/certs/ca-certificates.crt",
     "/etc/pki/tls/certs/ca-bundle.crt",
@@ -120,7 +120,7 @@ HOST_CA_PATHS = (
 
 
 def host_ca_bundle() -> Path | None:
-    """The host's CA bundle, for a task image that ships none of its own."""
+    """The host's CA bundle, uploaded into each task image and merged with the image's own bundle when present."""
     for candidate in HOST_CA_PATHS:
         path = Path(candidate)
         if path.is_file() and os.access(path, os.R_OK):
@@ -551,25 +551,25 @@ class PooAgent(BaseAgent):
         return f"{self._agent_dir()}/ca-bundle.pem"
 
     async def _install_ca_bundle(self, environment: BaseEnvironment) -> None:
-        """Give poo a CA bundle when the task image ships none.
+        """Supply the host's CA bundle, merging any container bundle alongside it.
 
-        Some task images carry no ca-certificates at all, so every TLS call the
-        model client makes fails with "certificate signed by unknown authority".
-        The image's own bundle wins when it has one.
+        Task images can ship no ca-certificates at all or a stale bundle that
+        predates a provider's root CA, causing every TLS call to fail with
+        "certificate signed by unknown authority". Uploading the host's bundle
+        and appending the image's own bundle (when readable) keeps both
+        up-to-date public roots and any container-local CAs trusted.
         """
-        probe = "sh -c " + shlex.quote(
-            "for f in "
-            + " ".join(CONTAINER_CA_PATHS)
-            + '; do [ -r "$f" ] && exit 0; done; exit 1'
-        )
-        result = await environment.exec(probe)
-        if result.return_code == 0:
-            return
         bundle = host_ca_bundle()
         if bundle is None:
             return
         target = self._container_ca_path()
         await environment.upload_file(source_path=bundle, target_path=target)
+        merge_script = (
+            "for f in "
+            + " ".join(CONTAINER_CA_PATHS)
+            + '; do if [ -r "$f" ]; then printf "\\n" >> "$1" && cat "$f" >> "$1"; break; fi; done'
+        )
+        await environment.exec(f"sh -c {shlex.quote(merge_script)} -- {shlex.quote(target)}")
         await environment.exec(f"chmod 644 {shlex.quote(target)}")
         self._container_ca_bundle = target
 
