@@ -827,4 +827,4 @@ const (
 // "off" asks the model not to think; the order runs from leaving the
 // model alone to forcing it quiet, and a client that cycles through them
 // wraps from off back to default.
-var ReasoningLevelNames = []string{"default", "minimal", "low", "medium", "high", "xhigh", "off"}
+var ReasoningLevelNames = []string{"default", "minimal", "low", "medium", "high", "xhigh", "max", "off"}
