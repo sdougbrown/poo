@@ -18,6 +18,7 @@ require (
 	github.com/sdougbrown/cli-registry v0.9.0
 	github.com/yuin/goldmark v1.8.2
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261123192653-4dc4fb521066
 	golang.org/x/net v0.55.0
 	golang.org/x/term v0.43.0
 	modernc.org/sqlite v1.63.0
