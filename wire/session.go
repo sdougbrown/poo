@@ -207,6 +207,9 @@ func (s *session) waitForSettle(runID string, timeout time.Duration) (protocol.S
 type observer struct {
 	// srv is the server the events go to.
 	srv *server
+	// deliver records an event and sends it to the client. Nil means
+	// the server's own delivery; it is a seam the tests point at a fake.
+	deliver func(entry *session, evt protocol.Event) error
 	// mu guards the fields below it.
 	mu sync.Mutex
 	// entry is the session the events belong to.
@@ -232,6 +235,14 @@ func (o *observer) Observe(ev poo.Event) error {
 	}
 	entry := o.entry
 	o.mu.Unlock()
+	return o.send(entry, evt)
+}
+
+// send records an event in the session's log and sends it to the client.
+func (o *observer) send(entry *session, evt protocol.Event) error {
+	if o.deliver != nil {
+		return o.deliver(entry, evt)
+	}
 	// The notification names the session the event belongs to, so the
 	// client reads one event from several sessions apart.
 	evt.SessionID = entry.id
@@ -241,16 +252,26 @@ func (o *observer) Observe(ev poo.Event) error {
 
 // attach registers the session the observer belongs to, and sends the
 // events that arrived before it was registered.
+//
+// The session becomes live only once every waiting event is sent. An
+// event that arrives while the earlier ones are going out waits behind
+// them, so the session's log and the client read the events in sequence
+// order. The sends happen outside the lock: the next event is never
+// held up by the client's queue, only ordered behind the earlier ones.
 func (o *observer) attach(entry *session) {
-	o.mu.Lock()
-	o.entry = entry
-	pending := o.pending
-	o.pending = nil
-	o.mu.Unlock()
-	for _, evt := range pending {
-		evt.SessionID = entry.id
-		entry.record(evt)
-		_ = o.srv.notifyEvent(entry, evt)
+	for {
+		o.mu.Lock()
+		pending := o.pending
+		o.pending = nil
+		if len(pending) == 0 {
+			o.entry = entry
+			o.mu.Unlock()
+			return
+		}
+		o.mu.Unlock()
+		for _, evt := range pending {
+			_ = o.send(entry, evt)
+		}
 	}
 }
 
