@@ -268,9 +268,7 @@ func TestResubscribingASuspendedFeedStartsItAgain(t *testing.T) {
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run the report landed in: %v", err)
 	}
-	// The second call starts the suspended instance again. A wake can
-	// still be admitting when the prompt arrives, so a busy refusal is
-	// that race, not a broken session.
+	// The second call starts the suspended instance again.
 	promptUntilSettled(t, s, "start it again")
 	waitForSink(t, sink, "the instance's second attempt", func() bool { return len(feedStarts(sink)) >= 2 })
 	result := toolResults(sink, poo.SubscribeFeedToolName)
