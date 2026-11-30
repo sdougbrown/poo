@@ -292,6 +292,9 @@ class PooAgentOptions(AgentOptions):
         default=None,
         description="How the run asks for tool calls: native, text or auto.",
     )
+    reasoning_effort: str | None = Field(
+        default=None, description="The reasoning level to send."
+    )
     max_turns: int | None = Field(
         default=None, description="Turn cap. Zero or omitted leaves the run uncapped."
     )
