@@ -120,7 +120,8 @@ func (s *Settings) checkValues() error {
 	if err := s.checkRoles(); err != nil {
 		return err
 	}
-	for name, model := range s.Models {
+	for _, name := range slices.Sorted(maps.Keys(s.Models)) {
+		model := s.Models[name]
 		if model.Retry == nil {
 			continue
 		}
