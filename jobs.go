@@ -2610,14 +2610,14 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 	var b strings.Builder
 	hasRunning := false
 	for _, s := range summaries {
-		if s.Status == JobRunning {
-			hasRunning = true
-		}
 		if s.Tool == FeedToolName {
 			// A feed has no call to describe: its line names the feed
 			// and what it is doing.
 			fmt.Fprintf(&b, "%s · %s · %s · %dms\n", s.JobID, s.Tool, s.Status, s.ElapsedMS)
 			continue
+		}
+		if s.Status == JobRunning {
+			hasRunning = true
 		}
 		fmt.Fprintf(&b, "%s · %s · %s · %s · %dms\n", s.JobID, s.Tool, s.Status, s.Summary, s.ElapsedMS)
 	}

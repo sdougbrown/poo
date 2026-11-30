@@ -18,6 +18,7 @@ import (
 	"github.com/sdougbrown/poo/profile"
 	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/history"
 	"github.com/sdougbrown/poo/tool/read"
 )
 
@@ -147,8 +148,9 @@ func theStubDeciderOption(stub *pootest.StubDecider) poo.Option {
 // theReadOnlyTools are the tools a binary with no bash links.
 func theReadOnlyTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"read": func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
+		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
+		"history": func(config.ToolOptions) poo.Tool { return history.New() },
 	}
 }
 

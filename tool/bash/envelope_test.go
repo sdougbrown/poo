@@ -229,16 +229,39 @@ func TestTheCombinedStreamEnvelopeIsUnchanged(t *testing.T) {
 }
 
 // TestATimeoutCarriesTheTimeoutHint covers the hint on a timed-out command:
-// it points the model toward running long work in the background.
+// it points the model toward running long work in the background, while
+// capture truncation keeps TruncationHint.
 func TestATimeoutCarriesTheTimeoutHint(t *testing.T) {
 	_, structured := bash.Envelope(bash.Observation{
 		TimedOut: true,
 		Output:   "partial\n",
 		Cap:      100,
 	})
+	if got := text(observation(t, structured), bash.EnvelopeHint); got != bash.TimeoutHint {
+		t.Errorf("short timeout hint is %q, want %q", got, bash.TimeoutHint)
+	}
+
+	_, structured = bash.Envelope(bash.Observation{
+		TimedOut: true,
+		Output:   strings.Repeat("x", 100),
+		Cap:      40,
+	})
+	if got := text(observation(t, structured), bash.EnvelopeHint); got != bash.TimeoutHint {
+		t.Errorf("elided timeout hint is %q, want %q", got, bash.TimeoutHint)
+	}
+
+	_, structured = bash.Envelope(bash.Observation{
+		TimedOut:  true,
+		Truncated: true,
+		Output:    "partial\n",
+		Cap:       100,
+	})
 	obs := observation(t, structured)
-	if got := text(obs, bash.EnvelopeHint); got != bash.TimeoutHint {
-		t.Errorf("hint is %q, want %q", got, bash.TimeoutHint)
+	if got := text(obs, bash.EnvelopeHint); got != bash.TruncationHint {
+		t.Errorf("truncated timeout hint is %q, want %q", got, bash.TruncationHint)
+	}
+	if truncated, _ := obs[bash.EnvelopeTruncated].(bool); !truncated {
+		t.Errorf("truncated timeout lacks truncated=true: %v", obs)
 	}
 }
 

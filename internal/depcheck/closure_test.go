@@ -44,6 +44,7 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 		"profile/search",
 		"tool/read",
 		"tool/grep",
+		"tool/history",
 		"provider/openai",
 	} {
 		if !slices.Contains(deps, modulePath+"/"+included) {

@@ -18,6 +18,7 @@ import (
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/history"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -26,7 +27,7 @@ import (
 func TestCreateRejectsUnknownProfileBeforeModelLookup(t *testing.T) {
 	settings := servedSettings(t, "search", `{"chat":"chat-model"}`)
 	settings.Profiles = map[string]config.ProfileSettings{
-		"unavailable": {Base: "search", Tools: config.ProfileTools{Disabled: []string{"read", "grep"}}},
+		"unavailable": {Base: "search", Tools: config.ProfileTools{Disabled: []string{"read", "grep", "history"}}},
 	}
 	srv := newServer(t, settings)
 	for _, model := range []string{"chat-model", "unknown-model"} {
@@ -57,9 +58,10 @@ func TestConfiguredProfilesKeepGlobalToolExclusions(t *testing.T) {
 	srv, err := server.New(server.Options{
 		Settings: settings, WorkingDir: dir, Profiles: []profile.Profile{base},
 		Tools: map[string]config.ToolFactory{
-			"read": func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
-			"edit": func(config.ToolOptions) poo.Tool { return edit.New() },
+			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
+			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"edit":    func(config.ToolOptions) poo.Tool { return edit.New() },
 		},
 	})
 	if err != nil {
@@ -73,8 +75,8 @@ func TestConfiguredProfilesKeepGlobalToolExclusions(t *testing.T) {
 	}
 	defer info.Release()
 	defer sess.Close()
-	if len(info.Tools) != 1 || info.Tools[0].Name != "read" {
-		t.Fatalf("reviewer tools = %+v, want read only", info.Tools)
+	if len(info.Tools) != 2 || info.Tools[0].Name != "read" || info.Tools[1].Name != "history" {
+		t.Fatalf("reviewer tools = %+v, want read and history", info.Tools)
 	}
 }
 
@@ -152,7 +154,7 @@ func TestConfiguredProfilesReadTheirOwnPromptAtSessionCreation(t *testing.T) {
 		t.Fatal("editing the file changed a session that was already open")
 	}
 	if !slices.ContainsFunc(srv.Profiles(), func(p protocol.ProfileInfo) bool {
-		return p.Name == "reviewer" && len(p.Tools) == 1 && p.Tools[0].Name == "read"
+		return p.Name == "reviewer" && len(p.Tools) == 2 && p.Tools[0].Name == "read" && p.Tools[1].Name == "history"
 	}) {
 		t.Fatalf("the handshake does not advertise the reviewer's tools: %+v", srv.Profiles())
 	}

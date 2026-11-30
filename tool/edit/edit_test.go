@@ -292,18 +292,36 @@ func TestAMissingOldTextReportsWhitespaceMismatch(t *testing.T) {
 // TestAMissingOldTextReportsLineCount covers the diagnostic hint when the old
 // text does not appear in the file at all.
 func TestAMissingOldTextReportsLineCount(t *testing.T) {
-	dir := t.TempDir()
-	writeFile(t, dir, "a.txt", "one\ntwo\nthree\n")
-
-	res := call(t, edit.New(), map[string]any{
-		"path": "a.txt",
-		"old":  "four",
-		"new":  "FOUR",
-	}, dir)
-	if !res.IsError {
-		t.Fatalf("the edit succeeded: %s", res.Text)
+	cases := []struct {
+		name    string
+		content string
+		old     string
+		want    string
+	}{
+		{name: "trailing newline", content: "one\ntwo\nthree\n", old: "four", want: "3 lines"},
+		{name: "no trailing newline", content: "one\ntwo", old: "three", want: "2 lines"},
+		{name: "empty file", content: "", old: "one", want: "0 lines"},
+		{name: "whitespace-only old", content: "one\ntwo\n", old: "   \t", want: "2 lines"},
 	}
-	if !strings.Contains(res.Text, "3 lines") {
-		t.Errorf("the error is %q, want it to report 3 lines", res.Text)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "a.txt", tc.content)
+
+			res := call(t, edit.New(), map[string]any{
+				"path": "a.txt",
+				"old":  tc.old,
+				"new":  "FOUR",
+			}, dir)
+			if !res.IsError {
+				t.Fatalf("the edit succeeded: %s", res.Text)
+			}
+			if !strings.Contains(res.Text, tc.want) {
+				t.Errorf("the error is %q, want it to report %q", res.Text, tc.want)
+			}
+			if strings.Contains(res.Text, "whitespace or indentation differs") {
+				t.Errorf("the error is %q, want no false whitespace hint", res.Text)
+			}
+		})
 	}
 }

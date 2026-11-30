@@ -1,5 +1,5 @@
-// Command readonly serves the search profile: read and grep, and no
-// tool that can change anything.
+// Command readonly serves the search profile: read, grep, and history,
+// and no tool that can change anything.
 //
 // The binary is the conformance suite's subject and the closure gate's:
 // it composes the public API the way a custom binary does (a settings
