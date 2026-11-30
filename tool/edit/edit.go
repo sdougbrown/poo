@@ -175,7 +175,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	switch {
 	case found == 0:
 		return poo.ToolResult{
-			Text:    fmt.Sprintf("edit: the old text was not found in %s", p.path),
+			Text:    notFoundMessage(p.path, content, p.old),
 			IsError: true,
 		}, nil
 	case found > 1 && !p.replaceAll:
@@ -219,4 +219,20 @@ func read(path string) (string, os.FileMode, bool, error) {
 		return "", 0, false, err
 	}
 	return string(content), info.Mode().Perm(), true, nil
+}
+
+// notFoundMessage explains why an exact replacement missed.
+func notFoundMessage(path, content, old string) string {
+	oldNorm := strings.Join(strings.Fields(old), " ")
+	if oldNorm != "" && strings.Contains(strings.Join(strings.Fields(content), " "), oldNorm) {
+		return fmt.Sprintf("edit: the old text was not found in %s (whitespace or indentation differs; re-read the file and copy the exact lines)", path)
+	}
+	lines := 0
+	if content != "" {
+		lines = strings.Count(content, "\n") + 1
+		if strings.HasSuffix(content, "\n") {
+			lines--
+		}
+	}
+	return fmt.Sprintf("edit: the old text was not found in %s (%d lines); re-read the relevant lines and match the exact text", path, lines)
 }

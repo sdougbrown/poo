@@ -228,6 +228,20 @@ func TestTheCombinedStreamEnvelopeIsUnchanged(t *testing.T) {
 	}
 }
 
+// TestATimeoutCarriesTheTimeoutHint covers the hint on a timed-out command:
+// it points the model toward running long work in the background.
+func TestATimeoutCarriesTheTimeoutHint(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		TimedOut: true,
+		Output:   "partial\n",
+		Cap:      100,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeHint); got != bash.TimeoutHint {
+		t.Errorf("hint is %q, want %q", got, bash.TimeoutHint)
+	}
+}
+
 // baselineEnvelope renders a single-stream observation the way bash's
 // envelope always has.
 func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {
@@ -247,14 +261,21 @@ func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {
 	outChars := utf8.RuneCountInString(o.Output)
 	if outChars <= cap {
 		fields = append(fields, baselineField{bash.EnvelopeOutput, o.Output})
+		if o.TimedOut {
+			fields = append(fields, baselineField{bash.EnvelopeHint, bash.TimeoutHint})
+		}
 	} else {
 		half := cap / 2
 		head, tail := baselineSplitRunes(o.Output, half)
+		hint := bash.ElisionHint
+		if o.TimedOut {
+			hint = bash.TimeoutHint
+		}
 		fields = append(fields,
 			baselineField{bash.EnvelopeOutputHead, head},
 			baselineField{bash.EnvelopeOutputTail, tail},
 			baselineField{bash.EnvelopeElidedChars, outChars - 2*half},
-			baselineField{bash.EnvelopeHint, bash.ElisionHint},
+			baselineField{bash.EnvelopeHint, hint},
 		)
 	}
 	structured := map[string]any{}

@@ -76,6 +76,8 @@ const (
 	// DuplicateJobText is the model-facing text of a call whose tool and
 	// arguments match a job that is already running.
 	DuplicateJobText = "the same %s call is already running as job %s; end your turn to wait for its result, or cancel it"
+	// RunningJobsHintText reminds the model not to poll when jobs are running.
+	RunningJobsHintText = "Do not poll jobs; end your turn with no tool calls to wait for each job's result."
 )
 
 // BackgroundArgName is the reserved argument that asks for a background
@@ -2606,7 +2608,11 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		return ToolResult{Text: "There are no background jobs."}, nil
 	}
 	var b strings.Builder
+	hasRunning := false
 	for _, s := range summaries {
+		if s.Status == JobRunning {
+			hasRunning = true
+		}
 		if s.Tool == FeedToolName {
 			// A feed has no call to describe: its line names the feed
 			// and what it is doing.
@@ -2614,6 +2620,9 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 			continue
 		}
 		fmt.Fprintf(&b, "%s · %s · %s · %s · %dms\n", s.JobID, s.Tool, s.Status, s.Summary, s.ElapsedMS)
+	}
+	if hasRunning {
+		fmt.Fprintf(&b, "%s\n", RunningJobsHintText)
 	}
 	return ToolResult{Text: b.String()}, nil
 }

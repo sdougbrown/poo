@@ -269,3 +269,41 @@ func TestTheModeOfTheFileIsKept(t *testing.T) {
 		t.Errorf("the mode is %v, want 0755", info.Mode().Perm())
 	}
 }
+
+// TestAMissingOldTextReportsWhitespaceMismatch covers the diagnostic hint when
+// the old text matches after normalizing whitespace.
+func TestAMissingOldTextReportsWhitespaceMismatch(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.go", "func f() {\n\treturn\n}\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.go",
+		"old":  "func f() {\n    return\n}",
+		"new":  "func f() {}",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "whitespace or indentation differs") {
+		t.Errorf("the error is %q, want a whitespace hint", res.Text)
+	}
+}
+
+// TestAMissingOldTextReportsLineCount covers the diagnostic hint when the old
+// text does not appear in the file at all.
+func TestAMissingOldTextReportsLineCount(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "one\ntwo\nthree\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"old":  "four",
+		"new":  "FOUR",
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the edit succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "3 lines") {
+		t.Errorf("the error is %q, want it to report 3 lines", res.Text)
+	}
+}

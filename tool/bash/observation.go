@@ -105,6 +105,8 @@ func Envelope(o Observation) (string, json.RawMessage) {
 			field{Key: EnvelopeTruncated, Value: true},
 			field{Key: EnvelopeHint, Value: TruncationHint},
 		)
+	case o.TimedOut:
+		fields = append(fields, field{Key: EnvelopeHint, Value: TimeoutHint})
 	case elided > 0:
 		fields = append(fields, field{Key: EnvelopeHint, Value: ElisionHint})
 	}

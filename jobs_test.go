@@ -901,3 +901,46 @@ func (h *interruptingBeforeTool) BeforeTool(ctx poo.HookContext, info poo.ToolCa
 	<-ctx.Done()
 	return poo.Allow(), nil
 }
+
+// TestJobsToolRemindsModelNotToPollWhileRunning covers the feedback hint
+// appended when a running job is listed by the jobs tool.
+func TestJobsToolRemindsModelNotToPollWhileRunning(t *testing.T) {
+	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	tool.SetResult("finished")
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("one", true)}},
+		{calls: []poo.ToolCall{{CallID: "list", Name: poo.JobsToolName, Arguments: []byte(`{}`)}}},
+		{text: "waiting"},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	opts := jobOptions(t, tr, tool, sink)
+	s := newTestSession(t, opts)
+	defer func() {
+		tool.ReleaseAll()
+		_ = s.Close()
+	}()
+
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	<-tool.Started()
+	var got string
+	waitFor(t, "jobs tool result", func() bool {
+		for _, rec := range sink.allRecords() {
+			r, ok := rec.(*poo.ToolResultRecord)
+			if ok && r.Tool == poo.JobsToolName {
+				got = r.Text
+				return true
+			}
+		}
+		return false
+	})
+	tool.ReleaseAll()
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	if !strings.Contains(got, poo.RunningJobsHintText) {
+		t.Errorf("jobs output is %q, want it to contain %q", got, poo.RunningJobsHintText)
+	}
+}
