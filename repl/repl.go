@@ -856,7 +856,7 @@ func (m *machine) command(line string, input input) (int, bool) {
 /models <text>   switch to a model of that fresh list
 /thinking        cycle the reasoning level (Shift+Tab)
 /thinking <lvl>  set the reasoning level: default, minimal, low, medium,
-                 high, xhigh, off or a token budget
+                 high, xhigh, max, off or a token budget
 Esc              stop the running turn
 /bg              move the running call to a job
 /help            this list

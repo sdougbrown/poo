@@ -1815,11 +1815,11 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  ReasoningChatEnabled && false,
 			Enabled:   ReasoningChatEnabled,
 			Satisfied: ReasoningChatSatisfied,
-			Fair:      f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, "^(default|off|minimal|low|medium|high|xhigh|([1-9][0-9]*))$"),
+			Fair:      f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, "^(default|off|minimal|low|medium|high|xhigh|max|([1-9][0-9]*))$"),
 			Reason: func() *string {
 				var reasons []string
-				if !(f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, "^(default|off|minimal|low|medium|high|xhigh|([1-9][0-9]*))$")) && "reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens" != "" {
-					reasons = append(reasons, "reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens")
+				if !(f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, "^(default|off|minimal|low|medium|high|xhigh|max|([1-9][0-9]*))$")) && "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens" != "" {
+					reasons = append(reasons, "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens")
 				}
 				if len(reasons) == 0 {
 					return nil
@@ -1828,8 +1828,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			}(),
 			Reasons: func() []string {
 				var reasons []string
-				if !(f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, "^(default|off|minimal|low|medium|high|xhigh|([1-9][0-9]*))$")) && "reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens" != "" {
-					reasons = append(reasons, "reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens")
+				if !(f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, "^(default|off|minimal|low|medium|high|xhigh|max|([1-9][0-9]*))$")) && "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens" != "" {
+					reasons = append(reasons, "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens")
 				}
 				if reasons == nil {
 					reasons = []string{}
@@ -3405,7 +3405,7 @@ var ruleMeta = []RuleMetaEntry{
 	{Field: "PermissionDoomLoopThreshold", RuleType: "check", Expr: "f.PermissionDoomLoopThreshold != nil && *f.PermissionDoomLoopThreshold >= 1", Reason: "permission.doom_loop.threshold must be at least one repeat"},
 	{Field: "PermissionFallback", RuleType: "check", Expr: "f.PermissionFallback != nil && isValidRegexMatch(*f.PermissionFallback, \"^(allow|deny)$\")", Reason: "permission.fallback must be allow or deny"},
 	{Field: "PermissionUnmatched", RuleType: "check", Expr: "f.PermissionUnmatched != nil && isValidRegexMatch(*f.PermissionUnmatched, \"^(allow|ask|deny)$\")", Reason: "permission.unmatched must be allow, ask or deny"},
-	{Field: "ReasoningChat", RuleType: "check", Expr: "f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, \"^(default|off|minimal|low|medium|high|xhigh|([1-9][0-9]*))$\")", Reason: "reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens"},
+	{Field: "ReasoningChat", RuleType: "check", Expr: "f.ReasoningChat != nil && isValidRegexMatch(*f.ReasoningChat, \"^(default|off|minimal|low|medium|high|xhigh|max|([1-9][0-9]*))$\")", Reason: "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens"},
 	{Field: "SessionDurableLeaseTtlS", RuleType: "check", Expr: "f.SessionDurableLeaseTtlS != nil && *f.SessionDurableLeaseTtlS >= 1", Reason: "session.durable.lease_ttl_s must be at least a second"},
 	{Field: "SessionDurableMaxResumptions", RuleType: "check", Expr: "f.SessionDurableMaxResumptions != nil && *f.SessionDurableMaxResumptions >= 1", Reason: "session.durable.max_resumptions must be at least one"},
 	{Field: "SessionDurableStore", RuleType: "check", Expr: "f.SessionDurableStore != nil && isValidRegexMatch(*f.SessionDurableStore, \"^(file|sqlite)$\")", Reason: "session.durable.store must be file or sqlite"},
@@ -3780,7 +3780,7 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
-		explanations = append(explanations, "* check: reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens")
+		explanations = append(explanations, "* check: reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens")
 	case "ReplProfile", "repl_profile":
 		found = true
 		status = avail.ReplProfile

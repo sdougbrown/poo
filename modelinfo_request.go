@@ -226,7 +226,7 @@ func (m ModelInfo) EffectiveSampling(override Sampling) Sampling {
 // where the model's control has an off word. The order is the order a
 // client cycles through them, from leaving the model alone to forcing it
 // quiet.
-var ReasoningLevelNames = []string{"default", "minimal", "low", "medium", "high", "xhigh", "off"}
+var ReasoningLevelNames = []string{"default", "minimal", "low", "medium", "high", "xhigh", "max", "off"}
 
 // ReasoningOffWords are the words an effort control takes as "do not
 // think". A model that declares one of them is sent it verbatim when the
@@ -265,7 +265,8 @@ type ReasoningSetting struct {
 	Default bool
 	// Off means the model is asked not to think.
 	Off bool
-	// Effort is the effort level: minimal, low, medium or high.
+	// Effort is the effort level: one of ReasoningLevelNames other than
+	// the default and off.
 	Effort string
 	// Budget is the token budget the model may think within.
 	Budget int

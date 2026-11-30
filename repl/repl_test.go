@@ -1296,8 +1296,12 @@ func TestTheLevellessModelClimbsTheProtocolLevels(t *testing.T) {
 		t.Errorf("the level after default is %q (ok %v), want minimal", got, ok)
 	}
 	m.status.level = "xhigh"
+	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "max" {
+		t.Errorf("the level after xhigh is %q (ok %v), want max", got, ok)
+	}
+	m.status.level = "max"
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "off" {
-		t.Errorf("the level after xhigh is %q (ok %v), want off", got, ok)
+		t.Errorf("the level after max is %q (ok %v), want off", got, ok)
 	}
 	m.status.level = "off"
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "default" {

@@ -47,7 +47,7 @@ reasoning:
 
 You can also set Part 2 per run or interactively:
 
-- **CLI (`poo run`)**: `--reasoning-effort medium`. When you pass a named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`) on `--reasoning-effort`, `poo run` forces `reasoning: { mode: effort, param: reasoning_effort }` even if the model did not declare one. Passing `default` or `off` preserves the model's own reasoning control.
+- **CLI (`poo run`)**: `--reasoning-effort medium`. When you pass a named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`) on `--reasoning-effort`, `poo run` forces `reasoning: { mode: effort, param: reasoning_effort }` even if the model did not declare one. Passing `default` or `off` preserves the model's own reasoning control.
 - **REPL**: press `Shift+Tab` or run `/thinking` to cycle levels, or run `/thinking medium` (or `/thinking <tokens>` for budget models). See [Interactive REPL](/getting-started/repl).
 
 Verify the merged control on any model with `poo models --explain <model>`.
@@ -60,7 +60,7 @@ Verify the merged control on any model with `poo models --explain <model>`.
 | :--- | :--- | :--- |
 | `none` | Model reasoning cannot be controlled (default when unset) | — |
 | `toggle` | Boolean on/off switch (common on local servers) | `chat_template_kwargs.enable_thinking` |
-| `effort` | Named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, or model-declared levels) | `reasoning_effort` |
+| `effort` | Named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or model-declared levels) | `reasoning_effort` |
 | `budget` | Positive integer token budget | `thinking.budget_tokens` |
 
 ### How Settings Map to Request Fields

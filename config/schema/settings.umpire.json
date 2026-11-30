@@ -257,8 +257,8 @@
       "type": "check",
       "field": "reasoning.chat",
       "op": "matches",
-      "pattern": "^(default|off|minimal|low|medium|high|xhigh|([1-9][0-9]*))$",
-      "reason": "reasoning.chat must be default, off, minimal, low, medium, high, xhigh or a budget in tokens"
+      "pattern": "^(default|off|minimal|low|medium|high|xhigh|max|([1-9][0-9]*))$",
+      "reason": "reasoning.chat must be default, off, minimal, low, medium, high, xhigh, max or a budget in tokens"
     },
     {
       "type": "check",

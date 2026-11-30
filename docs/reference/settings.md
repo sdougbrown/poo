@@ -106,7 +106,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.input_limit` | `int` | Model default | Maximum prompt tokens accepted when smaller than `context_limit`. |
 | `models.<name>.max_output` | `int` | Model default | Maximum tokens the model writes in one response. |
 | `models.<name>.reasoning` | `object` | Model default | How reasoning is controlled on the wire. Contains `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (wire parameter path, e.g., `reasoning_effort` or `chat_template_kwargs.enable_thinking`). |
-| `models.<name>.reasoning_levels` | `string[]` | Model default | Accepted reasoning levels from lowest to highest (e.g., `[off, minimal, low, medium, high, xhigh]`). Sent verbatim as spelled. |
+| `models.<name>.reasoning_levels` | `string[]` | Model default | Accepted reasoning levels from lowest to highest (e.g., `[off, minimal, low, medium, high, xhigh, max]`). Sent verbatim as spelled. |
 | `models.<name>.quirks` | `string[]` | Empty | Named transport adaptations applied in order (e.g., `audio_url`). Unknown names warn and are skipped. |
 | `models.<name>.retry` | `object` | Plan default | Overrides the transport's retry budget. `attempts` caps the requests the endpoint answered; the plan gives three. `network_attempts` caps the requests that failed before the endpoint answered; the plan gives six. `backoff_ms` holds the waits between attempts in milliseconds, doubling along the list; the last entry covers all later attempts, and the plan starts at 1000. Naming `attempts` alone pins the network budget to it. A negative value is refused. |
 | `models.<name>.prompt_variant` | `string` | Empty | Variant key used to select model-family prompt sections. |
@@ -167,7 +167,7 @@ See [Reasoning & Sampling](/configuration/reasoning-and-sampling).
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `reasoning.chat` | `string` | `default` | Reasoning level for the chat model: `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or a positive integer token budget (e.g., `"8192"`). `default` omits the reasoning field; `off` asks the model not to think. |
+| `reasoning.chat` | `string` | `default` | Reasoning level for the chat model: `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or a positive integer token budget (e.g., `"8192"`). `default` omits the reasoning field; `off` asks the model not to think. |
 
 ### `sampling`
 

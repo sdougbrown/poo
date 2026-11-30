@@ -76,7 +76,7 @@ Unless the settings file assigns a `chat` role, `--endpoint`, `--model-id`, and 
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--permission-fallback` | string | settings | Decision when the permission asker chain is exhausted: `allow` or `deny`. |
-| `--reasoning-effort` | string | settings | Reasoning level to send: `default` (no field), `off`, `minimal`, `low`, `medium`, `high`, or `xhigh`. |
+| `--reasoning-effort` | string | settings | Reasoning level to send: `default` (no field), `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
 | `--max-turns` | int | `0` (unlimited) | Turn limit for the run. |
 | `--max-output` | int | model default | Override the model's output-token limit. |
 | `--truncation-retries` | int | `1` | Consecutive output-limit truncations to retry more concisely before settling (`0` disables retries). |
