@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/hook"
 	"github.com/sdougbrown/poo/protect"
 )
@@ -122,31 +124,13 @@ func (s *Settings) checkValues() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Models)) {
 		model := s.Models[name]
-		if model.Retry == nil {
-			continue
-		}
-		if model.Retry.Attempts < 0 {
-			return &Error{
-				Code:    CodeInvalid,
-				Field:   "models." + name + ".retry.attempts",
-				Message: "models." + name + ".retry.attempts must not be negative",
+		if err := model.Retry.Validate(); err != nil {
+			var ce *poo.ConfigError
+			if errors.As(err, &ce) {
+				field := "models." + name + ".retry." + ce.Field
+				return &Error{Code: CodeInvalid, Field: field, Message: field + " must not be negative"}
 			}
-		}
-		if model.Retry.NetworkAttempts < 0 {
-			return &Error{
-				Code:    CodeInvalid,
-				Field:   "models." + name + ".retry.network_attempts",
-				Message: "models." + name + ".retry.network_attempts must not be negative",
-			}
-		}
-		for i, ms := range model.Retry.BackoffMS {
-			if ms < 0 {
-				return &Error{
-					Code:    CodeInvalid,
-					Field:   fmt.Sprintf("models.%s.retry.backoff_ms[%d]", name, i),
-					Message: fmt.Sprintf("models.%s.retry.backoff_ms[%d] must not be negative", name, i),
-				}
-			}
+			return err
 		}
 	}
 	if err := s.checkHooks(); err != nil {

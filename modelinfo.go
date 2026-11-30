@@ -1,6 +1,9 @@
 package poo
 
-import "slices"
+import (
+	"slices"
+	"strconv"
+)
 
 // ModelInfo describes one model the harness can use.
 //
@@ -151,6 +154,29 @@ type Retry struct {
 	// along the list the way the plan's own schedule does. Empty means
 	// the plan's schedule.
 	BackoffMS []int `json:"backoff_ms,omitempty"`
+}
+
+// Validate reports whether the override names a usable budget: no
+// negative attempts, network attempts, or backoff wait. The error's
+// field is the path under the override that offends — attempts,
+// network_attempts, or backoff_ms at an index — so the surface that
+// read the override can name its own.
+func (r *Retry) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.Attempts < 0 {
+		return &ConfigError{Field: "attempts", Message: "attempts must not be negative"}
+	}
+	if r.NetworkAttempts < 0 {
+		return &ConfigError{Field: "network_attempts", Message: "network_attempts must not be negative"}
+	}
+	for i, ms := range r.BackoffMS {
+		if ms < 0 {
+			return &ConfigError{Field: "backoff_ms[" + strconv.Itoa(i) + "]", Message: "backoff_ms[" + strconv.Itoa(i) + "] must not be negative"}
+		}
+	}
+	return nil
 }
 
 // ToolCalling is how a model makes tool calls.

@@ -627,15 +627,12 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 			if err != nil {
 				return catalog.FileSettings{}, err
 			}
-			if model.Retry != nil {
-				if model.Retry.Attempts < 0 || model.Retry.NetworkAttempts < 0 {
-					return catalog.FileSettings{}, fmt.Errorf("the model %s names a negative retry budget: retry.attempts and retry.network_attempts must not be negative", name+"/"+id)
+			if err := model.Retry.Validate(); err != nil {
+				var ce *poo.ConfigError
+				if errors.As(err, &ce) {
+					return catalog.FileSettings{}, fmt.Errorf("the model %s names a negative retry budget: retry.%s must not be negative", name+"/"+id, ce.Field)
 				}
-				for i, ms := range model.Retry.BackoffMS {
-					if ms < 0 {
-						return catalog.FileSettings{}, fmt.Errorf("the model %s names a negative retry backoff: retry.backoff_ms[%d] must not be negative", name+"/"+id, i)
-					}
-				}
+				return catalog.FileSettings{}, err
 			}
 			out.Models[name+"/"+id] = catalog.ModelSettings{
 				Endpoint:        name,
