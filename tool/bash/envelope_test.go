@@ -228,6 +228,43 @@ func TestTheCombinedStreamEnvelopeIsUnchanged(t *testing.T) {
 	}
 }
 
+// TestATimeoutCarriesTheTimeoutHint covers the hint on a timed-out command:
+// it points the model toward running long work in the background, while
+// capture truncation keeps TruncationHint.
+func TestATimeoutCarriesTheTimeoutHint(t *testing.T) {
+	_, structured := bash.Envelope(bash.Observation{
+		TimedOut: true,
+		Output:   "partial\n",
+		Cap:      100,
+	})
+	if got := text(observation(t, structured), bash.EnvelopeHint); got != bash.TimeoutHint {
+		t.Errorf("short timeout hint is %q, want %q", got, bash.TimeoutHint)
+	}
+
+	_, structured = bash.Envelope(bash.Observation{
+		TimedOut: true,
+		Output:   strings.Repeat("x", 100),
+		Cap:      40,
+	})
+	if got := text(observation(t, structured), bash.EnvelopeHint); got != bash.TimeoutHint {
+		t.Errorf("elided timeout hint is %q, want %q", got, bash.TimeoutHint)
+	}
+
+	_, structured = bash.Envelope(bash.Observation{
+		TimedOut:  true,
+		Truncated: true,
+		Output:    "partial\n",
+		Cap:       100,
+	})
+	obs := observation(t, structured)
+	if got := text(obs, bash.EnvelopeHint); got != bash.TruncationHint {
+		t.Errorf("truncated timeout hint is %q, want %q", got, bash.TruncationHint)
+	}
+	if truncated, _ := obs[bash.EnvelopeTruncated].(bool); !truncated {
+		t.Errorf("truncated timeout lacks truncated=true: %v", obs)
+	}
+}
+
 // baselineEnvelope renders a single-stream observation the way bash's
 // envelope always has.
 func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {
@@ -247,14 +284,21 @@ func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {
 	outChars := utf8.RuneCountInString(o.Output)
 	if outChars <= cap {
 		fields = append(fields, baselineField{bash.EnvelopeOutput, o.Output})
+		if o.TimedOut {
+			fields = append(fields, baselineField{bash.EnvelopeHint, bash.TimeoutHint})
+		}
 	} else {
 		half := cap / 2
 		head, tail := baselineSplitRunes(o.Output, half)
+		hint := bash.ElisionHint
+		if o.TimedOut {
+			hint = bash.TimeoutHint
+		}
 		fields = append(fields,
 			baselineField{bash.EnvelopeOutputHead, head},
 			baselineField{bash.EnvelopeOutputTail, tail},
 			baselineField{bash.EnvelopeElidedChars, outChars - 2*half},
-			baselineField{bash.EnvelopeHint, bash.ElisionHint},
+			baselineField{bash.EnvelopeHint, hint},
 		)
 	}
 	structured := map[string]any{}

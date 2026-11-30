@@ -15,7 +15,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 | --- | --- | --- | --- |
 | `base` | none | policy default | Minimal contract; useful for pure chat or as a base for custom profiles. |
 | `code` | `bash`, `read`, `grep`, `history`, `edit`, `write`, `fetch`, `codemode` | `allow` | Default profile. Ships coding-agent guidance in its `profile` section. |
-| `search` | `read`, `grep` | `allow` | Read-only exploration profile. |
+| `search` | `read`, `grep`, `history` | `allow` | Read-only exploration profile. |
 
 Additional tools are attached automatically when applicable:
 

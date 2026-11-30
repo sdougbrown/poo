@@ -43,7 +43,8 @@ type Observation struct {
 //	 "output_tail": "...", "elided_chars": 1234, "hint": "..."}
 //
 // Output past the capture buffer is dropped before the cap applies, and
-// the observation says so with "truncated": true and its own hint.
+// the observation says so with "truncated": true and its own hint. A
+// timed-out command that was not truncated carries TimeoutHint instead.
 //
 // A command whose stderr is captured apart from its stdout carries it in
 // a field of its own, and the two streams share the cap: both stay whole
@@ -105,6 +106,8 @@ func Envelope(o Observation) (string, json.RawMessage) {
 			field{Key: EnvelopeTruncated, Value: true},
 			field{Key: EnvelopeHint, Value: TruncationHint},
 		)
+	case o.TimedOut:
+		fields = append(fields, field{Key: EnvelopeHint, Value: TimeoutHint})
 	case elided > 0:
 		fields = append(fields, field{Key: EnvelopeHint, Value: ElisionHint})
 	}

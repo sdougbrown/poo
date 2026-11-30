@@ -21,7 +21,7 @@ const Name = "search"
 func Profile() profile.Profile {
 	return profile.Profile{
 		Name:      Name,
-		Tools:     []string{"read", "grep"},
+		Tools:     []string{"read", "grep", "history"},
 		Unmatched: "allow",
 	}
 }

@@ -1969,8 +1969,9 @@ func (r *stubRunning) closes() int {
 // readOnlyTools are the tools a binary that can change nothing links.
 func readOnlyTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"read": func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
+		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
+		"history": func(config.ToolOptions) poo.Tool { return history.New() },
 	}
 }
 
@@ -2027,7 +2028,7 @@ func TestAReadOnlyBuildNeedsNoExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building a read-only runtime: %v", err)
 	}
-	want := []string{"read", "grep"}
+	want := []string{"read", "grep", "history"}
 	if len(runtime.Options.ToolOrder) != len(want) {
 		t.Fatalf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
@@ -2349,7 +2350,7 @@ func TestADisabledToolTheProfileDoesNotOfferChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the search profile with bash disabled: %v", err)
 	}
-	want := []string{"read", "grep"}
+	want := []string{"read", "grep", "history"}
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
@@ -2360,7 +2361,7 @@ func TestADisabledToolTheProfileDoesNotOfferChangesNothing(t *testing.T) {
 // binary does not offer it.
 func TestAProfileTheSettingsDisableEveryToolOfIsNotListed(t *testing.T) {
 	settings, err := config.Parse([]byte(theModelSettings+`tools:
-  disabled: [read, grep]
+  disabled: [read, grep, history]
 `), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -2389,7 +2390,7 @@ func TestAProfileTheSettingsDisableEveryToolOfIsNotListed(t *testing.T) {
 // rather than a session with no tool at all.
 func TestAProfileTheSettingsDisableEveryToolOfCannotRun(t *testing.T) {
 	settings, err := config.Parse([]byte(theModelSettings+`tools:
-  disabled: [read, grep]
+  disabled: [read, grep, history]
 `), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)

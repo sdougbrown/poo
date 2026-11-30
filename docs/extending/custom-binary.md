@@ -7,7 +7,7 @@ description: Compose a custom poo binary with server.New, wire.Serve, wire.Facto
 
 Poo is a library first. A consumer composes only the packages it wants into its own binary—selecting the tools, executors, profiles, and providers it links. Anything the binary omits is not reachable at runtime because it is not compiled into the executable.
 
-`cmd/poo` is one such composition. `wire/conformance/testdata/readonly` is the smallest: it serves the `search` profile, `read`, `grep`, and the OpenAI transport, with no shell and no tool capable of mutating state.
+`cmd/poo` is one such composition. `wire/conformance/testdata/readonly` is the smallest: it serves the `search` profile, `read`, `grep`, `history`, and the OpenAI transport, with no shell and no tool capable of mutating state.
 
 ## Wiring `server.New` and `wire.Serve`
 
@@ -23,8 +23,9 @@ srv, err := server.New(server.Options{
 	WorkingDir:     dir,
 	DefaultProfile: search.Name,
 	Tools: map[string]config.ToolFactory{
-		"read": func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
+		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
+		"history": func(config.ToolOptions) poo.Tool { return history.New() },
 	},
 	Profiles: []profile.Profile{search.Profile()},
 	Build:    poo.BuildInfo{Name: "poo-readonly", Version: version},

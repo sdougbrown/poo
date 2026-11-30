@@ -1,5 +1,5 @@
-// Command readonly serves the search profile: read and grep, and no
-// tool that can change anything.
+// Command readonly serves the search profile: read, grep, and history,
+// and no tool that can change anything.
 //
 // The binary is the conformance suite's subject and the closure gate's:
 // it composes the public API the way a custom binary does (a settings
@@ -26,6 +26,7 @@ import (
 	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/history"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -101,8 +102,9 @@ func run(args []string) int {
 		DefaultProfile: search.Name,
 		PromptFS:       prompts,
 		Tools: map[string]config.ToolFactory{
-			"read": func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
+			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
+			"history": func(config.ToolOptions) poo.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
 		Build:    poo.BuildInfo{Name: "poo-readonly", Version: version},

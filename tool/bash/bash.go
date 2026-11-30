@@ -39,6 +39,8 @@ const (
 	CharsPerToken = poo.CharsPerToken
 	// ElisionHint tells the model how to see the elided middle.
 	ElisionHint = "Output too long. Use grep/sed/head/tail to inspect narrower ranges."
+	// TimeoutHint tells the model how to handle a command that hit its timeout.
+	TimeoutHint = "Command timed out. Re-run with \"background\": true for long work, or narrow the command."
 )
 
 // A nested call keeps all the capture holds only while the capture, in
