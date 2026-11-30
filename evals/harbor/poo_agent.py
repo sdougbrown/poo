@@ -120,7 +120,7 @@ HOST_CA_PATHS = (
 
 
 def host_ca_bundle() -> Path | None:
-    """The host's CA bundle, for a task image that ships none of its own."""
+    """The host's CA bundle, uploaded into each task image and merged with the image's own bundle when present."""
     for candidate in HOST_CA_PATHS:
         path = Path(candidate)
         if path.is_file() and os.access(path, os.R_OK):

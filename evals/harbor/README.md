@@ -32,10 +32,11 @@ metrics back to Harbor.
    dependencies. Re-run this script whenever you change `poo`.
 
 4. **A CA bundle in the task image**: some task images ship no
-   `ca-certificates` at all, and every HTTPS call then fails with
-   `certificate signed by unknown authority`. The adapter probes the usual
-   paths and, when the image has none, uploads this host's bundle and points
-   `SSL_CERT_FILE` at it. An image that brings its own bundle keeps it.
+   `ca-certificates` or ship a stale bundle missing a provider's root CA, so
+   HTTPS calls fail with `certificate signed by unknown authority`. When the
+   host has a readable CA bundle, the adapter uploads it, appends the image's
+   own bundle (if readable) so container-local CAs stay trusted, and points
+   `SSL_CERT_FILE` at the merged file.
 
 ## 2. Quick smoke test (3 tasks on Terminal-Bench 4.1)
 
