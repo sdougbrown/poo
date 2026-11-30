@@ -691,6 +691,7 @@ func (s *Session) loop(run *runState) []candidate {
 		// to the gate like any other turn with calls. The note would tell the
 		// model the run could not use calls it just ran.
 		empty := emptyToolCallTurn(resp)
+		thinkingOnly := thinkingOnlyTurn(resp)
 		noCompleteCall := truncated && !processed
 		if usableTurn(resp) && !(noCompleteCall && s.opts.TruncationRetries > 0) {
 			s.resetUnusableTurns(run)
@@ -714,6 +715,8 @@ func (s *Session) loop(run *runState) []candidate {
 			note, noteErr = s.reportTruncatedTurn(run, turn)
 		case empty:
 			note, noteErr = s.reportEmptyToolCallTurn(run, turn)
+		case thinkingOnly:
+			note, noteErr = s.reportThinkingOnlyTurn(run, turn)
 		}
 		if noteErr != nil {
 			var perr *ProviderError
@@ -1755,6 +1758,10 @@ func (s *Session) reportAttempt(run *runState, turn int, attempt Attempt) {
 // for tool calls and sent none.
 const EmptyToolCallsText = "Your last turn asked to call tools and sent none. Call a tool, or answer in prose."
 
+// EmptyThinkingTurnText is the note the model reads after a turn that
+// stopped with only thinking blocks and no tool call or answer.
+const EmptyThinkingTurnText = "Your last turn produced only thinking and no tool call or answer. Call a tool, or answer in prose."
+
 // turnNote is what a recovery note decided for the turn: whether it
 // opens another request, and the settle candidate for a run of notes
 // that reached its bound.
@@ -1836,6 +1843,16 @@ func (s *Session) reportEmptyToolCallTurn(run *runState, turn int) (turnNote, er
 	return s.noteUnusableTurn(run, emptyTurnsSource), nil
 }
 
+// reportThinkingOnlyTurn tells the model its turn stopped with only
+// thinking blocks, and reports whether the notice opens another turn or
+// settles the run at the empty-turns bound.
+func (s *Session) reportThinkingOnlyTurn(run *runState, turn int) (turnNote, error) {
+	if err := s.appendModelNote(run, turn, EmptyThinkingTurnText); err != nil {
+		return turnNote{}, err
+	}
+	return s.noteUnusableTurn(run, emptyTurnsSource), nil
+}
+
 // usableTurn reports whether the turn carried something the run could use:
 // a tool call, or text the model could have meant as an answer. A turn the
 // transport reported a failure for carries neither: the text it holds is
@@ -1860,6 +1877,20 @@ func usableTurn(resp *response) bool {
 // an answer.
 func emptyToolCallTurn(resp *response) bool {
 	return resp != nil && resp.finish == FinishToolCalls && !usableTurn(resp)
+}
+
+// thinkingOnlyTurn reports whether the response stopped after emitting
+// only thinking blocks, with no tool call and no visible answer text.
+func thinkingOnlyTurn(resp *response) bool {
+	if resp == nil || resp.finish != FinishStop || usableTurn(resp) {
+		return false
+	}
+	for _, block := range resp.content {
+		if block.Kind == ContentThinking {
+			return true
+		}
+	}
+	return false
 }
 
 // The kinds of unusable turn, as the settle detail names them.
@@ -1900,7 +1931,7 @@ func (s *Session) noteUnusableTurn(run *runState, kind string) turnNote {
 		run.emptyTurns++
 		if run.emptyTurns >= maxEmptyTurns {
 			return turnNote{bound: invalidTurnsCandidate(kind, fmt.Sprintf(
-				"the model sent %d turns in a row that asked for tool calls and sent none",
+				"the model sent %d turns in a row with no tool call or answer",
 				run.emptyTurns))}
 		}
 	}

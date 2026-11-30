@@ -251,6 +251,9 @@ func TestATextTurnResetsTheEmptyTurnCount(t *testing.T) {
 	if res.Detail.Source != "empty_turns" {
 		t.Errorf("the settle source is %q, want empty_turns", res.Detail.Source)
 	}
+	if !strings.Contains(res.Detail.Text, "2 turns in a row with no tool call or answer") {
+		t.Errorf("the settle text is %q, want it to describe empty turns accurately", res.Detail.Text)
+	}
 	if got := len(tr.Requests()); got != 4 {
 		t.Errorf("the endpoint got %d requests, want 4: the text turn reset the count", got)
 	}
@@ -476,6 +479,9 @@ func TestTheEmptyTurnBoundSettlesInvalidTurns(t *testing.T) {
 	if res.Detail.Source != "empty_turns" {
 		t.Errorf("the settle source is %q, want empty_turns", res.Detail.Source)
 	}
+	if !strings.Contains(res.Detail.Text, "2 turns in a row with no tool call or answer") {
+		t.Errorf("the settle text is %q, want it to describe empty turns accurately", res.Detail.Text)
+	}
 	if !strings.Contains(res.Detail.Text, "2 turns") {
 		t.Errorf("the settle text is %q, want it to name the two turns", res.Detail.Text)
 	}
@@ -616,5 +622,74 @@ func TestAValidTurnResetsBothUnusableTurnCounts(t *testing.T) {
 	}
 	if got := len(bodies()); got != 6 {
 		t.Errorf("the endpoint got %d requests, want 6", got)
+	}
+}
+
+// TestAThinkingOnlyStopTurnContinuesAndRecovers covers a reasoning model
+// that stops after emitting only thinking blocks and no visible text or
+// tool calls: the run sends EmptyThinkingTurnText and continues.
+func TestAThinkingOnlyStopTurnContinuesAndRecovers(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Thinking: "Let me prototype the algorithm first.", Finish: string(poo.FinishStop)},
+		pootest.Turn{Text: "done", Finish: string(poo.FinishStop)},
+	)
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
+
+	res := runSession(t, s, "hi")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q (%s), want end_turn", res.Reason, res.Detail.Source)
+	}
+	reqs := tr.Requests()
+	if len(reqs) != 2 {
+		t.Fatalf("the endpoint got %d requests, want 2", len(reqs))
+	}
+	last := reqs[1].Messages[len(reqs[1].Messages)-1]
+	if last.Role != poo.RoleUser || last.Text() != poo.EmptyThinkingTurnText {
+		t.Errorf("the continuation note is (%s, %q), want (user, %q)", last.Role, last.Text(), poo.EmptyThinkingTurnText)
+	}
+}
+
+// TestConsecutiveThinkingOnlyStopTurnsSettleInvalidTurns covers the bound:
+// repeated thinking-only stops settle invalid_turns with source empty_turns.
+func TestConsecutiveThinkingOnlyStopTurnsSettleInvalidTurns(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Thinking: "still thinking", Finish: string(poo.FinishStop)},
+		pootest.Turn{Thinking: "still thinking", Finish: string(poo.FinishStop)},
+		pootest.Turn{Thinking: "never reached", Finish: string(poo.FinishStop)},
+	)
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
+
+	res := runSession(t, s, "hi")
+	if res.Reason != poo.ReasonInvalidTurns {
+		t.Fatalf("the run settled %q, want invalid_turns", res.Reason)
+	}
+	if res.Detail.Source != "empty_turns" {
+		t.Errorf("the settle source is %q, want empty_turns", res.Detail.Source)
+	}
+	if !strings.Contains(res.Detail.Text, "2 turns in a row with no tool call or answer") {
+		t.Errorf("the settle text is %q, want it to describe empty turns accurately", res.Detail.Text)
+	}
+	if got := len(tr.Requests()); got != 2 {
+		t.Errorf("the endpoint got %d requests, want 2", got)
+	}
+}
+
+// TestThinkingWithVisibleTextSettlesEndTurn covers the normal reasoning
+// turn: thinking plus visible prose settles end_turn without a retry note.
+func TestThinkingWithVisibleTextSettlesEndTurn(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Thinking: "checking the answer", Text: "42", Finish: string(poo.FinishStop)},
+	)
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
+
+	res := runSession(t, s, "hi")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q (%s), want end_turn", res.Reason, res.Detail.Source)
+	}
+	if got := len(tr.Requests()); got != 1 {
+		t.Errorf("the endpoint got %d requests, want 1", got)
 	}
 }

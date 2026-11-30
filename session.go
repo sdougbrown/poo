@@ -422,9 +422,9 @@ type runState struct {
 	// only thing that resets it; an unusable turn of one kind leaves the
 	// other kind's count where it is. The bound is maxUnusableTurns.
 	unusableTurns int
-	// emptyTurns counts the consecutive turns the model answered with
-	// tool calls it never sent. It resets with unusableTurns and under the
-	// same rule, and its bound, maxEmptyTurns, is the stricter one.
+	// emptyTurns counts consecutive empty tool-call turns and thinking-only
+	// stops. It resets with unusableTurns and under the same rule, and its
+	// bound, maxEmptyTurns, is the stricter one.
 	emptyTurns int
 	// truncatedTurns counts the consecutive turns whose response stopped on
 	// the output-token limit with no complete call. It resets with
