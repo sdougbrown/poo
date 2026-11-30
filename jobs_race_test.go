@@ -763,9 +763,10 @@ func TestAnAcceptedJobGetsTerminalOutcomes(t *testing.T) {
 // settles, and the session ends idle.
 //
 // The wake stops at the BeforeWake seam while it holds the reservation,
-// a concurrent promptUntilSettled call retries against the busy
-// session, and releasing the seam installs the wake's run; the helper
-// must accept only after the busy state clears.
+// so a probe prompt is refused and nothing it sent is accepted. The
+// helper itself runs on the test's goroutine: its first prompt races
+// the wake's busy run and retries until the wake's run settles, and a
+// helper failure fails the test instead of killing a goroutine.
 func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{jobCall("one", true)}},
@@ -787,12 +788,10 @@ func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
 		t.Fatalf("waiting for the run: %v", err)
 	}
 
-	// The wake stops at the seam while it holds the reservation, so
-	// the prompt races a busy session until the wake's run installs.
+	// The wake stops at the seam while it holds the reservation.
 	reached := make(chan struct{})
 	release := make(chan struct{})
 	refused := make(chan struct{})
-	turns := make(chan int, 1)
 	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{
 		BeforeWake: func() {
 			close(reached)
@@ -815,20 +814,18 @@ func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
 			t.Errorf("the prompt while the seam held failed with %v, want ErrBusy", err)
 		}
 		close(refused)
-		// The helper retries the refused prompt until the wake's
-		// install unblocks it, and its final wait covers the
-		// accepted run.
-		res := promptUntilSettled(t, s, "and this")
-		turns <- res.Turns
 	}()
 
 	tool.Release()
 	<-refused
 	// One prompt was refused while the wake held the session busy;
-	// releasing the seam installs the wake's run and lets the
-	// helper's retry through.
+	// releasing the seam installs the wake's run. The helper runs on
+	// the test's goroutine: its first prompt races the wake's busy
+	// run, retries until that run settles, and its final wait covers
+	// the accepted run.
 	close(release)
-	waitRecords(t, sink, "run.settled", 2)
+	res := promptUntilSettled(t, s, "and this")
+	waitRecords(t, sink, "run.settled", 3)
 	if got := wokenRuns(sink); got != 1 {
 		t.Errorf("the log holds %d woken run(s), want 1", got)
 	}
@@ -837,7 +834,7 @@ func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
 	waitFor(t, "the session to go idle", func() bool {
 		return !s.Running()
 	})
-	if got := <-turns; got != 1 {
-		t.Errorf("the accepted run made %d turn(s), want 1", got)
+	if res.Turns != 1 {
+		t.Errorf("the accepted run made %d turn(s), want 1", res.Turns)
 	}
 }
