@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -754,5 +755,64 @@ func TestAnAcceptedJobGetsTerminalOutcomes(t *testing.T) {
 	}
 	if got := tool.Calls(); got != 0 {
 		t.Errorf("the job ran %d time(s) after the run settled, want 0", got)
+	}
+}
+
+// TestPromptUntilSettledRetriesPastABusyWake covers the helper the two
+// busy-retry tests share: a prompt that arrives while a wake holds the
+// session busy is refused, and the retry accepts a run that settles.
+//
+// The refusal is deterministic: the wake stops at the BeforeWake seam
+// with the reservation held, the helper prompts into that window, and
+// its refusal hook releases the seam. The runs settle on the turn
+// ceiling, so the retry's accept and the final wait cover whichever
+// run the prompt lands in.
+func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
+	s, sink, tool := wakeLimitSession(t, 1)
+
+	// The wake stops at the seam while it holds the reservation, and
+	// the hook returns only when the refusal hook hands the release
+	// back.
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	var refusals int32
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{
+		BeforeWake: func() {
+			close(reached)
+			<-release
+		},
+	})
+	defer restore()
+
+	// The wake's job finishes; the reservation is now held at the
+	// seam, so the helper's first prompt is refused. Its hook
+	// releases the seam, the woken run installs, and the retries run
+	// against whatever the session holds busy until one is accepted.
+	tool.Release()
+	<-reached
+
+	res := promptUntilSettled(t, s, "and this", func() {
+		atomic.AddInt32(&refusals, 1)
+		once.Do(func() {
+			close(release)
+		})
+	})
+	if atomic.LoadInt32(&refusals) == 0 {
+		t.Error("the helper was never refused, want a busy refusal before the accept")
+	}
+	// The first run, the woken run, and the run the accepted prompt
+	// started.
+	waitRecords(t, sink, "run.settled", 3)
+	if got := wokenRuns(sink); got != 1 {
+		t.Errorf("the log holds %d woken run(s), want 1", got)
+	}
+	// The session is idle once more: the helper's final wait covered
+	// the accepted run.
+	waitFor(t, "the session to go idle", func() bool {
+		return !s.Running()
+	})
+	if res.Turns != 1 {
+		t.Errorf("the accepted run made %d turn(s), want 1", res.Turns)
 	}
 }
