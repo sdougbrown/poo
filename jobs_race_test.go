@@ -756,3 +756,88 @@ func TestAnAcceptedJobGetsTerminalOutcomes(t *testing.T) {
 		t.Errorf("the job ran %d time(s) after the run settled, want 0", got)
 	}
 }
+
+// TestPromptUntilSettledRetriesPastABusyWake covers the helper the two
+// busy-retry tests share: a prompt that arrives while a wake holds the
+// session busy is retried until it is accepted, the one accepted run
+// settles, and the session ends idle.
+//
+// The wake stops at the BeforeWake seam while it holds the reservation,
+// a concurrent promptUntilSettled call retries against the busy
+// session, and releasing the seam installs the wake's run; the helper
+// must accept only after the busy state clears.
+func TestPromptUntilSettledRetriesPastABusyWake(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("one", true)}},
+		{text: "the woken answer"},
+	})
+	sink := &recordingSink{}
+	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	tool.SetResult("the job's output")
+
+	s := newTestSession(t, jobOptions(t, tr, tool, sink))
+	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	<-tool.Started()
+	// The run waits on the job; the session settles idle with the job
+	// still running. The job's end wakes the session.
+	s.Cancel("cancel:test")
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+
+	// The wake stops at the seam while it holds the reservation, so
+	// the prompt races a busy session until the wake's run installs.
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	refused := make(chan struct{})
+	turns := make(chan int, 1)
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{
+		BeforeWake: func() {
+			close(reached)
+			<-release
+			// The woken run settles on its own goroutine; wait
+			// for the idle here so the hook returns an idle
+			// session.
+			for s.Running() {
+				time.Sleep(time.Millisecond)
+			}
+		},
+	})
+	defer restore()
+
+	go func() {
+		<-reached
+		// The seam holds the reservation, so the prompt is
+		// refused.
+		if _, err := s.Prompt(context.Background(), "and this"); err != poo.ErrBusy {
+			t.Errorf("the prompt while the seam held failed with %v, want ErrBusy", err)
+		}
+		close(refused)
+		// The helper retries the refused prompt until the wake's
+		// install unblocks it, and its final wait covers the
+		// accepted run.
+		res := promptUntilSettled(t, s, "and this")
+		turns <- res.Turns
+	}()
+
+	tool.Release()
+	<-refused
+	// One prompt was refused while the wake held the session busy;
+	// releasing the seam installs the wake's run and lets the
+	// helper's retry through.
+	close(release)
+	waitRecords(t, sink, "run.settled", 2)
+	if got := wokenRuns(sink); got != 1 {
+		t.Errorf("the log holds %d woken run(s), want 1", got)
+	}
+	// The session is idle once more: the helper's final wait covered
+	// the accepted run.
+	waitFor(t, "the session to go idle", func() bool {
+		return !s.Running()
+	})
+	if got := <-turns; got != 1 {
+		t.Errorf("the accepted run made %d turn(s), want 1", got)
+	}
+}
