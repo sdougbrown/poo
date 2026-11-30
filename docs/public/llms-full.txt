@@ -280,7 +280,7 @@ Submitting a regular message (not a slash command) during an active run sends a 
 | `/model <text>` | Switch to an exact model name, or filter the catalog by fragment. A single match switches immediately; multiple matches print a ranked, numbered list. |
 | `/model <number>` | Switch to a model by number from the most recent `/model` or `/models` list. |
 | `/models` | Probe configured endpoints for what they currently serve, refresh the catalog, and list the models. Supports `/models <text>` and `/models <number>`. |
-| `/thinking` | Cycle the reasoning level (`default`, `minimal`, `low`, `medium`, `high`, `xhigh`, `off`). Same as `Shift+Tab`. |
+| `/thinking` | Cycle the reasoning level (`default`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `off`). Same as `Shift+Tab`. |
 | `/thinking <level>` | Set the reasoning level explicitly, or pass a token budget for budget-based models. `default` omits the reasoning field; `off` asks the model not to think. |
 | `/bg` | Move the currently running backgroundable tool call (such as `bash`) into a session background job without restarting it. |
 | `/less` | Open the session transcript in `less -R`. |

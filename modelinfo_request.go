@@ -265,7 +265,8 @@ type ReasoningSetting struct {
 	Default bool
 	// Off means the model is asked not to think.
 	Off bool
-	// Effort is the effort level: minimal, low, medium or high.
+	// Effort is the effort level: one of ReasoningLevelNames other than
+	// the default and off.
 	Effort string
 	// Budget is the token budget the model may think within.
 	Budget int

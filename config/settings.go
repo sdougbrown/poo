@@ -616,7 +616,7 @@ type Jobs struct {
 // Reasoning are the reasoning control's settings.
 type Reasoning struct {
 	// Chat is the reasoning level the chat model runs at: default,
-	// minimal, low, medium, high, off or a budget in tokens. The default
+	// minimal, low, medium, high, xhigh, max, off or a budget in tokens. The default
 	// sends no reasoning field at all, and off asks the model not to
 	// think.
 	Chat *string `json:"chat,omitempty"`

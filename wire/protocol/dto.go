@@ -145,7 +145,7 @@ type ModelInfo struct {
 	// ToolsMode is how the model makes tool calls.
 	ToolsMode string `json:"tools_mode,omitempty"`
 	// ReasoningLevels are the reasoning levels the model accepts, lowest
-	// first, e.g. off, minimal, low, medium, high, xhigh. A model that
+	// first, e.g. off, minimal, low, medium, high, xhigh, max. A model that
 	// names none is set by its reasoning control alone.
 	ReasoningLevels []string `json:"reasoning_levels,omitempty"`
 	// ReasoningMode is how the model's reasoning is controlled: none,
@@ -375,7 +375,7 @@ type ConfigureParams struct {
 	// Models changes the models the session talks to.
 	Models *ModelRoles `json:"models,omitempty"`
 	// Reasoning is the chat model's reasoning level: default, minimal, low,
-	// medium, high, xhigh, off, or a token budget such as "4096". Empty
+	// medium, high, xhigh, max, off, or a token budget such as "4096". Empty
 	// leaves the level the session runs at unchanged.
 	//
 	// The level takes effect at the next run. A level the chat model does
