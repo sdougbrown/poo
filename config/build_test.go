@@ -29,6 +29,7 @@ import (
 	"github.com/sdougbrown/poo/profile/code"
 	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/skill"
 	"github.com/sdougbrown/poo/tool/bash"
@@ -3043,5 +3044,127 @@ func TestANegativeTruncationRetryIsRefused(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "limits.truncation_retries must not be negative") {
 		t.Errorf("the settings refused it with %q, want the retry's own reason", err)
+	}
+}
+
+func TestAModelRetryOverrideIsReadFromTheSettings(t *testing.T) {
+	document := `version: 1
+endpoints:
+  test:
+    endpoint: http://localhost:4000/v1
+    api_key_env: POO_TEST_KEY
+models:
+  test-model:
+    endpoint: test
+    model_id: test-model
+    retry:
+      attempts: 5
+      network_attempts: 9
+roles:
+  chat: test-model
+`
+	settings, err := config.Parse([]byte(document), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	retry := settings.Models["test-model"].Retry
+	if retry == nil {
+		t.Fatal("the retry override did not decode")
+	}
+	if retry.Attempts != 5 || retry.NetworkAttempts != 9 {
+		t.Errorf("the retry override is %+v, want 5 and 9", *retry)
+	}
+
+	// The override carries into the catalog's layer: the settings' models
+	// copy it, so a run the settings build sees the budget.
+	carried := settings.CatalogSettings().Models["test-model"].Retry
+	if carried == nil {
+		t.Fatal("the catalog layer carries no retry override")
+	}
+	if carried.Attempts != 5 || carried.NetworkAttempts != 9 {
+		t.Errorf("the carried retry override is %+v, want 5 and 9", *carried)
+	}
+}
+
+func TestAModelRetryOverrideInAModelsFileReachesTheCatalog(t *testing.T) {
+	dir := t.TempDir()
+	models := filepath.Join(dir, config.ModelsFileName)
+	if err := os.WriteFile(models, []byte(`endpoints:
+  home:
+    endpoint: http://127.0.0.1:1/v1
+    models:
+      m:
+        retry:
+          attempts: 7
+`), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	document := "version: 1\nmodels_file: " + models + "\n"
+	settings, err := config.Parse([]byte(document), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	c := catalog.New(settings.CatalogOptions())
+	info, err := c.Resolve("home/m")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry == nil {
+		t.Fatal("the models file's retry override did not reach the model info")
+	}
+	if info.Retry.Attempts != 7 {
+		t.Errorf("the resolved retry override is %+v, want attempts 7", *info.Retry)
+	}
+}
+
+func TestANegativeModelRetryIsRefused(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		retry string
+		field string
+	}{
+		{"attempts", "attempts: -1", "models.test-model.retry.attempts"},
+		{"network_attempts", "network_attempts: -1", "models.test-model.retry.network_attempts"},
+		{"backoff_ms", "backoff_ms: [500, -1]", "models.test-model.retry.backoff_ms[1]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			document := `version: 1
+endpoints:
+  test:
+    endpoint: http://localhost:4000/v1
+models:
+  test-model:
+    endpoint: test
+    model_id: test-model
+    retry:
+      ` + tc.retry + `
+`
+			_, err := config.Parse([]byte(document), config.FormatYAML)
+			if err == nil {
+				t.Fatal("the settings accepted a negative retry override")
+			}
+			if !strings.Contains(err.Error(), tc.field+" must not be negative") {
+				t.Errorf("the settings refused it with %q, want the retry's own field", err)
+			}
+		})
+	}
+
+	// The models-file path refuses the same values: the file's models are
+	// one layer beside the settings', checked by the same rule.
+	models := filepath.Join(t.TempDir(), config.ModelsFileName)
+	if err := os.WriteFile(models, []byte(`endpoints:
+  home:
+    endpoint: http://127.0.0.1:1/v1
+    models:
+      m: {retry: {attempts: -1}}
+`), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	_, err := config.Parse([]byte("version: 1\nmodels_file: "+models+"\n"), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the models file accepted a negative retry override")
+	}
+	if !strings.Contains(err.Error(), "must not be negative") {
+		t.Errorf("the models file refused it with %q, want the retry's own field", err)
 	}
 }

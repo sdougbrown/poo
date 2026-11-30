@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/provider/openai"
@@ -40,9 +39,9 @@ func brokenStreamServer(t *testing.T) *httptest.Server {
 func TestThePartialAssistantMessageAfterADeltaIsRecorded(t *testing.T) {
 	srv := brokenStreamServer(t)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	tool := &echoTool{}
 	sink := &recordingSink{}
@@ -91,9 +90,9 @@ func TestThePartialAssistantMessageAfterADeltaIsRecorded(t *testing.T) {
 func TestTheAttemptAfterADeltaKeepsItsKind(t *testing.T) {
 	srv := brokenStreamServer(t)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -141,7 +140,7 @@ func TestTheNextRunPairsABrokenStreamsCallsWithResults(t *testing.T) {
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}))
 	defer srv.Close()
-	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", Backoff: []time.Duration{time.Millisecond, time.Millisecond}})
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}}})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 	runSession(t, s, "hi")
 	runSession(t, s, "again")

@@ -1,6 +1,9 @@
 package poo
 
-import "slices"
+import (
+	"slices"
+	"strconv"
+)
 
 // ModelInfo describes one model the harness can use.
 //
@@ -57,6 +60,9 @@ type ModelInfo struct {
 	Temperature TempMode `json:"temperature,omitempty"`
 	// PromptCache is how the model's prompt cache is used.
 	PromptCache CacheMode `json:"prompt_cache,omitempty"`
+	// Retry overrides the transport's retry budget. Nil means the plan's
+	// own.
+	Retry *Retry `json:"retry,omitempty"`
 	// PromptVariant selects the prompt sections' variant text.
 	PromptVariant string `json:"prompt_variant,omitempty"`
 	// Quirks are the named quirk profiles the transport applies, in order.
@@ -131,6 +137,46 @@ type Sampling struct {
 	TopP        *float64 `json:"top_p,omitempty"`
 	TopK        *float64 `json:"top_k,omitempty"`
 	MinP        *float64 `json:"min_p,omitempty"`
+}
+
+// Retry is a model's retry budget override.
+//
+// A zero field means the plan's own value for it.
+type Retry struct {
+	// Attempts is the number of attempts one request gets.
+	Attempts int `json:"attempts,omitempty"`
+	// NetworkAttempts is the attempt budget for a network failure: a
+	// request that failed before the endpoint answered it. A network
+	// failure is the one kind where the transport may be the slow party,
+	// so it gets a deeper budget than the other retryable kinds.
+	NetworkAttempts int `json:"network_attempts,omitempty"`
+	// BackoffMS is the wait between attempts, in milliseconds, doubling
+	// along the list the way the plan's own schedule does. Empty means
+	// the plan's schedule.
+	BackoffMS []int `json:"backoff_ms,omitempty"`
+}
+
+// Validate reports whether the override names a usable budget: no
+// negative attempts, network attempts, or backoff wait. The error's
+// field is the path under the override that offends — attempts,
+// network_attempts, or backoff_ms at an index — so the surface that
+// read the override can name its own.
+func (r *Retry) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.Attempts < 0 {
+		return &ConfigError{Field: "attempts", Message: "attempts must not be negative"}
+	}
+	if r.NetworkAttempts < 0 {
+		return &ConfigError{Field: "network_attempts", Message: "network_attempts must not be negative"}
+	}
+	for i, ms := range r.BackoffMS {
+		if ms < 0 {
+			return &ConfigError{Field: "backoff_ms[" + strconv.Itoa(i) + "]", Message: "backoff_ms[" + strconv.Itoa(i) + "] must not be negative"}
+		}
+	}
+	return nil
 }
 
 // ToolCalling is how a model makes tool calls.

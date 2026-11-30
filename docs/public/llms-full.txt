@@ -767,6 +767,27 @@ Rules:
 - A quirk never overrides a request parameter already set by the model's `reasoning` or `sampling` controls.
 - Unknown quirk names are skipped with a warning rather than failing the request.
 
+## Retry Budget (`retry`)
+
+The plan bounds two budgets. Failures the endpoint answered get three attempts. Network failures get six: a request that hung before it was answered says nothing about the next attempt's odds, and there the transport itself may be the slow party. The backoff starts at one second and doubles. A `Retry-After` overrides the backoff, capped at thirty seconds; a limit that asks for longer settles the run.
+
+A model that sits behind a provider with slow patches overrides the budget:
+
+```yaml
+models:
+  glm-flash:
+    endpoint: home
+    model_id: glm-flash
+    retry:
+      attempts: 3
+      network_attempts: 6
+      # Optional: the waits between attempts, in milliseconds, doubling
+      # along the list. The plan starts at 1000 and doubles.
+      backoff_ms: [500, 1000, 2000, 4000, 8000]
+```
+
+Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
+
 ## Tool-Calling Modes (`tools_mode`)
 
 `tools_mode` controls how poo advertises tools and parses tool calls for a model:
@@ -4789,6 +4810,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.reasoning` | `object` | Model default | How reasoning is controlled on the wire. Contains `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (wire parameter path, e.g., `reasoning_effort` or `chat_template_kwargs.enable_thinking`). |
 | `models.<name>.reasoning_levels` | `string[]` | Model default | Accepted reasoning levels from lowest to highest (e.g., `[off, minimal, low, medium, high, xhigh]`). Sent verbatim as spelled. |
 | `models.<name>.quirks` | `string[]` | Empty | Named transport adaptations applied in order (e.g., `audio_url`). Unknown names warn and are skipped. |
+| `models.<name>.retry` | `object` | Plan default | Overrides the transport's retry budget. `attempts` caps the requests the endpoint answered; the plan gives three. `network_attempts` caps the requests that failed before the endpoint answered; the plan gives six. `backoff_ms` holds the waits between attempts in milliseconds, doubling along the list; the last entry covers all later attempts, and the plan starts at 1000. Naming `attempts` alone pins the network budget to it. A negative value is refused. |
 | `models.<name>.prompt_variant` | `string` | Empty | Variant key used to select model-family prompt sections. |
 
 ### `models_file`
@@ -5298,6 +5320,7 @@ endpoints:
 | `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
+| `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list). See the settings table for the plan's defaults. |
 | `sampling` | `object` | No | Model sampling defaults: `temperature`, `top_p`, `top_k`, `min_p` (floats). |
 
 ### Literal `api_key` Refusal

@@ -473,7 +473,9 @@ func TestARefusalClassifiesItsStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel(), MaxAttempts: 1})
+	opts := anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()}
+	opts.ModelInfo.Retry = &poo.Retry{Attempts: 1}
+	tr := anthropic.New(opts)
 	_, _, err := tr.Stream(context.Background(), request(""))
 	if err == nil {
 		t.Fatal("the request was not refused")

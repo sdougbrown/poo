@@ -177,9 +177,9 @@ func failingEndpoint(t *testing.T, failures int) *httptest.Server {
 func TestTheRealTransportReportsItsAttempts(t *testing.T) {
 	srv := failingEndpoint(t, 2)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -205,9 +205,9 @@ func TestTheRealTransportReportsItsAttempts(t *testing.T) {
 func TestTheFailedRequestKeepsEveryAttempt(t *testing.T) {
 	srv := failingEndpoint(t, 10)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -266,9 +266,9 @@ func brokenAttemptThenAnswer(t *testing.T) *httptest.Server {
 func TestARetriedAttemptsUsageIsCounted(t *testing.T) {
 	srv := brokenAttemptThenAnswer(t)
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink))
@@ -320,9 +320,9 @@ func TestTheMessageDeltaNamesTheAttempt(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}},
 	})
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, &recordingSink{}))
 	runSession(t, s, "hi")
@@ -415,9 +415,9 @@ func TestAnInterruptDuringTheRetryWait(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{500 * time.Millisecond, 500 * time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{500, 500}}},
 	})
 	sink := &recordingSink{}
 	opts := testOptions(t, tr, &echoTool{}, sink)

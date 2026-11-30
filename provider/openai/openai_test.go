@@ -97,7 +97,9 @@ func textOf(events []poo.StreamItem) string {
 // A test that fails on purpose does not wait the backoff, and
 // the test that covers the backoff waits for it on purpose.
 func fastRetry(cfg openai.Options) openai.Options {
-	cfg.Backoff = []time.Duration{time.Millisecond, time.Millisecond}
+	model := cfg.ModelInfo
+	model.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
+	cfg.ModelInfo = model
 	return cfg
 }
 

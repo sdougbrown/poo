@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/hook"
 	"github.com/sdougbrown/poo/protect"
 )
@@ -119,6 +121,17 @@ func (s *Settings) checkAvailability() error {
 func (s *Settings) checkValues() error {
 	if err := s.checkRoles(); err != nil {
 		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Models)) {
+		model := s.Models[name]
+		if err := model.Retry.Validate(); err != nil {
+			var ce *poo.ConfigError
+			if errors.As(err, &ce) {
+				field := "models." + name + ".retry." + ce.Field
+				return &Error{Code: CodeInvalid, Field: field, Message: field + " must not be negative"}
+			}
+			return err
+		}
 	}
 	if err := s.checkHooks(); err != nil {
 		return err

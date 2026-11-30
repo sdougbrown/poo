@@ -11,43 +11,68 @@ import (
 
 // The retry policy.
 //
-// The plan: three attempts per request, the first try and two retries,
-// with a backoff of one second and then two. A Retry-After overrides
-// the backoff, capped at thirty seconds. A rate limit that asks for
-// longer than that is not retried at all: it settles the run. The wait
-// is cancellable, and a request is only retried while the attempt has
-// carried no delta.
+// The plan: three attempts per request for the failures an endpoint
+// answered, six for the network failures it never did. A Retry-After
+// overrides the backoff, capped at thirty seconds. A rate limit that asks
+// for longer than that is not retried at all: it settles the run. The
+// wait is cancellable, and a request is only retried while the attempt
+// has carried no delta.
 
 // Policy is the plan's retry policy.
 type Policy struct {
 	// Attempts is the number of attempts one request gets.
 	Attempts int
-	// Backoff holds the wait before the second and the third attempt.
+	// NetworkAttempts is the attempt budget for a network failure: a
+	// request that failed before the endpoint answered it. The transport
+	// may be the slow party there, so the budget is deeper than the other
+	// retryable kinds'. Zero means the same as Attempts.
+	NetworkAttempts int
+	// Backoff holds the wait before attempt two and the ones after it,
+	// doubling along the list. The last entry serves every later attempt.
 	Backoff []time.Duration
 	// MaxRetryAfter is the longest wait a rate limit may ask for and
 	// still be retried.
 	MaxRetryAfter time.Duration
 }
 
-// DefaultPolicy is the plan's policy: three attempts, a backoff of one
-// second and then two, and a wait of thirty seconds at the most.
+// DefaultPolicy is the plan's policy: three attempts for the failures an
+// endpoint answered, six for the network failures it never did, a backoff
+// that starts at one second and doubles, and a wait of thirty seconds at
+// the most.
 func DefaultPolicy() Policy {
 	return Policy{
-		Attempts:      3,
-		Backoff:       []time.Duration{time.Second, 2 * time.Second},
+		Attempts:        3,
+		NetworkAttempts: 6,
+		Backoff: []time.Duration{
+			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
+		},
 		MaxRetryAfter: poo.MaxRetryAfter,
 	}
 }
 
-// With returns the policy with the consumer's overrides applied.
-//
-// A zero attempts or an empty backoff keeps the default, because a
-// consumer that names neither means the plan's own.
-func (p Policy) With(attempts int, backoff []time.Duration) Policy {
-	if attempts > 0 {
-		p.Attempts = attempts
+// With returns the policy with the model's retry override applied. A nil
+// override keeps the plan's own. A zero field keeps the plan's value for
+// it, except that naming attempts alone pins the network budget to it
+// too: an operator who asks for one attempt per request means one, not
+// six for the failures the endpoint never answered.
+func (p Policy) With(retry *poo.Retry) Policy {
+	if retry == nil {
+		return p
 	}
-	if len(backoff) > 0 {
+	if retry.Attempts > 0 {
+		p.Attempts = retry.Attempts
+	}
+	switch {
+	case retry.NetworkAttempts > 0:
+		p.NetworkAttempts = retry.NetworkAttempts
+	case retry.Attempts > 0:
+		p.NetworkAttempts = retry.Attempts
+	}
+	if len(retry.BackoffMS) > 0 {
+		backoff := make([]time.Duration, len(retry.BackoffMS))
+		for i, ms := range retry.BackoffMS {
+			backoff[i] = time.Duration(ms) * time.Millisecond
+		}
 		p.Backoff = backoff
 	}
 	return p
@@ -60,10 +85,14 @@ func (p Policy) With(attempts int, backoff []time.Duration) Policy {
 // failure that is not worth another attempt has no wait: the request
 // settles with it.
 func (p Policy) Delay(attempt int, err error) (time.Duration, bool) {
-	if attempt >= p.Attempts {
+	budget := p.Attempts
+	var pe *poo.ProviderError
+	if errors.As(err, &pe) && pe.Kind == poo.ProviderKindNetwork && p.NetworkAttempts > 0 {
+		budget = p.NetworkAttempts
+	}
+	if attempt >= budget {
 		return 0, false
 	}
-	var pe *poo.ProviderError
 	if !errors.As(err, &pe) {
 		return 0, false
 	}

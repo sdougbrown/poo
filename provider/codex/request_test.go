@@ -765,7 +765,6 @@ func TestAnErrorBodyWithLeadingWhitespaceIsAFailure(t *testing.T) {
 	defer srv.Close()
 
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.Backoff = []time.Duration{time.Millisecond, time.Millisecond}
 	})
 	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
 		Model:     "gpt-6.1-sol",
@@ -936,8 +935,7 @@ func TestATransientCredentialFailureIsRetried(t *testing.T) {
 	srv := newServer(t, completedStream)
 	asked := 0
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.MaxAttempts = 2
-		o.Backoff = []time.Duration{time.Millisecond}
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
 		o.Credentials = func(context.Context) (codex.Credential, error) {
 			asked++
 			if asked == 1 {
@@ -1006,7 +1004,7 @@ func TestACredentialResolutionThatTheRunEndedIsTheRuns(t *testing.T) {
 func TestACredentialDeadlineIsATransientFailure(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.MaxAttempts = 1
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 1, BackoffMS: []int{1, 1}}
 		o.Credentials = func(context.Context) (codex.Credential, error) {
 			return codex.Credential{}, fmt.Errorf("refreshing the token: %w", context.DeadlineExceeded)
 		}
@@ -1037,8 +1035,7 @@ func TestACredentialResolutionCutByTheTransportTimeoutIsRetried(t *testing.T) {
 	asked := 0
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = 50 * time.Millisecond
-		o.MaxAttempts = 2
-		o.Backoff = []time.Duration{time.Millisecond}
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
 		o.Credentials = func(ctx context.Context) (codex.Credential, error) {
 			asked++
 			if asked == 1 {
@@ -1090,8 +1087,7 @@ func TestACancelledRunDuringCredentialResolutionIsTheRuns(t *testing.T) {
 	defer cancel()
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = time.Second
-		o.MaxAttempts = 3
-		o.Backoff = []time.Duration{time.Millisecond}
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 		o.Credentials = func(resolveCtx context.Context) (codex.Credential, error) {
 			asked++
 			cancel()
@@ -1125,8 +1121,7 @@ func TestATerminalCredentialFailureIsNotRetried(t *testing.T) {
 	asked := 0
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = 10 * time.Millisecond
-		o.MaxAttempts = 3
-		o.Backoff = []time.Duration{time.Millisecond}
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 		o.Credentials = func(ctx context.Context) (codex.Credential, error) {
 			asked++
 			<-ctx.Done()
@@ -1248,8 +1243,7 @@ func TestAForkReportsItsAttempts(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	var attempts []poo.Attempt
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.MaxAttempts = 2
-		o.Backoff = []time.Duration{0}
+		o.ModelInfo.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
 		o.OnAttempt = func(a poo.Attempt) { attempts = append(attempts, a) }
 	})
 

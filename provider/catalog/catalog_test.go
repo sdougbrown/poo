@@ -813,3 +813,139 @@ func TestADeciderServesTheRoleWithEitherOperation(t *testing.T) {
 		})
 	}
 }
+
+func TestTheModelRetryOverrideReachesTheModelInfo(t *testing.T) {
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{Attempts: 5, NetworkAttempts: 9},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry == nil {
+		t.Fatal("the retry override did not reach the model info")
+	}
+	if info.Retry.Attempts != 5 || info.Retry.NetworkAttempts != 9 {
+		t.Errorf("the retry override is %+v, want 5 and 9", *info.Retry)
+	}
+}
+
+func TestASettingsModelWithoutARetryKeepsThePlanDefault(t *testing.T) {
+	c := catalog.New(catalog.Options{Settings: localSettings()})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry != nil {
+		t.Errorf("the model carries a retry override %+v, want none", *info.Retry)
+	}
+}
+
+func TestTheRetryLayersMergeFieldByField(t *testing.T) {
+	// The documented rule for a model's fields: a layer that names a field
+	// sets it, and one that names none keeps the earlier layers'. A models
+	// file that tunes the network budget beside a settings model that
+	// tunes the attempt budget keeps both.
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{Attempts: 5},
+	}
+	c := catalog.New(catalog.Options{
+		Settings: settings,
+		File: catalog.FileSettings{
+			Models: map[string]catalog.ModelSettings{
+				"gemma4": {
+					Endpoint: "grace",
+					ModelID:  "gemma4",
+					Retry:    &poo.Retry{NetworkAttempts: 9},
+				},
+			},
+		},
+	})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Retry == nil {
+		t.Fatal("the merged model carries no retry override")
+	}
+	if info.Retry.Attempts != 5 || info.Retry.NetworkAttempts != 9 {
+		t.Errorf("the merged retry is %+v, want 5 and 9", *info.Retry)
+	}
+}
+
+func TestTheExplainNamesTheBackoffOverride(t *testing.T) {
+	// A model that names a backoff sees it in the explanation table: the
+	// transport spends it, so an operator verifying their config reads it
+	// rather than an empty row.
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{Attempts: 3, BackoffMS: []int{500, 1000}},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, explanations, err := c.Explain("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	var row string
+	for _, e := range explanations {
+		if e.Field == "retry.backoff_ms" {
+			row = e.Value
+		}
+	}
+	if !strings.Contains(row, "500ms, 1000ms") {
+		t.Errorf("the backoff row is %q, want the named waits", row)
+	}
+	if info.Retry == nil || len(info.Retry.BackoffMS) != 2 {
+		t.Errorf("the model info's retry is %+v, want the named backoff", info.Retry)
+	}
+}
+
+func TestTheRetryAttributionIsPerField(t *testing.T) {
+	// The explanation table's job is showing which layer set what. A
+	// curated layer that tunes the attempts beside a settings layer that
+	// tunes the network budget reports each value from its own layer —
+	// not both from the last one that touched the retry override.
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "gemma4",
+		Retry:    &poo.Retry{NetworkAttempts: 9},
+	}
+	c := catalog.New(catalog.Options{
+		Settings: settings,
+		File: catalog.FileSettings{
+			Models: map[string]catalog.ModelSettings{
+				"gemma4": {
+					Endpoint: "grace",
+					ModelID:  "gemma4",
+					Retry:    &poo.Retry{Attempts: 5},
+				},
+			},
+		},
+	})
+	_, explanations, err := c.Explain("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	rows := map[string]string{}
+	for _, e := range explanations {
+		if strings.HasPrefix(e.Field, "retry.") {
+			rows[e.Field] = e.Layer
+		}
+	}
+	if rows["retry.attempts"] != catalog.LayerModelsFile {
+		t.Errorf("attempts attributed to %q, want the models file's layer", rows["retry.attempts"])
+	}
+	if rows["retry.network_attempts"] != catalog.LayerSettings {
+		t.Errorf("network attempts attributed to %q, want the settings' layer", rows["retry.network_attempts"])
+	}
+}

@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -424,6 +425,21 @@ func (c *Catalog) Explain(name string) (poo.ModelInfo, []Explanation, error) {
 		{Field: fieldPromptVariant, Value: info.PromptVariant, Layer: source[fieldPromptVariant]},
 		{Field: fieldQuirks, Value: joinStrings(info.Quirks), Layer: source[fieldQuirks]},
 	}
+	if info.Retry != nil {
+		if info.Retry.Attempts > 0 {
+			out = append(out, Explanation{Field: "retry.attempts", Value: itoa(info.Retry.Attempts), Layer: source["retry.attempts"]})
+		}
+		if info.Retry.NetworkAttempts > 0 {
+			out = append(out, Explanation{Field: "retry.network_attempts", Value: itoa(info.Retry.NetworkAttempts), Layer: source["retry.network_attempts"]})
+		}
+		if len(info.Retry.BackoffMS) > 0 {
+			waits := make([]string, len(info.Retry.BackoffMS))
+			for i, ms := range info.Retry.BackoffMS {
+				waits[i] = fmt.Sprintf("%dms", ms)
+			}
+			out = append(out, Explanation{Field: "retry.backoff_ms", Value: strings.Join(waits, ", "), Layer: source["retry.backoff_ms"]})
+		}
+	}
 	return info, out, nil
 }
 
@@ -751,6 +767,25 @@ func applyLayer(dst *poo.ModelInfo, source map[string]string, layer string, src 
 	if len(src.Quirks) > 0 {
 		dst.Quirks = src.Quirks
 		source[fieldQuirks] = layer
+	}
+	if src.Retry != nil {
+		merged := poo.Retry{}
+		if dst.Retry != nil {
+			merged = *dst.Retry
+		}
+		if src.Retry.Attempts > 0 {
+			merged.Attempts = src.Retry.Attempts
+			source["retry.attempts"] = layer
+		}
+		if src.Retry.NetworkAttempts > 0 {
+			merged.NetworkAttempts = src.Retry.NetworkAttempts
+			source["retry.network_attempts"] = layer
+		}
+		if len(src.Retry.BackoffMS) > 0 {
+			merged.BackoffMS = src.Retry.BackoffMS
+			source["retry.backoff_ms"] = layer
+		}
+		dst.Retry = &merged
 	}
 }
 

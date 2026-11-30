@@ -259,9 +259,9 @@ func TestACancellationDuringTheBackoffEndsTheRun(t *testing.T) {
 	srv := newCountingServer(t, http.StatusInternalServerError, `{"error":{"message":"boom"}}`)
 
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Second, 2 * time.Second},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{500, 500}}},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -323,9 +323,9 @@ func TestTheRetryAfterOverridesTheBackoff(t *testing.T) {
 	var delays []time.Duration
 	var retried []bool
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		OnAttempt: func(a openai.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -365,9 +365,9 @@ func TestTheAttemptsAreReported(t *testing.T) {
 	var mu sync.Mutex
 	var attempts []openai.Attempt
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		OnAttempt: func(a openai.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -414,9 +414,9 @@ func TestTheRequestHearsTheAttempts(t *testing.T) {
 	var mu sync.Mutex
 	var attempts []poo.Attempt
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Millisecond, time.Millisecond},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 
 	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
@@ -516,9 +516,9 @@ func TestAStoppedWaitDoesNotClaimARetry(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{
-		Endpoint: srv.URL,
-		Model:    "m",
-		Backoff:  []time.Duration{time.Second},
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{500, 500}}},
 	})
 	var mu sync.Mutex
 	var attempts []poo.Attempt
