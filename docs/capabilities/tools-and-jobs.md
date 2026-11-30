@@ -24,7 +24,7 @@ description: Reference for poo's built-in tools (bash, read, edit, write, grep, 
 
 ## `bash`
 
-Runs a shell command via `/bin/bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the entire process group (`SIGTERM`, then `SIGKILL` after a 2-second grace period).
+Runs a shell command via `/bin/bash -c` in the session's working directory, inside its own process group. When a call finishes, times out, or is cancelled, `poo` signals the entire process group (`SIGTERM`, then `SIGKILL` after a 2-second grace period). A descendant that leaves the group (`setsid`) escapes the teardown; that is the local executor's documented limit, and a sandboxed executor closes it.
 
 **Arguments:**
 
@@ -210,8 +210,11 @@ Any tool that allows background execution — `bash`, `call_cli` (and promoted C
 }
 ```
 
+A `bash` command that ends in a bare `&` is the same request, so `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead: a compound body (`{ …; } &`, `( … ) &`, `for`/`if`/`while … &`), a negation (`! cmd &`, whose `!` bash would drop), a `coproc`, a nested `&`, a here-document, or a `nohup`/`disown` prefix. `setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call, and a job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
+
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
+- A job runs under `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A watcher or listener that needs longer belongs in a feed rather than a job.
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
 
