@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import platform
 import subprocess
@@ -21,6 +22,7 @@ from poo_agent import (
     CONTAINER_CA_PATHS,
     DEFAULT_BIN_TARGET,
     PooAgent,
+    PooAgentOptions,
     parse_session_log,
     resolve_endpoint_and_model,
 )
@@ -642,6 +644,29 @@ def _built_binary() -> Path | None:
     return candidate if candidate.exists() else None
 
 
+class PooAgentOptionsTests(unittest.TestCase):
+    """The options model itself: what it refuses, and what it agrees with."""
+
+    def test_an_unknown_option_is_refused_without_harbor(self) -> None:
+        # The stub's AgentOptions mirrors pydantic's extra=forbid, so this
+        # refusal holds with or without harbor installed.
+        with self.assertRaises(ValueError) as ctx:
+            PooAgentOptions(max_outpt=8192)
+        self.assertIn("max_outpt", str(ctx.exception))
+
+    def test_the_options_model_and_the_constructor_name_the_same_options(self) -> None:
+        # The model is what Harbor validates --ak against; the constructor is
+        # what reads them. A name in one but not the other is an option that
+        # validates and then does nothing, or a parameter no --ak can reach.
+        kwonly = {
+            name
+            for name, p in inspect.signature(PooAgent.__init__).parameters.items()
+            if p.kind is inspect.Parameter.KEYWORD_ONLY
+        }
+        fields = set(getattr(PooAgentOptions, "__annotations__", {}))
+        self.assertEqual(fields, kwonly)
+
+
 @unittest.skipUnless(_built_binary() is not None, "evals/harbor/bin has no built poo binary")
 class PooAgentCommandValidationTests(unittest.TestCase):
     """The command the adapter sends is one poo actually accepts.
@@ -786,10 +811,9 @@ class RealHarborBaseAgentTests(unittest.TestCase):
         # A mistyped --ak would otherwise be silently ignored and the run
         # would proceed with defaults: an eval-scale misconfiguration no one
         # sees.
-        with tempfile.TemporaryDirectory() as tmp:
-            with self.assertRaises(ValueError) as ctx:
-                PooAgent.parse_options({"max_outpt": 8192})
-            self.assertIn("max_outpt", str(ctx.exception))
+        with self.assertRaises(ValueError) as ctx:
+            PooAgent.parse_options({"max_outpt": 8192})
+        self.assertIn("max_outpt", str(ctx.exception))
 
     def test_the_known_options_validate(self) -> None:
         options = PooAgent.parse_options(

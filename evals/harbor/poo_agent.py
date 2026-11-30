@@ -64,7 +64,17 @@ except ImportError:  # pragma: no cover - allows importing/testing without harbo
         model_config = {"extra": "forbid"}
 
         def __init__(self, **kwargs: Any) -> None:
+            # Mirrors pydantic's extra=forbid: an option the subclass does
+            # not declare is refused here too, so the no-harbor suite
+            # exercises the same refusal the real validation makes.
+            declared = {
+                name
+                for cls in type(self).__mro__
+                for name in getattr(cls, "__annotations__", {})
+            }
             for key, value in kwargs.items():
+                if key not in declared:
+                    raise ValueError(f"unknown option: {key}")
                 setattr(self, key, value)
 
     def Field(default=None, **kwargs: Any) -> Any:  # noqa: N802 - mirrors pydantic's

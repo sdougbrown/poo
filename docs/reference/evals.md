@@ -160,6 +160,8 @@ Results and raw `session.jsonl` transcripts are written under Harbor's `jobs/` d
 | `timeout` | none | Wall-clock limit, e.g. `15m` (`--timeout`) |
 | `append_system_prompt` | none | Extra system prompt text (`--append-system-prompt`) |
 
+A `--ak` key not in the table is refused before the trial starts: the adapter declares its options, and an unknown one fails validation instead of running with defaults.
+
 Run the adapter's unit tests with:
 
 ```bash
