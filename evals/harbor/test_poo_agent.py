@@ -242,7 +242,10 @@ class PooAgentLifecycleTests(unittest.TestCase):
             self.assertIn("--permission-unmatched allow", run_cmd)
             self.assertIn("--permission-fallback allow", run_cmd)
             self.assertNotIn("sk-test", run_cmd)
-            self.assertEqual(run_env, {"OPENAI_API_KEY": "sk-test"})
+            expected_env = {"OPENAI_API_KEY": "sk-test"}
+            if poo_agent_module.host_ca_bundle() is not None:
+                expected_env["SSL_CERT_FILE"] = f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"
+            self.assertEqual(run_env, expected_env)
 
             # Context populated from session.jsonl.
             self.assertEqual(ctx.n_input_tokens, 2000)
@@ -321,19 +324,41 @@ class PooAgentCABundleTests(unittest.TestCase):
                     {"SSL_CERT_FILE": f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"},
                 )
 
-    def test_a_container_with_a_ca_bundle_is_left_alone(self) -> None:
+    def test_a_container_with_a_ca_bundle_still_gets_host_bundle_merged(self) -> None:
+        # Task images can ship a stale CA bundle that predates a provider's
+        # root CA. Upload the host bundle anyway and merge the container's
+        # bundle into it so both current public roots and container-local CAs
+        # remain trusted.
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            agent = self._agent(tmp_path)
+            bundle = self._host_bundle(tmp_path)
             env = FakeEnvironment(has_ca_bundle=True)
 
-            with patch.object(
-                poo_agent_module, "host_ca_bundle", lambda: self._host_bundle(tmp_path)
-            ):
-                asyncio.run(agent.setup(env))
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path)
+                with patch.object(poo_agent_module, "host_ca_bundle", lambda: bundle):
+                    asyncio.run(agent.setup(env))
 
-            self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
-            self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
+                target = f"{poo_agent_module.EnvironmentPaths.agent_dir}/ca-bundle.pem"
+                self.assertIn((bundle, target), env.uploads)
+                self.assertTrue(
+                    any('cat "$f" >> "$1"' in cmd and target in cmd for cmd, _ in env.commands),
+                    f"expected merge command for {target}, got {env.commands}",
+                )
+                self.assertEqual(agent.build_run_env(), {"SSL_CERT_FILE": target})
+
+    def test_missing_host_ca_bundle_leaves_ssl_cert_file_unset(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env = FakeEnvironment(has_ca_bundle=True)
+
+            with patch.dict(os.environ, {}, clear=True):
+                agent = self._agent(tmp_path)
+                with patch.object(poo_agent_module, "host_ca_bundle", lambda: None):
+                    asyncio.run(agent.setup(env))
+
+                self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
+                self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
 
 
 class PooAgentMetadataTests(unittest.TestCase):
