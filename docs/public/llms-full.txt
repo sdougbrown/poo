@@ -2916,13 +2916,24 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 
 Find which declarations overlap a changed range, then use [`read`](#read) to inspect a declaration's body. The tool lists names, short signatures where available, and inclusive line ranges.
 
-- `path` (string, required): A `.go`, `.ts`, `.mts`, `.cts`, `.tsx`, `.py`, or `.pyi` file inside the working directory.
+- `path` (string, required): A supported source file inside the working directory.
 - `line` (integer, optional): 1-based start line. Omit it to outline the file.
 - `end_line` (integer, optional): Inclusive end line. Requires `line` and defaults to it.
 
 ```json
 {"path": "src/Checkout.tsx", "line": 42, "end_line": 45}
 ```
+
+| Language | File extensions |
+|---|---|
+| C | `.c` |
+| C++ | `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++` |
+| Go | `.go` |
+| Python | `.py`, `.pyi` |
+| Rust | `.rs` |
+| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` |
+
+The tool leaves `.h` files to `read` and `grep` because the extension does not distinguish C from C++. It can list declarations in different preprocessor branches. It does not evaluate build flags, expand macros, or follow imports or includes.
 
 The tool reads the current file on each call. It honors `tools.protected_paths`, skips symlinks, and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
 

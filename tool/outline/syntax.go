@@ -10,7 +10,10 @@ import (
 	"sync/atomic"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/c"
+	"github.com/odvcencio/gotreesitter/grammars/cpp"
 	"github.com/odvcencio/gotreesitter/grammars/python"
+	"github.com/odvcencio/gotreesitter/grammars/rust"
 	"github.com/odvcencio/gotreesitter/grammars/tsx"
 	"github.com/odvcencio/gotreesitter/grammars/typescript"
 )
@@ -53,10 +56,15 @@ func loadGrammar(load func() *gts.Language, definitions string) grammarLoader {
 var treeLanguages = func() map[string]grammarLoader {
 	ts := loadGrammar(typescript.Language, typescriptDeclarations)
 	py := loadGrammar(python.Language, pythonDeclarations)
+	cxx := loadGrammar(cpp.Language, cppDeclarations)
 	return map[string]grammarLoader{
 		".ts": ts, ".mts": ts, ".cts": ts,
 		".tsx": loadGrammar(tsx.Language, typescriptDeclarations),
 		".py":  py, ".pyi": py,
+		".rs": loadGrammar(rust.Language, rustDeclarations),
+		".c":  loadGrammar(c.Language, cDeclarations),
+		".C":  cxx, ".cc": cxx, ".cpp": cxx, ".cxx": cxx, ".c++": cxx,
+		".hh": cxx, ".hpp": cxx, ".hxx": cxx, ".h++": cxx,
 	}
 }()
 
@@ -89,37 +97,70 @@ func treeDeclarations(ctx context.Context, g grammarLoader, src []byte) ([]decla
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		var name string
-		var node *gts.Node
-		var kind string
-		for _, cap := range match.Captures {
-			if cap.Name == "name" {
-				name = strings.Join(strings.Fields(cap.Text(src)), " ")
-			} else {
-				node, kind = cap.Node, cap.Name
-			}
+		d, ok := syntaxMatch(match, lang, src)
+		if ok {
+			found = append(found, d)
 		}
-		if node == nil || name == "" {
-			continue
-		}
-		params := ""
-		if kind == "function" || kind == "method" {
-			params = declarationParameters(node, lang, src)
-		}
-		found = append(found, syntaxDeclaration{
-			span: declarationRange(node, lang), kind: kind, name: name + params,
-			pythonFunction: node.Type(lang) == "function_definition",
-		})
 	}
 	partial := parseErr != nil || root.HasErrorOrMissing() || cursor.DidExceedMatchLimit()
 	return nestDeclarations(found), partial, nil
 }
 
 type syntaxDeclaration struct {
-	span           gts.Range
-	kind           string
-	name           string
-	pythonFunction bool
+	span            gts.Range
+	kind            string
+	name            string
+	methodCandidate bool
+	nameStart       uint32
+}
+
+func syntaxMatch(match gts.QueryMatch, lang *gts.Language, src []byte) (syntaxDeclaration, bool) {
+	var node, name, declarator *gts.Node
+	var kind string
+	for _, capture := range match.Captures {
+		switch capture.Name {
+		case "name":
+			name = capture.Node
+		case "declarator":
+			declarator = capture.Node
+		default:
+			node, kind = capture.Node, capture.Name
+		}
+	}
+	if node == nil {
+		return syntaxDeclaration{}, false
+	}
+	var params string
+	if declarator != nil {
+		var parameters *gts.Node
+		name, parameters = cDeclarator(declarator, lang)
+		if kind != "type" {
+			if parameters == nil {
+				return syntaxDeclaration{}, false
+			}
+			params = compact(parameters.Text(src))
+		}
+	} else if kind == "function" || kind == "method" || kind == "prototype" {
+		params = declarationParameters(node, lang, src)
+	}
+	if name == nil || name.IsMissing() || name.StartByte() == name.EndByte() {
+		return syntaxDeclaration{}, false
+	}
+	label := compact(name.Text(src))
+	if kind == "impl" {
+		if trait := node.ChildByFieldName("trait", lang); trait != nil {
+			label = compact(trait.Text(src)) + " for " + label
+		}
+	}
+	methodCandidate := false
+	switch node.Type(lang) {
+	case "function_definition", "function_item", "function_signature_item":
+		methodCandidate = true
+	}
+	return syntaxDeclaration{
+		span: declarationRange(node, lang), kind: kind, name: label + params,
+		methodCandidate: methodCandidate, nameStart: name.StartByte(),
+	}, true
 }
 
 func nestDeclarations(found []syntaxDeclaration) []declaration {
@@ -127,16 +168,26 @@ func nestDeclarations(found []syntaxDeclaration) []declaration {
 		if order := cmp.Compare(a.span.StartByte, b.span.StartByte); order != 0 {
 			return order
 		}
-		return cmp.Compare(b.span.EndByte, a.span.EndByte)
+		if order := cmp.Compare(b.span.EndByte, a.span.EndByte); order != 0 {
+			return order
+		}
+		return cmp.Compare(a.nameStart, b.nameStart)
 	})
 	var parents []syntaxDeclaration
 	decls := make([]declaration, 0, len(found))
 	for _, d := range found {
-		for len(parents) > 0 && d.span.EndByte > parents[len(parents)-1].span.EndByte {
+		for len(parents) > 0 {
+			parent := parents[len(parents)-1]
+			if parent.span.EndByte > d.span.EndByte || parent.span.EndByte == d.span.EndByte && parent.span.StartByte < d.span.StartByte {
+				break
+			}
 			parents = parents[:len(parents)-1]
 		}
-		if d.pythonFunction && len(parents) > 0 && parents[len(parents)-1].kind == "class" {
-			d.kind = "method"
+		if d.methodCandidate && len(parents) > 0 {
+			switch parents[len(parents)-1].kind {
+			case "class", "struct", "union", "impl", "trait":
+				d.kind = "method"
+			}
 		}
 		first, last := int(d.span.StartPoint.Row)+1, int(d.span.EndPoint.Row)+1
 		if d.span.EndPoint.Column == 0 && last > first {
@@ -156,7 +207,7 @@ func declarationParameters(node *gts.Node, lang *gts.Language, src []byte) strin
 		}
 	}
 	if params := node.ChildByFieldName("parameters", lang); params != nil {
-		return strings.Join(strings.Fields(params.Text(src)), " ")
+		return compact(params.Text(src))
 	}
 	if param := node.ChildByFieldName("parameter", lang); param != nil {
 		return "(" + param.Text(src) + ")"
@@ -164,10 +215,15 @@ func declarationParameters(node *gts.Node, lang *gts.Language, src []byte) strin
 	return ""
 }
 
+func compact(text string) string { return strings.Join(strings.Fields(text), " ") }
+
 func declarationRange(node *gts.Node, lang *gts.Language) gts.Range {
+	if lang.Name == "rust" {
+		return rustDeclarationRange(node, lang)
+	}
 	if parent := node.Parent(); parent != nil {
 		switch parent.Type(lang) {
-		case "decorated_definition", "export_statement":
+		case "decorated_definition", "export_statement", "linkage_specification", "template_declaration":
 			return parent.Range()
 		case "lexical_declaration", "variable_declaration":
 			if parent.NamedChildCount() == 1 {

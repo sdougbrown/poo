@@ -28,7 +28,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "path",
-		Description: "Find declarations and their source line ranges in a Go, Python, TypeScript, or TSX file. Optionally narrow to a range before reading a declaration body.",
+		Description: "Find declarations and line ranges in Go, Python, TypeScript/TSX, Rust, C, and C++ files. Optionally narrow to a range before reading a declaration body.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["path"],
@@ -82,7 +82,10 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	if err := ctx.Err(); err != nil {
 		return failure(err)
 	}
-	ext := strings.ToLower(filepath.Ext(q.Path))
+	ext := filepath.Ext(q.Path)
+	if ext != ".C" {
+		ext = strings.ToLower(ext)
+	}
 	load := treeLanguages[ext]
 	if ext != ".go" && load == nil {
 		return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(q.Path)))
