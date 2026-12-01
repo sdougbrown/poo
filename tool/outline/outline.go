@@ -28,7 +28,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "path",
-		Description: "Find declarations and line ranges in Go, Python, TypeScript/TSX, Rust, C, and C++ files. Optionally narrow to a range before reading a declaration body.",
+		Description: "Find declarations and line ranges in Go, Python, TypeScript/TSX, JavaScript/JSX, Rust, C, C++, or Make files. Optionally narrow to a range before reading a declaration body.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["path"],
