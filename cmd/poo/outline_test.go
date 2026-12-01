@@ -7,13 +7,13 @@ import (
 	"testing"
 )
 
-func TestGoSymbolsReturnsAnOutlineInBothProfiles(t *testing.T) {
-	call := "data: " + `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"go_symbols","arguments":"{\"path\":\"schedule.go\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+func TestOutlineReturnsTSXDeclarationsInBothProfiles(t *testing.T) {
+	call := "data: " + `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"outline","arguments":"{\"path\":\"schedule.tsx\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
 	answer := "data: " + `{"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
 	for _, profile := range []string{"search", "code"} {
 		t.Run(profile, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "schedule.go"), []byte("package schedule\n\nfunc ReserveSlot() {}\n"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "schedule.tsx"), []byte("export function ReserveSlot() { return <div /> }\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			endpoint := newFakeEndpointSequence(t, []string{call, answer})
@@ -24,7 +24,7 @@ func TestGoSymbolsReturnsAnOutlineInBothProfiles(t *testing.T) {
 				"--model-id", "test-model",
 				"--context-limit", "32768",
 				"--working-dir", dir,
-				"Outline schedule.go",
+				"Outline schedule.tsx",
 			)
 			if code != 0 {
 				t.Fatalf("exit %d: %s", code, stderr)

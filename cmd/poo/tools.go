@@ -23,9 +23,9 @@ import (
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/fetch"
 	"github.com/sdougbrown/poo/tool/finish"
-	"github.com/sdougbrown/poo/tool/gosymbols"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
+	"github.com/sdougbrown/poo/tool/outline"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -73,8 +73,8 @@ const defaultProfile = code.Name
 // run.
 func linkedProfiles() []profile.Profile {
 	coding, searching := code.Profile(), search.Profile()
-	coding.Tools = append(coding.Tools, gosymbols.Name)
-	searching.Tools = append(searching.Tools, gosymbols.Name)
+	coding.Tools = append(coding.Tools, outline.Name)
+	searching.Tools = append(searching.Tools, outline.Name)
 	return []profile.Profile{base.Profile(), coding, searching}
 }
 
@@ -88,12 +88,12 @@ func linkedTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read":         func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"grep":         func(config.ToolOptions) poo.Tool { return grep.New() },
-		gosymbols.Name: func(config.ToolOptions) poo.Tool { return gosymbols.New() },
-		"history":      func(config.ToolOptions) poo.Tool { return history.New() },
-		"edit":         func(opts config.ToolOptions) poo.Tool { return edit.New() },
-		"write":        func(opts config.ToolOptions) poo.Tool { return write.New() },
+		"read":       func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"grep":       func(config.ToolOptions) poo.Tool { return grep.New() },
+		outline.Name: func(config.ToolOptions) poo.Tool { return outline.New() },
+		"history":    func(config.ToolOptions) poo.Tool { return history.New() },
+		"edit":       func(opts config.ToolOptions) poo.Tool { return edit.New() },
+		"write":      func(opts config.ToolOptions) poo.Tool { return write.New() },
 		"codemode": func(opts config.ToolOptions) poo.Tool {
 			// An unset engine is the settings' default one, the same
 			// value the settings check judges limits by. Starlark is the
