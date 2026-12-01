@@ -2919,6 +2919,7 @@ Find which declarations overlap a changed range, then use [`read`](#read) to ins
 - `path` (string, required): A supported source file inside the working directory.
 - `line` (integer, optional): 1-based start line. Omit it to outline the file.
 - `end_line` (integer, optional): Inclusive end line. Requires `line` and defaults to it.
+- `dialect` (string, optional): `auto` (default), `c`, or `cpp`, for a `.h` file. A value on any other extension is refused.
 
 ```json
 {"path": "src/Checkout.tsx", "line": 42, "end_line": 45}
@@ -2927,6 +2928,7 @@ Find which declarations overlap a changed range, then use [`read`](#read) to ins
 | Language | File names and extensions |
 |---|---|
 | C | `.c` |
+| C or C++ | `.h`, with the dialect chosen at call time |
 | C++ | `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++` |
 | Go | `.go` |
 | JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` |
@@ -2937,7 +2939,7 @@ Find which declarations overlap a changed range, then use [`read`](#read) to ins
 
 Make outlines show rules, targets and prerequisites as written, and recipe line ranges without expanding variables or running recipes.
 
-The tool leaves `.h` files to `read` and `grep` because the extension does not distinguish C from C++. It can list declarations in different preprocessor branches. It does not evaluate build flags, expand macros, or follow imports or includes.
+A `.h` file needs a dialect, because its extension names neither language. The tool picks one and prints the choice in the header. It reads the caller's `dialect` first, then `compile_commands.json`, then the header's own syntax, then the sources beside it. Only a header with no evidence falls back to C++.
 
 The tool reads the current file on each call. It honors `tools.protected_paths`, skips symlinks, and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
 

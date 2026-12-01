@@ -36,7 +36,8 @@ func (*Tool) Spec() poo.ToolSpec {
   "properties": {
     "path": {"type": "string", "description": "A source file inside the working directory."},
     "line": {"type": "integer", "minimum": 1, "description": "Start line of the range to outline. Omit to outline the whole file."},
-    "end_line": {"type": "integer", "minimum": 1, "description": "Inclusive end line, defaults to line. Requires line."}
+    "end_line": {"type": "integer", "minimum": 1, "description": "Inclusive end line, defaults to line. Requires line."},
+    "dialect": {"type": "string", "enum": ["auto", "c", "cpp"], "description": "Dialect for a .h file. auto reads the project and the header, and reports its choice."}
   }
 }`),
 	}
@@ -46,6 +47,7 @@ type query struct {
 	Path    string `json:"path"`
 	Line    *int   `json:"line"`
 	EndLine *int   `json:"end_line"`
+	Dialect string `json:"dialect"`
 }
 
 func (q query) Summary() string { return "outline " + displayPath(q.Path) }
@@ -63,6 +65,16 @@ func (*Tool) Prepare(raw json.RawMessage, _ poo.PrepareEnv) (poo.Prepared, error
 	}
 	if q.EndLine == nil {
 		q.EndLine = q.Line
+	}
+	switch q.Dialect {
+	case "", "auto":
+		q.Dialect = "auto"
+	case "c", "cpp":
+		if strings.ToLower(filepath.Ext(q.Path)) != ".h" {
+			return nil, poo.InvalidArgsf("%s: dialect picks C or C++ for a .h file, and %s already names its language", Name, displayPath(q.Path))
+		}
+	default:
+		return nil, poo.InvalidArgsf("%s: dialect must be auto, c or cpp", Name)
 	}
 	return q, nil
 }
@@ -90,12 +102,20 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	if load == nil && isMakefile(q.Path) {
 		load = treeLanguages[".mk"]
 	}
-	if ext != ".go" && load == nil {
+	if ext != ".go" && load == nil && ext != ".h" {
 		return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(q.Path)))
 	}
 	data, rel, err := readSource(env, q.Path)
 	if err != nil {
 		return failure(err)
+	}
+	note := ""
+	if ext == ".h" {
+		choice, err := resolveDialect(env, q, data)
+		if err != nil {
+			return failure(err)
+		}
+		load, note = treeLanguages[choice.grammar], choice.reason
 	}
 	var decls []declaration
 	var partial bool
@@ -123,6 +143,9 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		rows = append(rows, fmt.Sprintf("%s%d-%d %s", strings.Repeat("  ", min(d.depth, 4)), d.first, d.last, label))
 	}
 	header := fmt.Sprintf("[%s · %s · %d declarations", Name, displayPath(rel), len(rows))
+	if note != "" {
+		header += " · " + note
+	}
 	if partial {
 		header += " · partial: source did not parse cleanly or exceeded analysis limits"
 	}
