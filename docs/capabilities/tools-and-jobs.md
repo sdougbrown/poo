@@ -1,6 +1,6 @@
 ---
 title: Built-in Tools & Jobs
-description: Reference for poo's built-in tools (bash, read, edit, write, grep, fetch, history, finish, jobs, cancel_job) and background job mechanics.
+description: Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution.
 ---
 
 # Built-in Tools & Jobs
@@ -16,6 +16,7 @@ description: Reference for poo's built-in tools (bash, read, edit, write, grep, 
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create a new file (refuses existing files) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
+| `go_symbols` | `read_only` | `path` | No | Extract Go declarations and references |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -128,6 +129,30 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 - Symlinks, binary files (NUL byte in first 8 KiB), and `tools.protected_paths` are skipped (the footer reports how many protected files were skipped).
 - Defaults to `250` results, `2000` characters per line, and the session's observation cap.
 - Honors `tools.grep.restrict_to_working_dir` and `tools.grep.ask_outside_working_dir`.
+
+## `go_symbols`
+
+Find the Go declaration that encloses a changed line, then use [`read`](#read) to inspect its body. The tool is available in the `code` and `search` [profiles](/configuration/profiles-and-prompts).
+
+- `path` (string, required): Path to a `.go` file inside the working directory.
+- `mode` (string, optional): `outline` (default) or `references`.
+- `line` (integer): Optional start line for `outline`. Required for `references`. Lines are 1-based.
+- `end_line` (integer, optional): Inclusive end line for `outline`.
+- `column` (integer): Required for `references`. A 1-based byte column on the identifier to resolve.
+
+List the top-level declarations that overlap lines 42–45:
+
+```json
+{"path": "main.go", "line": 42, "end_line": 45}
+```
+
+Resolve the identifier at line 42, byte column 10, and list its uses in the same package directory:
+
+```json
+{"path": "main.go", "mode": "references", "line": 42, "column": 10}
+```
+
+The tool reads the working tree on each call, honors `tools.protected_paths`, and starts no subprocesses. It does not build an index or load imports. The reference result reports when analysis is partial, including when imports cannot be resolved.
 
 ## `fetch`
 
