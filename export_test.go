@@ -220,16 +220,14 @@ func BeginLiveBatch(s *Session) { s.beginLiveBatch() }
 func EndLiveBatch(s *Session) { s.endLiveBatch() }
 
 // StageLiveFeedValue stages one state feed's value the way a feed's owner
-// does, and reports a value over the bound.
+// does, publishes what the refusal staged, and reports the refusal.
 func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64, at string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx := s.liveTx()
-	if err := tx.stageFeedValue(id, value, rev, at); err != nil {
-		return err
-	}
+	err := tx.stageFeedValue(id, value, rev, at)
 	tx.commit()
-	return nil
+	return err
 }
 
 // SetLiveStateReadHook installs the seam the revision read calls after it

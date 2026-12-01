@@ -3,6 +3,8 @@ package poo
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"unicode/utf8"
@@ -54,6 +56,19 @@ var errLiveValueTooLarge = errors.New("poo: a state feed's value is over 64 KiB"
 // hand on: the feed that produced them is at fault.
 var errLiveValueInvalid = errors.New("poo: a state feed's value is not valid JSON")
 
+// liveFeedValuesRefused is the last error a feed's row carries when the
+// session does not carry its value: the session carries values for
+// liveFeedValuesKept state feeds and this feed is not one of them.
+var liveFeedValuesRefused = fmt.Sprintf("the session carries at most %d state feed values", liveFeedValuesKept)
+
+// errLiveFeedValuesFull reports a state feed whose value the session has no
+// slot for.
+//
+// The value is the feed's own loss: a session shows the first feeds that asked
+// for a slot and keeps them, so the feed that asks late is the one that goes
+// without, rather than every feed losing its value in turn.
+var errLiveFeedValuesFull = errors.New("poo: the session has no value slot for another state feed")
+
 // LiveState is one session's live state: what the session is doing now, as
 // the code that changes each field published it.
 //
@@ -84,7 +99,10 @@ type LiveState struct {
 	ResultsTruncated int `json:"results_truncated,omitempty"`
 	// Feeds are the feed instances, by instance id.
 	Feeds map[string]LiveFeed `json:"feeds"`
-	// FeedsTruncated is how many state feed values the bound dropped.
+	// FeedsTruncated is how many state feeds are refused a value now: the
+	// session carries values for liveFeedValuesKept of them, and these are the
+	// feeds that asked after that. It is a count of the feeds in that state,
+	// not of the refusals the session has made.
 	FeedsTruncated int `json:"feeds_truncated,omitempty"`
 	// Model is the model the session talks to and the reasoning it asks for.
 	Model LiveModel `json:"model"`
@@ -117,6 +135,11 @@ type LiveState struct {
 	// valueOrder lists the feeds that carry a value, in the order they
 	// arrived, so the bound drops the oldest value first.
 	valueOrder []string
+	// valueRefused are the feeds whose value the state does not carry: the
+	// feeds that asked for a value the session had no slot for, and the ones
+	// whose value the bound dropped. It is a set, so feeds_truncated is how
+	// many feeds are refused now rather than how many were ever refused.
+	valueRefused map[string]struct{}
 }
 
 // LiveSession is the identity the live state publishes.
@@ -368,6 +391,7 @@ func (l LiveState) Fit(maxBytes int) (LiveState, bool) {
 func (l LiveState) clone() LiveState {
 	out := l
 	out.resultOrder, out.valueOrder = nil, nil
+	out.valueRefused = maps.Clone(l.valueRefused)
 	if l.Run != nil {
 		run := *l.Run
 		out.Run = &run
@@ -496,7 +520,8 @@ func (l *LiveState) bound() {
 
 	// A feed the bound drops keeps its row and loses its value: the row says
 	// the feed exists and what it is doing, and the value is the part the
-	// budget cannot afford.
+	// budget cannot afford. The row says why, and the feed counts as refused
+	// until it asks for a value again.
 	valued := make([]string, 0, len(l.Feeds))
 	for id, row := range l.Feeds {
 		if len(row.Value) != 0 {
@@ -508,10 +533,28 @@ func (l *LiveState) bound() {
 	for _, id := range drop {
 		row := l.Feeds[id]
 		row.Value, row.ValueRev, row.ValueAt = nil, 0, ""
+		row.LastError = liveFeedValuesRefused
 		l.Feeds[id] = row
+		l.refuseFeedValue(id)
 	}
-	l.FeedsTruncated += len(drop)
 	l.valueOrder = order
+	// A feed stops counting as refused once it carries a value again or its
+	// row is gone, so the count follows the state rather than the history.
+	for id := range l.valueRefused {
+		row, ok := l.Feeds[id]
+		if !ok || len(row.Value) != 0 {
+			delete(l.valueRefused, id)
+		}
+	}
+	l.FeedsTruncated = len(l.valueRefused)
+}
+
+// refuseFeedValue marks one feed as one the state does not carry a value for.
+func (l *LiveState) refuseFeedValue(id string) {
+	if l.valueRefused == nil {
+		l.valueRefused = make(map[string]struct{})
+	}
+	l.valueRefused[id] = struct{}{}
 }
 
 // retainOldest returns the ids a bound must drop so at most keep of them
@@ -619,6 +662,13 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 // session cannot show is a fault of that feed. A value staged for a feed the
 // state does not carry is dropped, because only a feed the session published
 // has a row to carry it.
+//
+// A session carries values for liveFeedValuesKept state feeds. A feed that
+// already holds one keeps its slot, so an update always lands; a feed that
+// asks for a slot after them is refused, and its row carries the reason. The
+// slot count is what the state carries now: values a batch stages for several
+// feeds at once are counted when the batch commits, and the bound there is the
+// last guard.
 func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at string) error {
 	if len(value) > liveValueMax {
 		return errLiveValueTooLarge
@@ -627,10 +677,28 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 		return errLiveValueInvalid
 	}
 	tx.s.events.mu.Lock()
-	_, carried := tx.s.events.live.Feeds[id]
+	row, carried := tx.s.events.live.Feeds[id]
+	valued := 0
+	for _, feed := range tx.s.events.live.Feeds {
+		if len(feed.Value) != 0 {
+			valued++
+		}
+	}
 	tx.s.events.mu.Unlock()
 	if !carried {
 		return nil
+	}
+	if len(row.Value) == 0 && valued >= liveFeedValuesKept {
+		tx.stage(func(l *LiveState) {
+			row, ok := l.Feeds[id]
+			if !ok {
+				return
+			}
+			row.LastError = liveFeedValuesRefused
+			l.Feeds[id] = row
+			l.refuseFeedValue(id)
+		})
+		return errLiveFeedValuesFull
 	}
 	copied := append(json.RawMessage{}, value...)
 	tx.stage(func(l *LiveState) {
@@ -641,6 +709,11 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 		row.Value = copied
 		row.ValueRev = rev
 		row.ValueAt = at
+		// The feed carries a value again, so the row no longer says it
+		// went without one.
+		if row.LastError == liveFeedValuesRefused {
+			row.LastError = ""
+		}
 		l.Feeds[id] = row
 	})
 	return nil

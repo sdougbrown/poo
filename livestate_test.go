@@ -926,6 +926,108 @@ func TestAStateFeedValueThatIsNotJSONIsRefused(t *testing.T) {
 	}
 }
 
+// TestTheSeventeenthStateFeedKeepsNoValue checks the value bound: a session
+// carries values for at most 16 state feeds, a feed that asks for a value late
+// is refused with the reason in its own row, and feeds_truncated is how many
+// feeds are refused now rather than how many ever were.
+func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
+	s := liveStateSession(t)
+	const refusedMessage = "the session carries at most 16 state feed values"
+
+	stageStateFeed(s, "feed-18")
+	for i := range 18 {
+		stageStateFeed(s, fmt.Sprintf("feed-%02d", i))
+	}
+	// Sixteen feeds take the values, one after the other.
+	for i := range 16 {
+		id := fmt.Sprintf("feed-%02d", i)
+		if err := poo.StageLiveFeedValue(s, id, json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err != nil {
+			t.Fatalf("staging the value of the %dth feed: %v", i+1, err)
+		}
+	}
+
+	// The seventeenth feed asks for a value the session cannot carry.
+	err := poo.StageLiveFeedValue(s, "feed-16", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
+	if err == nil {
+		t.Fatalf("the seventeenth state feed's value was accepted")
+	}
+	snapshot := s.LiveState()
+	if got := countValuedFeeds(snapshot); got != 16 {
+		t.Fatalf("the state carries %d values, want 16", got)
+	}
+	row := snapshot.Feeds["feed-16"]
+	if len(row.Value) != 0 || row.ValueRev != 0 {
+		t.Fatalf("the refused feed carries %s at revision %d, want no value", row.Value, row.ValueRev)
+	}
+	if row.LastError != refusedMessage {
+		t.Fatalf("the refused feed's row says %q, want %q", row.LastError, refusedMessage)
+	}
+	if snapshot.FeedsTruncated != 1 {
+		t.Fatalf("feeds_truncated is %d after one refusal, want 1", snapshot.FeedsTruncated)
+	}
+
+	// A feed that already holds a value keeps its slot on an update.
+	if err := poo.StageLiveFeedValue(s, "feed-00", json.RawMessage(`{"n":2}`), 2, "2026-01-01T00:00:02Z"); err != nil {
+		t.Fatalf("updating a feed that already carries a value: %v", err)
+	}
+	snapshot = s.LiveState()
+	if row := snapshot.Feeds["feed-00"]; row.ValueRev != 2 || string(row.Value) != `{"n":2}` {
+		t.Fatalf("the updated feed carries %s at revision %d, want the second value at revision 2", row.Value, row.ValueRev)
+	}
+	if got := countValuedFeeds(snapshot); got != 16 {
+		t.Fatalf("the state carries %d values after an update, want 16", got)
+	}
+	if snapshot.FeedsTruncated != 1 {
+		t.Fatalf("feeds_truncated is %d after an update, want 1", snapshot.FeedsTruncated)
+	}
+
+	// An eighteenth feed is refused too, and the count follows what is
+	// refused now: two feeds, not two refusals.
+	if err := poo.StageLiveFeedValue(s, "feed-17", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err == nil {
+		t.Fatalf("the eighteenth state feed's value was accepted")
+	}
+	if got := s.LiveState().FeedsTruncated; got != 2 {
+		t.Fatalf("feeds_truncated is %d with two refused feeds, want 2", got)
+	}
+
+	// A refused row that leaves the state stops counting.
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			delete(l.Feeds, "feed-16")
+			delete(l.Feeds, "feed-17")
+		})
+	})
+	if got := s.LiveState().FeedsTruncated; got != 0 {
+		t.Fatalf("feeds_truncated is %d after both refused feeds left, want 0", got)
+	}
+
+	// A value refused while the session is full is taken once a valued feed's
+	// row leaves: the slot a feed holds is the feed's, not the value's.
+	if err := poo.StageLiveFeedValue(s, "feed-18", json.RawMessage(`{"n":3}`), 1, "2026-01-01T00:00:03Z"); err == nil {
+		t.Fatalf("a value for a feed of a full session was accepted")
+	}
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) { delete(l.Feeds, "feed-00") })
+	})
+	if got := s.LiveState().FeedsTruncated; got != 1 {
+		t.Fatalf("feeds_truncated is %d after a valued feed's row left, want the 1 refused feed", got)
+	}
+	if err := poo.StageLiveFeedValue(s, "feed-18", json.RawMessage(`{"n":3}`), 1, "2026-01-01T00:00:03Z"); err != nil {
+		t.Fatalf("staging the refused value again once a slot was free: %v", err)
+	}
+	snapshot = s.LiveState()
+	row = snapshot.Feeds["feed-18"]
+	if string(row.Value) != `{"n":3}` || row.ValueRev != 1 {
+		t.Fatalf("the feed carries %s at revision %d after its value was taken, want the third value at revision 1", row.Value, row.ValueRev)
+	}
+	if row.LastError != "" {
+		t.Fatalf("the feed still says %q after its value was taken, want no refusal", row.LastError)
+	}
+	if snapshot.FeedsTruncated != 0 {
+		t.Fatalf("feeds_truncated is %d after the refused value was taken, want 0", snapshot.FeedsTruncated)
+	}
+}
+
 // countResults counts the rows in one of the given states.
 func countResults(s poo.LiveState, states ...string) int {
 	count := 0
