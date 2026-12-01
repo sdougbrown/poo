@@ -125,3 +125,13 @@ func TestHeaderDialectFallsBackAndSaysWhichWay(t *testing.T) {
 		})
 	}
 }
+
+// A path whose ancestors hold no build description must end the walk, not run it forever.
+func TestTheBuildDescriptionWalkEndsAtTheRoot(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "api.h", "int slot(int key);\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"path":"api.h"}`)
+	if got.IsError || !strings.Contains(got.Text, "no evidence: assumed") {
+		t.Fatalf("want the walk to end and report its assumption, got %q", got.Text)
+	}
+}

@@ -84,10 +84,12 @@ func buildDescriptionDialect(env poo.ToolEnv, abs string) (dialectChoice, bool) 
 				return dialectChoice{grammar: ".c", reason: "c from compile_commands.json"}, true
 			}
 		}
-		if dir == "." || dir == "" || dir == string(filepath.Separator) {
+		// A directory with no parent ends the walk: the separator check alone does not end it on a volume root, whose parent is itself under a different spelling than the separator.
+		parent := filepath.Dir(dir)
+		if parent == dir {
 			return dialectChoice{}, false
 		}
-		dir = filepath.Dir(dir)
+		dir = parent
 	}
 }
 
