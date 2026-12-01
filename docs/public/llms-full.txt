@@ -807,7 +807,7 @@ When `tools_mode` is `text` or `auto`, the OpenAI Chat Completions text parser s
 
 # Providers & Auth
 
-`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions or Anthropic Messages.
+`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
 
 ## Credential Files & Resolution
 
@@ -874,7 +874,7 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | Provider | Sign-in command | Auth method / Env var | Wire API | Probed |
 | :--- | :--- | :--- | :--- | :--- |
 | `openai-codex` | `poo login codex` | OAuth (`chatgpt.com/backend-api`) | `responses` | No |
-| `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` | Yes |
+| `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` (also `responses`, `anthropic_messages`) | Yes |
 | `deepseek` | `poo login deepseek` | Key / `DEEPSEEK_API_KEY` | `chat_completions` | Yes |
 | `baseten` | `poo login baseten` | Key / `BASETEN_API_KEY` | `chat_completions` | Yes |
 | `opencode` / `opencode-go` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `chat_completions` | Yes |
@@ -951,6 +951,18 @@ roles:
   chat: ollama-cloud/glm-5.3
 ```
 
+Models on the endpoint speak Chat Completions by default. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
+
+```yaml
+models:
+  ollama-cloud/gemma4:31b:
+    endpoint: ollama-cloud
+    model_id: gemma4:31b
+    api: responses # or anthropic_messages
+roles:
+  chat: ollama-cloud/gemma4:31b
+```
+
 ### DeepSeek (`deepseek`)
 
 ```sh
@@ -1024,7 +1036,7 @@ The built-in endpoint sets `instructions_per_question: true` (folding framing in
 
 ## Custom Endpoints
 
-Declare custom OpenAI-compatible or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
+Declare custom OpenAI-compatible, OpenAI Responses, or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
 
 ```yaml
 endpoints:
@@ -1036,6 +1048,10 @@ endpoints:
     api_key_env: GATEWAY_API_KEY
     session_header: x-session-id
     skip_probe: true
+  responses-gateway:
+    endpoint: https://gateway.example.com/openai/v1
+    api_key_env: GATEWAY_API_KEY
+    skip_probe: true
 
 models:
   local-qwen:
@@ -1046,6 +1062,10 @@ models:
     endpoint: anthropic-gateway
     model_id: claude-sonnet-4-5
     api: anthropic_messages
+  gateway-gpt:
+    endpoint: responses-gateway
+    model_id: gpt-6.1-sol
+    api: responses
 
 roles:
   chat: gateway-claude
@@ -1068,7 +1088,7 @@ Each model (or endpoint in a models file) selects its wire transport with `api`:
 
 - `chat_completions` (default when omitted) — OpenAI Chat Completions API.
 - `anthropic_messages` — Anthropic Messages API (content blocks, streaming tools, thinking signatures, effort/budget controls).
-- `responses` — OpenAI Responses API (used by the built-in `openai-codex` transport).
+- `responses` — OpenAI Responses API, stateless only. Any endpoint that serves `<base>/responses` with a bearer key can use it; the built-in `openai-codex` provider keeps its Codex-specific variant of the same API.
 
 See [Wire API Mapping](/reference/wire-api-mapping) for exact request/response field mappings across transports.
 
@@ -5435,7 +5455,7 @@ When a models file has a top-level `providers` key (or is a `models.json` writte
 | pi field | poo mapping / rule |
 | :--- | :--- |
 | `providers.<name>.baseUrl` | `endpoint` |
-| `providers.<name>.api` | `""` or `openai-completions` → default (`chat_completions`); `anthropic-messages` → `anthropic_messages`; `openai-codex-responses` → `responses` (allowed **only** for provider `openai-codex`). Any other API name is refused. |
+| `providers.<name>.api` | `""` or `openai-completions` → default (`chat_completions`); `anthropic-messages` → `anthropic_messages`; `openai-codex-responses` → `responses` (pi's name for the Responses API, accepted only under the `openai-codex` provider). Any other API name is refused. poo's own settings accept `responses` on any endpoint. |
 | `providers.<name>.apiKey` | `$VAR` → `api_key_env: VAR`. Values starting with `!` (shell commands) are ignored. Literal keys are copied into `settings.Endpoints[<name>]` (never stored in the catalog layer) unless `settings.yaml` already defines that endpoint. If empty or ignored, poo checks the resolved auth file for an `api_key` entry under `<name>`. |
 | `models[].id` | `model_id` (and `<provider>/<id>` catalog name) |
 | `models[].input` | `inputs` (validated against `text`, `image`, `audio`) |
@@ -6919,12 +6939,10 @@ These are deliberate, and they are not gaps in the model:
   its own block, and its place on the wire belongs to the API. Chat Completions
   takes one only in a user message, so this transport sends the tool message
   and then a user message carrying the parts: `image_url` for an image, and
-  `input_audio` with the base64 and a `wav` or `mp3` format for audio. No
-  Responses or Messages transport ships here; when one does, its own field
-  takes the block without the extra message, since the Responses API names
-  `input_image` and `input_audio` inside the tool result's output. The Messages
-  API has no audio block, so a Messages transport carries images and refuses
-  audio.
+  `input_audio` with the base64 and a `wav` or `mp3` format for audio. A
+  Responses transport names `input_image` and `input_audio` inside the tool
+  result's output. The Messages API has no audio block, so the Messages
+  transport carries images and refuses audio.
 - **The cache-write token count** (Anthropic's
   `cache_creation_input_tokens`) has no field: the plan's usage record names
   `input_tokens`, `output_tokens`, `cache_read_tokens` and `ttft_ms`, and

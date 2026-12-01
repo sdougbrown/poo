@@ -5,7 +5,7 @@ description: Configure credential files, built-in providers (Codex, Ollama Cloud
 
 # Providers & Auth
 
-`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions or Anthropic Messages.
+`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
 
 ## Credential Files & Resolution
 
@@ -72,7 +72,7 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | Provider | Sign-in command | Auth method / Env var | Wire API | Probed |
 | :--- | :--- | :--- | :--- | :--- |
 | `openai-codex` | `poo login codex` | OAuth (`chatgpt.com/backend-api`) | `responses` | No |
-| `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` | Yes |
+| `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` (also `responses`, `anthropic_messages`) | Yes |
 | `deepseek` | `poo login deepseek` | Key / `DEEPSEEK_API_KEY` | `chat_completions` | Yes |
 | `baseten` | `poo login baseten` | Key / `BASETEN_API_KEY` | `chat_completions` | Yes |
 | `opencode` / `opencode-go` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `chat_completions` | Yes |
@@ -149,6 +149,18 @@ roles:
   chat: ollama-cloud/glm-5.3
 ```
 
+Models on the endpoint speak Chat Completions by default. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
+
+```yaml
+models:
+  ollama-cloud/gemma4:31b:
+    endpoint: ollama-cloud
+    model_id: gemma4:31b
+    api: responses # or anthropic_messages
+roles:
+  chat: ollama-cloud/gemma4:31b
+```
+
 ### DeepSeek (`deepseek`)
 
 ```sh
@@ -222,7 +234,7 @@ The built-in endpoint sets `instructions_per_question: true` (folding framing in
 
 ## Custom Endpoints
 
-Declare custom OpenAI-compatible or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
+Declare custom OpenAI-compatible, OpenAI Responses, or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
 
 ```yaml
 endpoints:
@@ -234,6 +246,10 @@ endpoints:
     api_key_env: GATEWAY_API_KEY
     session_header: x-session-id
     skip_probe: true
+  responses-gateway:
+    endpoint: https://gateway.example.com/openai/v1
+    api_key_env: GATEWAY_API_KEY
+    skip_probe: true
 
 models:
   local-qwen:
@@ -244,6 +260,10 @@ models:
     endpoint: anthropic-gateway
     model_id: claude-sonnet-4-5
     api: anthropic_messages
+  gateway-gpt:
+    endpoint: responses-gateway
+    model_id: gpt-6.1-sol
+    api: responses
 
 roles:
   chat: gateway-claude
@@ -266,7 +286,7 @@ Each model (or endpoint in a models file) selects its wire transport with `api`:
 
 - `chat_completions` (default when omitted) — OpenAI Chat Completions API.
 - `anthropic_messages` — Anthropic Messages API (content blocks, streaming tools, thinking signatures, effort/budget controls).
-- `responses` — OpenAI Responses API (used by the built-in `openai-codex` transport).
+- `responses` — OpenAI Responses API, stateless only. Any endpoint that serves `<base>/responses` with a bearer key can use it; the built-in `openai-codex` provider keeps its Codex-specific variant of the same API.
 
 See [Wire API Mapping](/reference/wire-api-mapping) for exact request/response field mappings across transports.
 
