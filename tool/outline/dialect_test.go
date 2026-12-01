@@ -1,6 +1,8 @@
 package outline_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -84,5 +86,47 @@ func TestTheHeaderDialectArgumentAppliesOnlyToHeaders(t *testing.T) {
 	}
 	if _, err := tool.Prepare([]byte(`{"path":"api.h","dialect":"cobol"}`), env); err == nil || !strings.Contains(err.Error(), "auto, c or cpp") {
 		t.Fatalf("an unknown dialect should be refused, got %v", err)
+	}
+}
+
+func TestHeaderDialectFallsBackAndSaysWhichWay(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		path  string
+		want  string
+	}{
+		{
+			name:  "both dialects appear",
+			files: map[string]string{"api.h": "namespace api {\nint slot(int *restrict key);\n}\n"},
+			path:  "api.h",
+			want:  "ambiguous: both dialects appear",
+		},
+		{
+			name:  "nothing names the dialect",
+			files: map[string]string{"api.h": "int slot(int key);\n"},
+			path:  "api.h",
+			want:  "no evidence: assumed",
+		},
+		{
+			name:  "the build description sits above the header",
+			files: map[string]string{"include/api.h": "int slot(int key);\n", "compile_commands.json": `[{"file": "src/main.c"}]`},
+			path:  "include/api.h",
+			want:  "c from compile_commands.json",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, text := range tc.files {
+				if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				source(t, dir, name, text)
+			}
+			got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"path":"`+tc.path+`"}`)
+			if got.IsError || !strings.Contains(got.Text, tc.want) {
+				t.Fatalf("want %q in %q", tc.want, got.Text)
+			}
+		})
 	}
 }
