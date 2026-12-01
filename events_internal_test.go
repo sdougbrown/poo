@@ -230,6 +230,80 @@ func TestACatchUpFillsTheGapAndSkipsTheDuplicates(t *testing.T) {
 	}
 }
 
+// TestACatchUpKeepsTheWakeAnEmitSetsOnItsEmptyRead covers the order of a
+// catch-up's clear and its read: the behind flag is cleared before each
+// read, never after it.
+//
+// The afterRead seam publishes one event on the read that finds the log
+// drained, while the observer's buffer is full, so that emit marks the
+// slot behind instead of handing the event over. A catch-up that cleared
+// the flag after its read would drop that wake-up, and the event the emit
+// left in the log would wait for the next emit. With the clear before the
+// read, the wake-up survives, and the slot's next look hands the event
+// over without the close's own drain.
+func TestACatchUpKeepsTheWakeAnEmitSetsOnItsEmptyRead(t *testing.T) {
+	restoreBuffer := observerBuffer
+	// One event fills the buffer, so the rest stay in the bus's log.
+	observerBuffer = 1
+	defer func() { observerBuffer = restoreBuffer }()
+
+	b := newEventBus(nil)
+	t.Cleanup(func() {
+		close(b.reportDone)
+		<-b.reporterDone
+	})
+	observer := &gatedObserver{gate: make(chan struct{})}
+	close(observer.gate)
+	// The slot's goroutine is not started: the test delivers the events
+	// itself, so the sequence is the test's rather than a race's.
+	slot := b.newObserverSlot(observer)
+	b.mu.Lock()
+	b.observers = append(b.observers, slot)
+	b.mu.Unlock()
+
+	for i := 0; i < 2; i++ {
+		b.emit(EventFeedStarted, nil)
+	}
+	var once sync.Once
+	b.afterRead = func(n int) {
+		if n != 0 {
+			return
+		}
+		once.Do(func() { b.emit(EventFeedStarted, nil) })
+	}
+
+	slot.catchUp()
+	if got := sequenceNumbers(observer.Seen()); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("the catch-up handed over %v, want the two events the log held", got)
+	}
+	if !slot.behindNow() {
+		t.Fatal("the emit on the empty read left the slot caught up, want it marked behind")
+	}
+	// The emit's wake-up is all the slot needs: the next look finds the
+	// flag and reads the event it left in the log.
+	slot.catchUpIfBehind()
+	want := []int64{1, 2, 3}
+	if got := sequenceNumbers(observer.Seen()); !slices.Equal(got, want) {
+		t.Fatalf("the slot handed over %v, want %v: the empty read dropped the wake-up the emit set", got, want)
+	}
+}
+
+// behindNow reports whether the bus marked the slot behind.
+func (s *observerSlot) behindNow() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.behind
+}
+
+// sequenceNumbers returns the sequence numbers of the events, in order.
+func sequenceNumbers(events []Event) []int64 {
+	seqs := make([]int64, 0, len(events))
+	for _, ev := range events {
+		seqs = append(seqs, ev.Seq)
+	}
+	return seqs
+}
+
 // TestAnAbandonedSlotDropsTheBufferedEventPastTheGap covers a close that
 // lands in the middle of a catch-up: the catch-up stops at the gap's next
 // event, and the buffered event beyond the gap must not be handed over,
