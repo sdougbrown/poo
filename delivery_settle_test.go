@@ -554,18 +554,55 @@ func TestACloseLetsADeliveryWhoseMessageLandedFinish(t *testing.T) {
 	}
 }
 
+// heldDeliveredSeam holds a delivery once its message is in the view and
+// its event is published, so a test lets the run settle and the session
+// close while the deliverer has not returned.
+type heldDeliveredSeam struct {
+	// entered is closed when the seam is reached.
+	entered chan struct{}
+	// release ends the hold.
+	release chan struct{}
+	// once guards the hold, so a later delivery is not held.
+	once sync.Once
+	// released guards the close of release, so a failure path and the
+	// normal path both end the hold.
+	released sync.Once
+}
+
+// newHeldDeliveredSeam returns a seam that holds the first delivery.
+func newHeldDeliveredSeam() *heldDeliveredSeam {
+	return &heldDeliveredSeam{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+// hold is the seam the session calls.
+func (m *heldDeliveredSeam) hold() {
+	m.once.Do(func() {
+		close(m.entered)
+		<-m.release
+	})
+}
+
+// releaseHold ends the hold.
+func (m *heldDeliveredSeam) releaseHold() {
+	m.released.Do(func() { close(m.release) })
+}
+
 // TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles covers the order of
 // the stream a client reads to the end: a delivery that lands while the
 // run settles is reported before that run's own run.settled. The close
 // that follows the settled run therefore still holds the delivery.
 //
 // The message write is held until the run has begun settling, and the
-// session is closed once the run has settled.
+// deliverer is held after its event until the run settled and the session
+// closed: an event published after that step is not in the closed
+// session's stream at all.
 func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	sink := newDeliveryHoldSink()
 	settling := make(chan struct{})
 	obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
 	hook := &blockingBeforeSettle{started: make(chan struct{}), release: make(chan struct{})}
+	seam := newHeldDeliveredSeam()
+	defer seam.releaseHold()
 	tr := scripted([]fakeResponse{
 		{text: "the first answer"},
 		{text: "the second answer"},
@@ -574,6 +611,7 @@ func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	opts.Transport = tr
 	opts.BeforeSettle = []poo.BeforeSettleHook{hook}
 	s := newTestSession(t, opts)
+	defer poo.SetDeliveredSeam(s, seam.hold)()
 
 	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
 		t.Fatalf("starting the run: %v", err)
@@ -595,15 +633,19 @@ func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	}()
 	awaitSignal(t, settling, "the run to begin settling")
 	close(sink.release)
+	awaitSignal(t, seam.entered, "the follow-up's delivery")
 
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
 	awaitSignal(t, cancelled, "the cancelled run")
-	// The close ends the log and the bus with it.
+	// The close ends the log and the bus with it, and the deliverer is
+	// still held at the seam: the delivery has to be in the stream by
+	// then, numbered before the settle.
 	if err := s.Close(); err != nil {
 		t.Fatalf("closing the session: %v", err)
 	}
+	seam.releaseHold()
 
 	if got := deliveryEventIDs(s); len(got) != 1 || got[0] != id {
 		t.Fatalf("the closed session reported %v delivered, want [%s]", got, id)
@@ -622,6 +664,10 @@ func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 
 // TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles covers the same
 // order for the session's own work coming back.
+//
+// The deliverer is held after its event until the run settled and the
+// session closed, so an event published after that step is missing from
+// the closed session's stream.
 func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -647,6 +693,8 @@ func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 			sink := newDeliveryHoldSink()
 			settling := make(chan struct{})
 			obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
+			seam := newHeldDeliveredSeam()
+			defer seam.releaseHold()
 			tr := scripted([]fakeResponse{
 				{calls: []poo.ToolCall{jobCall("one", true)}},
 				{text: "the answer"},
@@ -654,6 +702,7 @@ func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 			opts := deliveryTestOptions(t, sink, obs)
 			opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
 			s, tool := waitingJobSession(t, tr, opts)
+			defer poo.SetDeliveredSeam(s, seam.hold)()
 
 			queued := make(chan error, 1)
 			go func() { queued <- tc.queue(s, tool) }()
@@ -666,18 +715,22 @@ func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 			}()
 			awaitSignal(t, settling, "the run to begin settling")
 			close(sink.release)
+			awaitSignal(t, seam.entered, "the result's delivery")
 
-			if err := <-queued; err != nil {
-				t.Fatalf("queueing the result: %v", err)
-			}
 			if _, err := s.Wait(context.Background()); err != nil {
 				t.Fatalf("waiting for the run: %v", err)
 			}
 			awaitSignal(t, cancelled, "the cancelled run")
 			// The close is the end of the log: the delivery has to be in
-			// it, and numbered before the settle.
+			// it by then, numbered before the settle.
 			if err := s.Close(); err != nil {
 				t.Fatalf("closing the session: %v", err)
+			}
+			seam.releaseHold()
+			// A feed's input is delivered by the caller's own queue call,
+			// so the hold ends with that call.
+			if err := <-queued; err != nil {
+				t.Fatalf("queueing the result: %v", err)
 			}
 
 			if got := deliveryEventIDs(s); len(got) != 1 {

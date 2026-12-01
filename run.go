@@ -1162,6 +1162,10 @@ func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID stri
 		s.noteStoreError(&run.callOwner, err)
 	}
 	finish(msg)
+	// The seam the published order is tested at: the message is in the view
+	// and the event is published, and the delivery has not returned. A
+	// session that installed one holds the deliverer here.
+	s.deliveredSeamHook()
 	return true
 }
 
