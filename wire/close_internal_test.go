@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -414,5 +415,64 @@ func TestTheWaiterReadsTheOutcomeOfARunThatSettledBeforeTheClose(t *testing.T) {
 	}
 	if settled.Detail.Source != result.Detail.Source {
 		t.Fatalf("the waiter got the outcome of source %q, want the run's own %q", settled.Detail.Source, result.Detail.Source)
+	}
+}
+
+// TestTheTwoSettleOutcomesAgree covers the two places a waiter's outcome
+// comes from: the run.settled event the observer delivered, read by
+// settledOf, and the session's committed result, read by settledOutcome
+// once the session is closed. A wait must answer the same either way, so
+// a field one of them carries and the other drops fails here.
+func TestTheTwoSettleOutcomesAgree(t *testing.T) {
+	cases := []struct {
+		name      string
+		transport poo.ChatTransport
+		cancel    bool
+	}{
+		{"an ended run", pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop", InputTokens: 12, OutputTokens: 3}), false},
+		{"a cancelled run", &holdingTransport{}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			sess, err := poo.New(poo.Options{
+				Transport:  c.transport,
+				SessionID:  "s1",
+				Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+				WorkingDir: t.TempDir(),
+			})
+			if err != nil {
+				t.Fatalf("building the session: %v", err)
+			}
+			defer sess.Close()
+			runID, err := sess.Prompt(context.Background(), "go")
+			if err != nil {
+				t.Fatalf("starting the run: %v", err)
+			}
+			if c.cancel {
+				sess.Cancel("cancel:client")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), closeSignalCap)
+			defer cancel()
+			result, err := sess.WaitRun(ctx, runID)
+			if err != nil {
+				t.Fatalf("waiting for the run: %v", err)
+			}
+
+			var fromEvent protocol.Settled
+			found := false
+			for _, ev := range sess.Events() {
+				if ev.Name != poo.EventRunSettled {
+					continue
+				}
+				fromEvent, found = settledOf(protocol.Event{Type: string(ev.Name), Payload: ev.Payload})
+			}
+			if !found {
+				t.Fatal("the session's log holds no run.settled event")
+			}
+			fromResult := settledOutcome(runID, result)
+			if !reflect.DeepEqual(fromEvent, fromResult) {
+				t.Errorf("the outcomes differ:\n from the event:  %+v\n from the result: %+v", fromEvent, fromResult)
+			}
+		})
 	}
 }
