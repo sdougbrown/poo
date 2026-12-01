@@ -22,15 +22,44 @@ func SetObserverDropInterval(d time.Duration) func() {
 	return func() { observerDropInterval = prev }
 }
 
-// SetObserverBuffer changes how many events an observer may fall
-// behind before the bus drops them for that observer, and returns a
-// function that restores the previous buffer.
+// SetObserverBuffer changes how many events an observer may fall behind
+// before it takes the rest from the bus's log, and returns a function
+// that restores the previous buffer.
 //
 // The buffer is the 1024; a test that fills it shortens it.
 func SetObserverBuffer(n int) func() {
 	prev := observerBuffer
 	observerBuffer = n
 	return func() { observerBuffer = prev }
+}
+
+// SetObserverStopBudget changes how long the bus waits for the observers
+// to finish their backlog at close, and returns a function that restores
+// the previous budget.
+//
+// The budget is the two seconds; a test that stalls an observer past it
+// shortens it.
+func SetObserverStopBudget(d time.Duration) func() {
+	prev := observerStopBudget
+	observerStopBudget = d
+	return func() { observerStopBudget = prev }
+}
+
+// ObserverDone returns the channel the observer's delivery goroutine
+// closes when it ends.
+//
+// The channel belongs to the slot the bus registered, and a closed bus
+// keeps no slots, so a test reads it before the close. It is nil when the
+// session has no slot for the observer.
+func ObserverDone(s *Session, o Observer) <-chan struct{} {
+	s.events.mu.Lock()
+	defer s.events.mu.Unlock()
+	for _, slot := range s.events.observers {
+		if slot.observer == o {
+			return slot.done
+		}
+	}
+	return nil
 }
 
 // LogDropped returns how many diagnostics the session's non-blocking

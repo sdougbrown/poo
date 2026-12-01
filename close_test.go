@@ -819,8 +819,9 @@ func TestCloseIsBoundedWithTwoStalledObservers(t *testing.T) {
 }
 
 // TestTheObserverDropDiagnosticIsRecordOnly covers the rule: the
-// coalesced overflow diagnostic is written to the record only. It is not
-// an event, so a client never receives it.
+// coalesced observer.dropped diagnostic is written to the record only. It
+// is not an event, so a client never receives it; the observer it names
+// is handed the events themselves from the bus's log.
 func TestTheObserverDropDiagnosticIsRecordOnly(t *testing.T) {
 	restoreBuffer := poo.SetObserverBuffer(1)
 	defer restoreBuffer()

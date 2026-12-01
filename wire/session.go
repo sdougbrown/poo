@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
@@ -24,15 +25,6 @@ const (
 	sourceCancelClient = "cancel:client"
 )
 
-// settleWait is how long a close waits for the settle record of the
-// run it ended.
-//
-// The record reaches the session's log through the observer, which
-// delivers the events on its own goroutine. The wait is short: the
-// record is written before the close returns, and the wait is only
-// there to let the observer deliver it.
-const settleWait = 5 * time.Second
-
 // session is one session the server serves.
 //
 // It holds the core session, what the factory said about it, and the
@@ -49,7 +41,9 @@ type session struct {
 	mu sync.Mutex
 	// events are the session's events, oldest first.
 	events []protocol.Event
-	// settled holds the outcome of every run that settled, by run id.
+	// settled holds the outcome of every run whose settle event the
+	// observer delivered, by run id. The delivery is its only writer, so a
+	// run that settled without one is answered from the session's result.
 	settled map[string]protocol.Settled
 	// changed is closed and replaced when the session's state changes,
 	// so a waiter may wait for the next change.
@@ -72,12 +66,20 @@ func newSession(sess *poo.Session, info *Info) *session {
 }
 
 // record adds an event to the session's log and wakes the waiters.
+//
+// The log holds the events as the observer delivered them, so a run's
+// settle record reaches the waiters through the same delivery as the
+// event.
 func (s *session) record(evt protocol.Event) protocol.Event {
 	evt.SessionID = s.id
+	settled, isSettled := protocol.Settled{}, false
+	if evt.Type == string(poo.EventRunSettled) {
+		settled, isSettled = settledOf(evt)
+	}
 	s.mu.Lock()
 	s.events = append(s.events, evt)
-	if evt.Type == string(poo.EventRunSettled) {
-		if settled, ok := settledOf(evt); ok {
+	if isSettled {
+		if _, ok := s.settled[settled.RunID]; !ok {
 			s.settled[settled.RunID] = settled
 		}
 	}
@@ -165,11 +167,53 @@ func (s *session) isClosed() bool {
 	return s.closing || s.closed
 }
 
+// awaitSettled waits for a run that settles within the close's wait.
+//
+// The wait is all the close needs: the outcome a waiter reads comes from
+// the entry's log when the observer delivered the settle event, and from
+// the run's own result when the session closes without it. The result is
+// committed in the same critical section that publishes the
+// run.settled event, so the wait ends with the commit either way. WaitRun
+// itself waits out a record budget past its context's end, so the call
+// runs off this goroutine and the close returns when its own wait ends.
+// The channel is buffered, so a call that outlives the close reports into
+// it and ends; it spends the record budget at most.
+func (s *session) awaitSettled(runID string, timeout time.Duration) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waited := make(chan struct{}, 1)
+	go func() {
+		if _, err := s.sess.WaitRun(ctx, runID); err != nil {
+			return
+		}
+		waited <- struct{}{}
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-waited:
+	case <-timer.C:
+	}
+}
+
+// settledOutcome converts a committed run result into the outcome the
+// waiters read.
+func settledOutcome(runID string, result poo.Result) protocol.Settled {
+	return protocol.Settled{
+		RunID:  runID,
+		Reason: string(result.Reason),
+		Detail: detailOf(result.Detail),
+	}
+}
+
 // waitForSettle waits for a run to settle.
 //
 // It reports the outcome when the run settles, and whether the wait ran
-// out. A session that closes while the wait is on ends the wait: the
-// caller then reads the run's outcome, if it has one.
+// out. A session that closes while the wait is on ends the wait. A run
+// that settled before the close still answers: the entry's log holds a
+// settle record only when the observer delivered the run's own event, so
+// a run that settled just before the close may have none, and the
+// session's result answers for it.
 func (s *session) waitForSettle(runID string, timeout time.Duration) (protocol.Settled, bool) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -180,6 +224,9 @@ func (s *session) waitForSettle(runID string, timeout time.Duration) (protocol.S
 		}
 		if s.closed {
 			s.mu.Unlock()
+			if result, ok := s.sess.Result(runID); ok {
+				return settledOutcome(runID, result), false
+			}
 			return protocol.Settled{}, false
 		}
 		changed := s.changed
@@ -399,12 +446,15 @@ func (s *server) closeSession(entry *session, source string) error {
 		entry.sess.Cancel(source)
 	}
 	closeErr := entry.sess.Close()
-	// The settle record reaches the session's log through the
-	// observer, which delivers the events on its own goroutine. The
-	// waiters are released after it arrives, so they get the run's
-	// outcome and not a refusal.
+	// The waiters are released with the run's outcome, not with a
+	// refusal. A run the close finalized itself published its run.settled
+	// event before the bus stopped, and a run another goroutine is
+	// finalizing publishes its event after the bus stops, where it no
+	// longer reaches the log. The wait below holds the close until the
+	// run's result is committed, and a waiter whose run left no settle
+	// record in the log reads that result instead.
 	if runID != "" {
-		entry.waitForSettle(runID, settleWait)
+		entry.awaitSettled(runID, s.bounds.SettleWait)
 	}
 	// The extension build says goodbye in a way of its own.
 	s.sessionClosed(entry)

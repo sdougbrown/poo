@@ -517,10 +517,19 @@ func isIdempotentHook(h any) bool {
 
 // Observer sees every event.
 //
-// An observer never settles a run. Its error is logged, and its events
-// are dropped when its buffer is full.
+// An observer never settles a run: its error is logged and the run
+// settles as it would have. While the session is open it receives every
+// event once and in order. At the close it has the close budget to finish
+// the backlog it was handed, and the events it has not taken by then are
+// not delivered to it: they stay in the session's log.
+//
+// The close also stops the calls: once the budget runs out the session
+// gives up on the observer, and no Observe call starts after the close
+// that stopped the bus returns. A call that was already running when the
+// budget ran out may still be running. A second Close that runs while the
+// first is still stopping the bus returns at once.
 type Observer interface {
-	// Observe is called for every event.
+	// Observe is called for each event the observer receives, in order.
 	Observe(Event) error
 }
 
@@ -579,9 +588,11 @@ const (
 	EventCompactionStarted EventName = "compaction.started"
 	// EventCompactionEnded is emitted when a compaction ends.
 	EventCompactionEnded EventName = "compaction.ended"
-	// EventObserverDropped names the observer-overflow diagnostic. It
-	// is a record-only diagnostic, never delivered to observers; the
-	// event bus writes the coalesced record.
+	// EventObserverDropped names the observer-behind diagnostic. It is a
+	// record-only diagnostic, never delivered to observers; the event bus
+	// writes the coalesced record. The events themselves are not lost: an
+	// observer whose buffer could not take them reads them from the
+	// session's log when it resumes.
 	EventObserverDropped EventName = "observer.dropped"
 	// EventModelOutputLimit is emitted when the endpoint rejects a
 	// request's default max_tokens and the session learns a lower limit

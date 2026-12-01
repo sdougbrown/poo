@@ -31,8 +31,8 @@ import (
 //
 // The defaults are the plan's: a queue of ten thousand messages or
 // sixteen mebibytes, a write that may take ten seconds, a teardown that
-// may take five, and a permission ask that may take the asker chain's
-// own budget.
+// may take five, a close's wait for a settling run that may take ten,
+// and a permission ask that may take the asker chain's own budget.
 const (
 	// DefaultQueueMessages is how many messages the output queue holds.
 	DefaultQueueMessages = 10000
@@ -43,6 +43,15 @@ const (
 	// DefaultDrain is how long the teardown waits for the output queue
 	// to drain.
 	DefaultDrain = 5 * time.Second
+	// DefaultSettleWait is how long a close waits for a run another
+	// goroutine is finalizing.
+	//
+	// The close waits for the run's commit. Two of the core's record
+	// budgets cover the seal, where the finalizing goroutine can spend one
+	// on its in-flight work and one on a delivery that work still has to
+	// write. A run whose settle write and flush also stall commits later
+	// than that, and a waiter on it then gets session_closed.
+	DefaultSettleWait = 10 * time.Second
 	// DefaultEventPageBytes is the byte budget for one page of events.
 	// It shares the core's page budget, so the knob has one definition.
 	DefaultEventPageBytes = poo.PageByteBudget
@@ -70,6 +79,9 @@ type Bounds struct {
 	// Drain is how long the teardown waits for the output queue to
 	// drain. Zero takes the default.
 	Drain time.Duration
+	// SettleWait is how long a close waits for a run another goroutine
+	// is finalizing. Zero takes the default.
+	SettleWait time.Duration
 	// EventPageBytes is the byte budget for one page of events. Zero
 	// takes the default.
 	EventPageBytes int
@@ -94,6 +106,9 @@ func (b Bounds) withDefaults() Bounds {
 	}
 	if b.Drain <= 0 {
 		b.Drain = DefaultDrain
+	}
+	if b.SettleWait <= 0 {
+		b.SettleWait = DefaultSettleWait
 	}
 	if b.EventPageBytes <= 0 {
 		b.EventPageBytes = DefaultEventPageBytes

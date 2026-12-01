@@ -3770,6 +3770,8 @@ Hooks extend the session lifecycle without altering the FSM. Every hook receives
 
 Hooks that are safe to re-run after a crash mid-hook on durable sessions may implement `poo.IdempotentHook`. Hooks that do not implement it are never re-executed on recovery.
 
+`WithObserver` is not a hook: an observer sees the session's events, and nothing it returns changes a run. While the session is open it receives every event once and in order. The close gives it two seconds to finish the backlog it was handed. The close then gives up on the observer: the events it has not taken stay in the [session log](/reference/session-log-v0). No `Observe` call starts after the close that stopped the bus returns, and a call already running when the budget ran out may still be running. A second `Close` that runs while the first is still stopping the bus returns at once.
+
 `HookContext.WorkingDir` is the directory the session's tools work in, which a session may choose for itself. `HookContext.ReadOnlyTools` runs a bounded probe over the session's own `read`, `grep` and `history` tools: the probe starts no tracked call, writes no record, and raises no permission ask. A declarative [decision hook](/capabilities/decision-hooks) receives both fields, and the `hook/` package runs it at one of these points.
 
 ## Provider-neutral message model
@@ -4156,6 +4158,19 @@ Event types cover the full lifecycle:
 
 Clients should ignore unknown event types for forward compatibility within protocol version 1.
 
+Event notifications for a session can stop at `session/close`. The close
+gives the session's observer a bounded time to send what it has not
+delivered. An observer that is still sending when that time ends is
+abandoned. The events it had not handed over are never sent, and a final
+`run.settled` can be one of them.
+
+A `run/inspect` wait that is already running reports the closed run's
+outcome when the run's result is committed within
+`wire.Bounds.SettleWait`. A run that is still uncommitted when that time
+ends leaves the wait with `session_closed`. Once the close returns the
+session is gone, and a later `run/inspect` for it returns
+`session_not_found`.
+
 ### Permission asks (`permission/ask`)
 
 Unlike `event` notifications, a permission ask is a **server-initiated JSON-RPC request** with an `id` equal to `params.ask_id`:
@@ -4182,7 +4197,7 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
-When embedding `wire.Serve`, transport backpressure and teardown limits are configurable via `wire.Bounds` (defaults: 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain).
+When embedding `wire.Serve`, transport backpressure and teardown limits are configurable via `wire.Bounds` (defaults: 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, 10s close settle wait).
 
 ---
 
@@ -5772,7 +5787,7 @@ A record that someone produced also carries an `origin`:
 | `turn.hook` | Once per turn hook, at its start and at its end. |
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
 | `feed.unsubscribed` | Once per feed instance, when it unsubscribes. |
-| `observer.dropped` | Once a second at most, per observer that fell behind. |
+| `observer.dropped` | Once a second at most, per observer whose buffer could not take the events. |
 | `turn.interrupted` | Once per turn an interrupt cut short. |
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
@@ -6270,16 +6285,31 @@ go, and a durable session does not take them on again.
 
 ## `observer.dropped`
 
-The events an observer missed. The record is written at most once a
-second per observer, so an observer that fell behind does not flood the
-log, and it is never delivered to an observer: the diagnostics must not
-cause more overflow.
+An observer's buffer could not take the events the bus published. While
+the session is open the events are not lost: the observer reads them from
+the session's own event log when it resumes. It still receives every
+event once and in order.
+
+`count` says how many buffer misses the observer had since the last
+record. It is not the number of events the observer has left to read: a
+missed event is counted once and then read from the log. A miss that
+lands after the record is written is counted in the next record. The
+number of events a [close](/extending/architecture#hook-points) left
+undelivered is not in the record either. The close logs it in the warning
+it writes for the abandoned observer.
+
+The record is written at most once a second per observer, possibly while
+the observer is still stalled. A slow observer then does not flood the
+log. It is never delivered to an observer: the diagnostics must not cause
+more of them. Records written by earlier versions counted events the
+observer lost. The record type and its fields are the same, so a reader
+cannot tell the two apart by shape.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `session_id` | string | The session's identifier. |
-| `observer` | string | The observer that fell behind. |
-| `count` | integer | How many events the observer missed. |
+| `observer` | string | The observer whose buffer could not take the events. |
+| `count` | integer | Buffer misses since the last record. The observer reads them from the event log. |
 | `dropped_at` | string | RFC 3339, UTC. |
 
 ## `turn.interrupted`

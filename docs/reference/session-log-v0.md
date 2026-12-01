@@ -99,7 +99,7 @@ A record that someone produced also carries an `origin`:
 | `turn.hook` | Once per turn hook, at its start and at its end. |
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
 | `feed.unsubscribed` | Once per feed instance, when it unsubscribes. |
-| `observer.dropped` | Once a second at most, per observer that fell behind. |
+| `observer.dropped` | Once a second at most, per observer whose buffer could not take the events. |
 | `turn.interrupted` | Once per turn an interrupt cut short. |
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
@@ -597,16 +597,31 @@ go, and a durable session does not take them on again.
 
 ## `observer.dropped`
 
-The events an observer missed. The record is written at most once a
-second per observer, so an observer that fell behind does not flood the
-log, and it is never delivered to an observer: the diagnostics must not
-cause more overflow.
+An observer's buffer could not take the events the bus published. While
+the session is open the events are not lost: the observer reads them from
+the session's own event log when it resumes. It still receives every
+event once and in order.
+
+`count` says how many buffer misses the observer had since the last
+record. It is not the number of events the observer has left to read: a
+missed event is counted once and then read from the log. A miss that
+lands after the record is written is counted in the next record. The
+number of events a [close](/extending/architecture#hook-points) left
+undelivered is not in the record either. The close logs it in the warning
+it writes for the abandoned observer.
+
+The record is written at most once a second per observer, possibly while
+the observer is still stalled. A slow observer then does not flood the
+log. It is never delivered to an observer: the diagnostics must not cause
+more of them. Records written by earlier versions counted events the
+observer lost. The record type and its fields are the same, so a reader
+cannot tell the two apart by shape.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `session_id` | string | The session's identifier. |
-| `observer` | string | The observer that fell behind. |
-| `count` | integer | How many events the observer missed. |
+| `observer` | string | The observer whose buffer could not take the events. |
+| `count` | integer | Buffer misses since the last record. The observer reads them from the event log. |
 | `dropped_at` | string | RFC 3339, UTC. |
 
 ## `turn.interrupted`
