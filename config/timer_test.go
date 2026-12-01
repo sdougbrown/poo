@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -75,5 +76,39 @@ func TestAManifestFeedCannotUseTheTimerName(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "reserved") {
 		t.Errorf("the refusal is %v, want it to name the reserved name", err)
+	}
+}
+
+// TestAMCPFeedCannotUseTheTimerName covers the reserved name on the mcp
+// side: a selected server's resource feed named timer is refused, so one
+// origin cannot mean two feeds.
+func TestAMCPFeedCannotUseTheTimerName(t *testing.T) {
+	resourceFeeds := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
+		poo.TimerFeedName: map[string]any{"resource": "avenor://timer"},
+	}}}}
+	path := mcpManifest(t, map[string]any{"avenor": stdioServer()}, resourceFeeds)
+	document := theMCPSettings(path) + "profiles:\n  watcher:\n    base: base\n    mcp_servers: [avenor]\nprofile: watcher\n"
+	settings, err := config.Parse([]byte(document), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	_, err = config.Build(config.BuildOptions{
+		Settings: settings, Overrides: config.Overrides{}, WorkingDir: t.TempDir(),
+		DefaultProfile: "base", Tools: theTools(), Profiles: theProfiles(), Executors: theExecutors(),
+	})
+	if err == nil {
+		t.Fatal("a resource feed named timer built, want a refusal")
+	}
+	var failure *config.Error
+	if !errors.As(err, &failure) {
+		t.Fatalf("the failure is %T, want *config.Error: %v", err, err)
+	}
+	if failure.Code != config.CodeInvalid || failure.Field != "mcp.paths" {
+		t.Errorf("the failure is %q at %q, want %q at mcp.paths", failure.Code, failure.Field, config.CodeInvalid)
+	}
+	for _, want := range []string{poo.TimerFeedName, "avenor"} {
+		if !strings.Contains(failure.Message, want) {
+			t.Errorf("the failure is %q, want it to name %q", failure.Message, want)
+		}
 	}
 }

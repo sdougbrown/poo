@@ -859,19 +859,28 @@ func (r *Runtime) checkHookProbes() error {
 	return nil
 }
 
-// sessionFeeds returns the feeds the session runs: the feed manifests'
-// feeds, the resource feeds the selected MCP servers declare, and the
-// core's timer feed. A resource feed is a feed the session runs. Each
-// entry is the feed's name and whether the model may start it: a
-// manifest's feed by its own word, the core's timer because the model
-// subscribes to it, and a resource feed never, for the session starts it
-// beside itself and the subscribe tool is not the model's to call for
-// one.
+// coreFeeds returns the feeds the core itself offers every session. It
+// maps each name to whether the model may start it. The timer is the one
+// today.
+//
+// The session and the profile listing both read this map. A future
+// condition on a core feed lands in one place and keeps their tools in
+// step.
+func (r *Runtime) coreFeeds() map[string]bool {
+	return map[string]bool{poo.TimerFeedName: true}
+}
+
+// sessionFeeds returns the feeds the session runs. They are the feed
+// manifests' feeds, the resource feeds the selected MCP servers declare,
+// and the core's own feeds, including the timer. A resource feed is a feed
+// the session runs.
+//
+// Each entry is the feed's name and whether the model may start it. A
+// manifest's feed follows its own word. A core feed follows the core. A
+// resource feed is never optional, for the session starts it beside
+// itself.
 func (r *Runtime) sessionFeeds() map[string]bool {
-	feeds := map[string]bool{}
-	// The timer is the core's own optional feed: every session offers it,
-	// and the model starts an instance with subscribe_feed.
-	feeds[poo.TimerFeedName] = true
+	feeds := r.coreFeeds()
 	for _, spec := range r.Feeds.Specs() {
 		feeds[spec.Name] = spec.Optional
 	}
@@ -1730,19 +1739,33 @@ func missingMCPServerWarning(profile, server string) string {
 	return fmt.Sprintf("the profile %q selects the mcp server %q, and the settings load no server by that name", profile, server)
 }
 
-// checkMCPFeedNames refuses a resource feed a selected server declares whose
-// name a feed manifest's feed already holds.
+// checkMCPFeedNames refuses a feed name two sources would claim.
 //
 // A feed's name picks one feed, in the session's jobs, its origins and its
-// prompt alike: two feeds of one name would leave a subscription and a
-// manifest spelling the same name for different sources, so the build refuses
-// what it cannot tell apart.
+// prompt alike. Two feeds of one name would leave a subscription and a
+// manifest spelling the same name for different sources. The build refuses
+// what it cannot tell apart. The core's timer name is reserved the same way,
+// for a manifest feed or a resource feed.
 func (r *Runtime) checkMCPFeedNames() error {
-	if r.Feeds == nil {
+	if r.Feeds.Has(poo.TimerFeedName) {
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   "feeds.paths",
+			Message: fmt.Sprintf("the feed %q uses the name of the core's timer feed, which is reserved", poo.TimerFeedName),
+		}
+	}
+	if r.mcpSet == nil {
 		return nil
 	}
 	for _, server := range r.MCPServers {
 		for _, decl := range r.mcpSet.Feeds(server) {
+			if decl.Name == poo.TimerFeedName {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   "mcp.paths",
+					Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses the name of the core's timer feed, which is reserved", decl.Name, server),
+				}
+			}
 			if !r.Feeds.Has(decl.Name) {
 				continue
 			}
@@ -2261,23 +2284,50 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			// always a variant's.
 			r.warn(fmt.Sprintf("profiles.%s: the manifests its defaults word selects do not load: %v", definition.Name, err))
 		}
-		// The core's timer feed is always available, so every profile
-		// offers the job tools and the subscribe tool beside whatever its
-		// manifests add. The MCP loop below still warns about a resource
-		// feed whose name a manifest's feed holds.
-		feeds := true
-		optionalFeed := true
-		// A selected server's resource feed is a feed the session runs. A
-		// resource feed whose name a manifest's feed or the core's timer
-		// already holds is one the session refuses (checkMCPFeedNames), so
-		// the profile is offered without it, and the warning is the
-		// manifest-load failure's. The servers a selection the manifests
-		// do not load starts nothing, so it earns no warning here.
+		// The core's own feeds are available to every profile. The session
+		// and the listing both earn the job tools and the subscribe tool
+		// from the same coreFeeds map. A manifest's feeds and a selected
+		// server's resource feeds add to that.
+		core := r.coreFeeds()
+		feeds := pair.feeds.Len() > 0 || len(core) > 0
+		optionalFeed := false
+		for _, optional := range core {
+			if optional {
+				optionalFeed = true
+				break
+			}
+		}
+		if !optionalFeed {
+			for _, spec := range pair.feeds.Specs() {
+				if spec.Optional {
+					optionalFeed = true
+					break
+				}
+			}
+		}
+		// A selected server's resource feed is a feed the session runs, so
+		// it earns the job tools the way a manifest's feed does; it is
+		// never optional, so it earns no subscribe tool. A feed whose name
+		// a manifest's feed or the core's timer already holds is one the
+		// session refuses (checkMCPFeedNames), so that server's feeds earn
+		// no tools here: the profile is offered without them, and the
+		// warning is the manifest-load failure's. The servers a selection
+		// the manifests do not load starts nothing, so it earns neither the
+		// feeds' tools nor the call over them.
 		for _, server := range variant.mcpServers {
-			for _, decl := range pair.mcp.Feeds(server) {
+			decls := pair.mcp.Feeds(server)
+			if len(decls) == 0 {
+				continue
+			}
+			collides := false
+			for _, decl := range decls {
 				if decl.Name == poo.TimerFeedName || pair.feeds.Has(decl.Name) {
+					collides = true
 					r.warn(fmt.Sprintf("profiles.%s: the resource feed %q of the mcp server %q collides with a feed the session offers, and the profile is offered without it", definition.Name, decl.Name, server))
 				}
+			}
+			if !collides {
+				feeds = true
 			}
 		}
 		disabled := r.disabledTools(definition.Name)
@@ -2777,29 +2827,6 @@ func (r *Runtime) addElevatedTools(opts BuildOptions, toolOptions ToolOptions, t
 func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 	if !r.hasFeeds() {
 		return nil
-	}
-	// The timer is the core's own feed, so the name is reserved: one
-	// origin has to mean one feed, and a manifest or resource feed that
-	// uses it would race the core's.
-	if r.Feeds.Has(poo.TimerFeedName) {
-		return &Error{
-			Code:    CodeInvalid,
-			Field:   "feeds.paths",
-			Message: fmt.Sprintf("the feed %q uses the name of the core's timer feed, which is reserved", poo.TimerFeedName),
-		}
-	}
-	if r.mcpSet != nil {
-		for _, server := range r.MCPServers {
-			for _, decl := range r.mcpSet.Feeds(server) {
-				if decl.Name == poo.TimerFeedName {
-					return &Error{
-						Code:    CodeInvalid,
-						Field:   "mcp.paths",
-						Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses the name of the core's timer feed, which is reserved", decl.Name, server),
-					}
-				}
-			}
-		}
 	}
 	// A feed is a command of the session's own, so the executor the
 	// session resolves above is the one the feed's command runs through:
