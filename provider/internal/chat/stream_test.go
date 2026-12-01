@@ -34,16 +34,24 @@ func nextError(t *testing.T, reader *chat.Reader) error {
 
 // streamReader reads a scripted stream body.
 func streamReader(body string) *chat.Reader {
-	return streamReaderWithOpts(body, chat.ReaderOptions{})
+	return streamReaderWithBound(body, 0)
 }
 
-// streamReaderWithOpts reads a scripted stream body with explicit options.
-func streamReaderWithOpts(body string, opts chat.ReaderOptions) *chat.Reader {
+// streamReaderWithBound reads a scripted stream body whose stream carries a
+// progress bound for the watchdog.
+func streamReaderWithBound(body string, bound time.Duration) *chat.Reader {
+	return streamReaderWithOpts(body, bound, chat.ReaderOptions{})
+}
+
+// streamReaderWithOpts reads a scripted stream body with explicit options and
+// a progress bound on the stream.
+func streamReaderWithOpts(body string, bound time.Duration, opts chat.ReaderOptions) *chat.Reader {
 	return chat.NewReader(support.Stream{
-		Body:    io.NopCloser(strings.NewReader(body)),
-		Reader:  bufio.NewReader(strings.NewReader(body)),
-		Context: context.Background(),
-		Parent:  context.Background(),
+		Body:            io.NopCloser(strings.NewReader(body)),
+		Reader:          bufio.NewReader(strings.NewReader(body)),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: bound,
 	}, opts)
 }
 
@@ -69,12 +77,13 @@ func TestAMaxTokensRejectionInAStreamIsAnOutputLimit(t *testing.T) {
 	}
 }
 
-// TestAStreamThatOnlyPingsAbortsAsRetryable covers the gateway that answers
-// keep-alive pings while the model produces nothing: the bytes keep the
-// byte-level idle timeout quiet, but no event ever arrives, so the
-// content-progress watchdog aborts the attempt as a retryable network
-// failure instead of stalling until the run's own budget died.
-func TestAStreamThatOnlyPingsAbortsAsRetryable(t *testing.T) {
+// TestAStreamThatOnlyPingsAfterContentIsAnInterruptedStream covers the
+// gateway that answers keep-alive pings while the model produces nothing:
+// the bytes keep the byte-level idle timeout quiet, but no event arrives,
+// so the content-progress watchdog aborts the attempt. Content has already
+// crossed the wire, so the failure settles as an interrupted stream rather
+// than a retryable one.
+func TestAStreamThatOnlyPingsAfterContentIsAnInterruptedStream(t *testing.T) {
 	pr, pw := io.Pipe()
 	defer pw.Close()
 	go func() {
@@ -90,17 +99,57 @@ func TestAStreamThatOnlyPingsAbortsAsRetryable(t *testing.T) {
 		}
 	}()
 	reader := chat.NewReader(support.Stream{
-		Body:    io.NopCloser(pr),
-		Reader:  bufio.NewReader(pr),
-		Context: context.Background(),
-		Parent:  context.Background(),
-		Cancel:  func() { pr.Close() },
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		Body:            io.NopCloser(pr),
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		Cancel:          func() { pr.Close() },
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 
 	// The one real delta comes through.
 	if _, err := reader.Next(); err != nil {
 		t.Fatalf("the first event failed: %v", err)
 	}
+	err := nextError(t, reader)
+	var perr *poo.ProviderError
+	if !errors.As(err, &perr) {
+		t.Fatalf("the failure is %v, want a provider error", err)
+	}
+	if perr.Kind != poo.ProviderKindInterruptedStream || perr.Code != string(poo.ProviderKindNetwork) {
+		t.Errorf("the failure is %q with code %q, want %q with code %q",
+			perr.Kind, perr.Code, poo.ProviderKindInterruptedStream, poo.ProviderKindNetwork)
+	}
+	if !strings.Contains(perr.Message, "progress timeout") {
+		t.Errorf("the failure %q does not name the progress timeout", perr.Message)
+	}
+}
+
+// TestAStreamThatOnlyPingsBeforeContentIsRetryable covers the same gateway
+// before any content has crossed the wire: a watchdog failure with no
+// delivered content is the retryable network failure the network budget
+// exists for.
+func TestAStreamThatOnlyPingsBeforeContentIsRetryable(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() {
+		for {
+			time.Sleep(20 * time.Millisecond)
+			if _, err := pw.Write([]byte(": keep-alive\n\n")); err != nil {
+				return
+			}
+		}
+	}()
+	reader := chat.NewReader(support.Stream{
+		Body:            io.NopCloser(pr),
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		Cancel:          func() { pr.Close() },
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
+	defer reader.Close()
+
 	err := nextError(t, reader)
 	var perr *poo.ProviderError
 	if !errors.As(err, &perr) {
@@ -123,7 +172,7 @@ func TestAWatchdogDisarmsWhileEventsFlow(t *testing.T) {
 		body += `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"
 	}
 	body += "data: [DONE]\n\n"
-	reader := streamReaderWithOpts(body, chat.ReaderOptions{ProgressTimeout: 500 * time.Millisecond})
+	reader := streamReaderWithBound(body, 500*time.Millisecond)
 	defer reader.Close()
 
 	// The deltas flow, the usage report follows, and the stream ends clean:
@@ -180,11 +229,12 @@ func TestProgressResetsOnMeaningfulEvents(t *testing.T) {
 	var closed atomic.Bool
 	pr := pacedStream(chunks, 120*time.Millisecond)
 	reader := chat.NewReader(support.Stream{
-		Body:    closeRecordingBody{ReadCloser: pr, closed: &closed},
-		Reader:  bufio.NewReader(pr),
-		Context: context.Background(),
-		Parent:  context.Background(),
-	}, chat.ReaderOptions{ProgressTimeout: 200 * time.Millisecond})
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 200 * time.Millisecond,
+	}, chat.ReaderOptions{})
 	defer reader.Close()
 
 	deltas := 0
@@ -236,13 +286,13 @@ func TestWatchdogResetsOnContentTheFiltersBuffer(t *testing.T) {
 	pr := pacedStream(chunks, 120*time.Millisecond)
 	var closed atomic.Bool
 	reader := chat.NewReader(support.Stream{
-		Body:    closeRecordingBody{ReadCloser: pr, closed: &closed},
-		Reader:  bufio.NewReader(pr),
-		Context: context.Background(),
-		Parent:  context.Background(),
-	}, chat.ReaderOptions{
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
 		ProgressTimeout: 200 * time.Millisecond,
-		Filters:         []chat.TextFilter{&bufferFilter{}},
+	}, chat.ReaderOptions{
+		Filters: []chat.TextFilter{&bufferFilter{}},
 	})
 	defer reader.Close()
 
@@ -285,12 +335,13 @@ func TestAParentCancellationDisarmsTheWatchdog(t *testing.T) {
 	var cancels atomic.Int32
 	body := parentGatedBody{ctx: ctx}
 	reader := chat.NewReader(support.Stream{
-		Body:    io.NopCloser(body),
-		Reader:  bufio.NewReader(body),
-		Context: context.Background(),
-		Parent:  ctx,
-		Cancel:  func() { cancels.Add(1) },
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		Body:            io.NopCloser(body),
+		Reader:          bufio.NewReader(body),
+		Context:         context.Background(),
+		Parent:          ctx,
+		Cancel:          func() { cancels.Add(1) },
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 
 	cancel()
 	err := nextError(t, reader)
@@ -322,12 +373,13 @@ func TestClosingAReaderDisarmsTheWatchdog(t *testing.T) {
 	}()
 	var cancels atomic.Int32
 	reader := chat.NewReader(support.Stream{
-		Body:    io.NopCloser(pr),
-		Reader:  bufio.NewReader(pr),
-		Context: context.Background(),
-		Parent:  context.Background(),
-		Cancel:  func() { cancels.Add(1) },
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		Body:            io.NopCloser(pr),
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		Cancel:          func() { cancels.Add(1) },
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 
 	// The one event arms the watchdog; the close then ends the stream.
 	if _, err := reader.Next(); err != nil {
@@ -372,12 +424,13 @@ func TestWatchdogWithoutACancelFunctionClosesTheBody(t *testing.T) {
 	}()
 	var closed atomic.Bool
 	reader := chat.NewReader(support.Stream{
-		Body:    closeRecordingBody{ReadCloser: pr, closed: &closed},
-		Reader:  bufio.NewReader(pr),
-		Context: context.Background(),
-		Parent:  context.Background(),
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
 		// Cancel stays nil: the transport set no bound of its own.
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 	defer reader.Close()
 
 	err := nextError(t, reader)
@@ -427,18 +480,20 @@ func (b *gatedBody) Close() error {
 	return nil
 }
 
-// TestAWatchdogFireBeforeTheEndIsAProgressFailure covers the stream whose
-// silence outlasts the bound before any end arrives: the watchdog releases
-// the body, the read then reports its end, and the failure is the timeout's,
-// not a clean end the endpoint never sent.
-func TestAWatchdogFireBeforeTheEndIsAProgressFailure(t *testing.T) {
+// TestAWatchdogFireAfterContentIsAnInterruptedStream covers the stream
+// whose silence outlasts the bound after a delta arrived: the watchdog
+// releases the body, the read then reports its end, and the failure is the
+// timeout's, not a clean end the endpoint never sent. Content has crossed
+// the wire, so the failure settles as an interrupted stream.
+func TestAWatchdogFireAfterContentIsAnInterruptedStream(t *testing.T) {
 	body := newGatedBody([]byte(contentChunk("x")))
 	reader := chat.NewReader(support.Stream{
-		Body:    body,
-		Reader:  bufio.NewReader(body),
-		Context: context.Background(),
-		Parent:  context.Background(),
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		Body:            body,
+		Reader:          bufio.NewReader(body),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 	defer reader.Close()
 
 	if _, err := reader.Next(); err != nil {
@@ -449,8 +504,9 @@ func TestAWatchdogFireBeforeTheEndIsAProgressFailure(t *testing.T) {
 	if !errors.As(err, &perr) {
 		t.Fatalf("the failure is %v, want a provider error", err)
 	}
-	if perr.Kind != poo.ProviderKindNetwork {
-		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindNetwork)
+	if perr.Kind != poo.ProviderKindInterruptedStream || perr.Code != string(poo.ProviderKindNetwork) {
+		t.Errorf("the failure is %q with code %q, want %q with code %q",
+			perr.Kind, perr.Code, poo.ProviderKindInterruptedStream, poo.ProviderKindNetwork)
 	}
 	if !strings.Contains(perr.Message, "progress timeout") {
 		t.Errorf("the failure %q does not name the progress timeout", perr.Message)
@@ -466,11 +522,12 @@ func TestAParentCancellationWinsOverAFiredWatchdog(t *testing.T) {
 	defer cancel()
 	body := parentGatedBody{ctx: ctx}
 	reader := chat.NewReader(support.Stream{
-		Body:    io.NopCloser(body),
-		Reader:  bufio.NewReader(body),
-		Context: context.Background(),
-		Parent:  ctx,
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		Body:            io.NopCloser(body),
+		Reader:          bufio.NewReader(body),
+		Context:         context.Background(),
+		Parent:          ctx,
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 
 	go func() {
 		time.Sleep(250 * time.Millisecond)
@@ -505,11 +562,12 @@ func (b eofAfterCancelBody) Read(p []byte) (int, error) {
 func TestACleanChatEndWinsOverAFiredWatchdog(t *testing.T) {
 	body := newGatedBody([]byte(contentChunk("x") + "data: [DONE]\n\n"))
 	reader := chat.NewReader(support.Stream{
-		Body:    body,
-		Reader:  bufio.NewReader(body),
-		Context: context.Background(),
-		Parent:  context.Background(),
-	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+		Body:            body,
+		Reader:          bufio.NewReader(body),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
 	defer reader.Close()
 
 	if _, err := reader.Next(); err != nil {
@@ -546,11 +604,12 @@ func TestAParentCancellationWinsOverACleanEnd(t *testing.T) {
 	cancel()
 	body := eofAfterCancelBody{ctx: ctx}
 	reader := chat.NewReader(support.Stream{
-		Body:    io.NopCloser(body),
-		Reader:  bufio.NewReader(body),
-		Context: context.Background(),
-		Parent:  ctx,
-	}, chat.ReaderOptions{ProgressTimeout: -time.Second})
+		Body:            io.NopCloser(body),
+		Reader:          bufio.NewReader(body),
+		Context:         context.Background(),
+		Parent:          ctx,
+		ProgressTimeout: -time.Second,
+	}, chat.ReaderOptions{})
 
 	err := nextError(t, reader)
 	if !errors.Is(err, context.Canceled) {

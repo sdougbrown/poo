@@ -118,6 +118,19 @@ func (w *Watchdog) Disarm() {
 	w.stopped = true
 }
 
+// ClassifyWatchdogFailure turns the watchdog's failure into the error the
+// reader reports: a retryable network failure while the stream carried no
+// content, an interrupted stream once part of the answer has crossed the
+// wire. The contexts stay out of the rule: a reader checks the parent's
+// cancellation before it asks, and a release the watchdog made is not a
+// context failure, so the diagnostic the watchdog wrote stays in the error.
+func ClassifyWatchdogFailure(arrived bool, failure error) error {
+	if arrived {
+		return InterruptedStreamError(failure)
+	}
+	return failure
+}
+
 // Failure returns the watchdog's failure once it fired, and nil before that.
 // The failure is a retryable network error, and names the timeout plainly
 // enough for a reader of the session log to know which watchdog caught it.

@@ -191,6 +191,12 @@ models:
 
 Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
 
+## Stream Watchdog
+
+Every server-sent event (SSE) transport — Chat Completions, Responses, and Anthropic Messages — runs two idle bounds on a stream. The **byte idle** bound fails a stream that sends no bytes for two minutes. The **progress watchdog** fails an attempt whose meaningful content stops arriving for ten minutes, even while keep-alive bytes keep the wire warm. A gateway that answers with pings while the model produces nothing fails instead of stalling until the run's budget dies.
+
+A watchdog firing is a retryable network failure and draws on the network budget above. A retryable failure that arrives after the stream carried part of the answer cannot be repeated, so it settles as an interrupted stream instead. Neither bound takes settings or flags.
+
 ## Tool-Calling Modes (`tools_mode`)
 
 `tools_mode` controls how poo advertises tools and parses tool calls for a model:

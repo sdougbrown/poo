@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -234,6 +235,179 @@ func TestStreamParentCancellationIsNotMisclassifiedAsIdleTimeout(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("parent cancellation error = %v, want context.Canceled", err)
+	}
+}
+
+// TestWhitespaceBeforeTheFirstByteIsNotProgress covers the endpoint that
+// answers 200 and then feeds the body one whitespace byte at a time: each
+// byte arrives well inside the byte-idle bound, so the idle timeout never
+// fires, but whitespace is not content, so the progress bound ends the
+// open as a retryable network failure instead of letting the peek run
+// forever.
+func TestWhitespaceBeforeTheFirstByteIsNotProgress(t *testing.T) {
+	unblock := make(chan struct{})
+	defer close(unblock)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		flusher, _ := w.(http.Flusher)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-unblock:
+				return
+			case <-ticker.C:
+				fmt.Fprint(w, " ")
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		}
+	}))
+	defer srv.Close()
+
+	_, err := support.OpenStream(context.Background(), support.OpenOptions[*lineReader]{
+		Client:          srv.Client(),
+		IdleTimeout:     150 * time.Millisecond,
+		ProgressTimeout: 150 * time.Millisecond,
+		Request: func(ctx context.Context) (*http.Request, error) {
+			return http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
+		},
+		Build: newLineReader,
+	})
+	var pe *poo.ProviderError
+	if !errors.As(err, &pe) || pe.Kind != poo.ProviderKindNetwork {
+		t.Fatalf("the open failed with %v, want a retryable network failure", err)
+	}
+	if !strings.Contains(pe.Message, "progress timeout") {
+		t.Errorf("the failure %q does not name the progress timeout", pe.Message)
+	}
+}
+
+// gatedPeekBody is a body the test drives through the peek: its first read
+// answers with the bytes it holds, and every later read waits for the gate
+// the test opens, whatever the watchdog released and whatever the run's
+// context did. That ignorance of the context is what makes the ordering
+// deterministic: the test can cancel the parent after the watchdog fired
+// and still hold the peek until both marks are set.
+type gatedPeekBody struct {
+	first    string
+	next     string
+	nextErr  error
+	gate     chan struct{}
+	released chan struct{}
+	served   bool
+	mu       sync.Mutex
+	once     sync.Once
+}
+
+func newGatedPeekBody(first, next string, nextErr error) *gatedPeekBody {
+	return &gatedPeekBody{
+		first:    first,
+		next:     next,
+		nextErr:  nextErr,
+		gate:     make(chan struct{}),
+		released: make(chan struct{}),
+	}
+}
+
+func (b *gatedPeekBody) Read(p []byte) (int, error) {
+	b.mu.Lock()
+	served := b.served
+	b.served = true
+	b.mu.Unlock()
+	if !served {
+		return copy(p, b.first), nil
+	}
+	<-b.gate
+	if b.nextErr != nil {
+		return 0, b.nextErr
+	}
+	return copy(p, b.next), nil
+}
+
+// Close reports the watchdog's release without unblocking any read.
+func (b *gatedPeekBody) Close() error {
+	b.once.Do(func() { close(b.released) })
+	return nil
+}
+
+// stubTransport answers every request with the response it holds.
+type stubTransport struct {
+	body io.ReadCloser
+}
+
+func (t stubTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{},
+		Body:       t.body,
+	}, nil
+}
+
+// racePeekOpen opens a stream over a gated body with the watchdog bound at
+// 50ms, and schedules the run's cancellation at 150ms and the gate at
+// 200ms, so the watchdog has fired before the parent cancelled and the
+// peek only ends after both.
+func racePeekOpen(t *testing.T, body *gatedPeekBody) error {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+		close(body.gate)
+	}()
+	_, err := support.OpenStream(ctx, support.OpenOptions[*lineReader]{
+		Client:          &http.Client{Transport: stubTransport{body: body}},
+		IdleTimeout:     -time.Second,
+		ProgressTimeout: 50 * time.Millisecond,
+		Request: func(ctx context.Context) (*http.Request, error) {
+			return http.NewRequestWithContext(ctx, http.MethodPost, "http://poo.test/stream", nil)
+		},
+		Build: newLineReader,
+	})
+	return err
+}
+
+// TestParentCancellationWinsOverAFiredPeekWatchdog covers the open whose
+// peek fails after both the watchdog fired and the run cancelled itself:
+// the parent's cancellation is the failure, not the watchdog's, whatever
+// order the two arrived in.
+func TestParentCancellationWinsOverAFiredPeekWatchdog(t *testing.T) {
+	body := newGatedPeekBody(" ", "", errors.New("read: the gate opened"))
+	err := racePeekOpen(t, body)
+	<-body.released
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the open failed with %v, want the parent's cancellation", err)
+	}
+	if strings.Contains(err.Error(), "progress timeout") {
+		t.Errorf("the watchdog's failure won over the parent's cancellation: %v", err)
+	}
+}
+
+// TestParentCancellationWinsOverAFiredPeekWatchdogOnAFirstByte covers the
+// race on the peek's other end: the first meaningful byte arrives after the
+// watchdog fired and the run cancelled itself. The parent's cancellation
+// wins even though the peek itself succeeded, because the body's release
+// is already spent.
+func TestParentCancellationWinsOverAFiredPeekWatchdogOnAFirstByte(t *testing.T) {
+	body := newGatedPeekBody(" ", "x", nil)
+	err := racePeekOpen(t, body)
+	<-body.released
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("the open failed with %v, want the parent's cancellation", err)
+	}
+	if strings.Contains(err.Error(), "progress timeout") {
+		t.Errorf("the watchdog's failure won over the parent's cancellation: %v", err)
 	}
 }
 

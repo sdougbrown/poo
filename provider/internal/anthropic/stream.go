@@ -125,10 +125,10 @@ func NewReader(stream support.Stream) *Reader {
 
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
-	r.progress.Reset()
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
+		r.progress.Reset()
 		return ev, nil
 	}
 	if r.done {
@@ -137,6 +137,7 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		}
 		return poo.StreamItem{}, io.EOF
 	}
+	r.progress.Reset()
 
 	for {
 		payload, err := r.frames.Next()
@@ -147,14 +148,13 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 			if r.parent.Err() != nil {
 				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
 			}
-			// An end the message or response named itself wins over the
-			// watchdog's: a terminator the frames already consumed, or a
-			// terminal event that set done before the read failed, means the
-			// stream is over and not failed. A release that ends the read
-			// without that end is the watchdog's failure.
-			if !r.done && !r.frames.Terminated() {
+			// A message the endpoint ended itself wins over the watchdog's:
+			// a terminal event that set done before the read failed means
+			// the stream is over and not failed. A release that ends the
+			// read without that end is the watchdog's failure.
+			if !r.done {
 				if failure := r.progress.Failure(); failure != nil {
-					return r.fail(failure)
+					return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
 				}
 			}
 			if errors.Is(err, io.EOF) {

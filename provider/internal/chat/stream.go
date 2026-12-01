@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/provider/internal/support"
@@ -79,14 +78,6 @@ type ReaderOptions struct {
 	// DeferParsed reports that the calls the model writes as text wait for
 	// a native call that would win over them.
 	DeferParsed bool
-	// ProgressTimeout is the longest silence between meaningful events on
-	// the stream before the attempt fails as a retryable network error.
-	// Keep-alive pings and other SSE comments do not count as progress: a
-	// gateway that answers with pings while the model produces nothing
-	// would otherwise stall a turn until the run's own budget died. Zero
-	// uses the stream's own bound, then DefaultProgressTimeout; a negative
-	// value disables the watchdog.
-	ProgressTimeout time.Duration
 }
 
 // Reader reads a Chat Completions SSE answer.
@@ -133,18 +124,8 @@ type Reader struct {
 	progress *support.Watchdog
 }
 
-// DefaultProgressTimeout is the longest silence between meaningful events
-// before the attempt fails as a retryable network error.
-const DefaultProgressTimeout = support.DefaultProgressTimeout
-
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
-	// The option wins over the stream's own bound, and a zero option leaves
-	// the stream's to speak.
-	bound := opts.ProgressTimeout
-	if bound == 0 {
-		bound = stream.ProgressTimeout
-	}
 	reader := &Reader{
 		closer:      support.Closer{Body: stream.Body, Cancel: stream.Cancel},
 		frames:      support.NewFrames(support.SSEScanner(stream.Reader)),
@@ -154,7 +135,7 @@ func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
 		parent:      stream.Parent,
 		ttft:        stream.TTFT,
 	}
-	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(bound))
+	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(stream.ProgressTimeout))
 	return reader
 }
 
@@ -189,8 +170,6 @@ func (r *Reader) init() {
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
 	r.init()
-	r.resetProgress()
-
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
@@ -204,6 +183,7 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		}
 		return poo.StreamItem{}, io.EOF
 	}
+	r.resetProgress()
 
 	for {
 		payload, err := r.frames.Next()
@@ -221,7 +201,7 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 			// that end is the watchdog's failure.
 			if !r.frames.Terminated() {
 				if failure := r.progressFailure(); failure != nil {
-					return r.fail(failure)
+					return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
 				}
 			}
 			if errors.Is(err, io.EOF) {

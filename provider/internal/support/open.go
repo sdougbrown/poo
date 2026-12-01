@@ -141,13 +141,39 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	// first byte tells the two apart, so the stream is not buffered and the
 	// time to the first token measures the endpoint's latency rather than the
 	// reader's.
+	//
+	// The whitespace before that byte is not content, so the byte-idle bound
+	// does not see it: a body the endpoint feeds one blank line at a time
+	// would keep the peek alive forever, each byte landing well inside the
+	// bound. The progress bound covers the wait for the first meaningful
+	// byte too.
 	body := newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout))
 	br := bufio.NewReader(body)
+	progress := NewWatchdog(body.Close, ResolveProgressTimeout(opts.ProgressTimeout))
+	progress.Reset()
 	first, err := PeekFirstByte(br)
+	progress.Disarm()
 	if err != nil {
 		body.Close()
 		release()
+		// The parent's cancellation wins over the watchdog's: a run that
+		// cancelled itself is the run's own doing, whichever mark the peek
+		// raced.
+		if failure := progress.Failure(); failure != nil && (parent == nil || parent.Err() == nil) {
+			return zero, failure
+		}
 		return zero, ClassifyTransportError(parent, ctx, err)
+	}
+	if failure := progress.Failure(); failure != nil {
+		// The first byte raced the firing: the body's release is already
+		// spent, so the stream behind the reader would break at once. The
+		// parent's cancellation still wins over the watchdog's.
+		body.Close()
+		release()
+		if parent != nil && parent.Err() != nil {
+			return zero, parent.Err()
+		}
+		return zero, failure
 	}
 	if first == '{' {
 		defer body.Close()

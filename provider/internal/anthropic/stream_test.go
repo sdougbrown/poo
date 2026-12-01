@@ -182,11 +182,12 @@ func (b *gatedBody) Close() error {
 	return nil
 }
 
-// TestAWatchdogFireBeforeTheEndIsAProgressFailure covers the stream whose
-// silence outlasts the bound before any end arrives: the watchdog releases
-// the body, the read then reports its end, and the failure is the timeout's,
-// not a clean end the endpoint never sent.
-func TestAWatchdogFireBeforeTheEndIsAProgressFailure(t *testing.T) {
+// TestAWatchdogFireAfterContentIsAnInterruptedStream covers the stream
+// whose silence outlasts the bound after a delta arrived: the watchdog
+// releases the body, the read then reports its end, and the failure is the
+// timeout's, not a clean end the endpoint never sent. Content has crossed
+// the wire, so the failure settles as an interrupted stream.
+func TestAWatchdogFireAfterContentIsAnInterruptedStream(t *testing.T) {
 	body := newGatedBody([]byte(aEvent(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"x"}}`)))
 	reader := anthropic.NewReader(support.Stream{
 		Body:            body,
@@ -206,8 +207,9 @@ func TestAWatchdogFireBeforeTheEndIsAProgressFailure(t *testing.T) {
 	if !errors.As(err, &perr) {
 		t.Fatalf("the failure is %v, want a provider error", err)
 	}
-	if perr.Kind != poo.ProviderKindNetwork {
-		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindNetwork)
+	if perr.Kind != poo.ProviderKindInterruptedStream || perr.Code != string(poo.ProviderKindNetwork) {
+		t.Errorf("the failure is %q with code %q, want %q with code %q",
+			perr.Kind, perr.Code, poo.ProviderKindInterruptedStream, poo.ProviderKindNetwork)
 	}
 	if !strings.Contains(perr.Message, "progress timeout") {
 		t.Errorf("the failure %q does not name the progress timeout", perr.Message)

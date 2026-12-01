@@ -187,13 +187,14 @@ func (r *Reader) Output() []json.RawMessage {
 
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
-	r.progress.Reset()
 	if ev, ok := support.Take(&r.pending); ok {
+		r.progress.Reset()
 		return ev, nil
 	}
 	if r.done {
 		return r.finishReading()
 	}
+	r.progress.Reset()
 
 	for {
 		payload, err := r.frames.Next()
@@ -205,13 +206,12 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
 			}
 			// An end the response named itself wins over the watchdog's: a
-			// terminal event that set done before the read failed, or a
-			// terminator the frames consumed, means the stream is over and
-			// not failed. A release that ends the read without that end is
-			// the watchdog's failure.
-			if !r.done && !r.frames.Terminated() {
+			// terminal event that set done before the read failed means the
+			// stream is over and not failed. A release that ends the read
+			// without that end is the watchdog's failure.
+			if !r.done {
 				if failure := r.progress.Failure(); failure != nil {
-					return r.fail(failure)
+					return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
 				}
 			}
 			if errors.Is(err, io.EOF) {
@@ -292,11 +292,10 @@ func meaningfulResponseEvent(eventType string) bool {
 // be asked for again.
 func (r *Reader) close() (poo.StreamItem, error) {
 	// A release that ended the read before the response named its own end
-	// is the watchdog's failure, not a stream the endpoint closed. A
-	// terminator the frames consumed counts as named all the same.
-	if !r.done && !r.frames.Terminated() {
+	// is the watchdog's failure, not a stream the endpoint closed.
+	if !r.done {
 		if failure := r.progress.Failure(); failure != nil {
-			return r.fail(failure)
+			return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
 		}
 	}
 	if !r.sawTerminal {
