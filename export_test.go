@@ -194,3 +194,8 @@ func RetireFaultReport(s *Session, instance string, attempt int) {
 // SetSettleSeam installs the seam a settled run's finalization holds at,
 // and returns a function that removes it.
 func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam) }
+
+// SetNowForTest overrides the session clock in external package tests.
+func SetNowForTest(s *Session, fn func() time.Time) {
+	s.nowFn = fn
+}
