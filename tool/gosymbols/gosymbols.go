@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/internal/caps"
@@ -187,7 +186,7 @@ func (s workspace) read(rel string) ([]byte, error) {
 		return nil, err
 	}
 	if len(data) > maxFileBytes {
-		return nil, fmt.Errorf("Go file exceeds %d bytes: %s", maxFileBytes, displayPath(rel))
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(rel))
 	}
 	return data, nil
 }
@@ -201,12 +200,15 @@ func render(header string, rows []string, limit int) string {
 	if limit <= 0 {
 		limit = caps.ObservationMax
 	}
+	remaining := limit - caps.RuneCount(header)
+	if remaining < 0 {
+		return caps.RunePrefix(header, limit-1) + "…"
+	}
 	var out strings.Builder
 	out.WriteString(header)
-	remaining := limit - utf8.RuneCountInString(header)
 	for i, row := range rows {
 		const notice = "\n[more results elided]"
-		width := utf8.RuneCountInString(row) + 1
+		width := caps.RuneCount(row) + 1
 		if width > remaining || i+1 < len(rows) && width+len(notice) > remaining {
 			if len(notice) <= remaining {
 				out.WriteString(notice)

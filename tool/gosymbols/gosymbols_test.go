@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/tool/gosymbols"
@@ -74,6 +75,28 @@ func TestProtectedSourceIsNeverReportedAndReferencesArePartial(t *testing.T) {
 	got := query(t, env, `{"path":"slots.go","mode":"references","line":2,"column":6}`)
 	if got.IsError || !strings.Contains(got.Text, "partial") || strings.Contains(got.Text, "secret.go") {
 		t.Fatalf("protected references: %+v", got)
+	}
+}
+
+func TestOutlineFitsObservationCapEvenWithLongPath(t *testing.T) {
+	dir := t.TempDir()
+	name := strings.Repeat("å", 80) + ".go"
+	source(t, dir, name, "package schedule\nfunc Reserve() {}\n")
+	env := poo.PrepareEnv{WorkingDir: dir}
+	tool := gosymbols.New()
+	raw, err := json.Marshal(map[string]string{"path": name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := tool.Prepare(raw, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tool.Call(context.Background(), p, poo.ToolEnv{
+		PrepareEnv: env, Settings: poo.ToolSettings{ObservationCapChars: 60},
+	})
+	if err != nil || got.IsError || !utf8.ValidString(got.Text) || utf8.RuneCountInString(got.Text) > 60 {
+		t.Fatalf("outline should fit the cap without splitting a character: %+v, %v", got, err)
 	}
 }
 
