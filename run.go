@@ -475,9 +475,13 @@ func (s *Session) startDurationTimer(run *runState) func() {
 	if s.opts.MaxDuration <= 0 {
 		return func() {}
 	}
+	remaining := s.opts.MaxDuration - s.now().Sub(run.startedAt)
+	if remaining < 0 {
+		remaining = 0
+	}
 	stop := make(chan struct{})
 	go func() {
-		timer := time.NewTimer(s.opts.MaxDuration)
+		timer := time.NewTimer(remaining)
 		defer timer.Stop()
 		select {
 		case <-stop:
