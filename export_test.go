@@ -219,6 +219,10 @@ func BeginLiveBatch(s *Session) { s.beginLiveBatch() }
 // revision.
 func EndLiveBatch(s *Session) { s.endLiveBatch() }
 
+// WithLiveBatch runs fn as one live-state batch, the way an operation that
+// spans several owners does, and publishes what fn staged as one revision.
+func WithLiveBatch(s *Session, fn func() error) error { return s.withLiveBatch(fn) }
+
 // StageLiveFeedValue stages one state feed's value the way a feed's owner
 // does, publishes what the refusal staged, and reports the refusal.
 func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64, at string) error {

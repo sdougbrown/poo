@@ -528,6 +528,56 @@ func checkShape(t *testing.T, path string, want, got any) {
 	}
 }
 
+// TestTwoBatchesFinishOneAfterTheOther checks that two owners that open a
+// batch at the same moment both complete.
+//
+// A batch holds the session for its whole length, so the second owner waits for
+// the first instead of failing or joining it, and each owner's changes are one
+// revision of its own, however many transactions the batch holds.
+func TestTwoBatchesFinishOneAfterTheOther(t *testing.T) {
+	s := liveStateSession(t)
+	base, _ := s.LiveStateChanged()
+
+	const (
+		batches = 2
+		rounds  = 64
+	)
+	start := make(chan struct{})
+	var owners sync.WaitGroup
+	for i := range batches {
+		owners.Add(1)
+		go func(i int) {
+			defer owners.Done()
+			<-start
+			err := poo.WithLiveBatch(s, func() error {
+				// The batch stays open across every transaction it holds, so
+				// the other owner meets it while it is open.
+				for round := range rounds {
+					poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+						stage(func(l *poo.LiveState) {
+							l.Admission = fmt.Sprintf("busy-%d", i)
+							l.Usage.Output = i*rounds + round
+						})
+					})
+				}
+				return nil
+			})
+			if err != nil {
+				t.Errorf("the owner %d's batch returned %v", i, err)
+			}
+		}(i)
+	}
+	close(start)
+	owners.Wait()
+
+	if rev, _ := s.LiveStateChanged(); rev != base+batches {
+		t.Fatalf("the two batches left the revision at %d, want %d: one revision each", rev, base+batches)
+	}
+	if got := s.LiveState().Admission; got != "busy-0" && got != "busy-1" {
+		t.Fatalf("the admission is %q after both batches, want the last one's change", got)
+	}
+}
+
 // TestAnOversizedLiveStateBecomesASummary checks the bounds: what a row's
 // strings may hold, how many rows a collection keeps, and the summary a state
 // too large to encode falls back to.

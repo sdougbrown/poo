@@ -134,6 +134,12 @@ type Session struct {
 	// A batch is how one logical operation that spans several owners
 	// publishes once: its transactions stage here instead of publishing,
 	// and ending the batch publishes them all as one revision.
+	//
+	// liveBatchMu holds the batch for its whole length, so a second batch
+	// waits for the first rather than nesting in it. While a batch is
+	// open every other owner's publication joins it and waits for its
+	// end, so a batch covers its own operation and ends promptly.
+	liveBatchMu     sync.Mutex
 	liveBatchOpen   bool
 	liveBatchStaged []func(*LiveState)
 	// leaseLost reports that the session's lease was lost: every write is

@@ -741,35 +741,48 @@ func (tx *liveTx) commit() {
 // beginLiveBatch opens a batch, so the owners of one logical operation publish
 // it once.
 //
-// The caller does not hold the session's lock. A batch does not nest: opening
-// one while another is open is a programming error, and it panics.
+// The caller does not hold the session's lock. A batch does not nest: a second
+// batch waits for the first to end, and that is also why a batch begun inside a
+// batch by the goroutine that holds it deadlocks rather than panicking.
 func (s *Session) beginLiveBatch() {
+	s.liveBatchMu.Lock()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.liveBatchOpen {
-		panic("poo: a live-state batch is already open, and batches do not nest")
-	}
 	s.liveBatchOpen = true
+	s.mu.Unlock()
 }
 
 // endLiveBatch closes the batch and publishes everything it holds as one
 // revision.
 //
-// The caller does not hold the session's lock. Ending a batch that is not open
-// is a programming error, and it panics.
+// The caller does not hold the session's lock, and is the caller that began the
+// batch. Ending a batch that is not open is a programming error, and it panics.
 func (s *Session) endLiveBatch() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.liveBatchOpen {
+		s.mu.Unlock()
+		s.liveBatchMu.Unlock()
 		panic("poo: endLiveBatch without beginLiveBatch")
 	}
 	s.liveBatchOpen = false
 	staged := s.liveBatchStaged
 	s.liveBatchStaged = nil
-	if len(staged) == 0 {
-		return
+	if len(staged) != 0 {
+		s.events.commitLive(staged)
 	}
-	s.events.commitLive(staged)
+	s.mu.Unlock()
+	s.liveBatchMu.Unlock()
+}
+
+// withLiveBatch runs fn as one batch, and publishes everything fn staged as one
+// revision when it returns.
+//
+// A batch holds back every other owner's publication until it ends, so fn is an
+// operation's own critical section: it stages the changes the operation makes
+// and returns, and it does not wait for anything.
+func (s *Session) withLiveBatch(fn func() error) error {
+	s.beginLiveBatch()
+	defer s.endLiveBatch()
+	return fn()
 }
 
 // commitLive applies one transaction's staged changes as a single revision and
