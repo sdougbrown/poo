@@ -148,11 +148,17 @@ type Reader struct {
 	usage *poo.UsageReport
 	// sawToolCall reports that the response carried a tool call.
 	sawToolCall bool
+	// progress is the no-content watchdog: a timer that resets on the
+	// events that mean the model is producing, and aborts the stream when
+	// none arrives within the bound, even while keep-alive bytes keep the
+	// wire warm. A disabled watchdog is nil, and every call on it is a
+	// no-op.
+	progress *support.Watchdog
 }
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream) *Reader {
-	return &Reader{
+	reader := &Reader{
 		closer: support.Closer{Body: stream.Body, Cancel: stream.Cancel},
 		frames: support.NewFrames(support.SSEScanner(stream.Reader)),
 		ctx:    stream.Context,
@@ -160,6 +166,8 @@ func NewReader(stream support.Stream) *Reader {
 		ttft:   stream.TTFT,
 		slots:  map[slotKey]*itemSlot{},
 	}
+	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(stream.ProgressTimeout))
+	return reader
 }
 
 // Capture asks the reader to keep the response's output items whole.
@@ -179,6 +187,7 @@ func (r *Reader) Output() []json.RawMessage {
 
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
+	r.progress.Reset()
 	if ev, ok := support.Take(&r.pending); ok {
 		return ev, nil
 	}
@@ -189,6 +198,22 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
+			// The parent's cancellation wins over everything: a stream the
+			// run cancelled is the run's own doing, whether the watchdog
+			// fired or the body reported its end.
+			if r.parent.Err() != nil {
+				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			}
+			// An end the response named itself wins over the watchdog's: a
+			// terminal event that set done before the read failed, or a
+			// terminator the frames consumed, means the stream is over and
+			// not failed. A release that ends the read without that end is
+			// the watchdog's failure.
+			if !r.done && !r.frames.Terminated() {
+				if failure := r.progress.Failure(); failure != nil {
+					return r.fail(failure)
+				}
+			}
 			if errors.Is(err, io.EOF) {
 				// The stream ended. A stream that never named its end fails,
 				// because the run cannot know whether the answer was whole.
@@ -203,6 +228,7 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 			return ev, nil
 		}
 		if r.done {
+			r.progress.Disarm()
 			return r.finishReading()
 		}
 	}
@@ -229,12 +255,33 @@ func (r *Reader) dispatch(payload []byte) error {
 	if ev.Type == "" {
 		return nil
 	}
+	if meaningfulResponseEvent(ev.Type) {
+		r.progress.Reset()
+	}
 	items, err := r.events(ev)
 	if err != nil {
 		return err
 	}
 	r.pending = append(r.pending, items...)
 	return nil
+}
+
+// meaningfulResponseEvent reports whether an event type means the model is
+// producing: a delta, an item the deltas belong to, or the stream's own end.
+// The lifecycle acks around them do not count, because an endpoint that
+// replays them while the model produces nothing would keep a warm but silent
+// wire, and that is the wire the watchdog exists to catch.
+func meaningfulResponseEvent(eventType string) bool {
+	switch eventType {
+	case "response.output_item.added", "response.output_item.done",
+		"response.output_text.delta", "response.refusal.delta",
+		"response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+		"response.reasoning_summary_part.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.completed", "response.done", "response.incomplete", "response.failed", "error":
+		return true
+	}
+	return false
 }
 
 // close ends a stream whose bytes ran out.
@@ -244,6 +291,14 @@ func (r *Reader) dispatch(payload []byte) error {
 // whether the answer was complete, and the retry layer decides whether it may
 // be asked for again.
 func (r *Reader) close() (poo.StreamItem, error) {
+	// A release that ended the read before the response named its own end
+	// is the watchdog's failure, not a stream the endpoint closed. A
+	// terminator the frames consumed counts as named all the same.
+	if !r.done && !r.frames.Terminated() {
+		if failure := r.progress.Failure(); failure != nil {
+			return r.fail(failure)
+		}
+	}
 	if !r.sawTerminal {
 		return r.fail(&poo.ProviderError{
 			Kind:    poo.ProviderKindServer,
@@ -263,6 +318,7 @@ func (r *Reader) close() (poo.StreamItem, error) {
 // call.
 func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	r.done = true
+	r.progress.Disarm()
 	r.err = err
 	if !r.usageSent {
 		r.pending = append(r.pending, r.usageItem())
@@ -319,8 +375,9 @@ func (r *Reader) capture(raw json.RawMessage) {
 	r.output = append(r.output, raw)
 }
 
-// Close releases the response.
+// Close releases the response and stops the watchdog.
 func (r *Reader) Close() error {
+	r.progress.Disarm()
 	return r.closer.Close()
 }
 

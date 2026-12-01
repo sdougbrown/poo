@@ -39,6 +39,10 @@ type Stream struct {
 	Cancel context.CancelFunc
 	// TTFT is the clock, started when the request went out.
 	TTFT TTFT
+	// ProgressTimeout is the longest silence between meaningful events the
+	// reader's watchdog allows. Zero uses DefaultProgressTimeout; a negative
+	// value disables the watchdog.
+	ProgressTimeout time.Duration
 }
 
 // OpenOptions configures one request's opening.
@@ -54,6 +58,10 @@ type OpenOptions[T Reader] struct {
 	// IdleTimeout bounds the silence between bytes on an open stream. Zero
 	// uses DefaultIdleTimeout; a negative value disables the idle timeout.
 	IdleTimeout time.Duration
+	// ProgressTimeout bounds the silence between meaningful events on an
+	// open stream. Zero uses DefaultProgressTimeout; a negative value
+	// disables the progress watchdog.
+	ProgressTimeout time.Duration
 	// Classify reads a failure the send reported. A nil Classify is
 	// ClassifyTransportError with the caller's context and the request's.
 	//
@@ -163,12 +171,13 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	}
 
 	return opts.Build(Stream{
-		Body:    body,
-		Reader:  br,
-		Context: ctx,
-		Parent:  parent,
-		Cancel:  cancel,
-		TTFT:    NewTTFT(started),
+		Body:            body,
+		Reader:          br,
+		Context:         ctx,
+		Parent:          parent,
+		Cancel:          cancel,
+		TTFT:            NewTTFT(started),
+		ProgressTimeout: opts.ProgressTimeout,
 	}), nil
 }
 

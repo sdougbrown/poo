@@ -102,11 +102,16 @@ type Reader struct {
 	// signature has no block of its own to ride, and reporting it as
 	// required data would end the session on the next turn.
 	signature string
+	// progress is the no-content watchdog: a timer that resets on every
+	// event but a ping, and aborts the stream when none arrives within the
+	// bound, even while keep-alive bytes keep the wire warm. A disabled
+	// watchdog is nil, and every call on it is a no-op.
+	progress *support.Watchdog
 }
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream) *Reader {
-	return &Reader{
+	reader := &Reader{
 		closer: support.Closer{Body: stream.Body, Cancel: stream.Cancel},
 		frames: support.NewFrames(support.SSEScanner(stream.Reader)),
 		ctx:    stream.Context,
@@ -114,10 +119,13 @@ func NewReader(stream support.Stream) *Reader {
 		ttft:   stream.TTFT,
 		calls:  map[int]*poo.ToolCallDelta{},
 	}
+	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(stream.ProgressTimeout))
+	return reader
 }
 
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
+	r.progress.Reset()
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
@@ -133,8 +141,25 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
+			// The parent's cancellation wins over everything: a stream the
+			// run cancelled is the run's own doing, whether the watchdog
+			// fired or the body reported its end.
+			if r.parent.Err() != nil {
+				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			}
+			// An end the message or response named itself wins over the
+			// watchdog's: a terminator the frames already consumed, or a
+			// terminal event that set done before the read failed, means the
+			// stream is over and not failed. A release that ends the read
+			// without that end is the watchdog's failure.
+			if !r.done && !r.frames.Terminated() {
+				if failure := r.progress.Failure(); failure != nil {
+					return r.fail(failure)
+				}
+			}
 			if errors.Is(err, io.EOF) {
 				r.done = true
+				r.progress.Disarm()
 				return r.close()
 			}
 			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
@@ -144,6 +169,13 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		}
 		if ev, ok := support.Take(&r.pending); ok {
 			return ev, nil
+		}
+		// The message's own end stops the read, even when it carried no
+		// event of its own: a wire the gateway holds open after the message
+		// ended has nothing left to say, and going back to it would hang.
+		if r.done {
+			r.progress.Disarm()
+			return r.close()
 		}
 	}
 }
@@ -156,6 +188,12 @@ func (r *Reader) dispatch(payload []byte) error {
 	var event streamEvent
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return nil
+	}
+	// A ping is the wire's keep-alive, and no event the endpoint typed is
+	// one: every named event means the model is producing, so every one but
+	// the ping resets the watchdog.
+	if event.Type != "" && event.Type != "ping" {
+		r.progress.Reset()
 	}
 	switch event.Type {
 	case "error":
@@ -321,6 +359,7 @@ func (r *Reader) close() (poo.StreamItem, error) {
 // the next call.
 func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	r.done = true
+	r.progress.Disarm()
 	r.err = err
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
@@ -386,7 +425,8 @@ func (r *Reader) providerError(body *support.ErrorBody) error {
 	return support.NewProviderError(0, code, body.Type, message, poo.ProviderKindServer)
 }
 
-// Close releases the response.
+// Close releases the response and stops the watchdog.
 func (r *Reader) Close() error {
+	r.progress.Disarm()
 	return r.closer.Close()
 }

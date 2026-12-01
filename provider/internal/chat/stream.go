@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/sdougbrown/poo"
@@ -86,7 +84,8 @@ type ReaderOptions struct {
 	// Keep-alive pings and other SSE comments do not count as progress: a
 	// gateway that answers with pings while the model produces nothing
 	// would otherwise stall a turn until the run's own budget died. Zero
-	// uses DefaultProgressTimeout; a negative value disables the watchdog.
+	// uses the stream's own bound, then DefaultProgressTimeout; a negative
+	// value disables the watchdog.
 	ProgressTimeout time.Duration
 }
 
@@ -127,88 +126,57 @@ type Reader struct {
 	// deferred holds the calls the model wrote as text, waiting to see
 	// whether the response carries a native call.
 	deferred []poo.StreamItem
-	// progressTimeout is the effective no-content watchdog bound.
-	progressTimeout time.Duration
-	// progressTimer, progressFired and progressMu carry the no-content
-	// watchdog: a timer that aborts the stream when no event is produced
-	// within the bound, even while keep-alive bytes keep the wire warm.
-	progressTimer *time.Timer
-	progressFired bool
-	progressMu    sync.Mutex
+	// progress is the no-content watchdog: a timer that resets on
+	// meaningful progress and aborts the stream when none arrives within
+	// the bound, even while keep-alive bytes keep the wire warm. A disabled
+	// watchdog is nil, and every call on it is a no-op.
+	progress *support.Watchdog
 }
 
 // DefaultProgressTimeout is the longest silence between meaningful events
 // before the attempt fails as a retryable network error.
-const DefaultProgressTimeout = 10 * time.Minute
-
-// resolveProgressTimeout turns an option value into the effective bound.
-// Zero uses DefaultProgressTimeout; a negative value disables the watchdog.
-func resolveProgressTimeout(d time.Duration) time.Duration {
-	if d == 0 {
-		return DefaultProgressTimeout
-	}
-	if d < 0 {
-		return 0
-	}
-	return d
-}
+const DefaultProgressTimeout = support.DefaultProgressTimeout
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
-	return &Reader{
-		closer:          support.Closer{Body: stream.Body, Cancel: stream.Cancel},
-		frames:          support.NewFrames(support.SSEScanner(stream.Reader)),
-		filters:         opts.Filters,
-		deferParsed:     opts.DeferParsed,
-		ctx:             stream.Context,
-		parent:          stream.Parent,
-		ttft:            stream.TTFT,
-		progressTimeout: resolveProgressTimeout(opts.ProgressTimeout),
+	// The option wins over the stream's own bound, and a zero option leaves
+	// the stream's to speak.
+	bound := opts.ProgressTimeout
+	if bound == 0 {
+		bound = stream.ProgressTimeout
 	}
+	reader := &Reader{
+		closer:      support.Closer{Body: stream.Body, Cancel: stream.Cancel},
+		frames:      support.NewFrames(support.SSEScanner(stream.Reader)),
+		filters:     opts.Filters,
+		deferParsed: opts.DeferParsed,
+		ctx:         stream.Context,
+		parent:      stream.Parent,
+		ttft:        stream.TTFT,
+	}
+	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(bound))
+	return reader
 }
 
-// armProgress starts the no-content watchdog if it is not already running.
-func (r *Reader) armProgress() {
-	if r.progressTimeout <= 0 {
-		return
-	}
-	r.progressMu.Lock()
-	defer r.progressMu.Unlock()
-	if r.progressFired || r.progressTimer != nil {
-		return
-	}
-	r.progressTimer = time.AfterFunc(r.progressTimeout, func() {
-		r.progressMu.Lock()
-		r.progressFired = true
-		r.progressMu.Unlock()
-		r.closer.Cancel()
-	})
+// resetProgress resets the no-content watchdog, arming it on the first call.
+// A meaningful event calls it, so a stream that keeps making progress never
+// trips the bound, however long the whole answer runs. Comments and
+// keep-alive pings do not reach it, so a warm but silent wire still does.
+func (r *Reader) resetProgress() {
+	r.progress.Reset()
 }
 
 // disarmProgress stops the watchdog once the stream is over, so a finished
-// reader holds no live timer.
+// reader holds no live timer, and a late or queued firing releases nothing.
 func (r *Reader) disarmProgress() {
-	r.progressMu.Lock()
-	defer r.progressMu.Unlock()
-	if r.progressTimer != nil {
-		r.progressTimer.Stop()
-		r.progressTimer = nil
-	}
+	r.progress.Disarm()
 }
 
 // progressFailure reports the watchdog's failure when it fired, and says so
 // plainly enough for a reader of the session log to know which watchdog
 // caught it.
 func (r *Reader) progressFailure() error {
-	r.progressMu.Lock()
-	defer r.progressMu.Unlock()
-	if !r.progressFired {
-		return nil
-	}
-	return &poo.ProviderError{
-		Kind:    poo.ProviderKindNetwork,
-		Message: fmt.Sprintf("stream progress timeout after %s of no content", r.progressTimeout),
-	}
+	return r.progress.Failure()
 }
 
 // init makes the scanner when the reader was built without one.
@@ -221,12 +189,12 @@ func (r *Reader) init() {
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
 	r.init()
-	r.armProgress()
+	r.resetProgress()
 
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
-		r.armProgress()
+		r.resetProgress()
 		return ev, nil
 	}
 	if r.done {
@@ -240,10 +208,21 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
-			if failure := r.progressFailure(); failure != nil {
-				r.done = true
-				r.disarmProgress()
-				return r.fail(failure)
+			// The parent's cancellation wins over everything: a stream the
+			// run cancelled is the run's own doing, whether the watchdog
+			// fired or the body reported its end.
+			if r.parent.Err() != nil {
+				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			}
+			// An end the endpoint named itself wins over the watchdog's: a
+			// terminator the frames already consumed means the answer was
+			// whole, and a watchdog that fired into the wire's last quiet
+			// moment does not fail it. A release that ends the read without
+			// that end is the watchdog's failure.
+			if !r.frames.Terminated() {
+				if failure := r.progressFailure(); failure != nil {
+					return r.fail(failure)
+				}
 			}
 			if errors.Is(err, io.EOF) {
 				r.done = true
@@ -256,11 +235,10 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
 		}
 		if err := r.dispatch(payload); err != nil {
-			r.disarmProgress()
 			return r.fail(err)
 		}
 		if ev, ok := support.Take(&r.pending); ok {
-			r.armProgress()
+			r.resetProgress()
 			return ev, nil
 		}
 	}
@@ -290,7 +268,28 @@ func (r *Reader) dispatch(payload []byte) error {
 		return err
 	}
 	r.pending = append(r.pending, events...)
+	if meaningfulChunk(chunk) {
+		r.resetProgress()
+	}
 	return nil
+}
+
+// meaningfulChunk reports whether a chunk carried content: a delta of any
+// kind, a tool call, a finish reason, or usage. The chunk counts even when
+// the filters hold its text back, because content arriving is progress all
+// the same. A chunk with nothing in it is a keep-alive, and does not count.
+func meaningfulChunk(chunk streamChunk) bool {
+	if chunk.Usage != nil {
+		return true
+	}
+	for _, choice := range chunk.Choices {
+		delta := choice.Delta
+		if choice.Message != nil || choice.FinishReason != "" || len(delta.ToolCalls) > 0 ||
+			delta.Role != "" || delta.Content != "" || delta.ReasoningContent != "" || delta.Reasoning != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // close ends the stream and returns the events that close it.
@@ -342,6 +341,7 @@ func withoutToolCalls(events []poo.StreamItem) []poo.StreamItem {
 // next call.
 func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	r.done = true
+	r.disarmProgress()
 	r.err = err
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
@@ -493,7 +493,8 @@ func (r *Reader) ensureUsage() {
 	r.usageSent = true
 }
 
-// Close releases the response.
+// Close releases the response and stops the watchdog.
 func (r *Reader) Close() error {
+	r.disarmProgress()
 	return r.closer.Close()
 }

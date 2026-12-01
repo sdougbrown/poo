@@ -3,6 +3,7 @@ package support
 import (
 	"context"
 	"io"
+	"sync"
 )
 
 // Closer releases a response once.
@@ -19,10 +20,15 @@ type Closer struct {
 	Cancel context.CancelFunc
 	// closed reports that the release already happened.
 	closed bool
+	// mu guards closed, so a release that races the watchdog's callback
+	// releases once all the same.
+	mu sync.Mutex
 }
 
 // Close releases the response.
 func (c *Closer) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.closed {
 		return nil
 	}

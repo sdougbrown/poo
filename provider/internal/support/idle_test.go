@@ -236,3 +236,33 @@ func TestStreamParentCancellationIsNotMisclassifiedAsIdleTimeout(t *testing.T) {
 		t.Fatalf("parent cancellation error = %v, want context.Canceled", err)
 	}
 }
+
+// TestOpenStreamCarriesTheProgressBound covers the open handing the progress
+// watchdog's bound to the reader it builds, so the option a transport sets is
+// the bound the reader holds.
+func TestOpenStreamCarriesTheProgressBound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"text\":\"x\"}\n\n")
+	}))
+	defer srv.Close()
+
+	var seen support.Stream
+	_, err := support.OpenStream(context.Background(), support.OpenOptions[*lineReader]{
+		Client:          srv.Client(),
+		ProgressTimeout: 3 * time.Second,
+		Request: func(ctx context.Context) (*http.Request, error) {
+			return http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
+		},
+		Build: func(s support.Stream) *lineReader {
+			seen = s
+			return newLineReader(s)
+		},
+	})
+	if err != nil {
+		t.Fatalf("OpenStream failed: %v", err)
+	}
+	if seen.ProgressTimeout != 3*time.Second {
+		t.Errorf("the stream's progress bound is %s, want 3s", seen.ProgressTimeout)
+	}
+}
