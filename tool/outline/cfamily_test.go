@@ -58,3 +58,14 @@ int reset(void);
 		})
 	}
 }
+
+func TestOutlineCallsASignatureInsideATypeBodyAMethod(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "cache.cpp", "class Cache {\n public:\n  virtual ~Cache();\n  void close() noexcept;\n};\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"path":"cache.cpp"}`)
+	_, rows, _ := strings.Cut(got.Text, "\n")
+	want := "1-5 class Cache\n  3-3 method ~Cache()\n  4-4 method close()"
+	if got.IsError || rows != want {
+		t.Fatalf("got rows %q, want %q", rows, want)
+	}
+}

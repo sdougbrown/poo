@@ -206,10 +206,13 @@ func nestDeclarations(found []syntaxDeclaration) []declaration {
 			}
 			parents = parents[:len(parents)-1]
 		}
-		if d.methodCandidate && len(parents) > 0 {
+		if len(parents) > 0 {
 			switch parents[len(parents)-1].kind {
 			case "class", "struct", "union", "impl", "trait":
-				d.kind = "method"
+				// A signature inside a type body is that type's method, whichever pattern matched it.
+				if d.methodCandidate || d.kind == "prototype" {
+					d.kind = "method"
+				}
 			}
 		}
 		first, last := int(d.span.StartPoint.Row)+1, int(d.span.EndPoint.Row)+1
