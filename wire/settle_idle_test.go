@@ -134,7 +134,7 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	transport.release()
 	waited, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{
 		SessionID: sessionID,
-		Wait:      &protocol.InspectWait{Until: "settled", RunID: next.RunID, TimeoutMS: 5000},
+		Wait:      &protocol.InspectWait{Until: "settled", RunID: next.RunID, TimeoutMS: int(signalWaitCap / time.Millisecond)},
 	})
 	if rerr != nil {
 		t.Fatalf("waiting for the second run: %v", rerr)
@@ -191,10 +191,13 @@ func (h *heldRequestTransport) waitStarted(t *testing.T) {
 // release lets the held requests go.
 func (h *heldRequestTransport) release() { close(h.gate) }
 
-// TestACancelOfASettledRunLeavesTheNextRunAlone covers the rule: a
-// run/cancel names the run it cancels, so a cancel that arrives after
-// that run settled leaves the run that replaced it running.
-func TestACancelOfASettledRunLeavesTheNextRunAlone(t *testing.T) {
+// TestTheWireCancelIsGuardedByTheRunID covers the wire layer's cancel
+// route: run/cancel hands the run id to the session's run-id check, so a
+// cancel for a run that already settled leaves the run that replaced it
+// running. The cancel and the settle do not race here; the check is what
+// this guards, and the test fails if the route goes back to cancelling
+// whatever run is current.
+func TestTheWireCancelIsGuardedByTheRunID(t *testing.T) {
 	transport := newHeldRequestTransport(
 		pootest.Turn{Text: "the answer", Finish: "stop"},
 		pootest.Turn{Text: "the next answer", Finish: "stop"},
@@ -230,7 +233,7 @@ func TestACancelOfASettledRunLeavesTheNextRunAlone(t *testing.T) {
 	transport.release()
 	waited, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{
 		SessionID: sessionID,
-		Wait:      &protocol.InspectWait{Until: "settled", RunID: second.RunID, TimeoutMS: 5000},
+		Wait:      &protocol.InspectWait{Until: "settled", RunID: second.RunID, TimeoutMS: int(signalWaitCap / time.Millisecond)},
 	})
 	if rerr != nil {
 		t.Fatalf("waiting for the second run: %v", rerr)
