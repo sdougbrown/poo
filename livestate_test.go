@@ -1186,6 +1186,50 @@ func TestAValueForAFeedStagedInTheSameOperationLands(t *testing.T) {
 	}
 }
 
+// TestATwiceRefusedValueInOneOperationPublishesOnce checks that refusing a
+// value twice for one feed in one operation is one publication. The refusal is
+// staged on the operation's transaction, so the second call finds the row the
+// operation already staged saying why and adds nothing: the caller learns both
+// refusals, the revision steps once, and feeds_truncated counts the feed, not
+// the refusals made.
+func TestATwiceRefusedValueInOneOperationPublishesOnce(t *testing.T) {
+	s := liveStateSession(t)
+	for i := range liveValueSlots {
+		id := fmt.Sprintf("feed-%02d", i)
+		stageStateFeed(s, id)
+		if err := poo.StageLiveFeedValue(s, id, json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err != nil {
+			t.Fatalf("staging the value of the %dth feed: %v", i+1, err)
+		}
+	}
+	stageStateFeed(s, "late")
+	base, _ := s.LiveStateChanged()
+
+	refusals := 0
+	poo.LiveOperation(s, func(stage func(func(*poo.LiveState)), stageValue func(string, json.RawMessage, int64, string) error) {
+		for i := range 2 {
+			if err := stageValue("late", json.RawMessage(`{"n":2}`), int64(i+1), "2026-01-01T00:00:02Z"); err != nil {
+				refusals++
+			}
+		}
+	})
+	if refusals != 2 {
+		t.Fatalf("the operation reported %d of the two refusals, want both: a feed with no slot keeps none", refusals)
+	}
+	if rev, _ := s.LiveStateChanged(); rev != base+1 {
+		t.Fatalf("the operation published %d revisions, want the one step to %d", rev-base, base+1)
+	}
+	snapshot := s.LiveState()
+	if snapshot.FeedsTruncated != 1 {
+		t.Fatalf("feeds_truncated is %d after two refusals for one feed, want the one refused feed", snapshot.FeedsTruncated)
+	}
+	if got := countValuedFeeds(snapshot); got != liveValueSlots {
+		t.Fatalf("the state carries %d values, want the %d slots the session has", got, liveValueSlots)
+	}
+	if row := snapshot.Feeds["late"]; row.ValueRefused == "" || row.ValueRev != 0 {
+		t.Fatalf("the refused feed carries %s at revision %d and says %q, want no value and the reason", row.Value, row.ValueRev, row.ValueRefused)
+	}
+}
+
 // TestOneOperationCountsEveryValueSlotItTakes checks that the value slots are
 // counted against what the operation has staged: two values staged in one
 // operation for two empty feeds cannot both take the sixteenth slot.

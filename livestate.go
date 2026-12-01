@@ -233,6 +233,13 @@ type LiveResult struct {
 }
 
 // LiveFeed is one feed instance.
+//
+// The state feed's value staging owns Value, ValueRev, ValueAt and
+// ValueRefused: those four fields are what a staged value decides, and the
+// refusal a full session gives a feed writes its reason in the same row. A
+// writer of the feed's own facts — its status, its attempt, when it restarts,
+// why an attempt ended — reads the row, changes its own fields and writes the
+// row back, so the two never overwrite each other's work.
 type LiveFeed struct {
 	// Name is the feed's manifest name.
 	Name string `json:"name"`
@@ -957,8 +964,9 @@ func (s *Session) LiveState() LiveState {
 	return b.live.clone()
 }
 
-// setReadHook installs the seam the revision read calls between taking the
-// revision and taking the channel, and returns a function that removes it.
+// setReadHook installs the seam the revision read calls after one look has
+// taken the revision and the channel, and before the look whose pair it
+// returns, and returns a function that removes it.
 func (b *eventBus) setReadHook(fn func()) func() {
 	b.mu.Lock()
 	previous := b.afterLiveRead
