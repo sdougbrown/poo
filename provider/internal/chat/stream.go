@@ -11,46 +11,11 @@ import (
 
 // streamChunk is the wire shape of one SSE data payload.
 type streamChunk struct {
-	ID      string `json:"id"`
-	Object  string `json:"object"`
-	Model   string `json:"model"`
-	Choices []struct {
-		Index int `json:"index"`
-		Delta struct {
-			Role string `json:"role"`
-			// Content is the text delta.
-			Content string `json:"content"`
-			// ReasoningContent is the thinking delta, on the servers that
-			// send it.
-			ReasoningContent string `json:"reasoning_content"`
-			// Reasoning is the thinking delta under its other name.
-			Reasoning string `json:"reasoning"`
-			ToolCalls []struct {
-				Index    int    `json:"index"`
-				ID       string `json:"id"`
-				Type     string `json:"type"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"delta"`
-		Message *struct {
-			Role      string `json:"role"`
-			Content   string `json:"content"`
-			ToolCalls []struct {
-				Index    int    `json:"index"`
-				ID       string `json:"id"`
-				Type     string `json:"type"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"message"`
-		FinishReason string `json:"finish_reason"`
-	} `json:"choices"`
-	Usage *struct {
+	ID      string         `json:"id"`
+	Object  string         `json:"object"`
+	Model   string         `json:"model"`
+	Choices []streamChoice `json:"choices"`
+	Usage   *struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 		TotalTokens      int `json:"total_tokens"`
@@ -66,6 +31,46 @@ type streamChunk struct {
 		PromptCacheHitTokens *int `json:"prompt_cache_hit_tokens"`
 	} `json:"usage"`
 	Error *support.ErrorBody `json:"error"`
+}
+
+// streamChoice is the wire shape of one choice in a chunk.
+type streamChoice struct {
+	Index        int            `json:"index"`
+	Delta        streamDelta    `json:"delta"`
+	Message      *streamMessage `json:"message"`
+	FinishReason string         `json:"finish_reason"`
+}
+
+// streamDelta is the wire shape of one choice's incremental answer.
+type streamDelta struct {
+	Role string `json:"role"`
+	// Content is the text delta.
+	Content string `json:"content"`
+	// ReasoningContent is the thinking delta, on the servers that
+	// send it.
+	ReasoningContent string `json:"reasoning_content"`
+	// Reasoning is the thinking delta under its other name.
+	Reasoning string           `json:"reasoning"`
+	ToolCalls []streamToolCall `json:"tool_calls"`
+}
+
+// streamMessage is the wire shape of the full message some servers send in
+// place of deltas on the final chunk.
+type streamMessage struct {
+	Role      string           `json:"role"`
+	Content   string           `json:"content"`
+	ToolCalls []streamToolCall `json:"tool_calls"`
+}
+
+// streamToolCall is the wire shape of one tool call in a delta or message.
+type streamToolCall struct {
+	Index    int    `json:"index"`
+	ID       string `json:"id"`
+	Type     string `json:"type"`
+	Function struct {
+		Name      string `json:"name"`
+		Arguments string `json:"arguments"`
+	} `json:"function"`
 }
 
 // ReaderOptions configures a reader.
@@ -248,6 +253,19 @@ func (r *Reader) dispatch(payload []byte) error {
 	return nil
 }
 
+// wireDelta returns the delta a choice carries, normalized once for
+// everything that reads it. Some servers send a final chunk with a full
+// message instead of deltas, and the message folds into the delta's place.
+func wireDelta(choice streamChoice) streamDelta {
+	delta := choice.Delta
+	if choice.Message != nil {
+		delta.Role = choice.Message.Role
+		delta.Content = choice.Message.Content
+		delta.ToolCalls = choice.Message.ToolCalls
+	}
+	return delta
+}
+
 // meaningfulChunk reports whether a chunk carried content: a delta of text
 // or thinking, a tool call, or a finish reason. A role alone or a usage
 // report is an acknowledgement, not progress: an endpoint that replays them
@@ -257,14 +275,7 @@ func (r *Reader) dispatch(payload []byte) error {
 // the same.
 func meaningfulChunk(chunk streamChunk) bool {
 	for _, choice := range chunk.Choices {
-		delta := choice.Delta
-		// Some servers send a final chunk with a full message instead of
-		// deltas: it counts when it carries anything beyond the role.
-		if choice.Message != nil {
-			delta.Role = choice.Message.Role
-			delta.Content = choice.Message.Content
-			delta.ToolCalls = choice.Message.ToolCalls
-		}
+		delta := wireDelta(choice)
 		if choice.FinishReason != "" || len(delta.ToolCalls) > 0 ||
 			delta.Content != "" || delta.ReasoningContent != "" || delta.Reasoning != "" {
 			return true
@@ -357,14 +368,7 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 	var out []poo.StreamItem
 
 	for _, choice := range chunk.Choices {
-		delta := choice.Delta
-		// Some servers send a final chunk with a full message instead of
-		// deltas.
-		if choice.Message != nil {
-			delta.Role = choice.Message.Role
-			delta.Content = choice.Message.Content
-			delta.ToolCalls = choice.Message.ToolCalls
-		}
+		delta := wireDelta(choice)
 
 		if thinking := delta.ReasoningContent; thinking != "" {
 			r.ttft.Mark()

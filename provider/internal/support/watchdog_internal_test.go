@@ -17,10 +17,25 @@ import (
 // after the firing changes nothing.
 func TestAWatchdogFiresOnceAndReleases(t *testing.T) {
 	var releases atomic.Int32
-	w := NewWatchdog(func() error { releases.Add(1); return nil }, 50*time.Millisecond)
+	// The channel carries one token per release, so the test waits on the
+	// release itself instead of sleeping through the bound. The buffer
+	// keeps a release — which runs under the watchdog's mutex — from ever
+	// blocking on a test that has stopped reading.
+	released := make(chan struct{}, 8)
+	w := NewWatchdog(func() error {
+		releases.Add(1)
+		released <- struct{}{}
+		return nil
+	}, 50*time.Millisecond)
 	w.Reset()
 
-	time.Sleep(150 * time.Millisecond)
+	// The wait is the release itself, with a timeout, so a regression
+	// cannot hang the test.
+	select {
+	case <-released:
+	case <-time.After(time.Second):
+		t.Fatal("the release never ran")
+	}
 	if got := releases.Load(); got != 1 {
 		t.Fatalf("the release ran %d time(s), want 1", got)
 	}
@@ -28,6 +43,14 @@ func TestAWatchdogFiresOnceAndReleases(t *testing.T) {
 		t.Error("the watchdog fired without reporting a failure")
 	}
 	w.Reset()
+	// A reset after the firing is a no-op, so no second release comes. The
+	// short bounded wait gives a regression that re-arms room to show
+	// itself before the count is read again.
+	select {
+	case <-released:
+		t.Error("the release ran again after the firing")
+	case <-time.After(100 * time.Millisecond):
+	}
 	if got := releases.Load(); got != 1 {
 		t.Errorf("the release ran %d time(s) after the firing, want 1", got)
 	}
