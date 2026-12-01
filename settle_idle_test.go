@@ -131,7 +131,7 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	opts.Observers = []poo.Observer{observer}
 	s := newTestSession(t, opts)
 	observer.session = s
-	restoreSeam := s.SetSettleSeam(seam.hold)
+	restoreSeam := poo.SetSettleSeam(s, seam.hold)
 	defer restoreSeam()
 
 	runID, err := s.Prompt(context.Background(), "do the thing")

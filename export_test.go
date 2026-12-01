@@ -161,3 +161,7 @@ func RetireFaultReport(s *Session, instance string, attempt int) {
 	defer s.mu.Unlock()
 	s.retireFaultReportLocked(Origin(instance), attempt)
 }
+
+// SetSettleSeam installs the seam a settled run's finalization holds at,
+// and returns a function that removes it.
+func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam) }
