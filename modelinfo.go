@@ -229,6 +229,22 @@ const (
 	ReasoningBudget ReasoningMode = "budget"
 )
 
+// WireName is the mode's name for the wire and for the live state: the name a
+// client reads to know whether a model's reasoning can be moved, and how.
+//
+// A model that says nothing about its reasoning control is one that cannot
+// move, so the zero mode and any mode the wire does not know are named as that
+// one rather than as the empty string: a client reading none knows there is
+// nothing to cycle, and a client reading nothing would not.
+func (m ReasoningMode) WireName() string {
+	switch m {
+	case ReasoningNone, ReasoningToggle, ReasoningEffort, ReasoningBudget:
+		return string(m)
+	default:
+		return string(ReasoningNone)
+	}
+}
+
 // TempMode is whether a model accepts a temperature.
 type TempMode string
 

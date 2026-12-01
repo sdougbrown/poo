@@ -20,7 +20,22 @@ import (
 // construction.
 func liveStateSession(t *testing.T, fns ...poo.Option) *poo.Session {
 	t.Helper()
-	opts := poo.Options{
+	return newTestSession(t, liveStateOptions(t), fns...)
+}
+
+// liveStateSessionOn builds the live-state session on the given model, so a
+// test reads the identity the model's own names publish.
+func liveStateSessionOn(t *testing.T, model poo.ModelInfo) *poo.Session {
+	t.Helper()
+	opts := liveStateOptions(t)
+	opts.Model = model
+	return newTestSession(t, opts)
+}
+
+// liveStateOptions returns the options liveStateSession builds on.
+func liveStateOptions(t *testing.T) poo.Options {
+	t.Helper()
+	return poo.Options{
 		Transport: scripted(nil),
 		SessionID: "live-1",
 		Model: poo.ModelInfo{
@@ -35,7 +50,6 @@ func liveStateSession(t *testing.T, fns ...poo.Option) *poo.Session {
 		SystemPrompt:    "the system prompt",
 		WorkingDir:      t.TempDir(),
 	}
-	return newTestSession(t, opts, fns...)
 }
 
 // liveTuple is the set of fields one transaction publishes together.
@@ -1025,6 +1039,38 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 	}
 	if snapshot.FeedsTruncated != 0 {
 		t.Fatalf("feeds_truncated is %d after the refused value was taken, want 0", snapshot.FeedsTruncated)
+	}
+}
+
+// TestTheLiveStateNamesTheModelTheWireNames checks that the baseline names the
+// model the way the wire does: the name the settings use, the endpoint's
+// identifier as the fallback, and the mode name a client reads to know what it
+// may ask for.
+func TestTheLiveStateNamesTheModelTheWireNames(t *testing.T) {
+	named := liveStateSessionOn(t, poo.ModelInfo{
+		Name:            "friendly",
+		ModelID:         "vendor/model",
+		ContextLimit:    8192,
+		Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: "reasoning_effort"},
+		ReasoningLevels: []string{"off", "low"},
+	})
+	if got := named.LiveState().Model.Chat; got != "friendly" {
+		t.Fatalf("the baseline names the chat model %q, want the name the settings use", got)
+	}
+	if got := named.LiveState().Model.ReasoningMode; got != "effort" {
+		t.Fatalf("the baseline names the reasoning mode %q, want the effort the wire announces", got)
+	}
+
+	// A model with no name of its own is named by its identifier, and a model
+	// whose reasoning cannot be moved carries the zero mode, which the wire
+	// names none.
+	plain := liveStateSessionOn(t, poo.ModelInfo{ModelID: "vendor/plain", ContextLimit: 8192})
+	snapshot := plain.LiveState()
+	if got := snapshot.Model.Chat; got != "vendor/plain" {
+		t.Fatalf("the baseline names the chat model %q, want the identifier as the fallback", got)
+	}
+	if got := snapshot.Model.ReasoningMode; got != "none" {
+		t.Fatalf("the baseline names the reasoning mode of a model that controls nothing %q, want none", got)
 	}
 }
 

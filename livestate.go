@@ -858,9 +858,9 @@ func (s *Session) seedLiveState() {
 		},
 		Admission: liveAdmissionOpen,
 		Model: LiveModel{
-			Chat:            modelIdentifier(model),
+			Chat:            modelLabel(model),
 			Reasoning:       s.opts.ReasoningEffort,
-			ReasoningMode:   string(model.Reasoning.Mode),
+			ReasoningMode:   model.Reasoning.Mode.WireName(),
 			ReasoningLevels: slices.Clone(model.ReasoningLevels),
 			ContextLimit:    model.ContextLimit,
 			InputLimit:      model.InputLimit,
