@@ -169,3 +169,109 @@ func TestTheNextRunPairsABrokenStreamsCallsWithResults(t *testing.T) {
 		t.Errorf("the next request holds calls with no result: %v\n%s", calls, second)
 	}
 }
+
+// TestAnInterruptedStreamRetriesAndRecovers verifies that a mid-stream
+// interruption (ProviderKindInterruptedStream) records the partial message,
+// skips its tool calls, appends a continuation notice, and retries cleanly.
+func TestAnInterruptedStreamRetriesAndRecovers(t *testing.T) {
+	var mu sync.Mutex
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		attempts++
+		k := attempts
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if k <= 2 {
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_broken\",\"type\":\"function\",\"function\":{\"name\":\"echo\",\"arguments\":\"{\\\"text\\\":\\\"nope\\\"}\"}}]},\"finish_reason\":null}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"internal error\",\"type\":\"server_error\"}}\n\n")
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"recovered\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	tr := openai.New(openai.Options{
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{1}}},
+	})
+	tool := &echoTool{}
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, tool, sink))
+
+	res := runSession(t, s, "hi")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q, want %q", res.Reason, poo.ReasonEndTurn)
+	}
+	if calls := tool.Calls(); len(calls) != 0 {
+		t.Errorf("the tool ran %d times, want none", len(calls))
+	}
+	mu.Lock()
+	gotAttempts := attempts
+	mu.Unlock()
+	if gotAttempts != 3 {
+		t.Errorf("server saw %d requests, want 3 (2 interrupted + 1 recovered)", gotAttempts)
+	}
+	partials := 0
+	notices := 0
+	for _, rec := range sink.messages() {
+		if rec.Role == poo.RoleAssistant && rec.Partial && rec.Cause == poo.CauseProviderError {
+			partials++
+		}
+		if rec.Role == poo.RoleUser && rec.Origin == poo.OriginNotice {
+			notices++
+		}
+	}
+	if partials != 2 {
+		t.Errorf("recorded %d partial assistant messages, want 2", partials)
+	}
+	if notices != 2 {
+		t.Errorf("recorded %d continuation notices, want 2", notices)
+	}
+}
+
+// TestInterruptedStreamCounterResetsAfterHealthyTurn verifies that a healthy
+// turn resets the consecutive interrupted-stream retry counter.
+func TestInterruptedStreamCounterResetsAfterHealthyTurn(t *testing.T) {
+	var mu sync.Mutex
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		attempts++
+		k := attempts
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		switch k {
+		case 1, 2, 4, 5:
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cut\"},\"finish_reason\":null}]}\n\n")
+			_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"internal error\",\"type\":\"server_error\"}}\n\n")
+		case 3:
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_ok\",\"type\":\"function\",\"function\":{\"name\":\"echo\",\"arguments\":\"{\\\"text\\\":\\\"ok\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	tr := openai.New(openai.Options{
+		Endpoint:  srv.URL,
+		Model:     "m",
+		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{1}}},
+	})
+	tool := &echoTool{}
+	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
+
+	res := runSession(t, s, "hi")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q, want %q", res.Reason, poo.ReasonEndTurn)
+	}
+	if calls := tool.Calls(); len(calls) != 1 {
+		t.Errorf("the tool ran %d times, want 1", len(calls))
+	}
+}

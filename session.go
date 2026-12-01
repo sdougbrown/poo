@@ -434,6 +434,10 @@ type runState struct {
 	// unusableTurns, and a turn that counted as unusable for another reason
 	// ends it. It is only read when the session was given TruncationRetries.
 	truncatedTurns int
+	// interruptedStreams counts the consecutive turns whose provider stream
+	// broke mid-response (ProviderKindInterruptedStream). It resets on any
+	// request that completes without a provider error.
+	interruptedStreams int
 	// lastRendered is the snapshot of the last main request, so a
 	// compactor can fork it.
 	lastRendered Rendered
