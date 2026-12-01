@@ -48,6 +48,12 @@ const (
 // something to cut and hand on as if it were the feed's state.
 var errLiveValueTooLarge = errors.New("poo: a state feed's value is over 64 KiB")
 
+// errLiveValueInvalid reports a state feed's value that is not JSON.
+//
+// A view reads the value as JSON, so bytes that are not JSON are no state to
+// hand on: the feed that produced them is at fault.
+var errLiveValueInvalid = errors.New("poo: a state feed's value is not valid JSON")
+
 // LiveState is one session's live state: what the session is doing now, as
 // the code that changes each field published it.
 //
@@ -603,20 +609,36 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 
 // stageFeedValue stages one state feed's value.
 //
-// The value is refused over the bound rather than cut, and the caller must
-// handle the refusal: a feed whose value the session cannot show is a fault
-// of that feed. A value staged for a feed the state does not carry is
-// dropped, because only a feed the session published has a row to carry it.
+// The value is copied here, before it is staged: a feed writes its next line
+// into its own buffer as soon as the call returns, and a batch publishes later
+// still, so the state takes the bytes at the call rather than reading the
+// feed's buffer at the commit.
+//
+// A value over the bound, or one that is not JSON, is refused rather than cut
+// or handed on, and the caller must handle the refusal: a feed whose value the
+// session cannot show is a fault of that feed. A value staged for a feed the
+// state does not carry is dropped, because only a feed the session published
+// has a row to carry it.
 func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at string) error {
 	if len(value) > liveValueMax {
 		return errLiveValueTooLarge
 	}
+	if !json.Valid(value) {
+		return errLiveValueInvalid
+	}
+	tx.s.events.mu.Lock()
+	_, carried := tx.s.events.live.Feeds[id]
+	tx.s.events.mu.Unlock()
+	if !carried {
+		return nil
+	}
+	copied := append(json.RawMessage{}, value...)
 	tx.stage(func(l *LiveState) {
 		row, ok := l.Feeds[id]
 		if !ok {
 			return
 		}
-		row.Value = append(json.RawMessage{}, value...)
+		row.Value = copied
 		row.ValueRev = rev
 		row.ValueAt = at
 		l.Feeds[id] = row

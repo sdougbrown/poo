@@ -803,6 +803,129 @@ func TestTheFeedValueBoundKeepsTheNewestValues(t *testing.T) {
 	}
 }
 
+// liveValueBound is how many bytes a state feed's value may occupy, as the
+// live state's bound defines it.
+const liveValueBound = 64 << 10
+
+// stageStateFeed stages one running state feed's row, so a test has a row for
+// a value to land in.
+func stageStateFeed(s *poo.Session, id string) {
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Feeds[id] = poo.LiveFeed{
+				Name:    id,
+				Kind:    "state",
+				Target:  []string{"view"},
+				Status:  "running",
+				Attempt: 1,
+			}
+		})
+	})
+}
+
+// TestAStagedFeedValueIsCopiedWhenItIsStaged checks that the bytes a feed
+// stages are the bytes the state publishes.
+//
+// A feed reuses its buffer as soon as the call returns, and a batch publishes
+// later still, so the state has to take the value at the call rather than read
+// the feed's buffer at the commit.
+func TestAStagedFeedValueIsCopiedWhenItIsStaged(t *testing.T) {
+	s := liveStateSession(t)
+	stageStateFeed(s, "greeter")
+	base, _ := s.LiveStateChanged()
+
+	// A value of exactly the bound is one a feed may send.
+	value := json.RawMessage(`"` + strings.Repeat("v", liveValueBound-2) + `"`)
+	want := string(value)
+	if err := poo.StageLiveFeedValue(s, "greeter", value, 3, "2026-01-01T00:00:03Z"); err != nil {
+		t.Fatalf("staging a value of exactly the bound: %v", err)
+	}
+	if rev, _ := s.LiveStateChanged(); rev != base+1 {
+		t.Fatalf("the staged value left the revision at %d, want the one step to %d", rev, base+1)
+	}
+	// The feed writes its next line into the same buffer.
+	copy(value[1:], "XXXX")
+	row := s.LiveState().Feeds["greeter"]
+	if string(row.Value) != want {
+		t.Fatalf("the published value is %d bytes and starts %.8q, want the %d bytes the feed staged", len(row.Value), string(row.Value[:8]), len(want))
+	}
+	if row.ValueRev != 3 || row.ValueAt != "2026-01-01T00:00:03Z" {
+		t.Fatalf("the value carries revision %d at %q, want revision 3 at the staged time", row.ValueRev, row.ValueAt)
+	}
+
+	// A batch publishes when it ends, so the buffer is already reused by then.
+	poo.BeginLiveBatch(s)
+	batched := json.RawMessage(`{"count":7}`)
+	if err := poo.StageLiveFeedValue(s, "greeter", batched, 4, "2026-01-01T00:00:04Z"); err != nil {
+		t.Fatalf("staging a value inside a batch: %v", err)
+	}
+	copy(batched, `{"count":X}`)
+	poo.EndLiveBatch(s)
+	row = s.LiveState().Feeds["greeter"]
+	if string(row.Value) != `{"count":7}` {
+		t.Fatalf("the batch published %s, want the value the feed staged before it reused its buffer", row.Value)
+	}
+	if row.ValueRev != 4 {
+		t.Fatalf("the batch's value carries revision %d, want 4", row.ValueRev)
+	}
+}
+
+// TestAStateFeedValueOverTheBoundIsRefused checks that a value one byte over
+// the bound is the feed's fault, and leaves the feed's own value alone.
+func TestAStateFeedValueOverTheBoundIsRefused(t *testing.T) {
+	s := liveStateSession(t)
+	stageStateFeed(s, "greeter")
+	if err := poo.StageLiveFeedValue(s, "greeter", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err != nil {
+		t.Fatalf("staging the feed's first value: %v", err)
+	}
+
+	over := json.RawMessage(`"` + strings.Repeat("v", liveValueBound-1) + `"`)
+	if err := poo.StageLiveFeedValue(s, "greeter", over, 2, "2026-01-01T00:00:02Z"); err == nil {
+		t.Fatalf("a value of %d bytes, one over the bound, was accepted", len(over))
+	}
+	row := s.LiveState().Feeds["greeter"]
+	if row.ValueRev != 1 || string(row.Value) != `{"n":1}` {
+		t.Fatalf("the refused value left the feed at revision %d carrying %s, want the first value", row.ValueRev, row.Value)
+	}
+}
+
+// TestAStateFeedValueForAnUnknownFeedIsDropped checks that a value lands only
+// in a row the state carries: a feed the session did not publish has nothing
+// to show a value in, and the drop is not a publication.
+func TestAStateFeedValueForAnUnknownFeedIsDropped(t *testing.T) {
+	s := liveStateSession(t)
+	base, _ := s.LiveStateChanged()
+
+	if err := poo.StageLiveFeedValue(s, "nobody", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err != nil {
+		t.Fatalf("staging a value for a feed the state does not carry: %v", err)
+	}
+	if rev, _ := s.LiveStateChanged(); rev != base {
+		t.Fatalf("the dropped value took revision %d, want the state to stay at %d", rev, base)
+	}
+	if _, ok := s.LiveState().Feeds["nobody"]; ok {
+		t.Fatalf("the dropped value published a row for the unknown feed")
+	}
+}
+
+// TestAStateFeedValueThatIsNotJSONIsRefused checks that a value the state
+// cannot hand on to a view is refused where it is staged, rather than
+// published as bytes no reader can read.
+func TestAStateFeedValueThatIsNotJSONIsRefused(t *testing.T) {
+	s := liveStateSession(t)
+	stageStateFeed(s, "greeter")
+
+	err := poo.StageLiveFeedValue(s, "greeter", json.RawMessage(`{"n":`), 1, "2026-01-01T00:00:01Z")
+	if err == nil {
+		t.Fatalf("a value that is not JSON was accepted")
+	}
+	if !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("the refusal reads %q, want it to name the invalid JSON", err)
+	}
+	if row := s.LiveState().Feeds["greeter"]; len(row.Value) != 0 || row.ValueRev != 0 {
+		t.Fatalf("the refused value left the feed carrying %s at revision %d", row.Value, row.ValueRev)
+	}
+}
+
 // countResults counts the rows in one of the given states.
 func countResults(s poo.LiveState, states ...string) int {
 	count := 0
