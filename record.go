@@ -509,10 +509,10 @@ type HookDecision struct {
 //
 // The count is the number of buffer misses since the last record, not the
 // number of events the observer has left to read: a missed event is
-// counted once and then read from the log, and an event published after
-// the record is not counted at all. The events a close left undelivered
-// are not part of the record either; the close logs how many there were
-// in the warning it writes for the abandoned observer.
+// counted once and then read from the log. A miss that lands after the
+// record is written is counted in the next record. The events a close
+// left undelivered are not part of the record either; the close logs how
+// many there were in the warning it writes for the abandoned observer.
 //
 // The record is written at most once a second per observer, possibly
 // while the observer is still stalled, so a slow observer does not flood

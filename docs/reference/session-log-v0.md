@@ -604,11 +604,11 @@ event once and in order.
 
 `count` says how many buffer misses the observer had since the last
 record. It is not the number of events the observer has left to read: a
-missed event is counted once and then read from the log, and an event
-published after the record is not counted at all. The number of events a
-[close](/extending/architecture#hook-points) left undelivered is not in
-the record either. The close logs it in the warning it writes for the
-abandoned observer.
+missed event is counted once and then read from the log. A miss that
+lands after the record is written is counted in the next record. The
+number of events a [close](/extending/architecture#hook-points) left
+undelivered is not in the record either. The close logs it in the warning
+it writes for the abandoned observer.
 
 The record is written at most once a second per observer, possibly while
 the observer is still stalled. A slow observer then does not flood the
