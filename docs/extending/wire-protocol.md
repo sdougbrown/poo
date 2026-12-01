@@ -81,10 +81,11 @@ delivered. An observer that is still sending when that time ends is
 abandoned. The events it had not handed over are never sent, and a final
 `run.settled` can be one of them.
 
-A `run/inspect` wait that is already running still reports the closed
-run's outcome. The close records that outcome for the waiters, so the
-wait ends `settled` rather than `session_closed`. Once the close returns
-the session is gone, and a later `run/inspect` for it returns
+A `run/inspect` wait that is already running reports the closed run's
+outcome when the run's result is committed within
+`wire.Bounds.SettleWait`. A run that is still uncommitted when that time
+ends leaves the wait with `session_closed`. Once the close returns the
+session is gone, and a later `run/inspect` for it returns
 `session_not_found`.
 
 ### Permission asks (`permission/ask`)

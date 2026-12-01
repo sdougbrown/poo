@@ -4164,10 +4164,11 @@ delivered. An observer that is still sending when that time ends is
 abandoned. The events it had not handed over are never sent, and a final
 `run.settled` can be one of them.
 
-A `run/inspect` wait that is already running still reports the closed
-run's outcome. The close records that outcome for the waiters, so the
-wait ends `settled` rather than `session_closed`. Once the close returns
-the session is gone, and a later `run/inspect` for it returns
+A `run/inspect` wait that is already running reports the closed run's
+outcome when the run's result is committed within
+`wire.Bounds.SettleWait`. A run that is still uncommitted when that time
+ends leaves the wait with `session_closed`. Once the close returns the
+session is gone, and a later `run/inspect` for it returns
 `session_not_found`.
 
 ### Permission asks (`permission/ask`)
@@ -4196,7 +4197,7 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
-When embedding `wire.Serve`, transport backpressure and teardown limits are configurable via `wire.Bounds` (defaults: 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain).
+When embedding `wire.Serve`, transport backpressure and teardown limits are configurable via `wire.Bounds` (defaults: 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, 5s close settle wait).
 
 ---
 
