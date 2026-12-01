@@ -271,15 +271,17 @@ func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
 	}
 }
 
-// TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun covers a run that never
-// settles: the close's wait is the bound on how long the close may take,
-// so the close returns when that wait ends rather than when the run does.
+// TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun covers a run that does
+// not settle within the close's wait: the wait is the bound on how long
+// the close may take, so the close returns when that wait ends rather than
+// when the run does.
 //
 // The run's finalization waits at the seal for a tool call that ignores
-// the run's context, so nothing the close does can settle the run. A
-// WaitRun call waits out a record budget past its context's end, so a
-// close that waited for the call to return would hold the session for
-// that budget as well as its own wait.
+// the run's context, and the seal gives up on that work after one record
+// budget, far longer than this test's wait. A WaitRun call also waits out a
+// record budget past its context's end, so a close that waited for the
+// call to return would hold the session for that budget as well as its own
+// wait.
 func TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun(t *testing.T) {
 	tool := &blockingTool{started: make(chan struct{}, 1), release: make(chan struct{})}
 	sink := &flushSink{flushed: make(chan struct{})}
