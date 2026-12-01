@@ -915,7 +915,9 @@ func (r *Runtime) hasFeed(name string) bool {
 	return ok
 }
 
-// hasFeeds reports whether the session runs feeds.
+// hasFeeds reports whether the session offers feeds. It is always true:
+// the core's timer feed is part of every session. A check that needs a feed
+// to run a command or a server must use hasCommandFeeds instead.
 func (r *Runtime) hasFeeds() bool {
 	return len(r.sessionFeeds()) > 0
 }
@@ -2847,9 +2849,6 @@ func (r *Runtime) addElevatedTools(opts BuildOptions, toolOptions ToolOptions, t
 // The feeds are the session's options, so a new session and a restored
 // one run them alike.
 func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
-	if !r.hasFeeds() {
-		return nil
-	}
 	// A feed is a command of the session's own, so the executor the
 	// session resolves above is the one the feed's command runs through:
 	// the binary that reaches here with no executor has already failed

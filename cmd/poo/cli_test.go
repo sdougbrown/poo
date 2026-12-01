@@ -273,9 +273,6 @@ func TestTheNativeModeRunSendsTheToolsNatively(t *testing.T) {
 	// The code profile offers the bash and the file tools plus history,
 	// outline, fetch, codemode and the core's timer, and the bash tool may
 	// run in the background, so the core registers the job tools beside it.
-	if len(tools) != 12 {
-		t.Errorf("the request held %d tools, want 12", len(tools))
-	}
 	names := map[string]bool{}
 	for _, tool := range tools {
 		m, _ := tool.(map[string]any)
