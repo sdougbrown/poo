@@ -28,13 +28,9 @@ const (
 // settleWait is how long a close waits for a run another goroutine is
 // still finalizing.
 //
-// A close that drives the run's finalization itself publishes the
-// run.settled event before the bus stops, so the close reads the record
-// from the session's log and never waits. When the run's own goroutine
-// is already finalizing, Close returns at once and the bus stops before
-// that goroutine publishes its event: the event then arrives at a
-// stopped bus and never reaches the log. The close waits for the run's
-// result instead, and this is the bound on that wait.
+// The close waits for the run's result, and WaitRun waits out a record
+// budget past its context's end. The wait is the close's own bound, so a
+// run that never settles costs the close no more than this.
 var settleWait = 5 * time.Second
 
 // session is one session the server serves.
@@ -176,25 +172,39 @@ func (s *session) isClosed() bool {
 	return s.closing || s.closed
 }
 
-// awaitSettled waits for a run to settle, and records the outcome it
-// commits.
+// awaitSettled records the outcome of a run that settles within the
+// close's wait.
 //
 // The result is committed in the same critical section that publishes the
 // run.settled event, so WaitRun answers at once whether the entry's log
-// holds that event or not. A wait that runs out records nothing: the run
-// is then still going, and its waiter is told the session is closed.
+// holds that event or not. WaitRun itself waits out a record budget past
+// its context's end, so the call runs off this goroutine and the close
+// returns when its own wait ends. The channel is buffered, so a call that
+// outlives the close reports into it and ends; it spends the record
+// budget at most. A wait that runs out records nothing: the run is then
+// still going, and its waiter is told the session is closed.
 func (s *session) awaitSettled(runID string, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	result, err := s.sess.WaitRun(ctx, runID)
-	if err != nil {
-		return
+	waited := make(chan poo.Result, 1)
+	go func() {
+		result, err := s.sess.WaitRun(ctx, runID)
+		if err != nil {
+			return
+		}
+		waited <- result
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case result := <-waited:
+		s.markSettled(runID, protocol.Settled{
+			RunID:  runID,
+			Reason: string(result.Reason),
+			Detail: detailOf(result.Detail),
+		})
+	case <-timer.C:
 	}
-	s.markSettled(runID, protocol.Settled{
-		RunID:  runID,
-		Reason: string(result.Reason),
-		Detail: detailOf(result.Detail),
-	})
 }
 
 // markSettled records the outcome of a settled run for the waiters.

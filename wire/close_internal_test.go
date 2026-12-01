@@ -317,3 +317,98 @@ func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
 		t.Fatalf("the waiter got the outcome of source %q, want the run's own %q", settled.Detail.Source, result.Detail.Source)
 	}
 }
+
+// TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun covers a run that never
+// settles: the close's wait is the bound on how long the close may take,
+// so the close returns when that wait ends rather than when the run does.
+//
+// The run's finalization waits at the seal for a tool call that ignores
+// the run's context, so nothing the close does can settle the run. A
+// WaitRun call waits out a record budget past its context's end, so a
+// close that waited for the call to return would hold the session for
+// that budget as well as its own wait.
+func TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun(t *testing.T) {
+	restoreWait := settleWait
+	settleWait = 100 * time.Millisecond
+	defer func() { settleWait = restoreWait }()
+
+	tool := &blockingTool{started: make(chan struct{}, 1), release: make(chan struct{})}
+	sink := &flushSink{flushed: make(chan struct{})}
+	srv := newServer(Options{})
+	o := &observer{srv: srv}
+	settling := make(chan struct{})
+	var once sync.Once
+	o.deliver = func(_ *session, evt protocol.Event) error {
+		if evt.Type == string(poo.EventRunSettling) {
+			once.Do(func() { close(settling) })
+		}
+		return nil
+	}
+	sess, err := poo.New(poo.Options{
+		Transport: pootest.NewTransport(pootest.Turn{
+			Calls: []pootest.Call{{Name: "hold", Arguments: json.RawMessage(`{}`)}},
+		}),
+		Tools:      map[string]poo.Tool{"hold": tool},
+		ToolOrder:  []string{"hold"},
+		Sink:       sink,
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	}, poo.WithObserver(o))
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-tool.release:
+		default:
+			close(tool.release)
+		}
+	})
+	entry := newSession(sess, nil)
+	srv.register(entry)
+	o.attach(entry)
+
+	runID, err := sess.Prompt(context.Background(), "go")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	select {
+	case <-tool.started:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the run never called the tool")
+	}
+	go sess.Cancel(sourceCancelClient)
+	select {
+	case <-settling:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the run's finalization never started")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- srv.closeSession(entry, sourceCancelClose) }()
+	select {
+	case <-sink.flushed:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the close never reached its flush")
+	}
+	// The wait is 100ms, and the record budget the run's own waiter spends
+	// after it is seconds long. The bound sits between the two, so a close
+	// that waits for the run fails here rather than in the full suite.
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("closing the session: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the close waited for the run past its own wait")
+	}
+
+	settled, timedOut := entry.waitForSettle(runID, time.Second)
+	if timedOut {
+		t.Fatal("the waiter outlived the close without a settle record")
+	}
+	if settled.RunID != "" {
+		t.Fatalf("the waiter got the outcome of run %q, want none for a run that never settled", settled.RunID)
+	}
+}
