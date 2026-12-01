@@ -375,7 +375,7 @@ func (b *eventBus) logger() *slog.Logger {
 //
 // The event gets the next sequence number, and every observer that has
 // room receives it. An observer whose buffer is full takes the event from
-// the bus's log instead, so no observer loses one.
+// the bus's log instead, so it loses none while the session is open.
 //
 // A session emits under its own lock, so an emit must never take the
 // session's lock and must never block. The delivery to an observer is a
