@@ -93,3 +93,79 @@ func (t *extravagantTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.
 func (t *extravagantTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
 	return poo.ToolResult{}, nil
 }
+
+// TestArgNormalizerRewritesAliasesBeforeValidation verifies that a tool
+// implementing ArgNormalizer has its arguments normalized before strict
+// schema validation runs.
+func TestArgNormalizerRewritesAliasesBeforeValidation(t *testing.T) {
+	tool := &aliasingTool{}
+	tr := oneCallTurns(poo.ToolCall{CallID: "c1", Name: "alias", Arguments: []byte(`{"old_string":"a","new_string":"b"}`)})
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{result: "ignored"}, sink)
+	opts.Tools["alias"] = tool
+	opts.ToolOrder = append(opts.ToolOrder, "alias")
+	s := newTestSession(t, opts)
+
+	runSession(t, s, "start")
+
+	rec := toolResultRecord(t, sink)
+	if rec.Tool != "alias" || rec.IsError {
+		t.Fatalf("alias tool failed: isError=%v text=%q", rec.IsError, rec.Text)
+	}
+	if !strings.Contains(rec.Text, "a->b") {
+		t.Errorf("result = %q, want a->b", rec.Text)
+	}
+}
+
+type aliasingTool struct{}
+
+func (t *aliasingTool) Spec() poo.ToolSpec {
+	return poo.ToolSpec{
+		Name:   "alias",
+		Schema: json.RawMessage(`{"type":"object","properties":{"old":{"type":"string"},"new":{"type":"string"}},"required":["old","new"],"additionalProperties":false}`),
+	}
+}
+
+func (t *aliasingTool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return raw
+	}
+	if v, ok := m["old_string"]; ok {
+		if _, has := m["old"]; !has {
+			m["old"] = v
+			delete(m, "old_string")
+		}
+	}
+	if v, ok := m["new_string"]; ok {
+		if _, has := m["new"]; !has {
+			m["new"] = v
+			delete(m, "new_string")
+		}
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+type aliasingPrepared struct{ old, new string }
+
+func (p aliasingPrepared) Summary() string { return "alias" }
+
+func (t *aliasingTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+	var a struct {
+		Old string `json:"old"`
+		New string `json:"new"`
+	}
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, err
+	}
+	return aliasingPrepared{old: a.Old, new: a.New}, nil
+}
+
+func (t *aliasingTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	p := in.(aliasingPrepared)
+	return poo.ToolResult{Text: p.old + "->" + p.new}, nil
+}

@@ -390,6 +390,10 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 			}
 		}
 	}
+	// Normalize known argument aliases before schema validation and Prepare.
+	if normalizer, ok := tool.(ArgNormalizer); ok && len(plan.stripped) > 0 {
+		plan.stripped = normalizer.NormalizeArgs(plan.stripped)
+	}
 	// The call is validated on the arguments it will prepare with,
 	// so a shorthand rewrite is validated like any other input.
 	if err := s.argSchemas.validate(call.Name, plan.stripped); err != nil {

@@ -56,24 +56,46 @@ func TestAWriteCreatesTheFileAndItsDirectories(t *testing.T) {
 	}
 }
 
-// TestAWriteOverAnExistingFileIsRefused covers the tool's boundary: an
-// existing file comes back as a refusal that names Edit, and the file is
-// untouched.
-func TestAWriteOverAnExistingFileIsRefused(t *testing.T) {
+// TestAWriteOverwritesAnExistingFileAndPreservesMode verifies that write
+// replaces an existing file atomically while keeping its permission mode.
+func TestAWriteOverwritesAnExistingFileAndPreservesMode(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "there.txt")
-	if err := os.WriteFile(path, []byte("kept\n"), 0o644); err != nil {
+	path := filepath.Join(dir, "script.sh")
+	if err := os.WriteFile(path, []byte("old\n"), 0o755); err != nil {
 		t.Fatalf("writing the file: %v", err)
 	}
-	res := call(t, map[string]any{"path": path, "content": "gone\n"}, dir, nil)
+	res := call(t, map[string]any{"path": path, "content": "new\n"}, dir, nil)
+	if res.IsError {
+		t.Fatalf("the overwrite failed: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "wrote") {
+		t.Errorf("the result says %q, want it to say wrote", res.Text)
+	}
+	if got := mustRead(t, path); got != "new\n" {
+		t.Errorf("the file holds %q, want the overwritten content", got)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("the file mode is %o, want 755", info.Mode().Perm())
+	}
+}
+
+// TestAWriteOverADirectoryIsRefused verifies that write refuses directory targets.
+func TestAWriteOverADirectoryIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	sub := filepath.Join(dir, "subdir")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	res := call(t, map[string]any{"path": sub, "content": "nope\n"}, dir, nil)
 	if !res.IsError {
-		t.Fatal("the write over an existing file succeeded, want a refusal")
+		t.Fatal("the write over a directory succeeded, want a refusal")
 	}
-	if !strings.Contains(res.Text, "already exists") || !strings.Contains(res.Text, "edit") {
-		t.Errorf("the refusal says %q, want it to name the existing file and Edit", res.Text)
-	}
-	if got := mustRead(t, path); got != "kept\n" {
-		t.Errorf("the file holds %q, want it untouched by the refusal", got)
+	if !strings.Contains(res.Text, "directory") {
+		t.Errorf("the refusal says %q, want it to say directory", res.Text)
 	}
 }
 

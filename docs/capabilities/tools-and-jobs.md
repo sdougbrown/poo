@@ -101,14 +101,14 @@ Replaces an exact string in a file, or creates a missing file when `old` is empt
 
 ## `write`
 
-Creates a new file with the given content, creating missing parent directories as needed.
+Creates a new file or overwrites an existing file with the given content, creating missing parent directories as needed.
 
 **Arguments:**
 
-- `path` (string, required): Path of the file to create.
-- `content` (string, required): File contents.
+- `path` (string, required): Path of the file to write.
+- `content` (string, required): Full file contents.
 
-`write` refuses to overwrite an existing file and directs the model to `edit`. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
+`write` writes atomically, preserves an existing file's permission mode on overwrite, and refuses directory targets. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
 
 ## `grep`
 

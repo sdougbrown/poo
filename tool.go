@@ -316,6 +316,16 @@ type PromptVariantContributor interface {
 	PromptVariants(env prompt.Env) map[string]string
 }
 
+// ArgNormalizer is implemented by a tool that accepts common argument
+// aliases and rewrites them to its canonical schema keys before schema
+// validation and Prepare run.
+type ArgNormalizer interface {
+	// NormalizeArgs rewrites known argument aliases in raw and returns the
+	// normalized JSON. Invalid or unrecognized inputs are returned unchanged
+	// so schema validation reports the ordinary error.
+	NormalizeArgs(raw json.RawMessage) json.RawMessage
+}
+
 // BackgroundShorthander is implemented by a tool that can turn a call's
 // trailing & into a request for a managed background job.
 //
