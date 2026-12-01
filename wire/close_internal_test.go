@@ -47,9 +47,9 @@ func (t *holdingTransport) Fork(ctx context.Context, prev poo.Rendered, appended
 // for the client to page through.
 func TestTheCloseAnswersAWaiterWhoseSettleEventWasNeverDelivered(t *testing.T) {
 	// The close reads the run's result, so it never spends the wait: a
-	// close that waited on the observer's record fails on the guard below
-	// rather than on a wall-clock bound.
-	srv := newServer(Options{})
+	// close that spends the wait is the failure this test catches, so the
+	// wait outlasts the test's own guard by far.
+	srv := newServer(Options{Bounds: Bounds{SettleWait: time.Minute}})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
 	sess, err := poo.New(poo.Options{
@@ -161,17 +161,17 @@ func (s *flushSink) Flush(ctx context.Context) error {
 	return nil
 }
 
-// TestTheCloseRecordsTheOutcomeOfARunStillFinalizing covers a run another
+// TestTheCloseAnswersTheWaiterOfARunStillFinalizing covers a run another
 // goroutine is finalizing when the close arrives.
 //
 // The close's own Close finds the finalization under way and returns at
 // once, and the bus then stops before that goroutine publishes its
 // run.settled event. The event never reaches the bus's log, so the close
 // cannot read the record from there: it waits for the run's result, which
-// the finalization commits before it publishes the event, and records
-// that instead. The waiter of the run gets the run's outcome rather than
-// the session's refusal.
-func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
+// the finalization commits before it publishes the event, and the waiter
+// reads that result once the session is closed. The waiter of the run gets
+// the run's outcome rather than the session's refusal.
+func TestTheCloseAnswersTheWaiterOfARunStillFinalizing(t *testing.T) {
 	// The wait is the close's last resort, and the finalization here does
 	// settle: a close that spends the wait is the failure this test
 	// catches, so the wait outlasts the test's own guard by far.

@@ -369,6 +369,12 @@ func TestAnAbandonedSlotWokenAfterwardsDoesNotPanicOnItsReleasedBus(t *testing.T
 	for i := 0; i < 2; i++ {
 		b.emit(EventFeedStarted, nil)
 	}
+	slot.mu.Lock()
+	behind := slot.behind
+	slot.mu.Unlock()
+	if !behind {
+		t.Fatal("the second emit did not mark the slot behind, so the catch-up below would not reach the released bus")
+	}
 
 	slot.abandon()
 	slot.catchUpIfBehind()
