@@ -537,7 +537,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		logged := session.LoggedModel(*requestDecider)
 		created.Roles.Decider = &logged
 	}
-	sess, err := runtime.CreateSession(ctx, recorder, created, poo.WithObserver(env.Observer))
+	sess, err := runtime.CreateSession(ctx, recorder, created, poo.WithObserver(env.Observer), poo.WithOpening(mode))
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err

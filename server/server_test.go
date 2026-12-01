@@ -1211,6 +1211,56 @@ func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 	}
 }
 
+// TestAServedSessionPublishesItsPersistenceMode checks that live state names
+// the mode the session was opened in: a created session and a loaded one
+// read the mode their records name, not an empty identity.
+func TestAServedSessionPublishesItsPersistenceMode(t *testing.T) {
+	const storeName = "server_test_live_mode"
+	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build poo.BuildInfo) (session.Store, error) {
+		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
+		durable := session.DurableOptions{MaxResumptions: settings.MaxResumptions}
+		return sqlite.New(filepath.Join(dir, "sessions.db"), sqlite.WithBuild(build), sqlite.WithLeaseOptions(lease), sqlite.WithDurableOptions(durable))
+	}); err != nil {
+		t.Fatalf("registering the sqlite backend: %v", err)
+	}
+	settings := durableServedSettings(t, search.Name, "sqlite")
+	*settings.Session.Durable.Store = storeName
+	srv := newServer(t, settings)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	sess, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "durable", SessionDir: dir}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if got := sess.LiveState().Session.Mode; got != "durable" {
+		t.Errorf("the created session publishes the mode %q, want durable", got)
+	}
+	id := sess.ID()
+	if err := sess.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
+	loaded, info, err := srv.Load(ctx, protocol.LoadParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("loading the session: %v", err)
+	}
+	defer func() {
+		if err := loaded.Close(); err != nil {
+			t.Errorf("closing the loaded session: %v", err)
+		}
+		if err := info.Release(); err != nil {
+			t.Errorf("releasing the store: %v", err)
+		}
+	}()
+	if got := loaded.LiveState().Session.Mode; got != "durable" {
+		t.Errorf("the loaded session publishes the mode %q, want the recorded durable mode", got)
+	}
+}
+
 // The handshake announces the durable mode only when the settings'
 // store name has a registered backend: a binary that links no backend
 // for the name does not offer the sessions it cannot open.

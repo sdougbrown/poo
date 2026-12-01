@@ -235,9 +235,12 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	}
 	// The run's shape is the recorded one: the tools mode and the
 	// reasoning effort are part of what the session sent, so the
-	// restored session sends them again.
+	// restored session sends them again. The mode is the recorded one
+	// too: the session publishes the mode it was opened in, not the mode
+	// this process would open today.
 	opts.ToolsMode = string(created.ToolsMode)
 	opts.ReasoningEffort = created.ReasoningEffort
+	opts.openingMode = restored.Metadata.Mode
 	// The chat role is the recorded one: the effective role comes from
 	// the metadata, not from the current defaults.
 	if role := restored.Metadata.Roles.Chat; role != nil {
