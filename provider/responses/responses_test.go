@@ -104,8 +104,8 @@ func TestResponsesURL(t *testing.T) {
 }
 
 // TestTheRequestIsTheStatelessResponsesShape covers what an API-key Responses
-// endpoint receives: the bearer key, the /responses path, the whole history as
-// input, and the controls the model info and request asked for.
+// endpoint receives. The bearer key, the /responses path, the whole history as
+// input, and the controls the model and request asked for.
 func TestTheRequestIsTheStatelessResponsesShape(t *testing.T) {
 	srv := newServer(t, frame(completed)+done)
 	temperature, topP := 0.2, 0.9
@@ -270,14 +270,18 @@ func TestAForkKeepsTheSnapshotAndClearsTheTools(t *testing.T) {
 
 	req := srv.request(t, 1)
 	var body struct {
-		Input      []json.RawMessage `json:"input"`
-		ToolChoice string            `json:"tool_choice"`
+		Input           []json.RawMessage `json:"input"`
+		ToolChoice      string            `json:"tool_choice"`
+		MaxOutputTokens int               `json:"max_output_tokens"`
 	}
 	if err := json.Unmarshal(req.body, &body); err != nil {
 		t.Fatalf("decoding the fork body: %v", err)
 	}
 	if len(body.Input) != 2 {
 		t.Errorf("the fork input holds %d items, want the original and the appended", len(body.Input))
+	}
+	if body.MaxOutputTokens != 32 {
+		t.Errorf("the fork output limit is %d, want the caller's 32", body.MaxOutputTokens)
 	}
 	if body.ToolChoice != "none" {
 		t.Errorf("the fork tool choice is %q, want none", body.ToolChoice)

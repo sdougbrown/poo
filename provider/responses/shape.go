@@ -2,7 +2,6 @@ package responses
 
 import (
 	"encoding/json"
-	"slices"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/provider/internal/responses"
@@ -122,65 +121,19 @@ func maxTokens(req poo.ChatRequest, info poo.ModelInfo) int {
 // tools to be described in the prompt is a configuration error: its calls
 // would never reach the wire.
 func (t *Transport) tools(info poo.ModelInfo, specs []poo.ToolSpec) ([]responses.Tool, error) {
-	switch mode := t.toolsMode(info); mode {
-	case "none":
-		return nil, nil
-	case "native", "auto", "":
-	default:
-		return nil, support.ConfigErrorf("the Responses API makes native tool calls, so %q is not a tools mode it serves", mode)
-	}
-	out := make([]responses.Tool, 0, len(specs))
-	for _, spec := range transport.SortedTools(specs) {
-		parameters := spec.Schema
-		if len(parameters) == 0 {
-			parameters = json.RawMessage(`{"type":"object","properties":{}}`)
-		}
-		out = append(out, responses.Tool{
-			Type:        "function",
-			Name:        spec.Name,
-			Description: spec.Description,
-			Parameters:  parameters,
-			Strict:      false,
-		})
-	}
-	return out, nil
+	return responses.ShapeTools(specs, t.toolsMode(info), "the Responses API")
 }
 
 // shapeReasoning sets the request's reasoning control.
 //
-// The model info holds the rule. A Responses endpoint takes an effort level.
-// A model that controls its reasoning another way is a configuration error.
-// Its request would silently reason as much as it likes.
-//
-// The default names the request that carries no reasoning, and it sends none.
-// Off is spelled "none" here whatever word the model's catalog uses.
+// The shared Responses rule maps the model's control to the effort this
+// endpoint takes. The subject names the endpoint in a failure.
 func (t *Transport) shapeReasoning(req poo.ChatRequest, info poo.ModelInfo, out *responses.Request) error {
-	setting := t.reasoningSetting(req)
-	fields, err := info.ReasoningFields(setting)
+	reasoning, err := responses.ShapeReasoning(t.reasoningSetting(req), info, "the Responses API", t.reasoningSummary())
 	if err != nil {
-		return support.ConfigErrorf("%s", support.ReasonError(err))
+		return err
 	}
-	effort := ""
-	off := false
-	for _, field := range fields {
-		if field.Path != poo.ReasoningPathEffort {
-			return support.ConfigErrorf("the Responses API takes an effort level, not %s", field.Path)
-		}
-		value, ok := field.Value.(string)
-		if !ok {
-			return support.ConfigErrorf("the reasoning effort %v is not a level", field.Value)
-		}
-		effort = value
-		off = slices.Contains(poo.ReasoningOffWords, effort)
-	}
-	if effort == "" {
-		return nil
-	}
-	if off {
-		out.Reasoning = &responses.Reasoning{Effort: "none"}
-		return nil
-	}
-	out.Reasoning = &responses.Reasoning{Effort: effort, Summary: t.reasoningSummary()}
+	out.Reasoning = reasoning
 	return nil
 }
 
