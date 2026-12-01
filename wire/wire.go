@@ -46,9 +46,11 @@ const (
 	// DefaultSettleWait is how long a close waits for a run another
 	// goroutine is finalizing.
 	//
-	// The wait covers what that goroutine spends at the seal, where it
-	// can take two record budgets: one for the in-flight work and one for
-	// the delivery that work may still have to write.
+	// The close waits for the run's commit. Two of the core's record
+	// budgets cover the seal, where the finalizing goroutine can spend one
+	// on its in-flight work and one on a delivery that work still has to
+	// write. A run whose settle write and flush also stall commits later
+	// than that, and a waiter on it then gets session_closed.
 	DefaultSettleWait = 10 * time.Second
 	// DefaultEventPageBytes is the byte budget for one page of events.
 	// It shares the core's page budget, so the knob has one definition.
