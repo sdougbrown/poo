@@ -81,6 +81,9 @@ type FeedScope struct {
 	// Pattern is the expression the whole value must match, or "" when
 	// any string is accepted.
 	Pattern string
+	// Description explains the value the field takes, or "" when the
+	// pattern is the whole description.
+	Description string
 }
 
 // Sections is the surface a named section list is edited through.

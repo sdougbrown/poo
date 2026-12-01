@@ -127,6 +127,8 @@ Validation rules:
 - A `scope` block on a non-optional feed fails load.
 - A `scope:NAME` reference in `env` must name a declared field in `scope`.
 
+The name `timer` is reserved for the core's optional [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer). A manifest feed or MCP resource feed **named** `timer` fails the build: one origin has to mean one feed.
+
 For stdout line format, filter runtime behavior, and `subscribe_feed`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
 
 ---

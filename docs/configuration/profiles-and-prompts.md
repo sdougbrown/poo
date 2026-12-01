@@ -19,7 +19,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 
 Additional tools are attached automatically when applicable:
 
-- `jobs` and `cancel_job` are added by the core whenever a profile links a tool that supports background execution (such as `bash`).
+- `jobs`, `cancel_job`, and `subscribe_feed` are added by the core for its built-in timer feed and for any feed or background-capable tool the session offers.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Disabling tools globally

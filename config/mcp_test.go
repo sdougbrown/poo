@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
 )
 
@@ -256,14 +257,14 @@ func theDefaultMCPFeed(t *testing.T, pooDir string) string {
 // TestASelectedResourceFeedShapesTheProfileTools covers the tool side of
 // the counting: a selected server's resource feed is a feed the session
 // runs, so a profile that offers no background tool of its own still offers
-// the job tools — but the feed is one the session starts beside itself, not
-// one the model subscribes to, so the subscribe tool stays out. The
-// optional-feed side of the contract is feeds_optional_test.go's.
+// the job tools. The resource feed itself is never optional, and the core's
+// timer is what keeps the subscribe tool offered. The optional-feed side of
+// the contract is feeds_optional_test.go's.
 func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
-	poo := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
+	resourceFeeds := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
 		"inbox": map[string]any{"resource": "avenor://inbox"},
 	}}}}
-	path := mcpManifest(t, map[string]any{"avenor": stdioServer()}, poo)
+	path := mcpManifest(t, map[string]any{"avenor": stdioServer()}, resourceFeeds)
 	document := theMCPSettings(path) + "profiles:\n  watcher:\n    base: base\n    mcp_servers: [avenor]\nprofile: watcher\n"
 	settings, err := config.Parse([]byte(document), config.FormatYAML)
 	if err != nil {
@@ -274,22 +275,18 @@ func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job"} {
+	for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
 		if !offered[name] {
-			t.Errorf("the profile does not offer the %q tool, and the selected server declares a feed the session runs", name)
+			t.Errorf("the profile does not offer the %q tool for the core's timer", name)
 		}
-	}
-	if offered["subscribe_feed"] {
-		t.Errorf("the profile offers the subscribe tool, and the resource feed is one the session starts beside itself, not one the model subscribes to")
 	}
 }
 
-// TestAListingCountsASelectedServersResourceFeed covers the listing side of
-// the counting: a profile whose only feed is a resource feed a selected
-// server declares is advertised with the job tools, the way a session under
-// it runs — and a profile that selects nothing, or turns the mcp defaults
-// off, is advertised without them.
-func TestAListingCountsASelectedServersResourceFeed(t *testing.T) {
+// TestEveryListingOffersTheTimerBesideAResourceFeed covers the listing side
+// of the core's timer: every profile offers the job tools and the subscribe
+// tool, whether or not its own words load a manifest or select a server. A
+// watcher session still runs the resource feed its selected server declares.
+func TestEveryListingOffersTheTimerBesideAResourceFeed(t *testing.T) {
 	pooDir := theDefaultsPooDir(t)
 	theDefaultMCPFeed(t, pooDir)
 	document := theMCPSettings() + `profiles:
@@ -316,19 +313,12 @@ profile: watcher
 			offered[listed.Name][tool.Name] = true
 		}
 	}
-	for _, name := range []string{"jobs", "cancel_job"} {
-		if !offered["watcher"][name] {
-			t.Errorf("the listing does not offer the %q tool for the watcher profile, and its selected server declares a feed the session runs", name)
+	for _, profile := range []string{"watcher", "plain", "quiet"} {
+		for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+			if !offered[profile][name] {
+				t.Errorf("the %s listing offers no %q for the core's timer", profile, name)
+			}
 		}
-	}
-	if offered["watcher"]["subscribe_feed"] {
-		t.Errorf("the listing offers the subscribe tool for the watcher profile, and the resource feed is one the session starts beside itself")
-	}
-	if offered["plain"]["jobs"] {
-		t.Errorf("the listing offers the job tools for a profile that runs no feed and selects no server")
-	}
-	if offered["quiet"]["jobs"] {
-		t.Errorf("the listing offers the job tools for a profile whose mcp defaults are off: it runs no feed")
 	}
 	// The session and its listing entry agree for the profile the session
 	// runs.
@@ -336,9 +326,9 @@ profile: watcher
 	for _, tool := range runtime.Profile.Tools {
 		session[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job"} {
+	for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
 		if !session[name] {
-			t.Errorf("the session does not offer the %q tool, and the selected server declares a feed the session runs", name)
+			t.Errorf("the session offers no %q for the core's timer", name)
 		}
 	}
 }

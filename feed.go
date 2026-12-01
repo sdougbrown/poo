@@ -210,6 +210,11 @@ type FeedSpec struct {
 	// Scope is the schema of the values a subscription supplies, in name
 	// order. A feed that declares none takes none.
 	Scope []FeedScopeField
+	// ValidateScope checks the values a subscription supplied beyond what
+	// the scope schema can express, such as a schedule that does not
+	// parse. It is nil when the schema is the whole rule. The call runs
+	// before an instance starts, and its error is the model's refusal.
+	ValidateScope func(scope map[string]string) error
 	// ScriptFilter reports that the feed runs a filter of its own
 	// process: its records are screened before delivery, so a filter
 	// prompt the model would set on the instance has no place. A feed
@@ -235,6 +240,9 @@ type FeedScopeField struct {
 	// Pattern is the expression the whole value must match, or "" when
 	// any string is accepted.
 	Pattern string
+	// Description explains the value the field takes, in the prompt. It
+	// is empty when the pattern is the whole description.
+	Description string
 }
 
 // WithFeeds gives the session the feeds it runs.
@@ -1701,10 +1709,12 @@ func checkFeedPrompt(spec FeedSpec, hasDecider bool, prompt FeedFilterPrompt, ha
 // checkFeedScope validates a subscription's scope against the feed's
 // declared schema and returns the values the instance runs with.
 //
-// The schema is the whole of what the call may choose: a field the feed
-// did not declare, a declared field the call leaves out, and a value the
-// field's pattern refuses are all refusals. A feed that declares no scope
-// takes none, and a call that passes one is refused rather than ignored.
+// The schema is the whole of what the call may choose. A field the feed did
+// not declare, a declared field the call leaves out, and a value the field's
+// pattern refuses are all refusals. A feed that sets ValidateScope can also
+// refuse values the schema alone admits, such as a schedule that does not
+// fire. A feed that declares no scope takes none, and a call that passes one
+// is refused rather than ignored.
 func checkFeedScope(spec FeedSpec, scope map[string]string) (map[string]string, error) {
 	if len(spec.Scope) == 0 {
 		if len(scope) != 0 {
@@ -1751,6 +1761,11 @@ func checkFeedScope(spec FeedSpec, scope map[string]string) (map[string]string, 
 			}
 		}
 		values[field.Name] = value
+	}
+	if spec.ValidateScope != nil {
+		if err := spec.ValidateScope(values); err != nil {
+			return nil, err
+		}
 	}
 	return values, nil
 }

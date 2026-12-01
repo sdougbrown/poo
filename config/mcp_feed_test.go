@@ -331,10 +331,10 @@ func TestMCPFeedNeedsASubscribingServer(t *testing.T) {
 	}
 }
 
-// TestMCPResourceFeedOffersNoSubscribeTool covers the offering: a
-// resource feed is one the session starts itself, so the tool that
-// starts an optional feed is not the model's to call for it.
-func TestMCPFeedOffersNoSubscribeTool(t *testing.T) {
+// TestAnMCPResourceFeedKeepsTheTimerTools covers the offering: the core's
+// timer makes the job tools and the subscribe tool available, while a
+// resource feed stays one the session starts itself and never optional.
+func TestAnMCPResourceFeedKeepsTheTimerTools(t *testing.T) {
 	binary := fixtureServer(t)
 	manifest := mcpFeedManifest(t, binary, map[string]any{
 		"inbox": resourceFeedDecl(theInboxURI, "The fixture's queued messages.", "wake", nil),
@@ -349,20 +349,13 @@ func TestMCPFeedOffersNoSubscribeTool(t *testing.T) {
 		WorkingDir: t.TempDir(),
 	})
 	defer runtime.Store.Close()
+	offered := map[string]bool{}
 	for _, tool := range runtime.Profile.Tools {
-		if tool.Name == poo.SubscribeFeedToolName {
-			t.Errorf("the profile offers %s for a feed the session starts itself", tool.Name)
-		}
+		offered[tool.Name] = true
 	}
-	for _, want := range []string{"jobs", "cancel_job"} {
-		found := false
-		for _, tool := range runtime.Profile.Tools {
-			if tool.Name == want {
-				found = true
-			}
-		}
-		if !found {
-			t.Errorf("the profile offers no %s for the feed the session runs", want)
+	for _, want := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+		if !offered[want] {
+			t.Errorf("the profile offers no %s for the core's timer", want)
 		}
 	}
 }

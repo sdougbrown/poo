@@ -199,3 +199,9 @@ func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam
 func SetNowForTest(s *Session, fn func() time.Time) {
 	s.nowFn = fn
 }
+
+// TimerFeedForTest returns the core's timer feed with the clock and the
+// wait a test hands in, so a tick does not need a sleep.
+func TimerFeedForTest(now func() time.Time, after func(time.Duration) (<-chan time.Time, func())) FeedSpec {
+	return timerFeed(now, after)
+}
