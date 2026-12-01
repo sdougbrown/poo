@@ -245,6 +245,10 @@ func TestSubscribeFeedStartsTheFeedWithItsScope(t *testing.T) {
 	if !strings.Contains(results[0].Text, "is running") {
 		t.Errorf("the call's result is %q, want it to report the instance", results[0].Text)
 	}
+	if !strings.Contains(results[0].Text, "end your turn to wait for them") ||
+		!strings.Contains(results[0].Text, "instead of sleeping or polling") {
+		t.Errorf("the call's result is %q, want it to tell the model how to wait for the feed", results[0].Text)
+	}
 }
 
 // TestSubscribingTheSameScopeReachesOneInstance covers idempotence: a
