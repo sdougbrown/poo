@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -146,9 +147,9 @@ func TestAStartedRunAlwaysSettles(t *testing.T) {
 func TestAStreamThatBreaksStillReportsItsUsage(t *testing.T) {
 	body := "data: " + `{"choices":[{"index":0,"delta":{"content":"hi"}}]}` + "\n\n" +
 		"data: " + `{"error":{"message":"the model crashed","type":"server_error"}}` + "\n\n"
-	attempts := 0
+	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		attempts++
+		attempts.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, body)
 	}))
@@ -163,8 +164,9 @@ func TestAStreamThatBreaksStillReportsItsUsage(t *testing.T) {
 	if res.Reason != poo.ReasonProviderError {
 		t.Errorf("the run settled %q, want provider_error", res.Reason)
 	}
-	if sink.count("usage") != attempts || attempts != 3 {
-		t.Errorf("the log holds %d usage records across %d attempts, want 3", sink.count("usage"), attempts)
+	gotAttempts := int(attempts.Load())
+	if sink.count("usage") != gotAttempts || gotAttempts != 3 {
+		t.Errorf("the log holds %d usage records across %d attempts, want 3", sink.count("usage"), gotAttempts)
 	}
 	if sink.count("run.settled") != 1 {
 		t.Errorf("the log holds %d run.settled records, want 1", sink.count("run.settled"))
