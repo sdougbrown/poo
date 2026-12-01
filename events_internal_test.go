@@ -1,6 +1,7 @@
 package poo
 
 import (
+	"slices"
 	"sync"
 	"testing"
 )
@@ -29,6 +30,99 @@ func (o *gatedObserver) Seen() []Event {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return append([]Event(nil), o.seen...)
+}
+
+// emittingObserver records the events it is handed, and publishes one
+// event of its own when it is handed a chosen sequence number.
+//
+// Observe runs outside the bus's lock, so the event it publishes reaches
+// the bus's log and the observer's own buffer while the slot is in the
+// middle of a catch-up.
+type emittingObserver struct {
+	mu sync.Mutex
+	// seen holds the events the observer was handed, in order.
+	seen []Event
+	// at is the sequence number whose delivery publishes an event.
+	at int64
+	// publish publishes the observer's own event.
+	publish func()
+}
+
+// Observe publishes the observer's event, then records the event it was
+// handed.
+func (o *emittingObserver) Observe(ev Event) error {
+	if ev.Seq == o.at {
+		o.publish()
+	}
+	o.mu.Lock()
+	o.seen = append(o.seen, ev)
+	o.mu.Unlock()
+	return nil
+}
+
+// Seen returns the sequence numbers the observer recorded, in order.
+func (o *emittingObserver) Seen() []int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	seqs := make([]int64, 0, len(o.seen))
+	for _, ev := range o.seen {
+		seqs = append(seqs, ev.Seq)
+	}
+	return seqs
+}
+
+// TestACatchUpFillsTheGapAndSkipsTheDuplicates covers the two paths a
+// buffer with a hole leaves, in the order the slot's goroutine takes them.
+//
+// The slot has no delivery goroutine, so the test takes the events out of
+// the buffer and delivers them itself: the sequence is the one a stalled
+// observer's buffer leaves behind, without a race deciding it.
+func TestACatchUpFillsTheGapAndSkipsTheDuplicates(t *testing.T) {
+	restoreBuffer := observerBuffer
+	observerBuffer = 2
+	defer func() { observerBuffer = restoreBuffer }()
+
+	b := newEventBus(nil)
+	t.Cleanup(func() {
+		close(b.reportDone)
+		<-b.reporterDone
+	})
+	// The observer publishes an event of its own when the catch-up hands
+	// it sequence 4, so the catch-up's next read finds it in the log and
+	// its copy waits in the buffer.
+	observer := &emittingObserver{at: 4, publish: func() { b.emit(EventFeedStarted, nil) }}
+	slot := b.newObserverSlot(observer)
+	b.mu.Lock()
+	b.observers = append(b.observers, slot)
+	b.mu.Unlock()
+
+	// Two events fill the buffer, so the two after them stay in the log.
+	for i := 0; i < 4; i++ {
+		b.emit(EventFeedStarted, nil)
+	}
+	take := func() Event { return <-slot.ch }
+	slot.deliver(take())
+	slot.deliver(take())
+	if got := observer.Seen(); !slices.Equal(got, []int64{1, 2}) {
+		t.Fatalf("the observer saw %v before the gap, want [1 2]", got)
+	}
+
+	// The buffer is empty while the log is ahead: the next buffered event
+	// is 5, and the observer's next is 3. The gap is filled from the log
+	// first, so the observer sees 3 and 4 before 5, exactly once.
+	b.emit(EventFeedStarted, nil)
+	slot.deliver(take())
+	want := []int64{1, 2, 3, 4, 5, 6}
+	if got := observer.Seen(); !slices.Equal(got, want) {
+		t.Fatalf("the observer saw %v after the gap, want %v", got, want)
+	}
+
+	// The catch-up already handed the observer 6, which its own publish
+	// left in the buffer: the buffered copy is a duplicate and is skipped.
+	slot.deliver(take())
+	if got := observer.Seen(); !slices.Equal(got, want) {
+		t.Fatalf("the observer saw %v after the buffered duplicate, want %v", got, want)
+	}
 }
 
 // TestACatchUpDoesNotDuplicateOrReorderConcurrentEmits covers delivery

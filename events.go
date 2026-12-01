@@ -130,7 +130,18 @@ func (b *eventBus) addObserver(o Observer) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	slot := &observerSlot{
+	slot := b.newObserverSlot(o)
+	b.observers = append(b.observers, slot)
+	go slot.run()
+}
+
+// newObserverSlot returns a slot for one observer, with its goroutine not
+// started.
+//
+// The caller holds the bus's lock: the slot starts at the sequence number
+// after the bus's last event.
+func (b *eventBus) newObserverSlot(o Observer) *observerSlot {
+	return &observerSlot{
 		bus:       b,
 		observer:  o,
 		name:      hookName(o),
@@ -142,8 +153,6 @@ func (b *eventBus) addObserver(o Observer) {
 		stop:      make(chan struct{}),
 		logger:    b.logger().With(slog.String("observer", hookName(o))),
 	}
-	b.observers = append(b.observers, slot)
-	go slot.run()
 }
 
 // run delivers the events to one observer.
