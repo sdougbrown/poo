@@ -206,10 +206,12 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// step 8.
 	s.recordDropped(run, undelivered, reason)
 
-	// Step 8: commit the run's end and emit the settled event in one
-	// critical section, so a client that reacts to the event finds the
-	// session idle and the run's result readable. The event bus never
-	// takes the session's lock, so the emit runs under it.
+	// Step 8: commit the run's end, then publish it, in one critical
+	// section. The lock is what orders the events: the run's run.settled
+	// and its dropped-input events take their sequence numbers before
+	// the next run's run.started, because a prompt that would start that
+	// run cannot pass this section. The event bus never takes the
+	// session's lock, so the emits run under it.
 	//
 	// The run's own result carries the same outcome the waiters get: the
 	// delivery notes and the running jobs were added after the commit
@@ -224,7 +226,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 		"detail": detail,
 	})
 	// The dropped inputs are reported in the same critical section, so
-	// they come after this run's settle and before the next run starts.
+	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
 	s.mu.Unlock()
 	releaseWaiters(waiters, result)
