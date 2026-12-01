@@ -761,9 +761,15 @@ is written whatever the decision was.
 
 ## `run.settled`
 
-The end of a run. It is the last record of a run. The run's outcome is
-recorded and the session is idle before the event goes out, so a client
-may prompt again at once.
+The end of a run. The run's outcome is recorded and the session is idle
+before the event goes out, so a client may prompt again at once. A store
+failure breaks the session instead: the outcome may not exist, and a
+prompt returns the broken-session error.
+
+This record is the last record of a run only when the run dropped no
+input. The `input.dropped` records of the inputs that never reached the
+model follow it. Every record of a run precedes the next run's
+`run.started`.
 
 | Field | Type | Meaning |
 |---|---|---|
