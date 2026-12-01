@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/provider/internal/chat"
@@ -32,12 +33,17 @@ func nextError(t *testing.T, reader *chat.Reader) error {
 
 // streamReader reads a scripted stream body.
 func streamReader(body string) *chat.Reader {
+	return streamReaderWithOpts(body, chat.ReaderOptions{})
+}
+
+// streamReaderWithOpts reads a scripted stream body with explicit options.
+func streamReaderWithOpts(body string, opts chat.ReaderOptions) *chat.Reader {
 	return chat.NewReader(support.Stream{
 		Body:    io.NopCloser(strings.NewReader(body)),
 		Reader:  bufio.NewReader(strings.NewReader(body)),
 		Context: context.Background(),
 		Parent:  context.Background(),
-	}, chat.ReaderOptions{})
+	}, opts)
 }
 
 // TestAMaxTokensRejectionInAStreamIsAnOutputLimit covers the same rejection
@@ -60,6 +66,77 @@ func TestAMaxTokensRejectionInAStreamIsAnOutputLimit(t *testing.T) {
 	if perr.OutputLimit != 16384 {
 		t.Errorf("the cap is %d, want 16384", perr.OutputLimit)
 	}
+}
+
+// TestAStreamThatOnlyPingsAbortsAsRetryable covers the gateway that answers
+// keep-alive pings while the model produces nothing: the bytes keep the
+// byte-level idle timeout quiet, but no event ever arrives, so the
+// content-progress watchdog aborts the attempt as a retryable network
+// failure instead of stalling until the run's own budget died.
+func TestAStreamThatOnlyPingsAbortsAsRetryable(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	go func() {
+		_, err := pw.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n"))
+		if err != nil {
+			return
+		}
+		for {
+			time.Sleep(20 * time.Millisecond)
+			if _, err := pw.Write([]byte(": keep-alive\n\n")); err != nil {
+				return
+			}
+		}
+	}()
+	reader := chat.NewReader(support.Stream{
+		Body:    io.NopCloser(pr),
+		Reader:  bufio.NewReader(pr),
+		Context: context.Background(),
+		Parent:  context.Background(),
+		Cancel:  func() { pr.Close() },
+	}, chat.ReaderOptions{ProgressTimeout: 150 * time.Millisecond})
+
+	// The one real delta comes through.
+	if _, err := reader.Next(); err != nil {
+		t.Fatalf("the first event failed: %v", err)
+	}
+	err := nextError(t, reader)
+	var perr *poo.ProviderError
+	if !errors.As(err, &perr) {
+		t.Fatalf("the failure is %v, want a provider error", err)
+	}
+	if perr.Kind != poo.ProviderKindNetwork {
+		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindNetwork)
+	}
+	if !strings.Contains(perr.Message, "progress timeout") {
+		t.Errorf("the failure %q does not name the progress timeout", perr.Message)
+	}
+}
+
+// TestAWatchdogDisarmsWhileEventsFlow covers the other side: a stream whose
+// deltas arrive well inside the timeout never trips the watchdog, and the
+// stream ends without a progress failure.
+func TestAWatchdogDisarmsWhileEventsFlow(t *testing.T) {
+	body := ""
+	for i := 0; i < 4; i++ {
+		body += `data: {"choices":[{"delta":{"content":"x"}}]}` + "\n\n"
+	}
+	body += "data: [DONE]\n\n"
+	reader := streamReaderWithOpts(body, chat.ReaderOptions{ProgressTimeout: 500 * time.Millisecond})
+	defer reader.Close()
+
+	// The deltas flow, the usage report follows, and the stream ends clean:
+	// no progress failure anywhere in the sequence.
+	for i := 0; i < 8; i++ {
+		_, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			return
+		}
+		if err != nil {
+			t.Fatalf("event %d failed: %v", i, err)
+		}
+	}
+	t.Fatalf("the stream never ended")
 }
 
 // TestAStreamErrorNamingOnlyMaxTokensKeepsItsClass covers the other half of
