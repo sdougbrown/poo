@@ -51,7 +51,8 @@ type eventBus struct {
 // the log undelivered.
 type observerSlot struct {
 	// bus is the bus the slot belongs to, so the observer can catch up
-	// from the log the bus keeps.
+	// from the log the bus keeps. It is nil once the close gives up on the
+	// observer.
 	bus *eventBus
 	// mu guards behind, dropped, next, abandoned and delivering. The
 	// close takes it to give up on the observer, and the slot takes it to
@@ -310,8 +311,14 @@ func (s *observerSlot) catchUp() bool {
 		s.mu.Lock()
 		s.behind = false
 		next := s.next
+		bus := s.bus
 		s.mu.Unlock()
-		events := s.bus.eventsAfter(next-1, catchUpPage)
+		if bus == nil {
+			// The close gave up on the observer, so the events after next
+			// are undelivered.
+			return false
+		}
+		events := bus.eventsAfter(next-1, catchUpPage)
 		if len(events) == 0 {
 			return true
 		}
@@ -353,18 +360,28 @@ func (s *observerSlot) observe(ev Event) bool {
 // up on an observer leaves a diagnostic rather than only a shorter
 // delivery. The event a call holds was handed over, so the count starts
 // after it.
+//
+// The slot drops the bus here: an Observe call that never returns keeps
+// its slot alive, and the session's event log goes with the bus the slot
+// no longer holds.
 func (s *observerSlot) abandon() {
 	s.mu.Lock()
 	s.abandoned = true
 	next := s.next
 	inCall := s.delivering
+	bus := s.bus
+	s.bus = nil
 	s.mu.Unlock()
 	undeliveredFrom := next - 1
 	if inCall {
 		undeliveredFrom = next
 	}
+	pending := 0
+	if bus != nil {
+		pending = bus.pendingAfter(undeliveredFrom)
+	}
 	s.logger.Warn("observer abandoned at close",
-		slog.Int("pending", s.bus.pendingAfter(undeliveredFrom)),
+		slog.Int("pending", pending),
 		slog.Bool("in_call", inCall))
 }
 
