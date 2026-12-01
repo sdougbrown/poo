@@ -501,18 +501,21 @@ type HookDecision struct {
 	Text string `json:"text,omitempty"`
 }
 
-// ObserverDroppedRecord records the events an observer missed.
+// ObserverDroppedRecord records an observer that fell behind the bus.
 //
-// The record is written at most once a second per observer, and it is
-// never delivered to an observer: overflow diagnostics must not cause
-// more overflow.
+// The events a full buffer could not take are not lost: the observer is
+// handed them from the bus's log, and the record is the diagnostic that
+// says it fell behind and caught up. The record is written at most once a
+// second per observer, and it is never delivered to an observer: the
+// diagnostics must not cause more of them.
 type ObserverDroppedRecord struct {
 	RecordMeta
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
 	// Observer names the observer that fell behind.
 	Observer string `json:"observer"`
-	// Count is how many events the observer missed.
+	// Count is how many events the observer was handed late, from the
+	// bus's log, because its buffer was full.
 	Count int `json:"count"`
 	// DroppedAt is the RFC 3339 time of the report, in UTC.
 	DroppedAt string `json:"dropped_at"`

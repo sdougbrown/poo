@@ -23,36 +23,55 @@ type eventBus struct {
 	closed bool
 	// log holds the events, so a client can page through them.
 	log []Event
-	// reportDrop writes the coalesced overflow record of one observer.
+	// reportDrop writes the coalesced observer.dropped record of one
+	// observer.
 	reportDrop func(observer string, count int)
-	// reportDone ends the overflow reporter.
+	// reportDone ends the dropped-observer reporter.
 	reportDone chan struct{}
-	// reporterDone is closed when the overflow reporter has ended.
+	// reporterDone is closed when the reporter has ended.
 	reporterDone chan struct{}
-	// interval is how often the overflow records are written.
+	// interval is how often the dropped-observer records are written.
 	interval time.Duration
-	// diag receives the observer errors and the coalesced overflow
-	// lines. It is nil when the bus is built by hand in a test.
+	// diag receives the observer errors and the coalesced
+	// observer.dropped lines. It is nil when the bus is built by hand in
+	// a test.
 	diag *slog.Logger
 }
 
 // observerSlot is one observer's slot on the bus.
 //
 // Each observer gets its own bounded buffer and its own goroutine, so a
-// slow observer never holds the loop up.
+// slow observer never holds the loop up. An observer that fills its
+// buffer is handed the rest from the bus's log, so a slow observer loses
+// nothing.
 type observerSlot struct {
-	// mu guards dropped.
+	// bus is the bus the slot belongs to, so the observer can catch up
+	// from the log the bus keeps.
+	bus *eventBus
+	// mu guards behind and dropped.
 	mu sync.Mutex
 	// observer is the observer itself.
 	observer Observer
-	// name is the observer's name, for the overflow record.
+	// name is the observer's name, for the dropped-observer record.
 	name string
 	// ch is the observer's buffer.
 	ch chan Event
-	// dropped counts the events the observer missed. The event bus
-	// writes them as a coalesced observer.dropped record, which is
-	// never delivered to observers.
+	// next is the sequence number of the next event to deliver. Only
+	// the slot's goroutine reads and writes it.
+	next int64
+	// behind reports that the buffer was full when the bus tried to
+	// hand the slot an event, so the observer has events waiting for it
+	// in the bus's log.
+	behind bool
+	// dropped counts the events the observer was handed late, so the
+	// observer fell behind. The event bus writes the count as a
+	// coalesced observer.dropped record, which is never delivered to
+	// observers.
 	dropped int
+	// wake tells the slot's goroutine that the bus marked the observer
+	// behind. The signal is what closes the window between the failed
+	// hand-off and the goroutine's next look at the flag.
+	wake chan struct{}
 	// done is closed when the observer's goroutine ends.
 	done chan struct{}
 	// stop asks the observer's goroutine to end.
@@ -62,7 +81,7 @@ type observerSlot struct {
 }
 
 // DefaultObserverBuffer is how many events an observer may fall behind
-// before the bus drops them for that observer.
+// before it takes the rest from the bus's log.
 const DefaultObserverBuffer = 1024
 
 // observerBuffer is the buffer a new observer gets.
@@ -70,7 +89,8 @@ const DefaultObserverBuffer = 1024
 // It is the default unless a test shortens it.
 var observerBuffer = DefaultObserverBuffer
 
-// observerDropInterval is how often the overflow records are written.
+// observerDropInterval is how often the dropped-observer records are
+// written.
 //
 // The plan's rule is at most one record per second per observer, and
 // one more at the close. It is a variable so a test can shorten it.
@@ -99,9 +119,12 @@ func (b *eventBus) addObserver(o Observer) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	slot := &observerSlot{
+		bus:      b,
 		observer: o,
 		name:     hookName(o),
 		ch:       make(chan Event, observerBuffer),
+		next:     b.seq + 1,
+		wake:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
 		stop:     make(chan struct{}),
 		logger:   b.logger().With(slog.String("observer", hookName(o))),
@@ -119,20 +142,86 @@ func (s *observerSlot) run() {
 	for {
 		select {
 		case ev := <-s.ch:
-			// An observer's error is the observer's problem: it is
-			// logged and the stream carries on.
-			s.observe(ev)
+			s.deliver(ev)
+		case <-s.wake:
+			// A full buffer marked the observer behind, so the events
+			// it could not take wait in the bus's log.
+			s.catchUpIfBehind()
 		case <-s.stop:
-			// One last drain, so the observer sees what it already
-			// had.
-			for {
-				select {
-				case ev := <-s.ch:
-					s.observe(ev)
-				default:
-					return
-				}
-			}
+			// One last catch-up, so the observer sees every event the
+			// session published before the stop.
+			s.drain()
+			return
+		}
+	}
+}
+
+// deliver hands one event from the buffer to the observer.
+//
+// An event below the next expected sequence number already reached the
+// observer through a catch-up and is skipped. A gap means the observer
+// fell behind, so the events it missed come from the bus's log first and
+// this event follows them.
+func (s *observerSlot) deliver(ev Event) {
+	if ev.Seq > s.next {
+		s.catchUp()
+	}
+	if ev.Seq < s.next {
+		return
+	}
+	s.observe(ev)
+	s.next = ev.Seq + 1
+}
+
+// drain delivers what the buffer still holds, then catches the observer
+// up to the bus's last event.
+//
+// The stop closes the bus first, so no event is published while the
+// drain runs and the catch-up ends on the log's last event.
+func (s *observerSlot) drain() {
+	for {
+		select {
+		case ev := <-s.ch:
+			s.deliver(ev)
+		default:
+			s.catchUp()
+			return
+		}
+	}
+}
+
+// catchUpIfBehind catches the observer up when the bus marked it behind.
+func (s *observerSlot) catchUpIfBehind() {
+	s.mu.Lock()
+	behind := s.behind
+	s.mu.Unlock()
+	if behind {
+		s.catchUp()
+	}
+}
+
+// catchUp delivers the events the observer has not seen, in sequence
+// order.
+//
+// The events come from the bus's retained log, which holds every event
+// the bus published. The tail is copied under the bus's lock and handed
+// over outside it, so a slow observer never holds an emit up and a
+// catch-up never copies the whole log. The behind flag is cleared before
+// each read rather than after it: an emit that landed between a read and
+// a later clear would lose the wake-up it set, while an emit after this
+// clear either shows up in the read or sets the flag again.
+func (s *observerSlot) catchUp() {
+	for {
+		s.mu.Lock()
+		s.behind = false
+		s.mu.Unlock()
+		events := s.bus.eventsAfter(s.next - 1)
+		if len(events) == 0 {
+			return
+		}
+		for _, ev := range events {
+			s.observe(ev)
+			s.next = ev.Seq + 1
 		}
 	}
 }
@@ -158,12 +247,13 @@ func (b *eventBus) logger() *slog.Logger {
 // emit publishes one event.
 //
 // The event gets the next sequence number, and every observer that has
-// room receives it.
+// room receives it. An observer whose buffer is full takes the event from
+// the bus's log instead, so no observer loses one.
 //
 // A session emits under its own lock, so an emit must never take the
 // session's lock and must never block. The delivery to an observer is a
-// non-blocking send, so an observer that is too far behind loses the
-// event instead of holding the emitter up.
+// non-blocking send, so an observer that is too far behind never holds
+// the emitter up.
 func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 	b.mu.Lock()
 	if b.closed {
@@ -187,13 +277,21 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 		select {
 		case o.ch <- ev:
 		default:
-			// The observer is too far behind. The event is dropped
-			// for that observer alone, and the count is held for the
-			// coalesced observer.dropped record the event bus writes.
-			// The record is never delivered to observers, so overflow
-			// diagnostics cannot cause more overflow.
+			// The buffer is full: the observer is too far behind to take
+			// the event now. The event stays in the bus's log, and the
+			// slot catches up on it from there, so nothing is lost. The
+			// count is held for the coalesced observer.dropped record the
+			// event bus writes, which says the observer fell behind and
+			// caught up; it is never delivered to observers, so the
+			// diagnostic cannot cause more of them.
 			o.mu.Lock()
+			o.behind = true
 			o.dropped++
+			select {
+			case o.wake <- struct{}{}:
+			default:
+				// A wake is already pending, and it covers this one.
+			}
 			o.mu.Unlock()
 		}
 	}
@@ -202,7 +300,23 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 	return ev
 }
 
-// setDropReporter sets the writer of the overflow records.
+// eventsAfter returns the events published after a sequence number.
+//
+// The copy is the log's tail only: a catch-up reads what it missed, not
+// the whole log.
+func (b *eventBus) eventsAfter(seq int64) []Event {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if seq < 0 {
+		seq = 0
+	}
+	if seq >= int64(len(b.log)) {
+		return nil
+	}
+	return append([]Event(nil), b.log[seq:]...)
+}
+
+// setDropReporter sets the writer of the dropped-observer records.
 //
 // The writer is called from the reporter's goroutine, so a store that
 // is slow to answer never holds the loop up.
@@ -212,7 +326,7 @@ func (b *eventBus) setDropReporter(fn func(observer string, count int)) {
 	b.reportDrop = fn
 }
 
-// reportDrops writes the coalesced overflow records.
+// reportDrops writes the coalesced observer.dropped records.
 //
 // The records are written at most once a second per observer, so an
 // observer that fell behind does not flood the store. The reporter runs
@@ -240,11 +354,11 @@ func (b *eventBus) observerSlots() []*observerSlot {
 	return out
 }
 
-// flushDrops writes the overflow record of every observer that missed
-// events.
+// flushDrops writes the record of every observer that fell behind.
 //
 // The count of each observer is taken and reset, so a report never
-// counts the same event twice.
+// counts the same event twice. The events themselves are not lost: the
+// observer is handed them from the bus's log.
 func (b *eventBus) flushDrops(observers []*observerSlot) {
 	b.mu.Lock()
 	report := b.reportDrop
@@ -264,10 +378,10 @@ func (b *eventBus) flushDrops(observers []*observerSlot) {
 		// neither an observer nor a client reading the event log sees
 		// it.
 		report(o.name, count)
-		// The failure table calls overflow "logged / coalesced
+		// The failure table calls a full buffer "logged / coalesced
 		// observer.dropped": the record is the coalesced record, and
 		// the logger gets the matching line.
-		b.logger().Warn("observer overflow",
+		b.logger().Warn("observer fell behind",
 			slog.String("observer", o.name),
 			slog.Int("count", count))
 	}
@@ -283,8 +397,8 @@ func (b *eventBus) events() []Event {
 // stop stops every observer and waits for them, bounded at two seconds.
 //
 // A stalled observer never holds the session's teardown up. The last
-// overflow report is written before the stop returns, so the record is
-// in the store before the store is flushed.
+// observer.dropped record is written before the stop returns, so the
+// record is in the store before the store is flushed.
 func (b *eventBus) stop() {
 	b.mu.Lock()
 	if b.closed {
@@ -317,8 +431,8 @@ func (b *eventBus) stop() {
 	b.flushDrops(observers)
 }
 
-// writeObserverDropped writes the coalesced overflow record of one
-// observer.
+// writeObserverDropped writes the coalesced observer.dropped record of
+// one observer.
 //
 // The record is the store's, not a run's: an observer that fell behind
 // says nothing about the run, and a store that refuses the record does

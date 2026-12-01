@@ -22,9 +22,9 @@ func SetObserverDropInterval(d time.Duration) func() {
 	return func() { observerDropInterval = prev }
 }
 
-// SetObserverBuffer changes how many events an observer may fall
-// behind before the bus drops them for that observer, and returns a
-// function that restores the previous buffer.
+// SetObserverBuffer changes how many events an observer may fall behind
+// before it takes the rest from the bus's log, and returns a function
+// that restores the previous buffer.
 //
 // The buffer is the 1024; a test that fills it shortens it.
 func SetObserverBuffer(n int) func() {

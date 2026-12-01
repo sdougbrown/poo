@@ -579,9 +579,10 @@ const (
 	EventCompactionStarted EventName = "compaction.started"
 	// EventCompactionEnded is emitted when a compaction ends.
 	EventCompactionEnded EventName = "compaction.ended"
-	// EventObserverDropped names the observer-overflow diagnostic. It
-	// is a record-only diagnostic, never delivered to observers; the
-	// event bus writes the coalesced record.
+	// EventObserverDropped names the observer-behind diagnostic. It is a
+	// record-only diagnostic, never delivered to observers; the event bus
+	// writes the coalesced record. The events themselves are not lost:
+	// an observer that falls behind is handed them from the bus's log.
 	EventObserverDropped EventName = "observer.dropped"
 	// EventModelOutputLimit is emitted when the endpoint rejects a
 	// request's default max_tokens and the session learns a lower limit

@@ -9,9 +9,10 @@ import (
 	"github.com/sdougbrown/poo"
 )
 
-// The observer machinery: an observer never settles a run, and the
-// events an observer missed are reported in a coalesced record that is
-// never delivered to an observer.
+// The observer machinery: an observer never settles a run, and an
+// observer that falls behind its buffer is handed the events it missed
+// from the bus's log. The coalesced record of an observer that fell
+// behind is a diagnostic, and it is never delivered to an observer.
 
 // brokenObserver is an observer that always fails.
 type brokenObserver struct {
@@ -101,9 +102,53 @@ func TestAnObserverErrorDoesNotSettleTheRun(t *testing.T) {
 	})
 }
 
-// TestTwoStalledObserversGetCoalescedDroppedRecords covers the rule: the events an observer missed are reported in a coalesced
-// record, the record is never delivered to an observer, and the number
-// of records stays bounded.
+// TestASlowObserverCatchesUpFromTheLog covers the delivery rule: an
+// observer that falls behind the bus's buffer is handed the events it
+// missed from the bus's retained log, so it sees every event the bus
+// published once and in sequence order.
+func TestASlowObserverCatchesUpFromTheLog(t *testing.T) {
+	restoreBuffer := poo.SetObserverBuffer(4)
+	defer restoreBuffer()
+
+	observer := &stallingObserver{name: "slow", entered: make(chan struct{}), release: make(chan struct{})}
+	// The run publishes far more events than the shortened buffer holds.
+	items := make([]poo.StreamItem, 0, 61)
+	for i := 0; i < 60; i++ {
+		items = append(items, poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: "x"}})
+	}
+	items = append(items, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishStop})
+	opts := testOptions(t, &deltaTransport{events: items}, &echoTool{}, &recordingSink{})
+	opts.Observers = []poo.Observer{observer}
+	s := newTestSession(t, opts)
+
+	runSession(t, s, "start")
+	// The observer holds its first event while the run publishes the
+	// rest, so the buffer fills and the bus marks the observer behind.
+	<-observer.entered
+	close(observer.release)
+	if err := s.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+
+	total := len(s.Events())
+	if total <= 4 {
+		t.Fatalf("the run published %d events, want more than the buffer holds", total)
+	}
+	seen := observer.Seen()
+	if len(seen) != total {
+		t.Fatalf("the observer saw %d events, want %d", len(seen), total)
+	}
+	for i, ev := range seen {
+		if ev.Seq != int64(i+1) {
+			t.Fatalf("the observer saw sequence %d at position %d, want %d", ev.Seq, i, i+1)
+		}
+	}
+}
+
+// TestTwoStalledObserversGetCoalescedDroppedRecords covers the rule: an
+// observer that falls behind is reported in a coalesced record, the
+// record is never delivered to an observer, and the number of records
+// stays bounded.
 func TestTwoStalledObserversGetCoalescedDroppedRecords(t *testing.T) {
 	restoreBuffer := poo.SetObserverBuffer(1)
 	defer restoreBuffer()
@@ -128,11 +173,12 @@ func TestTwoStalledObserversGetCoalescedDroppedRecords(t *testing.T) {
 		return sink.count("observer.dropped") >= 2
 	})
 	// The records are bounded: a stalled observer does not produce a
-	// record per dropped event.
+	// record per event it was handed late.
 	if got := sink.count("observer.dropped"); got > 6 {
-		t.Errorf("the store holds %d overflow records, want a bounded number", got)
+		t.Errorf("the store holds %d observer.dropped records, want a bounded number", got)
 	}
-	// The records name the observers and count what they missed.
+	// The records name the observers and count the events they were
+	// handed late.
 	named := map[string]bool{}
 	for _, rec := range sink.allRecords() {
 		dropped, ok := rec.(*poo.ObserverDroppedRecord)
@@ -158,4 +204,22 @@ func TestTwoStalledObserversGetCoalescedDroppedRecords(t *testing.T) {
 	}
 	close(first.release)
 	close(second.release)
+	// The observers fell behind rather than losing the events: once
+	// released, each is handed every event the bus published.
+	total := len(s.Events())
+	for _, observer := range []*stallingObserver{first, second} {
+		waitFor(t, "the observer to catch up", func() bool {
+			return len(observer.Seen()) >= total
+		})
+		seen := observer.Seen()
+		if len(seen) != total {
+			t.Errorf("the observer saw %d events, want %d", len(seen), total)
+		}
+		for i, ev := range seen {
+			if ev.Seq != int64(i+1) {
+				t.Errorf("the observer saw sequence %d at position %d, want %d", ev.Seq, i, i+1)
+				break
+			}
+		}
+	}
 }
