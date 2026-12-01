@@ -198,12 +198,18 @@ func (s *session) awaitSettled(runID string, timeout time.Duration) {
 	defer timer.Stop()
 	select {
 	case result := <-waited:
-		s.markSettled(runID, protocol.Settled{
-			RunID:  runID,
-			Reason: string(result.Reason),
-			Detail: detailOf(result.Detail),
-		})
+		s.markSettled(runID, settledOutcome(runID, result))
 	case <-timer.C:
+	}
+}
+
+// settledOutcome converts a committed run result into the outcome the
+// waiters read.
+func settledOutcome(runID string, result poo.Result) protocol.Settled {
+	return protocol.Settled{
+		RunID:  runID,
+		Reason: string(result.Reason),
+		Detail: detailOf(result.Detail),
 	}
 }
 
@@ -223,8 +229,11 @@ func (s *session) markSettled(runID string, settled protocol.Settled) {
 // waitForSettle waits for a run to settle.
 //
 // It reports the outcome when the run settles, and whether the wait ran
-// out. A session that closes while the wait is on ends the wait: the
-// caller then reads the run's outcome, if it has one.
+// out. A session that closes while the wait is on ends the wait. A run
+// that settled before the close still answers: the entry's log holds a
+// settle record only when the observer delivered the run's own event, so
+// a run that settled just before the close may have none, and the
+// session's result answers for it.
 func (s *session) waitForSettle(runID string, timeout time.Duration) (protocol.Settled, bool) {
 	deadline := time.Now().Add(timeout)
 	for {
@@ -235,6 +244,9 @@ func (s *session) waitForSettle(runID string, timeout time.Duration) (protocol.S
 		}
 		if s.closed {
 			s.mu.Unlock()
+			if result, ok := s.sess.Result(runID); ok {
+				return settledOutcome(runID, result), false
+			}
 			return protocol.Settled{}, false
 		}
 		changed := s.changed

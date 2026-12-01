@@ -412,3 +412,56 @@ func TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun(t *testing.T) {
 		t.Fatalf("the waiter got the outcome of run %q, want none for a run that never settled", settled.RunID)
 	}
 }
+
+// TestTheWaiterReadsTheOutcomeOfARunThatSettledBeforeTheClose covers a run
+// that settles just before the close, with its run.settled event still
+// undelivered: the waiter gets the run's outcome, not session_closed.
+//
+// The observer's delivery is the seam: it records nothing, so the entry's
+// log never holds the run's settle event, as an abandoned observer's
+// backlog leaves it. The session settled the run itself, so it has no
+// active run for the close to wait for; the outcome the waiter reads is
+// the run's own result.
+func TestTheWaiterReadsTheOutcomeOfARunThatSettledBeforeTheClose(t *testing.T) {
+	srv := newServer(Options{})
+	o := &observer{srv: srv}
+	o.deliver = func(*session, protocol.Event) error { return nil }
+	sess, err := poo.New(poo.Options{
+		Transport:  pootest.NewTransport(pootest.Turn{Text: "done"}),
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	}, poo.WithObserver(o))
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	entry := newSession(sess, nil)
+	srv.register(entry)
+	o.attach(entry)
+
+	runID, err := sess.Prompt(context.Background(), "go")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	result, err := sess.WaitRun(context.Background(), runID)
+	if err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	if err := srv.closeSession(entry, sourceCancelClose); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+
+	settled, timedOut := entry.waitForSettle(runID, time.Second)
+	if timedOut {
+		t.Fatal("the waiter outlived the close without a settle record")
+	}
+	if settled.RunID != runID {
+		t.Fatalf("the waiter got the outcome of run %q, want the run's own %q", settled.RunID, runID)
+	}
+	if settled.Reason != string(result.Reason) {
+		t.Fatalf("the waiter got %q, want the run's own reason %q", settled.Reason, result.Reason)
+	}
+	if settled.Detail.Source != result.Detail.Source {
+		t.Fatalf("the waiter got the outcome of source %q, want the run's own %q", settled.Detail.Source, result.Detail.Source)
+	}
+}
