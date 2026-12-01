@@ -94,6 +94,41 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 	return args
 }
 
+// NormalizeArgs coerces common RL-trained aliases ("old_string" -> "old",
+// "new_string" -> "new") when the canonical key is absent.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return raw
+	}
+	changed := false
+	if v, ok := m["old_string"]; ok {
+		if _, hasOld := m["old"]; !hasOld {
+			m["old"] = v
+			delete(m, "old_string")
+			changed = true
+		}
+	}
+	if v, ok := m["new_string"]; ok {
+		if _, hasNew := m["new"]; !hasNew {
+			m["new"] = v
+			delete(m, "new_string")
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
 // Prepare validates the arguments.
 func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
 	var a args

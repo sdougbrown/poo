@@ -14,7 +14,7 @@ description: Reference for poo's built-in tools (bash, read, edit, write, grep, 
 | `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `/bin/bash -c` |
 | `read` | `read_only` | `path` | No | Read text line ranges, images, or audio |
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
-| `write` | `side_effecting` | `path` | No | Create a new file (refuses existing files) |
+| `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
@@ -101,14 +101,14 @@ Replaces an exact string in a file, or creates a missing file when `old` is empt
 
 ## `write`
 
-Creates a new file with the given content, creating missing parent directories as needed.
+Creates a new file or overwrites an existing file with the given content, creating missing parent directories as needed.
 
 **Arguments:**
 
-- `path` (string, required): Path of the file to create.
-- `content` (string, required): File contents.
+- `path` (string, required): Path of the file to write.
+- `content` (string, required): Full file contents.
 
-`write` refuses to overwrite an existing file and directs the model to `edit`. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
+`write` writes atomically, preserves an existing file's permission mode on overwrite, and refuses directory targets. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
 
 ## `grep`
 
