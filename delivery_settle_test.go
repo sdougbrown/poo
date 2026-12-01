@@ -89,20 +89,16 @@ func deliveryEventIDs(s *poo.Session) []string {
 	return out
 }
 
-// awaitDelivered waits for the session to report an input delivered.
-//
-// The delivery's commit is its message record and the append to the view,
-// made in one step under the session's lock. The delivered event follows
-// that step, so a finalization that waits for the claim sees the released
-// claim before the event is published: the run's result promises the
-// committed delivery, and the test waits for the event itself.
-func awaitDelivered(t *testing.T, seen <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-seen:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the session never reported the input delivered")
+// eventSeqs returns the sequence numbers of the named events, in the
+// order the session published them.
+func eventSeqs(s *poo.Session, name poo.EventName) []int64 {
+	var out []int64
+	for _, ev := range s.Events() {
+		if ev.Name == name {
+			out = append(out, ev.Seq)
+		}
 	}
+	return out
 }
 
 // waitingJobSession starts a run whose background job keeps it waiting.
@@ -143,14 +139,12 @@ func deliveryTestOptions(t *testing.T, sink poo.RecordSink, observers ...poo.Obs
 func TestASteerWhoseMessageLandsDuringSettleIsDelivered(t *testing.T) {
 	sink := newDeliveryHoldSink()
 	settling := make(chan struct{})
-	delivered := make(chan struct{})
 	obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
-	obsDelivered := &eventObserver{event: poo.EventInputDelivered, seen: delivered}
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{jobCall("one", true)}},
 		{text: "the answer"},
 	})
-	s, _ := waitingJobSession(t, tr, deliveryTestOptions(t, sink, obs, obsDelivered))
+	s, _ := waitingJobSession(t, tr, deliveryTestOptions(t, sink, obs))
 
 	sent := make(chan string, 1)
 	go func() {
@@ -202,7 +196,6 @@ func TestASteerWhoseMessageLandsDuringSettleIsDelivered(t *testing.T) {
 	if len(msgs) != 1 || msgs[0].InputID != id {
 		t.Fatalf("the log's delivery messages are %+v, want one for %s", msgs, id)
 	}
-	awaitDelivered(t, delivered)
 	if got := deliveryEventIDs(s); len(got) != 1 || got[0] != id {
 		t.Errorf("the session reported %v delivered, want [%s]", got, id)
 	}
@@ -223,15 +216,13 @@ func TestASteerWhoseMessageLandsDuringSettleIsDelivered(t *testing.T) {
 func TestAFollowUpWhoseMessageLandsDuringSettleIsDelivered(t *testing.T) {
 	sink := newDeliveryHoldSink()
 	settling := make(chan struct{})
-	delivered := make(chan struct{})
 	obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
-	obsDelivered := &eventObserver{event: poo.EventInputDelivered, seen: delivered}
 	hook := &blockingBeforeSettle{started: make(chan struct{}), release: make(chan struct{})}
 	tr := scripted([]fakeResponse{
 		{text: "the first answer"},
 		{text: "the second answer"},
 	})
-	opts := deliveryTestOptions(t, sink, obs, obsDelivered)
+	opts := deliveryTestOptions(t, sink, obs)
 	opts.Transport = tr
 	opts.BeforeSettle = []poo.BeforeSettleHook{hook}
 	s := newTestSession(t, opts)
@@ -293,7 +284,6 @@ func TestAFollowUpWhoseMessageLandsDuringSettleIsDelivered(t *testing.T) {
 	if !found {
 		t.Error("the live view does not hold the follow-up's message")
 	}
-	awaitDelivered(t, delivered)
 	if got := deliveryEventIDs(s); len(got) != 1 || got[0] != id {
 		t.Errorf("the session reported %v delivered, want [%s]", got, id)
 	}
@@ -335,14 +325,12 @@ func TestAJobOrFeedWhoseMessageLandsDuringSettleIsNotRequeued(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			sink := newDeliveryHoldSink()
 			settling := make(chan struct{})
-			delivered := make(chan struct{})
 			obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
-			obsDelivered := &eventObserver{event: poo.EventInputDelivered, seen: delivered}
 			tr := scripted([]fakeResponse{
 				{calls: []poo.ToolCall{jobCall("one", true)}},
 				{text: "the answer"},
 			})
-			opts := deliveryTestOptions(t, sink, obs, obsDelivered)
+			opts := deliveryTestOptions(t, sink, obs)
 			opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
 			s, tool := waitingJobSession(t, tr, opts)
 
@@ -374,10 +362,6 @@ func TestAJobOrFeedWhoseMessageLandsDuringSettleIsNotRequeued(t *testing.T) {
 				t.Fatalf("waiting for the run: %v", err)
 			}
 			<-cancelled
-			// The close ends the log and the bus with it, and an event
-			// published afterwards is not delivered: the event this test
-			// reads is waited for before the close.
-			awaitDelivered(t, delivered)
 			// The close is the end of the log: a result that was
 			// requeued is held now.
 			if err := s.Close(); err != nil {
@@ -567,5 +551,148 @@ func TestACloseLetsADeliveryWhoseMessageLandedFinish(t *testing.T) {
 	}
 	if n := sink.count("input.dropped"); n != 0 {
 		t.Errorf("the log holds %d input.dropped records, want none", n)
+	}
+}
+
+// TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles covers the order of
+// the stream a client reads to the end: a delivery that lands while the
+// run settles is reported before that run's own run.settled. The close
+// that follows the settled run therefore still holds the delivery.
+//
+// The message write is held until the run has begun settling, and the
+// session is closed once the run has settled.
+func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
+	sink := newDeliveryHoldSink()
+	settling := make(chan struct{})
+	obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
+	hook := &blockingBeforeSettle{started: make(chan struct{}), release: make(chan struct{})}
+	tr := scripted([]fakeResponse{
+		{text: "the first answer"},
+		{text: "the second answer"},
+	})
+	opts := deliveryTestOptions(t, sink, obs)
+	opts.Transport = tr
+	opts.BeforeSettle = []poo.BeforeSettleHook{hook}
+	s := newTestSession(t, opts)
+
+	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	<-hook.started
+	id, err := s.Send("the follow-up token", poo.FollowUp)
+	if err != nil {
+		t.Fatalf("sending the follow-up: %v", err)
+	}
+	// The natural finalization is abandoned for the follow-up, and the
+	// resumed drain writes its message.
+	close(hook.release)
+	awaitSignal(t, sink.entered, "the follow-up's message at the sink")
+
+	cancelled := make(chan struct{})
+	go func() {
+		s.Cancel("probe")
+		close(cancelled)
+	}()
+	awaitSignal(t, settling, "the run to begin settling")
+	close(sink.release)
+
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	awaitSignal(t, cancelled, "the cancelled run")
+	// The close ends the log and the bus with it.
+	if err := s.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+
+	if got := deliveryEventIDs(s); len(got) != 1 || got[0] != id {
+		t.Fatalf("the closed session reported %v delivered, want [%s]", got, id)
+	}
+	delivered := eventSeqs(s, poo.EventInputDelivered)
+	settled := eventSeqs(s, poo.EventRunSettled)
+	if len(delivered) != 1 || len(settled) != 1 {
+		t.Fatalf("the stream holds %d deliveries and %d settled runs, want one of each",
+			len(delivered), len(settled))
+	}
+	if delivered[0] > settled[0] {
+		t.Errorf("the delivery took sequence %d, after the run's run.settled at %d",
+			delivered[0], settled[0])
+	}
+}
+
+// TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles covers the same
+// order for the session's own work coming back.
+func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// queue puts the result on the session's queue. It may block
+		// while the delivery's message is held.
+		queue func(s *poo.Session, tool *pootest.JobTool) error
+	}{
+		{
+			name: "job",
+			queue: func(s *poo.Session, tool *pootest.JobTool) error {
+				tool.Release()
+				return nil
+			},
+		},
+		{
+			name: "feed",
+			queue: func(s *poo.Session, tool *pootest.JobTool) error {
+				return poo.QueueFeedInput(s, "inbox", "", "the feed token")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sink := newDeliveryHoldSink()
+			settling := make(chan struct{})
+			obs := &eventObserver{event: poo.EventRunSettling, seen: settling}
+			tr := scripted([]fakeResponse{
+				{calls: []poo.ToolCall{jobCall("one", true)}},
+				{text: "the answer"},
+			})
+			opts := deliveryTestOptions(t, sink, obs)
+			opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+			s, tool := waitingJobSession(t, tr, opts)
+
+			queued := make(chan error, 1)
+			go func() { queued <- tc.queue(s, tool) }()
+			awaitSignal(t, sink.entered, "the result's message at the sink")
+
+			cancelled := make(chan struct{})
+			go func() {
+				s.Cancel("probe")
+				close(cancelled)
+			}()
+			awaitSignal(t, settling, "the run to begin settling")
+			close(sink.release)
+
+			if err := <-queued; err != nil {
+				t.Fatalf("queueing the result: %v", err)
+			}
+			if _, err := s.Wait(context.Background()); err != nil {
+				t.Fatalf("waiting for the run: %v", err)
+			}
+			awaitSignal(t, cancelled, "the cancelled run")
+			// The close is the end of the log: the delivery has to be in
+			// it, and numbered before the settle.
+			if err := s.Close(); err != nil {
+				t.Fatalf("closing the session: %v", err)
+			}
+
+			if got := deliveryEventIDs(s); len(got) != 1 {
+				t.Fatalf("the closed session reported %v delivered, want one delivery", got)
+			}
+			delivered := eventSeqs(s, poo.EventInputDelivered)
+			settled := eventSeqs(s, poo.EventRunSettled)
+			if len(delivered) != 1 || len(settled) != 1 {
+				t.Fatalf("the stream holds %d deliveries and %d settled runs, want one of each",
+					len(delivered), len(settled))
+			}
+			if delivered[0] > settled[0] {
+				t.Errorf("the delivery took sequence %d, after the run's run.settled at %d",
+					delivered[0], settled[0])
+			}
+		})
 	}
 }

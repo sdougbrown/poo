@@ -1111,9 +1111,10 @@ func (s *Session) drainInputs(run *runState, includeFollowUp bool) bool {
 
 // deliverMessageRecords carries out the delivery protocol one accepted
 // input follows: the message record, then the input.delivered record,
-// then the history append, the delivery's finish, and the delivery
-// event. The records come before the history append, so a delivery the
-// finalization abandons must not mutate the view.
+// then the finish step, which appends the message to the view, publishes
+// the delivery event and releases the claim. The records come before the
+// history append, so a delivery the finalization abandons must not mutate
+// the view.
 //
 // The message record is the delivery's commit point. Once it is in the
 // log the input has reached the model, and the delivered record only
@@ -1123,14 +1124,14 @@ func (s *Session) drainInputs(run *runState, includeFollowUp bool) bool {
 // never happened: the caller's fail hook drops a client input or puts a
 // job result back on the queue.
 //
-// finish appends the message to the view and releases the family's own
-// claim in one step, and reports whether the claim was still the
-// delivery's. A seal that already took the claim has settled the run, so
-// the view is not mutated and no delivery event follows it.
+// finish appends the message to the view, publishes the delivery event
+// and releases the family's own claim in one step. A seal that already
+// took the claim has settled the run, so the view is not mutated and the
+// input is not reported delivered.
 //
 // A feed's message is the only one whose delivery carries an origin: the
 // delivery record and the event then say where the input came from.
-func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID string, mode InputMode, note *DeliveryNote, fail func(error), finish func(Message) bool) bool {
+func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID string, mode InputMode, note *DeliveryNote, fail func(error), finish func(Message)) bool {
 	if err := s.writeDeliveryInFlight(run.ctx, run, &MessageRecord{
 		RecordMeta:   NewRecordMetaFrom("message", msg.Origin),
 		RunID:        run.id,
@@ -1160,9 +1161,20 @@ func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID stri
 		// before the claim is released, so the finalization sees it.
 		s.noteStoreError(&run.callOwner, err)
 	}
-	if !finish(msg) {
-		return true
-	}
+	finish(msg)
+	return true
+}
+
+// emitDeliveredLocked publishes the event for an input that reached the
+// model.
+//
+// The caller holds the session's lock and publishes the event in the same
+// critical section that releases the delivery's claim. The finalization
+// cannot see the release before the event has its sequence number, so it
+// publishes run.settled after it, and the close that follows the settled
+// run still holds it: a committed delivery is never numbered after its
+// own run's settle, and never dropped from the stream.
+func (s *Session) emitDeliveredLocked(run *runState, msg Message, inputID string, mode InputMode) {
 	payload := map[string]any{
 		"run_id":   run.id,
 		"input_id": inputID,
@@ -1172,7 +1184,6 @@ func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID stri
 		payload["origin"] = string(msg.Origin)
 	}
 	s.events.emit(EventInputDelivered, payload)
-	return true
 }
 
 // deliverInput appends one input's message to the model's view and
@@ -1202,8 +1213,8 @@ func (s *Session) deliverInput(run *runState, input queuedInput) bool {
 			s.noteStoreError(&run.callOwner, err)
 		}
 	}
-	return s.deliverMessageRecords(run, msg, input.id, input.mode, note, fail, func(msg Message) bool {
-		return s.finishDelivery(run, input, msg)
+	return s.deliverMessageRecords(run, msg, input.id, input.mode, note, fail, func(msg Message) {
+		s.finishDelivery(run, input, msg)
 	})
 }
 
@@ -1330,14 +1341,14 @@ func runSettledLocked(run *runState) bool {
 	return run.sealed || run.committed
 }
 
-// finishDelivery appends a delivered message and releases the input's
-// in-flight claim.
+// finishDelivery appends a delivered message, publishes the delivery
+// event and releases the input's in-flight claim.
 //
-// The append and the release are one step under the lock, so the
-// finalization either sees the message in the view before it takes the
-// claim, or takes the claim and leaves the settled run's view alone. It
-// reports whether the claim was still the delivery's.
-func (s *Session) finishDelivery(run *runState, input queuedInput, msg Message) bool {
+// The append, the event and the release are one step under the lock, so
+// the finalization either sees the message in the view and the event
+// published before it takes the claim, or takes the claim and leaves the
+// settled run's view alone.
+func (s *Session) finishDelivery(run *runState, input queuedInput, msg Message) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range run.delivering {
@@ -1349,14 +1360,14 @@ func (s *Session) finishDelivery(run *runState, input queuedInput, msg Message) 
 			// write outlived its wait. The message is in the log; a
 			// settled run is not mutated, and a load reads the message.
 			run.delivering = append(run.delivering[:i], run.delivering[i+1:]...)
-			return false
+			return
 		}
 		s.appendMessagesLocked(msg)
+		s.emitDeliveredLocked(run, msg, input.id, input.mode)
 		run.delivering = append(run.delivering[:i], run.delivering[i+1:]...)
 		s.signalWorkLocked(&run.callOwner)
-		return true
+		return
 	}
-	return false
 }
 
 // abandonDelivery moves an in-flight delivery to the inputs the
