@@ -15,11 +15,14 @@ import (
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
-// TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream covers the endpoint
-// that answers with keep-alives while the model produces nothing: the bytes
-// keep the idle timeout quiet, and the progress bound fails the attempt as a
-// retryable network error.
-func TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream(t *testing.T) {
+// hangGuard bounds a test whose stream never ends by itself. It is far past
+// the progress bound, so it only ends a run in which the bound did not fire.
+const hangGuard = 30 * time.Second
+
+// openKeepAliveStream opens a stream that sends keep-alive comments until
+// the request ends.
+func openKeepAliveStream(t *testing.T) *lineReader {
+	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
@@ -38,9 +41,11 @@ func TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream(t *testing.T) {
 			}
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 
-	reader, err := support.OpenStream(context.Background(), support.OpenOptions[*lineReader]{
+	ctx, cancel := context.WithTimeout(context.Background(), hangGuard)
+	t.Cleanup(cancel)
+	reader, err := support.OpenStream(ctx, support.OpenOptions[*lineReader]{
 		Client:          srv.Client(),
 		IdleTimeout:     time.Minute,
 		ProgressTimeout: 150 * time.Millisecond,
@@ -52,9 +57,18 @@ func TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenStream failed: %v", err)
 	}
-	defer reader.Close()
+	t.Cleanup(func() { reader.Close() })
+	return reader
+}
 
-	_, err = reader.Next()
+// TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream covers the endpoint
+// that answers with keep-alives while the model produces nothing: the bytes
+// keep the idle timeout quiet, and the progress bound fails the attempt as a
+// retryable network error.
+func TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream(t *testing.T) {
+	reader := openKeepAliveStream(t)
+
+	_, err := reader.Next()
 	var pe *poo.ProviderError
 	if !errors.As(err, &pe) || pe.Kind != poo.ProviderKindNetwork {
 		t.Fatalf("Next failed with %v, want a retryable network failure", err)

@@ -148,6 +148,11 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		if ev, ok := support.Take(&r.pending); ok {
 			return ev, nil
 		}
+		// The message named its own end, so the stream is over whether or
+		// not the endpoint closes the connection behind it.
+		if r.done {
+			return r.close()
+		}
 	}
 }
 

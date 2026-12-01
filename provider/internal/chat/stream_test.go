@@ -79,3 +79,33 @@ func TestAStreamErrorNamingOnlyMaxTokensKeepsItsClass(t *testing.T) {
 		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindServer)
 	}
 }
+
+// TestEveryChunkIsProgress covers the progress bound's mark: a chunk the
+// endpoint sends restarts the bound, and a keep-alive comment does not.
+func TestEveryChunkIsProgress(t *testing.T) {
+	body := ": keep-alive\n\n" +
+		`data: {"choices":[{"index":0,"delta":{"content":"hi"}}]}` + "\n\n" +
+		": keep-alive\n\n" +
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+
+	marks := 0
+	reader := chat.NewReader(support.Stream{
+		Body:     io.NopCloser(strings.NewReader("")),
+		Reader:   bufio.NewReader(strings.NewReader(body)),
+		Context:  context.Background(),
+		Parent:   context.Background(),
+		Progress: func() { marks++ },
+	}, chat.ReaderOptions{})
+	for {
+		if _, err := reader.Next(); err != nil {
+			if !errors.Is(err, io.EOF) {
+				t.Fatalf("the stream ended with %v, want a clean end", err)
+			}
+			break
+		}
+	}
+	if marks != 2 {
+		t.Errorf("the stream marked progress %d times, want 2: one for each chunk", marks)
+	}
+}
