@@ -752,8 +752,9 @@ func (s *Session) Cancel(source string) {
 // session never had, is left alone, and the run that replaced it keeps
 // running: the run is taken under the lock and the finalization names
 // that run, so a settle and a replacement in between cannot redirect
-// the cancel. It reports whether it ended a run.
-func (s *Session) CancelRun(runID string, source ...string) bool {
+// the cancel. The source names what asked for the cancel, as Cancel's
+// does. It reports whether it ended a run.
+func (s *Session) CancelRun(runID, source string) bool {
 	s.mu.Lock()
 	run := s.run
 	if run != nil && run.id != runID {
@@ -763,11 +764,7 @@ func (s *Session) CancelRun(runID string, source ...string) bool {
 	if run == nil {
 		return false
 	}
-	named := ""
-	if len(source) > 0 {
-		named = source[0]
-	}
-	s.cancelRun(run, cancelSource(named))
+	s.cancelRun(run, cancelSource(source))
 	return true
 }
 
