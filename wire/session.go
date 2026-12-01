@@ -214,8 +214,8 @@ type observer struct {
 	mu sync.Mutex
 	// entry is the session the events belong to.
 	entry *session
-	// pending holds the events that arrived before the session was
-	// registered.
+	// pending holds the events that arrived before the observer was
+	// attached, and those that arrive while the attach sends them.
 	pending []protocol.Event
 }
 
@@ -256,8 +256,8 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 // The session becomes live only once every waiting event is sent. An
 // event that arrives while the earlier ones are going out waits behind
 // them, so the session's log and the client read the events in sequence
-// order. The sends happen outside the lock: the next event is never
-// held up by the client's queue, only ordered behind the earlier ones.
+// order. The sends happen outside the lock, so the observer's delivery
+// goroutine is never blocked behind the attach: it only queues behind it.
 func (o *observer) attach(entry *session) {
 	for {
 		o.mu.Lock()
