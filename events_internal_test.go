@@ -111,7 +111,8 @@ func (o *abandoningObserver) Seen() []int64 {
 
 // TestACatchUpReadsALogLongerThanOnePage covers the bounded read: a
 // catch-up copies the log a page at a time, and it takes as many reads as
-// the log needs, in order, once each.
+// the log needs, in order, once each. A read never copies more than a
+// page, so an emit never waits behind the whole tail.
 func TestACatchUpReadsALogLongerThanOnePage(t *testing.T) {
 	restoreBuffer := observerBuffer
 	// One buffered event is enough: the event stays in the buffer while
@@ -134,6 +135,11 @@ func TestACatchUpReadsALogLongerThanOnePage(t *testing.T) {
 	published := catchUpPage + 50
 	for i := 0; i < published; i++ {
 		b.emit(EventFeedStarted, nil)
+	}
+	// A read of a log longer than a page stops at the page, so no read
+	// copies the whole tail.
+	if got := len(b.eventsAfter(0, catchUpPage)); got != catchUpPage {
+		t.Fatalf("a page read copied %d of the %d published events, want %d", got, published, catchUpPage)
 	}
 	slot.catchUp()
 
