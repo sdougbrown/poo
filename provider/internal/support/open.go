@@ -51,6 +51,9 @@ type OpenOptions[T Reader] struct {
 	// Timeout bounds the whole request, streaming included. Zero applies no
 	// bound beyond the caller's context.
 	Timeout time.Duration
+	// IdleTimeout bounds the silence between bytes on an open stream. Zero
+	// uses DefaultIdleTimeout; a negative value disables the idle timeout.
+	IdleTimeout time.Duration
 	// Classify reads a failure the send reported. A nil Classify is
 	// ClassifyTransportError with the caller's context and the request's.
 	//
@@ -130,15 +133,16 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	// first byte tells the two apart, so the stream is not buffered and the
 	// time to the first token measures the endpoint's latency rather than the
 	// reader's.
-	br := bufio.NewReader(resp.Body)
+	body := newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout))
+	br := bufio.NewReader(body)
 	first, err := PeekFirstByte(br)
 	if err != nil {
-		resp.Body.Close()
+		body.Close()
 		release()
-		return zero, &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+		return zero, ClassifyTransportError(parent, ctx, err)
 	}
 	if first == '{' {
-		defer resp.Body.Close()
+		defer body.Close()
 		defer release()
 		limit := opts.Limit
 		if limit <= 0 {
@@ -146,7 +150,7 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 		}
 		errBody, err := io.ReadAll(io.LimitReader(br, limit))
 		if err != nil {
-			return zero, &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+			return zero, ClassifyTransportError(parent, ctx, err)
 		}
 		if perr, ok := ErrorInBody(errBody, resp.StatusCode, resp.Header); ok {
 			return zero, perr
@@ -159,7 +163,7 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	}
 
 	return opts.Build(Stream{
-		Body:    resp.Body,
+		Body:    body,
 		Reader:  br,
 		Context: ctx,
 		Parent:  parent,
