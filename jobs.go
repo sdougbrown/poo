@@ -69,7 +69,7 @@ const (
 // The texts the plan fixes.
 const (
 	// StartedText is the model-facing text of a call that became a job.
-	StartedText = "[started job %s · %s; its result arrives as a message, and ending your turn is how you wait]"
+	StartedText = "[started job %s · %s; it keeps running after this turn ends. Its result arrives as a message and starts your next turn. If nothing else is left to do, end your turn now instead of sleeping or polling]"
 	// TooManyJobsText is the model-facing text of a call that found no
 	// free job slot.
 	TooManyJobsText = "too many jobs running; cancel one or end your turn: a job's result arrives as a message"

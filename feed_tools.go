@@ -129,7 +129,7 @@ func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) 
 		state = "is already running"
 	}
 	label, _ := FeedInstance(Origin(instance))
-	text := fmt.Sprintf("The feed %s %s, and the jobs tool lists it as %s.", label, state, instance)
+	text := fmt.Sprintf("The feed %s %s, and the jobs tool lists it as %s. Its messages arrive as the feed emits them. If nothing else is left to do, end your turn to wait for them instead of sleeping or polling.", label, state, instance)
 	// The call's result says what the prompt did, so a model that set one
 	// knows the filter is the one it wrote, and not the manifest's.
 	if p.prompt != nil {
