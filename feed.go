@@ -1706,10 +1706,12 @@ func checkFeedPrompt(spec FeedSpec, hasDecider bool, prompt FeedFilterPrompt, ha
 // checkFeedScope validates a subscription's scope against the feed's
 // declared schema and returns the values the instance runs with.
 //
-// The schema is the whole of what the call may choose: a field the feed
-// did not declare, a declared field the call leaves out, and a value the
-// field's pattern refuses are all refusals. A feed that declares no scope
-// takes none, and a call that passes one is refused rather than ignored.
+// The schema is the whole of what the call may choose. A field the feed did
+// not declare, a declared field the call leaves out, and a value the field's
+// pattern refuses are all refusals. A feed that sets ValidateScope can also
+// refuse values the schema alone admits, such as a schedule that does not
+// fire. A feed that declares no scope takes none, and a call that passes one
+// is refused rather than ignored.
 func checkFeedScope(spec FeedSpec, scope map[string]string) (map[string]string, error) {
 	if len(spec.Scope) == 0 {
 		if len(scope) != 0 {

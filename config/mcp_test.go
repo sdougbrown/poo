@@ -257,9 +257,9 @@ func theDefaultMCPFeed(t *testing.T, pooDir string) string {
 // TestASelectedResourceFeedShapesTheProfileTools covers the tool side of
 // the counting: a selected server's resource feed is a feed the session
 // runs, so a profile that offers no background tool of its own still offers
-// the job tools — but the feed is one the session starts beside itself, not
-// one the model subscribes to, so the subscribe tool stays out. The
-// optional-feed side of the contract is feeds_optional_test.go's.
+// the job tools. The resource feed itself is never optional, and the core's
+// timer is what keeps the subscribe tool offered. The optional-feed side of
+// the contract is feeds_optional_test.go's.
 func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
 	resourceFeeds := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
 		"inbox": map[string]any{"resource": "avenor://inbox"},

@@ -859,15 +859,32 @@ func (r *Runtime) checkHookProbes() error {
 	return nil
 }
 
-// coreFeeds returns the feeds the core itself offers every session. It
-// maps each name to whether the model may start it. The timer is the one
-// today.
+// coreFeed is one feed the core itself offers every session.
+type coreFeed struct {
+	// spec is the feed's declaration.
+	spec poo.FeedSpec
+	// command reports that the feed starts a process or a server, so the
+	// session needs an executor for it. The timer is native.
+	command bool
+}
+
+// coreFeedSpecs returns the feeds the core itself offers every session.
 //
-// The session and the profile listing both read this map. A future
-// condition on a core feed lands in one place and keeps their tools in
-// step.
+// The list is the single owner of a core feed. The session's feed names,
+// the feed specs the session runs, and the executor requirement all derive
+// from it. A future core feed is added here once.
+func (r *Runtime) coreFeedSpecs() []coreFeed {
+	return []coreFeed{{spec: poo.TimerFeed(), command: false}}
+}
+
+// coreFeeds returns the feeds the core itself offers every session, by
+// name and whether the model may start them.
 func (r *Runtime) coreFeeds() map[string]bool {
-	return map[string]bool{poo.TimerFeedName: true}
+	feeds := make(map[string]bool)
+	for _, core := range r.coreFeedSpecs() {
+		feeds[core.spec.Name] = core.spec.Optional
+	}
+	return feeds
 }
 
 // sessionFeeds returns the feeds the session runs. They are the feed
@@ -904,9 +921,14 @@ func (r *Runtime) hasFeeds() bool {
 }
 
 // hasCommandFeeds reports whether the session runs a feed that starts a
-// command or a server. The core's timer is native, so it needs no
-// executor, and a build that offers only the timer stays executor-free.
+// command or a server. A core feed says whether it does; the timer is
+// native. A build that offers only the timer stays executor-free.
 func (r *Runtime) hasCommandFeeds() bool {
+	for _, core := range r.coreFeedSpecs() {
+		if core.command {
+			return true
+		}
+	}
 	if r.Feeds.Len() > 0 {
 		return true
 	}
@@ -2833,7 +2855,8 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 	// the binary that reaches here with no executor has already failed
 	// there.
 	lookup := exec.Lookup(r.Env)
-	specs := make([]poo.FeedSpec, 0, r.Feeds.Len()+1)
+	core := r.coreFeedSpecs()
+	specs := make([]poo.FeedSpec, 0, r.Feeds.Len()+len(core))
 	for _, spec := range r.Feeds.Specs() {
 		onIdle, err := onIdleOf(spec.OnIdle)
 		if err != nil {
@@ -2891,9 +2914,11 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 			},
 		})
 	}
-	// The timer is the core's own runner, so it needs neither the
-	// executor nor a manifest path.
-	specs = append(specs, poo.TimerFeed())
+	// The core's own feeds carry their own runners, so they need neither
+	// the executor nor a manifest path.
+	for _, feed := range core {
+		specs = append(specs, feed.spec)
+	}
 	r.Options.Feeds = specs
 	return nil
 }

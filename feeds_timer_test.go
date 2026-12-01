@@ -124,3 +124,48 @@ func TestTheTimerFeedRefusesAnUnreadableSchedule(t *testing.T) {
 		t.Errorf("the refusal is %q, want it to name the schedule that never arrives", results[0].Text)
 	}
 }
+
+func TestTheTimerFeedStopsWhenCancelled(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{subscribeCall("c1", poo.TimerFeedName, map[string]string{"schedule": "5m"})}},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	clock := &timerClock{
+		now:   time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC),
+		waits: make(chan time.Duration, 2),
+		ticks: make(chan time.Time, 1),
+	}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		poo.WithFeeds(poo.TimerFeedForTest(clock.Now, clock.After)))
+	runSession(t, s, "start the timer")
+	waitRecords(t, sink, "feed.started", 1)
+
+	// The timer is waiting for its first interval. Cancel it without
+	// firing a tick: the Run path must take ctx.Done and return.
+	select {
+	case <-clock.waits:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the timer did not wait for its interval")
+	}
+	if err := s.CancelJob(string(poo.FeedOrigin(poo.TimerFeedName + "[schedule=5m]"))); err != nil {
+		t.Fatalf("cancelling the timer: %v", err)
+	}
+	waitRecords(t, sink, "feed.ended", 1)
+
+	ended := feedEnd(sink.allRecords(), 1)
+	if ended.Outcome != poo.FeedCancelled {
+		t.Errorf("the timer ended %q, want %q", ended.Outcome, poo.FeedCancelled)
+	}
+	if ended.RestartInMS != 0 {
+		t.Errorf("the cancelled timer schedules a restart in %dms, want none", ended.RestartInMS)
+	}
+	select {
+	case <-clock.ticks:
+		t.Fatal("the timer fired after it was cancelled")
+	default:
+	}
+	if jobs := s.Jobs(); len(jobs) != 0 {
+		t.Errorf("the session still lists the cancelled timer: %v", jobs)
+	}
+}
