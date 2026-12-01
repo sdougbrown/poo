@@ -176,47 +176,18 @@ func (s *session) isClosed() bool {
 	return s.closing || s.closed
 }
 
-// recordSettledFromLog hands the waiters the settle record of a run from
-// the session's own event log.
+// awaitSettled waits for a run to settle, and records the outcome it
+// commits.
 //
-// The entry's log holds what the observer delivered, and an observer the
-// close abandoned leaves the tail of the session's log undelivered. The
-// session's log holds every event, so the close reads the run's settle
-// record from there, and the waiters get the run's outcome instead of a
-// refusal. It reports whether the record was there.
-func (s *session) recordSettledFromLog(runID string) bool {
-	for _, ev := range s.sess.Events() {
-		if ev.Name != poo.EventRunSettled {
-			continue
-		}
-		if id, _ := ev.Payload["run_id"].(string); id != runID {
-			continue
-		}
-		settled, ok := settledOf(protocol.Event{Payload: ev.Payload})
-		if !ok {
-			continue
-		}
-		s.markSettled(runID, settled)
-		return true
-	}
-	return false
-}
-
-// awaitSettled waits for a run another goroutine is finalizing, and
-// records the outcome that run commits.
-//
-// The result is committed before the run.settled event is published, so
-// a waiter that is released holds the outcome the event would have
-// carried. A wait that runs out records nothing: the run is then still
-// going, and its waiter is told the session is closed.
+// The result is committed in the same critical section that publishes the
+// run.settled event, so WaitRun answers at once whether the entry's log
+// holds that event or not. A wait that runs out records nothing: the run
+// is then still going, and its waiter is told the session is closed.
 func (s *session) awaitSettled(runID string, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	if _, err := s.sess.WaitRun(ctx, runID); err != nil {
-		return
-	}
-	result, ok := s.sess.Result(runID)
-	if !ok {
+	result, err := s.sess.WaitRun(ctx, runID)
+	if err != nil {
 		return
 	}
 	s.markSettled(runID, protocol.Settled{
@@ -475,11 +446,11 @@ func (s *server) closeSession(entry *session, source string) error {
 	closeErr := entry.sess.Close()
 	// The waiters are released with the run's outcome, not with a
 	// refusal. A run the close finalized itself published its run.settled
-	// event before the bus stopped, so the close reads the record from the
-	// session's log. A run another goroutine is finalizing publishes its
-	// event after the bus stops, where it no longer reaches the log, so
-	// the close waits for the run's result instead and records that.
-	if runID != "" && !entry.recordSettledFromLog(runID) {
+	// event before the bus stopped, and a run another goroutine is
+	// finalizing publishes its event after the bus stops, where it no
+	// longer reaches the log. The run's result answers in both cases, so
+	// the close reads that rather than the event.
+	if runID != "" {
 		entry.awaitSettled(runID, settleWait)
 	}
 	// The extension build says goodbye in a way of its own.

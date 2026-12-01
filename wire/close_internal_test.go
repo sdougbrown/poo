@@ -36,19 +36,19 @@ func (t *holdingTransport) Fork(ctx context.Context, prev poo.Rendered, appended
 }
 
 // TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered covers a
-// wire observer that delivered nothing: the events a close leaves
-// undelivered stay out of the entry's log, so the settle record the
-// waiters need comes from the session's own log instead.
+// wire observer that delivered nothing: the events a close produces stay
+// out of the entry's log, and the waiter still gets the run's outcome
+// because the close reads it from the session's result.
 //
 // The observer's delivery is the seam: it takes every event and records
 // none, which is the state an observer abandoned at the close budget
 // leaves behind. The close must then release the waiters with the run's
 // outcome, and it must do so without waiting on the observer.
 func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T) {
-	// The close reads the record from the session's own log, so it never
-	// spends the wait. The wait is shortened to what a regression costs:
-	// the wait then ends without a settle record, and the assertions below
-	// fail on the outcome instead of on a wall-clock bound.
+	// The close reads the run's result, so it never spends the wait. The
+	// wait is shortened to what a regression costs: the wait then ends
+	// without a settle record, and the assertions below fail on the
+	// outcome instead of on a wall-clock bound.
 	restoreWait := settleWait
 	settleWait = 100 * time.Millisecond
 	defer func() { settleWait = restoreWait }()
