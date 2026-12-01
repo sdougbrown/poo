@@ -89,6 +89,12 @@ type observerSlot struct {
 // before it takes the rest from the bus's log.
 const DefaultObserverBuffer = 1024
 
+// catchUpPage is how many events one catch-up read copies at a time.
+//
+// A read holds the bus's lock, so a page bounds how long an emit waits
+// behind it.
+const catchUpPage = 256
+
 // observerBuffer is the buffer a new observer gets.
 //
 // It is the default unless a test shortens it.
@@ -243,18 +249,18 @@ func (s *observerSlot) catchUpIfBehind() {
 // order.
 //
 // The events come from the bus's retained log, which holds every event
-// the bus published. The tail is copied under the bus's lock and handed
-// over outside it, so a slow observer never holds an emit up and a
-// catch-up never copies the whole log. The behind flag is cleared before
-// each read rather than after it: an emit that landed between a read and
-// a later clear would lose the wake-up it set, while an emit after this
+// the bus published. Each read copies at most one page of the log under
+// the bus's lock and hands it over outside it, so an emit never waits
+// behind a copy of the whole tail. The behind flag is cleared before each
+// read rather than after it: an emit that landed between a read and a
+// later clear would lose the wake-up it set, while an emit after this
 // clear either shows up in the read or sets the flag again.
 func (s *observerSlot) catchUp() {
 	for {
 		s.mu.Lock()
 		s.behind = false
 		s.mu.Unlock()
-		events := s.bus.eventsAfter(s.next - 1)
+		events := s.bus.eventsAfter(s.next-1, catchUpPage)
 		if len(events) == 0 {
 			return
 		}
@@ -342,11 +348,12 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 	return ev
 }
 
-// eventsAfter returns the events published after a sequence number.
+// eventsAfter returns at most max events published after a sequence
+// number.
 //
-// The copy is the log's tail only: a catch-up reads what it missed, not
-// the whole log.
-func (b *eventBus) eventsAfter(seq int64) []Event {
+// The copy is a page of the log's tail, so a catch-up reads a long log in
+// bounded steps and an emit never waits behind a copy of the whole tail.
+func (b *eventBus) eventsAfter(seq int64, max int) []Event {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if seq < 0 {
@@ -355,7 +362,11 @@ func (b *eventBus) eventsAfter(seq int64) []Event {
 	if seq >= int64(len(b.log)) {
 		return nil
 	}
-	return append([]Event(nil), b.log[seq:]...)
+	end := seq + int64(max)
+	if end > int64(len(b.log)) {
+		end = int64(len(b.log))
+	}
+	return append([]Event(nil), b.log[seq:end]...)
 }
 
 // setDropReporter sets the writer of the dropped-observer records.

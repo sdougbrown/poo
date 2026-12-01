@@ -71,6 +71,45 @@ func (o *emittingObserver) Seen() []int64 {
 	return seqs
 }
 
+// TestACatchUpReadsALogLongerThanOnePage covers the bounded read: a
+// catch-up copies the log a page at a time, and it takes as many reads as
+// the log needs, in order, once each.
+func TestACatchUpReadsALogLongerThanOnePage(t *testing.T) {
+	restoreBuffer := observerBuffer
+	// One buffered event is enough: the event stays in the buffer while
+	// every event after it fills the log.
+	observerBuffer = 1
+	defer func() { observerBuffer = restoreBuffer }()
+
+	b := newEventBus(nil)
+	t.Cleanup(func() {
+		close(b.reportDone)
+		<-b.reporterDone
+	})
+	observer := &gatedObserver{gate: make(chan struct{})}
+	close(observer.gate)
+	slot := b.newObserverSlot(observer)
+	b.mu.Lock()
+	b.observers = append(b.observers, slot)
+	b.mu.Unlock()
+
+	published := catchUpPage + 50
+	for i := 0; i < published; i++ {
+		b.emit(EventFeedStarted, nil)
+	}
+	slot.catchUp()
+
+	seen := observer.Seen()
+	if len(seen) != published {
+		t.Fatalf("the catch-up handed over %d of the %d events, want all", len(seen), published)
+	}
+	for i, ev := range seen {
+		if ev.Seq != int64(i+1) {
+			t.Fatalf("the catch-up handed over sequence %d at position %d, want %d", ev.Seq, i, i+1)
+		}
+	}
+}
+
 // TestACatchUpFillsTheGapAndSkipsTheDuplicates covers the two paths a
 // buffer with a hole leaves, in the order the slot's goroutine takes them.
 //
