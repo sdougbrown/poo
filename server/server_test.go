@@ -1244,6 +1244,38 @@ func TestAServedSessionPublishesItsPersistenceMode(t *testing.T) {
 		t.Fatalf("releasing the store: %v", err)
 	}
 
+	// A request that names no mode gets the process's own, and the session
+	// publishes that rather than an empty identity.
+	defaulted, info, err := srv.Create(ctx, protocol.CreateParams{SessionDir: t.TempDir()}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating a session in the process's own mode: %v", err)
+	}
+	if got := defaulted.LiveState().Session.Mode; got != "durable" {
+		t.Errorf("a session created without a mode publishes %q, want the process's durable mode", got)
+	}
+	if err := defaulted.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
+	// A durable process serves an ephemeral session too, and the session
+	// publishes the mode its own header names rather than the process's.
+	plain, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "ephemeral"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating an ephemeral session: %v", err)
+	}
+	if got := plain.LiveState().Session.Mode; got != "ephemeral" {
+		t.Errorf("an ephemeral session publishes the mode %q, want ephemeral", got)
+	}
+	if err := plain.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
 	loaded, info, err := srv.Load(ctx, protocol.LoadParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
 	if err != nil {
 		t.Fatalf("loading the session: %v", err)

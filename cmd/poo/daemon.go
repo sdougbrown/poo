@@ -191,7 +191,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 		return exit{operationalExitCode}
 	} else {
 		created := runtime.CreatedRecord(mode, workDir, sessionID)
-		sess, err = runtime.CreateSession(ctx, store, created, poo.WithOpening(mode))
+		sess, err = runtime.CreateSession(ctx, store, created)
 		if err != nil {
 			_ = store.Close()
 			fmt.Fprintf(stderr, "poo daemon: %v\n", err)

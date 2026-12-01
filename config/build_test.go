@@ -1866,6 +1866,70 @@ func TestTheSessionWorksInTheDirectoryItsHeaderNames(t *testing.T) {
 	}
 }
 
+// TestCreateSessionPublishesTheModeItsHeaderNames covers the one source of a
+// session's opening mode: the header the caller created the session with. A
+// process in the logged mode serves an ephemeral session too, so the header is
+// what says how this session's records are kept, and an option a consumer
+// passes cannot move it.
+func TestCreateSessionPublishesTheModeItsHeaderNames(t *testing.T) {
+	dir := t.TempDir()
+	settings, err := config.Parse([]byte(theModelSettings+"session:\n  dir: "+dir+"\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	defer runtime.Store.Close()
+	if runtime.SessionMode != "logged" {
+		t.Fatalf("the process runs in the %q mode, want the logged mode the settings leave", runtime.SessionMode)
+	}
+
+	created := func(id string) *poo.SessionCreatedRecord {
+		return &poo.SessionCreatedRecord{
+			RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+				SessionID:  id,
+				Mode:       "ephemeral",
+				CreatedAt:  "2026-10-22T12:00:00Z",
+				WorkingDir: t.TempDir(),
+
+				Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+				ContextLimit: 32768},
+		}
+	}
+	open := func() session.Store {
+		t.Helper()
+		store, err := runtime.OpenStore("ephemeral", "")
+		if err != nil {
+			t.Fatalf("opening the store: %v", err)
+		}
+		return store
+	}
+
+	store := open()
+	sess, err := runtime.CreateSession(context.Background(), store, created("mode-1"))
+	if err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	defer store.Close()
+	defer sess.Close()
+	if got := sess.LiveState().Session.Mode; got != "ephemeral" {
+		t.Errorf("the session publishes the mode %q, want the ephemeral mode its header names", got)
+	}
+
+	// The caller's options come first, so the header's mode is the one that
+	// stands: the factory names the mode rather than trusting each call site to
+	// pass the same string.
+	second := open()
+	moved, err := runtime.CreateSession(context.Background(), second, created("mode-2"), poo.WithOpening("durable"))
+	if err != nil {
+		t.Fatalf("creating the session with an opening option: %v", err)
+	}
+	defer second.Close()
+	defer moved.Close()
+	if got := moved.LiveState().Session.Mode; got != "ephemeral" {
+		t.Errorf("a session opened with the option %q publishes the mode %q, want the header's ephemeral mode", "durable", got)
+	}
+}
+
 // The permission policy is the core's, and the chain is the askers'.
 var _ perm.Asker = (*perm.WireAsker)(nil)
 
