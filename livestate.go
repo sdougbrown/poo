@@ -624,8 +624,13 @@ func liveList[V any](rows []V) []V {
 	return rows
 }
 
-// liveTx collects the live-state changes one owner makes under the session's
-// lock.
+// liveTx collects the live-state changes one operation makes under the
+// session's lock.
+//
+// A transaction belongs to the operation that opened it: a helper that
+// contributes to the same operation is handed the operation's transaction
+// rather than opening one, so the operation publishes once and no unrelated
+// owner ever joins it.
 //
 // A stage closure runs with the bus's lock held at the commit, so it must not
 // call out: it takes the values it was given and changes the state, and
@@ -653,9 +658,8 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 // stageFeedValue stages one state feed's value.
 //
 // The value is copied here, before it is staged: a feed writes its next line
-// into its own buffer as soon as the call returns, and a batch publishes later
-// still, so the state takes the bytes at the call rather than reading the
-// feed's buffer at the commit.
+// into its own buffer as soon as the call returns, so the state takes the
+// bytes at the call rather than reading the feed's buffer at the commit.
 //
 // A value over the bound, or one that is not JSON, is refused rather than cut
 // or handed on, and the caller must handle the refusal: a feed whose value the
@@ -666,9 +670,7 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 // A session carries values for liveFeedValuesKept state feeds. A feed that
 // already holds one keeps its slot, so an update always lands; a feed that
 // asks for a slot after them is refused, and its row carries the reason. The
-// slot count is what the state carries now: values a batch stages for several
-// feeds at once are counted when the batch commits, and the bound there is the
-// last guard.
+// slot count is what the state carries now.
 func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at string) error {
 	if len(value) > liveValueMax {
 		return errLiveValueTooLarge
@@ -721,68 +723,16 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 
 // commit publishes everything the transaction staged as one revision.
 //
-// The caller holds the session's lock. A transaction that staged nothing
-// publishes nothing, and one that commits inside a batch joins the batch
-// instead: the batch is what the session publishes, once, when it ends.
+// The caller holds the session's lock. A transaction covers one operation: it
+// is opened by the owner that makes the change, and a helper that contributes
+// to the same operation is given it rather than opening one of its own. A
+// transaction that staged nothing publishes nothing.
 func (tx *liveTx) commit() {
 	if len(tx.staged) == 0 {
 		return
 	}
-	s := tx.s
-	if s.liveBatchOpen {
-		s.liveBatchStaged = append(s.liveBatchStaged, tx.staged...)
-		tx.staged = nil
-		return
-	}
-	s.events.commitLive(tx.staged)
+	tx.s.events.commitLive(tx.staged)
 	tx.staged = nil
-}
-
-// beginLiveBatch opens a batch, so the owners of one logical operation publish
-// it once.
-//
-// The caller does not hold the session's lock. A batch does not nest: a second
-// batch waits for the first to end, and that is also why a batch begun inside a
-// batch by the goroutine that holds it deadlocks rather than panicking.
-func (s *Session) beginLiveBatch() {
-	s.liveBatchMu.Lock()
-	s.mu.Lock()
-	s.liveBatchOpen = true
-	s.mu.Unlock()
-}
-
-// endLiveBatch closes the batch and publishes everything it holds as one
-// revision.
-//
-// The caller does not hold the session's lock, and is the caller that began the
-// batch. Ending a batch that is not open is a programming error, and it panics.
-func (s *Session) endLiveBatch() {
-	s.mu.Lock()
-	if !s.liveBatchOpen {
-		s.mu.Unlock()
-		s.liveBatchMu.Unlock()
-		panic("poo: endLiveBatch without beginLiveBatch")
-	}
-	s.liveBatchOpen = false
-	staged := s.liveBatchStaged
-	s.liveBatchStaged = nil
-	if len(staged) != 0 {
-		s.events.commitLive(staged)
-	}
-	s.mu.Unlock()
-	s.liveBatchMu.Unlock()
-}
-
-// withLiveBatch runs fn as one batch, and publishes everything fn staged as one
-// revision when it returns.
-//
-// A batch holds back every other owner's publication until it ends, so fn is an
-// operation's own critical section: it stages the changes the operation makes
-// and returns, and it does not wait for anything.
-func (s *Session) withLiveBatch(fn func() error) error {
-	s.beginLiveBatch()
-	defer s.endLiveBatch()
-	return fn()
 }
 
 // commitLive applies one transaction's staged changes as a single revision and

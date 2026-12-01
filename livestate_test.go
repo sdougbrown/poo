@@ -195,43 +195,6 @@ func indexOf(tuples []liveTuple, want liveTuple) int {
 	return -1
 }
 
-// TestALiveBatchSpansSeveralOwners checks that two owners' transactions
-// inside one batch publish once, with no intermediate snapshot.
-func TestALiveBatchSpansSeveralOwners(t *testing.T) {
-	s := liveStateSession(t)
-	base, _ := s.LiveStateChanged()
-
-	poo.BeginLiveBatch(s)
-	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
-		stage(func(l *poo.LiveState) { l.Model.Reasoning = "high" })
-	})
-	if rev, _ := s.LiveStateChanged(); rev != base {
-		t.Fatalf("the first owner's transaction published revision %d inside the batch, want the revision %d it started at", rev, base)
-	}
-	if got := s.LiveState().Model.Reasoning; got == "high" {
-		t.Fatalf("the first owner's change is visible inside the batch, before the batch ends")
-	}
-
-	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
-		stage(func(l *poo.LiveState) { l.Admission = "busy" })
-	})
-	if rev, _ := s.LiveStateChanged(); rev != base {
-		t.Fatalf("the second owner's transaction published revision %d inside the batch, want the revision %d it started at", rev, base)
-	}
-	if snapshot := s.LiveState(); snapshot.Admission == "busy" {
-		t.Fatalf("the batch let an intermediate snapshot through: the state shows the second owner's change before the batch ended")
-	}
-
-	poo.EndLiveBatch(s)
-	if rev, _ := s.LiveStateChanged(); rev != base+1 {
-		t.Fatalf("the batch published %d revisions, want one", rev-base)
-	}
-	snapshot := s.LiveState()
-	if snapshot.Admission != "busy" || snapshot.Model.Reasoning != "high" {
-		t.Fatalf("the batch published %+v/%+v, want both owners' changes", snapshot.Admission, snapshot.Model.Reasoning)
-	}
-}
-
 // TestTwoWaitersBothWake checks that one commit wakes every waiter.
 func TestTwoWaitersBothWake(t *testing.T) {
 	s := liveStateSession(t)
@@ -549,56 +512,6 @@ func checkShape(t *testing.T, path string, want, got any) {
 	}
 }
 
-// TestTwoBatchesFinishOneAfterTheOther checks that two owners that open a
-// batch at the same moment both complete.
-//
-// A batch holds the session for its whole length, so the second owner waits for
-// the first instead of failing or joining it, and each owner's changes are one
-// revision of its own, however many transactions the batch holds.
-func TestTwoBatchesFinishOneAfterTheOther(t *testing.T) {
-	s := liveStateSession(t)
-	base, _ := s.LiveStateChanged()
-
-	const (
-		batches = 2
-		rounds  = 64
-	)
-	start := make(chan struct{})
-	var owners sync.WaitGroup
-	for i := range batches {
-		owners.Add(1)
-		go func(i int) {
-			defer owners.Done()
-			<-start
-			err := poo.WithLiveBatch(s, func() error {
-				// The batch stays open across every transaction it holds, so
-				// the other owner meets it while it is open.
-				for round := range rounds {
-					poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
-						stage(func(l *poo.LiveState) {
-							l.Admission = fmt.Sprintf("busy-%d", i)
-							l.Usage.Output = i*rounds + round
-						})
-					})
-				}
-				return nil
-			})
-			if err != nil {
-				t.Errorf("the owner %d's batch returned %v", i, err)
-			}
-		}(i)
-	}
-	close(start)
-	owners.Wait()
-
-	if rev, _ := s.LiveStateChanged(); rev != base+batches {
-		t.Fatalf("the two batches left the revision at %d, want %d: one revision each", rev, base+batches)
-	}
-	if got := s.LiveState().Admission; got != "busy-0" && got != "busy-1" {
-		t.Fatalf("the admission is %q after both batches, want the last one's change", got)
-	}
-}
-
 // TestAnOversizedLiveStateBecomesASummary checks the bounds: what a row's
 // strings may hold, how many rows a collection keeps, and the summary a state
 // too large to encode falls back to.
@@ -911,9 +824,8 @@ func stageStateFeed(s *poo.Session, id string) {
 // TestAStagedFeedValueIsCopiedWhenItIsStaged checks that the bytes a feed
 // stages are the bytes the state publishes.
 //
-// A feed reuses its buffer as soon as the call returns, and a batch publishes
-// later still, so the state has to take the value at the call rather than read
-// the feed's buffer at the commit.
+// A feed reuses its buffer as soon as the call returns, so the state has to
+// take the value at the call rather than read the feed's buffer at the commit.
 func TestAStagedFeedValueIsCopiedWhenItIsStaged(t *testing.T) {
 	s := liveStateSession(t)
 	stageStateFeed(s, "greeter")
@@ -936,22 +848,6 @@ func TestAStagedFeedValueIsCopiedWhenItIsStaged(t *testing.T) {
 	}
 	if row.ValueRev != 3 || row.ValueAt != "2026-01-01T00:00:03Z" {
 		t.Fatalf("the value carries revision %d at %q, want revision 3 at the staged time", row.ValueRev, row.ValueAt)
-	}
-
-	// A batch publishes when it ends, so the buffer is already reused by then.
-	poo.BeginLiveBatch(s)
-	batched := json.RawMessage(`{"count":7}`)
-	if err := poo.StageLiveFeedValue(s, "greeter", batched, 4, "2026-01-01T00:00:04Z"); err != nil {
-		t.Fatalf("staging a value inside a batch: %v", err)
-	}
-	copy(batched, `{"count":X}`)
-	poo.EndLiveBatch(s)
-	row = s.LiveState().Feeds["greeter"]
-	if string(row.Value) != `{"count":7}` {
-		t.Fatalf("the batch published %s, want the value the feed staged before it reused its buffer", row.Value)
-	}
-	if row.ValueRev != 4 {
-		t.Fatalf("the batch's value carries revision %d, want 4", row.ValueRev)
 	}
 }
 
@@ -1146,9 +1042,8 @@ func TestTheLiveStateNamesTheModelTheWireNames(t *testing.T) {
 }
 
 // TestAnEmptyLiveTransactionTakesNoRevision checks that a publication is a
-// change: a transaction that stages nothing, an empty batch and a batch of
-// empty transactions leave the revision where it was, so a reader that sees a
-// new one has something new to read.
+// change: a transaction that stages nothing leaves the revision where it was,
+// so a reader that sees a new one has something new to read.
 func TestAnEmptyLiveTransactionTakesNoRevision(t *testing.T) {
 	s := liveStateSession(t)
 	base, changed := s.LiveStateChanged()
@@ -1161,14 +1056,8 @@ func TestAnEmptyLiveTransactionTakesNoRevision(t *testing.T) {
 	default:
 	}
 
-	poo.BeginLiveBatch(s)
-	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {})
-	poo.EndLiveBatch(s)
-	if err := poo.WithLiveBatch(s, func() error { return nil }); err != nil {
-		t.Fatalf("running an empty batch: %v", err)
-	}
 	if rev, _ := s.LiveStateChanged(); rev != base {
-		t.Fatalf("the empty transactions and batches left the revision at %d, want the %d they started at", rev, base)
+		t.Fatalf("the empty transactions left the revision at %d, want the %d they started at", rev, base)
 	}
 }
 
