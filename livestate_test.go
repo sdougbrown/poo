@@ -589,7 +589,8 @@ func TestAnOversizedLiveStateBecomesASummary(t *testing.T) {
 		t.Fatalf("the result collection dropped %d rows after one more finished, want 9", snapshot.ResultsTruncated)
 	}
 
-	// The state feeds keep at most 16 values.
+	// The bound takes no value away: a state feed's value is refused where it
+	// is staged, so the bound's own pass keeps every value it is given.
 	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
 		stage(func(l *poo.LiveState) {
 			for i := range 20 {
@@ -607,14 +608,14 @@ func TestAnOversizedLiveStateBecomesASummary(t *testing.T) {
 		})
 	})
 	snapshot = s.LiveState()
-	if got := countValuedFeeds(snapshot); got != 16 {
-		t.Fatalf("the feed collection kept %d values, want 16", got)
+	if got := countValuedFeeds(snapshot); got != 20 {
+		t.Fatalf("the feed collection carries %d values, want the 20 staged: the bound took one away", got)
 	}
 	if len(snapshot.Feeds) != 20 {
 		t.Fatalf("the feed collection holds %d rows, want the 20 staged", len(snapshot.Feeds))
 	}
-	if snapshot.FeedsTruncated != 4 {
-		t.Fatalf("the feed collection dropped %d values, want 4", snapshot.FeedsTruncated)
+	if snapshot.FeedsTruncated != 0 {
+		t.Fatalf("feeds_truncated is %d, want 0: the bound refused no value", snapshot.FeedsTruncated)
 	}
 
 	// A value over the bound is refused where it is staged, not trimmed.
@@ -871,75 +872,6 @@ func TestTheResultBoundKeepsTheNewestRows(t *testing.T) {
 	}
 	if snapshot.ResultsTruncated != 10 {
 		t.Fatalf("the result collection reports %d dropped rows, want 10", snapshot.ResultsTruncated)
-	}
-}
-
-// TestTheFeedValueBoundKeepsTheNewestValues pins which state feed values the
-// bound keeps, the same way: the newest by arrival.
-//
-// A value reaches the state through a feed, and the bound is the last guard
-// behind the staging rule, so this stages the rows as an owner's closure does.
-func TestTheFeedValueBoundKeepsTheNewestValues(t *testing.T) {
-	s := liveStateSession(t)
-
-	stageValued := func(ids ...string) {
-		poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
-			stage(func(l *poo.LiveState) {
-				for _, id := range ids {
-					row := l.Feeds[id]
-					row.Name = id
-					row.Kind = "state"
-					row.Target = []string{"view"}
-					row.Status = "running"
-					row.Attempt = 1
-					row.Value = json.RawMessage(`{"n":1}`)
-					row.ValueRev = 1
-					row.ValueAt = "2026-01-01T00:00:00Z"
-					l.Feeds[id] = row
-				}
-			})
-		})
-	}
-	// The two rows that sort last arrive first, then the rest in id order.
-	stageValued("feed-18", "feed-19")
-	rest := make([]string, 0, 18)
-	for i := range 18 {
-		rest = append(rest, fmt.Sprintf("feed-%02d", i))
-	}
-	stageValued(rest...)
-
-	snapshot := s.LiveState()
-	// Twenty values arrived and the newest 16 stay: feed-02 to feed-17. The
-	// two that arrived first lost their values, so every row is still there.
-	want := map[string]bool{}
-	for i := 2; i <= 17; i++ {
-		want[fmt.Sprintf("feed-%02d", i)] = true
-	}
-	if len(snapshot.Feeds) != 20 {
-		t.Fatalf("the feed collection holds %d rows, want the 20 staged", len(snapshot.Feeds))
-	}
-	for id, row := range snapshot.Feeds {
-		if want[id] && len(row.Value) == 0 {
-			t.Errorf("the feed %q lost the value it arrived with among the newest 16", id)
-		}
-		if !want[id] && len(row.Value) != 0 {
-			t.Errorf("the feed %q kept a value though it arrived before the newest 16", id)
-		}
-	}
-	if snapshot.FeedsTruncated != 4 {
-		t.Fatalf("the feed collection reports %d values it does not carry, want 4", snapshot.FeedsTruncated)
-	}
-
-	// A valued feed that arrives again keeps its slot at the same order.
-	if err := poo.StageLiveFeedValue(s, "feed-02", json.RawMessage(`{"n":2}`), 2, "2026-01-01T00:00:02Z"); err != nil {
-		t.Fatalf("staging a value for a feed that already has one: %v", err)
-	}
-	snapshot = s.LiveState()
-	if got := countValuedFeeds(snapshot); got != 16 {
-		t.Fatalf("the feed collection carries %d values after an update, want 16", got)
-	}
-	if row := snapshot.Feeds["feed-02"]; row.ValueRev != 2 || string(row.Value) != `{"n":2}` {
-		t.Fatalf("the updated feed carries %s at revision %d, want the second value at revision 2", row.Value, row.ValueRev)
 	}
 }
 

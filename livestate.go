@@ -27,7 +27,8 @@ const (
 	// liveResultsKept is how many finished result rows the results
 	// collection keeps. A row that is still in flight is always kept.
 	liveResultsKept = 32
-	// liveFeedValuesKept is how many state feeds keep their value.
+	// liveFeedValuesKept is how many state feeds the session carries a value
+	// for. A value beyond them is refused where it is staged.
 	liveFeedValuesKept = 16
 )
 
@@ -134,13 +135,10 @@ type LiveState struct {
 	// resultOrder lists the finished result rows in the order they arrived,
 	// so the bound drops the oldest and never a row that just arrived.
 	resultOrder []string
-	// valueOrder lists the feeds that carry a value, in the order they
-	// arrived, so the bound drops the oldest value first.
-	valueOrder []string
 	// valueRefused are the feeds whose value the state does not carry: the
-	// feeds that asked for a value the session had no slot for, and the ones
-	// whose value the bound dropped. It is a set, so feeds_truncated is how
-	// many feeds are refused now rather than how many were ever refused.
+	// feeds that asked for a value the session had no slot for. It is a set,
+	// so feeds_truncated is how many feeds are refused now rather than how
+	// many were ever refused.
 	valueRefused map[string]struct{}
 }
 
@@ -506,7 +504,7 @@ func liveCounts(l LiveState) map[string]int {
 // session published.
 func (l LiveState) clone() LiveState {
 	out := l
-	out.resultOrder, out.valueOrder = nil, nil
+	out.resultOrder = nil
 	out.valueRefused = maps.Clone(l.valueRefused)
 	if l.Run != nil {
 		run := *l.Run
@@ -634,26 +632,8 @@ func (l *LiveState) bound() {
 	l.ResultsTruncated += len(drop)
 	l.resultOrder = order
 
-	// A feed the bound drops keeps its row and loses its value: the row says
-	// the feed exists and what it is doing, and the value is the part the
-	// budget cannot afford. The row says why, and the feed counts as refused
-	// until it asks for a value again.
-	valued := make([]string, 0, len(l.Feeds))
-	for id, row := range l.Feeds {
-		if len(row.Value) != 0 {
-			valued = append(valued, id)
-		}
-	}
-	sort.Strings(valued)
-	drop, order = retainOldest(l.valueOrder, valued, liveFeedValuesKept)
-	for _, id := range drop {
-		row := l.Feeds[id]
-		row.Value, row.ValueRev, row.ValueAt = nil, 0, ""
-		row.LastError = liveFeedValuesRefused
-		l.Feeds[id] = row
-		l.refuseFeedValue(id)
-	}
-	l.valueOrder = order
+	// The value bound has one meaning: a value is refused where it is staged,
+	// and a value the state carries stays until the feed publishes another.
 	// A feed stops counting as refused once it carries a value again or its
 	// row is gone, so the count follows the state rather than the history.
 	for id := range l.valueRefused {
