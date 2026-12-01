@@ -29,9 +29,6 @@ type Frames struct {
 	// finished reports that the stream's end was read, so the frame it
 	// carried has been handed out and the next call is the end.
 	finished bool
-	// terminated reports that the end the stream named itself: the
-	// terminator a stream ends with, not a body that ran out or broke.
-	terminated bool
 	// err is the failure the stream ended with, which the frame that
 	// arrived before it is handed out ahead of.
 	err error
@@ -98,7 +95,6 @@ func (f *Frames) Next() ([]byte, error) {
 		}
 		if payload == "[DONE]" {
 			f.finished = true
-			f.terminated = true
 			if whole, ok := f.take(); ok {
 				return whole, nil
 			}
@@ -121,15 +117,8 @@ func (f *Frames) Next() ([]byte, error) {
 	}
 }
 
-// Terminated reports whether the end the stream reached was the one it
-// named itself — a terminator the endpoint sent — rather than a body that
-// ran out or broke. A stream the watchdog released can end either way, and
-// the reader tells them apart by this.
-func (f *Frames) Terminated() bool {
-	return f.terminated
-}
-
 // take returns the frame the reader has collected, and whether it held one.
+//
 // A frame whose payload does not parse is not returned: it is a frame this
 // reader cannot read, and the caller would only try to decode it again.
 func (f *Frames) take() ([]byte, bool) {

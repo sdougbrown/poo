@@ -193,9 +193,9 @@ Naming `attempts` alone pins both budgets to it: an operator who asks for one at
 
 ## Stream Watchdog
 
-Every server-sent event (SSE) transport — Chat Completions, Responses, and Anthropic Messages — runs two idle bounds on a stream. The **byte idle** bound fails a stream that sends no bytes for two minutes. The **progress watchdog** fails an attempt whose meaningful content stops arriving for ten minutes, even while keep-alive bytes keep the wire warm. A gateway that answers with pings while the model produces nothing fails instead of stalling until the run's budget dies.
+Every server-sent event (SSE) transport — Chat Completions, Responses, and Anthropic Messages — runs two bounds on an open stream. The **byte idle** bound fails a stream that sends no bytes for two minutes. The **progress** bound fails a stream that sends no event for ten minutes, even while keep-alives keep bytes on the wire. SSE comments and Anthropic `ping` events are keep-alives; every other event restarts the bound.
 
-A watchdog firing is a retryable network failure and draws on the network budget above. A retryable failure that arrives after the stream carried part of the answer cannot be repeated, so it settles as an interrupted stream instead. Neither bound takes settings or flags.
+Either bound ends the attempt as a retryable network failure, which draws on the network budget above. A failure that arrives after the stream carried part of the answer cannot be retried, so it settles as an interrupted stream instead. Neither bound takes settings or flags.
 
 ## Tool-Calling Modes (`tools_mode`)
 

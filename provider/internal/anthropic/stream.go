@@ -3,6 +3,7 @@ package anthropic
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"github.com/sdougbrown/poo"
@@ -90,6 +91,8 @@ type Reader struct {
 	usage *poo.UsageReport
 	// usageSent reports that the usage report has been produced.
 	usageSent bool
+	// progress restarts the stream's progress bound.
+	progress support.Progress
 	// calls holds the tool calls the blocks have made so far, by the index
 	// of the block that carries them, so the arguments a call accumulates
 	// stay with the call they belong to.
@@ -101,27 +104,19 @@ type Reader struct {
 	// signature has no block of its own to ride, and reporting it as
 	// required data would end the session on the next turn.
 	signature string
-	// started reports that the first read armed the watchdog.
-	started bool
-	// progress is the no-content watchdog: a timer that resets on every
-	// event but a ping, and aborts the stream when none arrives within the
-	// bound, even while keep-alive bytes keep the wire warm. A disabled
-	// watchdog is nil, and every call on it is a no-op.
-	progress *support.Watchdog
 }
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream) *Reader {
-	reader := &Reader{
-		closer: support.Closer{Body: stream.Body, Cancel: stream.Cancel},
-		frames: support.NewFrames(support.SSEScanner(stream.Reader)),
-		ctx:    stream.Context,
-		parent: stream.Parent,
-		ttft:   stream.TTFT,
-		calls:  map[int]*poo.ToolCallDelta{},
+	return &Reader{
+		closer:   support.Closer{Body: stream.Body, Cancel: stream.Cancel},
+		frames:   support.NewFrames(support.SSEScanner(stream.Reader)),
+		ctx:      stream.Context,
+		parent:   stream.Parent,
+		ttft:     stream.TTFT,
+		progress: stream.Progress,
+		calls:    map[int]*poo.ToolCallDelta{},
 	}
-	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(stream.ProgressTimeout))
-	return reader
 }
 
 // Next returns the next event.
@@ -137,40 +132,21 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		}
 		return poo.StreamItem{}, io.EOF
 	}
-	if !r.started {
-		// The first read arms the watchdog, so a stream that never produces
-		// meaningful content fails within the bound. Later calls do not
-		// reset it: only meaningful events do, so an acknowledgement the
-		// consumer drains cannot re-arm it.
-		r.started = true
-		r.progress.Reset()
-	}
 
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
-			// The parent's cancellation, the endpoint's named end, and the
-			// watchdog's failure settle in the order the shared rule fixes;
-			// a nil result is the stream's ordinary end.
-			if failure := support.ReadFailure(r.parent, r.ctx, r.ttft.Arrived(), r.done, err, r.progress.Failure()); failure != nil {
-				return r.fail(failure)
+			if errors.Is(err, io.EOF) {
+				r.done = true
+				return r.close()
 			}
-			r.done = true
-			r.progress.Disarm()
-			return r.close()
+			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
 		}
 		if err := r.dispatch(payload); err != nil {
 			return r.fail(err)
 		}
 		if ev, ok := support.Take(&r.pending); ok {
 			return ev, nil
-		}
-		// The message's own end stops the read, even when it carried no
-		// event of its own: a wire the gateway holds open after the message
-		// ended has nothing left to say, and going back to it would hang.
-		if r.done {
-			r.progress.Disarm()
-			return r.close()
 		}
 	}
 }
@@ -184,8 +160,10 @@ func (r *Reader) dispatch(payload []byte) error {
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return nil
 	}
-	if meaningfulAnthropicEvent(event) {
-		r.progress.Reset()
+	// A ping is the endpoint's keep-alive, so it is the one event that
+	// leaves the progress bound running.
+	if event.Type != "ping" {
+		r.progress.Mark()
 	}
 	switch event.Type {
 	case "error":
@@ -293,41 +271,6 @@ func (r *Reader) dispatch(payload []byte) error {
 	return nil
 }
 
-// meaningfulAnthropicEvent reports whether an event means the model is
-// producing: a block that opens with a tool call's data, a delta that
-// carries text, thinking, a signature, or a tool call's arguments, or the
-// stop reason that ends the message. The lifecycle acknowledgements around
-// them — pings, message_start, block opens without data, block stops,
-// usage-only deltas — do not count, because an endpoint that replays them
-// while the model produces nothing would keep a warm but silent wire, and
-// that is the wire the watchdog exists to catch. Usage is accounting, not
-// production: the input count arrives in the opening ack, so counting it
-// would make the ack itself progress.
-func meaningfulAnthropicEvent(event streamEvent) bool {
-	switch event.Type {
-	case "content_block_start":
-		return event.ContentBlock != nil && event.ContentBlock.Type == "tool_use"
-	case "content_block_delta":
-		if event.Delta == nil {
-			return false
-		}
-		switch event.Delta.Type {
-		case "text_delta":
-			return event.Delta.Text != ""
-		case "thinking_delta":
-			return event.Delta.Thinking != ""
-		case "signature_delta":
-			return event.Delta.Signature != ""
-		case "input_json_delta":
-			return event.Delta.PartialJSON != ""
-		}
-		return false
-	case "message_delta":
-		return event.Delta != nil && event.Delta.StopReason != ""
-	}
-	return false
-}
-
 // finish maps the API's stop reason to the reason the core names.
 func finish(reason string) poo.FinishReason {
 	switch reason {
@@ -386,7 +329,6 @@ func (r *Reader) close() (poo.StreamItem, error) {
 // the next call.
 func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	r.done = true
-	r.progress.Disarm()
 	r.err = err
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
@@ -452,8 +394,7 @@ func (r *Reader) providerError(body *support.ErrorBody) error {
 	return support.NewProviderError(0, code, body.Type, message, poo.ProviderKindServer)
 }
 
-// Close releases the response and stops the watchdog.
+// Close releases the response.
 func (r *Reader) Close() error {
-	r.progress.Disarm()
 	return r.closer.Close()
 }

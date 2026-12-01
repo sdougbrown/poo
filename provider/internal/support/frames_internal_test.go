@@ -2,9 +2,6 @@ package support
 
 import (
 	"encoding/json"
-	"errors"
-	"io"
-	"strings"
 	"testing"
 )
 
@@ -69,33 +66,5 @@ func TestEveryMultilineSplitOfAJSONPayloadIsJoined(t *testing.T) {
 	}
 	if joined == 0 {
 		t.Fatal("no split payload was checked, want the splits that leave valid JSON")
-	}
-}
-
-// TestATerminatedStreamIsToldFromOneThatRanOut covers the two ends a stream
-// can reach: one the endpoint named with a terminator, and one whose body
-// simply ran out. A reader that tells them apart can spare a cleanly ended
-// stream the watchdog's failure.
-func TestATerminatedStreamIsToldFromOneThatRanOut(t *testing.T) {
-	terminated := NewFrames(SSEScanner(strings.NewReader("data: {\"a\":1}\n\ndata: [DONE]\n\n")))
-	if _, err := terminated.Next(); err != nil {
-		t.Fatalf("the first frame failed: %v", err)
-	}
-	if _, err := terminated.Next(); !errors.Is(err, io.EOF) {
-		t.Fatalf("the terminated stream ended with %v, want io.EOF", err)
-	}
-	if !terminated.Terminated() {
-		t.Error("a stream the terminator ended did not report itself terminated")
-	}
-
-	ranOut := NewFrames(SSEScanner(strings.NewReader("data: {\"a\":1}\n\n")))
-	if _, err := ranOut.Next(); err != nil {
-		t.Fatalf("the first frame failed: %v", err)
-	}
-	if _, err := ranOut.Next(); !errors.Is(err, io.EOF) {
-		t.Fatalf("the stream that ran out ended with %v, want io.EOF", err)
-	}
-	if ranOut.Terminated() {
-		t.Error("a stream whose body ran out reported itself terminated")
 	}
 }

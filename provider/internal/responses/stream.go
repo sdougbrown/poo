@@ -3,6 +3,7 @@ package responses
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 
@@ -147,28 +148,21 @@ type Reader struct {
 	usage *poo.UsageReport
 	// sawToolCall reports that the response carried a tool call.
 	sawToolCall bool
-	// started reports that the first read armed the watchdog.
-	started bool
-	// progress is the no-content watchdog: a timer that resets on the
-	// events that mean the model is producing, and aborts the stream when
-	// none arrives within the bound, even while keep-alive bytes keep the
-	// wire warm. A disabled watchdog is nil, and every call on it is a
-	// no-op.
-	progress *support.Watchdog
+	// progress restarts the stream's progress bound.
+	progress support.Progress
 }
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream) *Reader {
-	reader := &Reader{
-		closer: support.Closer{Body: stream.Body, Cancel: stream.Cancel},
-		frames: support.NewFrames(support.SSEScanner(stream.Reader)),
-		ctx:    stream.Context,
-		parent: stream.Parent,
-		ttft:   stream.TTFT,
-		slots:  map[slotKey]*itemSlot{},
+	return &Reader{
+		closer:   support.Closer{Body: stream.Body, Cancel: stream.Cancel},
+		frames:   support.NewFrames(support.SSEScanner(stream.Reader)),
+		ctx:      stream.Context,
+		parent:   stream.Parent,
+		ttft:     stream.TTFT,
+		progress: stream.Progress,
+		slots:    map[slotKey]*itemSlot{},
 	}
-	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(stream.ProgressTimeout))
-	return reader
 }
 
 // Capture asks the reader to keep the response's output items whole.
@@ -194,27 +188,16 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	if r.done {
 		return r.finishReading()
 	}
-	if !r.started {
-		// The first read arms the watchdog, so a stream that never produces
-		// meaningful content fails within the bound. Later calls do not
-		// reset it: only meaningful events do, so an acknowledgement the
-		// consumer drains cannot re-arm it.
-		r.started = true
-		r.progress.Reset()
-	}
 
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
-			// The parent's cancellation, the endpoint's named end, and the
-			// watchdog's failure settle in the order the shared rule fixes;
-			// a nil result is the stream's ordinary end.
-			if failure := support.ReadFailure(r.parent, r.ctx, r.ttft.Arrived(), r.done, err, r.progress.Failure()); failure != nil {
-				return r.fail(failure)
+			if errors.Is(err, io.EOF) {
+				// The stream ended. A stream that never named its end fails,
+				// because the run cannot know whether the answer was whole.
+				return r.close()
 			}
-			// The stream ended. A stream that never named its end fails,
-			// because the run cannot know whether the answer was whole.
-			return r.close()
+			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
 		}
 		if err := r.dispatch(payload); err != nil {
 			return r.fail(err)
@@ -223,7 +206,6 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 			return ev, nil
 		}
 		if r.done {
-			r.progress.Disarm()
 			return r.finishReading()
 		}
 	}
@@ -250,45 +232,13 @@ func (r *Reader) dispatch(payload []byte) error {
 	if ev.Type == "" {
 		return nil
 	}
-	if meaningfulResponseEvent(ev) {
-		r.progress.Reset()
-	}
+	r.progress.Mark()
 	items, err := r.events(ev)
 	if err != nil {
 		return err
 	}
 	r.pending = append(r.pending, items...)
 	return nil
-}
-
-// meaningfulResponseEvent reports whether an event means the model is
-// producing: a delta that carries data, an item that opens with a tool
-// call's data or arrives whole, or the stream's own end. The lifecycle
-// acknowledgements around them — created and in-progress notices, opens
-// that name no data, deltas that carry none — do not count, because an
-// endpoint that replays them while the model produces nothing would keep a
-// warm but silent wire, and that is the wire the watchdog exists to catch.
-func meaningfulResponseEvent(ev event) bool {
-	switch ev.Type {
-	case "response.output_item.added":
-		// An item that opens with a tool call's data is progress; a message
-		// or reasoning open names nothing the model wrote.
-		it, ok := decodeItem(ev.Item)
-		return ok && it.Type == "function_call"
-	case "response.output_text.delta", "response.refusal.delta",
-		"response.reasoning_summary_text.delta", "response.reasoning_text.delta",
-		"response.function_call_arguments.delta":
-		return ev.Delta != ""
-	case "response.function_call_arguments.done":
-		return ev.Arguments != ""
-	case "response.output_item.done",
-		"response.completed", "response.done", "response.incomplete",
-		"response.failed", "error":
-		// The item a done event carries is data itself, and the end events
-		// are the stream's own.
-		return true
-	}
-	return false
 }
 
 // close ends a stream whose bytes ran out.
@@ -317,7 +267,6 @@ func (r *Reader) close() (poo.StreamItem, error) {
 // call.
 func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	r.done = true
-	r.progress.Disarm()
 	r.err = err
 	if !r.usageSent {
 		r.pending = append(r.pending, r.usageItem())
@@ -374,9 +323,8 @@ func (r *Reader) capture(raw json.RawMessage) {
 	r.output = append(r.output, raw)
 }
 
-// Close releases the response and stops the watchdog.
+// Close releases the response.
 func (r *Reader) Close() error {
-	r.progress.Disarm()
 	return r.closer.Close()
 }
 

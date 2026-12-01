@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 
 	"github.com/sdougbrown/poo"
@@ -11,11 +12,46 @@ import (
 
 // streamChunk is the wire shape of one SSE data payload.
 type streamChunk struct {
-	ID      string         `json:"id"`
-	Object  string         `json:"object"`
-	Model   string         `json:"model"`
-	Choices []streamChoice `json:"choices"`
-	Usage   *struct {
+	ID      string `json:"id"`
+	Object  string `json:"object"`
+	Model   string `json:"model"`
+	Choices []struct {
+		Index int `json:"index"`
+		Delta struct {
+			Role string `json:"role"`
+			// Content is the text delta.
+			Content string `json:"content"`
+			// ReasoningContent is the thinking delta, on the servers that
+			// send it.
+			ReasoningContent string `json:"reasoning_content"`
+			// Reasoning is the thinking delta under its other name.
+			Reasoning string `json:"reasoning"`
+			ToolCalls []struct {
+				Index    int    `json:"index"`
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"delta"`
+		Message *struct {
+			Role      string `json:"role"`
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				Index    int    `json:"index"`
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		} `json:"message"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *struct {
 		PromptTokens     int `json:"prompt_tokens"`
 		CompletionTokens int `json:"completion_tokens"`
 		TotalTokens      int `json:"total_tokens"`
@@ -31,46 +67,6 @@ type streamChunk struct {
 		PromptCacheHitTokens *int `json:"prompt_cache_hit_tokens"`
 	} `json:"usage"`
 	Error *support.ErrorBody `json:"error"`
-}
-
-// streamChoice is the wire shape of one choice in a chunk.
-type streamChoice struct {
-	Index        int            `json:"index"`
-	Delta        streamDelta    `json:"delta"`
-	Message      *streamMessage `json:"message"`
-	FinishReason string         `json:"finish_reason"`
-}
-
-// streamDelta is the wire shape of one choice's incremental answer.
-type streamDelta struct {
-	Role string `json:"role"`
-	// Content is the text delta.
-	Content string `json:"content"`
-	// ReasoningContent is the thinking delta, on the servers that
-	// send it.
-	ReasoningContent string `json:"reasoning_content"`
-	// Reasoning is the thinking delta under its other name.
-	Reasoning string           `json:"reasoning"`
-	ToolCalls []streamToolCall `json:"tool_calls"`
-}
-
-// streamMessage is the wire shape of the full message some servers send in
-// place of deltas on the final chunk.
-type streamMessage struct {
-	Role      string           `json:"role"`
-	Content   string           `json:"content"`
-	ToolCalls []streamToolCall `json:"tool_calls"`
-}
-
-// streamToolCall is the wire shape of one tool call in a delta or message.
-type streamToolCall struct {
-	Index    int    `json:"index"`
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Function struct {
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-	} `json:"function"`
 }
 
 // ReaderOptions configures a reader.
@@ -104,8 +100,6 @@ type Reader struct {
 	pending []poo.StreamItem
 	// done reports that the stream is finished.
 	done bool
-	// started reports that the first read armed the watchdog.
-	started bool
 	// err holds the failure that ended the stream.
 	err error
 	// ttft is the time to the first streamed token.
@@ -123,16 +117,13 @@ type Reader struct {
 	// deferred holds the calls the model wrote as text, waiting to see
 	// whether the response carries a native call.
 	deferred []poo.StreamItem
-	// progress is the no-content watchdog: a timer that resets on
-	// meaningful progress and aborts the stream when none arrives within
-	// the bound, even while keep-alive bytes keep the wire warm. A disabled
-	// watchdog is nil, and every call on it is a no-op.
-	progress *support.Watchdog
+	// progress restarts the stream's progress bound.
+	progress support.Progress
 }
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
-	reader := &Reader{
+	return &Reader{
 		closer:      support.Closer{Body: stream.Body, Cancel: stream.Cancel},
 		frames:      support.NewFrames(support.SSEScanner(stream.Reader)),
 		filters:     opts.Filters,
@@ -140,30 +131,8 @@ func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
 		ctx:         stream.Context,
 		parent:      stream.Parent,
 		ttft:        stream.TTFT,
+		progress:    stream.Progress,
 	}
-	reader.progress = support.NewWatchdog(reader.closer.Close, support.ResolveProgressTimeout(stream.ProgressTimeout))
-	return reader
-}
-
-// resetProgress resets the no-content watchdog, arming it on the first call.
-// A meaningful event calls it, so a stream that keeps making progress never
-// trips the bound, however long the whole answer runs. Comments and
-// keep-alive pings do not reach it, so a warm but silent wire still does.
-func (r *Reader) resetProgress() {
-	r.progress.Reset()
-}
-
-// disarmProgress stops the watchdog once the stream is over, so a finished
-// reader holds no live timer, and a late or queued firing releases nothing.
-func (r *Reader) disarmProgress() {
-	r.progress.Disarm()
-}
-
-// progressFailure reports the watchdog's failure when it fired, and says so
-// plainly enough for a reader of the session log to know which watchdog
-// caught it.
-func (r *Reader) progressFailure() error {
-	return r.progress.Failure()
 }
 
 // init makes the scanner when the reader was built without one.
@@ -176,43 +145,30 @@ func (r *Reader) init() {
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
 	r.init()
+
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
 		return ev, nil
 	}
 	if r.done {
-		r.disarmProgress()
 		if r.err != nil {
 			return poo.StreamItem{}, r.err
 		}
 		return poo.StreamItem{}, io.EOF
 	}
-	if !r.started {
-		// The first read arms the watchdog, so a stream that never produces
-		// meaningful content fails within the bound. Later calls do not
-		// reset it: only meaningful events do, so an acknowledgement the
-		// consumer drains — the usage a keep-alive chunk queues — cannot
-		// re-arm it.
-		r.started = true
-		r.resetProgress()
-	}
 
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
-			// The parent's cancellation, the endpoint's named end, and the
-			// watchdog's failure settle in the order the shared rule fixes;
-			// a nil result is the stream's ordinary end.
-			if failure := support.ReadFailure(r.parent, r.ctx, r.ttft.Arrived(), r.frames.Terminated(), err, r.progressFailure()); failure != nil {
-				return r.fail(failure)
+			if errors.Is(err, io.EOF) {
+				r.done = true
+				// The stream ended. Whatever the parser still holds is
+				// flushed, so a text-mode tool call that arrived without a
+				// trailing newline is not lost.
+				return r.close()
 			}
-			r.done = true
-			// The stream ended. Whatever the parser still holds is
-			// flushed, so a text-mode tool call that arrived without a
-			// trailing newline is not lost.
-			r.disarmProgress()
-			return r.close()
+			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
 		}
 		if err := r.dispatch(payload); err != nil {
 			return r.fail(err)
@@ -233,6 +189,9 @@ func (r *Reader) dispatch(payload []byte) error {
 	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 		return nil
 	}
+	// A keep-alive is an SSE comment, which never becomes a payload, so
+	// every chunk is the endpoint's own.
+	r.progress.Mark()
 	if chunk.Error != nil {
 		r.done = true
 		err := r.providerError(chunk.Error)
@@ -247,41 +206,7 @@ func (r *Reader) dispatch(payload []byte) error {
 		return err
 	}
 	r.pending = append(r.pending, events...)
-	if meaningfulChunk(chunk) {
-		r.resetProgress()
-	}
 	return nil
-}
-
-// wireDelta returns the delta a choice carries, normalized once for
-// everything that reads it. Some servers send a final chunk with a full
-// message instead of deltas, and the message folds into the delta's place.
-func wireDelta(choice streamChoice) streamDelta {
-	delta := choice.Delta
-	if choice.Message != nil {
-		delta.Role = choice.Message.Role
-		delta.Content = choice.Message.Content
-		delta.ToolCalls = choice.Message.ToolCalls
-	}
-	return delta
-}
-
-// meaningfulChunk reports whether a chunk carried content: a delta of text
-// or thinking, a tool call, or a finish reason. A role alone or a usage
-// report is an acknowledgement, not progress: an endpoint that replays them
-// while the model produces nothing would keep a warm but silent wire, and
-// that is the wire the watchdog exists to catch. The chunk counts even when
-// the filters hold its text back, because content arriving is progress all
-// the same.
-func meaningfulChunk(chunk streamChunk) bool {
-	for _, choice := range chunk.Choices {
-		delta := wireDelta(choice)
-		if choice.FinishReason != "" || len(delta.ToolCalls) > 0 ||
-			delta.Content != "" || delta.ReasoningContent != "" || delta.Reasoning != "" {
-			return true
-		}
-	}
-	return false
 }
 
 // close ends the stream and returns the events that close it.
@@ -333,7 +258,6 @@ func withoutToolCalls(events []poo.StreamItem) []poo.StreamItem {
 // next call.
 func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	r.done = true
-	r.disarmProgress()
 	r.err = err
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
@@ -368,7 +292,14 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 	var out []poo.StreamItem
 
 	for _, choice := range chunk.Choices {
-		delta := wireDelta(choice)
+		delta := choice.Delta
+		// Some servers send a final chunk with a full message instead of
+		// deltas.
+		if choice.Message != nil {
+			delta.Role = choice.Message.Role
+			delta.Content = choice.Message.Content
+			delta.ToolCalls = choice.Message.ToolCalls
+		}
 
 		if thinking := delta.ReasoningContent; thinking != "" {
 			r.ttft.Mark()
@@ -478,8 +409,7 @@ func (r *Reader) ensureUsage() {
 	r.usageSent = true
 }
 
-// Close releases the response and stops the watchdog.
+// Close releases the response.
 func (r *Reader) Close() error {
-	r.disarmProgress()
 	return r.closer.Close()
 }

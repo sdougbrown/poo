@@ -39,10 +39,9 @@ type Stream struct {
 	Cancel context.CancelFunc
 	// TTFT is the clock, started when the request went out.
 	TTFT TTFT
-	// ProgressTimeout is the longest silence between meaningful events the
-	// reader's watchdog allows. Zero uses DefaultProgressTimeout; a negative
-	// value disables the watchdog.
-	ProgressTimeout time.Duration
+	// Progress restarts the progress bound. The reader marks it for every
+	// event the endpoint sends that is not a keep-alive.
+	Progress Progress
 }
 
 // OpenOptions configures one request's opening.
@@ -58,9 +57,9 @@ type OpenOptions[T Reader] struct {
 	// IdleTimeout bounds the silence between bytes on an open stream. Zero
 	// uses DefaultIdleTimeout; a negative value disables the idle timeout.
 	IdleTimeout time.Duration
-	// ProgressTimeout bounds the silence between meaningful events on an
-	// open stream. Zero uses DefaultProgressTimeout; a negative value
-	// disables the progress watchdog.
+	// ProgressTimeout bounds the silence between events on an open stream,
+	// whatever bytes arrive in between. Zero uses DefaultProgressTimeout; a
+	// negative value disables the bound.
 	ProgressTimeout time.Duration
 	// Classify reads a failure the send reported. A nil Classify is
 	// ClassifyTransportError with the caller's context and the request's.
@@ -142,38 +141,18 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	// time to the first token measures the endpoint's latency rather than the
 	// reader's.
 	//
-	// The whitespace before that byte is not content, so the byte-idle bound
-	// does not see it: a body the endpoint feeds one blank line at a time
-	// would keep the peek alive forever, each byte landing well inside the
-	// bound. The progress bound covers the wait for the first meaningful
-	// byte too.
-	body := newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout))
+	// The progress bound is armed here, so it covers the wait for that byte
+	// as well as the stream behind it.
+	body, progress := newProgressReader(
+		newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout)),
+		resolveProgressTimeout(opts.ProgressTimeout),
+	)
 	br := bufio.NewReader(body)
-	progress := NewWatchdog(body.Close, ResolveProgressTimeout(opts.ProgressTimeout))
-	progress.Reset()
 	first, err := PeekFirstByte(br)
-	progress.Disarm()
 	if err != nil {
 		body.Close()
 		release()
-		// The parent's cancellation wins over the watchdog's: a run that
-		// cancelled itself is the run's own doing, whichever mark the peek
-		// raced.
-		if failure := progress.Failure(); failure != nil && (parent == nil || parent.Err() == nil) {
-			return zero, failure
-		}
 		return zero, ClassifyTransportError(parent, ctx, err)
-	}
-	if failure := progress.Failure(); failure != nil {
-		// The first byte raced the firing: the body's release is already
-		// spent, so the stream behind the reader would break at once. The
-		// parent's cancellation still wins over the watchdog's.
-		body.Close()
-		release()
-		if parent != nil && parent.Err() != nil {
-			return zero, parent.Err()
-		}
-		return zero, failure
 	}
 	if first == '{' {
 		defer body.Close()
@@ -197,13 +176,13 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	}
 
 	return opts.Build(Stream{
-		Body:            body,
-		Reader:          br,
-		Context:         ctx,
-		Parent:          parent,
-		Cancel:          cancel,
-		TTFT:            NewTTFT(started),
-		ProgressTimeout: opts.ProgressTimeout,
+		Body:     body,
+		Reader:   br,
+		Context:  ctx,
+		Parent:   parent,
+		Cancel:   cancel,
+		TTFT:     NewTTFT(started),
+		Progress: progress,
 	}), nil
 }
 
