@@ -6441,8 +6441,14 @@ prompt returns the broken-session error.
 
 This record is the last record of a run only when the run dropped no
 input. The `input.dropped` records of the inputs that never reached the
-model follow it. Every record of a run precedes the next run's
-`run.started`.
+model follow it, and those records precede the next run's `run.started`.
+They are the only records the run's end orders.
+
+A background job the run started can outlive it: `detail.jobs_running`
+lists the jobs still running when the run settled. Each one's `job.ended`
+record follows this one, whenever the job ends, so it can land among a
+later run's records. It carries the `run_id` of the run that started the
+job, not the run that is going when it lands.
 
 | Field | Type | Meaning |
 |---|---|---|
