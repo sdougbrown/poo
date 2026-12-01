@@ -517,10 +517,13 @@ func isIdempotentHook(h any) bool {
 
 // Observer sees every event.
 //
-// An observer never settles a run. Its error is logged, and its events
-// are dropped when its buffer is full.
+// An observer never settles a run: its error is logged and the run
+// settles as it would have. While the session is open it receives every
+// event once and in order. At the close it has the close budget to finish
+// the backlog it was handed, and the events it has not taken by then are
+// not delivered to it: they stay in the session's log.
 type Observer interface {
-	// Observe is called for every event.
+	// Observe is called for each event the observer receives, in order.
 	Observe(Event) error
 }
 

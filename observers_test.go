@@ -145,6 +145,52 @@ func TestASlowObserverCatchesUpFromTheLog(t *testing.T) {
 	}
 }
 
+// TestAReleasedObserverReceivesNothingAfterTheClose covers the close's
+// delivery budget: an observer that is still stalled when the budget
+// runs out stops being an observer. It finishes the event it holds, and
+// the events it never took stay in the session's log undelivered.
+func TestAReleasedObserverReceivesNothingAfterTheClose(t *testing.T) {
+	restoreBuffer := poo.SetObserverBuffer(4)
+	defer restoreBuffer()
+	restoreBudget := poo.SetObserverStopBudget(25 * time.Millisecond)
+	defer restoreBudget()
+
+	observer := &stallingObserver{name: "stalled", entered: make(chan struct{}), release: make(chan struct{})}
+	// The run publishes far more events than the shortened buffer holds.
+	items := make([]poo.StreamItem, 0, 61)
+	for i := 0; i < 60; i++ {
+		items = append(items, poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: "x"}})
+	}
+	items = append(items, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishStop})
+	opts := testOptions(t, &deltaTransport{events: items}, &echoTool{}, &recordingSink{})
+	opts.Observers = []poo.Observer{observer}
+	s := newTestSession(t, opts)
+
+	runSession(t, s, "start")
+	// The observer holds its first event while the run publishes the
+	// rest, so it has a backlog when the close runs.
+	<-observer.entered
+	done := poo.ObserverDone(s, observer)
+	if done == nil {
+		t.Fatal("the session has no slot for the observer")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+
+	// The close gave up on the observer, so releasing it lets the
+	// goroutine end without handing it anything else.
+	close(observer.release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the observer's goroutine never ended")
+	}
+	if seen := observer.Seen(); len(seen) != 1 {
+		t.Errorf("the observer saw %d events after the close, want only the one it held", len(seen))
+	}
+}
+
 // TestTwoStalledObserversGetCoalescedDroppedRecords covers the rule: an
 // observer that falls behind is reported in a coalesced record, the
 // record is never delivered to an observer, and the number of records

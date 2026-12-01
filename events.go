@@ -43,7 +43,9 @@ type eventBus struct {
 // Each observer gets its own bounded buffer and its own goroutine, so a
 // slow observer never holds the loop up. An observer that fills its
 // buffer is handed the rest from the bus's log, so a slow observer loses
-// nothing.
+// nothing while the session is open. At the close it has the close budget
+// to finish that backlog, and the events it has not taken by then stay in
+// the log undelivered.
 type observerSlot struct {
 	// bus is the bus the slot belongs to, so the observer can catch up
 	// from the log the bus keeps.
@@ -72,6 +74,10 @@ type observerSlot struct {
 	// behind. The signal is what closes the window between the failed
 	// hand-off and the goroutine's next look at the flag.
 	wake chan struct{}
+	// abandoned is closed when the bus gave up waiting for the observer
+	// at the close. Once it is closed the slot delivers nothing more:
+	// the events the observer has not taken stay in the bus's log.
+	abandoned chan struct{}
 	// done is closed when the observer's goroutine ends.
 	done chan struct{}
 	// stop asks the observer's goroutine to end.
@@ -96,6 +102,12 @@ var observerBuffer = DefaultObserverBuffer
 // one more at the close. It is a variable so a test can shorten it.
 var observerDropInterval = time.Second
 
+// observerStopBudget is how long the bus waits for the observers to
+// finish their backlog at close.
+//
+// It is a variable so a test can shorten it.
+var observerStopBudget = 2 * time.Second
+
 // newEventBus returns an empty bus.
 //
 // The logger is the bus's diagnostics, with the session's id already
@@ -119,15 +131,16 @@ func (b *eventBus) addObserver(o Observer) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	slot := &observerSlot{
-		bus:      b,
-		observer: o,
-		name:     hookName(o),
-		ch:       make(chan Event, observerBuffer),
-		next:     b.seq + 1,
-		wake:     make(chan struct{}, 1),
-		done:     make(chan struct{}),
-		stop:     make(chan struct{}),
-		logger:   b.logger().With(slog.String("observer", hookName(o))),
+		bus:       b,
+		observer:  o,
+		name:      hookName(o),
+		ch:        make(chan Event, observerBuffer),
+		next:      b.seq + 1,
+		wake:      make(chan struct{}, 1),
+		abandoned: make(chan struct{}),
+		done:      make(chan struct{}),
+		stop:      make(chan struct{}),
+		logger:    b.logger().With(slog.String("observer", hookName(o))),
 	}
 	b.observers = append(b.observers, slot)
 	go slot.run()
@@ -148,8 +161,8 @@ func (s *observerSlot) run() {
 			// it could not take wait in the bus's log.
 			s.catchUpIfBehind()
 		case <-s.stop:
-			// One last catch-up, so the observer sees every event the
-			// session published before the stop.
+			// One last catch-up, so the observer takes the backlog it has
+			// the close budget for.
 			s.drain()
 			return
 		}
@@ -163,6 +176,9 @@ func (s *observerSlot) run() {
 // fell behind, so the events it missed come from the bus's log first and
 // this event follows them.
 func (s *observerSlot) deliver(ev Event) {
+	if s.isAbandoned() {
+		return
+	}
 	if ev.Seq > s.next {
 		s.catchUp()
 	}
@@ -177,9 +193,13 @@ func (s *observerSlot) deliver(ev Event) {
 // up to the bus's last event.
 //
 // The stop closes the bus first, so no event is published while the
-// drain runs and the catch-up ends on the log's last event.
+// drain runs and the catch-up ends on the log's last event. A drain of an
+// abandoned slot hands over nothing.
 func (s *observerSlot) drain() {
 	for {
+		if s.isAbandoned() {
+			return
+		}
 		select {
 		case ev := <-s.ch:
 			s.deliver(ev)
@@ -187,6 +207,17 @@ func (s *observerSlot) drain() {
 			s.catchUp()
 			return
 		}
+	}
+}
+
+// isAbandoned reports whether the bus gave up waiting for the observer to
+// finish its backlog at the close.
+func (s *observerSlot) isAbandoned() bool {
+	select {
+	case <-s.abandoned:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -220,6 +251,9 @@ func (s *observerSlot) catchUp() {
 			return
 		}
 		for _, ev := range events {
+			if s.isAbandoned() {
+				return
+			}
 			s.observe(ev)
 			s.next = ev.Seq + 1
 		}
@@ -396,9 +430,11 @@ func (b *eventBus) events() []Event {
 
 // stop stops every observer and waits for them, bounded at two seconds.
 //
-// A stalled observer never holds the session's teardown up. The last
-// observer.dropped record is written before the stop returns, so the
-// record is in the store before the store is flushed.
+// A stalled observer never holds the session's teardown up: one that is
+// still delivering when the deadline fires is abandoned, and the events
+// it has not taken stay in the bus's log. The last observer.dropped
+// record is written before the stop returns, so the record is in the
+// store before the store is flushed.
 func (b *eventBus) stop() {
 	b.mu.Lock()
 	if b.closed {
@@ -416,12 +452,13 @@ func (b *eventBus) stop() {
 	}
 	// One deadline for the whole wait: a context's Done channel is
 	// closed once and stays closed for every observer.
-	deadline, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	deadline, cancel := context.WithTimeout(context.Background(), observerStopBudget)
 	defer cancel()
 	for _, o := range observers {
 		select {
 		case <-o.done:
 		case <-deadline.Done():
+			close(o.abandoned)
 		}
 	}
 	// The reporter ends with the bus, and the last report is written
