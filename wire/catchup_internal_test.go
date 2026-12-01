@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -62,9 +63,11 @@ func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 	const deltas = poo.DefaultObserverBuffer + 100
 	entry := &session{id: "s1", settled: map[string]protocol.Settled{}, changed: make(chan struct{})}
 	// stall holds every delivery from the moment it is closed, and
-	// release lets the observer finish them.
+	// release lets the observer finish them. delivered reports each event
+	// the observer records.
 	stall := make(chan struct{})
 	release := make(chan struct{})
+	delivered := make(chan struct{}, 1)
 	o := &observer{srv: newServer(Options{})}
 	o.deliver = func(entry *session, evt protocol.Event) error {
 		select {
@@ -73,6 +76,10 @@ func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 		default:
 		}
 		entry.record(evt)
+		select {
+		case delivered <- struct{}{}:
+		default:
+		}
 		return nil
 	}
 	sess, err := poo.New(poo.Options{
@@ -96,6 +103,23 @@ func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 		t.Fatalf("waiting for the run: %v", err)
 	}
 	close(release)
+	// Wait until the observer has recorded every event the run published,
+	// so the close finds nothing left to drain and the test does not depend
+	// on the close budget.
+	published := len(sess.Events())
+	for {
+		entry.mu.Lock()
+		recorded := len(entry.events)
+		entry.mu.Unlock()
+		if recorded == published {
+			break
+		}
+		select {
+		case <-delivered:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("the observer recorded %d of the %d events, want all", recorded, published)
+		}
+	}
 	if err := sess.Close(); err != nil {
 		t.Fatalf("closing the session: %v", err)
 	}
@@ -114,12 +138,11 @@ func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 		}
 		after = next
 	}
-	published := sess.Events()
-	if len(published) <= poo.DefaultObserverBuffer {
-		t.Fatalf("the run published %d events, want more than the observer's buffer holds", len(published))
+	if published <= poo.DefaultObserverBuffer {
+		t.Fatalf("the run published %d events, want more than the observer's buffer holds", published)
 	}
-	if len(seqs) != len(published) {
-		t.Fatalf("the session's log holds %d events, want %d", len(seqs), len(published))
+	if len(seqs) != published {
+		t.Fatalf("the session's log holds %d events, want %d", len(seqs), published)
 	}
 	for i, seq := range seqs {
 		if seq != int64(i+1) {

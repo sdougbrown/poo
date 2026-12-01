@@ -36,6 +36,9 @@ type eventBus struct {
 	// observer.dropped lines. It is nil when the bus is built by hand in
 	// a test.
 	diag *slog.Logger
+	// afterRead is a test seam. When it is set, eventsAfter calls it with
+	// the number of events the read copied.
+	afterRead func(n int)
 }
 
 // observerSlot is one observer's slot on the bus.
@@ -204,6 +207,9 @@ func (s *observerSlot) deliver(ev Event) {
 	next := s.nextSeq()
 	if ev.Seq > next {
 		if !s.catchUp() {
+			// The close gave up during the catch-up. A call now would be
+			// refused anyway; the return keeps this event from being
+			// offered at all.
 			return
 		}
 		next = s.nextSeq()
@@ -428,18 +434,23 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 // bounded steps and an emit never waits behind a copy of the whole tail.
 func (b *eventBus) eventsAfter(seq int64, max int) []Event {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if seq < 0 {
 		seq = 0
 	}
-	if seq >= int64(len(b.log)) {
-		return nil
+	var out []Event
+	if seq < int64(len(b.log)) {
+		end := seq + int64(max)
+		if end > int64(len(b.log)) {
+			end = int64(len(b.log))
+		}
+		out = append([]Event(nil), b.log[seq:end]...)
 	}
-	end := seq + int64(max)
-	if end > int64(len(b.log)) {
-		end = int64(len(b.log))
+	hook := b.afterRead
+	b.mu.Unlock()
+	if hook != nil {
+		hook(len(out))
 	}
-	return append([]Event(nil), b.log[seq:end]...)
+	return out
 }
 
 // pendingAfter returns how many events the bus published after a sequence
@@ -567,7 +578,14 @@ func (b *eventBus) stop() {
 		select {
 		case <-o.done:
 		case <-deadline.Done():
-			o.abandon()
+			// The deadline fires for the whole wait at once, so it can
+			// land after this observer already finished. One that ended
+			// delivered its backlog and is not abandoned.
+			select {
+			case <-o.done:
+			default:
+				o.abandon()
+			}
 		}
 	}
 	// The reporter ends with the bus, and the last report is written

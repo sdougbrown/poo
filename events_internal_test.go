@@ -110,9 +110,10 @@ func (o *abandoningObserver) Seen() []int64 {
 }
 
 // TestACatchUpReadsALogLongerThanOnePage covers the bounded read: a
-// catch-up copies the log a page at a time, and it takes as many reads as
-// the log needs, in order, once each. A read never copies more than a
-// page, so an emit never waits behind the whole tail.
+// catch-up copies the log a page at a time, so it takes more than one read
+// for a log longer than a page, it hands the events over in order once
+// each, and no read copies more than a page. An emit never waits behind a
+// copy of the whole tail.
 func TestACatchUpReadsALogLongerThanOnePage(t *testing.T) {
 	restoreBuffer := observerBuffer
 	// One buffered event is enough: the event stays in the buffer while
@@ -125,6 +126,13 @@ func TestACatchUpReadsALogLongerThanOnePage(t *testing.T) {
 		close(b.reportDone)
 		<-b.reporterDone
 	})
+	var mu sync.Mutex
+	var reads []int
+	b.afterRead = func(n int) {
+		mu.Lock()
+		reads = append(reads, n)
+		mu.Unlock()
+	}
 	observer := &gatedObserver{gate: make(chan struct{})}
 	close(observer.gate)
 	slot := b.newObserverSlot(observer)
@@ -132,16 +140,30 @@ func TestACatchUpReadsALogLongerThanOnePage(t *testing.T) {
 	b.observers = append(b.observers, slot)
 	b.mu.Unlock()
 
-	published := catchUpPage + 50
+	published := 2*catchUpPage + 50
 	for i := 0; i < published; i++ {
 		b.emit(EventFeedStarted, nil)
 	}
-	// A read of a log longer than a page stops at the page, so no read
-	// copies the whole tail.
-	if got := len(b.eventsAfter(0, catchUpPage)); got != catchUpPage {
-		t.Fatalf("a page read copied %d of the %d published events, want %d", got, published, catchUpPage)
-	}
 	slot.catchUp()
+
+	mu.Lock()
+	readSizes := append([]int(nil), reads...)
+	mu.Unlock()
+	if len(readSizes) < 2 {
+		t.Fatalf("the catch-up read the log in %d reads, want more than one for a log longer than a page", len(readSizes))
+	}
+	for i, n := range readSizes {
+		if n > catchUpPage {
+			t.Fatalf("read %d copied %d events, want at most a page of %d", i, n, catchUpPage)
+		}
+	}
+	// Every read before the remainder and the one that finds the log
+	// drained copies a full page, so the catch-up moves a page at a time.
+	for i := 0; i < len(readSizes)-2; i++ {
+		if readSizes[i] != catchUpPage {
+			t.Fatalf("read %d copied %d events, want a full page of %d", i, readSizes[i], catchUpPage)
+		}
+	}
 
 	seen := observer.Seen()
 	if len(seen) != published {
@@ -256,6 +278,9 @@ func TestAnAbandonedSlotDropsTheBufferedEventPastTheGap(t *testing.T) {
 // end before the deadline: the slot is exactly the observer the close has
 // to abandon.
 func TestTheCloseStopsACallFromStarting(t *testing.T) {
+	restoreBuffer := observerBuffer
+	observerBuffer = 2
+	defer func() { observerBuffer = restoreBuffer }()
 	restoreBudget := observerStopBudget
 	observerStopBudget = 10 * time.Millisecond
 	defer func() { observerStopBudget = restoreBudget }()
@@ -279,8 +304,8 @@ func TestTheCloseStopsACallFromStarting(t *testing.T) {
 	b.observers = append(b.observers, slot)
 	b.mu.Unlock()
 
-	// Two events fill the buffer, so the two after them stay in the log
-	// and the slot has a gap to catch up on.
+	// Two events fill the buffer, so the two after them stay in the bus's
+	// log.
 	for i := 0; i < 4; i++ {
 		b.emit(EventFeedStarted, nil)
 	}
@@ -303,6 +328,10 @@ func TestTheCloseStopsACallFromStarting(t *testing.T) {
 	take := func() Event { return <-slot.ch }
 	slot.deliver(take())
 	slot.deliver(take())
+	// The buffer is empty while the log still holds the two events, so a
+	// new event is buffered and its delivery finds the gap. The catch-up
+	// that fills it is the call the close lands on.
+	b.emit(EventFeedStarted, nil)
 	slot.deliver(take())
 	seen := observer.Seen()
 	if len(seen) != 2 || seen[0].Seq != 1 || seen[1].Seq != 2 {
@@ -355,6 +384,39 @@ func TestACatchUpDoesNotDuplicateOrReorderConcurrentEmits(t *testing.T) {
 	for i, ev := range seen {
 		if ev.Seq != int64(i+1) {
 			t.Fatalf("the observer saw sequence %d at position %d, want %d", ev.Seq, i, i+1)
+		}
+	}
+}
+
+// TestAFinishedObserverIsNotAbandonedAtTheDeadline covers the close's last
+// look: the shared deadline may fire after an observer has already
+// finished its backlog, and that observer is not one the close gave up on.
+//
+// The deadline is closed before the wait starts, so the select sees both
+// channels ready and picks between them at random. An observer whose done
+// is closed must never be logged as abandoned.
+func TestAFinishedObserverIsNotAbandonedAtTheDeadline(t *testing.T) {
+	restoreBudget := observerStopBudget
+	observerStopBudget = 0
+	defer func() { observerStopBudget = restoreBudget }()
+
+	observer := &gatedObserver{gate: make(chan struct{})}
+	close(observer.gate)
+	for i := 0; i < 64; i++ {
+		b := newEventBus(nil)
+		slot := b.newObserverSlot(observer)
+		b.mu.Lock()
+		b.observers = append(b.observers, slot)
+		b.mu.Unlock()
+		// The slot's goroutine is not started: the closed channel is the
+		// end the bus sees once the goroutine has returned.
+		close(slot.done)
+		b.stop()
+		slot.mu.Lock()
+		abandoned := slot.abandoned
+		slot.mu.Unlock()
+		if abandoned {
+			t.Fatalf("the close abandoned the observer on iteration %d, want none", i)
 		}
 	}
 }
