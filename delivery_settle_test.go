@@ -101,6 +101,16 @@ func eventSeqs(s *poo.Session, name poo.EventName) []int64 {
 	return out
 }
 
+// deliveredEvent returns the session's delivery event.
+func deliveredEvent(s *poo.Session) (poo.Event, bool) {
+	for _, ev := range s.Events() {
+		if ev.Name == poo.EventInputDelivered {
+			return ev, true
+		}
+	}
+	return poo.Event{}, false
+}
+
 // waitingJobSession starts a run whose background job keeps it waiting.
 func waitingJobSession(t *testing.T, tr poo.ChatTransport, opts poo.Options) (*poo.Session, *pootest.JobTool) {
 	t.Helper()
@@ -671,19 +681,27 @@ func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	for _, tc := range []struct {
 		name string
+		// mode is the input mode the delivery event names.
+		mode string
+		// origin is the origin the delivery event names. Only a feed's
+		// input carries one.
+		origin string
 		// queue puts the result on the session's queue. It may block
 		// while the delivery's message is held.
 		queue func(s *poo.Session, tool *pootest.JobTool) error
 	}{
 		{
 			name: "job",
+			mode: "job",
 			queue: func(s *poo.Session, tool *pootest.JobTool) error {
 				tool.Release()
 				return nil
 			},
 		},
 		{
-			name: "feed",
+			name:   "feed",
+			mode:   "feed",
+			origin: "feed:inbox",
 			queue: func(s *poo.Session, tool *pootest.JobTool) error {
 				return poo.QueueFeedInput(s, "inbox", "", "the feed token")
 			},
@@ -745,6 +763,21 @@ func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 			if delivered[0] > settled[0] {
 				t.Errorf("the delivery took sequence %d, after the run's run.settled at %d",
 					delivered[0], settled[0])
+			}
+			ev, ok := deliveredEvent(s)
+			if !ok {
+				t.Fatal("the closed session reported no delivery event")
+			}
+			if ev.Payload["mode"] != tc.mode {
+				t.Errorf("the delivery event names mode %v, want %q", ev.Payload["mode"], tc.mode)
+			}
+			origin, named := ev.Payload["origin"]
+			if tc.origin == "" {
+				if named {
+					t.Errorf("the delivery event names origin %v, want none", origin)
+				}
+			} else if origin != tc.origin {
+				t.Errorf("the delivery event names origin %v, want %q", origin, tc.origin)
 			}
 		})
 	}
