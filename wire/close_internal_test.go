@@ -49,11 +49,7 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 	// wait is shortened to what a regression costs: the wait then ends
 	// without a settle record, and the assertions below fail on the
 	// outcome instead of on a wall-clock bound.
-	restoreWait := settleWait
-	settleWait = 100 * time.Millisecond
-	defer func() { settleWait = restoreWait }()
-
-	srv := newServer(Options{})
+	srv := newServer(Options{Bounds: Bounds{SettleWait: 100 * time.Millisecond}})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
 	sess, err := poo.New(poo.Options{
@@ -103,11 +99,7 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 // what the observer delivered. The close does not invent an event for the
 // client to page through.
 func TestTheCloseKeepsTheSettleRecordOutOfTheEventLog(t *testing.T) {
-	restoreWait := settleWait
-	settleWait = 100 * time.Millisecond
-	defer func() { settleWait = restoreWait }()
-
-	srv := newServer(Options{})
+	srv := newServer(Options{Bounds: Bounds{SettleWait: 100 * time.Millisecond}})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
 	sess, err := poo.New(poo.Options{
@@ -218,13 +210,9 @@ func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
 	// The wait is the close's last resort, and the finalization here does
 	// settle: a close that spends the wait is the failure this test
 	// catches, so the wait outlasts the test's own guard by far.
-	restoreWait := settleWait
-	settleWait = time.Minute
-	defer func() { settleWait = restoreWait }()
-
 	tool := &blockingTool{started: make(chan struct{}, 1), release: make(chan struct{})}
 	sink := &flushSink{flushed: make(chan struct{})}
-	srv := newServer(Options{})
+	srv := newServer(Options{Bounds: Bounds{SettleWait: time.Minute}})
 	o := &observer{srv: srv}
 	// The observer records nothing, so the close's log holds no settle
 	// record either. The run.settling event is the seam: it is published
@@ -296,7 +284,7 @@ func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
 			t.Fatalf("closing the session: %v", err)
 		}
 	case <-time.After(closeSignalCap):
-		t.Fatal("the close spent the whole settleWait on a run whose result it could read")
+		t.Fatal("the close spent the whole SettleWait on a run whose result it could read")
 	}
 
 	settled, timedOut := entry.waitForSettle(runID, time.Second)
@@ -328,13 +316,9 @@ func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
 // close that waited for the call to return would hold the session for
 // that budget as well as its own wait.
 func TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun(t *testing.T) {
-	restoreWait := settleWait
-	settleWait = 100 * time.Millisecond
-	defer func() { settleWait = restoreWait }()
-
 	tool := &blockingTool{started: make(chan struct{}, 1), release: make(chan struct{})}
 	sink := &flushSink{flushed: make(chan struct{})}
-	srv := newServer(Options{})
+	srv := newServer(Options{Bounds: Bounds{SettleWait: 100 * time.Millisecond}})
 	o := &observer{srv: srv}
 	settling := make(chan struct{})
 	var once sync.Once

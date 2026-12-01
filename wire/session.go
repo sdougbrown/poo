@@ -25,14 +25,6 @@ const (
 	sourceCancelClient = "cancel:client"
 )
 
-// settleWait is how long a close waits for a run another goroutine is
-// still finalizing.
-//
-// The close waits for the run's result, and WaitRun waits out a record
-// budget past its context's end. The wait is the close's own bound, so a
-// run that never settles costs the close no more than this.
-var settleWait = 5 * time.Second
-
 // session is one session the server serves.
 //
 // It holds the core session, what the factory said about it, and the
@@ -473,7 +465,7 @@ func (s *server) closeSession(entry *session, source string) error {
 	// longer reaches the log. The run's result answers in both cases, so
 	// the close reads that rather than the event.
 	if runID != "" {
-		entry.awaitSettled(runID, settleWait)
+		entry.awaitSettled(runID, s.bounds.SettleWait)
 	}
 	// The extension build says goodbye in a way of its own.
 	s.sessionClosed(entry)
