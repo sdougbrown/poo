@@ -636,6 +636,7 @@ func (s *Session) loop(run *runState) []candidate {
 					Text:   storeErr.Error(),
 				})}
 			} else if retry {
+				s.clearRefusal(run)
 				_, cands, interrupted := s.turnEndSteps(run, turn, turnNote{continued: true})
 				if interrupted {
 					continue
