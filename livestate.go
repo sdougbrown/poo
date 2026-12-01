@@ -216,8 +216,8 @@ type LiveJob struct {
 	RunID string `json:"run_id"`
 	// StartedAt is when the job started.
 	StartedAt string `json:"started_at"`
-	// Status is what the job is doing: running, restarting, suspended or
-	// stopped.
+	// Status is what the job is doing, one of JobInfo's statuses: running,
+	// restarting, suspended or held.
 	Status string `json:"status"`
 }
 
@@ -250,8 +250,8 @@ type LiveFeed struct {
 	Kind string `json:"kind"`
 	// Target is who the feed's output is for: the model, the view, or both.
 	Target []string `json:"target"`
-	// Status is what the feed is doing: running, restarting, suspended,
-	// faulted or stopped.
+	// Status is what the feed is doing, one of the statuses a feed is
+	// listed with: running, restarting, suspended or stopped.
 	Status string `json:"status"`
 	// Attempt is the number of the latest attempt, from 1.
 	Attempt int `json:"attempt"`
