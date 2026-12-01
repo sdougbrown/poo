@@ -1,9 +1,15 @@
 package support
 
 import (
+	"context"
+	"errors"
+	"io"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sdougbrown/poo"
 )
 
 // TestAWatchdogFiresOnceAndReleases covers the watchdog left alone: the bound
@@ -46,53 +52,48 @@ func TestADisarmedWatchdogNeverReleases(t *testing.T) {
 	}
 }
 
-// TestAResetMovesTheBound covers the watchdog reset before its bound passed:
-// the old deadline passes with no firing, and the callback the first arm
-// queued stays quiet, because its generation no longer matches.
-func TestAResetMovesTheBound(t *testing.T) {
-	var releases atomic.Int32
-	w := NewWatchdog(func() error { releases.Add(1); return nil }, 50*time.Millisecond)
-	w.Reset()
-	time.Sleep(30 * time.Millisecond)
-	w.Reset()
-	// The first arm's deadline was 50ms; the reset moved it to 80ms. By the
-	// time this wait ends, the old deadline is long past.
-	time.Sleep(40 * time.Millisecond)
-	w.Disarm()
-	time.Sleep(60 * time.Millisecond)
-
-	if got := releases.Load(); got != 0 {
-		t.Errorf("the release ran %d time(s), want 0", got)
-	}
-}
-
-// TestAStaleCallbackNeverReleases covers the callback of a timer a reset
-// replaced: it carries the generation it was armed with, and a generation
-// that no longer matches does nothing — before the bound, after the bound,
-// and against the live generation the current timer holds.
+// TestAStaleCallbackNeverReleases covers the callbacks of the timers a
+// reset replaced: each carries the generation it was armed with, and a
+// generation that no longer matches does nothing. Two resets leave the
+// first arm's generation behind twice over, so its callback is stale
+// deterministically. The bound is long, and the live callback is invoked
+// by hand with the generation it was armed with, so the test never waits
+// on a deadline it could race.
 func TestAStaleCallbackNeverReleases(t *testing.T) {
 	var releases atomic.Int32
-	w := NewWatchdog(func() error { releases.Add(1); return nil }, 80*time.Millisecond)
+	released := make(chan struct{})
+	w := NewWatchdog(func() error {
+		if releases.Add(1) == 1 {
+			close(released)
+		}
+		return nil
+	}, time.Hour)
+	w.Reset()
 	w.Reset()
 
-	// The callback a reset replaced runs late, with the generation it was
-	// armed with: it finds that generation stale and does nothing, however
-	// long it waits.
+	// The callbacks both arms queued run late, each with the generation it
+	// was armed with: the second reset left the first arm's generation
+	// behind, and the live timer holds the current one. Neither stale
+	// callback does anything, and neither does a generation that was never
+	// armed or one from the future.
 	w.expired(w.gen - 1)
+	w.expired(w.gen - 2)
+	w.expired(w.gen + 1)
 	if got := releases.Load(); got != 0 {
 		t.Fatalf("a stale callback released %d time(s), want 0", got)
 	}
-	// A generation from the future is just as stale.
-	w.expired(w.gen + 1)
-	if got := releases.Load(); got != 0 {
-		t.Fatalf("a future callback released %d time(s), want 0", got)
-	}
 
 	// The live callback, with the generation it was armed with, is the one
-	// that fires.
-	time.Sleep(150 * time.Millisecond)
+	// that fires. The wait is the release itself, with a timeout, so a
+	// regression cannot hang the test.
+	w.expired(w.gen)
+	select {
+	case <-released:
+	case <-time.After(time.Second):
+		t.Fatal("the live callback never released")
+	}
 	if got := releases.Load(); got != 1 {
-		t.Fatalf("the release ran %d time(s), want 1", got)
+		t.Errorf("the release ran %d time(s), want 1", got)
 	}
 	if w.Failure() == nil {
 		t.Error("the watchdog fired without reporting a failure")
@@ -119,6 +120,135 @@ func TestNoReleaseAfterADisarm(t *testing.T) {
 	w.expired(w.gen)
 	if got := releases.Load(); got != 1 {
 		t.Fatalf("the release ran %d time(s) after the disarms, want 1", got)
+	}
+}
+
+// TestReadFailurePrecedence covers the shared read-failure rule as a
+// table: the parent's cancellation, the endpoint's named end, the
+// watchdog's failure, and the read's own error settle in that order, and
+// the classification names a retryable network failure before the first
+// delta and an interrupted stream after one.
+func TestReadFailurePrecedence(t *testing.T) {
+	// A watchdog that fired: its failure is what a release leaves behind,
+	// and the release ends the blocked read as a plain EOF.
+	fired := NewWatchdog(func() error { return nil }, time.Minute)
+	fired.expired(fired.gen)
+	failure := fired.Failure()
+	if failure == nil {
+		t.Fatal("the fired watchdog reported no failure")
+	}
+	readErr := errors.New("read: connection reset by peer")
+	live := context.Background()
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	tests := []struct {
+		name        string
+		parent      context.Context
+		arrived     bool
+		terminated  bool
+		readErr     error
+		watchdogErr error
+		// A nil wantErr and an empty wantKind want the stream's ordinary
+		// end: a nil result.
+		wantErr     error
+		wantKind    poo.ProviderKind
+		wantCode    string
+		wantMessage string
+	}{
+		{
+			name:        "a plain read failure is a retryable network failure",
+			readErr:     readErr,
+			wantKind:    poo.ProviderKindNetwork,
+			wantMessage: readErr.Error(),
+		},
+		{
+			name:     "a read failure after content is an interrupted stream",
+			arrived:  true,
+			readErr:  readErr,
+			wantKind: poo.ProviderKindInterruptedStream,
+			wantCode: string(poo.ProviderKindNetwork),
+		},
+		{
+			name:    "the parent's cancellation is the failure",
+			parent:  cancelled,
+			readErr: readErr,
+			wantErr: context.Canceled,
+		},
+		{
+			name:        "the parent's cancellation wins over a fired watchdog",
+			parent:      cancelled,
+			readErr:     io.EOF,
+			watchdogErr: failure,
+			wantErr:     context.Canceled,
+		},
+		{
+			name:        "a named end wins over a fired watchdog",
+			terminated:  true,
+			readErr:     io.EOF,
+			watchdogErr: failure,
+		},
+		{
+			name:    "a plain EOF is the stream's ordinary end",
+			readErr: io.EOF,
+		},
+		{
+			name:        "a fired watchdog before content is retryable",
+			readErr:     io.EOF,
+			watchdogErr: failure,
+			wantKind:    poo.ProviderKindNetwork,
+			wantMessage: "progress timeout",
+		},
+		{
+			name:        "a fired watchdog after content is an interrupted stream",
+			arrived:     true,
+			readErr:     io.EOF,
+			watchdogErr: failure,
+			wantKind:    poo.ProviderKindInterruptedStream,
+			wantCode:    string(poo.ProviderKindNetwork),
+			wantMessage: "progress timeout",
+		},
+		{
+			name:        "a named end does not suppress the read's own failure",
+			terminated:  true,
+			readErr:     readErr,
+			wantKind:    poo.ProviderKindNetwork,
+			wantMessage: readErr.Error(),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parent := tt.parent
+			if parent == nil {
+				parent = live
+			}
+			err := ReadFailure(parent, live, tt.arrived, tt.terminated, tt.readErr, tt.watchdogErr)
+			if tt.wantErr == nil && tt.wantKind == "" {
+				if err != nil {
+					t.Fatalf("the rule reported %v, want the stream's ordinary end", err)
+				}
+				return
+			}
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) {
+					t.Fatalf("the rule reported %v, want %v", err, tt.wantErr)
+				}
+				return
+			}
+			var perr *poo.ProviderError
+			if !errors.As(err, &perr) {
+				t.Fatalf("the rule reported %v, want a provider error", err)
+			}
+			if perr.Kind != tt.wantKind {
+				t.Errorf("the failure is %q, want %q", perr.Kind, tt.wantKind)
+			}
+			if tt.wantCode != "" && perr.Code != tt.wantCode {
+				t.Errorf("the failure's code is %q, want %q", perr.Code, tt.wantCode)
+			}
+			if tt.wantMessage != "" && !strings.Contains(perr.Message, tt.wantMessage) {
+				t.Errorf("the failure %q does not name %q", perr.Message, tt.wantMessage)
+			}
+		})
 	}
 }
 

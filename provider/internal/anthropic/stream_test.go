@@ -3,6 +3,7 @@ package anthropic_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -100,9 +101,11 @@ func TestAPingOnlyAnthropicStreamAbortsAsRetryable(t *testing.T) {
 	}
 }
 
-// TestAnthropicProgressKeepsTheWatchdogQuiet covers the stream whose events
-// arrive well inside the bound: the watchdog resets on every one, and the
-// stream ends clean with its deltas and its finish.
+// TestAnthropicProgressKeepsTheWatchdogQuiet covers the stream whose
+// meaningful events arrive well inside the bound: the watchdog resets on
+// every one, the lifecycle acks around them keep the wire warm without
+// keeping it alive, and the stream ends clean with its deltas and its
+// finish.
 func TestAnthropicProgressKeepsTheWatchdogQuiet(t *testing.T) {
 	chunks := []string{
 		aEvent(`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`),
@@ -116,14 +119,18 @@ func TestAnthropicProgressKeepsTheWatchdogQuiet(t *testing.T) {
 		aEvent(`{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":6}}`),
 		aEvent(`{"type":"message_stop"}`),
 	)
-	pr := pacedStream(chunks, 100*time.Millisecond)
+	pr := pacedStream(chunks, 50*time.Millisecond)
 	var closed atomic.Bool
 	reader := anthropic.NewReader(support.Stream{
-		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
-		Reader:          bufio.NewReader(pr),
-		Context:         context.Background(),
-		Parent:          context.Background(),
-		ProgressTimeout: 200 * time.Millisecond,
+		Body:    closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:  bufio.NewReader(pr),
+		Context: context.Background(),
+		Parent:  context.Background(),
+		// The first meaningful event lands well inside the bound even
+		// though the acks before it are no longer progress, and the whole
+		// stream runs far past the bound, so only a reader that resets on
+		// the deltas survives it.
+		ProgressTimeout: 400 * time.Millisecond,
 	})
 	defer reader.Close()
 
@@ -145,6 +152,148 @@ func TestAnthropicProgressKeepsTheWatchdogQuiet(t *testing.T) {
 	}
 	if deltas != 6 {
 		t.Errorf("read %d deltas, want 6", deltas)
+	}
+	if !finish {
+		t.Error("the stream never finished")
+	}
+}
+
+// TestAnthropicLifecycleAcksKeepTheWireWarmButNotAlive covers the endpoint
+// that replays lifecycle acknowledgements while the model produces nothing:
+// the acks are real events on a warm wire, but they carry no content, so
+// they are not progress, and the watchdog still aborts the attempt as a
+// retryable network failure.
+func TestAnthropicLifecycleAcksKeepTheWireWarmButNotAlive(t *testing.T) {
+	pr, pw := io.Pipe()
+	go func() {
+		for {
+			time.Sleep(20 * time.Millisecond)
+			if _, err := pw.Write([]byte(
+				aEvent(`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`) +
+					aEvent(`{"type":"content_block_start","index":0,"content_block":{"type":"text","id":"b0"}}`) +
+					aEvent(`{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":""}}`) +
+					aEvent(`{"type":"content_block_stop","index":0}`) +
+					aEvent(`{"type":"message_delta","usage":{"output_tokens":0}}`) +
+					aEvent(`{"type":"ping"}`))); err != nil {
+				return
+			}
+		}
+	}()
+	// A regression that resets on the acks would block the read forever;
+	// the test's own bound closes the pipe instead, so the failure is the
+	// test's to report rather than a hang.
+	bound := time.AfterFunc(2*time.Second, func() {
+		pw.CloseWithError(errors.New("the test's own bound ended the stream"))
+	})
+	defer bound.Stop()
+	var closed atomic.Bool
+	reader := anthropic.NewReader(support.Stream{
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	})
+	defer reader.Close()
+
+	err := drain(t, reader)
+	var perr *poo.ProviderError
+	if !errors.As(err, &perr) {
+		t.Fatalf("the failure is %v, want a provider error", err)
+	}
+	if perr.Kind != poo.ProviderKindNetwork {
+		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindNetwork)
+	}
+	if !strings.Contains(perr.Message, "progress timeout") {
+		t.Errorf("the failure %q does not name the progress timeout", perr.Message)
+	}
+	if !closed.Load() {
+		t.Error("the watchdog did not close the body, so the blocked read would never return")
+	}
+}
+
+// aDelta is one input_json_delta event, escaped the way the wire carries
+// the fragment's quotes.
+func aDelta(fragment string) string {
+	payload, err := json.Marshal(map[string]any{
+		"type":  "content_block_delta",
+		"index": 0,
+		"delta": map[string]any{"type": "input_json_delta", "partial_json": fragment},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return aEvent(string(payload))
+}
+
+// TestTheToolUseStreamKeepsTheWatchdogQuiet covers the stream whose tool
+// call runs longer than the whole bound: the block that opens the call and
+// every fragment of its arguments are progress, so the watchdog stays quiet
+// and the call arrives whole, with its finish.
+func TestTheToolUseStreamKeepsTheWatchdogQuiet(t *testing.T) {
+	chunks := []string{
+		aEvent(`{"type":"message_start","message":{"usage":{"input_tokens":10}}}`),
+		aEvent(`{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"get_weather"}}`),
+	}
+	for _, fragment := range []string{"{\"", "city", "\":\"", "Par", "is\"", "}"} {
+		chunks = append(chunks, aDelta(fragment))
+	}
+	chunks = append(chunks,
+		aEvent(`{"type":"content_block_stop","index":0}`),
+		aEvent(`{"type":"message_delta","delta":{"stop_reason":"tool_use"},"usage":{"output_tokens":6}}`),
+		aEvent(`{"type":"message_stop"}`),
+	)
+	// The stream runs past the bound in total, while no gap between its
+	// events comes near it: only a reader that resets on the tool events
+	// survives it.
+	pr := pacedStream(chunks, 20*time.Millisecond)
+	var closed atomic.Bool
+	reader := anthropic.NewReader(support.Stream{
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	})
+	defer reader.Close()
+
+	var arguments strings.Builder
+	opened, complete, finish := false, false, false
+	for {
+		ev, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the tool stream failed: %v", err)
+		}
+		switch ev.Kind {
+		case "tool_call":
+			if ev.ToolCall.ID != "" {
+				opened = true
+				if ev.ToolCall.ID != "toolu_1" || ev.ToolCall.Name != "get_weather" {
+					t.Errorf("the call opened as %s/%s, want toolu_1/get_weather", ev.ToolCall.ID, ev.ToolCall.Name)
+				}
+			}
+			arguments.Write(ev.ToolCall.Arguments)
+			if ev.ToolCall.Complete {
+				complete = true
+			}
+		case "finish":
+			if ev.FinishReason != poo.FinishToolCalls {
+				t.Errorf("the finish reason is %q, want %q", ev.FinishReason, poo.FinishToolCalls)
+			}
+			finish = true
+		}
+	}
+	if !opened {
+		t.Error("the stream never opened its tool call")
+	}
+	if got := arguments.String(); got != `{"city":"Paris"}` {
+		t.Errorf("the call's arguments are %q, want the fragments assembled", got)
+	}
+	if !complete {
+		t.Error("the call never arrived complete")
 	}
 	if !finish {
 		t.Error("the stream never finished")

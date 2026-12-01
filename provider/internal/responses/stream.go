@@ -3,7 +3,6 @@ package responses
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"strings"
 
@@ -148,6 +147,8 @@ type Reader struct {
 	usage *poo.UsageReport
 	// sawToolCall reports that the response carried a tool call.
 	sawToolCall bool
+	// started reports that the first read armed the watchdog.
+	started bool
 	// progress is the no-content watchdog: a timer that resets on the
 	// events that mean the model is producing, and aborts the stream when
 	// none arrives within the bound, even while keep-alive bytes keep the
@@ -188,38 +189,32 @@ func (r *Reader) Output() []json.RawMessage {
 // Next returns the next event.
 func (r *Reader) Next() (poo.StreamItem, error) {
 	if ev, ok := support.Take(&r.pending); ok {
-		r.progress.Reset()
 		return ev, nil
 	}
 	if r.done {
 		return r.finishReading()
 	}
-	r.progress.Reset()
+	if !r.started {
+		// The first read arms the watchdog, so a stream that never produces
+		// meaningful content fails within the bound. Later calls do not
+		// reset it: only meaningful events do, so an acknowledgement the
+		// consumer drains cannot re-arm it.
+		r.started = true
+		r.progress.Reset()
+	}
 
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
-			// The parent's cancellation wins over everything: a stream the
-			// run cancelled is the run's own doing, whether the watchdog
-			// fired or the body reported its end.
-			if r.parent.Err() != nil {
-				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			// The parent's cancellation, the endpoint's named end, and the
+			// watchdog's failure settle in the order the shared rule fixes;
+			// a nil result is the stream's ordinary end.
+			if failure := support.ReadFailure(r.parent, r.ctx, r.ttft.Arrived(), r.done, err, r.progress.Failure()); failure != nil {
+				return r.fail(failure)
 			}
-			// An end the response named itself wins over the watchdog's: a
-			// terminal event that set done before the read failed means the
-			// stream is over and not failed. A release that ends the read
-			// without that end is the watchdog's failure.
-			if !r.done {
-				if failure := r.progress.Failure(); failure != nil {
-					return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
-				}
-			}
-			if errors.Is(err, io.EOF) {
-				// The stream ended. A stream that never named its end fails,
-				// because the run cannot know whether the answer was whole.
-				return r.close()
-			}
-			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			// The stream ended. A stream that never named its end fails,
+			// because the run cannot know whether the answer was whole.
+			return r.close()
 		}
 		if err := r.dispatch(payload); err != nil {
 			return r.fail(err)
@@ -255,7 +250,7 @@ func (r *Reader) dispatch(payload []byte) error {
 	if ev.Type == "" {
 		return nil
 	}
-	if meaningfulResponseEvent(ev.Type) {
+	if meaningfulResponseEvent(ev) {
 		r.progress.Reset()
 	}
 	items, err := r.events(ev)
@@ -266,19 +261,31 @@ func (r *Reader) dispatch(payload []byte) error {
 	return nil
 }
 
-// meaningfulResponseEvent reports whether an event type means the model is
-// producing: a delta, an item the deltas belong to, or the stream's own end.
-// The lifecycle acks around them do not count, because an endpoint that
-// replays them while the model produces nothing would keep a warm but silent
-// wire, and that is the wire the watchdog exists to catch.
-func meaningfulResponseEvent(eventType string) bool {
-	switch eventType {
-	case "response.output_item.added", "response.output_item.done",
-		"response.output_text.delta", "response.refusal.delta",
+// meaningfulResponseEvent reports whether an event means the model is
+// producing: a delta that carries data, an item that opens with a tool
+// call's data or arrives whole, or the stream's own end. The lifecycle
+// acknowledgements around them — created and in-progress notices, opens
+// that name no data, deltas that carry none — do not count, because an
+// endpoint that replays them while the model produces nothing would keep a
+// warm but silent wire, and that is the wire the watchdog exists to catch.
+func meaningfulResponseEvent(ev event) bool {
+	switch ev.Type {
+	case "response.output_item.added":
+		// An item that opens with a tool call's data is progress; a message
+		// or reasoning open names nothing the model wrote.
+		it, ok := decodeItem(ev.Item)
+		return ok && it.Type == "function_call"
+	case "response.output_text.delta", "response.refusal.delta",
 		"response.reasoning_summary_text.delta", "response.reasoning_text.delta",
-		"response.reasoning_summary_part.done",
-		"response.function_call_arguments.delta", "response.function_call_arguments.done",
-		"response.completed", "response.done", "response.incomplete", "response.failed", "error":
+		"response.function_call_arguments.delta":
+		return ev.Delta != ""
+	case "response.function_call_arguments.done":
+		return ev.Arguments != ""
+	case "response.output_item.done",
+		"response.completed", "response.done", "response.incomplete",
+		"response.failed", "error":
+		// The item a done event carries is data itself, and the end events
+		// are the stream's own.
 		return true
 	}
 	return false
@@ -291,13 +298,6 @@ func meaningfulResponseEvent(eventType string) bool {
 // whether the answer was complete, and the retry layer decides whether it may
 // be asked for again.
 func (r *Reader) close() (poo.StreamItem, error) {
-	// A release that ended the read before the response named its own end
-	// is the watchdog's failure, not a stream the endpoint closed.
-	if !r.done {
-		if failure := r.progress.Failure(); failure != nil {
-			return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
-		}
-	}
 	if !r.sawTerminal {
 		return r.fail(&poo.ProviderError{
 			Kind:    poo.ProviderKindServer,

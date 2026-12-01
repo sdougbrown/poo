@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 
 	"github.com/sdougbrown/poo"
@@ -100,6 +99,8 @@ type Reader struct {
 	pending []poo.StreamItem
 	// done reports that the stream is finished.
 	done bool
+	// started reports that the first read armed the watchdog.
+	started bool
 	// err holds the failure that ended the stream.
 	err error
 	// ttft is the time to the first streamed token.
@@ -173,7 +174,6 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
-		r.resetProgress()
 		return ev, nil
 	}
 	if r.done {
@@ -183,42 +183,36 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		}
 		return poo.StreamItem{}, io.EOF
 	}
-	r.resetProgress()
+	if !r.started {
+		// The first read arms the watchdog, so a stream that never produces
+		// meaningful content fails within the bound. Later calls do not
+		// reset it: only meaningful events do, so an acknowledgement the
+		// consumer drains — the usage a keep-alive chunk queues — cannot
+		// re-arm it.
+		r.started = true
+		r.resetProgress()
+	}
 
 	for {
 		payload, err := r.frames.Next()
 		if err != nil {
-			// The parent's cancellation wins over everything: a stream the
-			// run cancelled is the run's own doing, whether the watchdog
-			// fired or the body reported its end.
-			if r.parent.Err() != nil {
-				return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			// The parent's cancellation, the endpoint's named end, and the
+			// watchdog's failure settle in the order the shared rule fixes;
+			// a nil result is the stream's ordinary end.
+			if failure := support.ReadFailure(r.parent, r.ctx, r.ttft.Arrived(), r.frames.Terminated(), err, r.progressFailure()); failure != nil {
+				return r.fail(failure)
 			}
-			// An end the endpoint named itself wins over the watchdog's: a
-			// terminator the frames already consumed means the answer was
-			// whole, and a watchdog that fired into the wire's last quiet
-			// moment does not fail it. A release that ends the read without
-			// that end is the watchdog's failure.
-			if !r.frames.Terminated() {
-				if failure := r.progressFailure(); failure != nil {
-					return r.fail(support.ClassifyWatchdogFailure(r.ttft.Arrived(), failure))
-				}
-			}
-			if errors.Is(err, io.EOF) {
-				r.done = true
-				// The stream ended. Whatever the parser still holds is
-				// flushed, so a text-mode tool call that arrived without a
-				// trailing newline is not lost.
-				r.disarmProgress()
-				return r.close()
-			}
-			return r.fail(support.ContextError(r.parent, r.ctx, r.ttft.Arrived(), err))
+			r.done = true
+			// The stream ended. Whatever the parser still holds is
+			// flushed, so a text-mode tool call that arrived without a
+			// trailing newline is not lost.
+			r.disarmProgress()
+			return r.close()
 		}
 		if err := r.dispatch(payload); err != nil {
 			return r.fail(err)
 		}
 		if ev, ok := support.Take(&r.pending); ok {
-			r.resetProgress()
 			return ev, nil
 		}
 	}
@@ -254,18 +248,25 @@ func (r *Reader) dispatch(payload []byte) error {
 	return nil
 }
 
-// meaningfulChunk reports whether a chunk carried content: a delta of any
-// kind, a tool call, a finish reason, or usage. The chunk counts even when
+// meaningfulChunk reports whether a chunk carried content: a delta of text
+// or thinking, a tool call, or a finish reason. A role alone or a usage
+// report is an acknowledgement, not progress: an endpoint that replays them
+// while the model produces nothing would keep a warm but silent wire, and
+// that is the wire the watchdog exists to catch. The chunk counts even when
 // the filters hold its text back, because content arriving is progress all
-// the same. A chunk with nothing in it is a keep-alive, and does not count.
+// the same.
 func meaningfulChunk(chunk streamChunk) bool {
-	if chunk.Usage != nil {
-		return true
-	}
 	for _, choice := range chunk.Choices {
 		delta := choice.Delta
-		if choice.Message != nil || choice.FinishReason != "" || len(delta.ToolCalls) > 0 ||
-			delta.Role != "" || delta.Content != "" || delta.ReasoningContent != "" || delta.Reasoning != "" {
+		// Some servers send a final chunk with a full message instead of
+		// deltas: it counts when it carries anything beyond the role.
+		if choice.Message != nil {
+			delta.Role = choice.Message.Role
+			delta.Content = choice.Message.Content
+			delta.ToolCalls = choice.Message.ToolCalls
+		}
+		if choice.FinishReason != "" || len(delta.ToolCalls) > 0 ||
+			delta.Content != "" || delta.ReasoningContent != "" || delta.Reasoning != "" {
 			return true
 		}
 	}

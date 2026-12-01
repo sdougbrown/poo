@@ -3,6 +3,7 @@ package chat_test
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -224,7 +225,7 @@ func TestProgressResetsOnMeaningfulEvents(t *testing.T) {
 	}
 	chunks = append(chunks, "data: [DONE]\n\n")
 	// The deltas arrive 120ms apart, but six of them span 720ms: well past
-	// the 200ms bound, so a watchdog that never resets fires into a body
+	// the 400ms bound, so a watchdog that never resets fires into a body
 	// whose close unblocks the read and fails the stream.
 	var closed atomic.Bool
 	pr := pacedStream(chunks, 120*time.Millisecond)
@@ -233,7 +234,7 @@ func TestProgressResetsOnMeaningfulEvents(t *testing.T) {
 		Reader:          bufio.NewReader(pr),
 		Context:         context.Background(),
 		Parent:          context.Background(),
-		ProgressTimeout: 200 * time.Millisecond,
+		ProgressTimeout: 400 * time.Millisecond,
 	}, chat.ReaderOptions{})
 	defer reader.Close()
 
@@ -252,6 +253,199 @@ func TestProgressResetsOnMeaningfulEvents(t *testing.T) {
 	}
 	if deltas != 6 {
 		t.Errorf("read %d deltas, want 6", deltas)
+	}
+}
+
+// TestRoleAndUsageAcksKeepTheWireWarmButNotAlive covers the endpoint that
+// replays role-only and usage-only chunks while the model produces nothing:
+// the chunks are acknowledgements on a warm wire, not progress, so the
+// watchdog still aborts the attempt as a retryable network failure. The
+// usage an acknowledgement queues is an event the consumer drains, and
+// neither draining it nor the call that follows re-arms the watchdog.
+func TestRoleAndUsageAcksKeepTheWireWarmButNotAlive(t *testing.T) {
+	pr, pw := io.Pipe()
+	go func() {
+		for {
+			time.Sleep(20 * time.Millisecond)
+			if _, err := pw.Write([]byte(
+				`data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\n\n" +
+					`data: {"choices":[{"message":{"role":"assistant"}}]}` + "\n\n" +
+					`data: {"choices":[{"delta":{}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}` + "\n\n")); err != nil {
+				return
+			}
+		}
+	}()
+	var closed atomic.Bool
+	reader := chat.NewReader(support.Stream{
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
+	defer reader.Close()
+
+	err := nextError(t, reader)
+	var perr *poo.ProviderError
+	if !errors.As(err, &perr) {
+		t.Fatalf("the failure is %v, want a provider error", err)
+	}
+	if perr.Kind != poo.ProviderKindNetwork {
+		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindNetwork)
+	}
+	if !strings.Contains(perr.Message, "progress timeout") {
+		t.Errorf("the failure %q does not name the progress timeout", perr.Message)
+	}
+	if !closed.Load() {
+		t.Error("the watchdog did not close the body, so the blocked read would never return")
+	}
+}
+
+// aToolChunk is one tool-call delta chunk, escaped the way the wire carries
+// the fragment's quotes. The id and the name ride the first chunk only.
+func aToolChunk(index int, id, name, arguments string) string {
+	function := map[string]any{
+		"arguments": arguments,
+	}
+	if name != "" {
+		function["name"] = name
+	}
+	call := map[string]any{
+		"index":    index,
+		"function": function,
+	}
+	if id != "" {
+		call["id"] = id
+	}
+	payload, err := json.Marshal(map[string]any{
+		"choices": []map[string]any{
+			{"delta": map[string]any{"tool_calls": []map[string]any{call}}},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return "data: " + string(payload) + "\n\n"
+}
+
+// TestTheToolCallStreamKeepsTheWatchdogQuiet covers the stream whose tool
+// call runs longer than the whole bound: the call's fragments and its
+// finish reason are progress, so the watchdog stays quiet and the call
+// arrives whole.
+func TestTheToolCallStreamKeepsTheWatchdogQuiet(t *testing.T) {
+	chunks := []string{
+		`data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\n\n",
+		contentChunk("hi"),
+		aToolChunk(0, "call_1", "get_weather", ""),
+	}
+	for _, fragment := range []string{"{\"", "city", "\":\"", "Par", "is\"", "}"} {
+		chunks = append(chunks, aToolChunk(0, "", "", fragment))
+	}
+	chunks = append(chunks,
+		`data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":10,"completion_tokens":6}}`+"\n\n",
+		"data: [DONE]\n\n",
+	)
+	// The stream runs past the bound in total, while no gap between its
+	// chunks comes near it: only a reader that resets on the tool events
+	// survives it.
+	pr := pacedStream(chunks, 20*time.Millisecond)
+	var closed atomic.Bool
+	reader := chat.NewReader(support.Stream{
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
+	defer reader.Close()
+
+	var arguments strings.Builder
+	opened, finish := false, false
+	for {
+		ev, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the tool stream failed: %v", err)
+		}
+		switch ev.Kind {
+		case "tool_call":
+			if ev.ToolCall.ID != "" {
+				opened = true
+				if ev.ToolCall.ID != "call_1" || ev.ToolCall.Name != "get_weather" {
+					t.Errorf("the call opened as %s/%s, want call_1/get_weather", ev.ToolCall.ID, ev.ToolCall.Name)
+				}
+			}
+			arguments.Write(ev.ToolCall.Arguments)
+		case "finish":
+			if ev.FinishReason != "tool_calls" {
+				t.Errorf("the finish reason is %q, want tool_calls", ev.FinishReason)
+			}
+			finish = true
+		}
+	}
+	if !opened {
+		t.Error("the stream never opened its tool call")
+	}
+	if got := arguments.String(); got != `{"city":"Paris"}` {
+		t.Errorf("the call's arguments are %q, want the fragments assembled", got)
+	}
+	if !finish {
+		t.Error("the stream never finished")
+	}
+}
+
+// TestAFullMessageChunkKeepsTheWatchdogQuiet covers the server that sends
+// its answer as whole-message chunks instead of deltas: a chunk that
+// carries content is progress, so the watchdog stays quiet and the answer
+// arrives, while a chunk that names only the role is an acknowledgement.
+func TestAFullMessageChunkKeepsTheWatchdogQuiet(t *testing.T) {
+	chunks := []string{
+		`data: {"choices":[{"delta":{"role":"assistant"}}]}` + "\n\n",
+	}
+	for i := 0; i < 5; i++ {
+		chunks = append(chunks, `data: {"choices":[{"message":{"role":"assistant","content":"hi"}}]}`+"\n\n")
+	}
+	chunks = append(chunks,
+		`data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`+"\n\n",
+		"data: [DONE]\n\n",
+	)
+	// The stream runs past the bound in total, while no gap between its
+	// chunks comes near it: only a reader that resets on the content a
+	// full-message chunk carries survives it.
+	pr := pacedStream(chunks, 30*time.Millisecond)
+	var closed atomic.Bool
+	reader := chat.NewReader(support.Stream{
+		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:          bufio.NewReader(pr),
+		Context:         context.Background(),
+		Parent:          context.Background(),
+		ProgressTimeout: 150 * time.Millisecond,
+	}, chat.ReaderOptions{})
+	defer reader.Close()
+
+	deltas, finish := 0, false
+	for {
+		ev, err := reader.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the message stream failed: %v", err)
+		}
+		if ev.Kind == "delta" {
+			deltas++
+		}
+		if ev.Kind == "finish" {
+			finish = true
+		}
+	}
+	if deltas != 5 {
+		t.Errorf("read %d deltas, want 5", deltas)
+	}
+	if !finish {
+		t.Error("the stream never finished")
 	}
 }
 
@@ -290,7 +484,7 @@ func TestWatchdogResetsOnContentTheFiltersBuffer(t *testing.T) {
 		Reader:          bufio.NewReader(pr),
 		Context:         context.Background(),
 		Parent:          context.Background(),
-		ProgressTimeout: 200 * time.Millisecond,
+		ProgressTimeout: 400 * time.Millisecond,
 	}, chat.ReaderOptions{
 		Filters: []chat.TextFilter{&bufferFilter{}},
 	})

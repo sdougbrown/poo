@@ -1,7 +1,10 @@
 package support
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -116,6 +119,33 @@ func (w *Watchdog) Disarm() {
 		w.timer = nil
 	}
 	w.stopped = true
+}
+
+// ReadFailure resolves a read error into the failure a stream reader
+// reports, under the precedence every SSE reader shares: the parent's
+// cancellation is the failure whatever else happened, because a stream the
+// run cancelled is the run's own doing; an end the endpoint named itself
+// outranks the watchdog, because the stream is over and not failed; and a
+// watchdog that fired into a read the endpoint did not end is the failure —
+// retryable before the first delta, an interrupted stream after. A nil
+// result is the stream's ordinary end: the read reported EOF under no
+// higher rule, and the reader finishes the stream its own way.
+//
+// terminated is the reader's own end marker — the flag its terminal event
+// set, or the frames' terminator. The watchdog's failure travels apart from
+// the read error, because a release that ends a blocked read never reaches
+// the reader as the read's own error.
+func ReadFailure(parent, request context.Context, arrived, terminated bool, readErr, watchdogErr error) error {
+	if parent.Err() != nil {
+		return ContextError(parent, request, arrived, readErr)
+	}
+	if !terminated && watchdogErr != nil {
+		return ClassifyWatchdogFailure(arrived, watchdogErr)
+	}
+	if errors.Is(readErr, io.EOF) {
+		return nil
+	}
+	return ContextError(parent, request, arrived, readErr)
 }
 
 // ClassifyWatchdogFailure turns the watchdog's failure into the error the
