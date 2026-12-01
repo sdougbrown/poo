@@ -897,6 +897,15 @@ func TestTheResultBoundKeepsTheNewestRows(t *testing.T) {
 // live state's bound defines it.
 const liveValueBound = 64 << 10
 
+// liveValueSlots is how many state feeds the session carries a value for, as
+// the live state's bound defines it.
+const liveValueSlots = 16
+
+// liveStateCostSlack is how many allocations a measurement of a staging call
+// may differ by and still be the same cost: another goroutine of the process
+// may allocate while the call runs, and the count is the process's.
+const liveStateCostSlack = 4
+
 // stageStateFeed stages one running state feed's row, so a test has a row for
 // a value to land in.
 func stageStateFeed(s *poo.Session, id string) {
@@ -1209,6 +1218,98 @@ func TestOneOperationCountsEveryValueSlotItTakes(t *testing.T) {
 		t.Fatalf("the state carries %d values, want the 16 slots the session has", got)
 	}
 	if row := snapshot.Feeds["feed-16"]; row.ValueRefused == "" {
+		t.Fatalf("the refused feed's row carries no reason")
+	}
+	if snapshot.FeedsTruncated != 1 {
+		t.Fatalf("feeds_truncated is %d with one refused feed, want 1", snapshot.FeedsTruncated)
+	}
+}
+
+// TestStagingAValueCopiesNoPublishedState checks what staging a state feed's
+// value costs, and that the transaction still decides against what its own
+// operation has staged.
+//
+// A value staged on a transaction that has staged nothing is decided against
+// the feed's row and the count of feeds carrying a value, so the call copies
+// nothing but the value: its cost is the value's own, not one copy per value
+// the session already carries. An operation that has staged a change decides
+// against the projection, so a row it staged already carries a value and a
+// slot it took is taken.
+func TestStagingAValueCopiesNoPublishedState(t *testing.T) {
+	// Two sessions of the same size, so the row work a commit does is the same
+	// in both: the values are the one difference. The valued one carries the
+	// largest value a feed may send on every slot.
+	//
+	// A bus writes the coalesced observer records once a second on its own
+	// goroutine, and that allocation would land in whichever measurement it
+	// falls in, so the interval is put out of reach for the measurement and the
+	// bound below leaves room for an unrelated goroutine's allocation anyway.
+	defer poo.SetObserverDropInterval(time.Hour)()
+	big := json.RawMessage(`"` + strings.Repeat("v", liveValueBound-2) + `"`)
+	valuedState := liveStateSession(t)
+	emptyState := liveStateSession(t)
+	for i := range liveValueSlots {
+		id := fmt.Sprintf("feed-%02d", i)
+		stageStateFeed(valuedState, id)
+		stageStateFeed(emptyState, id)
+		if err := poo.StageLiveFeedValue(valuedState, id, big, 1, "2026-01-01T00:00:01Z"); err != nil {
+			t.Fatalf("staging the value of the %dth feed: %v", i+1, err)
+		}
+	}
+
+	value := json.RawMessage(`{"n":2}`)
+	refused := 0
+	cost := func(s *poo.Session) float64 {
+		return testing.AllocsPerRun(20, func() {
+			if err := poo.StageLiveFeedValue(s, "feed-00", value, 2, "2026-01-01T00:00:02Z"); err != nil {
+				refused++
+			}
+		})
+	}
+	withValues, without := cost(valuedState), cost(emptyState)
+	if refused != 0 {
+		t.Fatalf("%d of the staged values were refused, want the updates of feeds that hold a slot", refused)
+	}
+	if withValues > without+liveStateCostSlack {
+		t.Fatalf("staging a value costs %.1f allocations into a state carrying %d values of %d bytes and %.1f into the same state carrying none: the call copies the published state",
+			withValues, liveValueSlots, liveValueBound, without)
+	}
+
+	// The slot count is what the operation's own rows and values make it: two
+	// rows staged with their first values in one operation cannot both take the
+	// sixteenth slot.
+	s := liveStateSession(t)
+	for i := range liveValueSlots - 1 {
+		id := fmt.Sprintf("feed-%02d", i)
+		stageStateFeed(s, id)
+		if err := poo.StageLiveFeedValue(s, id, json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err != nil {
+			t.Fatalf("staging the value of the %dth feed: %v", i+1, err)
+		}
+	}
+	var took, overflow error
+	poo.LiveOperation(s, func(stage func(func(*poo.LiveState)), stageValue func(string, json.RawMessage, int64, string) error) {
+		for _, id := range []string{"late-1", "late-2"} {
+			stage(func(l *poo.LiveState) {
+				l.Feeds[id] = poo.LiveFeed{Name: id, Kind: "state", Target: []string{"view"}, Status: "running", Attempt: 1}
+			})
+		}
+		took = stageValue("late-1", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
+		overflow = stageValue("late-2", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
+	})
+	if took != nil {
+		t.Fatalf("staging the value that took the last slot: %v", took)
+	}
+	if overflow == nil {
+		t.Fatalf("the value that asked for a slot past the last one was accepted")
+	}
+	snapshot := s.LiveState()
+	if got := countValuedFeeds(snapshot); got != liveValueSlots {
+		t.Fatalf("the state carries %d values, want the %d slots the session has", got, liveValueSlots)
+	}
+	if row := snapshot.Feeds["late-1"]; row.ValueRev != 1 {
+		t.Fatalf("the row the operation staged carries the value at revision %d, want 1", row.ValueRev)
+	}
+	if row := snapshot.Feeds["late-2"]; row.ValueRefused == "" {
 		t.Fatalf("the refused feed's row carries no reason")
 	}
 	if snapshot.FeedsTruncated != 1 {

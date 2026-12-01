@@ -507,7 +507,22 @@ func liveCounts(l LiveState) map[string]int {
 //
 // A reader owns the copy it takes, so changing it never changes what the
 // session published.
-func (l LiveState) clone() LiveState {
+func (l LiveState) clone() LiveState { return l.copy(true) }
+
+// cloneSharingValues returns the state as a copy that shares the published
+// state feed values' bytes.
+//
+// A transaction's projection applies the changes its operation has staged to
+// this copy, to decide what a later change of the same operation sees. The
+// stage closure contract is that it replaces a feed's value rather than
+// editing the bytes it was given, so sharing those bytes changes nothing the
+// commit publishes, and a decision about a row and a count does not pay for a
+// copy of up to sixteen values of 64 KiB.
+func (l LiveState) cloneSharingValues() LiveState { return l.copy(false) }
+
+// copy returns the state as a copy the caller owns, with the state feed
+// values' bytes copied when values is set and shared when it is not.
+func (l LiveState) copy(values bool) LiveState {
 	out := l
 	out.resultOrder = nil
 	if l.Run != nil {
@@ -552,7 +567,7 @@ func (l LiveState) clone() LiveState {
 		}
 		feed.Scope = scope
 		feed.Target = liveList(slices.Clone(feed.Target))
-		if feed.Value != nil {
+		if values && feed.Value != nil {
 			feed.Value = append(json.RawMessage{}, feed.Value...)
 		}
 		out.Feeds[id] = feed
@@ -728,9 +743,8 @@ func liveList[V any](rows []V) []V {
 //
 // A stage closure runs with the bus's lock held at the commit, so it must not
 // call out: it takes the values it was given and changes the state, and
-// nothing else. A staged change may be applied more than once while the
-// operation is staged, so it carries the values it changes rather than
-// counting its own runs.
+// nothing else. stage states what a closure may assume about how often it
+// runs and about the bytes it is handed.
 //
 // Every method on a transaction expects the session's lock to be held.
 type liveTx struct {
@@ -746,6 +760,15 @@ type liveTx struct {
 func (s *Session) liveTxLocked() *liveTx { return &liveTx{s: s} }
 
 // stage holds one change for the commit.
+//
+// The closure takes the values it changes from where it was staged and changes
+// only the state it is handed: it runs with the bus's lock held, so it never
+// calls out. A staged change may be applied more than once while the operation
+// is staged, because the transaction's projection applies it to decide what a
+// later change of the same operation sees, so it carries the values it changes
+// rather than counting its own runs. It also replaces a state feed's value
+// rather than editing the bytes it was given, so the projection may share
+// those bytes with the published state.
 func (tx *liveTx) stage(mut func(*LiveState)) {
 	if mut == nil {
 		return
@@ -763,12 +786,45 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 // a copy changes nothing else.
 func (tx *liveTx) projection() LiveState {
 	tx.s.events.mu.Lock()
-	state := tx.s.events.live.clone()
+	state := tx.s.events.live.cloneSharingValues()
 	tx.s.events.mu.Unlock()
 	for _, mut := range tx.staged {
 		mut(&state)
 	}
 	return state
+}
+
+// valueSlot returns what a value staged now would land in: the feed's row,
+// whether the state carries one, and how many state feeds carry a value.
+//
+// A transaction that has staged nothing reads the published state where it
+// stands: nothing of this operation has been applied yet, so the row and the
+// count are the answers, and a copy would be those same answers at the price
+// of the whole state, value bytes included. A transaction that has staged a
+// change asks its projection, because the commit will see what the operation
+// already changed.
+func (tx *liveTx) valueSlot(id string) (row LiveFeed, carried bool, valued int) {
+	if len(tx.staged) == 0 {
+		b := tx.s.events
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		row, carried = b.live.Feeds[id]
+		return row, carried, liveValuedFeeds(b.live)
+	}
+	staged := tx.projection()
+	row, carried = staged.Feeds[id]
+	return row, carried, liveValuedFeeds(staged)
+}
+
+// liveValuedFeeds returns how many state feeds carry a value.
+func liveValuedFeeds(l LiveState) int {
+	valued := 0
+	for _, feed := range l.Feeds {
+		if len(feed.Value) != 0 {
+			valued++
+		}
+	}
+	return valued
 }
 
 // stageFeedValue stages one state feed's value.
@@ -799,14 +855,7 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 	if !json.Valid(value) {
 		return errLiveValueInvalid
 	}
-	staged := tx.projection()
-	row, carried := staged.Feeds[id]
-	valued := 0
-	for _, feed := range staged.Feeds {
-		if len(feed.Value) != 0 {
-			valued++
-		}
-	}
+	row, carried, valued := tx.valueSlot(id)
 	if !carried {
 		return nil
 	}
