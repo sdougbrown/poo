@@ -87,6 +87,9 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		ext = strings.ToLower(ext)
 	}
 	load := treeLanguages[ext]
+	if load == nil && isMakefile(q.Path) {
+		load = treeLanguages[".mk"]
+	}
 	if ext != ".go" && load == nil {
 		return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(q.Path)))
 	}
@@ -128,6 +131,12 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 
 func failure(err error) (poo.ToolResult, error) {
 	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
+}
+
+// isMakefile reports whether the path names a Makefile, whose declarations the make grammar reads whatever the path extension.
+func isMakefile(path string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	return base == "gnumakefile" || base == "makefile" || strings.HasSuffix(base, ".mk")
 }
 
 func readSource(env poo.ToolEnv, path string) ([]byte, string, error) {

@@ -12,6 +12,8 @@ import (
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/odvcencio/gotreesitter/grammars/c"
 	"github.com/odvcencio/gotreesitter/grammars/cpp"
+	"github.com/odvcencio/gotreesitter/grammars/javascript"
+	makefile "github.com/odvcencio/gotreesitter/grammars/make"
 	"github.com/odvcencio/gotreesitter/grammars/python"
 	"github.com/odvcencio/gotreesitter/grammars/rust"
 	"github.com/odvcencio/gotreesitter/grammars/tsx"
@@ -41,6 +43,8 @@ const pythonDeclarations = `
 type grammar struct {
 	language *gts.Language
 	query    *gts.Query
+	// collect replaces the query when a language's outline is not a list of named declarations, as Make's rules are.
+	collect func(*gts.Node, *gts.Language, []byte) []syntaxDeclaration
 }
 
 type grammarLoader func() (grammar, error)
@@ -53,16 +57,24 @@ func loadGrammar(load func() *gts.Language, definitions string) grammarLoader {
 	})
 }
 
+func loadMakeGrammar() (grammar, error) {
+	lang := makefile.Language()
+	return grammar{language: lang, collect: makeOutline}, nil
+}
+
 var treeLanguages = func() map[string]grammarLoader {
 	ts := loadGrammar(typescript.Language, typescriptDeclarations)
 	py := loadGrammar(python.Language, pythonDeclarations)
 	cxx := loadGrammar(cpp.Language, cppDeclarations)
+	js := loadGrammar(javascript.Language, javascriptDeclarations)
 	return map[string]grammarLoader{
 		".ts": ts, ".mts": ts, ".cts": ts,
 		".tsx": loadGrammar(tsx.Language, typescriptDeclarations),
-		".py":  py, ".pyi": py,
+		".js":  js, ".mjs": js, ".cjs": js, ".jsx": js,
+		".py": py, ".pyi": py,
 		".rs": loadGrammar(rust.Language, rustDeclarations),
 		".c":  loadGrammar(c.Language, cDeclarations),
+		".mk": sync.OnceValues(loadMakeGrammar),
 		".C":  cxx, ".cc": cxx, ".cpp": cxx, ".cxx": cxx, ".c++": cxx,
 		".hh": cxx, ".hpp": cxx, ".hxx": cxx, ".h++": cxx,
 	}
@@ -90,10 +102,21 @@ func treeDeclarations(ctx context.Context, g grammarLoader, src []byte) ([]decla
 		return nil, false, fmt.Errorf("could not parse source: %v", parseErr)
 	}
 	root := tree.RootNode()
-	cursor := grammar.query.Exec(root, lang, src)
-	cursor.SetMatchWorkBudget(100000)
 	var found []syntaxDeclaration
-	for match, ok := cursor.NextMatch(); ok; match, ok = cursor.NextMatch() {
+	if grammar.collect != nil {
+		found = grammar.collect(root, lang, src)
+	}
+	var cursor *gts.QueryCursor
+	if grammar.query != nil {
+		cursor = grammar.query.Exec(root, lang, src)
+		cursor.SetMatchWorkBudget(100000)
+	}
+	for more := cursor != nil; more; {
+		var match gts.QueryMatch
+		match, more = cursor.NextMatch()
+		if !more {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
@@ -102,7 +125,7 @@ func treeDeclarations(ctx context.Context, g grammarLoader, src []byte) ([]decla
 			found = append(found, d)
 		}
 	}
-	partial := parseErr != nil || root.HasErrorOrMissing() || cursor.DidExceedMatchLimit()
+	partial := parseErr != nil || root.HasErrorOrMissing() || cursor != nil && cursor.DidExceedMatchLimit()
 	return nestDeclarations(found), partial, nil
 }
 

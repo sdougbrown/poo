@@ -2924,14 +2924,18 @@ Find which declarations overlap a changed range, then use [`read`](#read) to ins
 {"path": "src/Checkout.tsx", "line": 42, "end_line": 45}
 ```
 
-| Language | File extensions |
+| Language | File names and extensions |
 |---|---|
 | C | `.c` |
 | C++ | `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++` |
 | Go | `.go` |
+| JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` |
+| Make | `GNUmakefile`, `makefile`, `Makefile`, `.mk` |
 | Python | `.py`, `.pyi` |
 | Rust | `.rs` |
 | TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` |
+
+Make outlines show rules, targets and prerequisites as written, and recipe line ranges without expanding variables or running recipes.
 
 The tool leaves `.h` files to `read` and `grep` because the extension does not distinguish C from C++. It can list declarations in different preprocessor branches. It does not evaluate build flags, expand macros, or follow imports or includes.
 
