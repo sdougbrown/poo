@@ -605,7 +605,9 @@ func (m *heldDeliveredSeam) releaseHold() {
 // The message write is held until the run has begun settling, and the
 // deliverer is held after its event until the run settled and the session
 // closed: an event published after that step is not in the closed
-// session's stream at all.
+// session's stream at all. A follow-up is delivered by the goroutine that
+// drives the run, which the close does not wait for, so the hold can
+// outlast the close.
 func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	sink := newDeliveryHoldSink()
 	settling := make(chan struct{})
@@ -675,9 +677,12 @@ func TestAFollowUpsDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 // TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles covers the same
 // order for the session's own work coming back.
 //
-// The deliverer is held after its event until the run settled and the
-// session closed, so an event published after that step is missing from
-// the closed session's stream.
+// The deliverer is held after its event until the run has settled, so an
+// event published after the delivery's finish step is numbered after the
+// settle it belongs to, and a close that follows the run still holds it.
+// A job's or a feed's delivery runs on the completion the close waits
+// for, so the hold ends once the run settled: a seam held across the
+// close would hold the close itself.
 func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -739,16 +744,16 @@ func TestAJobOrFeedDeliveryIsReportedBeforeItsRunSettles(t *testing.T) {
 				t.Fatalf("waiting for the run: %v", err)
 			}
 			awaitSignal(t, cancelled, "the cancelled run")
-			// The close is the end of the log: the delivery has to be in
-			// it by then, numbered before the settle.
-			if err := s.Close(); err != nil {
-				t.Fatalf("closing the session: %v", err)
-			}
 			seam.releaseHold()
 			// A feed's input is delivered by the caller's own queue call,
 			// so the hold ends with that call.
 			if err := <-queued; err != nil {
 				t.Fatalf("queueing the result: %v", err)
+			}
+			// The close is the end of the log: the delivery has to be in
+			// it by then, numbered before the settle.
+			if err := s.Close(); err != nil {
+				t.Fatalf("closing the session: %v", err)
 			}
 
 			if got := deliveryEventIDs(s); len(got) != 1 {
