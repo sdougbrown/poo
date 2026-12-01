@@ -42,7 +42,7 @@ func timerFeed(now func() time.Time, after func(time.Duration) (<-chan time.Time
 	const scheduleField = "schedule"
 	return FeedSpec{
 		Name:        TimerFeedName,
-		Description: "Wake on a schedule: a five-field cron expression (minute hour day month weekday) or a Go duration such as 5m.",
+		Description: "Wake on a schedule.",
 		Optional:    true,
 		// A timer the model subscribed to is the model's to watch: waking
 		// an idle session is what the subscription asked for.
@@ -50,7 +50,11 @@ func timerFeed(now func() time.Time, after func(time.Duration) (<-chan time.Time
 		// A tick that arrives while the session is busy is one wake, not a
 		// backlog: the latest tick is enough to say the schedule fired.
 		MaxPending: 1,
-		Scope:      []FeedScopeField{{Name: scheduleField, Type: "string"}},
+		Scope: []FeedScopeField{{
+			Name:        scheduleField,
+			Type:        "string",
+			Description: "a five-field cron expression (minute hour day month weekday) or a Go duration such as 5m",
+		}},
 		ValidateScope: func(scope map[string]string) error {
 			schedule, err := parseTimerSchedule(scope[scheduleField])
 			if err != nil {

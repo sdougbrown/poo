@@ -138,7 +138,7 @@ func TestTheSessionPromptNamesTheTimer(t *testing.T) {
 	if !strings.Contains(text, "Feeds you can start:") {
 		t.Fatalf("the prompt has no optional-feed section:\n%s", text)
 	}
-	for _, want := range []string{"timer: Wake on a schedule", "five-field cron expression", "Go duration"} {
+	for _, want := range []string{"timer: Wake on a schedule", "scope field schedule: a five-field cron expression", "Go duration"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the prompt does not name %q:\n%s", want, text)
 		}

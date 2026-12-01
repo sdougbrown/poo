@@ -240,6 +240,9 @@ type FeedScopeField struct {
 	// Pattern is the expression the whole value must match, or "" when
 	// any string is accepted.
 	Pattern string
+	// Description explains the value the field takes, in the prompt. It
+	// is empty when the pattern is the whole description.
+	Description string
 }
 
 // WithFeeds gives the session the feeds it runs.
