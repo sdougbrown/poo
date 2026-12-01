@@ -8,6 +8,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/pootest"
 )
 
 // manifestFeeds returns the build's feeds without the core's timer, so a
@@ -109,6 +110,37 @@ func TestAMCPFeedCannotUseTheTimerName(t *testing.T) {
 	for _, want := range []string{poo.TimerFeedName, "avenor"} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the failure is %q, want it to name %q", failure.Message, want)
+		}
+	}
+}
+
+// TestTheSessionPromptNamesTheTimer covers the model-facing side: the
+// subscribe_feed section lists the timer and the schedule forms it takes,
+// because the section renders the optional feeds the session offers.
+func TestTheSessionPromptNamesTheTimer(t *testing.T) {
+	settings, err := config.Parse([]byte(theModelSettings), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime, err := readOnlyBuild(t, settings, nil)
+	if err != nil {
+		t.Fatalf("building the runtime: %v", err)
+	}
+	defer runtime.Store.Close()
+	runtime.Options.Transport = pootest.NewTransport()
+	session, err := poo.New(runtime.Options)
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	defer session.Close()
+
+	text := session.PromptState().Text
+	if !strings.Contains(text, "Feeds you can start:") {
+		t.Fatalf("the prompt has no optional-feed section:\n%s", text)
+	}
+	for _, want := range []string{"timer: Wake on a schedule", "five-field cron expression", "Go duration"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the prompt does not name %q:\n%s", want, text)
 		}
 	}
 }

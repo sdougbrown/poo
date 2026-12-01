@@ -152,6 +152,10 @@ func TestTheTimerFeedStopsWhenCancelled(t *testing.T) {
 		t.Fatalf("cancelling the timer: %v", err)
 	}
 	waitRecords(t, sink, "feed.ended", 1)
+	unsubscribed := feedUnsubscribedRecords(sink)
+	if len(unsubscribed) != 1 || unsubscribed[0].Instance != poo.TimerFeedName+"[schedule=5m]" {
+		t.Fatalf("the cancel wrote %+v, want the timer's unsubscribe", unsubscribed)
+	}
 
 	ended := feedEnd(sink.allRecords(), 1)
 	if ended.Outcome != poo.FeedCancelled {
