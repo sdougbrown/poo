@@ -243,6 +243,19 @@ func WithCompactor(c Compactor) Option {
 	}
 }
 
+// WithOpening names how the session is opened and where its records live.
+//
+// The mode is the front door's own name for the opening, and the records
+// directory is where the opening writes what it keeps. Both reach clients
+// through the live state's identity, so a client that did not open the
+// session can still tell what it is looking at.
+func WithOpening(mode, recordsDir string) Option {
+	return func(opts *Options) {
+		opts.openingMode = mode
+		opts.openingRecordsDir = recordsDir
+	}
+}
+
 // WithBudgets sets the run's budgets.
 //
 // A budget of zero is off, so the zero value of the options means "no

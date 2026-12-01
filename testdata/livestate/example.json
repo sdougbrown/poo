@@ -1,0 +1,95 @@
+{
+  "session": {
+    "id": "live-1",
+    "mode": "serve",
+    "working_dir": "/work/live-1",
+    "records_dir": "/records/live-1"
+  },
+  "admission": "busy",
+  "run": {
+    "id": "run-1",
+    "phase": "active"
+  },
+  "interrupted_runs": ["run-0"],
+  "asks": {
+    "ask-1": {
+      "tool": "echo",
+      "summary": "run it",
+      "class": "write",
+      "deadline": "2026-01-01T00:00:00Z"
+    }
+  },
+  "calls": {
+    "call-1": {
+      "tool": "echo",
+      "eligible": true,
+      "live": true
+    }
+  },
+  "jobs": {
+    "job-1": {
+      "tool": "echo",
+      "handle": "call-1",
+      "run_id": "run-1",
+      "started_at": "2026-01-01T00:00:00Z",
+      "status": "running"
+    }
+  },
+  "results": {
+    "live-1-ji1": {
+      "origin_kind": "job",
+      "origin": "job-1",
+      "state": "delivered"
+    }
+  },
+  "feeds": {
+    "greeter": {
+      "name": "greeter",
+      "scope": {
+        "room": "lobby"
+      },
+      "kind": "state",
+      "target": ["view"],
+      "status": "restarting",
+      "attempt": 2,
+      "restart_at": "2026-01-01T00:00:02Z",
+      "last_error": "the feed's line carried no data",
+      "value": {
+        "count": 3
+      },
+      "value_rev": 4,
+      "value_at": "2026-01-01T00:00:01Z"
+    }
+  },
+  "model": {
+    "chat": "test-model",
+    "reasoning": "low",
+    "reasoning_mode": "effort",
+    "reasoning_levels": ["off", "low", "high"],
+    "context_limit": 8192,
+    "input_limit": 4096,
+    "max_output": 2048
+  },
+  "context": {
+    "input_tokens": 1234,
+    "limit": 4096,
+    "estimated": true
+  },
+  "usage": {
+    "input": 4321,
+    "output": 765,
+    "cache_read": 2100
+  },
+  "last_request": {
+    "input": 1234,
+    "cache_read": 512
+  },
+  "compaction": {
+    "at": "2026-01-01T00:00:00Z",
+    "strategy": "summary",
+    "tokens_before": 6000,
+    "tokens_after": 900
+  },
+  "asides": [],
+  "rev": 2
+}

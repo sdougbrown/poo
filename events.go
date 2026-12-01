@@ -39,6 +39,18 @@ type eventBus struct {
 	// afterRead is a test seam. When it is set, eventsAfter calls it with
 	// the number of events the read copied.
 	afterRead func(n int)
+	// live is the session's live state, and liveChanged is the channel the
+	// next commit closes.
+	//
+	// The state and its revision are guarded by mu, so a reader sees the
+	// fields one commit published together. The channel is read and replaced
+	// under mu too, so a client that takes the revision and the channel in
+	// one look cannot miss a commit that lands before it waits.
+	live        LiveState
+	liveChanged chan struct{}
+	// afterLiveRead is a test seam. When it is set, the revision read calls
+	// it after it has taken the revision and the channel.
+	afterLiveRead func()
 }
 
 // observerSlot is one observer's slot on the bus.
@@ -134,6 +146,7 @@ func newEventBus(logger *slog.Logger) *eventBus {
 		reporterDone: make(chan struct{}),
 		interval:     observerDropInterval,
 		diag:         logger,
+		liveChanged:  make(chan struct{}),
 	}
 	go b.reportDrops()
 	return b

@@ -1,6 +1,9 @@
 package poo
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // SetRecordWriteBudget changes how long one record write may take on
 // one session.
@@ -194,3 +197,42 @@ func RetireFaultReport(s *Session, instance string, attempt int) {
 // SetSettleSeam installs the seam a settled run's finalization holds at,
 // and returns a function that removes it.
 func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam) }
+
+// LiveTransaction runs fn as one live-state transaction under the session's
+// lock, the way an owner does: everything fn stages commits as one revision
+// before the lock is released.
+func LiveTransaction(s *Session, fn func(stage func(func(*LiveState)))) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTx()
+	fn(tx.stage)
+	tx.commit()
+}
+
+// BeginLiveBatch opens a session-level live-state batch.
+//
+// The transactions that commit inside it wait for the batch's own
+// publication, and a batch does not nest.
+func BeginLiveBatch(s *Session) { s.beginLiveBatch() }
+
+// EndLiveBatch closes the batch and publishes everything it holds as one
+// revision.
+func EndLiveBatch(s *Session) { s.endLiveBatch() }
+
+// StageLiveFeedValue stages one state feed's value the way a feed's owner
+// does, and reports a value over the bound.
+func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64, at string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTx()
+	if err := tx.stageFeedValue(id, value, rev, at); err != nil {
+		return err
+	}
+	tx.commit()
+	return nil
+}
+
+// SetLiveStateReadHook installs the seam the revision read calls after it
+// has taken the revision and the channel, and returns a function that
+// removes it.
+func SetLiveStateReadHook(s *Session, fn func()) func() { return s.events.setReadHook(fn) }

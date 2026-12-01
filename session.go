@@ -128,6 +128,14 @@ type Session struct {
 	// broken reports that the store failed and the session cannot be
 	// used any more.
 	broken bool
+	// liveBatchOpen reports that a live-state batch is open, and
+	// liveBatchStaged holds what its transactions committed.
+	//
+	// A batch is how one logical operation that spans several owners
+	// publishes once: its transactions stage here instead of publishing,
+	// and ending the batch publishes them all as one revision.
+	liveBatchOpen   bool
+	liveBatchStaged []func(*LiveState)
 	// leaseLost reports that the session's lease was lost: every write is
 	// fenced, and no record of the run that was going may be written.
 	leaseLost bool
@@ -665,6 +673,13 @@ type Options struct {
 	// reads names a file beside the session it belongs to. The empty
 	// directory means the working directory.
 	SessionDir string
+	// openingMode is how the session was opened, and openingRecordsDir is
+	// the directory its records live in.
+	//
+	// They come from the factory through WithOpening, and the live state's
+	// identity carries them to a client that did not open the session.
+	openingMode       string
+	openingRecordsDir string
 	// Env is the scrubbed child environment for the tools.
 	Env []string
 	// Settings holds the tools' tunable knobs.
@@ -967,6 +982,9 @@ func New(opts Options, fns ...Option) (*Session, error) {
 	// The observers start before anything can emit an event, and the
 	// bus's reporter starts with them.
 	s.events = newEventBus(s.logger().With(slog.String("session_id", opts.SessionID)))
+	// The live state's baseline is revision 1, published before the bus
+	// takes an observer and before anything can emit or start work.
+	s.seedLiveState()
 	// The decision model is wrapped before the session-start hooks run,
 	// so a hook may ask it a question.
 	s.decider = s.wrapDecider(opts.Decider)

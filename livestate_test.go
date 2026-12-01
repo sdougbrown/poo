@@ -1,0 +1,627 @@
+package poo_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sdougbrown/poo"
+)
+
+// liveStateSession builds the session the live-state tests read.
+//
+// The session has no run: the tests stage the fields they read, so nothing
+// but the identity, the model and the context limit comes from the
+// construction.
+func liveStateSession(t *testing.T, fns ...poo.Option) *poo.Session {
+	t.Helper()
+	opts := poo.Options{
+		Transport: scripted(nil),
+		SessionID: "live-1",
+		Model: poo.ModelInfo{
+			ModelID:         "test-model",
+			ContextLimit:    8192,
+			InputLimit:      4096,
+			MaxOutput:       2048,
+			Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: "reasoning_effort"},
+			ReasoningLevels: []string{"off", "low", "high"},
+		},
+		ReasoningEffort: "low",
+		SystemPrompt:    "the system prompt",
+		WorkingDir:      t.TempDir(),
+	}
+	return newTestSession(t, opts, fns...)
+}
+
+// liveTuple is the set of fields one transaction publishes together.
+type liveTuple struct {
+	admission string
+	phase     string
+	level     string
+}
+
+// key names the tuple, so a reader can look one up.
+func (tt liveTuple) key() string {
+	return tt.admission + "/" + tt.phase + "/" + tt.level
+}
+
+// tupleOf reads the tuple from a snapshot.
+func tupleOf(s poo.LiveState) liveTuple {
+	out := liveTuple{admission: s.Admission, level: s.Model.Reasoning}
+	if s.Run != nil {
+		out.phase = s.Run.Phase
+	}
+	return out
+}
+
+// TestALiveTransactionCommitsOneRevision checks that the fields one
+// transaction stages reach a reader together, as one revision step.
+func TestALiveTransactionCommitsOneRevision(t *testing.T) {
+	s := liveStateSession(t)
+
+	base, _ := s.LiveStateChanged()
+	if base != 1 {
+		t.Fatalf("the baseline revision is %d, want 1", base)
+	}
+
+	// Every revision a reader may see, with the tuple it was committed with.
+	commits := []liveTuple{
+		{admission: "open", phase: "active", level: "low"},
+		{admission: "busy", phase: "settling", level: "high"},
+		{admission: "open", phase: "pending", level: "off"},
+		{admission: "broken", level: ""},
+	}
+	// The baseline carries the identity and the model the session was built
+	// with, so its tuple is the open admission at the session's own level.
+	allowed := map[int64]string{base: liveTuple{admission: "open", level: "low"}.key()}
+	const rounds = 50
+	for i := range rounds {
+		for j, tt := range commits {
+			allowed[base+int64(i*len(commits)+j)+1] = tt.key()
+		}
+	}
+
+	stop := make(chan struct{})
+	broken := make(chan string, 1)
+	var readers sync.WaitGroup
+	readers.Add(1)
+	go func() {
+		defer readers.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			snapshot := s.LiveState()
+			want, ok := allowed[snapshot.Rev]
+			if !ok {
+				select {
+				case broken <- fmt.Sprintf("a reader saw revision %d, which no transaction published", snapshot.Rev):
+				default:
+				}
+				return
+			}
+			if got := tupleOf(snapshot).key(); got != want {
+				select {
+				case broken <- fmt.Sprintf("a reader saw the tuple %s at revision %d, which was committed as %s", got, snapshot.Rev, want):
+				default:
+				}
+				return
+			}
+		}
+	}()
+
+	for i := range rounds {
+		for _, tt := range commits {
+			tt := tt
+			poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+				// Three owners' fields, staged as three changes: the
+				// transaction publishes them together, as one revision.
+				stage(func(l *poo.LiveState) { l.Admission = tt.admission })
+				stage(func(l *poo.LiveState) { l.Model.Reasoning = tt.level })
+				stage(func(l *poo.LiveState) {
+					if tt.phase == "" {
+						l.Run = nil
+						return
+					}
+					l.Run = &poo.LiveRun{ID: "run-1", Phase: tt.phase}
+				})
+			})
+			want := base + int64(i*len(commits)+indexOf(commits, tt)) + 1
+			if rev, _ := s.LiveStateChanged(); rev != want {
+				close(stop)
+				readers.Wait()
+				t.Fatalf("the transaction for %+v left the revision at %d, want %d", tt, rev, want)
+			}
+		}
+	}
+	close(stop)
+	readers.Wait()
+	select {
+	case msg := <-broken:
+		t.Fatal(msg)
+	default:
+	}
+}
+
+// indexOf returns the position of a tuple in the commit list.
+func indexOf(tuples []liveTuple, want liveTuple) int {
+	for i, tt := range tuples {
+		if tt == want {
+			return i
+		}
+	}
+	return -1
+}
+
+// TestALiveBatchSpansSeveralOwners checks that two owners' transactions
+// inside one batch publish once, with no intermediate snapshot.
+func TestALiveBatchSpansSeveralOwners(t *testing.T) {
+	s := liveStateSession(t)
+	base, _ := s.LiveStateChanged()
+
+	poo.BeginLiveBatch(s)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) { l.Model.Reasoning = "high" })
+	})
+	if rev, _ := s.LiveStateChanged(); rev != base {
+		t.Fatalf("the first owner's transaction published revision %d inside the batch, want the revision %d it started at", rev, base)
+	}
+	if got := s.LiveState().Model.Reasoning; got == "high" {
+		t.Fatalf("the first owner's change is visible inside the batch, before the batch ends")
+	}
+
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) { l.Admission = "busy" })
+	})
+	if rev, _ := s.LiveStateChanged(); rev != base {
+		t.Fatalf("the second owner's transaction published revision %d inside the batch, want the revision %d it started at", rev, base)
+	}
+	if snapshot := s.LiveState(); snapshot.Admission == "busy" {
+		t.Fatalf("the batch let an intermediate snapshot through: the state shows the second owner's change before the batch ended")
+	}
+
+	poo.EndLiveBatch(s)
+	if rev, _ := s.LiveStateChanged(); rev != base+1 {
+		t.Fatalf("the batch published %d revisions, want one", rev-base)
+	}
+	snapshot := s.LiveState()
+	if snapshot.Admission != "busy" || snapshot.Model.Reasoning != "high" {
+		t.Fatalf("the batch published %+v/%+v, want both owners' changes", snapshot.Admission, snapshot.Model.Reasoning)
+	}
+}
+
+// TestTwoWaitersBothWake checks that one commit wakes every waiter.
+func TestTwoWaitersBothWake(t *testing.T) {
+	s := liveStateSession(t)
+
+	const waiters = 2
+	subscribed := make(chan struct{}, waiters)
+	woke := make(chan struct{}, waiters)
+	for range waiters {
+		go func() {
+			_, changed := s.LiveStateChanged()
+			subscribed <- struct{}{}
+			<-changed
+			woke <- struct{}{}
+		}()
+	}
+	for range waiters {
+		<-subscribed
+	}
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) { l.Admission = "busy" })
+	})
+	for i := range waiters {
+		select {
+		case <-woke:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("waiter %d of %d was not woken by the commit", i+1, waiters)
+		}
+	}
+}
+
+// TestAPublicationBetweenReadAndWaitIsNotLost checks that the revision and
+// the channel one read returns cannot miss a commit that lands between them.
+func TestAPublicationBetweenReadAndWaitIsNotLost(t *testing.T) {
+	s := liveStateSession(t)
+
+	var once sync.Once
+	restore := poo.SetLiveStateReadHook(s, func() {
+		once.Do(func() {
+			// The publication lands after the reader took its revision and
+			// its channel, and before it waits on the channel.
+			poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+				stage(func(l *poo.LiveState) { l.Admission = "busy" })
+			})
+		})
+	})
+	defer restore()
+
+	rev, changed := s.LiveStateChanged()
+	select {
+	case <-changed:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the commit that landed after the revision %d was read never woke the waiter", rev)
+	}
+	if now, _ := s.LiveStateChanged(); now <= rev {
+		t.Fatalf("the revision after the wake is %d, want more than the %d the reader read", now, rev)
+	}
+}
+
+// TestALiveSnapshotIsACopy checks that a snapshot shares nothing mutable with
+// the state it came from.
+func TestALiveSnapshotIsACopy(t *testing.T) {
+	s := liveStateSession(t)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.InterruptedRuns = []string{"run-0"}
+			l.Run = &poo.LiveRun{ID: "run-1", Phase: "active"}
+			l.Asks["ask-1"] = poo.LiveAsk{Tool: "echo", Summary: "run it", Class: "write", Deadline: "2026-01-01T00:00:00Z"}
+			l.Feeds["greeter"] = poo.LiveFeed{
+				Name:     "greeter",
+				Scope:    map[string]string{"room": "lobby"},
+				Kind:     "state",
+				Target:   []string{"view"},
+				Status:   "running",
+				Attempt:  1,
+				Value:    json.RawMessage(`{"count":3}`),
+				ValueRev: 1,
+				ValueAt:  "2026-01-01T00:00:00Z",
+			}
+			l.Asides = append(l.Asides, poo.LiveAside{})
+		})
+	})
+
+	first := s.LiveState()
+
+	// Every kind of mutable value a snapshot holds is changed here: a slice,
+	// a map's row, a map's key, a nested map, a nested slice, the bytes of a
+	// JSON value, and the lists.
+	first.InterruptedRuns[0] = "changed"
+	first.Run.Phase = "changed"
+	first.Asks["ask-1"] = poo.LiveAsk{Tool: "changed"}
+	first.Asks["ask-2"] = poo.LiveAsk{Tool: "added"}
+	feed := first.Feeds["greeter"]
+	feed.Scope["room"] = "changed"
+	feed.Target[0] = "model"
+	feed.Value[0] = 'X'
+	first.Feeds["greeter"] = feed
+	delete(first.Feeds, "greeter")
+	first.Model.ReasoningLevels[0] = "changed"
+	first.Asides = append(first.Asides, poo.LiveAside{})
+
+	second := s.LiveState()
+	if got := second.InterruptedRuns; len(got) != 1 || got[0] != "run-0" {
+		t.Fatalf("the interrupted runs are %v after the snapshot was changed, want the staged [run-0]", got)
+	}
+	if second.Run == nil || second.Run.Phase != "active" {
+		t.Fatalf("the run is %+v after the snapshot was changed, want the staged active run", second.Run)
+	}
+	if ask, ok := second.Asks["ask-1"]; !ok || ask.Tool != "echo" {
+		t.Fatalf("the ask is %+v after the snapshot was changed, want the staged echo ask", ask)
+	}
+	if _, ok := second.Asks["ask-2"]; ok {
+		t.Fatalf("a key the snapshot added reached the state")
+	}
+	got, ok := second.Feeds["greeter"]
+	if !ok {
+		t.Fatalf("a row the snapshot deleted left the state")
+	}
+	if got.Scope["room"] != "lobby" {
+		t.Fatalf("the feed's scope value is %q after the snapshot was changed, want lobby", got.Scope["room"])
+	}
+	if len(got.Target) != 1 || got.Target[0] != "view" {
+		t.Fatalf("the feed's target is %v after the snapshot was changed, want [view]", got.Target)
+	}
+	if string(got.Value) != `{"count":3}` {
+		t.Fatalf("the feed's value is %s after the snapshot was changed, want the staged value", got.Value)
+	}
+	if levels := second.Model.ReasoningLevels; len(levels) != 3 || levels[0] != "off" {
+		t.Fatalf("the reasoning levels are %v after the snapshot was changed, want the model's own", levels)
+	}
+	if len(second.Asides) != 1 {
+		t.Fatalf("the asides hold %d rows after the snapshot was changed, want the staged one", len(second.Asides))
+	}
+}
+
+// TestTheExampleSnapshotMatchesProduction checks that a snapshot the session
+// actually produces encodes with the shape testdata/livestate/example.json
+// documents.
+func TestTheExampleSnapshotMatchesProduction(t *testing.T) {
+	s := liveStateSession(t, poo.WithOpening("serve", "/records/live-1"))
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Admission = "busy"
+			l.Run = &poo.LiveRun{ID: "run-1", Phase: "active"}
+			l.InterruptedRuns = []string{"run-0"}
+			l.Asks["ask-1"] = poo.LiveAsk{Tool: "echo", Summary: "run it", Class: "write", Deadline: "2026-01-01T00:00:00Z"}
+			l.Calls["call-1"] = poo.LiveCall{Tool: "echo", Eligible: true, Live: true}
+			l.Jobs["job-1"] = poo.LiveJob{Tool: "echo", Handle: "call-1", RunID: "run-1", StartedAt: "2026-01-01T00:00:00Z", Status: "running"}
+			l.Results["live-1-ji1"] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: "delivered"}
+			l.Feeds["greeter"] = poo.LiveFeed{
+				Name:      "greeter",
+				Scope:     map[string]string{"room": "lobby"},
+				Kind:      "state",
+				Target:    []string{"view"},
+				Status:    "restarting",
+				Attempt:   2,
+				RestartAt: "2026-01-01T00:00:02Z",
+				LastError: "the feed's line carried no data",
+				Value:     json.RawMessage(`{"count":3}`),
+				ValueRev:  4,
+				ValueAt:   "2026-01-01T00:00:01Z",
+			}
+			inputTokens, cacheRead := 1234, 512
+			l.Context.InputTokens = &inputTokens
+			l.Context.Estimated = true
+			l.Usage = poo.LiveUsage{Input: 4321, Output: 765, CacheRead: 2100}
+			l.LastRequest = &poo.LiveLastRequest{Input: &inputTokens, CacheRead: &cacheRead}
+			l.Compaction = &poo.LiveCompaction{At: "2026-01-01T00:00:00Z", Strategy: "summary", TokensBefore: 6000, TokensAfter: 900}
+		})
+	})
+
+	// The baseline is the session's own identity, published before anything
+	// can emit an event.
+	snapshot := s.LiveState()
+	if snapshot.Session.ID != "live-1" || snapshot.Session.Mode != "serve" || snapshot.Session.RecordsDir != "/records/live-1" || snapshot.Session.WorkingDir == "" {
+		t.Fatalf("the session's identity is %+v, want the opening's own", snapshot.Session)
+	}
+
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatalf("encoding the snapshot: %v", err)
+	}
+	var produced any
+	if err := json.Unmarshal(encoded, &produced); err != nil {
+		t.Fatalf("decoding the snapshot: %v", err)
+	}
+	fixture, err := os.ReadFile("testdata/livestate/example.json")
+	if err != nil {
+		t.Fatalf("reading the fixture: %v", err)
+	}
+	var want any
+	if err := json.Unmarshal(fixture, &want); err != nil {
+		t.Fatalf("decoding the fixture: %v", err)
+	}
+	checkShape(t, "state", want, produced)
+}
+
+// checkShape fails for every key the two documents do not share, or that one
+// of them carries where the other carries a different shape.
+//
+// The values are the session's own, so only the keys and the shape they hang
+// from are compared.
+func checkShape(t *testing.T, path string, want, got any) {
+	t.Helper()
+	switch want := want.(type) {
+	case map[string]any:
+		got, ok := got.(map[string]any)
+		if !ok {
+			t.Errorf("%s is %T in the fixture and %T in the snapshot", path, want, got)
+			return
+		}
+		for key, wantValue := range want {
+			gotValue, ok := got[key]
+			if !ok {
+				t.Errorf("%s is missing the key %q in the snapshot", path, key)
+				continue
+			}
+			checkShape(t, path+"."+key, wantValue, gotValue)
+		}
+		for key := range got {
+			if _, ok := want[key]; !ok {
+				t.Errorf("%s carries the key %q, which the fixture does not document", path, key)
+			}
+		}
+	case []any:
+		got, ok := got.([]any)
+		if !ok {
+			t.Errorf("%s is an array in the fixture and %T in the snapshot", path, got)
+			return
+		}
+		if len(want) != len(got) {
+			t.Errorf("%s holds %d rows in the fixture and %d in the snapshot", path, len(want), len(got))
+			return
+		}
+		for i := range want {
+			checkShape(t, fmt.Sprintf("%s[%d]", path, i), want[i], got[i])
+		}
+	}
+}
+
+// TestAnOversizedLiveStateBecomesASummary checks the bounds: what a row's
+// strings may hold, how many rows a collection keeps, and the summary a state
+// too large to encode falls back to.
+func TestAnOversizedLiveStateBecomesASummary(t *testing.T) {
+	s := liveStateSession(t)
+
+	// The bounds of a row's strings.
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Asks["ask-1"] = poo.LiveAsk{
+				Tool:     strings.Repeat("é", 600),
+				Summary:  strings.Repeat("s", 4000),
+				Class:    "write",
+				Deadline: "2026-01-01T00:00:00Z",
+			}
+			l.Calls["call-1"] = poo.LiveCall{Tool: strings.Repeat("c", 600), Eligible: true}
+			l.Results["live-1-early"] = poo.LiveResult{OriginKind: "job", Origin: strings.Repeat("o", 600), State: "queued"}
+		})
+	})
+	snapshot := s.LiveState()
+	ask := snapshot.Asks["ask-1"]
+	if len(ask.Summary) > 1024 {
+		t.Errorf("the ask's summary is %d bytes, want at most 1024", len(ask.Summary))
+	}
+	if !strings.HasSuffix(ask.Summary, "…") {
+		t.Errorf("the ask's summary was not marked as cut: %q", ask.Summary[len(ask.Summary)-8:])
+	}
+	if !utf8.ValidString(ask.Tool) || len(ask.Tool) > 256 {
+		t.Errorf("the ask's tool name is %d bytes and valid=%v, want a valid UTF-8 string of at most 256 bytes", len(ask.Tool), utf8.ValidString(ask.Tool))
+	}
+	if got := snapshot.Calls["call-1"].Tool; len(got) > 256 {
+		t.Errorf("the call's tool name is %d bytes, want at most 256", len(got))
+	}
+	if got := snapshot.Results["live-1-early"].Origin; len(got) > 256 {
+		t.Errorf("the result's origin is %d bytes, want at most 256", len(got))
+	}
+
+	// The result collection keeps at most 32 finished rows, and keeps every
+	// row that is still in flight.
+	stageResults := func(first, finished int) {
+		poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+			stage(func(l *poo.LiveState) {
+				for i := first; i < first+finished; i++ {
+					l.Results[fmt.Sprintf("live-1-ji%d", i)] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: "delivered"}
+				}
+			})
+		})
+	}
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			for i := range 5 {
+				l.Results[fmt.Sprintf("live-1-jq%d", i)] = poo.LiveResult{OriginKind: "job", Origin: "job-2", State: "queued"}
+			}
+		})
+	})
+	stageResults(2, 40)
+	snapshot = s.LiveState()
+	if got := countResults(snapshot, "delivered", "dropped"); got != 32 {
+		t.Fatalf("the result collection kept %d finished rows, want 32", got)
+	}
+	// The five queued rows and the one row the string bound staged above:
+	// a row that is still in flight is never dropped.
+	if got := countResults(snapshot, "queued", "held", "delivering"); got != 6 {
+		t.Fatalf("the result collection kept %d in-flight rows, want 6", got)
+	}
+	if snapshot.ResultsTruncated != 8 {
+		t.Fatalf("the result collection dropped %d rows, want 8", snapshot.ResultsTruncated)
+	}
+	stageResults(42, 1)
+	snapshot = s.LiveState()
+	if got := countResults(snapshot, "delivered", "dropped"); got != 32 {
+		t.Fatalf("the result collection kept %d finished rows after one more finished, want 32", got)
+	}
+	if snapshot.ResultsTruncated != 9 {
+		t.Fatalf("the result collection dropped %d rows after one more finished, want 9", snapshot.ResultsTruncated)
+	}
+
+	// The state feeds keep at most 16 values.
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			for i := range 20 {
+				l.Feeds[fmt.Sprintf("feed-%02d", i)] = poo.LiveFeed{
+					Name:     fmt.Sprintf("feed-%02d", i),
+					Kind:     "state",
+					Target:   []string{"view"},
+					Status:   "running",
+					Attempt:  1,
+					Value:    json.RawMessage(`{"n":1}`),
+					ValueRev: 1,
+					ValueAt:  "2026-01-01T00:00:00Z",
+				}
+			}
+		})
+	})
+	snapshot = s.LiveState()
+	if got := countValuedFeeds(snapshot); got != 16 {
+		t.Fatalf("the feed collection kept %d values, want 16", got)
+	}
+	if len(snapshot.Feeds) != 20 {
+		t.Fatalf("the feed collection holds %d rows, want the 20 staged", len(snapshot.Feeds))
+	}
+	if snapshot.FeedsTruncated != 4 {
+		t.Fatalf("the feed collection dropped %d values, want 4", snapshot.FeedsTruncated)
+	}
+
+	// A value over the bound is refused where it is staged, not trimmed.
+	oversized := json.RawMessage(`"` + strings.Repeat("v", 64<<10) + `"`)
+	if err := poo.StageLiveFeedValue(s, "feed-19", oversized, 2, "2026-01-01T00:00:05Z"); err == nil {
+		t.Fatalf("a state feed's value over 64 KiB was accepted")
+	}
+	if got := s.LiveState().Feeds["feed-19"].ValueRev; got != 1 {
+		t.Fatalf("the refused value left the feed at revision %d, want the 1 it had", got)
+	}
+
+	// A state that fits stays whole, and one that does not becomes the summary.
+	full := s.LiveState()
+	encoded, err := json.Marshal(full)
+	if err != nil {
+		t.Fatalf("encoding the snapshot: %v", err)
+	}
+	if fitted, ok := full.Fit(len(encoded)); !ok {
+		t.Fatalf("a state of %d bytes did not fit the %d-byte budget", len(encoded), len(encoded))
+	} else if fitted.Truncated || fitted.Rev != full.Rev {
+		t.Fatalf("the state that fit came back as the summary form: truncated=%v rev=%d", fitted.Truncated, fitted.Rev)
+	}
+
+	fitted, ok := full.Fit(len(encoded) - 1)
+	if ok {
+		t.Fatalf("a state of %d bytes fit the %d-byte budget", len(encoded), len(encoded)-1)
+	}
+	if !fitted.Truncated {
+		t.Fatalf("the summary form is not marked truncated")
+	}
+	if fitted.Rev != full.Rev || fitted.Session.ID != full.Session.ID || fitted.Context.Limit != full.Context.Limit {
+		t.Fatalf("the summary lost the identity it carries: %+v", fitted)
+	}
+	if _, ok := fitted.Counts["results"]; !ok {
+		t.Fatalf("the summary carries no count of the results: %v", fitted.Counts)
+	}
+	if fitted.Counts["feeds"] != 20 {
+		t.Fatalf("the summary counts %d feeds, want 20", fitted.Counts["feeds"])
+	}
+	summaryJSON, err := json.Marshal(fitted)
+	if err != nil {
+		t.Fatalf("encoding the summary: %v", err)
+	}
+	var summary map[string]any
+	if err := json.Unmarshal(summaryJSON, &summary); err != nil {
+		t.Fatalf("decoding the summary: %v", err)
+	}
+	for _, key := range []string{"session", "admission", "model", "context", "rev", "counts", "truncated"} {
+		if _, ok := summary[key]; !ok {
+			t.Errorf("the summary carries no %q", key)
+		}
+	}
+	for _, key := range []string{"results", "feeds", "asks", "calls", "jobs"} {
+		if _, ok := summary[key]; ok {
+			t.Errorf("the summary carries the %q collection", key)
+		}
+	}
+	if got, ok := summary["truncated"].(bool); !ok || !got {
+		t.Errorf("the summary's truncated is %v, want true", summary["truncated"])
+	}
+}
+
+// countResults counts the rows in one of the given states.
+func countResults(s poo.LiveState, states ...string) int {
+	count := 0
+	for _, row := range s.Results {
+		for _, state := range states {
+			if row.State == state {
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
+// countValuedFeeds counts the feeds that carry a value.
+func countValuedFeeds(s poo.LiveState) int {
+	count := 0
+	for _, row := range s.Feeds {
+		if len(row.Value) != 0 {
+			count++
+		}
+	}
+	return count
+}

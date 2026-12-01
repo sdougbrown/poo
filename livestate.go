@@ -1,0 +1,775 @@
+package poo
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"sort"
+	"unicode/utf8"
+)
+
+// The live state's bounds.
+//
+// A row is small enough to carry in one response, and its collections are
+// small enough that a session that has run for hours still answers with the
+// state it is in rather than with its history.
+const (
+	// liveSummaryMax is how many bytes a row's summary may occupy.
+	liveSummaryMax = 1024
+	// liveNameMax is how many bytes a row's names may occupy: a tool's
+	// name, a feed's name, a result's origin.
+	liveNameMax = 256
+	// liveValueMax is how many bytes a state feed's value may occupy. A
+	// value over it is a feed's fault, not something the state may cut.
+	liveValueMax = 64 << 10
+	// liveResultsKept is how many finished result rows the results
+	// collection keeps. A row that is still in flight is always kept.
+	liveResultsKept = 32
+	// liveFeedValuesKept is how many state feeds keep their value.
+	liveFeedValuesKept = 16
+)
+
+// liveEllipsis marks a string a bound cut.
+const liveEllipsis = "…"
+
+// The admission and result values the bounds read.
+const (
+	// liveAdmissionOpen is the admission every session starts at.
+	liveAdmissionOpen = "open"
+	// liveResultDelivered is the state of a result the model has seen.
+	liveResultDelivered = "delivered"
+	// liveResultDropped is the state of a result the session let go.
+	liveResultDropped = "dropped"
+)
+
+// errLiveValueTooLarge reports a state feed's value over the bound.
+//
+// The value is the feed's own fault: a state the session cannot show is not
+// something to cut and hand on as if it were the feed's state.
+var errLiveValueTooLarge = errors.New("poo: a state feed's value is over 64 KiB")
+
+// LiveState is one session's live state: what the session is doing now, as
+// the code that changes each field published it.
+//
+// A field's owner stages the field's new value in a transaction and commits it
+// under the session's lock, so a reader sees a revision and never a
+// half-applied change. The live state is not the transcript: the events say
+// what happened, and the live state says where the session is.
+type LiveState struct {
+	// Session is the session's identity.
+	Session LiveSession `json:"session"`
+	// Admission is whether the session accepts a prompt: open, busy, broken
+	// or closing.
+	Admission string `json:"admission"`
+	// Run is the run the session has, and nil when it is idle.
+	Run *LiveRun `json:"run,omitempty"`
+	// InterruptedRuns are the runs a restore found interrupted.
+	InterruptedRuns []string `json:"interrupted_runs"`
+	// Asks are the permission asks waiting for an answer, by ask id.
+	Asks map[string]LiveAsk `json:"asks"`
+	// Calls are the tool calls the session knows, by handle.
+	Calls map[string]LiveCall `json:"calls"`
+	// Jobs are the session's jobs, by job id.
+	Jobs map[string]LiveJob `json:"jobs"`
+	// Results are the job and feed results the session is holding or has
+	// finished, by input id.
+	Results map[string]LiveResult `json:"results"`
+	// ResultsTruncated is how many finished result rows the bound dropped.
+	ResultsTruncated int `json:"results_truncated,omitempty"`
+	// Feeds are the feed instances, by instance id.
+	Feeds map[string]LiveFeed `json:"feeds"`
+	// FeedsTruncated is how many state feed values the bound dropped.
+	FeedsTruncated int `json:"feeds_truncated,omitempty"`
+	// Model is the model the session talks to and the reasoning it asks for.
+	Model LiveModel `json:"model"`
+	// Context is how full the session's context is.
+	Context LiveContext `json:"context"`
+	// Usage is what the session has reported since it was opened.
+	Usage LiveUsage `json:"usage"`
+	// LastRequest is the last main-run request's report, and nil before the
+	// first one.
+	LastRequest *LiveLastRequest `json:"last_request,omitempty"`
+	// Compaction is the last installed compaction, and nil when the session
+	// has not compacted.
+	Compaction *LiveCompaction `json:"compaction,omitempty"`
+	// Asides are the side conversations the session runs. The field is
+	// reserved: no aside is published yet, so the list is always empty.
+	Asides []LiveAside `json:"asides"`
+	// Rev is the revision the state was published at: 1 for the baseline,
+	// and one more for every commit.
+	Rev int64 `json:"rev"`
+	// Counts is how many rows each collection held in the summary form.
+	Counts map[string]int `json:"counts,omitempty"`
+	// Truncated reports the summary form, which carries no collections.
+	Truncated bool `json:"truncated,omitempty"`
+
+	// summary reports that the state renders as the summary form.
+	summary bool
+	// resultOrder lists the finished result rows in the order they arrived,
+	// so the bound drops the oldest and never a row that just arrived.
+	resultOrder []string
+	// valueOrder lists the feeds that carry a value, in the order they
+	// arrived, so the bound drops the oldest value first.
+	valueOrder []string
+}
+
+// LiveSession is the identity the live state publishes.
+type LiveSession struct {
+	// ID is the session's id.
+	ID string `json:"id"`
+	// Mode is how the session was opened.
+	Mode string `json:"mode"`
+	// WorkingDir is the directory the tools work in.
+	WorkingDir string `json:"working_dir"`
+	// RecordsDir is the directory the opening's records live in.
+	RecordsDir string `json:"records_dir"`
+}
+
+// LiveRun is the run the session has.
+type LiveRun struct {
+	// ID is the run's id.
+	ID string `json:"id"`
+	// Phase is where the run is: reserved, active, settling, or pending for
+	// the continuation a durable session left.
+	Phase string `json:"phase"`
+}
+
+// LiveAsk is one permission ask waiting for an answer.
+type LiveAsk struct {
+	// Tool is the tool the ask is about.
+	Tool string `json:"tool"`
+	// Summary is what the call would do.
+	Summary string `json:"summary"`
+	// Class is the tool's class.
+	Class string `json:"class"`
+	// Deadline is when the ask times out.
+	Deadline string `json:"deadline"`
+}
+
+// LiveCall is one tool call the session knows.
+type LiveCall struct {
+	// Tool is the tool's name.
+	Tool string `json:"tool"`
+	// Eligible reports that the call could go live.
+	Eligible bool `json:"eligible"`
+	// Live reports that the call's live handle is installed. A live call is
+	// not necessarily movable now: moving re-checks the admission
+	// predicates.
+	Live bool `json:"live"`
+}
+
+// LiveJob is one background job.
+type LiveJob struct {
+	// Tool is the tool the job runs.
+	Tool string `json:"tool"`
+	// Handle is the call's handle.
+	Handle string `json:"handle"`
+	// RunID is the run that started the job.
+	RunID string `json:"run_id"`
+	// StartedAt is when the job started.
+	StartedAt string `json:"started_at"`
+	// Status is what the job is doing: running, restarting, suspended or
+	// stopped.
+	Status string `json:"status"`
+}
+
+// LiveResult is one job or feed result the session holds.
+type LiveResult struct {
+	// OriginKind is what made the result: a job or a feed.
+	OriginKind string `json:"origin_kind"`
+	// Origin is the job id or the feed instance the result came from.
+	Origin string `json:"origin"`
+	// State is where the result is: queued, held, delivering, delivered or
+	// dropped.
+	State string `json:"state"`
+}
+
+// LiveFeed is one feed instance.
+type LiveFeed struct {
+	// Name is the feed's manifest name.
+	Name string `json:"name"`
+	// Scope are the values a subscription supplied, and empty for a feed the
+	// session started itself.
+	Scope map[string]string `json:"scope"`
+	// Kind is what the feed produces: messages or state.
+	Kind string `json:"kind"`
+	// Target is who the feed's output is for: the model, the view, or both.
+	Target []string `json:"target"`
+	// Status is what the feed is doing: running, restarting, suspended,
+	// faulted or stopped.
+	Status string `json:"status"`
+	// Attempt is the number of the latest attempt, from 1.
+	Attempt int `json:"attempt"`
+	// RestartAt is when the next attempt starts, and empty when none is
+	// scheduled.
+	RestartAt string `json:"restart_at,omitempty"`
+	// LastError is why the last attempt ended, and empty when it ended well.
+	LastError string `json:"last_error,omitempty"`
+	// Value is a state feed's latest value, and empty for a messages feed.
+	Value json.RawMessage `json:"value,omitempty"`
+	// ValueRev is the revision of the feed's value, from 1.
+	ValueRev int64 `json:"value_rev,omitempty"`
+	// ValueAt is when the value was published.
+	ValueAt string `json:"value_at,omitempty"`
+}
+
+// LiveModel is the model the session talks to.
+type LiveModel struct {
+	// Chat is the model the session sends its requests to.
+	Chat string `json:"chat"`
+	// Reasoning is the level the session asks for, and empty when it asks for
+	// none.
+	Reasoning string `json:"reasoning,omitempty"`
+	// ReasoningMode is how the model's reasoning is controlled.
+	ReasoningMode string `json:"reasoning_mode,omitempty"`
+	// ReasoningLevels are the levels the model accepts, lowest first.
+	ReasoningLevels []string `json:"reasoning_levels"`
+	// ContextLimit is the model's context window, in tokens.
+	ContextLimit int `json:"context_limit"`
+	// InputLimit is the largest prompt the endpoint accepts, and 0 when the
+	// endpoint takes a prompt as large as the window.
+	InputLimit int `json:"input_limit,omitempty"`
+	// MaxOutput is the most the model writes in one response, and 0 when it
+	// is unknown.
+	MaxOutput int `json:"max_output,omitempty"`
+}
+
+// LiveContext is how full the session's context is.
+type LiveContext struct {
+	// InputTokens is the input the last main-run request reported, and nil
+	// before the first report: unknown is absent, not zero.
+	InputTokens *int `json:"input_tokens,omitempty"`
+	// Limit is the largest prompt the session may send, in tokens.
+	Limit int `json:"limit"`
+	// Estimated reports that InputTokens is the compaction's estimate rather
+	// than a reported request.
+	Estimated bool `json:"estimated,omitempty"`
+}
+
+// LiveUsage is what the session has used since it was opened.
+type LiveUsage struct {
+	// Input is the reported input tokens.
+	Input int `json:"input"`
+	// Output is the reported output tokens.
+	Output int `json:"output"`
+	// CacheRead is the reported prompt tokens the endpoint served from its
+	// cache.
+	CacheRead int `json:"cache_read"`
+}
+
+// LiveLastRequest is the last main-run request's report.
+type LiveLastRequest struct {
+	// Input is the input the request reported to the model, and nil when the
+	// request reported none.
+	Input *int `json:"input,omitempty"`
+	// CacheRead is the prompt the endpoint served from its cache, and nil
+	// when the request reported none.
+	CacheRead *int `json:"cache_read,omitempty"`
+}
+
+// LiveCompaction is the last installed compaction.
+type LiveCompaction struct {
+	// At is when the compaction was installed.
+	At string `json:"at"`
+	// Strategy is the strategy that produced it.
+	Strategy string `json:"strategy"`
+	// TokensBefore is how many tokens the view held before it.
+	TokensBefore int `json:"tokens_before"`
+	// TokensAfter is how many it held after it.
+	TokensAfter int `json:"tokens_after"`
+}
+
+// LiveAside is one side conversation. The type is reserved: the field it
+// hangs from is published empty until asides have rows of their own.
+type LiveAside struct{}
+
+// liveSummary is the shape the summary form encodes.
+//
+// It is a type of its own, so a collection cannot leak into a form that
+// promises not to carry one.
+type liveSummary struct {
+	Session   LiveSession    `json:"session"`
+	Admission string         `json:"admission"`
+	Run       *LiveRun       `json:"run,omitempty"`
+	Model     LiveModel      `json:"model"`
+	Context   LiveContext    `json:"context"`
+	Rev       int64          `json:"rev"`
+	Counts    map[string]int `json:"counts"`
+	Truncated bool           `json:"truncated"`
+}
+
+// MarshalJSON encodes the state in the form it carries: the full state, or
+// the summary a Fit that did not fit returned.
+func (l LiveState) MarshalJSON() ([]byte, error) {
+	if l.summary {
+		return json.Marshal(liveSummary{
+			Session:   l.Session,
+			Admission: l.Admission,
+			Run:       l.Run,
+			Model:     l.Model,
+			Context:   l.Context,
+			Rev:       l.Rev,
+			Counts:    l.Counts,
+			Truncated: true,
+		})
+	}
+	type plain LiveState
+	return json.Marshal(plain(l))
+}
+
+// Fit returns the state as it fits a byte budget.
+//
+// The state fits when its JSON encoding is at most maxBytes long. When it does
+// not, the summary carries the identity, the model, the context and a count of
+// every collection instead, with truncated: true, so a client learns why the
+// detail is missing rather than failing or reading an empty state. A value the
+// encoder cannot render at all is a summary too: a state that cannot be shown
+// whole is still worth naming.
+func (l LiveState) Fit(maxBytes int) (LiveState, bool) {
+	encoded, err := json.Marshal(l)
+	if err == nil && len(encoded) <= maxBytes {
+		return l, true
+	}
+	summary := LiveState{
+		Session:   l.Session,
+		Admission: l.Admission,
+		Model:     l.Model,
+		Context:   l.Context,
+		Rev:       l.Rev,
+		Counts: map[string]int{
+			"interrupted_runs": len(l.InterruptedRuns),
+			"asks":             len(l.Asks),
+			"calls":            len(l.Calls),
+			"jobs":             len(l.Jobs),
+			"results":          len(l.Results),
+			"feeds":            len(l.Feeds),
+			"asides":           len(l.Asides),
+		},
+		Truncated: true,
+		summary:   true,
+	}
+	if l.Run != nil {
+		run := *l.Run
+		summary.Run = &run
+	}
+	return summary, false
+}
+
+// clone returns the state as a copy that shares no map, slice or byte with it.
+//
+// A reader owns the copy it takes, so changing it never changes what the
+// session published.
+func (l LiveState) clone() LiveState {
+	out := l
+	out.resultOrder, out.valueOrder = nil, nil
+	if l.Run != nil {
+		run := *l.Run
+		out.Run = &run
+	}
+	if l.LastRequest != nil {
+		last := *l.LastRequest
+		last.Input = cloneInt(l.LastRequest.Input)
+		last.CacheRead = cloneInt(l.LastRequest.CacheRead)
+		out.LastRequest = &last
+	}
+	if l.Compaction != nil {
+		compaction := *l.Compaction
+		out.Compaction = &compaction
+	}
+	out.InterruptedRuns = liveList(slices.Clone(l.InterruptedRuns))
+	out.Asides = liveList(slices.Clone(l.Asides))
+	out.Model.ReasoningLevels = liveList(slices.Clone(l.Model.ReasoningLevels))
+	out.Asks = make(map[string]LiveAsk, len(l.Asks))
+	for id, ask := range l.Asks {
+		out.Asks[id] = ask
+	}
+	out.Calls = make(map[string]LiveCall, len(l.Calls))
+	for id, call := range l.Calls {
+		out.Calls[id] = call
+	}
+	out.Jobs = make(map[string]LiveJob, len(l.Jobs))
+	for id, job := range l.Jobs {
+		out.Jobs[id] = job
+	}
+	out.Results = make(map[string]LiveResult, len(l.Results))
+	for id, row := range l.Results {
+		out.Results[id] = row
+	}
+	out.Feeds = make(map[string]LiveFeed, len(l.Feeds))
+	for id, feed := range l.Feeds {
+		scope := make(map[string]string, len(feed.Scope))
+		for key, value := range feed.Scope {
+			scope[key] = value
+		}
+		feed.Scope = scope
+		feed.Target = liveList(slices.Clone(feed.Target))
+		if feed.Value != nil {
+			feed.Value = append(json.RawMessage{}, feed.Value...)
+		}
+		out.Feeds[id] = feed
+	}
+	if l.Counts != nil {
+		counts := make(map[string]int, len(l.Counts))
+		for key, value := range l.Counts {
+			counts[key] = value
+		}
+		out.Counts = counts
+	}
+	return out
+}
+
+// cloneInt copies a reported count, and keeps unknown absent.
+func cloneInt(v *int) *int {
+	if v == nil {
+		return nil
+	}
+	copied := *v
+	return &copied
+}
+
+// bound applies the live state's bounds: the row strings are capped, and each
+// collection drops its oldest rows.
+//
+// Every commit runs it, so no owner can make the state grow without limit. A
+// dropped row is counted rather than hidden: the count is how a reader learns
+// that what it sees is not the whole story.
+func (l *LiveState) bound() {
+	l.InterruptedRuns = liveList(l.InterruptedRuns)
+	l.Asides = liveList(l.Asides)
+	l.Model.ReasoningLevels = liveList(l.Model.ReasoningLevels)
+	l.Asks, l.Calls, l.Jobs = liveRows(l.Asks), liveRows(l.Calls), liveRows(l.Jobs)
+	l.Results, l.Feeds = liveRows(l.Results), liveRows(l.Feeds)
+
+	for id, ask := range l.Asks {
+		ask.Tool = clampLiveString(ask.Tool, liveNameMax)
+		ask.Summary = clampLiveString(ask.Summary, liveSummaryMax)
+		l.Asks[id] = ask
+	}
+	for id, call := range l.Calls {
+		call.Tool = clampLiveString(call.Tool, liveNameMax)
+		l.Calls[id] = call
+	}
+	for id, job := range l.Jobs {
+		job.Tool = clampLiveString(job.Tool, liveNameMax)
+		l.Jobs[id] = job
+	}
+	for id, row := range l.Results {
+		row.Origin = clampLiveString(row.Origin, liveNameMax)
+		l.Results[id] = row
+	}
+	for id, feed := range l.Feeds {
+		feed.Name = clampLiveString(feed.Name, liveNameMax)
+		feed.LastError = clampLiveString(feed.LastError, liveSummaryMax)
+		if feed.Scope == nil {
+			feed.Scope = map[string]string{}
+		}
+		for key, value := range feed.Scope {
+			feed.Scope[key] = clampLiveString(value, liveSummaryMax)
+		}
+		feed.Target = liveList(feed.Target)
+		l.Feeds[id] = feed
+	}
+
+	// The finished result rows are the ones the bound limits: a row that is
+	// still in flight is the work the session has to do, so it is kept
+	// however many rows arrive.
+	finished := make([]string, 0, len(l.Results))
+	for id, row := range l.Results {
+		if row.State == liveResultDelivered || row.State == liveResultDropped {
+			finished = append(finished, id)
+		}
+	}
+	sort.Strings(finished)
+	drop, order := retainOldest(l.resultOrder, finished, liveResultsKept)
+	for _, id := range drop {
+		delete(l.Results, id)
+	}
+	l.ResultsTruncated += len(drop)
+	l.resultOrder = order
+
+	// A feed the bound drops keeps its row and loses its value: the row says
+	// the feed exists and what it is doing, and the value is the part the
+	// budget cannot afford.
+	valued := make([]string, 0, len(l.Feeds))
+	for id, row := range l.Feeds {
+		if len(row.Value) != 0 {
+			valued = append(valued, id)
+		}
+	}
+	sort.Strings(valued)
+	drop, order = retainOldest(l.valueOrder, valued, liveFeedValuesKept)
+	for _, id := range drop {
+		row := l.Feeds[id]
+		row.Value, row.ValueRev, row.ValueAt = nil, 0, ""
+		l.Feeds[id] = row
+	}
+	l.FeedsTruncated += len(drop)
+	l.valueOrder = order
+}
+
+// retainOldest returns the ids a bound must drop so at most keep of them
+// remain, and the order to remember for the next commit.
+//
+// The order is the order the rows arrived in: a row the collection gained
+// since the last commit joins at the end, and one that left is forgotten. The
+// caller passes present in a stable order, so the rows that arrive in one
+// commit are ordered the same way on every run.
+func retainOldest(order, present []string, keep int) (drop, next []string) {
+	in := make(map[string]bool, len(present))
+	for _, id := range present {
+		in[id] = true
+	}
+	seen := make(map[string]bool, len(order)+len(present))
+	next = make([]string, 0, len(order)+len(present))
+	for _, id := range order {
+		if in[id] && !seen[id] {
+			seen[id] = true
+			next = append(next, id)
+		}
+	}
+	for _, id := range present {
+		if !seen[id] {
+			seen[id] = true
+			next = append(next, id)
+		}
+	}
+	if extra := len(next) - keep; extra > 0 {
+		drop = append([]string(nil), next[:extra]...)
+		next = next[extra:]
+	}
+	return drop, next
+}
+
+// clampLiveString cuts a value to max bytes on a rune boundary and marks the
+// cut, so a reader tells a capped value from a whole one.
+func clampLiveString(value string, max int) string {
+	if len(value) <= max {
+		return value
+	}
+	cut := max - len(liveEllipsis)
+	if cut < 0 {
+		cut = 0
+	}
+	for cut > 0 && !utf8.RuneStart(value[cut]) {
+		cut--
+	}
+	return value[:cut] + liveEllipsis
+}
+
+// liveRows returns a collection as a non-nil map, so an empty collection
+// encodes as {} rather than null.
+func liveRows[V any](rows map[string]V) map[string]V {
+	if rows == nil {
+		return map[string]V{}
+	}
+	return rows
+}
+
+// liveList returns a collection as a non-nil slice, so an empty collection
+// encodes as [] rather than null.
+func liveList[V any](rows []V) []V {
+	if rows == nil {
+		return []V{}
+	}
+	return rows
+}
+
+// liveTx collects the live-state changes one owner makes under the session's
+// lock.
+//
+// A stage closure runs with the bus's lock held at the commit, so it must not
+// call out: it takes the values it was given and changes the state, and
+// nothing else.
+type liveTx struct {
+	// s is the session the transaction publishes to.
+	s *Session
+	// staged are the changes the transaction holds, in the order they were
+	// staged.
+	staged []func(*LiveState)
+}
+
+// liveTx opens a transaction. The caller holds the session's lock, and
+// commits the transaction before releasing it.
+func (s *Session) liveTx() *liveTx { return &liveTx{s: s} }
+
+// stage holds one change for the commit.
+func (tx *liveTx) stage(mut func(*LiveState)) {
+	if mut == nil {
+		return
+	}
+	tx.staged = append(tx.staged, mut)
+}
+
+// stageFeedValue stages one state feed's value.
+//
+// The value is refused over the bound rather than cut, and the caller must
+// handle the refusal: a feed whose value the session cannot show is a fault
+// of that feed. A value staged for a feed the state does not carry is
+// dropped, because only a feed the session published has a row to carry it.
+func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at string) error {
+	if len(value) > liveValueMax {
+		return errLiveValueTooLarge
+	}
+	tx.stage(func(l *LiveState) {
+		row, ok := l.Feeds[id]
+		if !ok {
+			return
+		}
+		row.Value = append(json.RawMessage{}, value...)
+		row.ValueRev = rev
+		row.ValueAt = at
+		l.Feeds[id] = row
+	})
+	return nil
+}
+
+// commit publishes everything the transaction staged as one revision.
+//
+// The caller holds the session's lock. A transaction that staged nothing
+// publishes nothing, and one that commits inside a batch joins the batch
+// instead: the batch is what the session publishes, once, when it ends.
+func (tx *liveTx) commit() {
+	if len(tx.staged) == 0 {
+		return
+	}
+	s := tx.s
+	if s.liveBatchOpen {
+		s.liveBatchStaged = append(s.liveBatchStaged, tx.staged...)
+		tx.staged = nil
+		return
+	}
+	s.events.commitLive(tx.staged)
+	tx.staged = nil
+}
+
+// beginLiveBatch opens a batch, so the owners of one logical operation publish
+// it once.
+//
+// The caller does not hold the session's lock. A batch does not nest: opening
+// one while another is open is a programming error, and it panics.
+func (s *Session) beginLiveBatch() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.liveBatchOpen {
+		panic("poo: a live-state batch is already open, and batches do not nest")
+	}
+	s.liveBatchOpen = true
+}
+
+// endLiveBatch closes the batch and publishes everything it holds as one
+// revision.
+//
+// The caller does not hold the session's lock. Ending a batch that is not open
+// is a programming error, and it panics.
+func (s *Session) endLiveBatch() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.liveBatchOpen {
+		panic("poo: endLiveBatch without beginLiveBatch")
+	}
+	s.liveBatchOpen = false
+	staged := s.liveBatchStaged
+	s.liveBatchStaged = nil
+	if len(staged) == 0 {
+		return
+	}
+	s.events.commitLive(staged)
+}
+
+// commitLive applies one transaction's staged changes as a single revision and
+// wakes the waiters.
+//
+// The staged changes are applied under the bus's lock, so a reader sees them
+// all or none of them, and the revision steps once.
+func (b *eventBus) commitLive(staged []func(*LiveState)) {
+	b.mu.Lock()
+	for _, mut := range staged {
+		mut(&b.live)
+	}
+	b.live.bound()
+	b.live.Rev++
+	changed := b.liveChanged
+	b.liveChanged = make(chan struct{})
+	b.mu.Unlock()
+	close(changed)
+}
+
+// LiveStateChanged returns the revision the session is at and a channel the
+// next commit closes.
+//
+// The two are read together under the bus's lock, so a commit that lands
+// between a client's read and its wait still closes the channel it holds: a
+// client never waits for a publication that already happened.
+func (s *Session) LiveStateChanged() (int64, <-chan struct{}) {
+	b := s.events
+	b.mu.Lock()
+	rev, changed, hook := b.live.Rev, b.liveChanged, b.afterLiveRead
+	b.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return rev, changed
+}
+
+// LiveState returns the session's live state as it stands.
+//
+// The snapshot is a copy, its maps, lists and value bytes included, so a
+// caller may keep it or change it without changing what the session published.
+func (s *Session) LiveState() LiveState {
+	b := s.events
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.live.clone()
+}
+
+// setReadHook installs the seam the revision read calls after it has taken the
+// revision and the channel, and returns a function that removes it.
+func (b *eventBus) setReadHook(fn func()) func() {
+	b.mu.Lock()
+	previous := b.afterLiveRead
+	b.afterLiveRead = fn
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		b.afterLiveRead = previous
+		b.mu.Unlock()
+	}
+}
+
+// seedLiveState publishes the opening baseline as revision 1.
+//
+// The baseline is the identity, the model and the context limit the session
+// was built with. It is published before the bus takes an observer and before
+// anything can emit an event or start work, so the first pull a client makes
+// returns it, and nothing it carries can be a lie about a change that has not
+// happened yet.
+func (s *Session) seedLiveState() {
+	model := s.opts.Model
+	state := LiveState{
+		Session: LiveSession{
+			ID:         s.opts.SessionID,
+			Mode:       s.opts.openingMode,
+			WorkingDir: s.opts.WorkingDir,
+			RecordsDir: s.opts.openingRecordsDir,
+		},
+		Admission: liveAdmissionOpen,
+		Model: LiveModel{
+			Chat:            modelIdentifier(model),
+			Reasoning:       s.opts.ReasoningEffort,
+			ReasoningMode:   string(model.Reasoning.Mode),
+			ReasoningLevels: slices.Clone(model.ReasoningLevels),
+			ContextLimit:    model.ContextLimit,
+			InputLimit:      model.InputLimit,
+			MaxOutput:       model.MaxOutput,
+		},
+		// The context's limit is the model's, so a reader measures the
+		// session against the window it was opened with before the first
+		// request reports anything.
+		Context: LiveContext{Limit: PromptLimitOf(model.ContextLimit, model.InputLimit)},
+		Rev:     1,
+	}
+	state.bound()
+	s.events.mu.Lock()
+	s.events.live = state
+	s.events.mu.Unlock()
+}
