@@ -630,11 +630,16 @@ func (s *Session) loop(run *runState) []candidate {
 				}
 				continue
 			}
-			if retry, storeErr := s.retryInterruptedStream(run, turn, err); storeErr != nil {
+			if retry, cancelled, storeErr := s.retryInterruptedStream(run, turn, err); storeErr != nil {
 				return []candidate{newCandidate(ReasonStoreError, SettleDetail{
 					Source: "store",
 					Text:   storeErr.Error(),
 				})}
+			} else if cancelled {
+				if cancelledByFinalize(run) {
+					return nil
+				}
+				return []candidate{newCandidate(ReasonCancelled, cancelDetail(run.ctx.Err()))}
 			} else if retry {
 				s.clearRefusal(run)
 				_, cands, interrupted := s.turnEndSteps(run, turn, turnNote{continued: true})
@@ -1996,15 +2001,15 @@ const interruptedStreamNote = "Your previous response stream was interrupted " +
 // recorded; up to maxInterruptedStreamRetries consecutive interruptions wait
 // with cancellable backoff, append a continuation notice, and loop back to the
 // gate.
-func (s *Session) retryInterruptedStream(run *runState, turn int, err error) (bool, error) {
+func (s *Session) retryInterruptedStream(run *runState, turn int, err error) (retry bool, cancelled bool, storeErr error) {
 	var perr *ProviderError
 	if !errors.As(err, &perr) || perr.Kind != ProviderKindInterruptedStream {
-		return false, nil
+		return false, false, nil
 	}
 	s.mu.Lock()
 	if run.interruptedStreams >= maxInterruptedStreamRetries {
 		s.mu.Unlock()
-		return false, nil
+		return false, false, nil
 	}
 	attempt := run.interruptedStreams
 	run.interruptedStreams++
@@ -2015,14 +2020,14 @@ func (s *Session) retryInterruptedStream(run *runState, turn int, err error) (bo
 		select {
 		case <-run.ctx.Done():
 			timer.Stop()
-			return false, nil
+			return false, true, nil
 		case <-timer.C:
 		}
 	}
 	if err := s.appendModelNote(run, turn, interruptedStreamNote); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, nil
+	return true, false, nil
 }
 
 // interruptedStreamBackoff returns the backoff delay for the zero-based

@@ -1,6 +1,7 @@
 package poo_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -45,7 +46,9 @@ func TestThePartialAssistantMessageAfterADeltaIsRecorded(t *testing.T) {
 	})
 	tool := &echoTool{}
 	sink := &recordingSink{}
-	s := newTestSession(t, testOptions(t, tr, tool, sink))
+	opts := testOptions(t, tr, tool, sink)
+	opts.Model.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1}}
+	s := newTestSession(t, opts)
 
 	res := runSession(t, s, "hi")
 	if res.Reason != poo.ReasonProviderError {
@@ -201,7 +204,9 @@ func TestAnInterruptedStreamRetriesAndRecovers(t *testing.T) {
 	})
 	tool := &echoTool{}
 	sink := &recordingSink{}
-	s := newTestSession(t, testOptions(t, tr, tool, sink))
+	opts := testOptions(t, tr, tool, sink)
+	opts.Model.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1}}
+	s := newTestSession(t, opts)
 
 	res := runSession(t, s, "hi")
 	if res.Reason != poo.ReasonEndTurn {
@@ -265,7 +270,9 @@ func TestInterruptedStreamCounterResetsAfterHealthyTurn(t *testing.T) {
 		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{1}}},
 	})
 	tool := &echoTool{}
-	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
+	opts := testOptions(t, tr, tool, &recordingSink{})
+	opts.Model.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1}}
+	s := newTestSession(t, opts)
 
 	res := runSession(t, s, "hi")
 	if res.Reason != poo.ReasonEndTurn {
@@ -274,4 +281,71 @@ func TestInterruptedStreamCounterResetsAfterHealthyTurn(t *testing.T) {
 	if calls := tool.Calls(); len(calls) != 1 {
 		t.Errorf("the tool ran %d times, want 1", len(calls))
 	}
+}
+
+// TestCancellationDuringInterruptedStreamBackoffSettlesCancelled verifies that
+// cancelling the run while retryInterruptedStream is waiting in backoff settles
+// as ReasonCancelled with no further requests.
+func TestCancellationDuringInterruptedStreamBackoffSettlesCancelled(t *testing.T) {
+	var mu sync.Mutex
+	attempts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		mu.Lock()
+		attempts++
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"},\"finish_reason\":null}]}\n\n")
+		_, _ = io.WriteString(w, "data: {\"error\":{\"message\":\"internal error\",\"type\":\"server_error\"}}\n\n")
+	}))
+	t.Cleanup(srv.Close)
+
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+	partialRecorded := make(chan struct{})
+	var signalOnce sync.Once
+	sink := &partialSignalSink{
+		recordingSink: &recordingSink{},
+		onPartial: func() {
+			signalOnce.Do(func() { close(partialRecorded) })
+		},
+	}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Model.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{5000}}
+	s := newTestSession(t, opts)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := s.Prompt(ctx, "hi"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	<-partialRecorded
+	cancel()
+
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if res.Reason != poo.ReasonCancelled {
+		t.Fatalf("the run settled %q (detail=%+v), want %q", res.Reason, res.Detail, poo.ReasonCancelled)
+	}
+	mu.Lock()
+	got := attempts
+	mu.Unlock()
+	if got != 1 {
+		t.Errorf("server saw %d requests, want 1", got)
+	}
+}
+
+type partialSignalSink struct {
+	*recordingSink
+	onPartial func()
+}
+
+func (p *partialSignalSink) Append(ctx context.Context, rec poo.Record) error {
+	err := p.recordingSink.Append(ctx, rec)
+	if m, ok := rec.(*poo.MessageRecord); ok && m.Role == poo.RoleAssistant && m.Partial {
+		p.onPartial()
+	}
+	return err
 }
