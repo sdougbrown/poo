@@ -33,47 +33,37 @@ func awaitSignal[T any](t *testing.T, ch <-chan T, what string) T {
 	return zero
 }
 
-// blockingDroppedSink holds the first input.dropped record's write, so
-// a test acts while the finalization is past the settle event and still
-// inside its tail.
-type blockingDroppedSink struct {
-	// inner is the sink the records go to.
-	inner poo.RecordSink
-	// entered is closed when the dropped record's write reaches the
-	// sink.
+// heldSettleSeam holds a settled run's finalization once its end is
+// committed and published, so a test acts while the finalization is still
+// in flight.
+type heldSettleSeam struct {
+	// entered is closed when the seam is reached.
 	entered chan struct{}
-	// release is closed to end the hold.
+	// release ends the hold.
 	release chan struct{}
-	// once guards the hold, so a later drop is not held.
+	// once guards the hold, so a later run's settle is not held.
 	once sync.Once
-	// released guards the close of release, so the hold ends on the
-	// test's failure path and again after the prompt.
+	// released guards the close of release, so a failure path and the
+	// normal path both end the hold.
 	released sync.Once
 }
 
-// wrap makes the sink the factory's wrapper and returns it.
-func (s *blockingDroppedSink) wrap(inner poo.RecordSink) poo.RecordSink {
-	s.inner = inner
-	return s
+// newHeldSettleSeam returns a seam that holds the first settle.
+func newHeldSettleSeam() *heldSettleSeam {
+	return &heldSettleSeam{entered: make(chan struct{}), release: make(chan struct{})}
 }
 
-// Append holds the first dropped record until the test releases it.
-func (s *blockingDroppedSink) Append(ctx context.Context, rec poo.Record) error {
-	if _, ok := rec.(*poo.InputDroppedRecord); ok {
-		s.once.Do(func() {
-			close(s.entered)
-			<-s.release
-		})
-	}
-	return s.inner.Append(ctx, rec)
+// hold is the seam the session calls.
+func (m *heldSettleSeam) hold() {
+	m.once.Do(func() {
+		close(m.entered)
+		<-m.release
+	})
 }
 
-// Flush pushes the records out through the sink the test wrapped.
-func (s *blockingDroppedSink) Flush(ctx context.Context) error { return s.inner.Flush(ctx) }
-
-// release ends the hold.
-func (s *blockingDroppedSink) releaseHold() {
-	s.released.Do(func() { close(s.release) })
+// releaseHold ends the hold.
+func (m *heldSettleSeam) releaseHold() {
+	m.released.Do(func() { close(m.release) })
 }
 
 // TestAPromptOnRunSettledIsAccepted covers the rule: a client that
@@ -81,22 +71,23 @@ func (s *blockingDroppedSink) releaseHold() {
 // committed before the event goes out, so the session is idle by the
 // time the client reads it.
 //
-// The dropped input's record write holds the finalization at its last
-// store write, so the client's prompt arrives while the finalization is
-// still in flight.
+// The finalization is held right after the event is published, so the
+// client's prompt runs while the finalization is still in flight.
 func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	transport := newHeldRequestTransport(
 		pootest.Turn{Text: "the answer", Finish: "stop"},
 		pootest.Turn{Text: "the next answer", Finish: "stop"},
 	)
 	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
-	dropped := &blockingDroppedSink{entered: make(chan struct{}), release: make(chan struct{})}
-	factory.wrapSink = dropped.wrap
-	defer dropped.releaseHold()
+	seam := newHeldSettleSeam()
+	defer seam.releaseHold()
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
 	sessionID := createSession(t, h)
+	sess := factory.lastSession()
+	restoreSeam := sess.SetSettleSeam(seam.hold)
+	defer restoreSeam()
 	result, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"})
 	if rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
@@ -120,14 +111,14 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 		SessionID: sessionID,
 		RunID:     prompted.RunID,
 	})
-	awaitSignal(t, dropped.entered, "the dropped input's record write")
-	// The hold ends here, so the settled event goes out while the client
-	// waits for it.
-	dropped.releaseHold()
+	// The run's end is committed and published before the seam is reached,
+	// so the client reads the settle with the session idle.
+	awaitSignal(t, seam.entered, "the published run.settled")
 	h.event("run.settled")
 
 	// The client prompts the moment it reads the settle.
 	result, rerr = h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "the next one"})
+	seam.releaseHold()
 	if resp := awaitSignal(t, cancel, "the cancel's answer"); resp.Error != nil {
 		t.Fatalf("the cancel was refused: %+v", resp.Error)
 	}

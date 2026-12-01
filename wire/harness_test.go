@@ -542,8 +542,6 @@ type testFactory struct {
 	ids int
 	// flushErr is the failure a session's flush returns, when it is set.
 	flushErr error
-	// wrapSink wraps a session's sink, when it is set.
-	wrapSink func(poo.RecordSink) poo.RecordSink
 	// prompt are the prompt changes the session is built with.
 	prompt []func(*prompt.Builder)
 }
@@ -631,9 +629,6 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	var sink poo.RecordSink = recorder
 	if f.flushErr != nil {
 		sink = &flushErrorSink{RecordSink: recorder, err: f.flushErr}
-	}
-	if f.wrapSink != nil {
-		sink = f.wrapSink(sink)
 	}
 	sess, err := poo.New(poo.Options{
 		Transport:  f.transport(),

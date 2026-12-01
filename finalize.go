@@ -229,6 +229,10 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
 	s.mu.Unlock()
+	// The seam the published end is tested at: the run's end is committed,
+	// its events have their sequence numbers, and the waiters are still
+	// held. A session that installed one holds the finalization here.
+	s.settleSeamHook()
 	releaseWaiters(waiters, result)
 	// A result that was queued while the run was settling is handled
 	// here: the session wakes with it, or holds it.

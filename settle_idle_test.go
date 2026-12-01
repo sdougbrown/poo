@@ -81,27 +81,58 @@ func (s *blockingDroppedSink) Append(ctx context.Context, rec poo.Record) error 
 	return s.recordingSink.Append(ctx, rec)
 }
 
+// heldSettleSeam holds a settled run's finalization once its end is
+// committed and published, so a test acts while the finalization is still
+// in flight.
+type heldSettleSeam struct {
+	// entered is closed when the seam is reached.
+	entered chan struct{}
+	// release ends the hold.
+	release chan struct{}
+	// once guards the hold, so a later run's settle is not held.
+	once sync.Once
+	// released guards the close of release, so a failure path and the
+	// normal path both end the hold.
+	released sync.Once
+}
+
+// newHeldSettleSeam returns a seam that holds the first settle.
+func newHeldSettleSeam() *heldSettleSeam {
+	return &heldSettleSeam{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+// hold is the seam the session calls.
+func (m *heldSettleSeam) hold() {
+	m.once.Do(func() {
+		close(m.entered)
+		<-m.release
+	})
+}
+
+// releaseHold ends the hold.
+func (m *heldSettleSeam) releaseHold() {
+	m.released.Do(func() { close(m.release) })
+}
+
 // TestAPromptOnRunSettledIsAccepted covers the rule: a client that
 // reacts to run.settled by prompting finds the session idle, and the
 // settled run's result is readable. The run's end is committed before
 // the event is published, so neither the busy flag nor the result table
 // can disagree with the event.
 //
-// The dropped input's record write holds the finalization at its last
-// store write, so the observer's prompt arrives while the finalization
-// is still in flight.
+// The finalization is held right after the event is published, so the
+// observer's prompt runs while the finalization is still in flight.
 func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
+	seam := newHeldSettleSeam()
+	defer seam.releaseHold()
 	tr := newStallingTransport()
-	sink := &blockingDroppedSink{
-		recordingSink: &recordingSink{},
-		entered:       make(chan struct{}),
-		release:       make(chan struct{}),
-	}
 	observer := &promptOnSettleObserver{outcome: make(chan promptOutcome, 1)}
-	opts := testOptions(t, tr, &echoTool{result: "echoed"}, sink)
+	opts := testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{})
 	opts.Observers = []poo.Observer{observer}
 	s := newTestSession(t, opts)
 	observer.session = s
+	restoreSeam := s.SetSettleSeam(seam.hold)
+	defer restoreSeam()
 
 	runID, err := s.Prompt(context.Background(), "do the thing")
 	if err != nil {
@@ -116,13 +147,11 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 		defer close(cancelled)
 		s.Cancel("probe")
 	}()
-	// The finalization reaches the dropped input's record write, which is
-	// before the run's end is committed. The hold ends here, so the
-	// observer answers the settle event while the finalization finishes.
-	awaitSignal(t, sink.entered, "the dropped input's record write")
-	close(sink.release)
-
+	// The run's end is committed and published before the seam is reached,
+	// so the observer answers the settle event with the session idle.
+	awaitSignal(t, seam.entered, "the published run.settled")
 	out := awaitSignal(t, observer.outcome, "the prompt on run.settled")
+	seam.releaseHold()
 	awaitSignal(t, cancelled, "the cancelled run")
 
 	if out.err != nil {

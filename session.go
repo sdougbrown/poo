@@ -182,6 +182,9 @@ type Session struct {
 	raceHooks *JobRaceHooks
 	// sealHooks are the seams the seal protocol is tested at.
 	sealHooks *SealRaceHooks
+	// settleSeam is the seam a settled run's finalization holds at. It is
+	// nil unless a test installs one.
+	settleSeam func()
 	// jobQueued is signalled when a job result is queued.
 	jobQueued chan struct{}
 	// jobCtx is the session's job context. The jobs run under it, so
