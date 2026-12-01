@@ -14,7 +14,7 @@ description: Reference for poo's built-in tools (bash, read, edit, write, grep, 
 | `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `/bin/bash -c` |
 | `read` | `read_only` | `path` | No | Read text line ranges, images, or audio |
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
-| `write` | `side_effecting` | `path` | No | Create a new file (refuses existing files) |
+| `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |

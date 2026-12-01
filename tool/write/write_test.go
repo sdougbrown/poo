@@ -64,6 +64,9 @@ func TestAWriteOverwritesAnExistingFileAndPreservesMode(t *testing.T) {
 	if err := os.WriteFile(path, []byte("old\n"), 0o755); err != nil {
 		t.Fatalf("writing the file: %v", err)
 	}
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
 	res := call(t, map[string]any{"path": path, "content": "new\n"}, dir, nil)
 	if res.IsError {
 		t.Fatalf("the overwrite failed: %s", res.Text)
