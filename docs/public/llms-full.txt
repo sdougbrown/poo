@@ -5336,7 +5336,7 @@ endpoints:
 | `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
-| `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list). See the settings table for the plan's defaults. |
+| `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list; also paces continuation turns after an interrupted stream, up to two consecutive breaks). See the settings table for the plan's defaults. |
 | `sampling` | `object` | No | Model sampling defaults: `temperature`, `top_p`, `top_k`, `min_p` (floats). |
 
 ### Literal `api_key` Refusal

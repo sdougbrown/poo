@@ -630,12 +630,34 @@ func (s *Session) loop(run *runState) []candidate {
 				}
 				continue
 			}
+			if retry, cancelled, storeErr := s.retryInterruptedStream(run, turn, err); storeErr != nil {
+				return []candidate{newCandidate(ReasonStoreError, SettleDetail{
+					Source: "store",
+					Text:   storeErr.Error(),
+				})}
+			} else if cancelled {
+				if cancelledByFinalize(run) {
+					return nil
+				}
+				return []candidate{newCandidate(ReasonCancelled, cancelDetail(run.ctx.Err()))}
+			} else if retry {
+				s.clearRefusal(run)
+				_, cands, interrupted := s.turnEndSteps(run, turn, turnNote{continued: true})
+				if interrupted {
+					continue
+				}
+				if len(cands) > 0 {
+					return cands
+				}
+				continue
+			}
 			return []candidate{refusal}
 		}
 
 		// A request that went out ends the refusal before it: a later
 		// refusal gets the one forced compaction of its own.
 		s.clearRefusal(run)
+		s.resetInterruptedStreams(run)
 
 		// The model's response is part of the history whether or not
 		// it asked for tool calls.
@@ -1962,8 +1984,75 @@ const maxEmptyTurns = 2
 // truncatedTurnNote is what the model reads when its response stopped at the
 // output-token limit before the turn carried anything the run could use.
 const truncatedTurnNote = "Your previous response reached the output limit before " +
-	"it finished, so the run could not use it. Say less: keep the reasoning brief " +
-	"and continue with one tool call if you still have work to do."
+	"it finished, so the run could not use it. Stop deliberating and take the next " +
+	"small, concrete step now (for example, write a section of a file or run one command)."
+
+// maxInterruptedStreamRetries is how many consecutive times a run retries
+// after a provider stream breaks mid-response (ProviderKindInterruptedStream).
+const maxInterruptedStreamRetries = 2
+
+// interruptedStreamNote is what the model reads when a response stream broke
+// after sending partial output and the run opens another turn to recover.
+const interruptedStreamNote = "Your previous response stream was interrupted " +
+	"before it finished. Continue from where you left off."
+
+// retryInterruptedStream decides whether a mid-stream provider failure should
+// open another turn. Partial output and skipped calls have already been
+// recorded; up to maxInterruptedStreamRetries consecutive interruptions wait
+// with cancellable backoff, append a continuation notice, and loop back to the
+// gate.
+func (s *Session) retryInterruptedStream(run *runState, turn int, err error) (retry bool, cancelled bool, storeErr error) {
+	var perr *ProviderError
+	if !errors.As(err, &perr) || perr.Kind != ProviderKindInterruptedStream {
+		return false, false, nil
+	}
+	s.mu.Lock()
+	if run.interruptedStreams >= maxInterruptedStreamRetries {
+		s.mu.Unlock()
+		return false, false, nil
+	}
+	attempt := run.interruptedStreams
+	run.interruptedStreams++
+	s.mu.Unlock()
+
+	if delay := s.interruptedStreamBackoff(attempt); delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-run.ctx.Done():
+			timer.Stop()
+			return false, true, nil
+		case <-timer.C:
+		}
+	}
+	if err := s.appendModelNote(run, turn, interruptedStreamNote); err != nil {
+		return false, false, err
+	}
+	return true, false, nil
+}
+
+// interruptedStreamBackoff returns the backoff delay for the zero-based
+// interrupted-stream retry attempt, honoring Model.Retry.BackoffMS when set.
+func (s *Session) interruptedStreamBackoff(attempt int) time.Duration {
+	if s.opts.Model.Retry != nil && len(s.opts.Model.Retry.BackoffMS) > 0 {
+		idx := attempt
+		if idx >= len(s.opts.Model.Retry.BackoffMS) {
+			idx = len(s.opts.Model.Retry.BackoffMS) - 1
+		}
+		if ms := s.opts.Model.Retry.BackoffMS[idx]; ms > 0 {
+			return time.Duration(ms) * time.Millisecond
+		}
+		return 0
+	}
+	return time.Duration(attempt+1) * time.Second
+}
+
+// resetInterruptedStreams clears the consecutive interrupted-stream counter
+// once a provider request completes normally.
+func (s *Session) resetInterruptedStreams(run *runState) {
+	s.mu.Lock()
+	run.interruptedStreams = 0
+	s.mu.Unlock()
+}
 
 // reportTruncatedTurn gives a truncated turn the model's own answer.
 //
