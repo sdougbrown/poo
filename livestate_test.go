@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1220,6 +1221,114 @@ func TestACutLiveStringIsMarked(t *testing.T) {
 		if !strings.HasSuffix(cut.value, "…") {
 			t.Errorf("the %s was cut without the marker: %q", name, cut.value)
 		}
+	}
+}
+
+// TestTheFormsCarryTheRun checks what the two smaller forms hold: a client
+// that could not take the whole state still reads the admission, the run and
+// the revision, the summary keeps its own key set, and the minimal form
+// carries nothing but the five fields it promises.
+func TestTheFormsCarryTheRun(t *testing.T) {
+	s := liveStateSession(t)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Admission = "busy"
+			l.Run = &poo.LiveRun{ID: "run-7", Phase: "settling"}
+			l.Asks["ask-1"] = poo.LiveAsk{Tool: "echo"}
+		})
+	})
+
+	full := s.LiveState()
+	fullLen := encodedLen(t, full)
+	summary, ok := full.Fit(fullLen - 1)
+	if !ok {
+		t.Fatalf("the summary of a %d-byte state did not fit the %d-byte budget", fullLen, fullLen-1)
+	}
+	summaryDoc := liveFormDoc(t, summary)
+	checkFormKeys(t, "the summary", summaryDoc, "session", "admission", "run", "model", "context", "rev", "counts", "truncated")
+	checkFormState(t, "the summary", summaryDoc, full)
+
+	minimal, ok := full.Fit(encodedLen(t, summary) - 1)
+	if !ok {
+		t.Fatalf("the minimal form did not fit below the summary")
+	}
+	minimalDoc := liveFormDoc(t, minimal)
+	checkFormKeys(t, "the minimal form", minimalDoc, "session", "admission", "run", "rev", "truncated")
+	checkFormState(t, "the minimal form", minimalDoc, full)
+
+	// The session the minimal form carries is the id alone, so a client reads
+	// the name it asked about without the rest of the identity it did not ask
+	// for.
+	var identity map[string]json.RawMessage
+	if err := json.Unmarshal(minimalDoc["session"], &identity); err != nil {
+		t.Fatalf("decoding the minimal form's session: %v", err)
+	}
+	checkFormKeys(t, "the minimal form's session", identity, "id")
+	var id string
+	if err := json.Unmarshal(identity["id"], &id); err != nil {
+		t.Fatalf("decoding the minimal form's session id: %v", err)
+	}
+	if id != full.Session.ID {
+		t.Errorf("the minimal form names the session %q, want %q", id, full.Session.ID)
+	}
+}
+
+// liveFormDoc decodes one form's encoding into the keys it carries.
+func liveFormDoc(t *testing.T, s poo.LiveState) map[string]json.RawMessage {
+	t.Helper()
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(encodedLive(t, s), &doc); err != nil {
+		t.Fatalf("decoding the %s form: %v", fittedForm(s), err)
+	}
+	return doc
+}
+
+// checkFormKeys fails unless a document carries exactly the named keys.
+func checkFormKeys(t *testing.T, name string, doc map[string]json.RawMessage, want ...string) {
+	t.Helper()
+	for _, key := range want {
+		if _, ok := doc[key]; !ok {
+			t.Errorf("%s carries no %q", name, key)
+		}
+	}
+	for key := range doc {
+		if !slices.Contains(want, key) {
+			t.Errorf("%s carries %q, which it does not promise", name, key)
+		}
+	}
+}
+
+// checkFormState fails unless a form carries the admission, the run and the
+// revision of the state it was fitted from.
+func checkFormState(t *testing.T, name string, doc map[string]json.RawMessage, want poo.LiveState) {
+	t.Helper()
+	var admission string
+	if err := json.Unmarshal(doc["admission"], &admission); err != nil {
+		t.Fatalf("decoding %s's admission: %v", name, err)
+	}
+	if admission != want.Admission {
+		t.Errorf("%s carries the admission %q, want %q", name, admission, want.Admission)
+	}
+	var run poo.LiveRun
+	if err := json.Unmarshal(doc["run"], &run); err != nil {
+		t.Fatalf("decoding %s's run: %v", name, err)
+	}
+	if want.Run == nil || run.ID != want.Run.ID || run.Phase != want.Run.Phase {
+		t.Errorf("%s carries the run %+v, want %+v", name, run, want.Run)
+	}
+	var rev int64
+	if err := json.Unmarshal(doc["rev"], &rev); err != nil {
+		t.Fatalf("decoding %s's revision: %v", name, err)
+	}
+	if rev != want.Rev {
+		t.Errorf("%s carries the revision %d, want %d", name, rev, want.Rev)
+	}
+	var truncated bool
+	if err := json.Unmarshal(doc["truncated"], &truncated); err != nil {
+		t.Fatalf("decoding %s's truncated: %v", name, err)
+	}
+	if !truncated {
+		t.Errorf("%s is not marked truncated", name)
 	}
 }
 
