@@ -136,9 +136,10 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 	return support.NewRetrying(ctx, t.policy, open, report, reader, attempt), rendered, nil
 }
 
-// Fork sends a body that is byte-identical to the snapshot. The only changes
-// are the input items appended after the last one, the output limit, and the
-// tool choice, which the fork sets to none.
+// Fork sends a body that is byte-identical to the snapshot. Four fields
+// change. They are the input items appended after the last one and the output
+// limit. The tool choice is set to none, and the response format is the one
+// the options ask for.
 //
 // The appended messages are shaped by the attachments the snapshot carries.
 // The model info a request was shaped for is not part of the body. The
@@ -168,6 +169,12 @@ func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.
 	body, err = responses.WithoutTools(body)
 	if err != nil {
 		return nil, err
+	}
+	if opts.JSON {
+		body, err = responses.WithJSONFormat(body)
+		if err != nil {
+			return nil, err
+		}
 	}
 	open := func(ctx context.Context) (support.Reader, error) {
 		return t.open(ctx, body, prev.SessionID)

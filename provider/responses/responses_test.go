@@ -262,7 +262,7 @@ func TestAForkKeepsTheSnapshotAndClearsTheTools(t *testing.T) {
 	}
 	reader.Close()
 	fork, err := tr.Fork(context.Background(), rendered,
-		[]poo.Message{poo.NewTextMessage(poo.RoleUser, "and now?")}, 32, poo.ForkOptions{})
+		[]poo.Message{poo.NewTextMessage(poo.RoleUser, "and now?")}, 32, poo.ForkOptions{JSON: true})
 	if err != nil {
 		t.Fatalf("forking the request: %v", err)
 	}
@@ -273,6 +273,11 @@ func TestAForkKeepsTheSnapshotAndClearsTheTools(t *testing.T) {
 		Input           []json.RawMessage `json:"input"`
 		ToolChoice      string            `json:"tool_choice"`
 		MaxOutputTokens int               `json:"max_output_tokens"`
+		Text            struct {
+			Format struct {
+				Type string `json:"type"`
+			} `json:"format"`
+		} `json:"text"`
 	}
 	if err := json.Unmarshal(req.body, &body); err != nil {
 		t.Fatalf("decoding the fork body: %v", err)
@@ -285,5 +290,8 @@ func TestAForkKeepsTheSnapshotAndClearsTheTools(t *testing.T) {
 	}
 	if body.ToolChoice != "none" {
 		t.Errorf("the fork tool choice is %q, want none", body.ToolChoice)
+	}
+	if body.Text.Format.Type != "json_object" {
+		t.Errorf("the fork response format is %q, want json_object", body.Text.Format.Type)
 	}
 }
