@@ -24,13 +24,14 @@ const (
 	sourceCancelClient = "cancel:client"
 )
 
-// settleWait is how long a close waits for the settle record of the
-// run it ended.
+// settleWait is how long a close waits for a settle record another
+// goroutine is still finalizing.
 //
-// The record reaches the session's log through the observer, which
-// delivers the events on its own goroutine. The wait is short: the
-// record is written before the close returns, and the wait is only
-// there to let the observer deliver it.
+// A close that drives the run's finalization itself writes the record
+// before the bus stops, so the close reads it from the session's log
+// and never waits. This wait covers the other case: another goroutine
+// started the finalization and the close returned before the record
+// was written.
 const settleWait = 5 * time.Second
 
 // session is one session the server serves.
@@ -72,9 +73,17 @@ func newSession(sess *poo.Session, info *Info) *session {
 }
 
 // record adds an event to the session's log and wakes the waiters.
+//
+// An event the log already holds is left out: a close copies the run's
+// settle record from the session's own log, and the observer may still
+// be delivering that same event.
 func (s *session) record(evt protocol.Event) protocol.Event {
 	evt.SessionID = s.id
 	s.mu.Lock()
+	if n := len(s.events); n > 0 && evt.Seq <= s.events[n-1].Seq {
+		s.mu.Unlock()
+		return evt
+	}
 	s.events = append(s.events, evt)
 	if evt.Type == string(poo.EventRunSettled) {
 		if settled, ok := settledOf(evt); ok {
@@ -163,6 +172,33 @@ func (s *session) isClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closing || s.closed
+}
+
+// recordSettledFromLog records the settle record of a run from the
+// session's own event log.
+//
+// The entry's log holds what the observer delivered, and an observer the
+// close abandoned leaves the tail of the session's log undelivered. The
+// session's log holds every event, so the close copies the run's settle
+// record from there, and the waiters get the run's outcome instead of a
+// refusal. It reports whether the record was there.
+func (s *session) recordSettledFromLog(runID string) bool {
+	for _, ev := range s.sess.Events() {
+		if ev.Name != poo.EventRunSettled {
+			continue
+		}
+		if id, _ := ev.Payload["run_id"].(string); id != runID {
+			continue
+		}
+		s.record(protocol.Event{
+			Seq:     ev.Seq,
+			Type:    string(ev.Name),
+			At:      ev.At,
+			Payload: ev.Payload,
+		})
+		return true
+	}
+	return false
 }
 
 // waitForSettle waits for a run to settle.
@@ -399,11 +435,13 @@ func (s *server) closeSession(entry *session, source string) error {
 		entry.sess.Cancel(source)
 	}
 	closeErr := entry.sess.Close()
-	// The settle record reaches the session's log through the
-	// observer, which delivers the events on its own goroutine. The
-	// waiters are released after it arrives, so they get the run's
-	// outcome and not a refusal.
-	if runID != "" {
+	// The waiters are released with the run's outcome, not with a
+	// refusal. The record is in the session's own log once the
+	// finalization is done, whether or not the observer delivered it:
+	// an observer the close abandoned leaves its backlog in the log.
+	// Only a finalization on another goroutine can leave the record
+	// late, and that is the one case the wait covers.
+	if runID != "" && !entry.recordSettledFromLog(runID) {
 		entry.waitForSettle(runID, settleWait)
 	}
 	// The extension build says goodbye in a way of its own.
