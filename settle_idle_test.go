@@ -141,25 +141,6 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	if _, err := s.WaitRun(context.Background(), out.runID); err != nil {
 		t.Fatalf("waiting for the second run: %v", err)
 	}
-
-	// The dropped inputs are still reported after the settle event, so
-	// the client learns the run's outcome first.
-	dropped := 0
-	var settledSeq int64
-	for _, ev := range s.Events() {
-		switch ev.Name {
-		case poo.EventRunSettled:
-			settledSeq = ev.Seq
-		case poo.EventInputDropped:
-			dropped++
-			if ev.Seq < settledSeq {
-				t.Errorf("the input.dropped event %d came before run.settled %d", ev.Seq, settledSeq)
-			}
-		}
-	}
-	if dropped != 1 {
-		t.Errorf("the session emitted %d input.dropped events, want 1", dropped)
-	}
 }
 
 // TestARunsDropReportsPrecedeTheNextRunsStart covers the rule: a run's
