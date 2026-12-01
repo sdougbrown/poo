@@ -2,12 +2,21 @@ package wire
 
 import (
 	"context"
+	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+// closeSignalCap is the hang guard for the waits on this file's seams.
+//
+// The signal comes from the goroutine the test drives, so a healthy test
+// is fast and the cap only catches a signal that never comes.
+const closeSignalCap = 10 * time.Second
 
 // holdingTransport keeps the run's request open until the close ends it.
 //
@@ -36,6 +45,14 @@ func (t *holdingTransport) Fork(ctx context.Context, prev poo.Rendered, appended
 // leaves behind. The close must then release the waiters with the run's
 // outcome, and it must do so without waiting on the observer.
 func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T) {
+	// The close reads the record from the session's own log, so it never
+	// spends the wait. The wait is shortened to what a regression costs:
+	// the wait then ends without a settle record, and the assertions below
+	// fail on the outcome instead of on a wall-clock bound.
+	restoreWait := settleWait
+	settleWait = 100 * time.Millisecond
+	defer func() { settleWait = restoreWait }()
+
 	srv := newServer(Options{})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
@@ -64,7 +81,7 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 		if err != nil {
 			t.Fatalf("closing the session: %v", err)
 		}
-	case <-time.After(settleWait - time.Second):
+	case <-time.After(closeSignalCap):
 		t.Fatal("the close waited on the observer's settle record, want the outcome read from the session's own log")
 	}
 
@@ -77,5 +94,181 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 	}
 	if settled.Reason != string(poo.ReasonCancelled) {
 		t.Fatalf("the run settled %q, want %q", settled.Reason, poo.ReasonCancelled)
+	}
+}
+
+// blockingTool holds its call until the test releases it.
+//
+// The call ignores the run's context: it is work the finalization has to
+// wait for, so a finalization that reached the seal stays there.
+type blockingTool struct {
+	// started is signalled when a call runs.
+	started chan struct{}
+	// release ends the hold.
+	release chan struct{}
+}
+
+// Spec describes the tool.
+func (t *blockingTool) Spec() poo.ToolSpec {
+	return poo.ToolSpec{
+		Name:        "hold",
+		Description: "a tool that holds its call",
+		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
+		Class:       poo.ClassSideEffecting,
+	}
+}
+
+// Prepare validates the call's arguments.
+func (t *blockingTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+	return heldCall{}, nil
+}
+
+// Call holds the call until the test releases it.
+func (t *blockingTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	select {
+	case t.started <- struct{}{}:
+	default:
+	}
+	<-t.release
+	return poo.ToolResult{Text: "the tool ran"}, nil
+}
+
+// heldCall is a validated call of the blocking tool.
+type heldCall struct{}
+
+// Summary describes the call.
+func (heldCall) Summary() string { return "the held call" }
+
+// flushSink reports the first flush of the session's records.
+//
+// The close flushes after it stops the event bus, so the report is the
+// point past which no run.settled event can reach the bus's log.
+type flushSink struct {
+	// flushed is closed on the first flush.
+	flushed chan struct{}
+	// once holds the first report.
+	once sync.Once
+}
+
+// Append accepts every record.
+func (s *flushSink) Append(ctx context.Context, rec poo.Record) error { return nil }
+
+// Flush reports the first flush.
+func (s *flushSink) Flush(ctx context.Context) error {
+	s.once.Do(func() { close(s.flushed) })
+	return nil
+}
+
+// TestTheCloseRecordsTheOutcomeOfARunStillFinalizing covers a run another
+// goroutine is finalizing when the close arrives.
+//
+// The close's own Close finds the finalization under way and returns at
+// once, and the bus then stops before that goroutine publishes its
+// run.settled event. The event never reaches the bus's log, so the close
+// cannot read the record from there: it waits for the run's result, which
+// the finalization commits before it publishes the event, and records
+// that instead. The waiter of the run gets the run's outcome rather than
+// the session's refusal.
+func TestTheCloseRecordsTheOutcomeOfARunStillFinalizing(t *testing.T) {
+	// The wait is the close's last resort, and the finalization here does
+	// settle: a close that spends the wait is the failure this test
+	// catches, so the wait outlasts the test's own guard by far.
+	restoreWait := settleWait
+	settleWait = time.Minute
+	defer func() { settleWait = restoreWait }()
+
+	tool := &blockingTool{started: make(chan struct{}, 1), release: make(chan struct{})}
+	sink := &flushSink{flushed: make(chan struct{})}
+	srv := newServer(Options{})
+	o := &observer{srv: srv}
+	// The observer records nothing, so the close's log holds no settle
+	// record either. The run.settling event is the seam: it is published
+	// before the finalization waits for the run's work.
+	settling := make(chan struct{})
+	var once sync.Once
+	o.deliver = func(_ *session, evt protocol.Event) error {
+		if evt.Type == string(poo.EventRunSettling) {
+			once.Do(func() { close(settling) })
+		}
+		return nil
+	}
+	sess, err := poo.New(poo.Options{
+		Transport: pootest.NewTransport(pootest.Turn{
+			Calls: []pootest.Call{{Name: "hold", Arguments: json.RawMessage(`{}`)}},
+		}),
+		Tools:      map[string]poo.Tool{"hold": tool},
+		ToolOrder:  []string{"hold"},
+		Sink:       sink,
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	}, poo.WithObserver(o))
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-tool.release:
+		default:
+			close(tool.release)
+		}
+	})
+	entry := newSession(sess, nil)
+	srv.register(entry)
+	o.attach(entry)
+
+	runID, err := sess.Prompt(context.Background(), "go")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	select {
+	case <-tool.started:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the run never called the tool")
+	}
+	// The run ends on a goroutine of its own, and its finalization then
+	// waits at the seal for the call in flight.
+	go sess.Cancel(sourceCancelClient)
+	select {
+	case <-settling:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the run's finalization never started")
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- srv.closeSession(entry, sourceCancelClose) }()
+	select {
+	case <-sink.flushed:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the close never reached its flush")
+	}
+	// The bus is stopped, so the finalization's own run.settled event can
+	// no longer reach the log.
+	close(tool.release)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("closing the session: %v", err)
+		}
+	case <-time.After(closeSignalCap):
+		t.Fatal("the close spent the whole settleWait on a run whose result it could read")
+	}
+
+	settled, timedOut := entry.waitForSettle(runID, time.Second)
+	if timedOut {
+		t.Fatal("the waiter outlived the close without a settle record")
+	}
+	if settled.RunID != runID {
+		t.Fatalf("the waiter got the outcome of run %q, want %q", settled.RunID, runID)
+	}
+	result, ok := sess.Result(runID)
+	if !ok {
+		t.Fatal("the run has no result, want the outcome the finalization committed")
+	}
+	if settled.Reason != string(result.Reason) {
+		t.Fatalf("the waiter got %q, want the run's own reason %q", settled.Reason, result.Reason)
+	}
+	if settled.Detail.Source != result.Detail.Source {
+		t.Fatalf("the waiter got the outcome of source %q, want the run's own %q", settled.Detail.Source, result.Detail.Source)
 	}
 }

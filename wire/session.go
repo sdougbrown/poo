@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"context"
 	"encoding/json"
 	"sync"
 	"time"
@@ -24,15 +25,17 @@ const (
 	sourceCancelClient = "cancel:client"
 )
 
-// settleWait is how long a close waits for a settle record another
-// goroutine is still finalizing.
+// settleWait is how long a close waits for a run another goroutine is
+// still finalizing.
 //
-// A close that drives the run's finalization itself writes the record
-// before the bus stops, so the close reads it from the session's log
-// and never waits. This wait covers the other case: another goroutine
-// started the finalization and the close returned before the record
-// was written.
-const settleWait = 5 * time.Second
+// A close that drives the run's finalization itself publishes the
+// run.settled event before the bus stops, so the close reads the record
+// from the session's log and never waits. When the run's own goroutine
+// is already finalizing, Close returns at once and the bus stops before
+// that goroutine publishes its event: the event then arrives at a
+// stopped bus and never reaches the log. The close waits for the run's
+// result instead, and this is the bound on that wait.
+var settleWait = 5 * time.Second
 
 // session is one session the server serves.
 //
@@ -199,6 +202,43 @@ func (s *session) recordSettledFromLog(runID string) bool {
 		return true
 	}
 	return false
+}
+
+// awaitSettled waits for a run another goroutine is finalizing, and
+// records the outcome that run commits.
+//
+// The result is committed before the run.settled event is published, so
+// a waiter that is released holds the outcome the event would have
+// carried. A wait that runs out records nothing: the run is then still
+// going, and its waiter is told the session is closed.
+func (s *session) awaitSettled(runID string, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if _, err := s.sess.WaitRun(ctx, runID); err != nil {
+		return
+	}
+	result, ok := s.sess.Result(runID)
+	if !ok {
+		return
+	}
+	s.markSettled(runID, protocol.Settled{
+		RunID:  runID,
+		Reason: string(result.Reason),
+		Detail: detailOf(result.Detail),
+	})
+}
+
+// markSettled records the outcome of a settled run for the waiters.
+//
+// The outcome is recorded once: the observer's own delivery and a close
+// can both reach it, and the first one wins.
+func (s *session) markSettled(runID string, settled protocol.Settled) {
+	s.mu.Lock()
+	if _, ok := s.settled[runID]; !ok {
+		s.settled[runID] = settled
+	}
+	s.mu.Unlock()
+	s.signal()
 }
 
 // waitForSettle waits for a run to settle.
@@ -436,13 +476,13 @@ func (s *server) closeSession(entry *session, source string) error {
 	}
 	closeErr := entry.sess.Close()
 	// The waiters are released with the run's outcome, not with a
-	// refusal. The record is in the session's own log once the
-	// finalization is done, whether or not the observer delivered it:
-	// an observer the close abandoned leaves its backlog in the log.
-	// Only a finalization on another goroutine can leave the record
-	// late, and that is the one case the wait covers.
+	// refusal. A run the close finalized itself published its run.settled
+	// event before the bus stopped, so the close reads the record from the
+	// session's log. A run another goroutine is finalizing publishes its
+	// event after the bus stops, where it no longer reaches the log, so
+	// the close waits for the run's result instead and records that.
 	if runID != "" && !entry.recordSettledFromLog(runID) {
-		entry.waitForSettle(runID, settleWait)
+		entry.awaitSettled(runID, settleWait)
 	}
 	// The extension build says goodbye in a way of its own.
 	s.sessionClosed(entry)
