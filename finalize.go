@@ -200,27 +200,32 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 		}
 	}
 
-	// Step 8: emit the settled event, wake every waiter and clear the
-	// busy flag.
+	// Step 8: commit the run's end and emit the settled event in one
+	// critical section, so a client that reacts to the event finds the
+	// session idle and the run's result readable. The event bus never
+	// takes the session's lock, so the emit runs under it.
+	//
+	// The run's own result carries the same outcome the waiters get: the
+	// delivery notes and the running jobs were added after the commit
+	// point, and the store error may have remapped the reason.
+	result := Result{Reason: reason, Detail: detail, Turns: turns}
+	s.mu.Lock()
+	run.result = result
+	waiters := s.commitRunLocked(run, result)
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
 		"reason": string(reason),
 		"detail": detail,
 	})
+	s.mu.Unlock()
 	// The dropped inputs are reported after the settle event, so the
 	// client learns the run's outcome first.
 	s.dropUndelivered(run, undelivered, reason)
-	// The run's own result carries the same outcome the waiters got:
-	// the delivery notes and the running jobs were added after the
-	// commit point, and the store error may have remapped the reason.
-	s.mu.Lock()
-	run.result = Result{Reason: reason, Detail: detail, Turns: turns}
-	s.mu.Unlock()
-	s.wakeWaiters(run, Result{Reason: reason, Detail: detail, Turns: turns})
+	releaseWaiters(waiters, result)
 	// A result that was queued while the run was settling is handled
 	// here: the session wakes with it, or holds it.
 	s.actOnQueuedJobResults()
-	return Result{Reason: reason, Detail: detail, Turns: turns}, false
+	return result, false
 }
 
 // actOnQueuedJobResults wakes or holds the results that are queued and
@@ -671,9 +676,13 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 	}
 }
 
-// wakeWaiters releases every waiter of a run and clears the busy flag.
-func (s *Session) wakeWaiters(run *runState, result Result) {
-	s.mu.Lock()
+// commitRunLocked records a run's outcome as the session's, clears the
+// run, and takes the waiters that are waiting for that outcome.
+//
+// The caller holds the session's lock and publishes the outcome before
+// it releases the waiters the return names, so a waiter never runs
+// ahead of what the session reports.
+func (s *Session) commitRunLocked(run *runState, result Result) []chan Result {
 	if s.run == run {
 		s.run = nil
 		s.transitionLocked(StateSettled)
@@ -687,7 +696,12 @@ func (s *Session) wakeWaiters(run *runState, result Result) {
 	s.settleCodes = append(s.settleCodes, ExitCode(result.Reason))
 	waiters := s.waiters
 	s.waiters = nil
-	s.mu.Unlock()
+	return waiters
+}
+
+// releaseWaiters hands a committed result to the waiters that were
+// waiting for it.
+func releaseWaiters(waiters []chan Result, result Result) {
 	for _, w := range waiters {
 		w <- result
 	}

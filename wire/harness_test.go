@@ -384,9 +384,9 @@ func (h *harness) initialize() protocol.InitializeResult {
 
 // awaitState waits until the session reports a state.
 //
-// The run.settled event reaches the client before the session's state
-// retires to settled, so a test that asserts on the state after the
-// event waits for the state itself.
+// A run's end is committed before its run.settled event goes out, so a
+// test that reads the state after the event sees the run's last state;
+// the wait covers a read that arrives with the settle still under way.
 func (h *harness) awaitState(t *testing.T, sessionID, want string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
@@ -542,6 +542,8 @@ type testFactory struct {
 	ids int
 	// flushErr is the failure a session's flush returns, when it is set.
 	flushErr error
+	// wrapSink wraps a session's sink, when it is set.
+	wrapSink func(poo.RecordSink) poo.RecordSink
 	// prompt are the prompt changes the session is built with.
 	prompt []func(*prompt.Builder)
 }
@@ -629,6 +631,9 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	var sink poo.RecordSink = recorder
 	if f.flushErr != nil {
 		sink = &flushErrorSink{RecordSink: recorder, err: f.flushErr}
+	}
+	if f.wrapSink != nil {
+		sink = f.wrapSink(sink)
 	}
 	sess, err := poo.New(poo.Options{
 		Transport:  f.transport(),

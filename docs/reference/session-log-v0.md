@@ -761,7 +761,9 @@ is written whatever the decision was.
 
 ## `run.settled`
 
-The end of a run. It is the last record of a run.
+The end of a run. It is the last record of a run. The run's outcome is
+recorded and the session is idle before the event goes out, so a client
+may prompt again at once.
 
 | Field | Type | Meaning |
 |---|---|---|
