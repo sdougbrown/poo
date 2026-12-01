@@ -396,12 +396,12 @@ func TestALiveSnapshotIsACopy(t *testing.T) {
 
 	// The summary form carries a map of counts too, and a snapshot that takes
 	// one must not hand the session's own map on to a reader.
-	summary, ok := second.Fit(1)
-	if ok || !summary.Truncated {
-		t.Fatalf("a state of many rows fitted a one-byte budget")
+	summary, ok := second.Fit(encodedLen(t, second) - 1)
+	if !ok || !summary.Truncated {
+		t.Fatalf("the summary of a state with many rows did not fit under its own encoding: ok=%v truncated=%v", ok, summary.Truncated)
 	}
 	summary.Counts["results"] = 999
-	again, _ := second.Fit(1)
+	again, _ := second.Fit(encodedLen(t, second) - 1)
 	if got := again.Counts["results"]; got != 1 {
 		t.Fatalf("the summary's count of results is %d after a summary's map was changed, want the 1 the state holds", got)
 	}
@@ -639,8 +639,8 @@ func TestAnOversizedLiveStateBecomesASummary(t *testing.T) {
 	}
 
 	fitted, ok := full.Fit(len(encoded) - 1)
-	if ok {
-		t.Fatalf("a state of %d bytes fit the %d-byte budget", len(encoded), len(encoded)-1)
+	if !ok {
+		t.Fatalf("the summary of a %d-byte state did not fit the %d-byte budget", len(encoded), len(encoded)-1)
 	}
 	if !fitted.Truncated {
 		t.Fatalf("the summary form is not marked truncated")
@@ -675,6 +675,148 @@ func TestAnOversizedLiveStateBecomesASummary(t *testing.T) {
 	if got, ok := summary["truncated"].(bool); !ok || !got {
 		t.Errorf("the summary's truncated is %v, want true", summary["truncated"])
 	}
+}
+
+// TestTheFitMeasuresEachFormItReturns checks that a state fits a budget by
+// getting smaller, not by being handed on over the budget.
+//
+// The identity and the model's level list are long here, so the three forms
+// differ by a wide margin and each has a budget of its own: the full state
+// fits its own encoding, the summary fits one byte less, and the minimal form
+// fits one byte less than the summary. Below the minimal form's own encoding
+// nothing fits, and Fit says so rather than returning a form it did not
+// measure.
+func TestTheFitMeasuresEachFormItReturns(t *testing.T) {
+	levels := make([]string, 0, 120)
+	for i := range 120 {
+		levels = append(levels, fmt.Sprintf("level-%03d-%s", i, strings.Repeat("l", 120)))
+	}
+	opts := liveStateOptions(t)
+	opts.SessionID = "live-" + strings.Repeat("i", 200)
+	opts.Model = poo.ModelInfo{
+		Name:            "vendor/" + strings.Repeat("model", 60),
+		ModelID:         "vendor/model",
+		ContextLimit:    8192,
+		InputLimit:      4096,
+		MaxOutput:       2048,
+		Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: "reasoning_effort"},
+		ReasoningLevels: levels,
+	}
+	s := newTestSession(t, opts)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Session.Mode = "durable"
+			l.Session.WorkingDir = strings.Repeat("w", 300)
+			l.Session.RecordsDir = strings.Repeat("r", 300)
+			l.Run = &poo.LiveRun{ID: "run-1", Phase: "active"}
+			l.Asks["ask-1"] = poo.LiveAsk{Tool: "echo", Summary: strings.Repeat("s", 900), Class: "write"}
+			l.Calls["call-1"] = poo.LiveCall{Tool: "echo", Eligible: true}
+			l.Feeds["greeter"] = poo.LiveFeed{Name: "greeter", Kind: "state", Target: []string{"view"}, Status: "running"}
+		})
+	})
+
+	full := s.LiveState()
+	fullLen := encodedLen(t, full)
+	fitted, ok := full.Fit(fullLen)
+	checkFitForm(t, "the full state at its own encoding", fitted, ok, fullLen, "full")
+
+	summary, ok := full.Fit(fullLen - 1)
+	checkFitForm(t, "the summary below the full state", summary, ok, fullLen-1, "summary")
+	if len(summary.Model.ReasoningLevels) != 0 {
+		t.Fatalf("the summary carries the model's %d levels, want the model without them", len(summary.Model.ReasoningLevels))
+	}
+	if summary.Model.Chat != full.Model.Chat {
+		t.Fatalf("the summary names a %d-byte chat model, want the state's own", len(summary.Model.Chat))
+	}
+
+	var summaryDoc struct {
+		Model map[string]json.RawMessage `json:"model"`
+	}
+	if err := json.Unmarshal(encodedLive(t, summary), &summaryDoc); err != nil {
+		t.Fatalf("decoding the summary: %v", err)
+	}
+	if _, ok := summaryDoc.Model["reasoning_levels"]; ok {
+		t.Fatalf("the summary encodes the model's reasoning levels, want the model without them")
+	}
+
+	summaryLen := encodedLen(t, summary)
+	minimal, ok := full.Fit(summaryLen - 1)
+	checkFitForm(t, "the minimal form below the summary", minimal, ok, summaryLen-1, "minimal")
+	if minimal.Session.ID != full.Session.ID {
+		t.Fatalf("the minimal form names the session %q, want the state's %q", minimal.Session.ID, full.Session.ID)
+	}
+	var minimalDoc struct {
+		Session map[string]json.RawMessage `json:"session"`
+	}
+	if err := json.Unmarshal(encodedLive(t, minimal), &minimalDoc); err != nil {
+		t.Fatalf("decoding the minimal form: %v", err)
+	}
+	if len(minimalDoc.Session) != 1 {
+		t.Fatalf("the minimal session carries %d fields, want only the id", len(minimalDoc.Session))
+	}
+	if _, ok := minimalDoc.Session["id"]; !ok {
+		t.Fatalf("the minimal session carries no id")
+	}
+
+	minimalLen := encodedLen(t, minimal)
+	refused, ok := full.Fit(minimalLen - 1)
+	if ok {
+		t.Fatalf("a state whose minimal form is %d bytes fitted the %d-byte budget", minimalLen, minimalLen-1)
+	}
+	if got := fittedForm(refused); got != "minimal" {
+		t.Fatalf("the refusal returned the %s form, want the minimal form", got)
+	}
+	if refused.Session.ID != full.Session.ID {
+		t.Fatalf("the refused minimal form cut the session id to %q, want the state's %q", refused.Session.ID, full.Session.ID)
+	}
+}
+
+// checkFitForm fails unless Fit returned the named form within the budget.
+func checkFitForm(t *testing.T, name string, got poo.LiveState, ok bool, budget int, want string) {
+	t.Helper()
+	if !ok {
+		t.Errorf("%s: Fit(%d) reported that nothing fits", name, budget)
+		return
+	}
+	if form := fittedForm(got); form != want {
+		t.Errorf("%s: Fit(%d) returned the %s form, want the %s form", name, budget, form, want)
+	}
+	if size := encodedLen(t, got); size > budget {
+		t.Errorf("%s: Fit(%d) returned %d bytes, which is over the budget", name, budget, size)
+	}
+}
+
+// fittedForm names the form a fitted state carries, from what a reader of the
+// state can see: the full state carries its rows, the summary carries a count
+// of them, and the minimal form carries neither. A state with no mode and no
+// model name is the minimal form, because the summary carries both.
+func fittedForm(s poo.LiveState) string {
+	switch {
+	case !s.Truncated:
+		return "full"
+	case s.Counts != nil:
+		return "summary"
+	case s.Session.Mode == "" && s.Model.Chat == "":
+		return "minimal"
+	default:
+		return "unrecorded"
+	}
+}
+
+// encodedLen returns the length of the state's JSON encoding.
+func encodedLen(t *testing.T, s poo.LiveState) int {
+	t.Helper()
+	return len(encodedLive(t, s))
+}
+
+// encodedLive returns the state's JSON encoding.
+func encodedLive(t *testing.T, s poo.LiveState) []byte {
+	t.Helper()
+	encoded, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("encoding the live state: %v", err)
+	}
+	return encoded
 }
 
 // TestTheResultBoundKeepsTheNewestRows pins which finished result rows the
@@ -1120,9 +1262,10 @@ func TestTheSummaryCountsEveryCollection(t *testing.T) {
 		})
 	})
 
-	summary, ok := s.LiveState().Fit(1)
-	if ok {
-		t.Fatalf("a state of seven collections fitted a one-byte budget")
+	snapshot := s.LiveState()
+	summary, ok := snapshot.Fit(encodedLen(t, snapshot) - 1)
+	if !ok {
+		t.Fatalf("the summary of a state of seven collections did not fit under the state's own encoding")
 	}
 	want := map[string]int{
 		"interrupted_runs": 1,

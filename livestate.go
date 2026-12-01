@@ -124,11 +124,13 @@ type LiveState struct {
 	Rev int64 `json:"rev"`
 	// Counts is how many rows each collection held in the summary form.
 	Counts map[string]int `json:"counts,omitempty"`
-	// Truncated reports the summary form, which carries no collections.
+	// Truncated reports a form that carries no collections: the summary or
+	// the minimal form.
 	Truncated bool `json:"truncated,omitempty"`
 
-	// summary reports that the state renders as the summary form.
-	summary bool
+	// form is the form the state renders as. The zero form is the full
+	// state, so a state no Fit has touched encodes whole.
+	form liveForm
 	// resultOrder lists the finished result rows in the order they arrived,
 	// so the bound drops the oldest and never a row that just arrived.
 	resultOrder []string
@@ -141,6 +143,24 @@ type LiveState struct {
 	// many feeds are refused now rather than how many were ever refused.
 	valueRefused map[string]struct{}
 }
+
+// liveForm is the form a fitted state is in.
+//
+// The forms are the ones Fit measures in turn, each smaller than the one
+// before it, so a client that cannot take the whole state still learns what
+// the session is doing.
+type liveForm uint8
+
+const (
+	// liveFormFull is the state with every collection.
+	liveFormFull liveForm = iota
+	// liveFormSummary is the identity, the model without its level list, the
+	// context, the revision and a count of every collection.
+	liveFormSummary
+	// liveFormMinimal is the session id, the admission, the run and the
+	// revision.
+	liveFormMinimal
+)
 
 // LiveSession is the identity the live state publishes.
 type LiveSession struct {
@@ -317,71 +337,167 @@ type LiveAside struct{}
 // It is a type of its own, so a collection cannot leak into a form that
 // promises not to carry one.
 type liveSummary struct {
-	Session   LiveSession    `json:"session"`
-	Admission string         `json:"admission"`
-	Run       *LiveRun       `json:"run,omitempty"`
-	Model     LiveModel      `json:"model"`
-	Context   LiveContext    `json:"context"`
-	Rev       int64          `json:"rev"`
-	Counts    map[string]int `json:"counts"`
-	Truncated bool           `json:"truncated"`
+	Session   LiveSession      `json:"session"`
+	Admission string           `json:"admission"`
+	Run       *LiveRun         `json:"run,omitempty"`
+	Model     liveSummaryModel `json:"model"`
+	Context   LiveContext      `json:"context"`
+	Rev       int64            `json:"rev"`
+	Counts    map[string]int   `json:"counts"`
+	Truncated bool             `json:"truncated"`
 }
 
-// MarshalJSON encodes the state in the form it carries: the full state, or
-// the summary a Fit that did not fit returned.
+// liveSummaryModel is the model the summary form carries: the name and the
+// limits, without the level list, which is the largest part of the model and
+// not needed to read the rest of the state.
+type liveSummaryModel struct {
+	Chat          string `json:"chat"`
+	Reasoning     string `json:"reasoning,omitempty"`
+	ReasoningMode string `json:"reasoning_mode,omitempty"`
+	ContextLimit  int    `json:"context_limit"`
+	InputLimit    int    `json:"input_limit,omitempty"`
+	MaxOutput     int    `json:"max_output,omitempty"`
+}
+
+// liveMinimal is the shape the minimal form encodes.
+//
+// The form carries the session id rather than the whole identity because the
+// id is how a client names the session, and it is never cut.
+type liveMinimal struct {
+	Session   liveMinimalSession `json:"session"`
+	Admission string             `json:"admission"`
+	Run       *LiveRun           `json:"run,omitempty"`
+	Rev       int64              `json:"rev"`
+	Truncated bool               `json:"truncated"`
+}
+
+// liveMinimalSession is the identity the minimal form carries.
+type liveMinimalSession struct {
+	ID string `json:"id"`
+}
+
+// MarshalJSON encodes the state in the form it carries: the full state, or one
+// of the forms Fit measured.
 func (l LiveState) MarshalJSON() ([]byte, error) {
-	if l.summary {
-		return json.Marshal(liveSummary{
-			Session:   l.Session,
-			Admission: l.Admission,
-			Run:       l.Run,
-			Model:     l.Model,
-			Context:   l.Context,
-			Rev:       l.Rev,
-			Counts:    l.Counts,
-			Truncated: true,
-		})
+	switch l.form {
+	case liveFormSummary:
+		return json.Marshal(l.summaryDocument())
+	case liveFormMinimal:
+		return json.Marshal(l.minimalDocument())
+	case liveFormFull:
+		// The full state encodes every field, below.
 	}
 	type plain LiveState
 	return json.Marshal(plain(l))
 }
 
+// summaryDocument returns the summary form's document.
+func (l LiveState) summaryDocument() liveSummary {
+	return liveSummary{
+		Session:   l.Session,
+		Admission: l.Admission,
+		Run:       l.Run,
+		Model: liveSummaryModel{
+			Chat:          l.Model.Chat,
+			Reasoning:     l.Model.Reasoning,
+			ReasoningMode: l.Model.ReasoningMode,
+			ContextLimit:  l.Model.ContextLimit,
+			InputLimit:    l.Model.InputLimit,
+			MaxOutput:     l.Model.MaxOutput,
+		},
+		Context:   l.Context,
+		Rev:       l.Rev,
+		Counts:    l.Counts,
+		Truncated: true,
+	}
+}
+
+// minimalDocument returns the minimal form's document.
+func (l LiveState) minimalDocument() liveMinimal {
+	return liveMinimal{
+		Session:   liveMinimalSession{ID: l.Session.ID},
+		Admission: l.Admission,
+		Run:       l.Run,
+		Rev:       l.Rev,
+		Truncated: true,
+	}
+}
+
 // Fit returns the state as it fits a byte budget.
 //
-// The state fits when its JSON encoding is at most maxBytes long. When it does
-// not, the summary carries the identity, the model, the context and a count of
-// every collection instead, with truncated: true, so a client learns why the
-// detail is missing rather than failing or reading an empty state. A value the
-// encoder cannot render at all is a summary too: a state that cannot be shown
-// whole is still worth naming.
+// The full state is returned when its encoding fits. When it does not, the
+// summary is measured in its place: the identity, the admission, the run, the
+// model without its level list, the context, the revision and a count of every
+// collection, with truncated: true. When the summary does not fit either, the
+// minimal form is measured: the session id, the admission, the run, the
+// revision and truncated: true. Identifiers are never cut, so a budget that
+// fits none of the three forms is a refusal: the caller answers with what it
+// has rather than handing a client a state it cannot read.
 func (l LiveState) Fit(maxBytes int) (LiveState, bool) {
-	encoded, err := json.Marshal(l)
-	if err == nil && len(encoded) <= maxBytes {
+	if encoded, err := json.Marshal(l); err == nil && len(encoded) <= maxBytes {
 		return l, true
 	}
-	summary := LiveState{
+	summary := l.summaryForm()
+	if encoded, err := json.Marshal(summary); err == nil && len(encoded) <= maxBytes {
+		return summary, true
+	}
+	minimal := l.minimalForm()
+	if encoded, err := json.Marshal(minimal); err == nil && len(encoded) <= maxBytes {
+		return minimal, true
+	}
+	return minimal, false
+}
+
+// summaryForm returns the summary form of the state, the form Fit measures
+// after the full state.
+func (l LiveState) summaryForm() LiveState {
+	out := LiveState{
 		Session:   l.Session,
 		Admission: l.Admission,
 		Model:     l.Model,
 		Context:   l.Context,
 		Rev:       l.Rev,
-		Counts: map[string]int{
-			"interrupted_runs": len(l.InterruptedRuns),
-			"asks":             len(l.Asks),
-			"calls":            len(l.Calls),
-			"jobs":             len(l.Jobs),
-			"results":          len(l.Results),
-			"feeds":            len(l.Feeds),
-			"asides":           len(l.Asides),
-		},
+		Counts:    liveCounts(l),
 		Truncated: true,
-		summary:   true,
+		form:      liveFormSummary,
+	}
+	out.Model.ReasoningLevels = nil
+	out.Context.InputTokens = cloneInt(l.Context.InputTokens)
+	if l.Run != nil {
+		run := *l.Run
+		out.Run = &run
+	}
+	return out
+}
+
+// minimalForm returns the minimal form of the state, the form Fit measures
+// after the summary.
+func (l LiveState) minimalForm() LiveState {
+	out := LiveState{
+		Session:   LiveSession{ID: l.Session.ID},
+		Admission: l.Admission,
+		Rev:       l.Rev,
+		Truncated: true,
+		form:      liveFormMinimal,
 	}
 	if l.Run != nil {
 		run := *l.Run
-		summary.Run = &run
+		out.Run = &run
 	}
-	return summary, false
+	return out
+}
+
+// liveCounts returns how many rows each collection holds.
+func liveCounts(l LiveState) map[string]int {
+	return map[string]int{
+		"interrupted_runs": len(l.InterruptedRuns),
+		"asks":             len(l.Asks),
+		"calls":            len(l.Calls),
+		"jobs":             len(l.Jobs),
+		"results":          len(l.Results),
+		"feeds":            len(l.Feeds),
+		"asides":           len(l.Asides),
+	}
 }
 
 // clone returns the state as a copy that shares no map, slice or byte with it.
