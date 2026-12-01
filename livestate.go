@@ -40,6 +40,10 @@ const (
 	liveAdmissionOpen = "open"
 	// liveResultDelivered is the state of a result the model has seen.
 	liveResultDelivered = "delivered"
+	// liveResultRecorded is the state of a result whose delivery completed
+	// durably after the run was sealed: the session recorded it, and the
+	// model never saw it.
+	liveResultRecorded = "recorded"
 	// liveResultDropped is the state of a result the session let go.
 	liveResultDropped = "dropped"
 )
@@ -223,8 +227,8 @@ type LiveResult struct {
 	OriginKind string `json:"origin_kind"`
 	// Origin is the job id or the feed instance the result came from.
 	Origin string `json:"origin"`
-	// State is where the result is: queued, held, delivering, delivered or
-	// dropped.
+	// State is where the result is: queued, held, delivering, delivered,
+	// recorded or dropped.
 	State string `json:"state"`
 }
 
@@ -572,12 +576,14 @@ func cloneInt(v *int) *int {
 	return &copied
 }
 
-// bound applies the live state's bounds: the row strings are capped, and each
-// collection drops its oldest rows.
+// bound applies the live state's bounds: the row strings are capped, and the
+// finished result rows are limited to the newest liveResultsKept.
 //
 // Every commit runs it, so no owner can make the state grow without limit. A
-// dropped row is counted rather than hidden: the count is how a reader learns
-// that what it sees is not the whole story.
+// row that is still in flight is the work the session has to do, so it is
+// never dropped; a finished row the bound drops is counted rather than hidden,
+// because the count is how a reader learns that what it sees is not the whole
+// story.
 func (l *LiveState) bound() {
 	l.InterruptedRuns = liveList(l.InterruptedRuns)
 	l.Asides = liveList(l.Asides)
@@ -605,12 +611,11 @@ func (l *LiveState) bound() {
 	for id, feed := range l.Feeds {
 		feed.Name = clampLiveString(feed.Name, liveNameMax)
 		feed.LastError = clampLiveString(feed.LastError, liveSummaryMax)
-		if feed.Scope == nil {
-			feed.Scope = map[string]string{}
-		}
+		scope := make(map[string]string, len(feed.Scope))
 		for key, value := range feed.Scope {
-			feed.Scope[key] = clampLiveString(value, liveSummaryMax)
+			scope[key] = clampLiveString(value, liveSummaryMax)
 		}
+		feed.Scope = scope
 		feed.Target = liveList(feed.Target)
 		l.Feeds[id] = feed
 	}
@@ -620,7 +625,7 @@ func (l *LiveState) bound() {
 	// however many rows arrive.
 	finished := make([]string, 0, len(l.Results))
 	for id, row := range l.Results {
-		if row.State == liveResultDelivered || row.State == liveResultDropped {
+		if row.State == liveResultDelivered || row.State == liveResultRecorded || row.State == liveResultDropped {
 			finished = append(finished, id)
 		}
 	}
@@ -723,7 +728,11 @@ func liveList[V any](rows []V) []V {
 //
 // A stage closure runs with the bus's lock held at the commit, so it must not
 // call out: it takes the values it was given and changes the state, and
-// nothing else.
+// nothing else. A staged change may be applied more than once while the
+// operation is staged, so it carries the values it changes rather than
+// counting its own runs.
+//
+// Every method on a transaction expects the session's lock to be held.
 type liveTx struct {
 	// s is the session the transaction publishes to.
 	s *Session
@@ -732,9 +741,9 @@ type liveTx struct {
 	staged []func(*LiveState)
 }
 
-// liveTx opens a transaction. The caller holds the session's lock, and
+// liveTxLocked opens a transaction. The caller holds the session's lock, and
 // commits the transaction before releasing it.
-func (s *Session) liveTx() *liveTx { return &liveTx{s: s} }
+func (s *Session) liveTxLocked() *liveTx { return &liveTx{s: s} }
 
 // stage holds one change for the commit.
 func (tx *liveTx) stage(mut func(*LiveState)) {
@@ -744,22 +753,42 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 	tx.staged = append(tx.staged, mut)
 }
 
+// projection returns the state the transaction has staged so far: the
+// published state with every change this operation made already applied.
+//
+// Staging a feed value decides against the state the commit will produce, not
+// against the last commit: a row this operation staged already can carry the
+// value, and a slot this operation took already is taken. The staged changes
+// change the state only, by the stage closure's contract, so applying them to
+// a copy changes nothing else.
+func (tx *liveTx) projection() LiveState {
+	tx.s.events.mu.Lock()
+	state := tx.s.events.live.clone()
+	tx.s.events.mu.Unlock()
+	for _, mut := range tx.staged {
+		mut(&state)
+	}
+	return state
+}
+
 // stageFeedValue stages one state feed's value.
 //
 // The value is copied here, before it is staged: a feed writes its next line
 // into its own buffer as soon as the call returns, so the state takes the
 // bytes at the call rather than reading the feed's buffer at the commit.
 //
-// A value over the bound, or one that is not JSON, is refused rather than cut
-// or handed on, and the caller must handle the refusal: a feed whose value the
-// session cannot show is a fault of that feed. A value staged for a feed the
-// state does not carry is dropped, because only a feed the session published
-// has a row to carry it.
+// A value over the bound, one that is not valid UTF-8, or one that is not JSON
+// is refused rather than cut or handed on, and the caller must handle the
+// refusal: a feed whose value the session cannot show is a fault of that feed.
+// A value staged for a feed the state does not carry is dropped, because only
+// a feed the session published has a row to carry it.
 //
 // A session carries values for liveFeedValuesKept state feeds. A feed that
 // already holds one keeps its slot, so an update always lands; a feed that
 // asks for a slot after them is refused, and its row carries the reason. The
-// slot count is what the state carries now.
+// slot count is what the state carries now, this operation's own changes
+// included. A row that already says why its value is refused is left alone: a
+// refusal that changes nothing publishes nothing.
 func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at string) error {
 	if len(value) > liveValueMax {
 		return errLiveValueTooLarge
@@ -770,19 +799,21 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 	if !json.Valid(value) {
 		return errLiveValueInvalid
 	}
-	tx.s.events.mu.Lock()
-	row, carried := tx.s.events.live.Feeds[id]
+	staged := tx.projection()
+	row, carried := staged.Feeds[id]
 	valued := 0
-	for _, feed := range tx.s.events.live.Feeds {
+	for _, feed := range staged.Feeds {
 		if len(feed.Value) != 0 {
 			valued++
 		}
 	}
-	tx.s.events.mu.Unlock()
 	if !carried {
 		return nil
 	}
 	if len(row.Value) == 0 && valued >= liveFeedValuesKept {
+		if row.ValueRefused == liveValueRefused {
+			return errLiveFeedValuesFull
+		}
 		tx.stage(func(l *LiveState) {
 			row, ok := l.Feeds[id]
 			if !ok {
@@ -809,13 +840,13 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 	return nil
 }
 
-// commit publishes everything the transaction staged as one revision.
+// commitLocked publishes everything the transaction staged as one revision.
 //
 // The caller holds the session's lock. A transaction covers one operation: it
 // is opened by the owner that makes the change, and a helper that contributes
 // to the same operation is given it rather than opening one of its own. A
 // transaction that staged nothing publishes nothing.
-func (tx *liveTx) commit() {
+func (tx *liveTx) commitLocked() {
 	if len(tx.staged) == 0 {
 		return
 	}
@@ -911,7 +942,7 @@ func (s *Session) seedLiveState() {
 		},
 		Admission: liveAdmissionOpen,
 		Model: LiveModel{
-			Chat:            modelLabel(model),
+			Chat:            model.RoleName(),
 			Reasoning:       s.opts.ReasoningEffort,
 			ReasoningMode:   model.Reasoning.Mode.WireName(),
 			ReasoningLevels: slices.Clone(model.ReasoningLevels),

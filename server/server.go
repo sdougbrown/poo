@@ -447,26 +447,26 @@ func (f *Server) Roles() protocol.ModelRoles {
 func rolesOf(sess *poo.Session, runtime *config.Runtime) protocol.ModelRoles {
 	roles := protocol.ModelRoles{}
 	if sess != nil {
-		if model := sess.ChatModel(); model.Name != "" {
-			roles.Chat = model.Name
+		if name := sess.ChatModel().RoleName(); name != "" {
+			roles.Chat = name
 		}
 		if model, ok := sess.DeciderModel(); ok {
-			roles.Decider = model.Name
+			roles.Decider = model.RoleName()
 		}
 		if model, ok := sess.CompactionModel(); ok {
-			roles.Compaction = model.Name
+			roles.Compaction = model.RoleName()
 		}
 	} else if model, err := runtime.ChatModel(); err == nil {
-		roles.Chat = model.Name
+		roles.Chat = model.RoleName()
 	}
 	if roles.Decider == "" {
 		if model, err := runtime.DeciderModel(); err == nil {
-			roles.Decider = model.Name
+			roles.Decider = model.RoleName()
 		}
 	}
 	if roles.Compaction == "" {
 		if model, err := runtime.CompactionModel(); err == nil {
-			roles.Compaction = model.Name
+			roles.Compaction = model.RoleName()
 		}
 	}
 	return roles

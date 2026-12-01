@@ -341,3 +341,10 @@ func modelLabel(m ModelInfo) string {
 	}
 	return m.ModelID
 }
+
+// RoleName is the name a role publishes for the model: the name the settings
+// gave it, and empty when the model has none.
+//
+// The wire's roles and the live state both name a model through it, so a
+// client comparing the two never reads two different names for one model.
+func (m ModelInfo) RoleName() string { return m.Name }

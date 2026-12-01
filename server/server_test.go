@@ -944,18 +944,18 @@ func TestTheCatalogAnnouncesTheReasoningLevels(t *testing.T) {
 	}
 	// The mode is what a client reads to know whether a model without
 	// declared levels has anything to cycle: a budget model does not.
-	if got := byName["chat-model"].ReasoningMode; got != string(poo.ReasoningEffort) {
+	if got := byName["chat-model"].ReasoningMode; got != protocol.ReasoningModeEffort {
 		t.Errorf("the catalog announces the mode %q for chat-model, want effort", got)
 	}
-	if got := byName["plain-model"].ReasoningMode; got != string(poo.ReasoningNone) {
+	if got := byName["plain-model"].ReasoningMode; got != protocol.ReasoningModeNone {
 		t.Errorf("the catalog announces the mode %q for a model that controls nothing, want none", got)
 	}
 	// Every control a client can act on is announced as itself: a budget
 	// model reported as none would tell the repl to say the wrong thing.
-	if got := byName["budget-model"].ReasoningMode; got != string(poo.ReasoningBudget) {
+	if got := byName["budget-model"].ReasoningMode; got != protocol.ReasoningModeBudget {
 		t.Errorf("the catalog announces the mode %q for a budget model, want budget", got)
 	}
-	if got := byName["toggle-model"].ReasoningMode; got != string(poo.ReasoningToggle) {
+	if got := byName["toggle-model"].ReasoningMode; got != protocol.ReasoningModeToggle {
 		t.Errorf("the catalog announces the mode %q for a toggle model, want toggle", got)
 	}
 }

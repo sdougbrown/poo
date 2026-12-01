@@ -204,9 +204,20 @@ func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam
 func LiveTransaction(s *Session, fn func(stage func(func(*LiveState)))) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx := s.liveTx()
+	tx := s.liveTxLocked()
 	fn(tx.stage)
-	tx.commit()
+	tx.commitLocked()
+}
+
+// LiveOperation runs fn as one live-state transaction under the session's
+// lock and hands it the transaction's feed staging, so a test drives an
+// operation that stages several changes, rows and values among them.
+func LiveOperation(s *Session, fn func(stage func(func(*LiveState)), stageValue func(string, json.RawMessage, int64, string) error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	fn(tx.stage, tx.stageFeedValue)
+	tx.commitLocked()
 }
 
 // StageLiveFeedValue stages one state feed's value the way a feed's owner
@@ -214,13 +225,13 @@ func LiveTransaction(s *Session, fn func(stage func(func(*LiveState)))) {
 func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64, at string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx := s.liveTx()
+	tx := s.liveTxLocked()
 	err := tx.stageFeedValue(id, value, rev, at)
-	tx.commit()
+	tx.commitLocked()
 	return err
 }
 
-// SetLiveStateReadHook installs the seam the revision read calls after it
-// has taken the revision and the channel, and returns a function that
-// removes it.
+// SetLiveStateReadHook installs the seam the revision read calls after one
+// look has taken the revision and the channel, and before the look whose pair
+// it returns, and returns a function that removes it.
 func SetLiveStateReadHook(s *Session, fn func()) func() { return s.events.setReadHook(fn) }

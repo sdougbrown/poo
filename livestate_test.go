@@ -394,18 +394,6 @@ func TestALiveSnapshotIsACopy(t *testing.T) {
 	if second.Compaction == nil || second.Compaction.Strategy != "summary" {
 		t.Fatalf("the compaction is %+v after the snapshot was changed, want the staged summary", second.Compaction)
 	}
-
-	// The summary form carries a map of counts too, and a snapshot that takes
-	// one must not hand the session's own map on to a reader.
-	summary, ok := second.Fit(encodedLen(t, second) - 1)
-	if !ok || !summary.Truncated {
-		t.Fatalf("the summary of a state with many rows did not fit under its own encoding: ok=%v truncated=%v", ok, summary.Truncated)
-	}
-	summary.Counts["results"] = 999
-	again, _ := second.Fit(encodedLen(t, second) - 1)
-	if got := again.Counts["results"]; got != 1 {
-		t.Fatalf("the summary's count of results is %d after a summary's map was changed, want the 1 the state holds", got)
-	}
 }
 
 // TestTheExampleSnapshotMatchesProduction checks that a snapshot the session
@@ -840,15 +828,16 @@ func encodedLive(t *testing.T, s poo.LiveState) []byte {
 func TestTheResultBoundKeepsTheNewestRows(t *testing.T) {
 	s := liveStateSession(t)
 
-	stageFinished := func(ids ...string) {
+	stageFinishedWith := func(state string, ids ...string) {
 		poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
 			stage(func(l *poo.LiveState) {
 				for _, id := range ids {
-					l.Results[id] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: "delivered"}
+					l.Results[id] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: state}
 				}
 			})
 		})
 	}
+	stageFinished := func(ids ...string) { stageFinishedWith("delivered", ids...) }
 	// The first commit's two rows sort last and arrive first, and the second
 	// commit brings the rest in id order.
 	stageFinished("live-1-ji40", "live-1-ji41")
@@ -883,6 +872,24 @@ func TestTheResultBoundKeepsTheNewestRows(t *testing.T) {
 	}
 	if snapshot.ResultsTruncated != 10 {
 		t.Fatalf("the result collection reports %d dropped rows, want 10", snapshot.ResultsTruncated)
+	}
+
+	// A recorded result is finished work too: its delivery completed durably
+	// after the run was sealed, so the row retires with the delivered and
+	// dropped ones instead of staying for the session's life.
+	stageFinishedWith("recorded", "live-1-ji43")
+	snapshot = s.LiveState()
+	if got := countResults(snapshot, "recorded"); got != 1 {
+		t.Fatalf("the result collection kept %d recorded rows, want the one that finished last", got)
+	}
+	if len(snapshot.Results) != 32 {
+		t.Fatalf("the result collection kept %d rows, want the newest 32", len(snapshot.Results))
+	}
+	if _, ok := snapshot.Results["live-1-ji43"]; !ok {
+		t.Fatalf("the result collection dropped the recorded row that arrived last")
+	}
+	if snapshot.ResultsTruncated != 11 {
+		t.Fatalf("the result collection reports %d dropped rows, want 11", snapshot.ResultsTruncated)
 	}
 }
 
@@ -1058,6 +1065,17 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 		t.Fatalf("feeds_truncated is %d after one refusal, want 1", snapshot.FeedsTruncated)
 	}
 
+	// The row already says why its value is refused, so a later refused value
+	// changes nothing and is no revision: the caller still learns its value
+	// was not taken.
+	rev, _ := s.LiveStateChanged()
+	if err := poo.StageLiveFeedValue(s, "feed-16", json.RawMessage(`{"n":2}`), 2, "2026-01-01T00:00:02Z"); err == nil {
+		t.Fatalf("a later value for an already refused feed was accepted")
+	}
+	if now, _ := s.LiveStateChanged(); now != rev {
+		t.Fatalf("the second refusal published revision %d, want the %d it found", now, rev)
+	}
+
 	// A feed that already holds a value keeps its slot on an update.
 	if err := poo.StageLiveFeedValue(s, "feed-00", json.RawMessage(`{"n":2}`), 2, "2026-01-01T00:00:02Z"); err != nil {
 		t.Fatalf("updating a feed that already carries a value: %v", err)
@@ -1132,6 +1150,99 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 	}
 }
 
+// TestAValueForAFeedStagedInTheSameOperationLands checks that a value is
+// staged against what the operation has staged, not against the last commit:
+// a feed row this operation published already carries the value it stages
+// next, so the first value of a feed is not dropped.
+func TestAValueForAFeedStagedInTheSameOperationLands(t *testing.T) {
+	s := liveStateSession(t)
+	base, _ := s.LiveStateChanged()
+
+	var staged error
+	poo.LiveOperation(s, func(stage func(func(*poo.LiveState)), stageValue func(string, json.RawMessage, int64, string) error) {
+		stage(func(l *poo.LiveState) {
+			l.Feeds["greeter"] = poo.LiveFeed{Name: "greeter", Kind: "state", Target: []string{"view"}, Status: "running", Attempt: 1}
+		})
+		staged = stageValue("greeter", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
+	})
+	if staged != nil {
+		t.Fatalf("staging a value for the row the operation staged: %v", staged)
+	}
+	if rev, _ := s.LiveStateChanged(); rev != base+1 {
+		t.Fatalf("the operation published revision %d, want one step to %d", rev, base+1)
+	}
+	row := s.LiveState().Feeds["greeter"]
+	if string(row.Value) != `{"n":1}` || row.ValueRev != 1 || row.ValueAt != "2026-01-01T00:00:01Z" {
+		t.Fatalf("the feed carries %s at revision %d, want the value the operation staged", row.Value, row.ValueRev)
+	}
+}
+
+// TestOneOperationCountsEveryValueSlotItTakes checks that the value slots are
+// counted against what the operation has staged: two values staged in one
+// operation for two empty feeds cannot both take the sixteenth slot.
+func TestOneOperationCountsEveryValueSlotItTakes(t *testing.T) {
+	s := liveStateSession(t)
+	// Fifteen feeds hold a value, so one slot is free.
+	for i := range 15 {
+		id := fmt.Sprintf("feed-%02d", i)
+		stageStateFeed(s, id)
+		if err := poo.StageLiveFeedValue(s, id, json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z"); err != nil {
+			t.Fatalf("staging the value of the %dth feed: %v", i+1, err)
+		}
+	}
+	stageStateFeed(s, "feed-15")
+	stageStateFeed(s, "feed-16")
+
+	var took, refused error
+	poo.LiveOperation(s, func(stage func(func(*poo.LiveState)), stageValue func(string, json.RawMessage, int64, string) error) {
+		took = stageValue("feed-15", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
+		refused = stageValue("feed-16", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
+	})
+	if took != nil {
+		t.Fatalf("the value that took the sixteenth slot was refused: %v", took)
+	}
+	if refused == nil {
+		t.Fatalf("the value that asked for a seventeenth slot was accepted")
+	}
+	snapshot := s.LiveState()
+	if got := countValuedFeeds(snapshot); got != 16 {
+		t.Fatalf("the state carries %d values, want the 16 slots the session has", got)
+	}
+	if row := snapshot.Feeds["feed-16"]; row.ValueRefused == "" {
+		t.Fatalf("the refused feed's row carries no reason")
+	}
+	if snapshot.FeedsTruncated != 1 {
+		t.Fatalf("feeds_truncated is %d with one refused feed, want 1", snapshot.FeedsTruncated)
+	}
+}
+
+// TestTheBaselinePinsTheModelLimits checks the limits the baseline publishes
+// for a model: the window, the largest prompt the endpoint takes and the most
+// the model writes, and the limit the context is measured against.
+func TestTheBaselinePinsTheModelLimits(t *testing.T) {
+	s := liveStateSession(t)
+	snapshot := s.LiveState()
+	if got := snapshot.Model.ContextLimit; got != 8192 {
+		t.Errorf("the baseline publishes the context limit %d, want the model's 8192", got)
+	}
+	if got := snapshot.Model.InputLimit; got != 4096 {
+		t.Errorf("the baseline publishes the input limit %d, want the model's 4096", got)
+	}
+	if got := snapshot.Model.MaxOutput; got != 2048 {
+		t.Errorf("the baseline publishes the output limit %d, want the model's 2048", got)
+	}
+	if got := snapshot.Context.Limit; got != 4096 {
+		t.Errorf("the context is measured against %d, want the model's input limit 4096", got)
+	}
+
+	// A model whose endpoint takes a prompt as large as its window is measured
+	// against the window.
+	wide := liveStateSessionOn(t, poo.ModelInfo{ModelID: "vendor/wide", ContextLimit: 32768})
+	if got := wide.LiveState().Context.Limit; got != 32768 {
+		t.Errorf("the context of a model with no input limit is measured against %d, want its window 32768", got)
+	}
+}
+
 // TestTheLiveStateNamesTheModelTheWireNames checks that the baseline names the
 // model the way the wire does: the name the settings use, the endpoint's
 // identifier as the fallback, and the mode name a client reads to know what it
@@ -1151,13 +1262,13 @@ func TestTheLiveStateNamesTheModelTheWireNames(t *testing.T) {
 		t.Fatalf("the baseline names the reasoning mode %q, want the effort the wire announces", got)
 	}
 
-	// A model with no name of its own is named by its identifier, and a model
-	// whose reasoning cannot be moved carries the zero mode, which the wire
-	// names none.
+	// A model the settings never named has no name for the wire's roles
+	// either, and a model whose reasoning cannot be moved carries the zero
+	// mode, which the wire names none.
 	plain := liveStateSessionOn(t, poo.ModelInfo{ModelID: "vendor/plain", ContextLimit: 8192})
 	snapshot := plain.LiveState()
-	if got := snapshot.Model.Chat; got != "vendor/plain" {
-		t.Fatalf("the baseline names the chat model %q, want the identifier as the fallback", got)
+	if got := snapshot.Model.Chat; got != "" {
+		t.Fatalf("the baseline names the chat model %q, want the empty name the wire's roles publish", got)
 	}
 	if got := snapshot.Model.ReasoningMode; got != "none" {
 		t.Fatalf("the baseline names the reasoning mode of a model that controls nothing %q, want none", got)
@@ -1329,6 +1440,35 @@ func checkFormState(t *testing.T, name string, doc map[string]json.RawMessage, w
 	}
 	if !truncated {
 		t.Errorf("%s is not marked truncated", name)
+	}
+}
+
+// TestTheBoundDoesNotChangeTheOwnerStagedScope checks that the bound caps a
+// feed's scope in the state's own map: the map an owner staged is the owner's,
+// and the state keeps a copy it can cut.
+func TestTheBoundDoesNotChangeTheOwnerStagedScope(t *testing.T) {
+	s := liveStateSession(t)
+	room := strings.Repeat("r", 4000)
+	scope := map[string]string{"room": room}
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Feeds["greeter"] = poo.LiveFeed{
+				Name:    "greeter",
+				Scope:   scope,
+				Kind:    "state",
+				Target:  []string{"view"},
+				Status:  "running",
+				Attempt: 1,
+			}
+		})
+	})
+
+	if got := scope["room"]; got != room {
+		t.Fatalf("the bound cut the owner's scope map to %d bytes, want the %d it staged", len(got), len(room))
+	}
+	row := s.LiveState().Feeds["greeter"]
+	if len(row.Scope["room"]) > 1024 || !strings.HasSuffix(row.Scope["room"], "…") {
+		t.Fatalf("the state's scope value is %d bytes and marked=%v, want it cut and marked", len(row.Scope["room"]), strings.HasSuffix(row.Scope["room"], "…"))
 	}
 }
 

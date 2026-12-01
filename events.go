@@ -48,8 +48,9 @@ type eventBus struct {
 	// one look cannot miss a commit that lands before it waits.
 	live        LiveState
 	liveChanged chan struct{}
-	// afterLiveRead is a test seam. When it is set, the revision read calls
-	// it between taking the revision and taking the channel.
+	// afterLiveRead is a test seam. When it is set, the revision read calls it
+	// after one look has taken the revision and the channel, and before the
+	// look whose pair it returns.
 	afterLiveRead func()
 }
 
