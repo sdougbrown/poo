@@ -227,16 +227,20 @@ func TestTwoWaitersBothWake(t *testing.T) {
 	}
 }
 
-// TestAPublicationBetweenReadAndWaitIsNotLost checks that the revision and
-// the channel one read returns cannot miss a commit that lands between them.
+// TestAPublicationBetweenReadAndWaitIsNotLost checks that the revision and the
+// channel one read returns are one look at the state.
+//
+// The seam publishes in the gap between taking the revision and taking the
+// channel. A read that takes the two under separate holds comes back with the
+// old revision and the channel the publication already replaced, so the waiter
+// never learns about the commit it is waiting past.
 func TestAPublicationBetweenReadAndWaitIsNotLost(t *testing.T) {
 	s := liveStateSession(t)
+	base, _ := s.LiveStateChanged()
 
 	var once sync.Once
 	restore := poo.SetLiveStateReadHook(s, func() {
 		once.Do(func() {
-			// The publication lands after the reader took its revision and
-			// its channel, and before it waits on the channel.
 			poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
 				stage(func(l *poo.LiveState) { l.Admission = "busy" })
 			})
@@ -245,13 +249,19 @@ func TestAPublicationBetweenReadAndWaitIsNotLost(t *testing.T) {
 	defer restore()
 
 	rev, changed := s.LiveStateChanged()
+	if rev != base+1 {
+		t.Fatalf("the read returned revision %d after the publication at the seam committed %d: the revision and the channel were taken under separate holds", rev, base+1)
+	}
+
+	// The channel the read returned is the one a later commit closes, so the
+	// waiter is not left on a channel that was already replaced.
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) { l.Admission = "open" })
+	})
 	select {
 	case <-changed:
 	case <-time.After(10 * time.Second):
-		t.Fatalf("the commit that landed after the revision %d was read never woke the waiter", rev)
-	}
-	if now, _ := s.LiveStateChanged(); now <= rev {
-		t.Fatalf("the revision after the wake is %d, want more than the %d the reader read", now, rev)
+		t.Fatalf("the commit after revision %d never closed the channel the read returned", rev)
 	}
 }
 

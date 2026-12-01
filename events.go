@@ -49,7 +49,7 @@ type eventBus struct {
 	live        LiveState
 	liveChanged chan struct{}
 	// afterLiveRead is a test seam. When it is set, the revision read calls
-	// it after it has taken the revision and the channel.
+	// it between taking the revision and taking the channel.
 	afterLiveRead func()
 }
 

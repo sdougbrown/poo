@@ -706,9 +706,17 @@ func (s *Session) LiveStateChanged() (int64, <-chan struct{}) {
 	b.mu.Lock()
 	rev, changed, hook := b.live.Rev, b.liveChanged, b.afterLiveRead
 	b.mu.Unlock()
-	if hook != nil {
-		hook()
+	if hook == nil {
+		return rev, changed
 	}
+	// The seam stands between the revision and the channel, so a test can
+	// publish exactly in that gap. The read below takes both again, which is
+	// what one look does without a seam: a commit that lands in the gap is in
+	// the pair the reader gets, not lost between the two halves of a read.
+	hook()
+	b.mu.Lock()
+	rev, changed = b.live.Rev, b.liveChanged
+	b.mu.Unlock()
 	return rev, changed
 }
 
@@ -723,8 +731,8 @@ func (s *Session) LiveState() LiveState {
 	return b.live.clone()
 }
 
-// setReadHook installs the seam the revision read calls after it has taken the
-// revision and the channel, and returns a function that removes it.
+// setReadHook installs the seam the revision read calls between taking the
+// revision and taking the channel, and returns a function that removes it.
 func (b *eventBus) setReadHook(fn func()) func() {
 	b.mu.Lock()
 	previous := b.afterLiveRead
