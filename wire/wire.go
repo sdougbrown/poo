@@ -31,7 +31,7 @@ import (
 //
 // The defaults are the plan's: a queue of ten thousand messages or
 // sixteen mebibytes, a write that may take ten seconds, a teardown that
-// may take five, a close's wait for a settling run that may take five,
+// may take five, a close's wait for a settling run that may take ten,
 // and a permission ask that may take the asker chain's own budget.
 const (
 	// DefaultQueueMessages is how many messages the output queue holds.
@@ -45,7 +45,11 @@ const (
 	DefaultDrain = 5 * time.Second
 	// DefaultSettleWait is how long a close waits for a run another
 	// goroutine is finalizing.
-	DefaultSettleWait = 5 * time.Second
+	//
+	// The wait covers what that goroutine spends at the seal, where it
+	// can take two record budgets: one for the in-flight work and one for
+	// the delivery that work may still have to write.
+	DefaultSettleWait = 10 * time.Second
 	// DefaultEventPageBytes is the byte budget for one page of events.
 	// It shares the core's page budget, so the knob has one definition.
 	DefaultEventPageBytes = poo.PageByteBudget

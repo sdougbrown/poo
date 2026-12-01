@@ -114,4 +114,4 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
-When embedding `wire.Serve`, transport backpressure and teardown limits are configurable via `wire.Bounds` (defaults: 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, 5s close settle wait).
+When embedding `wire.Serve`, transport backpressure and teardown limits are configurable via `wire.Bounds` (defaults: 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, 10s close settle wait).
