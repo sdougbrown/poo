@@ -379,6 +379,7 @@ func (l LiveState) clone() LiveState {
 	out.InterruptedRuns = liveList(slices.Clone(l.InterruptedRuns))
 	out.Asides = liveList(slices.Clone(l.Asides))
 	out.Model.ReasoningLevels = liveList(slices.Clone(l.Model.ReasoningLevels))
+	out.Context.InputTokens = cloneInt(l.Context.InputTokens)
 	out.Asks = make(map[string]LiveAsk, len(l.Asks))
 	for id, ask := range l.Asks {
 		out.Asks[id] = ask

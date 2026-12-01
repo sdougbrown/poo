@@ -257,13 +257,21 @@ func TestAPublicationBetweenReadAndWaitIsNotLost(t *testing.T) {
 
 // TestALiveSnapshotIsACopy checks that a snapshot shares nothing mutable with
 // the state it came from.
+//
+// Every pointer, slice, map and byte field the state has is staged here and
+// then changed through the snapshot, so a field the copy forgets fails the
+// test rather than handing a reader a handle on what the session published.
 func TestALiveSnapshotIsACopy(t *testing.T) {
 	s := liveStateSession(t)
+	inputTokens, cacheRead, lastInput := 1234, 512, 999
 	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
 		stage(func(l *poo.LiveState) {
 			l.InterruptedRuns = []string{"run-0"}
 			l.Run = &poo.LiveRun{ID: "run-1", Phase: "active"}
 			l.Asks["ask-1"] = poo.LiveAsk{Tool: "echo", Summary: "run it", Class: "write", Deadline: "2026-01-01T00:00:00Z"}
+			l.Calls["call-1"] = poo.LiveCall{Tool: "echo", Eligible: true, Live: true}
+			l.Jobs["job-1"] = poo.LiveJob{Tool: "echo", Handle: "call-1", RunID: "run-1", StartedAt: "2026-01-01T00:00:00Z", Status: "running"}
+			l.Results["live-1-ji1"] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: "queued"}
 			l.Feeds["greeter"] = poo.LiveFeed{
 				Name:     "greeter",
 				Scope:    map[string]string{"room": "lobby"},
@@ -276,26 +284,41 @@ func TestALiveSnapshotIsACopy(t *testing.T) {
 				ValueAt:  "2026-01-01T00:00:00Z",
 			}
 			l.Asides = append(l.Asides, poo.LiveAside{})
+			l.Context.InputTokens = &inputTokens
+			l.LastRequest = &poo.LiveLastRequest{Input: &lastInput, CacheRead: &cacheRead}
+			l.Compaction = &poo.LiveCompaction{At: "2026-01-01T00:00:00Z", Strategy: "summary", TokensBefore: 6000, TokensAfter: 900}
 		})
 	})
 
 	first := s.LiveState()
 
-	// Every kind of mutable value a snapshot holds is changed here: a slice,
-	// a map's row, a map's key, a nested map, a nested slice, the bytes of a
-	// JSON value, and the lists.
+	// Every kind of mutable value a snapshot holds is changed here: a pointer's
+	// value at the top, in a nested struct and in the last request's report, a
+	// slice, a map's row, a map's key, a nested map, a nested slice, the bytes
+	// of a JSON value, and the lists.
 	first.InterruptedRuns[0] = "changed"
 	first.Run.Phase = "changed"
 	first.Asks["ask-1"] = poo.LiveAsk{Tool: "changed"}
 	first.Asks["ask-2"] = poo.LiveAsk{Tool: "added"}
+	first.Calls["call-1"] = poo.LiveCall{Tool: "changed"}
+	first.Calls["call-2"] = poo.LiveCall{Tool: "added"}
+	first.Jobs["job-1"] = poo.LiveJob{Tool: "changed"}
+	first.Jobs["job-2"] = poo.LiveJob{Tool: "added"}
+	first.Results["live-1-ji1"] = poo.LiveResult{OriginKind: "feed", Origin: "changed", State: "dropped"}
+	first.Results["live-1-ji2"] = poo.LiveResult{OriginKind: "job", Origin: "added", State: "queued"}
 	feed := first.Feeds["greeter"]
 	feed.Scope["room"] = "changed"
 	feed.Target[0] = "model"
 	feed.Value[0] = 'X'
 	first.Feeds["greeter"] = feed
+	first.Feeds["added"] = poo.LiveFeed{Name: "added"}
 	delete(first.Feeds, "greeter")
 	first.Model.ReasoningLevels[0] = "changed"
 	first.Asides = append(first.Asides, poo.LiveAside{})
+	*first.Context.InputTokens = 9999
+	*first.LastRequest.Input = 9999
+	*first.LastRequest.CacheRead = 9999
+	*first.Compaction = poo.LiveCompaction{Strategy: "changed"}
 
 	second := s.LiveState()
 	if got := second.InterruptedRuns; len(got) != 1 || got[0] != "run-0" {
@@ -308,11 +331,32 @@ func TestALiveSnapshotIsACopy(t *testing.T) {
 		t.Fatalf("the ask is %+v after the snapshot was changed, want the staged echo ask", ask)
 	}
 	if _, ok := second.Asks["ask-2"]; ok {
-		t.Fatalf("a key the snapshot added reached the state")
+		t.Fatalf("an ask key the snapshot added reached the state")
+	}
+	if call, ok := second.Calls["call-1"]; !ok || call.Tool != "echo" {
+		t.Fatalf("the call is %+v after the snapshot was changed, want the staged echo call", call)
+	}
+	if _, ok := second.Calls["call-2"]; ok {
+		t.Fatalf("a call key the snapshot added reached the state")
+	}
+	if job, ok := second.Jobs["job-1"]; !ok || job.Tool != "echo" {
+		t.Fatalf("the job is %+v after the snapshot was changed, want the staged echo job", job)
+	}
+	if _, ok := second.Jobs["job-2"]; ok {
+		t.Fatalf("a job key the snapshot added reached the state")
+	}
+	if row, ok := second.Results["live-1-ji1"]; !ok || row.Origin != "job-1" || row.State != "queued" {
+		t.Fatalf("the result is %+v after the snapshot was changed, want the staged queued job-1 row", row)
+	}
+	if _, ok := second.Results["live-1-ji2"]; ok {
+		t.Fatalf("a result key the snapshot added reached the state")
 	}
 	got, ok := second.Feeds["greeter"]
 	if !ok {
-		t.Fatalf("a row the snapshot deleted left the state")
+		t.Fatalf("a feed row the snapshot deleted left the state")
+	}
+	if _, ok := second.Feeds["added"]; ok {
+		t.Fatalf("a feed key the snapshot added reached the state")
 	}
 	if got.Scope["room"] != "lobby" {
 		t.Fatalf("the feed's scope value is %q after the snapshot was changed, want lobby", got.Scope["room"])
@@ -328,6 +372,30 @@ func TestALiveSnapshotIsACopy(t *testing.T) {
 	}
 	if len(second.Asides) != 1 {
 		t.Fatalf("the asides hold %d rows after the snapshot was changed, want the staged one", len(second.Asides))
+	}
+	if second.Context.InputTokens == nil || *second.Context.InputTokens != 1234 {
+		t.Fatalf("the context's input tokens are %v after the snapshot was changed, want the reported 1234", second.Context.InputTokens)
+	}
+	if second.LastRequest == nil || second.LastRequest.Input == nil || *second.LastRequest.Input != 999 {
+		t.Fatalf("the last request's input is %+v after the snapshot was changed, want the reported 999", second.LastRequest)
+	}
+	if second.LastRequest.CacheRead == nil || *second.LastRequest.CacheRead != 512 {
+		t.Fatalf("the last request's cache read is %v after the snapshot was changed, want the reported 512", second.LastRequest.CacheRead)
+	}
+	if second.Compaction == nil || second.Compaction.Strategy != "summary" {
+		t.Fatalf("the compaction is %+v after the snapshot was changed, want the staged summary", second.Compaction)
+	}
+
+	// The summary form carries a map of counts too, and a snapshot that takes
+	// one must not hand the session's own map on to a reader.
+	summary, ok := second.Fit(1)
+	if ok || !summary.Truncated {
+		t.Fatalf("a state of many rows fitted a one-byte budget")
+	}
+	summary.Counts["results"] = 999
+	again, _ := second.Fit(1)
+	if got := again.Counts["results"]; got != 1 {
+		t.Fatalf("the summary's count of results is %d after a summary's map was changed, want the 1 the state holds", got)
 	}
 }
 
