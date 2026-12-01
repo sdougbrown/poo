@@ -39,6 +39,9 @@ type Stream struct {
 	Cancel context.CancelFunc
 	// TTFT is the clock, started when the request went out.
 	TTFT TTFT
+	// Progress restarts the progress bound. The reader marks it for every
+	// event the endpoint sends that is not a keep-alive.
+	Progress Progress
 }
 
 // OpenOptions configures one request's opening.
@@ -54,6 +57,10 @@ type OpenOptions[T Reader] struct {
 	// IdleTimeout bounds the silence between bytes on an open stream. Zero
 	// uses DefaultIdleTimeout; a negative value disables the idle timeout.
 	IdleTimeout time.Duration
+	// ProgressTimeout bounds the silence between events on an open stream,
+	// whatever bytes arrive in between. Zero uses DefaultProgressTimeout; a
+	// negative value disables the bound.
+	ProgressTimeout time.Duration
 	// Classify reads a failure the send reported. A nil Classify is
 	// ClassifyTransportError with the caller's context and the request's.
 	//
@@ -133,7 +140,13 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	// first byte tells the two apart, so the stream is not buffered and the
 	// time to the first token measures the endpoint's latency rather than the
 	// reader's.
-	body := newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout))
+	//
+	// The progress bound is armed here, so it covers the wait for that byte
+	// as well as the stream behind it.
+	body, progress := newProgressReader(
+		newIdleTimeoutReader(resp.Body, resolveIdleTimeout(opts.IdleTimeout)),
+		resolveProgressTimeout(opts.ProgressTimeout),
+	)
 	br := bufio.NewReader(body)
 	first, err := PeekFirstByte(br)
 	if err != nil {
@@ -163,12 +176,13 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 	}
 
 	return opts.Build(Stream{
-		Body:    body,
-		Reader:  br,
-		Context: ctx,
-		Parent:  parent,
-		Cancel:  cancel,
-		TTFT:    NewTTFT(started),
+		Body:     body,
+		Reader:   br,
+		Context:  ctx,
+		Parent:   parent,
+		Cancel:   cancel,
+		TTFT:     NewTTFT(started),
+		Progress: progress,
 	}), nil
 }
 

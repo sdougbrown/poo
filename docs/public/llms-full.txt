@@ -788,6 +788,12 @@ models:
 
 Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
 
+## Stream Watchdog
+
+Every server-sent event (SSE) transport — Chat Completions, Responses, and Anthropic Messages — runs two bounds on an open stream. The **byte idle** bound fails a stream that sends no bytes for two minutes. The **progress** bound fails a stream that sends no event for ten minutes, even while keep-alives keep bytes on the wire. SSE comments and Anthropic `ping` events are keep-alives; every other event restarts the bound.
+
+Either bound ends the attempt as a retryable network failure, which draws on the network budget above. A failure that arrives after the stream carried part of the answer cannot repeat the request. It becomes an interrupted stream, which the run continues in a new turn, up to two consecutive breaks. Neither bound takes settings or flags.
+
 ## Tool-Calling Modes (`tools_mode`)
 
 `tools_mode` controls how poo advertises tools and parses tool calls for a model:

@@ -117,6 +117,8 @@ type Reader struct {
 	// deferred holds the calls the model wrote as text, waiting to see
 	// whether the response carries a native call.
 	deferred []poo.StreamItem
+	// progress restarts the stream's progress bound.
+	progress support.Progress
 }
 
 // NewReader returns a reader over the answer a request opened.
@@ -129,6 +131,7 @@ func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
 		ctx:         stream.Context,
 		parent:      stream.Parent,
 		ttft:        stream.TTFT,
+		progress:    stream.Progress,
 	}
 }
 
@@ -186,6 +189,9 @@ func (r *Reader) dispatch(payload []byte) error {
 	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
 		return nil
 	}
+	// A keep-alive is an SSE comment, which never becomes a payload, so
+	// every chunk is the endpoint's own.
+	r.progress.Mark()
 	if chunk.Error != nil {
 		r.done = true
 		err := r.providerError(chunk.Error)

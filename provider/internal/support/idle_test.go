@@ -38,6 +38,7 @@ func (r *lineReader) Next() (poo.StreamItem, error) {
 		return poo.StreamItem{}, support.ContextError(r.stream.Parent, r.stream.Context, r.stream.TTFT.Arrived(), err)
 	}
 	r.stream.TTFT.Mark()
+	r.stream.Progress.Mark()
 	return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: string(payload)}}, nil
 }
 

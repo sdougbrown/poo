@@ -148,17 +148,20 @@ type Reader struct {
 	usage *poo.UsageReport
 	// sawToolCall reports that the response carried a tool call.
 	sawToolCall bool
+	// progress restarts the stream's progress bound.
+	progress support.Progress
 }
 
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream) *Reader {
 	return &Reader{
-		closer: support.Closer{Body: stream.Body, Cancel: stream.Cancel},
-		frames: support.NewFrames(support.SSEScanner(stream.Reader)),
-		ctx:    stream.Context,
-		parent: stream.Parent,
-		ttft:   stream.TTFT,
-		slots:  map[slotKey]*itemSlot{},
+		closer:   support.Closer{Body: stream.Body, Cancel: stream.Cancel},
+		frames:   support.NewFrames(support.SSEScanner(stream.Reader)),
+		ctx:      stream.Context,
+		parent:   stream.Parent,
+		ttft:     stream.TTFT,
+		progress: stream.Progress,
+		slots:    map[slotKey]*itemSlot{},
 	}
 }
 
@@ -229,6 +232,7 @@ func (r *Reader) dispatch(payload []byte) error {
 	if ev.Type == "" {
 		return nil
 	}
+	r.progress.Mark()
 	items, err := r.events(ev)
 	if err != nil {
 		return err
