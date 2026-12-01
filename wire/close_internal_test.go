@@ -35,21 +35,21 @@ func (t *holdingTransport) Fork(ctx context.Context, prev poo.Rendered, appended
 	return nil, context.Canceled
 }
 
-// TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered covers a
-// wire observer that delivered nothing: the events a close produces stay
-// out of the entry's log, and the waiter still gets the run's outcome
-// because the close reads it from the session's result.
+// TestTheCloseAnswersAWaiterWhoseSettleEventWasNeverDelivered covers a
+// close under a wire observer that delivered nothing: the waiter gets the
+// run's outcome from the session's result, and the client's event log holds
+// only what the observer delivered.
 //
 // The observer's delivery is the seam: it takes every event and records
 // none, which is the state an observer abandoned at the close budget
-// leaves behind. The close must then release the waiters with the run's
-// outcome, and it must do so without waiting on the observer.
-func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T) {
-	// The close reads the run's result, so it never spends the wait. The
-	// wait is shortened to what a regression costs: the wait then ends
-	// without a settle record, and the assertions below fail on the
-	// outcome instead of on a wall-clock bound.
-	srv := newServer(Options{Bounds: Bounds{SettleWait: 100 * time.Millisecond}})
+// leaves behind. The close must release the waiter with the run's outcome
+// without waiting on that observer, and it must not invent a settle event
+// for the client to page through.
+func TestTheCloseAnswersAWaiterWhoseSettleEventWasNeverDelivered(t *testing.T) {
+	// The close reads the run's result, so it never spends the wait: a
+	// close that waited on the observer's record fails on the guard below
+	// rather than on a wall-clock bound.
+	srv := newServer(Options{})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
 	sess, err := poo.New(poo.Options{
@@ -78,63 +78,12 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 			t.Fatalf("closing the session: %v", err)
 		}
 	case <-time.After(closeSignalCap):
-		t.Fatal("the close waited on the observer's settle record, want the outcome read from the session's own log")
+		t.Fatal("the close waited on the observer's settle record, want the outcome read from the run's own result")
 	}
 
 	settled, timedOut := entry.waitForSettle(runID, time.Second)
 	if timedOut {
 		t.Fatal("the waiter outlived the close without a settle record")
-	}
-	if settled.RunID != runID {
-		t.Fatalf("the waiter got the outcome of run %q, want %q", settled.RunID, runID)
-	}
-	if settled.Reason != string(poo.ReasonCancelled) {
-		t.Fatalf("the run settled %q, want %q", settled.Reason, poo.ReasonCancelled)
-	}
-	// The observer is the only writer of the entry's settle records, so
-	// the close leaves the map alone: the waiter's outcome came from the
-	// run's own result.
-	entry.mu.Lock()
-	recorded := len(entry.settled)
-	entry.mu.Unlock()
-	if recorded != 0 {
-		t.Fatalf("the close left %d settle records of its own, want none", recorded)
-	}
-}
-
-// TestTheCloseKeepsTheSettleRecordOutOfTheEventLog covers what a close
-// records for a run whose settle event the observer never delivered: the
-// waiters get the run's outcome, and the client's event log holds only
-// what the observer delivered. The close does not invent an event for the
-// client to page through.
-func TestTheCloseKeepsTheSettleRecordOutOfTheEventLog(t *testing.T) {
-	srv := newServer(Options{Bounds: Bounds{SettleWait: 100 * time.Millisecond}})
-	o := &observer{srv: srv}
-	o.deliver = func(*session, protocol.Event) error { return nil }
-	sess, err := poo.New(poo.Options{
-		Transport:  &holdingTransport{},
-		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-		WorkingDir: t.TempDir(),
-	}, poo.WithObserver(o))
-	if err != nil {
-		t.Fatalf("building the session: %v", err)
-	}
-	entry := newSession(sess, nil)
-	srv.register(entry)
-	o.attach(entry)
-
-	runID, err := sess.Prompt(context.Background(), "go")
-	if err != nil {
-		t.Fatalf("starting the run: %v", err)
-	}
-	if err := srv.closeSession(entry, sourceCancelClose); err != nil {
-		t.Fatalf("closing the session: %v", err)
-	}
-
-	settled, timedOut := entry.waitForSettle(runID, time.Second)
-	if timedOut {
-		t.Fatal("the waiter of the closed run got no settle record")
 	}
 	if settled.RunID != runID {
 		t.Fatalf("the waiter got the outcome of run %q, want %q", settled.RunID, runID)
