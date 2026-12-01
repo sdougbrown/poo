@@ -585,6 +585,40 @@ func TestTheBusyFlagClearsAfterTheRun(t *testing.T) {
 	}
 }
 
+// TestACancelRunOfASettledRunLeavesTheNextRunAlone covers the rule: a
+// cancel names one run, so a cancel for a run that already settled does
+// not end the run that replaced it.
+func TestACancelRunOfASettledRunLeavesTheNextRunAlone(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{text: "the first answer"},
+		{text: "the second answer"},
+	})
+	tool := &echoTool{result: "echoed"}
+	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
+
+	firstID, err := s.Prompt(context.Background(), "do the thing")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	if _, err := s.WaitRun(context.Background(), firstID); err != nil {
+		t.Fatalf("waiting for the first run: %v", err)
+	}
+	secondID, err := s.Prompt(context.Background(), "the next one")
+	if err != nil {
+		t.Fatalf("starting the second run: %v", err)
+	}
+	if cancelled := s.CancelRun(firstID, "probe"); cancelled {
+		t.Errorf("the cancel named the settled run %s and reported that it ended a run", firstID)
+	}
+	second, err := s.WaitRun(context.Background(), secondID)
+	if err != nil {
+		t.Fatalf("waiting for the second run: %v", err)
+	}
+	if second.Reason == poo.ReasonCancelled {
+		t.Errorf("the cancel for the settled run %s settled the run %s that replaced it", firstID, secondID)
+	}
+}
+
 // TestClosingTheSessionCancelsTheRun covers the close ordering:
 // an active run is cancelled when the session closes.
 func TestClosingTheSessionCancelsTheRun(t *testing.T) {

@@ -733,19 +733,55 @@ func releaseWaiters(waiters []chan Result, result Result) {
 // The run settles `cancelled` unless a higher-precedence candidate has
 // already been committed. Cancelling a session with no run is a no-op.
 func (s *Session) Cancel(source string) {
-	if source == "" {
-		source = "cancel:client"
-	}
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
 	if run == nil {
 		return
 	}
+	s.cancelRun(run, cancelSource(source))
+}
+
+// CancelRun ends the run the identifier names.
+//
+// A cancel names one run. A run that already settled, or one the
+// session never had, is left alone, and the run that replaced it keeps
+// running: the run is taken under the lock and the finalization names
+// that run, so a settle and a replacement in between cannot redirect
+// the cancel. It reports whether it ended a run.
+func (s *Session) CancelRun(runID string, source ...string) bool {
+	s.mu.Lock()
+	run := s.run
+	if run != nil && run.id != runID {
+		run = nil
+	}
+	s.mu.Unlock()
+	if run == nil {
+		return false
+	}
+	named := ""
+	if len(source) > 0 {
+		named = source[0]
+	}
+	s.cancelRun(run, cancelSource(named))
+	return true
+}
+
+// cancelRun settles the run as cancelled.
+func (s *Session) cancelRun(run *runState, source string) {
 	s.finalize(run, newCandidate(ReasonCancelled, SettleDetail{
 		Source: source,
 		Text:   "the run was cancelled",
 	}))
+}
+
+// cancelSource names what asked for a cancel, and names the client when
+// the caller named nothing.
+func cancelSource(source string) string {
+	if source == "" {
+		return "cancel:client"
+	}
+	return source
 }
 
 // Wait waits for the active run to settle.
