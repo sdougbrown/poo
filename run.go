@@ -1175,9 +1175,8 @@ func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID stri
 // The caller holds the session's lock and publishes the event in the same
 // critical section that releases the delivery's claim. The finalization
 // cannot see the release before the event has its sequence number, so it
-// publishes run.settled after it, and the close that follows the settled
-// run still holds it: a committed delivery is never numbered after its
-// own run's settle, and never dropped from the stream.
+// publishes run.settled after it: the delivery is numbered before its own
+// run's settle, and a close that follows that settle still holds it.
 func (s *Session) emitDeliveredLocked(run *runState, msg Message, inputID string, mode InputMode) {
 	payload := map[string]any{
 		"run_id":   run.id,
@@ -1314,8 +1313,9 @@ func (s *Session) writeDeliveryBy(ctx context.Context, run *runState, rec Record
 // The refusal classification is appendRecord's: a fenced write is an
 // abandoned record (appendRecord returns nil for it), and a sealed write
 // is mapped to the delivery's abandoned sentinel. Neither undoes the
-// delivery; finish still runs once, so the delivered event is emitted
-// once and recovery writes the missing fate.
+// delivery. A run the seal had already settled is not mutated, so it
+// reports no delivered event; the message names the input, and recovery
+// writes the missing fate.
 func (s *Session) writeDeliveryFate(run *runState, rec Record) error {
 	if s.opts.Sink == nil {
 		return nil
