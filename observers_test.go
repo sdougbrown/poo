@@ -38,8 +38,9 @@ func (o *brokenObserver) Calls() int {
 
 // stallingObserver is an observer that never answers.
 //
-// It holds the first event it is given, so the bus fills its buffer and
-// drops the events that follow.
+// It holds every event it is given, so the bus fills its buffer and the
+// observer falls behind. Once the test releases it, it takes the events it
+// missed from the bus's log.
 type stallingObserver struct {
 	mu sync.Mutex
 	// name is the observer's name, for the overflow record.
