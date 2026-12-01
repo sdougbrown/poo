@@ -424,10 +424,10 @@ func TestWatchdogWithoutACancelFunctionClosesTheBody(t *testing.T) {
 	}()
 	var closed atomic.Bool
 	reader := chat.NewReader(support.Stream{
-		Body:            closeRecordingBody{ReadCloser: pr, closed: &closed},
-		Reader:          bufio.NewReader(pr),
-		Context:         context.Background(),
-		Parent:          context.Background(),
+		Body:    closeRecordingBody{ReadCloser: pr, closed: &closed},
+		Reader:  bufio.NewReader(pr),
+		Context: context.Background(),
+		Parent:  context.Background(),
 		// Cancel stays nil: the transport set no bound of its own.
 		ProgressTimeout: 150 * time.Millisecond,
 	}, chat.ReaderOptions{})
