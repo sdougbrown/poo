@@ -1993,8 +1993,9 @@ const interruptedStreamNote = "Your previous response stream was interrupted " +
 
 // retryInterruptedStream decides whether a mid-stream provider failure should
 // open another turn. Partial output and skipped calls have already been
-// recorded; up to maxInterruptedStreamRetries consecutive interruptions append
-// a continuation notice and loop back to the gate.
+// recorded; up to maxInterruptedStreamRetries consecutive interruptions wait
+// with cancellable backoff, append a continuation notice, and loop back to the
+// gate.
 func (s *Session) retryInterruptedStream(run *runState, turn int, err error) (bool, error) {
 	var perr *ProviderError
 	if !errors.As(err, &perr) || perr.Kind != ProviderKindInterruptedStream {
@@ -2005,12 +2006,39 @@ func (s *Session) retryInterruptedStream(run *runState, turn int, err error) (bo
 		s.mu.Unlock()
 		return false, nil
 	}
+	attempt := run.interruptedStreams
 	run.interruptedStreams++
 	s.mu.Unlock()
+
+	if delay := s.interruptedStreamBackoff(attempt); delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-run.ctx.Done():
+			timer.Stop()
+			return false, nil
+		case <-timer.C:
+		}
+	}
 	if err := s.appendModelNote(run, turn, interruptedStreamNote); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// interruptedStreamBackoff returns the backoff delay for the zero-based
+// interrupted-stream retry attempt, honoring Model.Retry.BackoffMS when set.
+func (s *Session) interruptedStreamBackoff(attempt int) time.Duration {
+	if s.opts.Model.Retry != nil && len(s.opts.Model.Retry.BackoffMS) > 0 {
+		idx := attempt
+		if idx >= len(s.opts.Model.Retry.BackoffMS) {
+			idx = len(s.opts.Model.Retry.BackoffMS) - 1
+		}
+		if ms := s.opts.Model.Retry.BackoffMS[idx]; ms > 0 {
+			return time.Duration(ms) * time.Millisecond
+		}
+		return 0
+	}
+	return time.Duration(attempt+1) * time.Second
 }
 
 // resetInterruptedStreams clears the consecutive interrupted-stream counter
