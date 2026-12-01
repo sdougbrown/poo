@@ -99,7 +99,7 @@ A record that someone produced also carries an `origin`:
 | `turn.hook` | Once per turn hook, at its start and at its end. |
 | `feed.subscribed` | Once per feed instance, when it subscribes, and again when a call changes the prompt it screens its records with. |
 | `feed.unsubscribed` | Once per feed instance, when it unsubscribes. |
-| `observer.dropped` | Once a second at most, per observer that fell behind its buffer. |
+| `observer.dropped` | Once a second at most, per observer whose buffer could not take the events. |
 | `turn.interrupted` | Once per turn an interrupt cut short. |
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
@@ -597,19 +597,26 @@ go, and a durable session does not take them on again.
 
 ## `observer.dropped`
 
-An observer that fell behind its buffer. The events are not lost: the
-observer takes the events it could not buffer from the session's own
-event log, so it still receives every event once and in order. The
-record is the diagnostic that says it fell behind, and `count` says how
-many events it was handed late. It is written at most once a second per
-observer, so a slow observer does not flood the log, and it is never
-delivered to an observer: the diagnostics must not cause more of them.
+An observer's buffer could not take the events the bus published. The
+events are not lost: the observer reads them from the session's own event
+log when it resumes. It still receives every event once and in order.
+`count` says how many events the buffer could not take, not how many the
+observer missed.
+
+The record is written at most once a second per observer, possibly while
+the observer is still stalled. A slow observer then does not flood the
+log. It is never delivered to an observer: the diagnostics must not cause
+more of them.
+
+Records written by earlier versions counted events the observer lost. The
+record type and its fields are the same, so a reader cannot tell the two
+apart by shape.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `session_id` | string | The session's identifier. |
-| `observer` | string | The observer that fell behind. |
-| `count` | integer | How many events the observer was handed late, from the event log. |
+| `observer` | string | The observer whose buffer could not take the events. |
+| `count` | integer | How many events the buffer could not take. The observer reads them from the event log. |
 | `dropped_at` | string | RFC 3339, UTC. |
 
 ## `turn.interrupted`

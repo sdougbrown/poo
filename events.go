@@ -65,10 +65,9 @@ type observerSlot struct {
 	// hand the slot an event, so the observer has events waiting for it
 	// in the bus's log.
 	behind bool
-	// dropped counts the events the observer was handed late, so the
-	// observer fell behind. The event bus writes the count as a
-	// coalesced observer.dropped record, which is never delivered to
-	// observers.
+	// dropped counts the events the observer's buffer could not take.
+	// The event bus writes the count as a coalesced observer.dropped
+	// record, which is never delivered to observers.
 	dropped int
 	// wake tells the slot's goroutine that the bus marked the observer
 	// behind. The signal is what closes the window between the failed
@@ -322,11 +321,11 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 		default:
 			// The buffer is full: the observer is too far behind to take
 			// the event now. The event stays in the bus's log, and the
-			// slot catches up on it from there, so nothing is lost. The
-			// count is held for the coalesced observer.dropped record the
-			// event bus writes, which says the observer fell behind and
-			// caught up; it is never delivered to observers, so the
-			// diagnostic cannot cause more of them.
+			// slot reads it from there when the observer resumes, so
+			// nothing is lost. The count is held for the coalesced
+			// observer.dropped record the event bus writes; it is never
+			// delivered to observers, so the diagnostic cannot cause more
+			// of them.
 			o.mu.Lock()
 			o.behind = true
 			o.dropped++
@@ -401,7 +400,7 @@ func (b *eventBus) observerSlots() []*observerSlot {
 //
 // The count of each observer is taken and reset, so a report never
 // counts the same event twice. The events themselves are not lost: the
-// observer is handed them from the bus's log.
+// observer reads them from the bus's log when it resumes.
 func (b *eventBus) flushDrops(observers []*observerSlot) {
 	b.mu.Lock()
 	report := b.reportDrop
