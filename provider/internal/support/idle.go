@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -18,8 +17,9 @@ const DefaultIdleTimeout = 2 * time.Minute
 type idleTimeoutReader struct {
 	body      io.ReadCloser
 	timeout   time.Duration
-	closed    atomic.Bool
-	timedOut  atomic.Bool
+	mu        sync.Mutex
+	closed    bool
+	timedOut  bool
 	closeOnce sync.Once
 	closeErr  error
 }
@@ -48,25 +48,31 @@ func resolveIdleTimeout(d time.Duration) time.Duration {
 // Read reads from the underlying body and aborts the stream if no bytes arrive
 // within the idle timeout.
 func (r *idleTimeoutReader) Read(p []byte) (int, error) {
-	if r.timedOut.Load() {
+	r.mu.Lock()
+	if r.timedOut {
+		r.mu.Unlock()
 		return 0, fmt.Errorf("stream idle timeout after %s", r.timeout)
 	}
-	done := make(chan struct{})
+	readDone := false
+	r.mu.Unlock()
+
 	timer := time.AfterFunc(r.timeout, func() {
-		select {
-		case <-done:
+		r.mu.Lock()
+		if readDone || r.closed {
+			r.mu.Unlock()
 			return
-		default:
 		}
-		if !r.closed.Load() {
-			r.timedOut.Store(true)
-		}
+		r.timedOut = true
+		r.mu.Unlock()
 		_ = r.closeBody()
 	})
 	n, err := r.body.Read(p)
-	close(done)
+	r.mu.Lock()
+	readDone = true
+	timedOut := r.timedOut
+	r.mu.Unlock()
 	timer.Stop()
-	if err != nil && !errors.Is(err, io.EOF) && r.timedOut.Load() {
+	if err != nil && !errors.Is(err, io.EOF) && timedOut {
 		return n, fmt.Errorf("stream idle timeout after %s", r.timeout)
 	}
 	return n, err
@@ -74,7 +80,9 @@ func (r *idleTimeoutReader) Read(p []byte) (int, error) {
 
 // Close closes the underlying body at most once.
 func (r *idleTimeoutReader) Close() error {
-	r.closed.Store(true)
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
 	return r.closeBody()
 }
 

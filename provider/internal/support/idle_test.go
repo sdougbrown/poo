@@ -118,7 +118,7 @@ func TestStreamIdleTimeoutResetsOnKeepAliveChunks(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
 		flusher, _ := w.(http.Flusher)
-		for i := 0; i < 4; i++ {
+		for i := 0; i < 8; i++ {
 			fmt.Fprint(w, ": keep-alive\n\n")
 			if flusher != nil {
 				flusher.Flush()
@@ -131,7 +131,7 @@ func TestStreamIdleTimeoutResetsOnKeepAliveChunks(t *testing.T) {
 
 	reader, err := support.OpenStream(context.Background(), support.OpenOptions[*lineReader]{
 		Client:      srv.Client(),
-		IdleTimeout: 90 * time.Millisecond,
+		IdleTimeout: 250 * time.Millisecond,
 		Request: func(ctx context.Context) (*http.Request, error) {
 			return http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
 		},
