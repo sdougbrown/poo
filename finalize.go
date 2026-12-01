@@ -200,6 +200,12 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 		}
 	}
 
+	// The dropped inputs are recorded before the run's end is committed:
+	// a caller that waits for the run and closes the session holds the
+	// records by then. Their events go out with the settled event, in
+	// step 8.
+	s.recordDropped(run, undelivered, reason)
+
 	// Step 8: commit the run's end and emit the settled event in one
 	// critical section, so a client that reacts to the event finds the
 	// session idle and the run's result readable. The event bus never
@@ -217,10 +223,10 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 		"reason": string(reason),
 		"detail": detail,
 	})
+	// The dropped inputs are reported in the same critical section, so
+	// they come after this run's settle and before the next run starts.
+	s.emitDropped(run, undelivered, reason)
 	s.mu.Unlock()
-	// The dropped inputs are reported after the settle event, so the
-	// client learns the run's outcome first.
-	s.dropUndelivered(run, undelivered, reason)
 	releaseWaiters(waiters, result)
 	// A result that was queued while the run was settling is handled
 	// here: the session wakes with it, or holds it.
@@ -397,22 +403,35 @@ func (s *Session) collectUndelivered(run *runState) []UndeliveredInput {
 	return out
 }
 
-// dropUndelivered records the inputs that never reached the model.
+// recordDropped writes the records of the inputs that never reached the
+// model.
 //
-// The drop events are emitted even if the store write fails, so the
-// client learns that its message was never delivered.
-func (s *Session) dropUndelivered(run *runState, inputs []UndeliveredInput, reason Reason) {
+// The records are written before the run's end is committed, so a caller
+// that waits for the run finds them in the store. A failed write is not
+// the run's outcome: the events are still emitted, so the client learns
+// that its message was never delivered.
+func (s *Session) recordDropped(run *runState, inputs []UndeliveredInput, reason Reason) {
 	for _, input := range inputs {
-		mode := InputMode(input.Mode)
 		_ = s.write(run.ctx, &InputDroppedRecord{
 			RecordMeta: NewRecordMeta("input.dropped"),
 			SessionID:  s.opts.SessionID,
 			RunID:      run.id,
 			InputID:    input.InputID,
-			Mode:       mode,
+			Mode:       InputMode(input.Mode),
 			Reason:     reason,
 			DroppedAt:  nowRFC3339(),
 		})
+	}
+}
+
+// emitDropped publishes the events of the inputs that never reached the
+// model.
+//
+// The caller holds the session's lock, in the critical section that
+// publishes the run's end: the run's dropped inputs are reported after
+// its settle and before any later run's start.
+func (s *Session) emitDropped(run *runState, inputs []UndeliveredInput, reason Reason) {
+	for _, input := range inputs {
 		s.events.emit(EventInputDropped, map[string]any{
 			"run_id":   run.id,
 			"input_id": input.InputID,

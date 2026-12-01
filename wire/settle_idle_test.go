@@ -59,9 +59,9 @@ func (s *blockingDroppedSink) releaseHold() {
 // committed before the event goes out, so the session is idle by the
 // time the client reads it.
 //
-// The dropped input's record write pins the window: the finalization is
-// past the settle event and has not finished its tail while the client
-// prompts.
+// The dropped input's record write holds the finalization at its last
+// store write, so the client's prompt arrives while the finalization is
+// still in flight.
 func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
@@ -96,11 +96,13 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 		RunID:     prompted.RunID,
 	})
 	<-dropped.entered
+	// The hold ends here, so the settled event goes out while the client
+	// waits for it.
+	dropped.releaseHold()
 	h.event("run.settled")
 
 	// The client prompts the moment it reads the settle.
 	result, rerr = h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "the next one"})
-	dropped.releaseHold()
 	if resp := <-cancel; resp.Error != nil {
 		t.Fatalf("the cancel was refused: %+v", resp.Error)
 	}
