@@ -100,7 +100,7 @@ func (s *Session) start(ctx context.Context, text string, trigger TriggerKind, n
 			repeats:      newRepeatCounter(),
 		},
 		cancel:          cancel,
-		startedAt:       time.Now(),
+		startedAt:       s.now(),
 		trigger:         trigger,
 		finalizeDone:    make(chan struct{}),
 		finalizeStarted: make(chan struct{}),
@@ -502,6 +502,45 @@ func (s *Session) stopRunTimer(run *runState) {
 	}
 }
 
+// now returns the current time, using nowFn when overridden in tests.
+func (s *Session) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
+}
+
+// maybeWarnDuration appends a single calm notice once 90% of MaxDuration has
+// elapsed, giving the model a sense of the deadline before the hard limit hits.
+func (s *Session) maybeWarnDuration(run *runState, turn int) error {
+	if s.opts.MaxDuration <= 0 || turn <= 1 {
+		return nil
+	}
+	s.mu.Lock()
+	if run.durationWarned {
+		s.mu.Unlock()
+		return nil
+	}
+	elapsed := s.now().Sub(run.startedAt)
+	threshold := s.opts.MaxDuration * 9 / 10
+	if elapsed < threshold || elapsed >= s.opts.MaxDuration {
+		s.mu.Unlock()
+		return nil
+	}
+	run.durationWarned = true
+	s.mu.Unlock()
+
+	remaining := s.opts.MaxDuration - elapsed
+	if remaining >= time.Second {
+		remaining = remaining.Round(time.Second)
+	} else {
+		remaining = remaining.Round(time.Millisecond)
+	}
+	note := fmt.Sprintf("Time budget notice: about %s remaining of the %s run limit. Focus on wrapping up and verifying your work.",
+		remaining, s.opts.MaxDuration)
+	return s.appendModelNote(run, turn, note)
+}
+
 // loop drives the requesting/executing cycle and returns the candidates
 // the run's end produced.
 //
@@ -551,6 +590,13 @@ func (s *Session) loop(run *runState) []candidate {
 		// The turn starts here: the session numbers it, and the
 		// span it occupies in the view begins.
 		run.globalTurn = s.openTurn(turn)
+
+		if err := s.maybeWarnDuration(run, turn); err != nil {
+			return []candidate{newCandidate(ReasonStoreError, SettleDetail{
+				Source: "store",
+				Text:   err.Error(),
+			})}
+		}
 
 		s.events.emit(EventTurnStarted, map[string]any{"run_id": run.id, "turn": turn})
 
@@ -937,7 +983,7 @@ func (s *Session) evaluateBudgets(run *runState, turn int) []candidate {
 	}
 	s.mu.Lock()
 	tokens := run.tokens
-	elapsed := time.Since(run.startedAt)
+	elapsed := s.now().Sub(run.startedAt)
 	s.mu.Unlock()
 	if s.opts.MaxRunTokens > 0 && tokens >= s.opts.MaxRunTokens {
 		cands = append(cands, newCandidate(ReasonBudgetExhausted, SettleDetail{
