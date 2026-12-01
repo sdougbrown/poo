@@ -5,11 +5,32 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+// signalWaitCap is the hang guard for the waits on this file's own
+// seams. The seam's signal comes from the goroutine the test drives, so
+// a healthy test is fast and the cap only catches a signal that never
+// comes.
+const signalWaitCap = 60 * time.Second
+
+// awaitSignal waits for the value or the close the test's seam sends,
+// failing instead of hanging when it never comes.
+func awaitSignal[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(signalWaitCap):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	var zero T
+	return zero
+}
 
 // blockingDroppedSink holds the first input.dropped record's write, so
 // a test acts while the finalization is past the settle event and still
@@ -95,7 +116,7 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 		SessionID: sessionID,
 		RunID:     prompted.RunID,
 	})
-	<-dropped.entered
+	awaitSignal(t, dropped.entered, "the dropped input's record write")
 	// The hold ends here, so the settled event goes out while the client
 	// waits for it.
 	dropped.releaseHold()
@@ -103,7 +124,7 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 
 	// The client prompts the moment it reads the settle.
 	result, rerr = h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "the next one"})
-	if resp := <-cancel; resp.Error != nil {
+	if resp := awaitSignal(t, cancel, "the cancel's answer"); resp.Error != nil {
 		t.Fatalf("the cancel was refused: %+v", resp.Error)
 	}
 	if rerr != nil {

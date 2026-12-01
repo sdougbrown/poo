@@ -100,7 +100,7 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	<-tr.streaming
+	awaitSignal(t, tr.streaming, "the first stream")
 	if _, err := s.Send("and then this", poo.FollowUp); err != nil {
 		t.Fatalf("sending the follow-up: %v", err)
 	}
@@ -112,11 +112,11 @@ func TestAPromptOnRunSettledIsAccepted(t *testing.T) {
 	// The finalization reaches the dropped input's record write, which is
 	// before the run's end is committed. The hold ends here, so the
 	// observer answers the settle event while the finalization finishes.
-	<-sink.entered
+	awaitSignal(t, sink.entered, "the dropped input's record write")
 	close(sink.release)
 
-	out := <-observer.outcome
-	<-cancelled
+	out := awaitSignal(t, observer.outcome, "the prompt on run.settled")
+	awaitSignal(t, cancelled, "the cancelled run")
 
 	if out.err != nil {
 		t.Fatalf("the prompt on run.settled was refused: %v; want it accepted", out.err)
@@ -163,7 +163,7 @@ func TestARunsDropReportsPrecedeTheNextRunsStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	<-tr.streaming
+	awaitSignal(t, tr.streaming, "the first stream")
 	if _, err := s.Send("and then this", poo.FollowUp); err != nil {
 		t.Fatalf("sending the follow-up: %v", err)
 	}
@@ -172,14 +172,14 @@ func TestARunsDropReportsPrecedeTheNextRunsStart(t *testing.T) {
 		defer close(cancelled)
 		s.Cancel("probe")
 	}()
-	<-sink.entered
+	awaitSignal(t, sink.entered, "the dropped input's record write")
 
 	// A client that prompts when the first run's end is reported lands
 	// at this point: the end may already be reported, or the settled
 	// run may still be finishing.
 	secondID, secondErr := s.Prompt(context.Background(), "the next one")
 	close(sink.release)
-	<-cancelled
+	awaitSignal(t, cancelled, "the cancelled run")
 	if _, err := s.WaitRun(context.Background(), firstID); err != nil {
 		t.Fatalf("waiting for the first run: %v", err)
 	}
@@ -235,7 +235,7 @@ func TestTheDropRecordsAreWrittenBeforeARunIsWaitedOut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	<-tr.streaming
+	awaitSignal(t, tr.streaming, "the first stream")
 	if _, err := s.Send("and then this", poo.FollowUp); err != nil {
 		t.Fatalf("sending the follow-up: %v", err)
 	}
