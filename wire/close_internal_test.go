@@ -123,8 +123,15 @@ func TestTheCloseKeepsTheSettleRecordOutOfTheEventLog(t *testing.T) {
 		t.Fatalf("closing the session: %v", err)
 	}
 
-	if _, timedOut := entry.waitForSettle(runID, time.Second); timedOut {
+	settled, timedOut := entry.waitForSettle(runID, time.Second)
+	if timedOut {
 		t.Fatal("the waiter of the closed run got no settle record")
+	}
+	if settled.RunID != runID {
+		t.Fatalf("the waiter got the outcome of run %q, want %q", settled.RunID, runID)
+	}
+	if settled.Reason != string(poo.ReasonCancelled) {
+		t.Fatalf("the run settled %q, want %q", settled.Reason, poo.ReasonCancelled)
 	}
 	logged, _, _ := entry.eventsAfter(0, 1<<20)
 	for _, evt := range logged {

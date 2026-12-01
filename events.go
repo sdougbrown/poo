@@ -361,9 +361,9 @@ func (s *observerSlot) observe(ev Event) bool {
 // delivery. The event a call holds was handed over, so the count starts
 // after it.
 //
-// The slot drops the bus here: an Observe call that never returns keeps
-// its slot alive, and the session's event log goes with the bus the slot
-// no longer holds.
+// The slot drops the bus here, which frees the session's event log only
+// when the observer holds no reference to the session: the wire
+// observer's stuck frame holds the entry and the session with it.
 func (s *observerSlot) abandon() {
 	s.mu.Lock()
 	s.abandoned = true

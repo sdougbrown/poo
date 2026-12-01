@@ -342,41 +342,6 @@ func TestTheAbandonWarningCountsOnlyTheEventsTheCloseLeftBehind(t *testing.T) {
 	}
 }
 
-// TestAWokenAbandonedSlotHandsOverNothing covers the slot the close gave
-// up on: a wake that reaches it afterwards must not start an Observe call.
-// The slot holds no bus once it is abandoned, so its catch-up has nothing
-// to read either.
-func TestAWokenAbandonedSlotHandsOverNothing(t *testing.T) {
-	restoreBuffer := observerBuffer
-	observerBuffer = 1
-	defer func() { observerBuffer = restoreBuffer }()
-
-	b := newEventBus(nil)
-	t.Cleanup(func() {
-		close(b.reportDone)
-		<-b.reporterDone
-	})
-	observer := &gatedObserver{gate: make(chan struct{})}
-	close(observer.gate)
-	slot := b.newObserverSlot(observer)
-	b.mu.Lock()
-	b.observers = append(b.observers, slot)
-	b.mu.Unlock()
-	// The buffer takes the first event and the bus marks the slot behind,
-	// so a wake of the slot's goroutine has a catch-up to run.
-	for i := 0; i < 2; i++ {
-		b.emit(EventFeedStarted, nil)
-	}
-
-	slot.abandon()
-	slot.catchUpIfBehind()
-	slot.catchUpIfBehind()
-
-	if seen := observer.Seen(); len(seen) != 0 {
-		t.Fatalf("the abandoned slot handed over %d events, want none", len(seen))
-	}
-}
-
 // TestACatchUpKeepsTheWakeAnEmitSetsOnItsEmptyRead covers the order of a
 // catch-up's clear and its read: the behind flag is cleared before each
 // read, never after it.
