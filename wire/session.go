@@ -77,19 +77,18 @@ func newSession(sess *poo.Session, info *Info) *session {
 
 // record adds an event to the session's log and wakes the waiters.
 //
-// An event the log already holds is left out: a close copies the run's
-// settle record from the session's own log, and the observer may still
-// be delivering that same event.
+// The log holds the events as the observer delivered them, and the settle
+// record of a run is the waiters' as well.
 func (s *session) record(evt protocol.Event) protocol.Event {
 	evt.SessionID = s.id
-	s.mu.Lock()
-	if n := len(s.events); n > 0 && evt.Seq <= s.events[n-1].Seq {
-		s.mu.Unlock()
-		return evt
-	}
-	s.events = append(s.events, evt)
+	settled, isSettled := protocol.Settled{}, false
 	if evt.Type == string(poo.EventRunSettled) {
-		if settled, ok := settledOf(evt); ok {
+		settled, isSettled = settledOf(evt)
+	}
+	s.mu.Lock()
+	s.events = append(s.events, evt)
+	if isSettled {
+		if _, ok := s.settled[settled.RunID]; !ok {
 			s.settled[settled.RunID] = settled
 		}
 	}
@@ -177,12 +176,12 @@ func (s *session) isClosed() bool {
 	return s.closing || s.closed
 }
 
-// recordSettledFromLog records the settle record of a run from the
-// session's own event log.
+// recordSettledFromLog hands the waiters the settle record of a run from
+// the session's own event log.
 //
 // The entry's log holds what the observer delivered, and an observer the
 // close abandoned leaves the tail of the session's log undelivered. The
-// session's log holds every event, so the close copies the run's settle
+// session's log holds every event, so the close reads the run's settle
 // record from there, and the waiters get the run's outcome instead of a
 // refusal. It reports whether the record was there.
 func (s *session) recordSettledFromLog(runID string) bool {
@@ -193,12 +192,11 @@ func (s *session) recordSettledFromLog(runID string) bool {
 		if id, _ := ev.Payload["run_id"].(string); id != runID {
 			continue
 		}
-		s.record(protocol.Event{
-			Seq:     ev.Seq,
-			Type:    string(ev.Name),
-			At:      ev.At,
-			Payload: ev.Payload,
-		})
+		settled, ok := settledOf(protocol.Event{Payload: ev.Payload})
+		if !ok {
+			continue
+		}
+		s.markSettled(runID, settled)
 		return true
 	}
 	return false

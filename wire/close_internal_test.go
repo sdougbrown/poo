@@ -97,6 +97,51 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 	}
 }
 
+// TestTheCloseKeepsTheSettleRecordOutOfTheEventLog covers what a close
+// records for a run whose settle event the observer never delivered: the
+// waiters get the run's outcome, and the client's event log holds only
+// what the observer delivered. The close does not invent an event for the
+// client to page through.
+func TestTheCloseKeepsTheSettleRecordOutOfTheEventLog(t *testing.T) {
+	restoreWait := settleWait
+	settleWait = 100 * time.Millisecond
+	defer func() { settleWait = restoreWait }()
+
+	srv := newServer(Options{})
+	o := &observer{srv: srv}
+	o.deliver = func(*session, protocol.Event) error { return nil }
+	sess, err := poo.New(poo.Options{
+		Transport:  &holdingTransport{},
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	}, poo.WithObserver(o))
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	entry := newSession(sess, nil)
+	srv.register(entry)
+	o.attach(entry)
+
+	runID, err := sess.Prompt(context.Background(), "go")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	if err := srv.closeSession(entry, sourceCancelClose); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+
+	if _, timedOut := entry.waitForSettle(runID, time.Second); timedOut {
+		t.Fatal("the waiter of the closed run got no settle record")
+	}
+	logged, _, _ := entry.eventsAfter(0, 1<<20)
+	for _, evt := range logged {
+		if evt.Type == string(poo.EventRunSettled) {
+			t.Fatalf("the entry's log holds a %s event the observer never delivered", evt.Type)
+		}
+	}
+}
+
 // blockingTool holds its call until the test releases it.
 //
 // The call ignores the run's context: it is work the finalization has to
