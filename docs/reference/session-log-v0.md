@@ -597,16 +597,18 @@ go, and a durable session does not take them on again.
 
 ## `observer.dropped`
 
-An observer's buffer could not take the events the bus published. The
-events are not lost: the observer reads them from the session's own event
-log when it resumes. It still receives every event once and in order.
-`count` says how many events the buffer could not take, not how many the
-observer missed.
+An observer's buffer could not take the events the bus published. While
+the session is open the events are not lost: the observer reads them from
+the session's own event log when it resumes. It still receives every
+event once and in order. `count` says how many events the buffer could
+not take, not how many the observer missed.
 
 The record is written at most once a second per observer, possibly while
 the observer is still stalled. A slow observer then does not flood the
 log. It is never delivered to an observer: the diagnostics must not cause
-more of them.
+more of them. A record written for an observer that never caught up
+counts events the [close](/extending/architecture#hook-points) left
+undelivered.
 
 Records written by earlier versions counted events the observer lost. The
 record type and its fields are the same, so a reader cannot tell the two

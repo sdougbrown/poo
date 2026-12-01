@@ -504,8 +504,11 @@ type HookDecision struct {
 // ObserverDroppedRecord records an observer whose buffer could not take
 // the events the bus published.
 //
-// The events are not lost: the observer reads them from the session's log
-// when it resumes. The record is written at most once a second per
+// While the session is open the events are not lost: the observer reads
+// them from the session's log when it resumes. The close waits for an
+// observer that is still behind for its budget and then gives up on it, so
+// a record written for an observer that never caught up counts events it
+// was never handed. The record is written at most once a second per
 // observer, possibly while the observer is still stalled, so a slow
 // observer does not flood the log. It is never delivered to an observer:
 // the diagnostics must not cause more of them.

@@ -341,10 +341,20 @@ func (s *observerSlot) observe(ev Event) bool {
 
 // abandon gives up on the observer: the slot starts no further Observe
 // call, and a call it already claimed runs to its end.
+//
+// The warning names the observer through the slot's logger attributes and
+// says how many events the close left undelivered, so a session that gave
+// up on an observer leaves a diagnostic rather than only a shorter
+// delivery.
 func (s *observerSlot) abandon() {
 	s.mu.Lock()
 	s.abandoned = true
+	next := s.next
+	inCall := s.delivering
 	s.mu.Unlock()
+	s.logger.Warn("observer abandoned at close",
+		slog.Int("pending", s.bus.pendingAfter(next-1)),
+		slog.Bool("in_call", inCall))
 }
 
 // logger returns the bus's logger, or the no-op logger.
@@ -430,6 +440,23 @@ func (b *eventBus) eventsAfter(seq int64, max int) []Event {
 		end = int64(len(b.log))
 	}
 	return append([]Event(nil), b.log[seq:end]...)
+}
+
+// pendingAfter returns how many events the bus published after a sequence
+// number.
+//
+// It reports the same tail eventsAfter copies, without the copy: the close
+// asks it how much an abandoned observer left behind.
+func (b *eventBus) pendingAfter(seq int64) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if seq < 0 {
+		seq = 0
+	}
+	if seq >= int64(len(b.log)) {
+		return 0
+	}
+	return len(b.log) - int(seq)
 }
 
 // setDropReporter sets the writer of the dropped-observer records.
