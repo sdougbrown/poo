@@ -1,6 +1,8 @@
 package poo
 
 import (
+	"context"
+	"log/slog"
 	"slices"
 	"sync"
 	"testing"
@@ -227,6 +229,116 @@ func TestACatchUpFillsTheGapAndSkipsTheDuplicates(t *testing.T) {
 	slot.deliver(take())
 	if got := observer.Seen(); !slices.Equal(got, want) {
 		t.Fatalf("the observer saw %v after the buffered duplicate, want %v", got, want)
+	}
+}
+
+// captureHandler records the log lines a test reads.
+type captureHandler struct {
+	// mu guards records.
+	mu sync.Mutex
+	// records holds the log lines, in order.
+	records []slog.Record
+}
+
+// Enabled reports that every level is recorded.
+func (h *captureHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+// Handle records one log line.
+func (h *captureHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.records = append(h.records, r.Clone())
+	return nil
+}
+
+// WithAttrs returns the handler: the test reads the line's own attributes.
+func (h *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+
+// WithGroup returns the handler: the test reads the line's own attributes.
+func (h *captureHandler) WithGroup(string) slog.Handler { return h }
+
+// find returns the first recorded line with the message, and its
+// attributes.
+func (h *captureHandler) find(msg string) (map[string]any, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, r := range h.records {
+		if r.Message != msg {
+			continue
+		}
+		attrs := map[string]any{}
+		r.Attrs(func(a slog.Attr) bool {
+			attrs[a.Key] = a.Value.Any()
+			return true
+		})
+		return attrs, true
+	}
+	return nil, false
+}
+
+// holdingObserver holds its call until the test releases it.
+type holdingObserver struct {
+	// entered is closed when the call starts.
+	entered chan struct{}
+	// release ends the hold.
+	release chan struct{}
+}
+
+// Observe holds the event.
+func (o *holdingObserver) Observe(Event) error {
+	close(o.entered)
+	<-o.release
+	return nil
+}
+
+// TestTheAbandonWarningCountsOnlyTheEventsTheCloseLeftBehind covers the
+// pending count of the warning the close writes for an abandoned
+// observer: the event the slot handed over is not one the close left
+// undelivered, so an abandonment during a call counts the events after
+// it.
+func TestTheAbandonWarningCountsOnlyTheEventsTheCloseLeftBehind(t *testing.T) {
+	restoreBuffer := observerBuffer
+	// Two events fill the buffer, so the third stays in the bus's log.
+	observerBuffer = 2
+	defer func() { observerBuffer = restoreBuffer }()
+
+	handler := &captureHandler{}
+	b := newEventBus(slog.New(handler))
+	t.Cleanup(func() {
+		close(b.reportDone)
+		<-b.reporterDone
+	})
+	observer := &holdingObserver{entered: make(chan struct{}), release: make(chan struct{})}
+	slot := b.newObserverSlot(observer)
+	b.mu.Lock()
+	b.observers = append(b.observers, slot)
+	b.mu.Unlock()
+	for i := 0; i < 3; i++ {
+		b.emit(EventFeedStarted, nil)
+	}
+
+	// The slot is where a delivery leaves it: it handed over the third
+	// event, and the call is still running.
+	slot.endCall(3)
+	observed := make(chan struct{})
+	go func() {
+		defer close(observed)
+		slot.observe(Event{Seq: 3, Name: EventFeedStarted})
+	}()
+	<-observer.entered
+	slot.abandon()
+	close(observer.release)
+	<-observed
+
+	attrs, ok := handler.find("observer abandoned at close")
+	if !ok {
+		t.Fatal("the close wrote no warning for the abandoned observer")
+	}
+	if inCall, _ := attrs["in_call"].(bool); !inCall {
+		t.Fatalf("the warning reports in_call=%v, want true for the call the slot made", attrs["in_call"])
+	}
+	if pending, _ := attrs["pending"].(int64); pending != 0 {
+		t.Fatalf("the warning counts %d undelivered events, want 0: the only one was handed over", pending)
 	}
 }
 

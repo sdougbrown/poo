@@ -351,15 +351,20 @@ func (s *observerSlot) observe(ev Event) bool {
 // The warning names the observer through the slot's logger attributes and
 // says how many events the close left undelivered, so a session that gave
 // up on an observer leaves a diagnostic rather than only a shorter
-// delivery.
+// delivery. The event a call holds was handed over, so the count starts
+// after it.
 func (s *observerSlot) abandon() {
 	s.mu.Lock()
 	s.abandoned = true
 	next := s.next
 	inCall := s.delivering
 	s.mu.Unlock()
+	undeliveredFrom := next - 1
+	if inCall {
+		undeliveredFrom = next
+	}
 	s.logger.Warn("observer abandoned at close",
-		slog.Int("pending", s.bus.pendingAfter(next-1)),
+		slog.Int("pending", s.bus.pendingAfter(undeliveredFrom)),
 		slog.Bool("in_call", inCall))
 }
 
