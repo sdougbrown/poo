@@ -86,6 +86,7 @@ Unless the settings file assigns a `chat` role, `--endpoint`, `--model-id`, and 
 | `--working-dir` | string | current directory | Working directory for tools (must exist). |
 | `--executor` | string | `local` | Bash tool executor: `local` or `bwrap`. |
 | `--project-prompt` | bool | `false` | Include the working directory's `AGENTS.md` (or `CLAUDE.md`) in the system prompt. |
+| `--prompt-file` | string | — | Read the prompt from a file instead of positional arguments. |
 | `--timeout` | duration | — | Wall-clock context deadline for the run, e.g. `5m`. |
 | `--no-wait-jobs` | bool | `false` | Exit at the first settle instead of waiting for background jobs; running jobs stop on close. |
 
