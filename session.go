@@ -679,13 +679,12 @@ type Options struct {
 	// reads names a file beside the session it belongs to. The empty
 	// directory means the working directory.
 	SessionDir string
-	// openingMode is how the session was opened, and openingRecordsDir is
-	// the directory its records live in.
+	// openingMode is the persistence mode the session was opened in:
+	// logged, ephemeral or durable.
 	//
-	// They come from the factory through WithOpening, and the live state's
-	// identity carries them to a client that did not open the session.
-	openingMode       string
-	openingRecordsDir string
+	// It comes from the factory through WithOpening, and the live state's
+	// identity carries it to a client that did not open the session.
+	openingMode string
 	// Env is the scrubbed child environment for the tools.
 	Env []string
 	// Settings holds the tools' tunable knobs.

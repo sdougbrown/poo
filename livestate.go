@@ -867,7 +867,9 @@ func (s *Session) seedLiveState() {
 			ID:         s.opts.SessionID,
 			Mode:       s.opts.openingMode,
 			WorkingDir: s.opts.WorkingDir,
-			RecordsDir: s.opts.openingRecordsDir,
+			// The records a session keeps live in the session directory it
+			// was built with, whichever persistence mode it was opened in.
+			RecordsDir: s.opts.SessionDir,
 		},
 		Admission: liveAdmissionOpen,
 		Model: LiveModel{

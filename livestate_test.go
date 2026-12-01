@@ -49,6 +49,27 @@ func liveStateOptions(t *testing.T) poo.Options {
 		ReasoningEffort: "low",
 		SystemPrompt:    "the system prompt",
 		WorkingDir:      t.TempDir(),
+		SessionDir:      t.TempDir(),
+	}
+}
+
+// TestTheOpeningIdentityComesFromTheSessionDirectory checks the identity a
+// session publishes: the mode the opening named, and the session directory the
+// session was built with, so a client that did not open it reads where its
+// records are.
+func TestTheOpeningIdentityComesFromTheSessionDirectory(t *testing.T) {
+	opts := liveStateOptions(t)
+	s := newTestSession(t, opts, poo.WithOpening("durable"))
+
+	got := s.LiveState().Session
+	if got.Mode != "durable" {
+		t.Fatalf("the identity names the mode %q, want the durable mode the opening named", got.Mode)
+	}
+	if got.RecordsDir != opts.SessionDir {
+		t.Fatalf("the identity names the records directory %q, want the session directory %q", got.RecordsDir, opts.SessionDir)
+	}
+	if got.WorkingDir != opts.WorkingDir {
+		t.Fatalf("the identity names the working directory %q, want %q", got.WorkingDir, opts.WorkingDir)
 	}
 }
 
@@ -427,7 +448,7 @@ func TestALiveSnapshotIsACopy(t *testing.T) {
 // actually produces encodes with the shape testdata/livestate/example.json
 // documents.
 func TestTheExampleSnapshotMatchesProduction(t *testing.T) {
-	s := liveStateSession(t, poo.WithOpening("serve", "/records/live-1"))
+	s := liveStateSession(t, poo.WithOpening("durable"))
 	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
 		stage(func(l *poo.LiveState) {
 			l.Admission = "busy"
@@ -462,7 +483,7 @@ func TestTheExampleSnapshotMatchesProduction(t *testing.T) {
 	// The baseline is the session's own identity, published before anything
 	// can emit an event.
 	snapshot := s.LiveState()
-	if snapshot.Session.ID != "live-1" || snapshot.Session.Mode != "serve" || snapshot.Session.RecordsDir != "/records/live-1" || snapshot.Session.WorkingDir == "" {
+	if snapshot.Session.ID != "live-1" || snapshot.Session.Mode != "durable" || snapshot.Session.RecordsDir == "" || snapshot.Session.WorkingDir == "" {
 		t.Fatalf("the session's identity is %+v, want the opening's own", snapshot.Session)
 	}
 

@@ -1,9 +1,9 @@
 {
   "session": {
     "id": "live-1",
-    "mode": "serve",
+    "mode": "durable",
     "working_dir": "/work/live-1",
-    "records_dir": "/records/live-1"
+    "records_dir": "/state/poo/sessions/live-1"
   },
   "admission": "busy",
   "run": {

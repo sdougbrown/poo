@@ -243,16 +243,14 @@ func WithCompactor(c Compactor) Option {
 	}
 }
 
-// WithOpening names how the session is opened and where its records live.
+// WithOpening names the persistence mode the session is opened in.
 //
-// The mode is the front door's own name for the opening, and the records
-// directory is where the opening writes what it keeps. Both reach clients
-// through the live state's identity, so a client that did not open the
-// session can still tell what it is looking at.
-func WithOpening(mode, recordsDir string) Option {
+// The mode is how the session's records are kept: logged, ephemeral or
+// durable. It reaches clients through the live state's identity, so a client
+// that did not open the session can still tell what it is looking at.
+func WithOpening(mode string) Option {
 	return func(opts *Options) {
 		opts.openingMode = mode
-		opts.openingRecordsDir = recordsDir
 	}
 }
 
