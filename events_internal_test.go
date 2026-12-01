@@ -71,6 +71,43 @@ func (o *emittingObserver) Seen() []int64 {
 	return seqs
 }
 
+// abandoningObserver records the events it is handed, and gives up on
+// its own slot when it is handed a chosen sequence number.
+//
+// The give-up runs inside the observer's callback, so it lands while the
+// slot is in the middle of the catch-up that hands the event over.
+type abandoningObserver struct {
+	mu sync.Mutex
+	// seen holds the events the observer was handed, in order.
+	seen []Event
+	// at is the sequence number whose delivery abandons the slot.
+	at int64
+	// abandon gives up on the slot.
+	abandon func()
+}
+
+// Observe abandons the slot, then records the event it was handed.
+func (o *abandoningObserver) Observe(ev Event) error {
+	if ev.Seq == o.at {
+		o.abandon()
+	}
+	o.mu.Lock()
+	o.seen = append(o.seen, ev)
+	o.mu.Unlock()
+	return nil
+}
+
+// Seen returns the sequence numbers the observer recorded, in order.
+func (o *abandoningObserver) Seen() []int64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	seqs := make([]int64, 0, len(o.seen))
+	for _, ev := range o.seen {
+		seqs = append(seqs, ev.Seq)
+	}
+	return seqs
+}
+
 // TestACatchUpReadsALogLongerThanOnePage covers the bounded read: a
 // catch-up copies the log a page at a time, and it takes as many reads as
 // the log needs, in order, once each.
@@ -161,6 +198,46 @@ func TestACatchUpFillsTheGapAndSkipsTheDuplicates(t *testing.T) {
 	slot.deliver(take())
 	if got := observer.Seen(); !slices.Equal(got, want) {
 		t.Fatalf("the observer saw %v after the buffered duplicate, want %v", got, want)
+	}
+}
+
+// TestAnAbandonedSlotDropsTheBufferedEventPastTheGap covers a close that
+// lands in the middle of a catch-up: the catch-up stops at the gap's next
+// event, and the buffered event beyond the gap must not be handed over,
+// because the events between it and the gap would then be skipped.
+func TestAnAbandonedSlotDropsTheBufferedEventPastTheGap(t *testing.T) {
+	restoreBuffer := observerBuffer
+	observerBuffer = 2
+	defer func() { observerBuffer = restoreBuffer }()
+
+	b := newEventBus(nil)
+	t.Cleanup(func() {
+		close(b.reportDone)
+		<-b.reporterDone
+	})
+	var slot *observerSlot
+	observer := &abandoningObserver{at: 3, abandon: func() { close(slot.abandoned) }}
+	slot = b.newObserverSlot(observer)
+	b.mu.Lock()
+	b.observers = append(b.observers, slot)
+	b.mu.Unlock()
+
+	// Two events fill the buffer, so the two after them stay in the log.
+	for i := 0; i < 4; i++ {
+		b.emit(EventFeedStarted, nil)
+	}
+	take := func() Event { return <-slot.ch }
+	slot.deliver(take())
+	slot.deliver(take())
+
+	// The buffer is empty while the log is ahead by two, so the next
+	// buffered event leaves a gap: the catch-up hands over 3, which
+	// abandons the slot, and 4 is never handed over. The buffered 5 is
+	// past the events the close left undelivered, so it is dropped too.
+	b.emit(EventFeedStarted, nil)
+	slot.deliver(take())
+	if got := observer.Seen(); !slices.Equal(got, []int64{1, 2, 3}) {
+		t.Fatalf("the observer saw %v, want [1 2 3]", got)
 	}
 }
 

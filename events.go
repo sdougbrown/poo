@@ -188,13 +188,17 @@ func (s *observerSlot) run() {
 // An event below the next expected sequence number already reached the
 // observer through a catch-up and is skipped. A gap means the observer
 // fell behind, so the events it missed come from the bus's log first and
-// this event follows them.
+// this event follows them. When the bus gives up on the observer during
+// that catch-up, this event is dropped: it sits past the events the
+// catch-up never handed over, so delivering it would skip them.
 func (s *observerSlot) deliver(ev Event) {
 	if s.isAbandoned() {
 		return
 	}
 	if ev.Seq > s.next {
-		s.catchUp()
+		if !s.catchUp() {
+			return
+		}
 	}
 	if ev.Seq < s.next {
 		return
@@ -255,18 +259,22 @@ func (s *observerSlot) catchUpIfBehind() {
 // read rather than after it: an emit that landed between a read and a
 // later clear would lose the wake-up it set, while an emit after this
 // clear either shows up in the read or sets the flag again.
-func (s *observerSlot) catchUp() {
+//
+// It reports false when the bus gave up on the observer part-way through:
+// the log's next events are then undelivered, so the caller must not hand
+// over anything past them.
+func (s *observerSlot) catchUp() bool {
 	for {
 		s.mu.Lock()
 		s.behind = false
 		s.mu.Unlock()
 		events := s.bus.eventsAfter(s.next-1, catchUpPage)
 		if len(events) == 0 {
-			return
+			return true
 		}
 		for _, ev := range events {
 			if s.isAbandoned() {
-				return
+				return false
 			}
 			s.observe(ev)
 			s.next = ev.Seq + 1
