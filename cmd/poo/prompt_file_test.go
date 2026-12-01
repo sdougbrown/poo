@@ -48,6 +48,31 @@ func TestRunPromptFile(t *testing.T) {
 		}
 	})
 
+	t.Run("expands tilde in prompt-file path", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		if err := os.WriteFile(filepath.Join(home, "p.txt"), []byte("from home"), 0o644); err != nil {
+			t.Fatalf("write prompt: %v", err)
+		}
+		body := "data: " + `{"choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}` + "\n\n" +
+			"data: [DONE]\n\n"
+		endpoint := newFakeEndpoint(t, body)
+		code, stderr, stdout := runCLIWithStdout(t,
+			"run",
+			"--endpoint", endpoint.URL+"/v1",
+			"--model-id", "test-model",
+			"--context-limit", "32768",
+			"--working-dir", home,
+			"--prompt-file", "~/p.txt",
+		)
+		if code != 0 {
+			t.Fatalf("exit code = %d, want 0; stderr: %s", code, stderr)
+		}
+		if !strings.Contains(stdout, "ok") {
+			t.Errorf("stdout = %q, want ok", stdout)
+		}
+	})
+
 	t.Run("rejects prompt-file combined with positional args", func(t *testing.T) {
 		dir := t.TempDir()
 		promptPath := filepath.Join(dir, "prompt.txt")

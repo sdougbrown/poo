@@ -419,7 +419,11 @@ func (o *runOptions) resolvePrompt(rest []string) (string, error) {
 	if o.promptFile == "" {
 		return strings.Join(rest, " "), nil
 	}
-	data, err := os.ReadFile(o.promptFile)
+	path, err := config.ResolveSettingPath("", o.promptFile)
+	if err != nil {
+		return "", fmt.Errorf("--prompt-file: %w", err)
+	}
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", fmt.Errorf("--prompt-file: %w", err)
 	}
