@@ -979,6 +979,20 @@ func TestAStateFeedValueThatIsNotJSONIsRefused(t *testing.T) {
 	if row := s.LiveState().Feeds["greeter"]; len(row.Value) != 0 || row.ValueRev != 0 {
 		t.Fatalf("the refused value left the feed carrying %s at revision %d", row.Value, row.ValueRev)
 	}
+
+	// Bytes that are not UTF-8 are valid JSON syntax, so the syntax check alone
+	// accepts them; a view decoding the value reads replacement characters
+	// where the feed wrote whatever it wrote.
+	err = poo.StageLiveFeedValue(s, "greeter", json.RawMessage("\"\xff\""), 1, "2026-01-01T00:00:01Z")
+	if err == nil {
+		t.Fatalf("a value that is not valid UTF-8 was accepted")
+	}
+	if !strings.Contains(err.Error(), "not valid JSON") {
+		t.Fatalf("the refusal reads %q, want it to name the invalid JSON", err)
+	}
+	if row := s.LiveState().Feeds["greeter"]; len(row.Value) != 0 || row.ValueRev != 0 {
+		t.Fatalf("the refused value left the feed carrying %s at revision %d", row.Value, row.ValueRev)
+	}
 }
 
 // TestTheSeventeenthStateFeedKeepsNoValue checks the value bound: a session

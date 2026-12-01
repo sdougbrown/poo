@@ -51,10 +51,13 @@ const (
 // something to cut and hand on as if it were the feed's state.
 var errLiveValueTooLarge = errors.New("poo: a state feed's value is over 64 KiB")
 
-// errLiveValueInvalid reports a state feed's value that is not JSON.
+// errLiveValueInvalid reports a state feed's value a view could not read: bytes
+// that are not valid UTF-8, or bytes that are not JSON.
 //
-// A view reads the value as JSON, so bytes that are not JSON are no state to
-// hand on: the feed that produced them is at fault.
+// A view decodes the value as JSON text, and JSON text is UTF-8, so a value
+// carrying other bytes is no state to hand on: the feed that produced them is
+// at fault. The syntax check alone accepts those bytes, so they are checked
+// here too.
 var errLiveValueInvalid = errors.New("poo: a state feed's value is not valid JSON")
 
 // liveFeedValuesRefused is the last error a feed's row carries when the
@@ -770,6 +773,9 @@ func (tx *liveTx) stage(mut func(*LiveState)) {
 func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at string) error {
 	if len(value) > liveValueMax {
 		return errLiveValueTooLarge
+	}
+	if !utf8.Valid(value) {
+		return errLiveValueInvalid
 	}
 	if !json.Valid(value) {
 		return errLiveValueInvalid
