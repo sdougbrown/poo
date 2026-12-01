@@ -4,9 +4,16 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 )
+
+// pendingWaitCap bounds the window a test watches for a wait that must not
+// have returned. The finalization is parked at the record the wait waits
+// on, so the wait cannot end; the cap is what lets the test see a wait
+// that ends anyway, not a deadline for the wait itself.
+const pendingWaitCap = 50 * time.Millisecond
 
 // The order the run's end takes: the session is idle, and the run's
 // result is readable, by the time run.settled reaches an observer.
@@ -50,8 +57,8 @@ func (o *promptOnSettleObserver) Observe(ev poo.Event) error {
 }
 
 // blockingDroppedSink holds the first input.dropped record's write, so a
-// test acts while the finalization is past the settle event and still
-// inside its tail.
+// test acts while the finalization is still writing the run's records and
+// has not committed the run's end.
 type blockingDroppedSink struct {
 	*recordingSink
 	// entered is closed when the dropped record's write reaches the
@@ -225,10 +232,18 @@ func TestARunsDropReportsPrecedeTheNextRunsStart(t *testing.T) {
 // TestTheDropRecordsAreWrittenBeforeARunIsWaitedOut covers the rule: a
 // caller that waits for a run's end and closes the session cannot lose
 // the run's undelivered inputs, because the records are written before
-// the waiter is released.
+// the run's end is committed.
+//
+// The dropped input's record write is held, so the run is uncommitted
+// while the test reads it: the result is unreadable and the wait is still
+// pending. Both complete once the write ends.
 func TestTheDropRecordsAreWrittenBeforeARunIsWaitedOut(t *testing.T) {
 	tr := newStallingTransport()
-	sink := &recordingSink{}
+	sink := &blockingDroppedSink{
+		recordingSink: &recordingSink{},
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{result: "echoed"}, sink))
 
 	runID, err := s.Prompt(context.Background(), "do the thing")
@@ -239,9 +254,42 @@ func TestTheDropRecordsAreWrittenBeforeARunIsWaitedOut(t *testing.T) {
 	if _, err := s.Send("and then this", poo.FollowUp); err != nil {
 		t.Fatalf("sending the follow-up: %v", err)
 	}
-	s.Cancel("probe")
-	if _, err := s.WaitRun(context.Background(), runID); err != nil {
-		t.Fatalf("waiting for the run: %v", err)
+	// The cancel finalizes the run on its own goroutine, so the write is
+	// the only thing holding the run's end back.
+	cancelled := make(chan struct{})
+	go func() {
+		defer close(cancelled)
+		s.Cancel("probe")
+	}()
+	awaitSignal(t, sink.entered, "the dropped input's record write")
+
+	if _, ok := s.Result(runID); ok {
+		t.Errorf("the run's result was readable while its input.dropped record was still being written")
+	}
+	waited := make(chan error, 1)
+	go func() {
+		_, err := s.WaitRun(context.Background(), runID)
+		waited <- err
+	}()
+	var waitErr error
+	ended := false
+	select {
+	case waitErr = <-waited:
+		ended = true
+		t.Errorf("the wait for the run returned while its input.dropped record was still being written: %v", waitErr)
+	case <-time.After(pendingWaitCap):
+	}
+
+	close(sink.release)
+	awaitSignal(t, cancelled, "the cancelled run")
+	if !ended {
+		waitErr = awaitSignal(t, waited, "the wait for the run")
+	}
+	if waitErr != nil {
+		t.Fatalf("waiting for the run: %v", waitErr)
+	}
+	if _, ok := s.Result(runID); !ok {
+		t.Error("the run has no result after its end")
 	}
 	if err := s.Close(); err != nil {
 		t.Fatalf("closing the session: %v", err)
