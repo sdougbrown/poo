@@ -1753,8 +1753,8 @@ func (s *Session) deliverTrackedJobResult(run *runState, item jobQueueItem) bool
 	}
 	if !s.deliverMessageRecords(run, msg, result.id, mode, nil, func(err error) {
 		s.failJobDelivery(run, item, err)
-	}, func(msg Message) bool {
-		return s.finishJobDelivery(run, item, msg)
+	}, func(msg Message) {
+		s.finishJobDelivery(run, item, msg, mode)
 	}) {
 		return false
 	}
@@ -1788,28 +1788,27 @@ func (s *Session) failJobDelivery(run *runState, item jobQueueItem, err error) {
 	}
 }
 
-// finishJobDelivery appends a delivered result's message and releases
-// its in-flight claim.
+// finishJobDelivery appends a delivered result's message, publishes the
+// delivery event and releases its in-flight claim.
 //
-// The append and the release are one step under the lock, so the
-// finalization either sees the message in the view before it seals the
-// run, or the message lands after the run settled. A message that lands
-// after the settlement is in the log, so a load reads it, but the
-// settled run's view and events are not mutated. It reports whether the
-// message reached the view.
-func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Message) bool {
+// The append, the event and the release are one step under the lock, so
+// the finalization either sees the message in the view and the event
+// published before it seals the run, or the message lands after the run
+// settled. A message that lands after the settlement is in the log, so a
+// load reads it, but the settled run's view and events are not mutated.
+func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Message, mode InputMode) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if runSettledLocked(run) {
 		s.removeJobDeliveryLocked(run, item)
-		return false
+		return
 	}
 	if !s.removeJobDeliveryLocked(run, item) {
-		return false
+		return
 	}
 	s.appendMessagesLocked(msg)
+	s.emitDeliveredLocked(run, msg, item.result.id, mode)
 	s.signalWorkLocked(&run.callOwner)
-	return true
 }
 
 // abandonJobDeliveryLocked puts an in-flight result back at the front of

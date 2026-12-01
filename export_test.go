@@ -195,6 +195,11 @@ func RetireFaultReport(s *Session, instance string, attempt int) {
 // and returns a function that removes it.
 func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam) }
 
+// SetDeliveredSeam installs the seam a delivery holds at once its message
+// is in the view and its event is published, and returns a function that
+// removes it.
+func SetDeliveredSeam(s *Session, seam func()) func() { return s.setDeliveredSeam(seam) }
+
 // SetNowForTest overrides the session clock in external package tests.
 func SetNowForTest(s *Session, fn func() time.Time) {
 	s.nowFn = fn
