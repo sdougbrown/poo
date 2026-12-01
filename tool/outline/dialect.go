@@ -103,8 +103,11 @@ func siblingDialect(env poo.ToolEnv, path string) (dialectChoice, bool) {
 	}
 	var c, cpp int
 	for i, entry := range entries {
-		if i >= maxDialectSiblings || entry.IsDir() {
+		if i >= maxDialectSiblings {
 			break
+		}
+		if entry.IsDir() {
+			continue
 		}
 		switch strings.ToLower(filepath.Ext(entry.Name())) {
 		case ".c":
