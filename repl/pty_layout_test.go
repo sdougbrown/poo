@@ -1243,7 +1243,11 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 1); prompts[0] != "hello" {
 		t.Fatalf("the line after Ctrl+A reads %q, want hello", prompts[0])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	// Each wait counts the settles instead of matching the text: the
+	// screen keeps the earlier runs' lines, so a match would end while
+	// this run still works, and the draft typed into it would go out as
+	// a steer instead of a prompt.
+	waitTimes(t, term, "✓ end_turn", 1)
 	waitBottom(t, term)
 
 	// Ctrl+E moves to the end of the draft, from wherever the cursor
@@ -1252,7 +1256,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 2); prompts[1] != "hello" {
 		t.Fatalf("the line after Ctrl+E reads %q, want hello", prompts[1])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 2)
 	waitBottom(t, term)
 
 	// Ctrl+U clears the draft before the cursor: what the draft held is
@@ -1261,7 +1265,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 3); prompts[2] != "world" {
 		t.Fatalf("the line after Ctrl+U reads %q, want world", prompts[2])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 3)
 	waitBottom(t, term)
 
 	// Ctrl+K kills from the cursor to the end of the draft: the cursor
@@ -1270,7 +1274,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 4); prompts[3] != "world" {
 		t.Fatalf("the line after Ctrl+K reads %q, want world", prompts[3])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 4)
 	waitBottom(t, term)
 
 	// Ctrl+W cuts the word before the cursor, the trailing space kept.
@@ -1278,7 +1282,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 5); prompts[4] != "hello x" {
 		t.Fatalf("the line after Ctrl+W reads %q, want %q", prompts[4], "hello x")
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 5)
 	waitBottom(t, term)
 
 	// Ctrl+B moves the cursor one character back: the letters typed
@@ -1288,7 +1292,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 6); prompts[5] != "axyb" {
 		t.Fatalf("the line after Ctrl+B reads %q, want axyb", prompts[5])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 6)
 	waitBottom(t, term)
 
 	// Ctrl+F moves the cursor one character forward, back onto the
@@ -1297,7 +1301,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 7); prompts[6] != "abc" {
 		t.Fatalf("the line after Ctrl+F reads %q, want abc", prompts[6])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 7)
 	waitBottom(t, term)
 
 	// Ctrl+T transposes the two characters before the cursor.
@@ -1305,7 +1309,7 @@ func TestTheCtrlChordsMoveAndEditTheDraft(t *testing.T) {
 	if prompts := server.waitPrompts(t, 8); prompts[7] != "bacd" {
 		t.Fatalf("the line after Ctrl+T reads %q, want bacd", prompts[7])
 	}
-	waitScreen(t, term, "✓ end_turn")
+	waitTimes(t, term, "✓ end_turn", 8)
 	waitBottom(t, term)
 
 	term.press("\x03")
