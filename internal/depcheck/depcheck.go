@@ -263,9 +263,10 @@ func (c Checker) rules() []rule {
 				// both through the build.
 				m + "/provider/codex",
 				// The transports the build composes for the
-				// catalog's models: the Chat Completions one and
-				// the Messages one.
+				// catalog's models: the Chat Completions one, the
+				// Responses one and the Messages one.
 				m + "/provider/openai",
+				m + "/provider/responses",
 				m + "/provider/anthropic",
 				m + "/provider/auth",
 				m + "/session",
