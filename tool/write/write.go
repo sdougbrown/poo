@@ -1,9 +1,7 @@
-// Package write implements the write tool: the creation of a new file.
+// Package write implements the write tool: creating or overwriting a file.
 //
-// It is the creation half of the file tools, under the name pre-trained
-// models reach for when they mean to create a file. A path that already
-// exists is refused: an overwrite is a change the model may not have
-// meant, and poo's file tools fail loudly rather than half do one.
+// It creates missing parent directories for new files and overwrites existing
+// files atomically while preserving their permission mode.
 package write
 
 import (
@@ -29,13 +27,13 @@ func New() *Tool { return &Tool{} }
 func (t *Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: "write",
-		Description: "Create a file with content, making directories as needed. " +
-			"The path must not exist: to change an existing file, use edit.",
+		Description: "Write content to a file, creating parent directories as needed " +
+			"or overwriting an existing file. Prefer edit for targeted changes to existing files.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "path": {"type": "string", "description": "The path of the file to create."},
-    "content": {"type": "string", "description": "The content the new file gets."}
+    "path": {"type": "string", "description": "The path of the file to write."},
+    "content": {"type": "string", "description": "The full content to write to the file."}
   },
   "required": ["path", "content"]
 ,"additionalProperties":false}`),
@@ -61,7 +59,7 @@ type prepared struct {
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
-	return fmt.Sprintf("%s (create)", p.path)
+	return fmt.Sprintf("%s (write)", p.path)
 }
 
 // CanonicalKey returns the call's prepared input.
@@ -134,11 +132,21 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}
 	defer fileio.Release(p.abs)
 
-	if _, err := os.Stat(p.abs); err == nil {
-		return poo.ToolResult{
-			Text:    fmt.Sprintf("write: %s already exists; to change an existing file, use edit", p.path),
-			IsError: true,
-		}, nil
+	info, err := os.Stat(p.abs)
+	if err == nil {
+		if info.IsDir() {
+			return poo.ToolResult{
+				Text:    fmt.Sprintf("write: %s is a directory", p.path),
+				IsError: true,
+			}, nil
+		}
+		if err := fileio.WriteAtomic(p.abs, p.content, info.Mode().Perm()); err != nil {
+			return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		}
+		return poo.ToolResult{Text: fmt.Sprintf("wrote %s", p.path)}, nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
 	if err := fileio.Write(p.abs, p.content); err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil

@@ -325,3 +325,43 @@ func TestAMissingOldTextReportsLineCount(t *testing.T) {
 		})
 	}
 }
+
+// TestNormalizeArgsCoercesStringAliases verifies that old_string and new_string
+// are rewritten to old and new when the canonical keys are absent, and left
+// alone when canonical keys are already present.
+func TestNormalizeArgsCoercesStringAliases(t *testing.T) {
+	tool := edit.New()
+
+	t.Run("coerces both aliases", func(t *testing.T) {
+		raw := json.RawMessage(`{"path":"a.txt","old_string":"one","new_string":"ONE"}`)
+		got := tool.NormalizeArgs(raw)
+		var m map[string]any
+		if err := json.Unmarshal(got, &m); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if m["old"] != "one" || m["new"] != "ONE" {
+			t.Fatalf("normalized = %v, want old=one new=ONE", m)
+		}
+		if _, ok := m["old_string"]; ok {
+			t.Errorf("old_string remained in %v", m)
+		}
+		if _, ok := m["new_string"]; ok {
+			t.Errorf("new_string remained in %v", m)
+		}
+	})
+
+	t.Run("does not clobber canonical keys", func(t *testing.T) {
+		raw := json.RawMessage(`{"path":"a.txt","old":"keep","old_string":"extra","new":"n"}`)
+		got := tool.NormalizeArgs(raw)
+		var m map[string]any
+		if err := json.Unmarshal(got, &m); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if m["old"] != "keep" {
+			t.Errorf("old = %v, want keep", m["old"])
+		}
+		if _, ok := m["old_string"]; !ok {
+			t.Errorf("old_string was dropped instead of left for schema validation")
+		}
+	})
+}

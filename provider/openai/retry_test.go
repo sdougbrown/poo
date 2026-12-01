@@ -247,8 +247,8 @@ func TestTheCallsOfABrokenStreamAreNotRun(t *testing.T) {
 	if calls := tool.Calls(); len(calls) != 0 {
 		t.Errorf("the tool ran %d times, want none: the stream broke", len(calls))
 	}
-	if len(srv.requests) != 1 {
-		t.Errorf("the endpoint got %d requests, want 1: the stream had already started", len(srv.requests))
+	if len(srv.requests) != 3 {
+		t.Errorf("the endpoint got %d requests, want 3 (initial + 2 interrupted-stream retries)", len(srv.requests))
 	}
 }
 

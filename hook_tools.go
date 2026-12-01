@@ -121,6 +121,9 @@ func (c *readOnlyToolCaller) CallReadOnly(ctx context.Context, name string, args
 	if refusal := hookProbeRefusal(name, s.toolSpecFor(name)); refusal != "" {
 		return HookToolObservation{}, InvalidArgsf("%s", refusal)
 	}
+	if normalizer, ok := tool.(ArgNormalizer); ok && len(args) > 0 {
+		args = normalizer.NormalizeArgs(args)
+	}
 	if err := s.argSchemas.validate(name, args); err != nil {
 		return HookToolObservation{}, err
 	}

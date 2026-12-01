@@ -1,6 +1,6 @@
 ---
 title: Built-in Tools & Jobs
-description: Reference for poo's built-in tools (bash, read, edit, write, grep, fetch, history, finish, jobs, cancel_job) and background job mechanics.
+description: Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution.
 ---
 
 # Built-in Tools & Jobs
@@ -14,8 +14,9 @@ description: Reference for poo's built-in tools (bash, read, edit, write, grep, 
 | `bash` | `side_effecting` | `command` | Yes (`background: true`, `/bg`) | Run one command via `/bin/bash -c` |
 | `read` | `read_only` | `path` | No | Read text line ranges, images, or audio |
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
-| `write` | `side_effecting` | `path` | No | Create a new file (refuses existing files) |
+| `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
+| `outline` | `read_only` | `path` | No | List declarations and source line ranges in source files |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -101,14 +102,14 @@ Replaces an exact string in a file, or creates a missing file when `old` is empt
 
 ## `write`
 
-Creates a new file with the given content, creating missing parent directories as needed.
+Creates a new file or overwrites an existing file with the given content, creating missing parent directories as needed.
 
 **Arguments:**
 
-- `path` (string, required): Path of the file to create.
-- `content` (string, required): File contents.
+- `path` (string, required): Path of the file to write.
+- `content` (string, required): Full file contents.
 
-`write` refuses to overwrite an existing file and directs the model to `edit`. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
+`write` writes atomically, preserves an existing file's permission mode on overwrite, and refuses directory targets. It uses the same concurrent-write reservation (`edit_conflict`) and respects `tools.write.restrict_to_working_dir`, `tools.write.ask_outside_working_dir`, and `tools.protected_paths`.
 
 ## `grep`
 
@@ -128,6 +129,37 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 - Symlinks, binary files (NUL byte in first 8 KiB), and `tools.protected_paths` are skipped (the footer reports how many protected files were skipped).
 - Defaults to `250` results, `2000` characters per line, and the session's observation cap.
 - Honors `tools.grep.restrict_to_working_dir` and `tools.grep.ask_outside_working_dir`.
+
+## `outline`
+
+Find which declarations overlap a changed range, then use [`read`](#read) to inspect a declaration's body. The tool lists names, short signatures where available, and inclusive line ranges.
+
+- `path` (string, required): A supported source file inside the working directory.
+- `line` (integer, optional): 1-based start line. Omit it to outline the file.
+- `end_line` (integer, optional): Inclusive end line. Requires `line` and defaults to it.
+- `dialect` (string, optional): `auto` (default), `c`, or `cpp`, for a `.h` file. A value on any other extension is refused.
+
+```json
+{"path": "src/Checkout.tsx", "line": 42, "end_line": 45}
+```
+
+| Language | File names and extensions |
+|---|---|
+| C | `.c` |
+| C or C++ | `.h`, with the dialect chosen at call time |
+| C++ | `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++` |
+| Go | `.go` |
+| JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` |
+| Make | `GNUmakefile`, `makefile`, `Makefile`, `.mk` |
+| Python | `.py`, `.pyi` |
+| Rust | `.rs` |
+| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` |
+
+Make outlines show rules, targets and prerequisites as written, and recipe line ranges without expanding variables or running recipes.
+
+A `.h` file needs a dialect, because its extension names neither language. The tool picks one and prints the choice in the header. It reads the caller's `dialect` first, then `compile_commands.json`, then the header's own syntax, then the sources beside it. Only a header with no evidence falls back to C++.
+
+The tool reads the current file on each call, at the same reach as [`read`](#read): the working directory, plus any read root the session offers, unless `tools.read.restrict_to_working_dir` confines reads. It honors `tools.protected_paths` and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
 
 ## `fetch`
 

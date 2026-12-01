@@ -37,8 +37,9 @@ const (
 	// request.
 	ProviderKindPlanInactive ProviderKind = "plan_inactive"
 	// ProviderKindInterruptedStream means the stream broke after it had
-	// already sent a delta. The request cannot be retried, because the
-	// model has already seen part of the answer.
+	// already sent a delta. The transport cannot silently repeat the request
+	// because partial output was already observed, though the run loop may
+	// record the partial turn and open a continuation turn to recover.
 	ProviderKindInterruptedStream ProviderKind = "interrupted_stream"
 	// ProviderKindOutputTruncated means the provider stopped on the
 	// output-token limit.

@@ -148,6 +148,8 @@ type Session struct {
 	// argSchemas holds the compiled input schemas of the session's
 	// tools, compiled once at registration and read on every call.
 	argSchemas *argSchemas
+	// nowFn supplies the current time; nil defaults to time.Now.
+	nowFn func() time.Time
 
 	// steerQueue holds the steer and interrupt messages, in arrival
 	// order.
@@ -409,6 +411,9 @@ type runState struct {
 	usage *SettleUsage
 	// startedAt is when the run began.
 	startedAt time.Time
+	// durationWarned records that the run already emitted its one soft
+	// time-budget warning at 90% of MaxDuration.
+	durationWarned bool
 	// stopTimer stops the run's wall-clock budget timer.
 	stopTimer func()
 	// systemMessage is the prompt this run rendered, frozen for the
@@ -434,6 +439,10 @@ type runState struct {
 	// unusableTurns, and a turn that counted as unusable for another reason
 	// ends it. It is only read when the session was given TruncationRetries.
 	truncatedTurns int
+	// interruptedStreams counts the consecutive turns whose provider stream
+	// broke mid-response (ProviderKindInterruptedStream). It resets on any
+	// request that completes without a provider error.
+	interruptedStreams int
 	// lastRendered is the snapshot of the last main request, so a
 	// compactor can fork it.
 	lastRendered Rendered
@@ -1288,7 +1297,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 			turn:         plan.Turn,
 		},
 		cancel:          cancel,
-		startedAt:       time.Now(),
+		startedAt:       s.now(),
 		finalizeDone:    make(chan struct{}),
 		finalizeStarted: make(chan struct{}),
 		wake:            make(chan struct{}, 1),

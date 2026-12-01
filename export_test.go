@@ -235,3 +235,8 @@ func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64,
 // look has taken the revision and the channel, and before the look whose pair
 // it returns, and returns a function that removes it.
 func SetLiveStateReadHook(s *Session, fn func()) func() { return s.events.setReadHook(fn) }
+
+// SetNowForTest overrides the session clock in external package tests.
+func SetNowForTest(s *Session, fn func() time.Time) {
+	s.nowFn = fn
+}

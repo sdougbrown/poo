@@ -426,7 +426,7 @@ const truncatedTurn = `data: {"type":"response.reasoning_summary_text.delta","ou
 
 // TestARunCutShortKeepsTheReasoningItCanReplay covers the run that died
 // mid-stream. The reasoning item the endpoint completed is recorded with the
-// partial message the run keeps, and the next request carries it back.
+// partial message the run keeps, and the retry request carries it back.
 func TestARunCutShortKeepsTheReasoningItCanReplay(t *testing.T) {
 	sink := pootest.NewSink()
 	srv := newServer(t, truncatedTurn, completedStream)
@@ -443,23 +443,20 @@ func TestARunCutShortKeepsTheReasoningItCanReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if result.Reason != poo.ReasonProviderError {
-		t.Fatalf("the run settled %q, want provider_error", result.Reason)
+	if result.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q, want end_turn after retry", result.Reason)
 	}
 
 	// The partial message the run kept carries the reasoning item beside
 	// the thinking text it belongs to.
 	var partial *poo.MessageRecord
 	for _, msg := range sink.Messages() {
-		if msg.Role == poo.RoleAssistant {
+		if msg.Role == poo.RoleAssistant && msg.Partial {
 			partial = msg
 		}
 	}
 	if partial == nil {
-		t.Fatal("the run recorded no assistant message")
-	}
-	if !partial.Partial {
-		t.Error("the recorded message is not marked partial, want the cut-short one")
+		t.Fatal("the run recorded no partial assistant message")
 	}
 	var companion *poo.ProviderBlock
 	for _, block := range partial.Content {
@@ -474,14 +471,8 @@ func TestARunCutShortKeepsTheReasoningItCanReplay(t *testing.T) {
 		t.Errorf("the recorded block is a %q block, want the reasoning item", companion.Type)
 	}
 
-	if _, err := session.Prompt(context.Background(), "carry on"); err != nil {
-		t.Fatalf("starting the next run: %v", err)
-	}
-	if _, err := session.Wait(context.Background()); err != nil {
-		t.Fatalf("waiting for the next run: %v", err)
-	}
 	if n := srv.count(); n != 2 {
-		t.Fatalf("the endpoint received %d requests, want the cut-short turn and the answer", n)
+		t.Fatalf("the endpoint received %d requests, want the cut-short turn and the recovered retry", n)
 	}
 	input := field[[]map[string]any](t, srv.request(t, 1), "input")
 	var found bool
@@ -492,6 +483,6 @@ func TestARunCutShortKeepsTheReasoningItCanReplay(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("the next request carries no reasoning item: %s", srv.request(t, 1).body)
+		t.Fatalf("the retry request carries no reasoning item: %s", srv.request(t, 1).body)
 	}
 }
