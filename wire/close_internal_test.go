@@ -91,6 +91,15 @@ func TestTheCloseGivesTheWaiterTheOutcomeTheObserverNeverDelivered(t *testing.T)
 	if settled.Reason != string(poo.ReasonCancelled) {
 		t.Fatalf("the run settled %q, want %q", settled.Reason, poo.ReasonCancelled)
 	}
+	// The observer is the only writer of the entry's settle records, so
+	// the close leaves the map alone: the waiter's outcome came from the
+	// run's own result.
+	entry.mu.Lock()
+	recorded := len(entry.settled)
+	entry.mu.Unlock()
+	if recorded != 0 {
+		t.Fatalf("the close left %d settle records of its own, want none", recorded)
+	}
 }
 
 // TestTheCloseKeepsTheSettleRecordOutOfTheEventLog covers what a close
