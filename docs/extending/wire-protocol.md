@@ -75,6 +75,18 @@ Event types cover the full lifecycle:
 
 Clients should ignore unknown event types for forward compatibility within protocol version 1.
 
+Event notifications for a session can stop at `session/close`. The close
+gives the session's observer a bounded time to send what it has not
+delivered. An observer that is still sending when that time ends is
+abandoned. The events it had not handed over are never sent, and a final
+`run.settled` can be one of them.
+
+A `run/inspect` wait that is already running still reports the closed
+run's outcome. The close records that outcome for the waiters, so the
+wait ends `settled` rather than `session_closed`. Once the close returns
+the session is gone, and a later `run/inspect` for it returns
+`session_not_found`.
+
 ### Permission asks (`permission/ask`)
 
 Unlike `event` notifications, a permission ask is a **server-initiated JSON-RPC request** with an `id` equal to `params.ask_id`:
