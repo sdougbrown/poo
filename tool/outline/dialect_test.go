@@ -73,13 +73,8 @@ func TestOutlinePicksAHeaderDialectAndNamesItsEvidence(t *testing.T) {
 	}
 }
 
-func newTestTool(t *testing.T) *outline.Tool {
-	t.Helper()
-	return outline.New()
-}
-
 func TestTheHeaderDialectArgumentAppliesOnlyToHeaders(t *testing.T) {
-	tool := newTestTool(t)
+	tool := outline.New()
 	env := poo.PrepareEnv{WorkingDir: t.TempDir()}
 	if _, err := tool.Prepare([]byte(`{"path":"main.cpp","dialect":"c"}`), env); err == nil || !strings.Contains(err.Error(), "dialect") {
 		t.Fatalf("a dialect on a .cpp file should be refused, got %v", err)
