@@ -505,13 +505,19 @@ type HookDecision struct {
 // the events the bus published.
 //
 // While the session is open the events are not lost: the observer reads
-// them from the session's log when it resumes. The close waits for an
-// observer that is still behind for its budget and then gives up on it, so
-// a record written for an observer that never caught up counts events it
-// was never handed. The record is written at most once a second per
-// observer, possibly while the observer is still stalled, so a slow
-// observer does not flood the log. It is never delivered to an observer:
-// the diagnostics must not cause more of them.
+// them from the session's log when it resumes.
+//
+// The count is the number of buffer misses since the last record, not the
+// number of events the observer has left to read: a missed event is
+// counted once and then read from the log, and an event published after
+// the record is not counted at all. The events a close left undelivered
+// are not part of the record either; the close logs how many there were
+// in the warning it writes for the abandoned observer.
+//
+// The record is written at most once a second per observer, possibly
+// while the observer is still stalled, so a slow observer does not flood
+// the log. It is never delivered to an observer: the diagnostics must not
+// cause more of them.
 //
 // Records written by earlier versions counted events the observer lost.
 // The record type and its fields are the same, so a reader cannot tell the
@@ -522,8 +528,9 @@ type ObserverDroppedRecord struct {
 	SessionID string `json:"session_id"`
 	// Observer names the observer whose buffer could not take the events.
 	Observer string `json:"observer"`
-	// Count is how many events the observer's buffer could not take. The
-	// observer reads them from the session's log when it resumes.
+	// Count is how many events the observer's buffer could not take since
+	// the last record. The observer reads them from the session's log when
+	// it resumes.
 	Count int `json:"count"`
 	// DroppedAt is the RFC 3339 time of the report, in UTC.
 	DroppedAt string `json:"dropped_at"`
