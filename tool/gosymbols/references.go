@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"slices"
+	"strconv"
 )
 
 const (
@@ -28,7 +29,7 @@ func references(ctx context.Context, s workspace, q query, rel string, fset *tok
 	if id == nil {
 		return "", nil, fmt.Errorf("no identifier at %s:%d:%d", displayPath(rel), q.Line, q.Column)
 	}
-	if match, err := selected(rel, src); err != nil || !match {
+	if match, err := selected(rel, src); err != nil || !match || importsC(anchor) {
 		return "", nil, fmt.Errorf("file does not match the host build context: %s", displayPath(rel))
 	}
 	dir := filepath.Dir(rel)
@@ -87,7 +88,7 @@ func references(ctx context.Context, s workspace, q query, rel string, fset *tok
 			partial = true
 			continue
 		}
-		if file.Name.Name == anchor.Name.Name {
+		if file.Name.Name == anchor.Name.Name && !importsC(file) {
 			partial = partial || err != nil
 			files = append(files, file)
 		}
@@ -105,6 +106,13 @@ func selected(path string, data []byte) (bool, error) {
 		return io.NopCloser(bytes.NewReader(data)), nil
 	}
 	return buildContext.MatchFile(filepath.Dir(path), filepath.Base(path))
+}
+
+func importsC(file *ast.File) bool {
+	return slices.ContainsFunc(file.Imports, func(spec *ast.ImportSpec) bool {
+		name, _ := strconv.Unquote(spec.Path.Value)
+		return name == "C"
+	})
 }
 
 func identifierAt(fset *token.FileSet, file *ast.File, line, column int) *ast.Ident {

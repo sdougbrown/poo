@@ -55,6 +55,17 @@ func TestReferencesFollowGenericMethodAcrossFilesButNotSameName(t *testing.T) {
 	}
 }
 
+func TestReferencesExcludeCgoFiles(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "slots.go", "package schedule\nfunc Reserve() {}\nfunc run() { Reserve() }\n")
+	source(t, dir, "native.go", "package schedule\nimport \"C\"\nfunc native() { Reserve() }\n")
+	env := poo.PrepareEnv{WorkingDir: dir}
+	got := query(t, env, `{"path":"slots.go","mode":"references","line":2,"column":6}`)
+	if got.IsError || !strings.Contains(got.Text, "slots.go:3:") || strings.Contains(got.Text, "native.go:") || strings.Contains(got.Text, "partial") {
+		t.Fatalf("got %q, want only the non-cgo use", got.Text)
+	}
+}
+
 func TestReferencesReportPartialAnalysisWithoutLoadingImports(t *testing.T) {
 	dir := t.TempDir()
 	source(t, dir, "slots.go", "package schedule\nimport \"fmt\"\nfunc Reserve() {}\nfunc run() { Reserve(); fmt.Println(1) }\n")

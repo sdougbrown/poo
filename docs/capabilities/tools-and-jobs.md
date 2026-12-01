@@ -137,7 +137,7 @@ Find the Go declaration that encloses a changed line, then use [`read`](#read) t
 - `path` (string, required): Path to a `.go` file inside the working directory.
 - `mode` (string, optional): `outline` (default) or `references`.
 - `line` (integer): Optional start line for `outline`. Required for `references`. Lines are 1-based.
-- `end_line` (integer, optional): Inclusive end line for `outline`.
+- `end_line` (integer, optional): Inclusive end line for `outline`. Requires `line`; defaults to that line.
 - `column` (integer): Required for `references`. A 1-based byte column on the identifier to resolve.
 
 List the top-level declarations that overlap lines 42–45:
@@ -152,7 +152,9 @@ Resolve the identifier at line 42, byte column 10, and list its uses in the same
 {"path": "main.go", "mode": "references", "line": 42, "column": 10}
 ```
 
-The tool reads the working tree on each call, honors `tools.protected_paths`, and starts no subprocesses. It does not build an index or load imports. The reference result reports when analysis is partial, including when imports cannot be resolved.
+The tool reads the working tree on each call, honors `tools.protected_paths`, and starts no subprocesses. It does not build an index or load imports.
+
+References use the host's platform and standard build tags with cgo disabled. They include same-package tests but not external test packages. The result reports when analysis is partial, including when imports cannot be resolved.
 
 ## `fetch`
 
