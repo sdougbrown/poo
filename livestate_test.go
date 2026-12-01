@@ -1145,6 +1145,123 @@ func TestTheLiveStateNamesTheModelTheWireNames(t *testing.T) {
 	}
 }
 
+// TestAnEmptyLiveTransactionTakesNoRevision checks that a publication is a
+// change: a transaction that stages nothing, an empty batch and a batch of
+// empty transactions leave the revision where it was, so a reader that sees a
+// new one has something new to read.
+func TestAnEmptyLiveTransactionTakesNoRevision(t *testing.T) {
+	s := liveStateSession(t)
+	base, changed := s.LiveStateChanged()
+
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {})
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) { stage(nil) })
+	select {
+	case <-changed:
+		t.Fatalf("an empty transaction woke the waiter of revision %d", base)
+	default:
+	}
+
+	poo.BeginLiveBatch(s)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {})
+	poo.EndLiveBatch(s)
+	if err := poo.WithLiveBatch(s, func() error { return nil }); err != nil {
+		t.Fatalf("running an empty batch: %v", err)
+	}
+	if rev, _ := s.LiveStateChanged(); rev != base {
+		t.Fatalf("the empty transactions and batches left the revision at %d, want the %d they started at", rev, base)
+	}
+}
+
+// TestACutLiveStringIsMarked checks that every row string the bound cuts is
+// marked as cut, so a reader tells a capped value from a whole one.
+func TestACutLiveStringIsMarked(t *testing.T) {
+	s := liveStateSession(t)
+	long := strings.Repeat("x", 4000)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Jobs["job-1"] = poo.LiveJob{Tool: long, Handle: "call-1", RunID: "run-1", Status: "running"}
+			l.Feeds["greeter"] = poo.LiveFeed{
+				Name:      long,
+				Scope:     map[string]string{"room": long},
+				Kind:      "state",
+				Target:    []string{"view"},
+				Status:    "faulted",
+				Attempt:   1,
+				LastError: long,
+			}
+		})
+	})
+
+	snapshot := s.LiveState()
+	cuts := map[string]struct {
+		value string
+		max   int
+	}{
+		"job tool":        {snapshot.Jobs["job-1"].Tool, 256},
+		"feed name":       {snapshot.Feeds["greeter"].Name, 256},
+		"feed last error": {snapshot.Feeds["greeter"].LastError, 1024},
+		"feed scope":      {snapshot.Feeds["greeter"].Scope["room"], 1024},
+	}
+	for name, cut := range cuts {
+		if len(cut.value) > cut.max {
+			t.Errorf("the %s is %d bytes, want at most %d", name, len(cut.value), cut.max)
+		}
+		if !strings.HasSuffix(cut.value, "…") {
+			t.Errorf("the %s was cut without the marker: %q", name, cut.value)
+		}
+	}
+}
+
+// TestTheSummaryCountsEveryCollection checks the summary a state too large to
+// send falls back to: it names how many rows every collection held and carries
+// the run, so a client that could not take the whole state still knows what
+// the session is doing.
+func TestTheSummaryCountsEveryCollection(t *testing.T) {
+	s := liveStateSession(t)
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			l.Run = &poo.LiveRun{ID: "run-1", Phase: "active"}
+			l.InterruptedRuns = []string{"run-0"}
+			l.Asks["ask-1"] = poo.LiveAsk{Tool: "echo"}
+			l.Calls["call-1"] = poo.LiveCall{Tool: "echo", Eligible: true}
+			l.Jobs["job-1"] = poo.LiveJob{Tool: "echo", Status: "running"}
+			l.Results["live-1-ji1"] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: "queued"}
+			l.Feeds["greeter"] = poo.LiveFeed{Name: "greeter", Kind: "state", Target: []string{"view"}, Status: "running"}
+			l.Asides = append(l.Asides, poo.LiveAside{})
+		})
+	})
+
+	summary, ok := s.LiveState().Fit(1)
+	if ok {
+		t.Fatalf("a state of seven collections fitted a one-byte budget")
+	}
+	want := map[string]int{
+		"interrupted_runs": 1,
+		"asks":             1,
+		"calls":            1,
+		"jobs":             1,
+		"results":          1,
+		"feeds":            1,
+		"asides":           1,
+	}
+	for key, n := range want {
+		if got := summary.Counts[key]; got != n {
+			t.Errorf("the summary counts %d %s, want %d", got, key, n)
+		}
+	}
+	if len(summary.Counts) != len(want) {
+		t.Errorf("the summary counts %d collections, want the %d a state has: %v", len(summary.Counts), len(want), summary.Counts)
+	}
+	if summary.Run == nil || summary.Run.ID != "run-1" || summary.Run.Phase != "active" {
+		t.Fatalf("the summary carries the run %+v, want the active run-1 the session has", summary.Run)
+	}
+	// The run the summary carries is the summary's own.
+	summary.Run.Phase = "changed"
+	if got := s.LiveState().Run.Phase; got != "active" {
+		t.Fatalf("the run is %q after the summary's run was changed, want active", got)
+	}
+}
+
 // countResults counts the rows in one of the given states.
 func countResults(s poo.LiveState, states ...string) int {
 	count := 0
