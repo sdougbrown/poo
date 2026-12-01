@@ -80,8 +80,34 @@ func TestOutlineRefusesSymlinkOutsideWorkingDirectory(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"path":"link/secret.go"}`)
+	got := query(t, poo.PrepareEnv{WorkingDir: dir, RestrictRead: true}, `{"path":"link/secret.go"}`)
 	if !got.IsError || strings.Contains(got.Text, "Hidden") {
 		t.Fatalf("outside outline: %+v", got)
+	}
+}
+
+func TestOutlineElidesRowsUnderTheObservationCap(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "slots.go", "package schedule\n\nfunc Alpha() {}\n\nfunc Beta() {}\n\nfunc Gamma() {}\n\nfunc Delta() {}\n")
+	env := poo.PrepareEnv{WorkingDir: dir}
+	tool := outline.New()
+	p, err := tool.Prepare([]byte(`{"path":"slots.go"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := tool.Call(context.Background(), p, poo.ToolEnv{
+		PrepareEnv: env, Settings: poo.ToolSettings{ObservationCapChars: 100},
+	})
+	if err != nil || got.IsError {
+		t.Fatalf("call: %+v, %v", got, err)
+	}
+	if !strings.Contains(got.Text, "func Alpha()") || !strings.Contains(got.Text, "[more results elided]") {
+		t.Fatalf("want the first rows and the elision notice, got %q", got.Text)
+	}
+	if strings.Contains(got.Text, "func Delta()") {
+		t.Fatalf("the last row should be elided under the cap, got %q", got.Text)
+	}
+	if n := utf8.RuneCountInString(got.Text); n > 100 {
+		t.Fatalf("output holds %d characters, over the 100-character cap: %q", n, got.Text)
 	}
 }

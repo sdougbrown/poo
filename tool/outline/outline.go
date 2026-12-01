@@ -13,6 +13,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/internal/caps"
+	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/protect"
 )
@@ -34,7 +35,7 @@ func (*Tool) Spec() poo.ToolSpec {
   "required": ["path"],
   "additionalProperties": false,
   "properties": {
-    "path": {"type": "string", "description": "A source file inside the working directory."},
+    "path": {"type": "string", "description": "A source file the session can read."},
     "line": {"type": "integer", "minimum": 1, "description": "Start line of the range to outline. Omit to outline the whole file."},
     "end_line": {"type": "integer", "minimum": 1, "description": "Inclusive end line, defaults to line. Requires line."},
     "dialect": {"type": "string", "enum": ["auto", "c", "cpp"], "description": "Dialect for a .h file. auto reads the project and the header, and reports its choice."}
@@ -43,40 +44,88 @@ func (*Tool) Spec() poo.ToolSpec {
 	}
 }
 
-type query struct {
+// args are the tool's arguments, as the model writes them.
+type args struct {
 	Path    string `json:"path"`
 	Line    *int   `json:"line"`
 	EndLine *int   `json:"end_line"`
 	Dialect string `json:"dialect"`
 }
 
-func (q query) Summary() string { return "outline " + displayPath(q.Path) }
+// prepared is a validated outline call.
+type prepared struct {
+	// path is the spelling the model used, for the transcript.
+	path string
+	// abs is the resolved file the call reads, so two spellings of one path share a canonical key.
+	abs     string
+	line    *int
+	endLine *int
+	dialect string
+}
 
-func (*Tool) Prepare(raw json.RawMessage, _ poo.PrepareEnv) (poo.Prepared, error) {
-	var q query
-	if err := jsonutil.DecodeStrict(raw, &q); err != nil {
+// Summary describes the call for a human reader.
+func (p prepared) Summary() string { return "outline " + displayPath(p.path) }
+
+// CanonicalKey returns the call's prepared input.
+//
+// The resolved path is the file the call reads, so two spellings of the same path share the key.
+func (p prepared) CanonicalKey() json.RawMessage {
+	key, _ := json.Marshal(struct {
+		Path    string `json:"path"`
+		Line    *int   `json:"line"`
+		EndLine *int   `json:"end_line"`
+		Dialect string `json:"dialect"`
+	}{p.abs, p.line, p.endLine, p.dialect})
+	return key
+}
+
+// EvidenceArguments returns the arguments a decision model may see.
+func (p prepared) EvidenceArguments() json.RawMessage {
+	args, _ := json.Marshal(struct {
+		Path    string `json:"path"`
+		Line    *int   `json:"line"`
+		EndLine *int   `json:"end_line"`
+		Dialect string `json:"dialect"`
+	}{p.path, p.line, p.endLine, p.dialect})
+	return args
+}
+
+func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+	var a args
+	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, poo.InvalidArgsf("%s: %v", Name, err)
 	}
-	if strings.TrimSpace(q.Path) == "" {
+	if strings.TrimSpace(a.Path) == "" {
 		return nil, poo.InvalidArgsf("%s: path is required", Name)
 	}
-	if q.Line != nil && *q.Line < 1 || q.EndLine != nil && (q.Line == nil || *q.EndLine < *q.Line) {
+	if a.Line != nil && *a.Line < 1 || a.EndLine != nil && (a.Line == nil || *a.EndLine < *a.Line) {
 		return nil, poo.InvalidArgsf("%s: use a positive line and an optional end_line at or after line", Name)
 	}
-	if q.EndLine == nil {
-		q.EndLine = q.Line
+	if a.EndLine == nil {
+		a.EndLine = a.Line
 	}
-	switch q.Dialect {
+	switch a.Dialect {
 	case "", "auto":
-		q.Dialect = "auto"
+		a.Dialect = "auto"
 	case "c", "cpp":
-		if strings.ToLower(filepath.Ext(q.Path)) != ".h" {
-			return nil, poo.InvalidArgsf("%s: dialect picks C or C++ for a .h file, and %s already names its language", Name, displayPath(q.Path))
+		if strings.ToLower(filepath.Ext(a.Path)) != ".h" {
+			return nil, poo.InvalidArgsf("%s: dialect picks C or C++ for a .h file, and %s already names its language", Name, displayPath(a.Path))
 		}
 	default:
 		return nil, poo.InvalidArgsf("%s: dialect must be auto, c or cpp", Name)
 	}
-	return q, nil
+	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
+	if env.RestrictRead && !reachable(env, abs) {
+		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, a.Path)
+	}
+	protected, err := protect.Guarded(env.ProtectedPaths, abs)
+	if err != nil {
+		return nil, poo.InvalidArgsf("%s: %v", Name, err)
+	}
+	if protected {
+		return nil, poo.InvalidArgsf("%s: path is protected by configuration: %s", Name, a.Path)
+	}
+	return prepared{path: a.Path, abs: abs, line: a.Line, endLine: a.EndLine, dialect: a.Dialect}, nil
 }
 
 type declaration struct {
@@ -87,31 +136,32 @@ type declaration struct {
 }
 
 func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	q, ok := in.(query)
+	p, ok := in.(prepared)
 	if !ok {
 		return poo.ToolResult{}, fmt.Errorf("%s: unexpected prepared input", Name)
 	}
 	if err := ctx.Err(); err != nil {
 		return failure(err)
 	}
-	ext := filepath.Ext(q.Path)
+	ext := filepath.Ext(p.abs)
 	if ext != ".C" {
 		ext = strings.ToLower(ext)
 	}
 	load := treeLanguages[ext]
-	if load == nil && isMakefile(q.Path) {
+	if load == nil && isMakefile(p.abs) {
 		load = treeLanguages[".mk"]
 	}
 	if ext != ".go" && load == nil && ext != ".h" {
-		return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(q.Path)))
+		return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(p.path)))
 	}
-	data, rel, err := readSource(env, q.Path)
+	data, err := readSource(env, p.abs)
 	if err != nil {
 		return failure(err)
 	}
+	rel := displayPath(p.path)
 	note := ""
 	if ext == ".h" {
-		choice, err := resolveDialect(env, q, data)
+		choice, err := resolveDialect(env, p, data)
 		if err != nil {
 			return failure(err)
 		}
@@ -132,7 +182,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	}
 	rows := make([]string, 0, len(decls))
 	for _, d := range decls {
-		if q.Line != nil && (d.first > *q.EndLine || d.last < *q.Line) {
+		if p.line != nil && (d.first > *p.endLine || d.last < *p.line) {
 			continue
 		}
 		const maxLabelChars = 200
@@ -142,7 +192,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		}
 		rows = append(rows, fmt.Sprintf("%s%d-%d %s", strings.Repeat("  ", min(d.depth, 4)), d.first, d.last, label))
 	}
-	header := fmt.Sprintf("[%s · %s · %d declarations", Name, displayPath(rel), len(rows))
+	header := fmt.Sprintf("[%s · %s · %d declarations", Name, rel, len(rows))
 	if note != "" {
 		header += " · " + note
 	}
@@ -156,56 +206,59 @@ func failure(err error) (poo.ToolResult, error) {
 	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
 }
 
+// reachable reports whether the resolved path is one the session may open: inside the working directory, or inside a root it offers.
+//
+// The rule is read's, so the two file tools reach the same files.
+func reachable(env poo.PrepareEnv, abs string) bool {
+	if env.WorkingDir == "" {
+		return true
+	}
+	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
+		return true
+	}
+	for _, root := range env.ReadRoots {
+		if protect.Within(protect.Resolve(root), abs) {
+			return true
+		}
+	}
+	return false
+}
+
 // isMakefile reports whether the path names a Makefile, whose declarations the make grammar reads whatever the path extension.
 func isMakefile(path string) bool {
 	base := strings.ToLower(filepath.Base(path))
 	return base == "gnumakefile" || base == "makefile" || strings.HasSuffix(base, ".mk")
 }
 
-func readSource(env poo.ToolEnv, path string) ([]byte, string, error) {
-	base, err := filepath.Abs(env.WorkingDir)
-	if err != nil {
-		return nil, "", err
-	}
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(base, path)
-	}
-	rel, err := filepath.Rel(base, path)
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil, "", fmt.Errorf("path is outside the working directory")
-	}
+// readSource reads one source file, refusing what the settings protect and anything that is not a regular file under the size cap.
+func readSource(env poo.ToolEnv, path string) ([]byte, error) {
 	blocked, err := protect.Guarded(env.ProtectedPaths, path)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if blocked {
-		return nil, "", fmt.Errorf("protected path: %s", displayPath(rel))
+		return nil, fmt.Errorf("protected path: %s", displayPath(path))
 	}
-	if protect.Resolve(path) != filepath.Join(protect.Resolve(base), rel) {
-		return nil, "", fmt.Errorf("path crosses a symlink: %s", displayPath(rel))
-	}
-	root, err := os.OpenRoot(base)
+	info, err := os.Lstat(path)
 	if err != nil {
-		return nil, "", err
-	}
-	defer root.Close()
-	info, err := root.Lstat(rel)
-	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > maxFileBytes {
-		return nil, "", fmt.Errorf("expected a regular source file of at most %d bytes: %s", maxFileBytes, displayPath(rel))
+		return nil, fmt.Errorf("expected a regular source file of at most %d bytes: %s", maxFileBytes, displayPath(path))
 	}
-	file, err := root.Open(rel)
+	file, err := os.Open(path)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, maxFileBytes+1))
-	if err == nil && len(data) > maxFileBytes {
-		err = fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(rel))
+	if err != nil {
+		return nil, err
 	}
-	return data, rel, err
+	if len(data) > maxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(path))
+	}
+	return data, nil
 }
 
 func displayPath(path string) string {

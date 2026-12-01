@@ -159,7 +159,7 @@ Make outlines show rules, targets and prerequisites as written, and recipe line 
 
 A `.h` file needs a dialect, because its extension names neither language. The tool picks one and prints the choice in the header. It reads the caller's `dialect` first, then `compile_commands.json`, then the header's own syntax, then the sources beside it. Only a header with no evidence falls back to C++.
 
-The tool reads the current file on each call. It honors `tools.protected_paths`, skips symlinks, and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
+The tool reads the current file on each call, at the same reach as [`read`](#read): the working directory, plus any read root the session offers, unless `tools.read.restrict_to_working_dir` confines reads. It honors `tools.protected_paths` and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
 
 ## `fetch`
 

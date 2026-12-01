@@ -29,11 +29,11 @@ var (
 // resolveDialect picks C or C++ for a .h file and names the evidence it used.
 //
 // The order runs from the strongest evidence to the weakest: the caller's own choice, the project's build description, the header's own syntax, and the sources beside it. A header that both languages can parse gets the project's answer; only a header no evidence covers falls back to C++.
-func resolveDialect(env poo.ToolEnv, q query, header []byte) (dialectChoice, error) {
-	if q.Dialect != "auto" {
-		return dialectChoice{grammar: "." + q.Dialect, reason: q.Dialect + " as asked"}, nil
+func resolveDialect(env poo.ToolEnv, q prepared, header []byte) (dialectChoice, error) {
+	if q.dialect != "auto" {
+		return dialectChoice{grammar: "." + q.dialect, reason: q.dialect + " as asked"}, nil
 	}
-	if choice, ok := buildDescriptionDialect(env, q.Path); ok {
+	if choice, ok := buildDescriptionDialect(env, q.abs); ok {
 		return choice, nil
 	}
 	text := string(header)
@@ -44,7 +44,7 @@ func resolveDialect(env poo.ToolEnv, q query, header []byte) (dialectChoice, err
 	case c && !cpp:
 		return dialectChoice{grammar: ".c", reason: "c syntax in the header"}, nil
 	}
-	if choice, ok := siblingDialect(env, q.Path); ok {
+	if choice, ok := siblingDialect(q.abs); ok {
 		return choice, nil
 	}
 	if cpp || c {
@@ -54,11 +54,11 @@ func resolveDialect(env poo.ToolEnv, q query, header []byte) (dialectChoice, err
 }
 
 // buildDescriptionDialect reads compile_commands.json, whose source list names the language the project builds.
-func buildDescriptionDialect(env poo.ToolEnv, path string) (dialectChoice, bool) {
-	dir := filepath.Dir(path)
+func buildDescriptionDialect(env poo.ToolEnv, abs string) (dialectChoice, bool) {
+	dir := filepath.Dir(abs)
 	for {
 		for _, name := range []string{"compile_commands.json", filepath.Join("build", "compile_commands.json")} {
-			data, _, err := readSource(env, filepath.Join(dir, name))
+			data, err := readSource(env, filepath.Join(dir, name))
 			if err != nil {
 				continue
 			}
@@ -92,11 +92,7 @@ func buildDescriptionDialect(env poo.ToolEnv, path string) (dialectChoice, bool)
 }
 
 // siblingDialect reads the sources beside the header, which a project keeps in one language.
-func siblingDialect(env poo.ToolEnv, path string) (dialectChoice, bool) {
-	abs := path
-	if !filepath.IsAbs(abs) {
-		abs = filepath.Join(env.WorkingDir, path)
-	}
+func siblingDialect(abs string) (dialectChoice, bool) {
 	entries, err := os.ReadDir(filepath.Dir(abs))
 	if err != nil {
 		return dialectChoice{}, false
