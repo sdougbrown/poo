@@ -21,7 +21,7 @@ func TestAnEventDuringTheAttachWaitsForTheEarlierOnes(t *testing.T) {
 	var mu sync.Mutex
 	var sent []int64
 	o := &observer{srv: newServer(Options{})}
-	o.deliver = func(_ *session, evt protocol.Event) error {
+	o.deliver = func(entry *session, evt protocol.Event) error {
 		if evt.Seq == 1 {
 			close(first)
 			<-release
@@ -29,6 +29,7 @@ func TestAnEventDuringTheAttachWaitsForTheEarlierOnes(t *testing.T) {
 		mu.Lock()
 		sent = append(sent, evt.Seq)
 		mu.Unlock()
+		entry.record(evt)
 		return nil
 	}
 
@@ -59,5 +60,14 @@ func TestAnEventDuringTheAttachWaitsForTheEarlierOnes(t *testing.T) {
 	defer mu.Unlock()
 	if len(sent) != 2 || sent[0] != 1 || sent[1] != 2 {
 		t.Errorf("the events went out as %v, want [1 2]", sent)
+	}
+	// The session's log is what run/inspect pages through.
+	logged, _, _ := entry.eventsAfter(0, 1<<20)
+	var seqs []int64
+	for _, evt := range logged {
+		seqs = append(seqs, evt.Seq)
+	}
+	if len(seqs) != 2 || seqs[0] != 1 || seqs[1] != 2 {
+		t.Errorf("the session's log holds %v, want [1 2]", seqs)
 	}
 }
