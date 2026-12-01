@@ -679,6 +679,130 @@ func TestAnOversizedLiveStateBecomesASummary(t *testing.T) {
 	}
 }
 
+// TestTheResultBoundKeepsTheNewestRows pins which finished result rows the
+// bound keeps: the newest by arrival, so the rows a client just watched finish
+// are the ones it can still see.
+//
+// The two rows that sort after every other arrive first here, so a bound that
+// kept the sorted order rather than the arrival order drops the wrong rows.
+func TestTheResultBoundKeepsTheNewestRows(t *testing.T) {
+	s := liveStateSession(t)
+
+	stageFinished := func(ids ...string) {
+		poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+			stage(func(l *poo.LiveState) {
+				for _, id := range ids {
+					l.Results[id] = poo.LiveResult{OriginKind: "job", Origin: "job-1", State: "delivered"}
+				}
+			})
+		})
+	}
+	// The first commit's two rows sort last and arrive first, and the second
+	// commit brings the rest in id order.
+	stageFinished("live-1-ji40", "live-1-ji41")
+	rest := make([]string, 0, 39)
+	for i := 1; i <= 39; i++ {
+		rest = append(rest, fmt.Sprintf("live-1-ji%02d", i))
+	}
+	stageFinished(rest...)
+
+	// One more finish drops the oldest row of all: the first one to arrive.
+	stageFinished("live-1-ji42")
+
+	snapshot := s.LiveState()
+	// 42 finished rows arrived and the newest 32 stay: the 31 that arrived in
+	// id order from ji09, and the one that arrived last.
+	want := map[string]bool{"live-1-ji42": true}
+	for i := 9; i <= 39; i++ {
+		want[fmt.Sprintf("live-1-ji%02d", i)] = true
+	}
+	if len(snapshot.Results) != len(want) {
+		t.Fatalf("the result collection kept %d rows, want the %d newest", len(snapshot.Results), len(want))
+	}
+	for id := range want {
+		if _, ok := snapshot.Results[id]; !ok {
+			t.Errorf("the result collection dropped %q, which arrived among the newest", id)
+		}
+	}
+	for id := range snapshot.Results {
+		if !want[id] {
+			t.Errorf("the result collection kept %q, which is older than the newest 32", id)
+		}
+	}
+	if snapshot.ResultsTruncated != 10 {
+		t.Fatalf("the result collection reports %d dropped rows, want 10", snapshot.ResultsTruncated)
+	}
+}
+
+// TestTheFeedValueBoundKeepsTheNewestValues pins which state feed values the
+// bound keeps, the same way: the newest by arrival.
+//
+// A value reaches the state through a feed, and the bound is the last guard
+// behind the staging rule, so this stages the rows as an owner's closure does.
+func TestTheFeedValueBoundKeepsTheNewestValues(t *testing.T) {
+	s := liveStateSession(t)
+
+	stageValued := func(ids ...string) {
+		poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+			stage(func(l *poo.LiveState) {
+				for _, id := range ids {
+					row := l.Feeds[id]
+					row.Name = id
+					row.Kind = "state"
+					row.Target = []string{"view"}
+					row.Status = "running"
+					row.Attempt = 1
+					row.Value = json.RawMessage(`{"n":1}`)
+					row.ValueRev = 1
+					row.ValueAt = "2026-01-01T00:00:00Z"
+					l.Feeds[id] = row
+				}
+			})
+		})
+	}
+	// The two rows that sort last arrive first, then the rest in id order.
+	stageValued("feed-18", "feed-19")
+	rest := make([]string, 0, 18)
+	for i := range 18 {
+		rest = append(rest, fmt.Sprintf("feed-%02d", i))
+	}
+	stageValued(rest...)
+
+	snapshot := s.LiveState()
+	// Twenty values arrived and the newest 16 stay: feed-02 to feed-17. The
+	// two that arrived first lost their values, so every row is still there.
+	want := map[string]bool{}
+	for i := 2; i <= 17; i++ {
+		want[fmt.Sprintf("feed-%02d", i)] = true
+	}
+	if len(snapshot.Feeds) != 20 {
+		t.Fatalf("the feed collection holds %d rows, want the 20 staged", len(snapshot.Feeds))
+	}
+	for id, row := range snapshot.Feeds {
+		if want[id] && len(row.Value) == 0 {
+			t.Errorf("the feed %q lost the value it arrived with among the newest 16", id)
+		}
+		if !want[id] && len(row.Value) != 0 {
+			t.Errorf("the feed %q kept a value though it arrived before the newest 16", id)
+		}
+	}
+	if snapshot.FeedsTruncated != 4 {
+		t.Fatalf("the feed collection reports %d values it does not carry, want 4", snapshot.FeedsTruncated)
+	}
+
+	// A valued feed that arrives again keeps its slot at the same order.
+	if err := poo.StageLiveFeedValue(s, "feed-02", json.RawMessage(`{"n":2}`), 2, "2026-01-01T00:00:02Z"); err != nil {
+		t.Fatalf("staging a value for a feed that already has one: %v", err)
+	}
+	snapshot = s.LiveState()
+	if got := countValuedFeeds(snapshot); got != 16 {
+		t.Fatalf("the feed collection carries %d values after an update, want 16", got)
+	}
+	if row := snapshot.Feeds["feed-02"]; row.ValueRev != 2 || string(row.Value) != `{"n":2}` {
+		t.Fatalf("the updated feed carries %s at revision %d, want the second value at revision 2", row.Value, row.ValueRev)
+	}
+}
+
 // countResults counts the rows in one of the given states.
 func countResults(s poo.LiveState, states ...string) int {
 	count := 0
