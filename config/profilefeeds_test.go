@@ -84,7 +84,7 @@ func TestAProfileDeclaresTheFeedsItNeeds(t *testing.T) {
 	// The operator's feeds run whole: the ticker the profile does not
 	// declare runs beside the broker it does.
 	running := make([]string, 0, len(runtime.Options.Feeds))
-	for _, spec := range runtime.Options.Feeds {
+	for _, spec := range manifestFeeds(runtime.Options.Feeds) {
 		running = append(running, spec.Name)
 	}
 	if strings.Join(running, ",") != "broker,ticker" {
@@ -112,7 +112,7 @@ func TestADeclaredFeedTheSettingsDoNotLoadWarns(t *testing.T) {
 		t.Errorf("the warning names the broker, which the settings load: %q", runtime.Warning)
 	}
 	running := make([]string, 0, len(runtime.Options.Feeds))
-	for _, spec := range runtime.Options.Feeds {
+	for _, spec := range manifestFeeds(runtime.Options.Feeds) {
 		running = append(running, spec.Name)
 	}
 	if strings.Join(running, ",") != "broker,ticker" {

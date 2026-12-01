@@ -225,6 +225,8 @@ Automatically registered by the core whenever a session has backgroundable tools
 - `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
 
+The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds.
+
 ---
 
 ## Background jobs
@@ -242,7 +244,14 @@ Any tool that allows background execution — `bash`, `call_cli` (and promoted C
 }
 ```
 
-A `bash` command that ends in a bare `&` is the same request, so `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead: a compound body (`{ …; } &`, `( … ) &`, `for`/`if`/`while … &`), a negation (`! cmd &`, whose `!` bash would drop), a `coproc`, a nested `&`, a here-document, or a `nohup`/`disown` prefix. `setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call, and a job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
+A `bash` command that ends in a bare `&` is the same request. For example, `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead:
+
+- A compound body (`{ …; } &`, `( … ) &`, or `for`/`if`/`while … &`).
+- A negation (`! cmd &`), whose `!` bash would drop.
+- A `coproc`, a nested `&`, or a here-document.
+- A `nohup` or `disown` prefix.
+
+`setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call. A job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
 
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.

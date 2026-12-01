@@ -573,10 +573,10 @@ func TestAServedSessionWhoseRecordedDeciderThisBuildCannotBuildIsIncompatible(t 
 	}
 }
 
-// TestTheHandshakeProfilesWriteNoToolsForAToollessProfile covers the
-// profile list's empty tool list: a profile that offers no tools writes
-// null, which is what a consumer of the handshake reads today.
-func TestTheHandshakeProfilesWriteNoToolsForAToollessProfile(t *testing.T) {
+// TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile covers the
+// profile list's core tools: a profile that offers no tool of its own still
+// writes the timer's job and subscribe tools.
+func TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile(t *testing.T) {
 	settings := servedSettings(t, base.Name, `{"chat": "chat-model"}`)
 	srv, err := server.New(server.Options{
 		Settings:       settings,
@@ -592,7 +592,8 @@ func TestTheHandshakeProfilesWriteNoToolsForAToollessProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encoding the profiles: %v", err)
 	}
-	if got, want := string(encoded), `[{"name":"base","tools":null}]`; got != want {
+	want := `[{"name":"base","tools":[{"name":"jobs","class":"read_only","background":""},{"name":"cancel_job","class":"read_only","background":""},{"name":"subscribe_feed","class":"read_only","background":""}]}]`
+	if got := string(encoded); got != want {
 		t.Errorf("the profiles encode as %s, want %s", got, want)
 	}
 }

@@ -1127,7 +1127,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 
 Additional tools are attached automatically when applicable:
 
-- `jobs` and `cancel_job` are added by the core whenever a profile links a tool that supports background execution (such as `bash`).
+- `jobs`, `cancel_job`, and `subscribe_feed` are added by the core for its built-in timer feed and for any feed or background-capable tool the session offers.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Disabling tools globally
@@ -1321,10 +1321,11 @@ Most agent harnesses only move when a user types a prompt. `poo` can also run **
 
 ## What feeds are
 
-A feed is a source that runs beside a session and emits messages into it. Feeds come in two forms:
+A feed is a source that runs beside a session and emits messages into it. Feeds come in three forms:
 
-- **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor whose stdout carries one JSON message per line.
-- **MCP resource feeds** (declared in `mcp.json`'s `poo` block): subscriptions to an MCP server's `resources/subscribe` URI that drain updates into the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for server setup and relaunch behavior.
+- **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor. Their stdout carries one JSON message per line.
+- **MCP resource feeds** (declared in `mcp.json`'s `poo` block): subscriptions to an MCP server's `resources/subscribe` URI. They drain updates into the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for server setup and relaunch behavior.
+- **[Timer feed](#timer-feed-timer)** (built into the core): an optional feed the model starts with `subscribe_feed`. It is driven by a cron expression or a Go duration instead of a process.
 
 Every feed input is delivered to the model as untrusted outside input wrapped in a `<feed>` XML element:
 
@@ -1389,7 +1390,13 @@ Key fields:
 - Feed name: matches `^[a-z0-9][a-z0-9_-]*$` and must be unique across all loaded feed manifests and MCP resource feeds.
 - `command`: required argv array.
 - `description`: rendered in the jobs prompt so the model knows what each feed provides.
-- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Values may be literals, `env:NAME` (required, from the scrubbed host environment), `env?:NAME` (optional, omitted when absent from the scrubbed host environment), `session:id` (the session's native ID, preserved across resumes), or `scope:NAME` (for optional feeds). Unresolved required references fail the attempt before the command starts.
+- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Each value takes one of these forms:
+  - A literal.
+  - `env:NAME`, required from the scrubbed host environment.
+  - `env?:NAME`, optional and omitted when absent from the scrubbed host environment.
+  - `session:id`, the session's native ID, preserved across resumes.
+  - `scope:NAME`, for optional feeds.
+  Unresolved required references fail the attempt before the command starts.
 - `max_pending`: caps undelivered queued inputs for the feed (default `16`). Past the cap, the oldest undelivered input is dropped unread.
 
 See the [Manifests Reference](/reference/manifests#feed-manifests) for the complete schema and validation rules.
@@ -1452,6 +1459,33 @@ How subscriptions work:
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
 - **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again).
+
+### Timer feed (`timer`)
+
+The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `subscribe_feed`.
+
+```json
+{"feed": "timer", "scope": {"schedule": "*/5 * * * *"}}
+```
+
+The required `schedule` scope takes one of two forms:
+
+- A five-field cron expression: `minute hour day-of-month month day-of-week`.
+- A Go duration of at least one second, such as `5m` or `1h30m`.
+
+Cron fields are numeric. Each accepts `*`, a number, a list, a range, and a step: `*/5`, `1,3,5`, `9-17`, and `9-17/2`. Day of week is 0–6 with 0 for Sunday; 7 also means Sunday. When both day-of-month and day-of-week are restricted, either one matches. Cron uses the host's local time.
+
+Each tick delivers one input:
+
+```xml
+<feed name="timer[schedule=5m]">timer fired at 2026-12-01T12:05:00Z (schedule: 5m)</feed>
+```
+
+The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores it.
+
+The name `timer` is reserved. A feed manifest or MCP resource feed that uses it is refused when the session is built.
+
+The timer only wakes the model. It does not run a check or a command. To wake only when a condition holds, use a command feed whose script checks the condition before it prints. Or use a feed whose [command filter](#command-filter-external-script) drops the records that do not match.
 
 ## Filtering before delivery
 
@@ -3007,6 +3041,8 @@ Automatically registered by the core whenever a session has backgroundable tools
 - `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
 
+The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds.
+
 ---
 
 ## Background jobs
@@ -3024,7 +3060,14 @@ Any tool that allows background execution — `bash`, `call_cli` (and promoted C
 }
 ```
 
-A `bash` command that ends in a bare `&` is the same request, so `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead: a compound body (`{ …; } &`, `( … ) &`, `for`/`if`/`while … &`), a negation (`! cmd &`, whose `!` bash would drop), a `coproc`, a nested `&`, a here-document, or a `nohup`/`disown` prefix. `setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call, and a job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
+A `bash` command that ends in a bare `&` is the same request. For example, `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead:
+
+- A compound body (`{ …; } &`, `( … ) &`, or `for`/`if`/`while … &`).
+- A negation (`! cmd &`), whose `!` bash would drop.
+- A `coproc`, a nested `&`, or a here-document.
+- A `nohup` or `disown` prefix.
+
+`setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call. A job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
 
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
@@ -5554,6 +5597,8 @@ Validation rules:
 - Feed names must match `^[a-z0-9][a-z0-9_-]*$` and cannot collide with another feed manifest or an MCP resource feed.
 - A `scope` block on a non-optional feed fails load.
 - A `scope:NAME` reference in `env` must name a declared field in `scope`.
+
+The name `timer` is reserved for the core's optional [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer). A manifest feed or MCP resource feed **named** `timer` fails the build: one origin has to mean one feed.
 
 For stdout line format, filter runtime behavior, and `subscribe_feed`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
 

@@ -210,6 +210,11 @@ type FeedSpec struct {
 	// Scope is the schema of the values a subscription supplies, in name
 	// order. A feed that declares none takes none.
 	Scope []FeedScopeField
+	// ValidateScope checks the values a subscription supplied beyond what
+	// the scope schema can express, such as a schedule that does not
+	// parse. It is nil when the schema is the whole rule. The call runs
+	// before an instance starts, and its error is the model's refusal.
+	ValidateScope func(scope map[string]string) error
 	// ScriptFilter reports that the feed runs a filter of its own
 	// process: its records are screened before delivery, so a filter
 	// prompt the model would set on the instance has no place. A feed
@@ -1751,6 +1756,11 @@ func checkFeedScope(spec FeedSpec, scope map[string]string) (map[string]string, 
 			}
 		}
 		values[field.Name] = value
+	}
+	if spec.ValidateScope != nil {
+		if err := spec.ValidateScope(values); err != nil {
+			return nil, err
+		}
 	}
 	return values, nil
 }
