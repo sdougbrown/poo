@@ -4,6 +4,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 )
 
 // gatedObserver records the events it is handed, and holds every event
@@ -216,7 +217,7 @@ func TestAnAbandonedSlotDropsTheBufferedEventPastTheGap(t *testing.T) {
 		<-b.reporterDone
 	})
 	var slot *observerSlot
-	observer := &abandoningObserver{at: 3, abandon: func() { close(slot.abandoned) }}
+	observer := &abandoningObserver{at: 3, abandon: func() { slot.abandon() }}
 	slot = b.newObserverSlot(observer)
 	b.mu.Lock()
 	b.observers = append(b.observers, slot)
@@ -238,6 +239,68 @@ func TestAnAbandonedSlotDropsTheBufferedEventPastTheGap(t *testing.T) {
 	slot.deliver(take())
 	if got := observer.Seen(); !slices.Equal(got, []int64{1, 2, 3}) {
 		t.Fatalf("the observer saw %v, want [1 2 3]", got)
+	}
+}
+
+// TestTheCloseStopsACallFromStarting covers the close's contract: once the
+// deadline gives up on an observer, no further Observe call starts. A call
+// the slot had already claimed may run to its end.
+//
+// The driven slot has no goroutine, so the close's wait for it does not
+// end before the deadline: the slot is exactly the observer the close has
+// to abandon.
+func TestTheCloseStopsACallFromStarting(t *testing.T) {
+	restoreBudget := observerStopBudget
+	observerStopBudget = 10 * time.Millisecond
+	defer func() { observerStopBudget = restoreBudget }()
+
+	b := newEventBus(nil)
+	t.Cleanup(func() {
+		b.mu.Lock()
+		closed := b.closed
+		b.mu.Unlock()
+		if closed {
+			// The test's own close ended the reporter.
+			return
+		}
+		close(b.reportDone)
+		<-b.reporterDone
+	})
+	observer := &gatedObserver{gate: make(chan struct{})}
+	close(observer.gate)
+	slot := b.newObserverSlot(observer)
+	b.mu.Lock()
+	b.observers = append(b.observers, slot)
+	b.mu.Unlock()
+
+	// Two events fill the buffer, so the two after them stay in the log
+	// and the slot has a gap to catch up on.
+	for i := 0; i < 4; i++ {
+		b.emit(EventFeedStarted, nil)
+	}
+
+	// The slot is pinned at the call it is about to start, before it
+	// claims it. The close runs to its end while the slot waits, so the
+	// abandonment is in place when the slot decides.
+	closed := make(chan struct{})
+	slot.beforeObserve = func(ev Event) {
+		if ev.Seq != 3 {
+			return
+		}
+		go func() {
+			defer close(closed)
+			b.stop()
+		}()
+		<-closed
+	}
+
+	take := func() Event { return <-slot.ch }
+	slot.deliver(take())
+	slot.deliver(take())
+	slot.deliver(take())
+	seen := observer.Seen()
+	if len(seen) != 2 || seen[0].Seq != 1 || seen[1].Seq != 2 {
+		t.Fatalf("the observer saw %d events, want the two it was handed before the close and none after it", len(seen))
 	}
 }
 

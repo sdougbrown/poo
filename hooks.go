@@ -522,6 +522,11 @@ func isIdempotentHook(h any) bool {
 // event once and in order. At the close it has the close budget to finish
 // the backlog it was handed, and the events it has not taken by then are
 // not delivered to it: they stay in the session's log.
+//
+// The close also stops the calls: once the budget runs out the session
+// gives up on the observer, so a call that had started may finish and no
+// further call to it starts. A session that is closing therefore never
+// calls Observe after its close returns.
 type Observer interface {
 	// Observe is called for each event the observer receives, in order.
 	Observe(Event) error

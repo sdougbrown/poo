@@ -118,7 +118,10 @@ func WithSessionStart(h SessionStartHook) Option {
 
 // WithObserver adds an observer.
 //
-// The observers see every event, in the session's order.
+// The observers see every event, in the session's order. The close waits
+// for them for two seconds, and one that is still delivering when that
+// budget runs out is given up on: it finishes the call it is in, and no
+// further event is handed to it.
 func WithObserver(o Observer) Option {
 	return func(opts *Options) {
 		opts.Observers = append(opts.Observers, o)

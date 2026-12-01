@@ -129,7 +129,7 @@ Hooks extend the session lifecycle without altering the FSM. Every hook receives
 
 Hooks that are safe to re-run after a crash mid-hook on durable sessions may implement `poo.IdempotentHook`. Hooks that do not implement it are never re-executed on recovery.
 
-`WithObserver` is not a hook: an observer sees the session's events, and nothing it returns changes a run. While the session is open it receives every event once and in order. The close gives it two seconds to finish the backlog it was handed. Events it has not taken by then are not delivered to it: they stay in the [session log](/reference/session-log-v0).
+`WithObserver` is not a hook: an observer sees the session's events, and nothing it returns changes a run. While the session is open it receives every event once and in order. The close gives it two seconds to finish the backlog it was handed. A call that has started when that budget runs out may finish, and the close then gives up on the observer: no further call to it starts, and the events it has not taken stay in the [session log](/reference/session-log-v0).
 
 `HookContext.WorkingDir` is the directory the session's tools work in, which a session may choose for itself. `HookContext.ReadOnlyTools` runs a bounded probe over the session's own `read`, `grep` and `history` tools: the probe starts no tracked call, writes no record, and raises no permission ask. A declarative [decision hook](/capabilities/decision-hooks) receives both fields, and the `hook/` package runs it at one of these points.
 

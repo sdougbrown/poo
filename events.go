@@ -50,7 +50,9 @@ type observerSlot struct {
 	// bus is the bus the slot belongs to, so the observer can catch up
 	// from the log the bus keeps.
 	bus *eventBus
-	// mu guards behind and dropped.
+	// mu guards behind, dropped, next, abandoned and delivering. The
+	// close takes it to give up on the observer, and the slot takes it to
+	// begin an Observe call, so the two order against each other.
 	mu sync.Mutex
 	// observer is the observer itself.
 	observer Observer
@@ -58,8 +60,7 @@ type observerSlot struct {
 	name string
 	// ch is the observer's buffer.
 	ch chan Event
-	// next is the sequence number of the next event to deliver. Only
-	// the slot's goroutine reads and writes it.
+	// next is the sequence number of the next event to deliver.
 	next int64
 	// behind reports that the buffer was full when the bus tried to
 	// hand the slot an event, so the observer has events waiting for it
@@ -73,10 +74,16 @@ type observerSlot struct {
 	// behind. The signal is what closes the window between the failed
 	// hand-off and the goroutine's next look at the flag.
 	wake chan struct{}
-	// abandoned is closed when the bus gave up waiting for the observer
-	// at the close. Once it is closed the slot delivers nothing more:
-	// the events the observer has not taken stay in the bus's log.
-	abandoned chan struct{}
+	// abandoned reports that the bus gave up waiting for the observer at
+	// the close. Once it is set the slot starts no Observe call: the
+	// events the observer has not taken stay in the bus's log.
+	abandoned bool
+	// delivering reports that the slot holds an Observe call it has
+	// claimed and has not finished.
+	delivering bool
+	// beforeObserve is a test seam. When it is set, the slot calls it with
+	// the event it is about to hand over, before it claims the call.
+	beforeObserve func(Event)
 	// done is closed when the observer's goroutine ends.
 	done chan struct{}
 	// stop asks the observer's goroutine to end.
@@ -147,16 +154,15 @@ func (b *eventBus) addObserver(o Observer) {
 // after the bus's last event.
 func (b *eventBus) newObserverSlot(o Observer) *observerSlot {
 	return &observerSlot{
-		bus:       b,
-		observer:  o,
-		name:      hookName(o),
-		ch:        make(chan Event, observerBuffer),
-		next:      b.seq + 1,
-		wake:      make(chan struct{}, 1),
-		abandoned: make(chan struct{}),
-		done:      make(chan struct{}),
-		stop:      make(chan struct{}),
-		logger:    b.logger().With(slog.String("observer", hookName(o))),
+		bus:      b,
+		observer: o,
+		name:     hookName(o),
+		ch:       make(chan Event, observerBuffer),
+		next:     b.seq + 1,
+		wake:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
+		stop:     make(chan struct{}),
+		logger:   b.logger().With(slog.String("observer", hookName(o))),
 	}
 }
 
@@ -192,19 +198,20 @@ func (s *observerSlot) run() {
 // that catch-up, this event is dropped: it sits past the events the
 // catch-up never handed over, so delivering it would skip them.
 func (s *observerSlot) deliver(ev Event) {
-	if s.isAbandoned() {
+	if s.gaveUp() {
 		return
 	}
-	if ev.Seq > s.next {
+	next := s.nextSeq()
+	if ev.Seq > next {
 		if !s.catchUp() {
 			return
 		}
+		next = s.nextSeq()
 	}
-	if ev.Seq < s.next {
+	if ev.Seq < next {
 		return
 	}
 	s.observe(ev)
-	s.next = ev.Seq + 1
 }
 
 // drain delivers what the buffer still holds, then catches the observer
@@ -215,7 +222,7 @@ func (s *observerSlot) deliver(ev Event) {
 // abandoned slot hands over nothing.
 func (s *observerSlot) drain() {
 	for {
-		if s.isAbandoned() {
+		if s.gaveUp() {
 			return
 		}
 		select {
@@ -228,15 +235,44 @@ func (s *observerSlot) drain() {
 	}
 }
 
-// isAbandoned reports whether the bus gave up waiting for the observer to
+// gaveUp reports whether the bus gave up waiting for the observer to
 // finish its backlog at the close.
-func (s *observerSlot) isAbandoned() bool {
-	select {
-	case <-s.abandoned:
-		return true
-	default:
+func (s *observerSlot) gaveUp() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.abandoned
+}
+
+// nextSeq returns the sequence number of the next event to deliver.
+func (s *observerSlot) nextSeq() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.next
+}
+
+// beginCall reports whether the slot may start an Observe call now.
+//
+// The abandonment check and the claim on the call are one step under the
+// slot's mutex, which the close takes to give up on the observer. A call
+// the slot claimed first runs to its end; a call that comes to the mutex
+// after the close's decision never starts.
+func (s *observerSlot) beginCall() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.abandoned {
 		return false
 	}
+	s.delivering = true
+	return true
+}
+
+// endCall records that the slot's Observe call returned and which event
+// it handed over.
+func (s *observerSlot) endCall(next int64) {
+	s.mu.Lock()
+	s.delivering = false
+	s.next = next
+	s.mu.Unlock()
 }
 
 // catchUpIfBehind catches the observer up when the bus marked it behind.
@@ -267,29 +303,48 @@ func (s *observerSlot) catchUp() bool {
 	for {
 		s.mu.Lock()
 		s.behind = false
+		next := s.next
 		s.mu.Unlock()
-		events := s.bus.eventsAfter(s.next-1, catchUpPage)
+		events := s.bus.eventsAfter(next-1, catchUpPage)
 		if len(events) == 0 {
 			return true
 		}
 		for _, ev := range events {
-			if s.isAbandoned() {
+			if !s.observe(ev) {
 				return false
 			}
-			s.observe(ev)
-			s.next = ev.Seq + 1
 		}
 	}
 }
 
-// observe delivers one event and logs the observer's error.
-func (s *observerSlot) observe(ev Event) {
+// observe hands one event to the observer and logs its error.
+//
+// It reports whether the close let the call start. An event the close
+// refused is left undelivered: the next expected sequence number stays
+// where it was, so the caller must not treat the event as handed over.
+func (s *observerSlot) observe(ev Event) bool {
+	if s.beforeObserve != nil {
+		s.beforeObserve(ev)
+	}
+	if !s.beginCall() {
+		return false
+	}
+	defer s.endCall(ev.Seq + 1)
 	if err := s.observer.Observe(ev); err != nil {
 		s.logger.Error("observer error",
 			slog.String("event", string(ev.Name)),
 			slog.Int64("seq", ev.Seq),
 			slog.Any("error", err))
 	}
+	return true
+}
+
+// abandon gives up on the observer: the slot starts no further Observe
+// call, and a call it already claimed runs to its end.
+func (s *observerSlot) abandon() {
+	s.mu.Lock()
+	s.abandoned = true
+	s.mu.Unlock()
 }
 
 // logger returns the bus's logger, or the no-op logger.
@@ -485,7 +540,7 @@ func (b *eventBus) stop() {
 		select {
 		case <-o.done:
 		case <-deadline.Done():
-			close(o.abandoned)
+			o.abandon()
 		}
 	}
 	// The reporter ends with the bus, and the last report is written
