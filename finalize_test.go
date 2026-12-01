@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/pootest"
 )
 
 // The failure table is normative: most failures are not terminal, and
@@ -588,13 +589,16 @@ func TestTheBusyFlagClearsAfterTheRun(t *testing.T) {
 // TestACancelRunOfASettledRunLeavesTheNextRunAlone covers the rule: a
 // cancel names one run, so a cancel for a run that already settled does
 // not end the run that replaced it.
+//
+// The run that replaced it is held at the transport, so it is still
+// running when the late cancel arrives and cannot settle on its own
+// before the cancel is decided.
 func TestACancelRunOfASettledRunLeavesTheNextRunAlone(t *testing.T) {
-	tr := scripted([]fakeResponse{
-		{text: "the first answer"},
-		{text: "the second answer"},
-	})
-	tool := &echoTool{result: "echoed"}
-	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
+	tr := newHeldSecondRunTransport(
+		pootest.Turn{Text: "the first answer", Finish: "stop"},
+		pootest.Turn{Text: "the second answer", Finish: "stop"},
+	)
+	s := newTestSession(t, testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{}))
 
 	firstID, err := s.Prompt(context.Background(), "do the thing")
 	if err != nil {
@@ -607,9 +611,11 @@ func TestACancelRunOfASettledRunLeavesTheNextRunAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the second run: %v", err)
 	}
+	awaitSignal(t, tr.entered, "the second run's request")
 	if cancelled := s.CancelRun(firstID, "probe"); cancelled {
 		t.Errorf("the cancel named the settled run %s and reported that it ended a run", firstID)
 	}
+	tr.releaseRun()
 	second, err := s.WaitRun(context.Background(), secondID)
 	if err != nil {
 		t.Fatalf("waiting for the second run: %v", err)
@@ -617,6 +623,58 @@ func TestACancelRunOfASettledRunLeavesTheNextRunAlone(t *testing.T) {
 	if second.Reason == poo.ReasonCancelled {
 		t.Errorf("the cancel for the settled run %s settled the run %s that replaced it", firstID, secondID)
 	}
+}
+
+// heldSecondRunTransport serves its scripted turns and holds every
+// request after the first, so a test acts while a later run is still at
+// the transport.
+type heldSecondRunTransport struct {
+	*pootest.Transport
+	// mu guards requests.
+	mu sync.Mutex
+	// requests counts the requests that reached the transport.
+	requests int
+	// entered is closed when a held request reaches the transport.
+	entered chan struct{}
+	// release ends the hold.
+	release chan struct{}
+	// once guards the close of entered.
+	once sync.Once
+	// released guards the close of release, so a failure path and the
+	// normal path both end the hold.
+	released sync.Once
+}
+
+// newHeldSecondRunTransport returns a transport over the scripted turns
+// that holds every request after the first.
+func newHeldSecondRunTransport(turns ...pootest.Turn) *heldSecondRunTransport {
+	return &heldSecondRunTransport{
+		Transport: pootest.NewTransport(turns...),
+		entered:   make(chan struct{}),
+		release:   make(chan struct{}),
+	}
+}
+
+// Stream serves the first request and holds the ones after it.
+func (t *heldSecondRunTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+	t.mu.Lock()
+	t.requests++
+	held := t.requests > 1
+	t.mu.Unlock()
+	if held {
+		t.once.Do(func() { close(t.entered) })
+		select {
+		case <-t.release:
+		case <-ctx.Done():
+			return nil, poo.Rendered{}, ctx.Err()
+		}
+	}
+	return t.Transport.Stream(ctx, req)
+}
+
+// releaseRun lets the held requests go.
+func (t *heldSecondRunTransport) releaseRun() {
+	t.released.Do(func() { close(t.release) })
 }
 
 // TestClosingTheSessionCancelsTheRun covers the close ordering:
