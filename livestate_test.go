@@ -434,6 +434,16 @@ func TestTheExampleSnapshotMatchesProduction(t *testing.T) {
 				ValueRev:  4,
 				ValueAt:   "2026-01-01T00:00:01Z",
 			}
+			// A feed the session has no value slot for carries the reason its
+			// value is refused, and no value.
+			l.Feeds["weather"] = poo.LiveFeed{
+				Name:         "weather",
+				Kind:         "state",
+				Target:       []string{"view"},
+				Status:       "running",
+				Attempt:      1,
+				ValueRefused: "the session carries at most 16 state feed values",
+			}
 			inputTokens, cacheRead := 1234, 512
 			l.Context.InputTokens = &inputTokens
 			l.Context.Estimated = true
@@ -1015,7 +1025,16 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 		}
 	}
 
-	// The seventeenth feed asks for a value the session cannot carry.
+	// The seventeenth feed asks for a value the session cannot carry. Its row
+	// already carries a fault, which the refusal must leave alone: a refused
+	// value is not the feed's status.
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			row := l.Feeds["feed-16"]
+			row.LastError = "the feed's line carried no data"
+			l.Feeds["feed-16"] = row
+		})
+	})
 	err := poo.StageLiveFeedValue(s, "feed-16", json.RawMessage(`{"n":1}`), 1, "2026-01-01T00:00:01Z")
 	if err == nil {
 		t.Fatalf("the seventeenth state feed's value was accepted")
@@ -1028,8 +1047,11 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 	if len(row.Value) != 0 || row.ValueRev != 0 {
 		t.Fatalf("the refused feed carries %s at revision %d, want no value", row.Value, row.ValueRev)
 	}
-	if row.LastError != refusedMessage {
-		t.Fatalf("the refused feed's row says %q, want %q", row.LastError, refusedMessage)
+	if row.ValueRefused != refusedMessage {
+		t.Fatalf("the refused feed's row says %q, want %q", row.ValueRefused, refusedMessage)
+	}
+	if row.LastError != "the feed's line carried no data" {
+		t.Fatalf("the refused value left the feed's last error %q, want the fault it carried", row.LastError)
 	}
 	if snapshot.FeedsTruncated != 1 {
 		t.Fatalf("feeds_truncated is %d after one refusal, want 1", snapshot.FeedsTruncated)
@@ -1071,7 +1093,16 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 	}
 
 	// A value refused while the session is full is taken once a valued feed's
-	// row leaves: the slot a feed holds is the feed's, not the value's.
+	// row leaves: the slot a feed holds is the feed's, not the value's. The
+	// feed's own status is the status owner's: neither the refusal nor the
+	// value taken later touches its last error.
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			row := l.Feeds["feed-18"]
+			row.LastError = "the feed's line carried no data"
+			l.Feeds["feed-18"] = row
+		})
+	})
 	if err := poo.StageLiveFeedValue(s, "feed-18", json.RawMessage(`{"n":3}`), 1, "2026-01-01T00:00:03Z"); err == nil {
 		t.Fatalf("a value for a feed of a full session was accepted")
 	}
@@ -1089,8 +1120,11 @@ func TestTheSeventeenthStateFeedKeepsNoValue(t *testing.T) {
 	if string(row.Value) != `{"n":3}` || row.ValueRev != 1 {
 		t.Fatalf("the feed carries %s at revision %d after its value was taken, want the third value at revision 1", row.Value, row.ValueRev)
 	}
-	if row.LastError != "" {
-		t.Fatalf("the feed still says %q after its value was taken, want no refusal", row.LastError)
+	if row.ValueRefused != "" {
+		t.Fatalf("the feed still says %q after its value was taken, want no refusal", row.ValueRefused)
+	}
+	if row.LastError != "the feed's line carried no data" {
+		t.Fatalf("the taken value left the feed's last error %q, want the fault it carried", row.LastError)
 	}
 	if snapshot.FeedsTruncated != 0 {
 		t.Fatalf("feeds_truncated is %d after the refused value was taken, want 0", snapshot.FeedsTruncated)

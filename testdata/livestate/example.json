@@ -59,8 +59,18 @@
       },
       "value_rev": 4,
       "value_at": "2026-01-01T00:00:01Z"
+    },
+    "weather": {
+      "name": "weather",
+      "scope": {},
+      "kind": "state",
+      "target": ["view"],
+      "status": "running",
+      "attempt": 1,
+      "value_refused": "the session carries at most 16 state feed values"
     }
   },
+  "feeds_truncated": 1,
   "model": {
     "chat": "test-model",
     "reasoning": "low",

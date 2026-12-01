@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"unicode/utf8"
@@ -60,10 +59,10 @@ var errLiveValueTooLarge = errors.New("poo: a state feed's value is over 64 KiB"
 // here too.
 var errLiveValueInvalid = errors.New("poo: a state feed's value is not valid JSON")
 
-// liveFeedValuesRefused is the last error a feed's row carries when the
-// session does not carry its value: the session carries values for
-// liveFeedValuesKept state feeds and this feed is not one of them.
-var liveFeedValuesRefused = fmt.Sprintf("the session carries at most %d state feed values", liveFeedValuesKept)
+// liveValueRefused is why a feed's row says its value is refused: the session
+// carries values for liveFeedValuesKept state feeds and this feed is not one
+// of them.
+var liveValueRefused = fmt.Sprintf("the session carries at most %d state feed values", liveFeedValuesKept)
 
 // errLiveFeedValuesFull reports a state feed whose value the session has no
 // slot for.
@@ -138,11 +137,6 @@ type LiveState struct {
 	// resultOrder lists the finished result rows in the order they arrived,
 	// so the bound drops the oldest and never a row that just arrived.
 	resultOrder []string
-	// valueRefused are the feeds whose value the state does not carry: the
-	// feeds that asked for a value the session had no slot for. It is a set,
-	// so feeds_truncated is how many feeds are refused now rather than how
-	// many were ever refused.
-	valueRefused map[string]struct{}
 }
 
 // liveForm is the form a fitted state is in.
@@ -255,6 +249,10 @@ type LiveFeed struct {
 	RestartAt string `json:"restart_at,omitempty"`
 	// LastError is why the last attempt ended, and empty when it ended well.
 	LastError string `json:"last_error,omitempty"`
+	// ValueRefused is why the state refuses the feed's value, and empty when
+	// the state carries the feed's latest value. It is the state's reason, not
+	// the feed's status: a refused value does not end the feed's attempt.
+	ValueRefused string `json:"value_refused,omitempty"`
 	// Value is a state feed's latest value, and empty for a messages feed.
 	Value json.RawMessage `json:"value,omitempty"`
 	// ValueRev is the revision of the feed's value, from 1.
@@ -508,7 +506,6 @@ func liveCounts(l LiveState) map[string]int {
 func (l LiveState) clone() LiveState {
 	out := l
 	out.resultOrder = nil
-	out.valueRefused = maps.Clone(l.valueRefused)
 	if l.Run != nil {
 		run := *l.Run
 		out.Run = &run
@@ -638,22 +635,15 @@ func (l *LiveState) bound() {
 	// The value bound has one meaning: a value is refused where it is staged,
 	// and a value the state carries stays until the feed publishes another.
 	// A feed stops counting as refused once it carries a value again or its
-	// row is gone, so the count follows the state rather than the history.
-	for id := range l.valueRefused {
-		row, ok := l.Feeds[id]
-		if !ok || len(row.Value) != 0 {
-			delete(l.valueRefused, id)
+	// row is gone, so the count follows the rows rather than the refusals
+	// made.
+	refused := 0
+	for _, feed := range l.Feeds {
+		if feed.ValueRefused != "" {
+			refused++
 		}
 	}
-	l.FeedsTruncated = len(l.valueRefused)
-}
-
-// refuseFeedValue marks one feed as one the state does not carry a value for.
-func (l *LiveState) refuseFeedValue(id string) {
-	if l.valueRefused == nil {
-		l.valueRefused = make(map[string]struct{})
-	}
-	l.valueRefused[id] = struct{}{}
+	l.FeedsTruncated = refused
 }
 
 // retainOldest returns the ids a bound must drop so at most keep of them
@@ -798,9 +788,8 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 			if !ok {
 				return
 			}
-			row.LastError = liveFeedValuesRefused
+			row.ValueRefused = liveValueRefused
 			l.Feeds[id] = row
-			l.refuseFeedValue(id)
 		})
 		return errLiveFeedValuesFull
 	}
@@ -813,11 +802,8 @@ func (tx *liveTx) stageFeedValue(id string, value json.RawMessage, rev int64, at
 		row.Value = copied
 		row.ValueRev = rev
 		row.ValueAt = at
-		// The feed carries a value again, so the row no longer says it
-		// went without one.
-		if row.LastError == liveFeedValuesRefused {
-			row.LastError = ""
-		}
+		// The feed carries a value again, so the state no longer refuses one.
+		row.ValueRefused = ""
 		l.Feeds[id] = row
 	})
 	return nil
