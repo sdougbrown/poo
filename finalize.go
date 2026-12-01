@@ -200,27 +200,44 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 		}
 	}
 
-	// Step 8: emit the settled event, wake every waiter and clear the
-	// busy flag.
+	// The dropped inputs are recorded before the run's end is committed:
+	// a caller that waits for the run and closes the session holds the
+	// records by then. Their events go out with the settled event, in
+	// step 8.
+	s.recordDropped(run, undelivered, reason)
+
+	// Step 8: commit the run's end, then publish it, in one critical
+	// section. The lock is what orders the events: the run's run.settled
+	// and its dropped-input events take their sequence numbers before
+	// the next run's run.started, because a prompt that would start that
+	// run cannot pass this section. The event bus never takes the
+	// session's lock, so the emits run under it.
+	//
+	// The run's own result carries the same outcome the waiters get: the
+	// delivery notes and the running jobs were added after the commit
+	// point, and the store error may have remapped the reason.
+	result := Result{Reason: reason, Detail: detail, Turns: turns}
+	s.mu.Lock()
+	run.result = result
+	waiters := s.commitRunLocked(run, result)
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
 		"reason": string(reason),
 		"detail": detail,
 	})
-	// The dropped inputs are reported after the settle event, so the
-	// client learns the run's outcome first.
-	s.dropUndelivered(run, undelivered, reason)
-	// The run's own result carries the same outcome the waiters got:
-	// the delivery notes and the running jobs were added after the
-	// commit point, and the store error may have remapped the reason.
-	s.mu.Lock()
-	run.result = Result{Reason: reason, Detail: detail, Turns: turns}
+	// The dropped inputs are reported in the same critical section, so
+	// they follow this run's settle and precede the next run's start.
+	s.emitDropped(run, undelivered, reason)
 	s.mu.Unlock()
-	s.wakeWaiters(run, Result{Reason: reason, Detail: detail, Turns: turns})
+	// The seam the published end is tested at: the run's end is committed,
+	// its events have their sequence numbers, and the waiters are still
+	// held. A session that installed one holds the finalization here.
+	s.settleSeamHook()
+	releaseWaiters(waiters, result)
 	// A result that was queued while the run was settling is handled
 	// here: the session wakes with it, or holds it.
 	s.actOnQueuedJobResults()
-	return Result{Reason: reason, Detail: detail, Turns: turns}, false
+	return result, false
 }
 
 // actOnQueuedJobResults wakes or holds the results that are queued and
@@ -392,22 +409,35 @@ func (s *Session) collectUndelivered(run *runState) []UndeliveredInput {
 	return out
 }
 
-// dropUndelivered records the inputs that never reached the model.
+// recordDropped writes the records of the inputs that never reached the
+// model.
 //
-// The drop events are emitted even if the store write fails, so the
-// client learns that its message was never delivered.
-func (s *Session) dropUndelivered(run *runState, inputs []UndeliveredInput, reason Reason) {
+// The records are written before the run's end is committed, so a caller
+// that waits for the run finds them in the store. A failed write is not
+// the run's outcome: the events are still emitted, so the client learns
+// that its message was never delivered.
+func (s *Session) recordDropped(run *runState, inputs []UndeliveredInput, reason Reason) {
 	for _, input := range inputs {
-		mode := InputMode(input.Mode)
 		_ = s.write(run.ctx, &InputDroppedRecord{
 			RecordMeta: NewRecordMeta("input.dropped"),
 			SessionID:  s.opts.SessionID,
 			RunID:      run.id,
 			InputID:    input.InputID,
-			Mode:       mode,
+			Mode:       InputMode(input.Mode),
 			Reason:     reason,
 			DroppedAt:  nowRFC3339(),
 		})
+	}
+}
+
+// emitDropped publishes the events of the inputs that never reached the
+// model.
+//
+// The caller holds the session's lock, in the critical section that
+// publishes the run's end: the run's dropped inputs are reported after
+// its settle and before any later run's start.
+func (s *Session) emitDropped(run *runState, inputs []UndeliveredInput, reason Reason) {
+	for _, input := range inputs {
 		s.events.emit(EventInputDropped, map[string]any{
 			"run_id":   run.id,
 			"input_id": input.InputID,
@@ -671,9 +701,13 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 	}
 }
 
-// wakeWaiters releases every waiter of a run and clears the busy flag.
-func (s *Session) wakeWaiters(run *runState, result Result) {
-	s.mu.Lock()
+// commitRunLocked records a run's outcome as the session's, clears the
+// run, and takes the waiters that are waiting for that outcome.
+//
+// The caller holds the session's lock and publishes the outcome before
+// it releases the waiters the return names, so a waiter never runs
+// ahead of what the session reports.
+func (s *Session) commitRunLocked(run *runState, result Result) []chan Result {
 	if s.run == run {
 		s.run = nil
 		s.transitionLocked(StateSettled)
@@ -687,7 +721,12 @@ func (s *Session) wakeWaiters(run *runState, result Result) {
 	s.settleCodes = append(s.settleCodes, ExitCode(result.Reason))
 	waiters := s.waiters
 	s.waiters = nil
-	s.mu.Unlock()
+	return waiters
+}
+
+// releaseWaiters hands a committed result to the waiters that were
+// waiting for it.
+func releaseWaiters(waiters []chan Result, result Result) {
 	for _, w := range waiters {
 		w <- result
 	}
@@ -698,19 +737,52 @@ func (s *Session) wakeWaiters(run *runState, result Result) {
 // The run settles `cancelled` unless a higher-precedence candidate has
 // already been committed. Cancelling a session with no run is a no-op.
 func (s *Session) Cancel(source string) {
-	if source == "" {
-		source = "cancel:client"
-	}
 	s.mu.Lock()
 	run := s.run
 	s.mu.Unlock()
 	if run == nil {
 		return
 	}
+	s.cancelRun(run, cancelSource(source))
+}
+
+// CancelRun ends the run the identifier names.
+//
+// A cancel names one run. A run that already settled, or one the
+// session never had, is left alone, and the run that replaced it keeps
+// running: the run is taken under the lock and the finalization names
+// that run, so a settle and a replacement in between cannot redirect
+// the cancel. The source names what asked for the cancel, as Cancel's
+// does. It reports whether it ended a run.
+func (s *Session) CancelRun(runID, source string) bool {
+	s.mu.Lock()
+	run := s.run
+	if run != nil && run.id != runID {
+		run = nil
+	}
+	s.mu.Unlock()
+	if run == nil {
+		return false
+	}
+	s.cancelRun(run, cancelSource(source))
+	return true
+}
+
+// cancelRun settles the run as cancelled.
+func (s *Session) cancelRun(run *runState, source string) {
 	s.finalize(run, newCandidate(ReasonCancelled, SettleDetail{
 		Source: source,
 		Text:   "the run was cancelled",
 	}))
+}
+
+// cancelSource names what asked for a cancel, and names the client when
+// the caller named nothing.
+func cancelSource(source string) string {
+	if source == "" {
+		return "cancel:client"
+	}
+	return source
 }
 
 // Wait waits for the active run to settle.

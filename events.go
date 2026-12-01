@@ -159,6 +159,11 @@ func (b *eventBus) logger() *slog.Logger {
 //
 // The event gets the next sequence number, and every observer that has
 // room receives it.
+//
+// A session emits under its own lock, so an emit must never take the
+// session's lock and must never block. The delivery to an observer is a
+// non-blocking send, so an observer that is too far behind loses the
+// event instead of holding the emitter up.
 func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 	b.mu.Lock()
 	if b.closed {

@@ -515,10 +515,12 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	return result, nil
 }
 
-// agentCancel ends the active run.
+// agentCancel ends the run the request names.
 //
 // The cancel is idempotent: a run that has already settled is not an
-// error, and a run the session does not have is.
+// error, and a run the session does not have is. Only the run the
+// request names can end, so a cancel that arrives after that run
+// settled leaves the next run running.
 func (s *server) agentCancel(raw json.RawMessage) (any, *protocol.Error) {
 	var params protocol.CancelParams
 	if err := protocol.DecodeParams(raw, &params); err != nil {
@@ -531,8 +533,7 @@ func (s *server) agentCancel(raw json.RawMessage) (any, *protocol.Error) {
 	if params.RunID == "" {
 		return nil, invalidParams("the run id is required")
 	}
-	if entry.sess.ActiveRunID() == params.RunID {
-		entry.sess.Cancel(sourceCancelClient)
+	if entry.sess.CancelRun(params.RunID, sourceCancelClient) {
 		return map[string]any{}, nil
 	}
 	if _, settled := entry.sess.Result(params.RunID); settled {

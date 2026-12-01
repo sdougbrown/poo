@@ -192,6 +192,24 @@ func (s *recordingSink) count(name string) int {
 // than any fixed budget, so the cap is not a deadline the runner can outpace.
 const sinkWaitCap = 60 * time.Second
 
+// awaitSignal waits for the value or the close the test's own seam
+// sends, failing instead of hanging when it never comes.
+//
+// The signal comes from the goroutine the test is driving, so the cap is
+// the hang guard, not a deadline: a signal that never comes is a strand
+// in the session, and the failure says which signal it was.
+func awaitSignal[T any](t *testing.T, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(sinkWaitCap):
+		t.Fatalf("timed out waiting for %s", what)
+	}
+	var zero T
+	return zero
+}
+
 // waitRecords waits until the sink holds at least n records named
 // name, on the sink's own signal rather than a poll.
 //

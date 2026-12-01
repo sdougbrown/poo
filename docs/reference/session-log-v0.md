@@ -761,7 +761,21 @@ is written whatever the decision was.
 
 ## `run.settled`
 
-The end of a run. It is the last record of a run.
+The end of a run. The run's outcome is recorded and the session is idle
+before the event goes out, so a client may prompt again at once. A store
+failure breaks the session instead: the outcome may not exist, and a
+prompt returns the broken-session error.
+
+This record is the last record of a run only when the run dropped no
+input. The `input.dropped` records of the inputs that never reached the
+model follow it, and those records precede the next run's `run.started`.
+They are the only records the run's end orders.
+
+A background job the run started can outlive it: `detail.jobs_running`
+lists the jobs still running when the run settled. Each one's `job.ended`
+record follows this one, whenever the job ends, so it can land among a
+later run's records. It carries the `run_id` of the run that started the
+job, not the run that is going when it lands.
 
 | Field | Type | Meaning |
 |---|---|---|

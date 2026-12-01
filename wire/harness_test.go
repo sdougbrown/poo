@@ -384,9 +384,9 @@ func (h *harness) initialize() protocol.InitializeResult {
 
 // awaitState waits until the session reports a state.
 //
-// The run.settled event reaches the client before the session's state
-// retires to settled, so a test that asserts on the state after the
-// event waits for the state itself.
+// A run's end is committed before its run.settled event goes out, so a
+// test that reads the state after the event sees the run's last state;
+// the wait covers a read that arrives with the settle still under way.
 func (h *harness) awaitState(t *testing.T, sessionID, want string) {
 	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
