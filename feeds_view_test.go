@@ -180,8 +180,15 @@ func TestSubscriptionCapacityIgnoresViewFeeds(t *testing.T) {
 
 // TestARestoredSubscriptionWhoseTargetChangedIsNotReplayed verifies that a
 // durable session does not replay a persisted subscription when that feed's
-// target changed to view in the new opening.
+// target changed to view in the new opening: the instance gets no live row and
+// no feed record, and the profile's declaration of the feed is reported missing
+// because only model feeds answer it.
 func TestARestoredSubscriptionWhoseTargetChangedIsNotReplayed(t *testing.T) {
+	const (
+		feedName = "inbox"
+		scope    = "url=https://example.test/inbox"
+		instance = "inbox:url=https://example.test/inbox"
+	)
 	tool := &resumeTool{name: "echo"}
 	dir := writeResumeLog(t,
 		resumeHeader(t, tool),
@@ -189,20 +196,23 @@ func TestARestoredSubscriptionWhoseTargetChangedIsNotReplayed(t *testing.T) {
 		userMessage("r1", 0, "watch the inbox"),
 		assistantCall("r1", 1, poo.ContentBlock{Kind: poo.ContentText, Text: "watching"}),
 		&poo.FeedSubscribedRecord{
-			RecordMeta: poo.NewRecordMetaFrom("feed.subscribed", poo.FeedOrigin("inbox")),
-			Feed:       "inbox",
-			Instance:   "inbox",
+			RecordMeta: poo.NewRecordMetaFrom("feed.subscribed", poo.FeedOrigin(instance)),
+			Feed:       feedName,
+			Instance:   instance,
+			Scope:      scope,
 		},
 	)
 	store := resumeStore(t, dir)
 	tr := scripted([]fakeResponse{{text: "done"}})
+	opts := resumeOptions(t, tr, tool)
+	opts.Profiles = []poo.Profile{{Name: "code", Feeds: []string{feedName}}}
 	viewSpec := poo.FeedSpec{
-		Name:   "inbox",
+		Name:   feedName,
 		Kind:   poo.FeedKindState,
 		Target: []string{poo.FeedTargetView},
 		Run:    waitingFeed,
 	}
-	resumed := resumeDurable(t, store, resumeOptions(t, tr, tool), poo.WithFeeds(viewSpec))
+	resumed := resumeDurable(t, store, opts, poo.WithFeeds(viewSpec))
 	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
 		t.Fatalf("resuming the run: %v", err)
 	}
@@ -211,9 +221,19 @@ func TestARestoredSubscriptionWhoseTargetChangedIsNotReplayed(t *testing.T) {
 	if jobs := resumed.Session.Jobs(); len(jobs) != 0 {
 		t.Errorf("Jobs() = %+v, want empty (subscription not replayed as model feed)", jobs)
 	}
+	if row, exists := resumed.Session.LiveState().Feeds[string(poo.FeedOrigin(instance))]; exists {
+		t.Errorf("the scoped instance has a live row %+v, want none: a view feed has no subscription", row)
+	}
 	recs := readResumeLog(t, dir, "s1")
 	if starts := namedRecords(recs, "feed.started"); len(starts) != 0 {
 		t.Errorf("log has %d feed.started records, want 0", len(starts))
+	}
+	if subs := namedRecords(recs, "feed.subscribed"); len(subs) != 1 {
+		t.Errorf("log has %d feed.subscribed records, want the 1 the log was written with", len(subs))
+	}
+	warning := poo.MissingFeedWarning("code", feedName)
+	if !slices.Contains(resumed.Restored.Warnings, warning) {
+		t.Errorf("restore warnings = %q, want %q: a view feed does not answer a profile's declaration", resumed.Restored.Warnings, warning)
 	}
 }
 
