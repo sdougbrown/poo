@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/sdougbrown/poo"
@@ -36,40 +37,13 @@ func TestConfigurePublishesOnce(t *testing.T) {
 	}
 	before := sess.LiveState()
 
-	// Watch every revision published while Configure runs so an intermediate
-	// reset to "off" cannot slip past unnoticed.
-	stop := make(chan struct{})
-	seen := make(chan []poo.LiveState, 1)
-	go func() {
-		var states []poo.LiveState
-		for {
-			rev, ch := sess.LiveStateChanged()
-			if rev > before.Rev {
-				snap := sess.LiveState()
-				if len(states) == 0 || states[len(states)-1].Rev != snap.Rev {
-					states = append(states, snap)
-				}
-			}
-			select {
-			case <-ch:
-			case <-stop:
-				seen <- states
-				return
-			}
-		}
-	}()
-
 	configured, err := srv.Configure(ctx, sess, protocol.ConfigureParams{
 		Models:    &protocol.ModelRoles{Chat: "sharp-model"},
 		Reasoning: "medium",
 	})
 	if err != nil {
-		close(stop)
-		<-seen
 		t.Fatalf("combined configure failed: %v", err)
 	}
-	close(stop)
-	observed := <-seen
 
 	after := sess.LiveState()
 	if after.Rev != before.Rev+1 {
@@ -81,11 +55,6 @@ func TestConfigurePublishesOnce(t *testing.T) {
 	}
 	if after.Model.Chat != "sharp-model" || after.Model.Reasoning != "medium" {
 		t.Errorf("live state model = %+v, want chat=sharp-model reasoning=medium", after.Model)
-	}
-	for _, snap := range observed {
-		if snap.Model.Reasoning == "off" {
-			t.Errorf("observed intermediate reset reasoning %q at rev %d", snap.Model.Reasoning, snap.Rev)
-		}
 	}
 
 	// A no-op configure publishes no new revision.
@@ -131,8 +100,8 @@ func TestServerConfigurePartialFailurePublishesAppliedPrefix(t *testing.T) {
 		},
 		Reasoning: "medium",
 	})
-	if err == nil {
-		t.Fatal("server.Configure succeeded with unknown decider, want error")
+	if !errors.Is(err, poo.ErrUnknownModel) {
+		t.Fatalf("server.Configure error = %v, want %v", err, poo.ErrUnknownModel)
 	}
 	after := sess.LiveState()
 	if after.Rev != before.Rev+1 {
@@ -141,13 +110,22 @@ func TestServerConfigurePartialFailurePublishesAppliedPrefix(t *testing.T) {
 	if after.Model.Chat != "sharp-model" {
 		t.Errorf("model.chat = %q, want sharp-model", after.Model.Chat)
 	}
-	var changed int
+	if after.Model.Reasoning != "" {
+		t.Errorf("live model.reasoning = %q, want empty (medium must not apply)", after.Model.Reasoning)
+	}
+	if got := sess.ReasoningLevel(); got != "" {
+		t.Errorf("ReasoningLevel() = %q, want empty (medium must not apply)", got)
+	}
+	var changedEvents []poo.Event
 	for _, ev := range sess.Events() {
 		if ev.Name == poo.EventModelsChanged {
-			changed++
+			changedEvents = append(changedEvents, ev)
 		}
 	}
-	if changed != 1 {
-		t.Errorf("models_changed events = %d, want 1", changed)
+	if len(changedEvents) != 1 {
+		t.Fatalf("models_changed events = %d, want 1", len(changedEvents))
+	}
+	if changedEvents[0].Payload["from"] != "chat-model" || changedEvents[0].Payload["to"] != "sharp-model" {
+		t.Errorf("models_changed payload = %+v, want from=chat-model to=sharp-model", changedEvents[0].Payload)
 	}
 }
