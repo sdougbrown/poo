@@ -862,8 +862,10 @@ func (p *process) Wait() (int, error) {
 		case p.status.Exit != nil:
 			p.code = *p.status.Exit
 		default:
+			// The helper reported nothing about the command's wait, so
+			// the signal is unknown: the wrapper's own status is not the
+			// command's and would name whatever took the wrapper.
 			p.code = exitCode(p.cmd)
-			p.signal = pooexec.WaitSignal(p.cmd.ProcessState)
 		}
 		p.exited = true
 		p.mu.Unlock()
