@@ -520,6 +520,12 @@ func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
 		t.Fatalf("session/close: %+v", rerr)
 	}
 	h.close()
+	// The harness records the lines it read while a call waited for its
+	// answer. Drain what the server wrote after the last one, to EOF, so the
+	// scan below reads the whole stream and not a prefix of it.
+	for line := range h.lines {
+		h.recordLine(line)
+	}
 
 	// Check the wire log: no notification (event or hint) may contain the state value.
 	for _, line := range h.rawLines {
@@ -530,6 +536,29 @@ func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
 		if envelope.Method != "" && strings.Contains(line, sentinel) {
 			t.Errorf("wire notification (%s) leaked state value: %s", envelope.Method, line)
 		}
+	}
+
+	// The scan below is only evidence if the session wrote its log at all:
+	// one file must hold the header, and the state value must not be in any.
+	header := ""
+	err = filepath.WalkDir(sessionDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || header != "" {
+			return err
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		if strings.Contains(string(data), created.SessionID) {
+			header = path
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walking sessionDir for the header: %v", err)
+	}
+	if header == "" {
+		t.Fatalf("no record file in %s holds the session header: the scan has nothing to read", sessionDir)
 	}
 
 	// Check the record log on disk: no file in sessionDir may contain the state value.
