@@ -17,6 +17,10 @@ type Observation struct {
 	ExitCode *int
 	// TimedOut reports that the command hit its timeout.
 	TimedOut bool
+	// Signal names the signal that terminated the process (for example
+	// "SIGKILL"), empty when the process exited normally, timed out, or
+	// was cancelled.
+	Signal string
 	// Output is what the command wrote to stdout.
 	Output string
 	// Stderr is what the command wrote to stderr. It is empty when the
@@ -66,6 +70,9 @@ func Envelope(o Observation) (string, json.RawMessage) {
 	fields := []field{
 		{Key: EnvelopeReturncode, Value: code},
 		{Key: EnvelopeTimedOut, Value: o.TimedOut},
+	}
+	if o.Signal != "" {
+		fields = append(fields, field{Key: EnvelopeSignal, Value: o.Signal})
 	}
 
 	// The two streams share the cap, so one command's observation keeps

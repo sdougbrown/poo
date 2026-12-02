@@ -15,6 +15,9 @@ type result struct {
 	// exitCode is the command's exit status, nil when the process was
 	// killed by a signal.
 	exitCode *int
+	// signal is the signal that killed the process on its own (for
+	// example "SIGKILL"), empty on normal exit, timeout, or cancellation.
+	signal string
 	// timedOut reports that the command hit its timeout.
 	timedOut bool
 	// cancelled reports that the run's context ended the command.
@@ -92,6 +95,10 @@ func (t *Tool) run(ctx context.Context, command string, env poo.ToolEnv, timeout
 			res.timedOut = true
 		case errors.Is(runCtx.Err(), context.Canceled):
 			res.cancelled = true
+		}
+	} else if code < 0 {
+		if sp, ok := proc.(exec.SignaledProcess); ok {
+			res.signal = sp.Signal()
 		}
 	}
 	return res, nil

@@ -96,7 +96,7 @@ func TestCallRunsTheCLI(t *testing.T) {
 
 // TestAKilledCLIReportsNoReturncode covers the envelope's null: a
 // process that died by a signal has no exit status, and bash reports
-// null for it.
+// null for it. The observation names the signal, the way bash's does.
 func TestAKilledCLIReportsNoReturncode(t *testing.T) {
 	tool := cliregistry.NewCall(load(t, suicideManifest(t)))
 
@@ -111,6 +111,9 @@ func TestAKilledCLIReportsNoReturncode(t *testing.T) {
 	}
 	if code != nil {
 		t.Errorf("the return code is %v, want null: a killed process has no exit status", code)
+	}
+	if got, _ := obs[bash.EnvelopeSignal].(string); got != "SIGKILL" {
+		t.Errorf("the signal is %v, want SIGKILL: %q", obs[bash.EnvelopeSignal], res.Text)
 	}
 }
 

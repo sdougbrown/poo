@@ -51,6 +51,9 @@ func TestASignalDeathIsReportedTheSameWayByBothExecutors(t *testing.T) {
 			if rc := obs["returncode"]; rc != nil {
 				t.Errorf("the %s executor reports returncode %v, want null for a killed process", c.name, rc)
 			}
+			if sig, _ := obs[bash.EnvelopeSignal].(string); sig != "SIGKILL" {
+				t.Errorf("the %s executor reports signal %q, want SIGKILL", c.name, sig)
+			}
 			if !res.IsError {
 				t.Errorf("the %s executor does not report the killed command as an error", c.name)
 			}

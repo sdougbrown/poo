@@ -265,6 +265,31 @@ func TestATimeoutCarriesTheTimeoutHint(t *testing.T) {
 	}
 }
 
+func TestSignalFieldInEnvelope(t *testing.T) {
+	rendered, raw := bash.Envelope(bash.Observation{
+		Signal: "SIGKILL",
+		Output: "",
+		Cap:    100,
+	})
+	obs := observation(t, raw)
+	if got := text(obs, bash.EnvelopeSignal); got != "SIGKILL" {
+		t.Errorf("signal is %q, want SIGKILL", got)
+	}
+	if !strings.Contains(rendered, `"signal": "SIGKILL"`) {
+		t.Errorf("rendered envelope %q missing signal field", rendered)
+	}
+
+	code := 0
+	_, rawNormal := bash.Envelope(bash.Observation{
+		ExitCode: &code,
+		Output:   "ok\n",
+		Cap:      100,
+	})
+	if _, ok := observation(t, rawNormal)[bash.EnvelopeSignal]; ok {
+		t.Errorf("normal exit observation should omit signal")
+	}
+}
+
 // baselineEnvelope renders a single-stream observation the way bash's
 // envelope always has.
 func baselineEnvelope(o bash.Observation) (string, json.RawMessage) {

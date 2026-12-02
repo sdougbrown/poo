@@ -394,8 +394,28 @@ func TestAProcessKilledBySignalIsAnError(t *testing.T) {
 	if rc, ok := obs["returncode"]; ok && rc != nil {
 		t.Fatalf("returncode is %v, want null for a process killed by a signal", rc)
 	}
+	if sig, _ := obs[bash.EnvelopeSignal].(string); sig != "SIGKILL" {
+		t.Errorf("signal is %q, want SIGKILL", sig)
+	}
 	if !res.IsError {
 		t.Error("a process killed by a signal is not marked as an error")
+	}
+}
+
+func TestATimeoutOmitsSignal(t *testing.T) {
+	tool := &bash.Tool{Timeout: 100 * time.Millisecond}
+
+	res := call(t, tool, "sleep 10", poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: t.TempDir()},
+		Env:        os.Environ(),
+	})
+
+	obs := structured(t, res)
+	if timedOut, _ := obs[bash.EnvelopeTimedOut].(bool); !timedOut {
+		t.Fatalf("timed_out is %v, want true", obs[bash.EnvelopeTimedOut])
+	}
+	if _, ok := obs[bash.EnvelopeSignal]; ok {
+		t.Errorf("timeout observation should omit signal, got %v", obs[bash.EnvelopeSignal])
 	}
 }
 

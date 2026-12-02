@@ -755,6 +755,7 @@ type process struct {
 	// the sandbox's own process is reaped.
 	stopped bool
 	code    int
+	signal  string
 	err     error
 	// status is what the helper reported about the command's wait.
 	status statusReport
@@ -857,9 +858,13 @@ func (p *process) Wait() (int, error) {
 		case p.status.Signal != nil:
 			// A killed process has no exit code.
 			p.code = -1
+			p.signal = pooexec.SignalName(syscall.Signal(*p.status.Signal))
 		case p.status.Exit != nil:
 			p.code = *p.status.Exit
 		default:
+			// The helper reported nothing about the command's wait, so
+			// the signal is unknown: the wrapper's own status is not the
+			// command's and would name whatever took the wrapper.
 			p.code = exitCode(p.cmd)
 		}
 		p.exited = true
@@ -903,6 +908,14 @@ func (p *process) Stopped() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stopped
+}
+
+// Signal returns the terminating signal name, or "" when the command did
+// not die from a signal.
+func (p *process) Signal() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.signal
 }
 
 // Kill stops the sandbox.
