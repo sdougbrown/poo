@@ -269,6 +269,9 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		// A single-file call parses one file; walking the tree to filter
 		// every entry against it is a full-tree stat for nothing.
 		found, ok, blocked, gerr := processFile(p.file)
+		if len(found) > 0 {
+			rows = append(rows, found...)
+		}
 		if gerr != nil {
 			failed++
 		} else if blocked {
@@ -303,6 +306,12 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			return nil
 		}
 		found, ok, blocked, gerr := processFile(path)
+		if len(found) > 0 {
+			for i := range found {
+				found[i].candidate = true
+			}
+			rows = append(rows, found...)
+		}
 		if gerr != nil {
 			failed++
 			return nil
