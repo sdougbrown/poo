@@ -1,0 +1,78 @@
+package responses
+
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/provider/internal/support"
+	"github.com/sdougbrown/poo/provider/internal/transport"
+)
+
+// ShapeReasoning returns the request's reasoning control.
+//
+// The model info holds the rule. A Responses endpoint takes an effort level.
+// A model that controls its reasoning another way is a configuration error.
+// Its request would silently reason as much as it likes.
+//
+// The default names a request that carries no reasoning, and it sends none.
+// Off is spelled "none" here whatever word the model's catalog uses. The
+// subject names the endpoint in a failure, so the reader knows which
+// transport refused the setting.
+func ShapeReasoning(setting string, info poo.ModelInfo, subject, summary string) (*Reasoning, error) {
+	fields, err := info.ReasoningFields(setting)
+	if err != nil {
+		return nil, support.ConfigErrorf("%s", support.ReasonError(err))
+	}
+	effort := ""
+	off := false
+	for _, field := range fields {
+		if field.Path != poo.ReasoningPathEffort {
+			return nil, support.ConfigErrorf("%s takes an effort level, not %s", subject, field.Path)
+		}
+		value, ok := field.Value.(string)
+		if !ok {
+			return nil, support.ConfigErrorf("the reasoning effort %v is not a level", field.Value)
+		}
+		effort = value
+		off = slices.Contains(poo.ReasoningOffWords, effort)
+	}
+	if effort == "" {
+		return nil, nil
+	}
+	if off {
+		return &Reasoning{Effort: "none"}, nil
+	}
+	return &Reasoning{Effort: effort, Summary: summary}, nil
+}
+
+// ShapeTools returns the tools the request offers, in the order it sends
+// them.
+//
+// A Responses endpoint makes native tool calls only. A model that asks for
+// the tools to be described in the prompt is a configuration error: its calls
+// would never reach the wire. The subject names the endpoint in a failure.
+func ShapeTools(specs []poo.ToolSpec, mode, subject string) ([]Tool, error) {
+	switch mode {
+	case "none":
+		return nil, nil
+	case "native", "auto", "":
+	default:
+		return nil, support.ConfigErrorf("%s makes native tool calls, so %q is not a tools mode it serves", subject, mode)
+	}
+	out := make([]Tool, 0, len(specs))
+	for _, spec := range transport.SortedTools(specs) {
+		parameters := spec.Schema
+		if len(parameters) == 0 {
+			parameters = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		out = append(out, Tool{
+			Type:        "function",
+			Name:        spec.Name,
+			Description: spec.Description,
+			Parameters:  parameters,
+			Strict:      false,
+		})
+	}
+	return out, nil
+}

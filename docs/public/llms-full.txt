@@ -788,6 +788,12 @@ models:
 
 Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
 
+## Stream Watchdog
+
+Every server-sent event (SSE) transport — Chat Completions, Responses, and Anthropic Messages — runs two bounds on an open stream. The **byte idle** bound fails a stream that sends no bytes for two minutes. The **progress** bound fails a stream that sends no event for ten minutes, even while keep-alives keep bytes on the wire. SSE comments and Anthropic `ping` events are keep-alives; every other event restarts the bound.
+
+Either bound ends the attempt as a retryable network failure, which draws on the network budget above. A failure that arrives after the stream carried part of the answer cannot repeat the request. It becomes an interrupted stream, which the run continues in a new turn, up to two consecutive breaks. Neither bound takes settings or flags.
+
 ## Tool-Calling Modes (`tools_mode`)
 
 `tools_mode` controls how poo advertises tools and parses tool calls for a model:
@@ -807,7 +813,7 @@ When `tools_mode` is `text` or `auto`, the OpenAI Chat Completions text parser s
 
 # Providers & Auth
 
-`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions or Anthropic Messages.
+`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
 
 ## Credential Files & Resolution
 
@@ -874,7 +880,7 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | Provider | Sign-in command | Auth method / Env var | Wire API | Probed |
 | :--- | :--- | :--- | :--- | :--- |
 | `openai-codex` | `poo login codex` | OAuth (`chatgpt.com/backend-api`) | `responses` | No |
-| `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` | Yes |
+| `ollama-cloud` | `poo login ollama-cloud` | Key / `OLLAMA_API_KEY` | `chat_completions` (also `responses`, `anthropic_messages`) | Yes |
 | `deepseek` | `poo login deepseek` | Key / `DEEPSEEK_API_KEY` | `chat_completions` | Yes |
 | `baseten` | `poo login baseten` | Key / `BASETEN_API_KEY` | `chat_completions` | Yes |
 | `opencode` / `opencode-go` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `chat_completions` | Yes |
@@ -951,6 +957,18 @@ roles:
   chat: ollama-cloud/glm-5.3
 ```
 
+Models on the endpoint speak Chat Completions by default. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
+
+```yaml
+models:
+  ollama-cloud/gemma4:31b:
+    endpoint: ollama-cloud
+    model_id: gemma4:31b
+    api: responses # or anthropic_messages
+roles:
+  chat: ollama-cloud/gemma4:31b
+```
+
 ### DeepSeek (`deepseek`)
 
 ```sh
@@ -1024,7 +1042,7 @@ The built-in endpoint sets `instructions_per_question: true` (folding framing in
 
 ## Custom Endpoints
 
-Declare custom OpenAI-compatible or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
+Declare custom OpenAI-compatible, OpenAI Responses, or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
 
 ```yaml
 endpoints:
@@ -1036,6 +1054,10 @@ endpoints:
     api_key_env: GATEWAY_API_KEY
     session_header: x-session-id
     skip_probe: true
+  responses-gateway:
+    endpoint: https://gateway.example.com/openai/v1
+    api_key_env: GATEWAY_API_KEY
+    skip_probe: true
 
 models:
   local-qwen:
@@ -1046,6 +1068,10 @@ models:
     endpoint: anthropic-gateway
     model_id: claude-sonnet-4-5
     api: anthropic_messages
+  gateway-gpt:
+    endpoint: responses-gateway
+    model_id: gpt-6.1-sol
+    api: responses
 
 roles:
   chat: gateway-claude
@@ -1068,7 +1094,7 @@ Each model (or endpoint in a models file) selects its wire transport with `api`:
 
 - `chat_completions` (default when omitted) — OpenAI Chat Completions API.
 - `anthropic_messages` — Anthropic Messages API (content blocks, streaming tools, thinking signatures, effort/budget controls).
-- `responses` — OpenAI Responses API (used by the built-in `openai-codex` transport).
+- `responses` — OpenAI Responses API, stateless only. Any endpoint that serves `<base>/responses` with a bearer key can use it; the built-in `openai-codex` provider keeps its Codex-specific variant of the same API.
 
 See [Wire API Mapping](/reference/wire-api-mapping) for exact request/response field mappings across transports.
 
@@ -1127,7 +1153,7 @@ Select a profile with `--profile`, the top-level `profile` setting, or `session/
 
 Additional tools are attached automatically when applicable:
 
-- `jobs` and `cancel_job` are added by the core whenever a profile links a tool that supports background execution (such as `bash`).
+- `jobs`, `cancel_job`, and `subscribe_feed` are added by the core for its built-in timer feed and for any feed or background-capable tool the session offers.
 - `finish` is added when `finish.schema_file` is configured.
 
 ## Disabling tools globally
@@ -1321,10 +1347,11 @@ Most agent harnesses only move when a user types a prompt. `poo` can also run **
 
 ## What feeds are
 
-A feed is a source that runs beside a session and emits messages into it. Feeds come in two forms:
+A feed is a source that runs beside a session and emits messages into it. Feeds come in three forms:
 
-- **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor whose stdout carries one JSON message per line.
-- **MCP resource feeds** (declared in `mcp.json`'s `poo` block): subscriptions to an MCP server's `resources/subscribe` URI that drain updates into the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for server setup and relaunch behavior.
+- **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor. Their stdout carries one JSON message per line.
+- **MCP resource feeds** (declared in `mcp.json`'s `poo` block): subscriptions to an MCP server's `resources/subscribe` URI. They drain updates into the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for server setup and relaunch behavior.
+- **[Timer feed](#timer-feed-timer)** (built into the core): an optional feed the model starts with `subscribe_feed`. It is driven by a cron expression or a Go duration instead of a process.
 
 Every feed input is delivered to the model as untrusted outside input wrapped in a `<feed>` XML element:
 
@@ -1389,7 +1416,13 @@ Key fields:
 - Feed name: matches `^[a-z0-9][a-z0-9_-]*$` and must be unique across all loaded feed manifests and MCP resource feeds.
 - `command`: required argv array.
 - `description`: rendered in the jobs prompt so the model knows what each feed provides.
-- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Values may be literals, `env:NAME` (required, from the scrubbed host environment), `env?:NAME` (optional, omitted when absent from the scrubbed host environment), `session:id` (the session's native ID, preserved across resumes), or `scope:NAME` (for optional feeds). Unresolved required references fail the attempt before the command starts.
+- `env`: added on top of the CLI registry's benign environment variables (never inheriting variables scrubbed by `tools.env.scrub`). Each value takes one of these forms:
+  - A literal.
+  - `env:NAME`, required from the scrubbed host environment.
+  - `env?:NAME`, optional and omitted when absent from the scrubbed host environment.
+  - `session:id`, the session's native ID, preserved across resumes.
+  - `scope:NAME`, for optional feeds.
+  Unresolved required references fail the attempt before the command starts.
 - `max_pending`: caps undelivered queued inputs for the feed (default `16`). Past the cap, the oldest undelivered input is dropped unread.
 
 See the [Manifests Reference](/reference/manifests#feed-manifests) for the complete schema and validation rules.
@@ -1452,6 +1485,33 @@ How subscriptions work:
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
 - **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again).
+
+### Timer feed (`timer`)
+
+The core supplies an optional `timer` feed. It is not declared in a manifest: every session offers it, and the model starts an instance with `subscribe_feed`.
+
+```json
+{"feed": "timer", "scope": {"schedule": "*/5 * * * *"}}
+```
+
+The required `schedule` scope takes one of two forms:
+
+- A five-field cron expression: `minute hour day-of-month month day-of-week`.
+- A Go duration of at least one second, such as `5m` or `1h30m`.
+
+Cron fields are numeric. Each accepts `*`, a number, a list, a range, and a step: `*/5`, `1,3,5`, `9-17`, and `9-17/2`. Day of week is 0–6 with 0 for Sunday; 7 also means Sunday. When both day-of-month and day-of-week are restricted, either one matches. Cron uses the host's local time.
+
+Each tick delivers one input:
+
+```xml
+<feed name="timer[schedule=5m]">timer fired at 2026-12-01T12:05:00Z (schedule: 5m)</feed>
+```
+
+The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores it.
+
+The name `timer` is reserved. A feed manifest or MCP resource feed that uses it is refused when the session is built.
+
+The timer only wakes the model. It does not run a check or a command. To wake only when a condition holds, use a command feed whose script checks the condition before it prints. Or use a feed whose [command filter](#command-filter-external-script) drops the records that do not match.
 
 ## Filtering before delivery
 
@@ -3007,6 +3067,8 @@ Automatically registered by the core whenever a session has backgroundable tools
 - `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
 
+The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds.
+
 ---
 
 ## Background jobs
@@ -3024,7 +3086,14 @@ Any tool that allows background execution — `bash`, `call_cli` (and promoted C
 }
 ```
 
-A `bash` command that ends in a bare `&` is the same request, so `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead: a compound body (`{ …; } &`, `( … ) &`, `for`/`if`/`while … &`), a negation (`! cmd &`, whose `!` bash would drop), a `coproc`, a nested `&`, a here-document, or a `nohup`/`disown` prefix. `setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call, and a job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
+A `bash` command that ends in a bare `&` is the same request. For example, `go test ./... &` starts the job too; the `&` is dropped from the command the job runs. The shorthand takes a single list (a pipeline or `&&` chain is fine, and so is a `time` prefix). These are refused with the guidance to use `"background": true` instead:
+
+- A compound body (`{ …; } &`, `( … ) &`, or `for`/`if`/`while … &`).
+- A negation (`! cmd &`), whose `!` bash would drop.
+- A `coproc`, a nested `&`, or a here-document.
+- A `nohup` or `disown` prefix.
+
+`setsid` gets different advice: it leaves the process group, so it is the one shape that can outlive a foreground call. A job would tear it down like any other call — drop the `&` and detach it with `setsid` instead.
 
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
@@ -4163,7 +4232,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | Method | Purpose | Key behavior |
 |---|---|---|
 | `run/prompt` | Start a new run | Requires `session_id` and `text` (optional `delivered` metadata). Returns `{"run_id": "..."}` immediately; watch progress via `event` notifications or `run/inspect`. A session accepts a new prompt as soon as the previous run's `run.settled` is emitted. By then the run's outcome is recorded and the session is idle. A store failure breaks the session instead, and the prompt is refused. `busy` means another run is still active. The run's `input.dropped` notifications follow its `run.settled`, before the next run's `run.started`. |
-| `run/message` | Send input to an active run | Requires `session_id` and `text`. `mode` is `"steer"` (default), `"interrupt"`, or `"follow_up"`. Returns `{"input_id": "..."}`. |
+| `run/message` | Send input to an active run | Requires `session_id` and `text`. `mode` is `"steer"` (default), `"interrupt"`, or `"follow_up"`. Returns `{"input_id": "..."}`. An input that reaches the model is reported by `input.delivered`, which precedes the run's own `run.settled`. |
 | `run/inspect` | Poll events and optionally wait for settle | Accepts `after_seq` and optional `wait: {"until": "settled", "run_id": "...", "timeout_ms": ...}` (default 30s). Returns `events`, `next_seq`, `has_more`, `state`, and `settled` or `timed_out: true`. |
 | `run/cancel` | Cancel an active run | Requires `session_id` and `run_id`. Idempotent for already-settled runs; returns `run_not_found` for unknown IDs. |
 | `run/background` | Move a live tool call to a background job | Requires `session_id`, `run_id`, and `handle`. Returns `{"job": "..."}` or `call_not_backgroundable`. |
@@ -4493,6 +4562,7 @@ Unless the settings file assigns a `chat` role, `--endpoint`, `--model-id`, and 
 | `--working-dir` | string | current directory | Working directory for tools (must exist). |
 | `--executor` | string | `local` | Bash tool executor: `local` or `bwrap`. |
 | `--project-prompt` | bool | `false` | Include the working directory's `AGENTS.md` (or `CLAUDE.md`) in the system prompt. |
+| `--prompt-file` | string | — | Read the prompt from a file instead of positional arguments. |
 | `--timeout` | duration | — | Wall-clock context deadline for the run, e.g. `5m`. |
 | `--no-wait-jobs` | bool | `false` | Exit at the first settle instead of waiting for background jobs; running jobs stop on close. |
 
@@ -5391,7 +5461,7 @@ When a models file has a top-level `providers` key (or is a `models.json` writte
 | pi field | poo mapping / rule |
 | :--- | :--- |
 | `providers.<name>.baseUrl` | `endpoint` |
-| `providers.<name>.api` | `""` or `openai-completions` → default (`chat_completions`); `anthropic-messages` → `anthropic_messages`; `openai-codex-responses` → `responses` (allowed **only** for provider `openai-codex`). Any other API name is refused. |
+| `providers.<name>.api` | `""` or `openai-completions` → default (`chat_completions`); `anthropic-messages` → `anthropic_messages`; `openai-codex-responses` → `responses` (pi's name for the Responses API, accepted only under the `openai-codex` provider). Any other API name is refused. poo's own settings accept `responses` on any endpoint. |
 | `providers.<name>.apiKey` | `$VAR` → `api_key_env: VAR`. Values starting with `!` (shell commands) are ignored. Literal keys are copied into `settings.Endpoints[<name>]` (never stored in the catalog layer) unless `settings.yaml` already defines that endpoint. If empty or ignored, poo checks the resolved auth file for an `api_key` entry under `<name>`. |
 | `models[].id` | `model_id` (and `<provider>/<id>` catalog name) |
 | `models[].input` | `inputs` (validated against `text`, `image`, `audio`) |
@@ -5554,6 +5624,8 @@ Validation rules:
 - Feed names must match `^[a-z0-9][a-z0-9_-]*$` and cannot collide with another feed manifest or an MCP resource feed.
 - A `scope` block on a non-optional feed fails load.
 - A `scope:NAME` reference in `env` must name a declared field in `scope`.
+
+The name `timer` is reserved for the core's optional [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer). A manifest feed or MCP resource feed **named** `timer` fails the build: one origin has to mean one feed.
 
 For stdout line format, filter runtime behavior, and `subscribe_feed`, see [Feeds & Daemon](/capabilities/feeds-and-daemon).
 
@@ -6873,12 +6945,10 @@ These are deliberate, and they are not gaps in the model:
   its own block, and its place on the wire belongs to the API. Chat Completions
   takes one only in a user message, so this transport sends the tool message
   and then a user message carrying the parts: `image_url` for an image, and
-  `input_audio` with the base64 and a `wav` or `mp3` format for audio. No
-  Responses or Messages transport ships here; when one does, its own field
-  takes the block without the extra message, since the Responses API names
-  `input_image` and `input_audio` inside the tool result's output. The Messages
-  API has no audio block, so a Messages transport carries images and refuses
-  audio.
+  `input_audio` with the base64 and a `wav` or `mp3` format for audio. A
+  Responses transport names `input_image` and `input_audio` inside the tool
+  result's output. The Messages API has no audio block, so the Messages
+  transport carries images and refuses audio.
 - **The cache-write token count** (Anthropic's
   `cache_creation_input_tokens`) has no field: the plan's usage record names
   `input_tokens`, `output_tokens`, `cache_read_tokens` and `ttft_ms`, and

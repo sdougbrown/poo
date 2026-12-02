@@ -22,11 +22,14 @@ type Request struct {
 	Input             []json.RawMessage `json:"input"`
 	Tools             []Tool            `json:"tools,omitempty"`
 	ToolChoice        string            `json:"tool_choice,omitempty"`
-	ParallelToolCalls bool              `json:"parallel_tool_calls"`
+	ParallelToolCalls bool              `json:"parallel_tool_calls,omitempty"`
 	Reasoning         *Reasoning        `json:"reasoning,omitempty"`
 	Text              *Text             `json:"text,omitempty"`
 	Include           []string          `json:"include,omitempty"`
 	PromptCacheKey    string            `json:"prompt_cache_key,omitempty"`
+	MaxOutputTokens   int               `json:"max_output_tokens,omitempty"`
+	Temperature       *float64          `json:"temperature,omitempty"`
+	TopP              *float64          `json:"top_p,omitempty"`
 	Store             bool              `json:"store"`
 	Stream            bool              `json:"stream"`
 }

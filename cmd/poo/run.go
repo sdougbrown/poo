@@ -65,6 +65,8 @@ type runOptions struct {
 	// noWaitJobs exits at the first settle, and the running jobs stop
 	// through the session's close.
 	noWaitJobs bool
+	// promptFile reads the prompt from a file instead of positional args.
+	promptFile string
 }
 
 // runFlagSpecs declares the flags of `poo run`: the endpoint, then the
@@ -83,6 +85,7 @@ func runFlagSpecs() []clicontract.Flag {
 	specs = append(specs, toolFlagSpecs()...)
 	specs = append(specs, projectPromptFlagSpecs()...)
 	return append(specs,
+		clicontract.Flag{Name: "prompt-file", Kind: clicontract.String, Usage: "Read the prompt from a file instead of positional arguments"},
 		clicontract.Flag{Name: "timeout", Kind: clicontract.Duration, Usage: "The wall-clock limit for the run, e.g. 5m"},
 		clicontract.Flag{Name: "no-wait-jobs", Kind: clicontract.Bool, Usage: "Exit at the first settle; the running jobs stop through the session's close"},
 	)
@@ -106,6 +109,7 @@ func (o *runOptions) bind(inv clicontract.Invocation) {
 	o.projectPrompt = inv.Bools["project-prompt"]
 	o.timeout = inv.Durations["timeout"]
 	o.noWaitJobs = inv.Bools["no-wait-jobs"]
+	o.promptFile = inv.Flags["prompt-file"]
 }
 
 // handleRun executes `poo run`.
@@ -113,6 +117,11 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	var o runOptions
 	o.bind(inv)
 	if err := o.validate(inv.Args); err != nil {
+		fmt.Fprintf(stderr, "poo run: %v\n", err)
+		return exit{usageExitCode}
+	}
+	promptText, err := o.resolvePrompt(inv.Args)
+	if err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{usageExitCode}
 	}
@@ -242,7 +251,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	defer close(finished)
 	go watchInterrupts(interrupts, stop, sess.Close, finished, exitProcess)
 
-	runID, err := sess.Prompt(ctx, strings.Join(inv.Args, " "))
+	runID, err := sess.Prompt(ctx, promptText)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{operationalExitCode}
@@ -396,10 +405,33 @@ func (o *runOptions) validate(rest []string) error {
 	if o.contextKeepRecent < 0 {
 		return errors.New("--context-keep-recent must not be negative")
 	}
-	if len(rest) == 0 {
+	if o.promptFile != "" && len(rest) > 0 {
+		return errors.New("--prompt-file cannot be combined with positional prompt arguments")
+	}
+	if o.promptFile == "" && len(rest) == 0 {
 		return errors.New("a prompt is required")
 	}
 	return nil
+}
+
+// resolvePrompt returns the prompt text from --prompt-file or positional args.
+func (o *runOptions) resolvePrompt(rest []string) (string, error) {
+	if o.promptFile == "" {
+		return strings.Join(rest, " "), nil
+	}
+	path, err := config.ResolveSettingPath("", o.promptFile)
+	if err != nil {
+		return "", fmt.Errorf("--prompt-file: %w", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("--prompt-file: %w", err)
+	}
+	text := string(data)
+	if strings.TrimSpace(text) == "" {
+		return "", errors.New("--prompt-file is empty")
+	}
+	return text, nil
 }
 
 // contextStrategies are the strategy names --context-strategy accepts.

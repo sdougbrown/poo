@@ -91,6 +91,8 @@ type Reader struct {
 	usage *poo.UsageReport
 	// usageSent reports that the usage report has been produced.
 	usageSent bool
+	// progress restarts the stream's progress bound.
+	progress support.Progress
 	// calls holds the tool calls the blocks have made so far, by the index
 	// of the block that carries them, so the arguments a call accumulates
 	// stay with the call they belong to.
@@ -107,12 +109,13 @@ type Reader struct {
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream) *Reader {
 	return &Reader{
-		closer: support.Closer{Body: stream.Body, Cancel: stream.Cancel},
-		frames: support.NewFrames(support.SSEScanner(stream.Reader)),
-		ctx:    stream.Context,
-		parent: stream.Parent,
-		ttft:   stream.TTFT,
-		calls:  map[int]*poo.ToolCallDelta{},
+		closer:   support.Closer{Body: stream.Body, Cancel: stream.Cancel},
+		frames:   support.NewFrames(support.SSEScanner(stream.Reader)),
+		ctx:      stream.Context,
+		parent:   stream.Parent,
+		ttft:     stream.TTFT,
+		progress: stream.Progress,
+		calls:    map[int]*poo.ToolCallDelta{},
 	}
 }
 
@@ -145,6 +148,11 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 		if ev, ok := support.Take(&r.pending); ok {
 			return ev, nil
 		}
+		// The message named its own end, so the stream is over whether or
+		// not the endpoint closes the connection behind it.
+		if r.done {
+			return r.close()
+		}
 	}
 }
 
@@ -156,6 +164,11 @@ func (r *Reader) dispatch(payload []byte) error {
 	var event streamEvent
 	if err := json.Unmarshal(payload, &event); err != nil {
 		return nil
+	}
+	// A ping is the endpoint's keep-alive, so it is the one event that
+	// leaves the progress bound running.
+	if event.Type != "ping" {
+		r.progress.Mark()
 	}
 	switch event.Type {
 	case "error":

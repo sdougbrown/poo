@@ -8,5 +8,5 @@ Feeds you can start:
 - A prompt is the question the decision model is asked about each message, and it replaces the feed's own question while it is set. An empty prompt clears it.
 - A feed whose manifest runs a filter command takes no prompt, and neither does a session with no decision model.
 {{range .OptionalFeeds}}- {{.Name}}{{with .Description}}: {{.}}{{end}}
-{{with .Scope}}  Its scope is {{range $i, $field := .}}{{if $i}}, {{end}}{{$field.Name}}{{with $field.Pattern}} ({{.}}){{end}}{{end}}.
+{{with .Scope}}  The subscription supplies the scope field{{if gt (len .) 1}}s{{end}} {{range $i, $field := .}}{{if $i}}, {{end}}{{$field.Name}}{{with .Description}}: {{.}}{{end}}{{with .Pattern}} (must match {{.}}){{end}}{{end}}.
 {{end}}{{end}}

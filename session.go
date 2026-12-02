@@ -187,6 +187,10 @@ type Session struct {
 	// settleSeam is the seam a settled run's finalization holds at. It is
 	// nil unless a test installs one.
 	settleSeam func()
+	// deliveredSeam is the seam a delivery holds at once its message is in
+	// the view and its event is published. It is nil unless a test installs
+	// one.
+	deliveredSeam func()
 	// jobQueued is signalled when a job result is queued.
 	jobQueued chan struct{}
 	// jobCtx is the session's job context. The jobs run under it, so

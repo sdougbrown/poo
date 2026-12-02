@@ -120,8 +120,15 @@ HOST_CA_PATHS = (
 
 
 def host_ca_bundle() -> Path | None:
-    """The host's CA bundle, uploaded into each task image and merged with the image's own bundle when present."""
-    for candidate in HOST_CA_PATHS:
+    """The host's CA bundle, merged with the image's own bundle when present.
+
+    POO_CA_BUNDLE overrides which host-side file plays the host's part —
+    e.g. a copy with an egress-interception root appended, which the host's
+    own store cannot contain when the sandbox intercepts TLS.
+    """
+    for candidate in (os.environ.get("POO_CA_BUNDLE"), *HOST_CA_PATHS):
+        if not candidate:
+            continue
         path = Path(candidate)
         if path.is_file() and os.access(path, os.R_OK):
             return path
@@ -608,8 +615,10 @@ class PooAgent(BaseAgent):
         """Execute `poo run` inside the container and populate Harbor's AgentContext."""
         self.logs_dir.mkdir(parents=True, exist_ok=True)
 
-        # Write the instruction to a file and upload it so arbitrarily large or
-        # quote-heavy task prompts never hit ARG_MAX or shell-quoting edge cases.
+        # Write the instruction to a file and upload it, then pass it via
+        # --prompt-file so large/quote-heavy prompts never hit ARG_MAX and the
+        # prompt text never appears in poo's /proc/<pid>/cmdline (where an
+        # agent's `pkill -f` matching a filename in the prompt would kill poo).
         local_instruction = self.logs_dir / "instruction.txt"
         local_instruction.write_text(instruction, encoding="utf-8")
         container_instruction = self._container_instruction_path()
@@ -618,9 +627,8 @@ class PooAgent(BaseAgent):
             target_path=container_instruction,
         )
 
-        cmd_args = self.build_run_args()
-        quoted_cmd = " ".join(shlex.quote(arg) for arg in cmd_args)
-        shell_cmd = f'{quoted_cmd} -- "$(cat {shlex.quote(container_instruction)})"'
+        cmd_args = [*self.build_run_args(), "--prompt-file", container_instruction]
+        shell_cmd = " ".join(shlex.quote(arg) for arg in cmd_args)
 
         result = await environment.exec(
             command=shell_cmd,

@@ -112,7 +112,7 @@ When a models file has a top-level `providers` key (or is a `models.json` writte
 | pi field | poo mapping / rule |
 | :--- | :--- |
 | `providers.<name>.baseUrl` | `endpoint` |
-| `providers.<name>.api` | `""` or `openai-completions` → default (`chat_completions`); `anthropic-messages` → `anthropic_messages`; `openai-codex-responses` → `responses` (allowed **only** for provider `openai-codex`). Any other API name is refused. |
+| `providers.<name>.api` | `""` or `openai-completions` → default (`chat_completions`); `anthropic-messages` → `anthropic_messages`; `openai-codex-responses` → `responses` (pi's name for the Responses API, accepted only under the `openai-codex` provider). Any other API name is refused. poo's own settings accept `responses` on any endpoint. |
 | `providers.<name>.apiKey` | `$VAR` → `api_key_env: VAR`. Values starting with `!` (shell commands) are ignored. Literal keys are copied into `settings.Endpoints[<name>]` (never stored in the catalog layer) unless `settings.yaml` already defines that endpoint. If empty or ignored, poo checks the resolved auth file for an `api_key` entry under `<name>`. |
 | `models[].id` | `model_id` (and `<provider>/<id>` catalog name) |
 | `models[].input` | `inputs` (validated against `text`, `image`, `audio`) |

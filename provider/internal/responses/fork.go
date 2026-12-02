@@ -73,6 +73,96 @@ func AppendInput(body []byte, appended []poo.Message, reads Modalities) ([]byte,
 	return transport.EncodeObject(payload, order), nil
 }
 
+// WithMaxOutputTokens replaces the body's output limit.
+//
+// The fork re-sends the snapshot's fields, but the caller's limit is the room
+// the next answer has. A body that carries no limit gains one. A maxTokens of
+// zero leaves the body alone, so a caller that computed none keeps the
+// snapshot's own.
+func WithMaxOutputTokens(body []byte, maxTokens int) ([]byte, error) {
+	if maxTokens <= 0 {
+		return body, nil
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, &poo.ProviderError{
+			Kind:    poo.ProviderKindInvalidRequest,
+			Message: "the request snapshot does not hold a JSON body",
+		}
+	}
+	raw, err := json.Marshal(maxTokens)
+	if err != nil {
+		return nil, &poo.ProviderError{
+			Kind:    poo.ProviderKindInvalidRequest,
+			Message: "the output limit does not encode",
+		}
+	}
+	payload["max_output_tokens"] = raw
+	order, err := transport.JSONKeyOrder(body)
+	if err != nil {
+		return nil, err
+	}
+	order = transport.WithKeys(order, payload, []string{"max_output_tokens"})
+	return transport.EncodeObject(payload, order), nil
+}
+
+// WithJSONFormat asks the endpoint for a JSON object as the answer.
+//
+// The fork's response format rides the request's text field, so the prefix the
+// endpoint cached is untouched. A snapshot that already names a format the
+// transport cannot preserve is refused. The caller asks again without the JSON
+// ask, the way the pointer strategy retries.
+func WithJSONFormat(body []byte) ([]byte, error) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, &poo.ProviderError{
+			Kind:    poo.ProviderKindInvalidRequest,
+			Message: "the request snapshot does not hold a JSON body",
+		}
+	}
+	format := json.RawMessage(`{"type":"json_object"}`)
+	raw, ok := payload["text"]
+	if !ok {
+		payload["text"] = json.RawMessage(`{"format":{"type":"json_object"}}`)
+	} else {
+		var text map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return nil, &poo.ProviderError{
+				Kind:    poo.ProviderKindInvalidRequest,
+				Message: "the request snapshot's text field is not an object",
+			}
+		}
+		if text == nil {
+			text = map[string]json.RawMessage{}
+		}
+		if existing, ok := text["format"]; ok {
+			var named struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(existing, &named) == nil && named.Type == "json_object" {
+				return body, nil
+			}
+			return nil, &poo.ProviderError{
+				Kind:    poo.ProviderKindInvalidRequest,
+				Message: "the request snapshot already names a response format the JSON ask cannot replace",
+			}
+		}
+		text["format"] = format
+		order, err := transport.JSONKeyOrder(raw)
+		if err != nil {
+			return nil, err
+		}
+		order = transport.WithKeys(order, text, []string{"format"})
+		payload["text"] = transport.EncodeObject(text, order)
+	}
+	order, err := transport.JSONKeyOrder(body)
+	if err != nil {
+		return nil, err
+	}
+	order = transport.WithKeys(order, payload, []string{"text"})
+	return transport.EncodeObject(payload, order), nil
+}
+
 // WithoutTools rewrites the body's tool choice to none, so the fork's
 // ask cannot be answered with work. A body that carries no tools is
 // returned unchanged.

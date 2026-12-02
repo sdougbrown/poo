@@ -104,7 +104,7 @@ func TestAnOptionalFeedWaitsForASubscription(t *testing.T) {
 	if !strings.Contains(prompt, "git-feedback: Feedback on one repository's pull requests.") {
 		t.Errorf("the prompt does not describe the optional feed:\n%s", prompt)
 	}
-	if !strings.Contains(prompt, `Its scope is url (^https://.*$)`) {
+	if !strings.Contains(prompt, `The subscription supplies the scope field url (must match ^https://.*$)`) {
 		t.Errorf("the prompt does not name the scope field:\n%s", prompt)
 	}
 	// The feed does not run, so the section that lists the feeds a

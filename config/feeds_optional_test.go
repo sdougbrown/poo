@@ -71,10 +71,16 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 
 	// The build hands the core the feed's schema and the scope reference,
 	// and the profile offers the tool that starts one.
-	if len(runtime.Options.Feeds) != 1 || !runtime.Options.Feeds[0].Optional {
-		t.Fatalf("the build's feeds are %+v, want the one optional feed", runtime.Options.Feeds)
+	var feed *poo.FeedSpec
+	for i := range runtime.Options.Feeds {
+		if runtime.Options.Feeds[i].Name == "git-feedback" {
+			feed = &runtime.Options.Feeds[i]
+		}
 	}
-	if scope := runtime.Options.Feeds[0].Scope; len(scope) != 1 || scope[0].Name != "url" || scope[0].Pattern != "^https://.*$" {
+	if feed == nil || !feed.Optional {
+		t.Fatalf("the build's feeds are %+v, want the optional git-feedback feed", runtime.Options.Feeds)
+	}
+	if scope := feed.Scope; len(scope) != 1 || scope[0].Name != "url" || scope[0].Pattern != "^https://.*$" {
 		t.Errorf("the feed's scope is %+v, want one url field", scope)
 	}
 	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool {
@@ -128,10 +134,10 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 	})
 }
 
-// TestAProfileOffersNoSubscribeToolWithoutAnOptionalFeed covers the other
-// side of the offer: a build that loads only feeds the session starts
-// itself gives the model no tool for starting one.
-func TestAProfileOffersNoSubscribeToolWithoutAnOptionalFeed(t *testing.T) {
+// TestTheTimerOffersSubscribeFeedWithoutAManifestFeed covers the core's
+// side of the offer: a build that loads only an always-on feed still
+// offers the subscribe tool for the timer feed.
+func TestTheTimerOffersSubscribeFeedWithoutAManifestFeed(t *testing.T) {
 	manifest := feedRunManifest(t, "chat", "chat", "Messages from the fixture feed.", nil)
 	settings, err := config.Parse([]byte(theFeedsSettings(manifest)), config.FormatYAML)
 	if err != nil {
@@ -139,10 +145,10 @@ func TestAProfileOffersNoSubscribeToolWithoutAnOptionalFeed(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
-	if slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool {
+	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool {
 		return tool.Name == poo.SubscribeFeedToolName
 	}) {
-		t.Errorf("the profile offers %s with no optional feed: %+v", poo.SubscribeFeedToolName, runtime.Profile.Tools)
+		t.Errorf("the profile offers no %s for the timer feed: %+v", poo.SubscribeFeedToolName, runtime.Profile.Tools)
 	}
 	// The job tools are still offered: the feed is listed and stopped
 	// through them.

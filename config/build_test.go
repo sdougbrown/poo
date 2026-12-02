@@ -2342,11 +2342,12 @@ func TestTheSettingsDisableAProfileTool(t *testing.T) {
 	}
 }
 
-// TestADisablingABackgroundToolTakesTheJobToolsWithIt covers the tools the
-// core adds for another tool: with every tool that may run in the
-// background disabled, the job tools are not offered either. bash and
-// codemode are the two the code profile can run in the background.
-func TestADisablingABackgroundToolTakesTheJobToolsWithIt(t *testing.T) {
+// TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled covers the
+// tools the core adds for its own feeds: with every tool that may run in
+// the background disabled, the job tools and the subscribe tool stay for
+// the timer feed. bash and codemode are the two the code profile can run
+// in the background.
+func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	settings, err := config.Parse([]byte(theModelSettings+`tools:
   disabled: [bash, codemode]
 `), config.FormatYAML)
@@ -2359,9 +2360,9 @@ func TestADisablingABackgroundToolTakesTheJobToolsWithIt(t *testing.T) {
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
-	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName} {
-		if slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
-			t.Errorf("the profile offers the %q tool with no background tool left", name)
+	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName, poo.SubscribeFeedToolName} {
+		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
+			t.Errorf("the profile offers no %q for the timer feed", name)
 		}
 	}
 }

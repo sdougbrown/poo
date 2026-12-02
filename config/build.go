@@ -40,6 +40,7 @@ import (
 	"github.com/sdougbrown/poo/provider/auth"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/provider/openai"
+	"github.com/sdougbrown/poo/provider/responses"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/skill"
 )
@@ -859,14 +860,45 @@ func (r *Runtime) checkHookProbes() error {
 	return nil
 }
 
-// sessionFeeds returns the feeds the session runs: the feed manifests'
-// feeds, and the resource feeds the selected MCP servers declare, for a
-// resource feed is a feed the session runs. Each entry is the feed's
-// name and whether the model may start it: a manifest's feed by its own
-// word, and a resource feed never, for the session starts it beside
-// itself and the subscribe tool is not the model's to call for one.
+// coreFeed is one feed the core itself offers every session.
+type coreFeed struct {
+	// spec is the feed's declaration.
+	spec poo.FeedSpec
+	// command reports that the feed starts a process or a server, so the
+	// session needs an executor for it. The timer is native.
+	command bool
+}
+
+// coreFeedSpecs returns the feeds the core itself offers every session.
+//
+// The list is the single owner of a core feed. The session's feed names,
+// the feed specs the session runs, and the executor requirement all derive
+// from it. A future core feed is added here once.
+func (r *Runtime) coreFeedSpecs() []coreFeed {
+	return []coreFeed{{spec: poo.TimerFeed(), command: false}}
+}
+
+// coreFeeds returns the feeds the core itself offers every session, by
+// name and whether the model may start them.
+func (r *Runtime) coreFeeds() map[string]bool {
+	feeds := make(map[string]bool)
+	for _, core := range r.coreFeedSpecs() {
+		feeds[core.spec.Name] = core.spec.Optional
+	}
+	return feeds
+}
+
+// sessionFeeds returns the feeds the session runs. They are the feed
+// manifests' feeds, the resource feeds the selected MCP servers declare,
+// and the core's own feeds, including the timer. A resource feed is a feed
+// the session runs.
+//
+// Each entry is the feed's name and whether the model may start it. A
+// manifest's feed follows its own word. A core feed follows the core. A
+// resource feed is never optional, for the session starts it beside
+// itself.
 func (r *Runtime) sessionFeeds() map[string]bool {
-	feeds := map[string]bool{}
+	feeds := r.coreFeeds()
 	for _, spec := range r.Feeds.Specs() {
 		feeds[spec.Name] = spec.Optional
 	}
@@ -884,9 +916,34 @@ func (r *Runtime) hasFeed(name string) bool {
 	return ok
 }
 
-// hasFeeds reports whether the session runs feeds.
+// hasFeeds reports whether the session offers feeds. It is always true:
+// the core's timer feed is part of every session. A check that needs a feed
+// to run a command or a server must use hasCommandFeeds instead.
 func (r *Runtime) hasFeeds() bool {
 	return len(r.sessionFeeds()) > 0
+}
+
+// hasCommandFeeds reports whether the session runs a feed that starts a
+// command or a server. A core feed says whether it does; the timer is
+// native. A build that offers only the timer stays executor-free.
+func (r *Runtime) hasCommandFeeds() bool {
+	for _, core := range r.coreFeedSpecs() {
+		if core.command {
+			return true
+		}
+	}
+	if r.Feeds.Len() > 0 {
+		return true
+	}
+	if r.mcpSet == nil {
+		return false
+	}
+	for _, server := range r.MCPServers {
+		if len(r.mcpSet.Feeds(server)) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // hasOptionalFeeds reports whether the session loads a feed the model may
@@ -1707,19 +1764,33 @@ func missingMCPServerWarning(profile, server string) string {
 	return fmt.Sprintf("the profile %q selects the mcp server %q, and the settings load no server by that name", profile, server)
 }
 
-// checkMCPFeedNames refuses a resource feed a selected server declares whose
-// name a feed manifest's feed already holds.
+// checkMCPFeedNames refuses a feed name two sources would claim.
 //
 // A feed's name picks one feed, in the session's jobs, its origins and its
-// prompt alike: two feeds of one name would leave a subscription and a
-// manifest spelling the same name for different sources, so the build refuses
-// what it cannot tell apart.
+// prompt alike. Two feeds of one name would leave a subscription and a
+// manifest spelling the same name for different sources. The build refuses
+// what it cannot tell apart. The core's timer name is reserved the same way,
+// for a manifest feed or a resource feed.
 func (r *Runtime) checkMCPFeedNames() error {
-	if r.Feeds == nil {
+	if r.Feeds.Has(poo.TimerFeedName) {
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   "feeds.paths",
+			Message: fmt.Sprintf("the feed %q uses the name of the core's timer feed, which is reserved", poo.TimerFeedName),
+		}
+	}
+	if r.mcpSet == nil {
 		return nil
 	}
 	for _, server := range r.MCPServers {
 		for _, decl := range r.mcpSet.Feeds(server) {
+			if decl.Name == poo.TimerFeedName {
+				return &Error{
+					Code:    CodeInvalid,
+					Field:   "mcp.paths",
+					Message: fmt.Sprintf("the resource feed %q of the mcp server %q uses the name of the core's timer feed, which is reserved", decl.Name, server),
+				}
+			}
 			if !r.Feeds.Has(decl.Name) {
 				continue
 			}
@@ -2019,14 +2090,15 @@ func offersSideEffects(tools []poo.ToolInfo) bool {
 // hook's probe runs a command.
 //
 // bash and call_tool run a command through the executor, and so does every
-// catalog entry the session offers as a tool of its own; a feed is a command
-// of its own, so a session that runs one builds the executor too. A hook's
-// command probe runs on the same executor, so a profile that runs one builds
-// it as well. A read-only profile with no feeds and no such probe builds
-// none, and a settings file naming an executor this binary lacks is only an
-// error when something would run in it.
+// catalog entry the session offers as a tool of its own; a command feed is a
+// command of its own, so a session that runs one builds the executor too. The
+// core's timer feed is native and needs none. A hook's command probe runs on
+// the same executor, so a profile that runs one builds it as well. A read-only
+// profile with no feeds and no such probe builds none, and a settings file
+// naming an executor this binary lacks is only an error when something would
+// run in it.
 func (r *Runtime) needsExecutor() bool {
-	if r.hasFeeds() || len(r.elevatedTools) > 0 {
+	if r.hasCommandFeeds() || len(r.elevatedTools) > 0 {
 		return true
 	}
 	for _, name := range r.toolNames {
@@ -2237,23 +2309,36 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			// always a variant's.
 			r.warn(fmt.Sprintf("profiles.%s: the manifests its defaults word selects do not load: %v", definition.Name, err))
 		}
-		feeds := pair.feeds.Len() > 0
+		// The core's own feeds are available to every profile. The session
+		// and the listing both earn the job tools and the subscribe tool
+		// from the same coreFeeds map. A manifest's feeds and a selected
+		// server's resource feeds add to that.
+		core := r.coreFeeds()
+		feeds := pair.feeds.Len() > 0 || len(core) > 0
 		optionalFeed := false
-		for _, spec := range pair.feeds.Specs() {
-			if spec.Optional {
+		for _, optional := range core {
+			if optional {
 				optionalFeed = true
 				break
+			}
+		}
+		if !optionalFeed {
+			for _, spec := range pair.feeds.Specs() {
+				if spec.Optional {
+					optionalFeed = true
+					break
+				}
 			}
 		}
 		// A selected server's resource feed is a feed the session runs, so
 		// it earns the job tools the way a manifest's feed does; it is
 		// never optional, so it earns no subscribe tool. A feed whose name
-		// a manifest's feed already holds is one the session refuses
-		// (checkMCPFeedNames), so that server's feeds earn no tools here:
-		// the profile is offered without them, and the warning is the
-		// manifest-load failure's. The servers a selection the manifests
-		// do not load starts nothing, so it earns neither the feeds'
-		// tools nor the call over them.
+		// a manifest's feed or the core's timer already holds is one the
+		// session refuses (checkMCPFeedNames), so that server's feeds earn
+		// no tools here: the profile is offered without them, and the
+		// warning is the manifest-load failure's. The servers a selection
+		// the manifests do not load starts nothing, so it earns neither the
+		// feeds' tools nor the call over them.
 		for _, server := range variant.mcpServers {
 			decls := pair.mcp.Feeds(server)
 			if len(decls) == 0 {
@@ -2261,9 +2346,9 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			}
 			collides := false
 			for _, decl := range decls {
-				if pair.feeds.Has(decl.Name) {
+				if decl.Name == poo.TimerFeedName || pair.feeds.Has(decl.Name) {
 					collides = true
-					r.warn(fmt.Sprintf("profiles.%s: the resource feed %q of the mcp server %q is also a feed the settings load, and the profile is offered without it", definition.Name, decl.Name, server))
+					r.warn(fmt.Sprintf("profiles.%s: the resource feed %q of the mcp server %q collides with a feed the session offers, and the profile is offered without it", definition.Name, decl.Name, server))
 				}
 			}
 			if !collides {
@@ -2609,7 +2694,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	// a typo is a settings failure, not a failure to discover later.
 	if linksTool(opts, ToolBash) || r.needsExecutor() {
 		feedSource := ""
-		if r.hasFeeds() {
+		if r.hasCommandFeeds() {
 			switch {
 			case len(r.Feeds.Specs()) == 0:
 				// The feed manifests named nothing, so the feed the session
@@ -2765,15 +2850,13 @@ func (r *Runtime) addElevatedTools(opts BuildOptions, toolOptions ToolOptions, t
 // The feeds are the session's options, so a new session and a restored
 // one run them alike.
 func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
-	if !r.hasFeeds() {
-		return nil
-	}
 	// A feed is a command of the session's own, so the executor the
 	// session resolves above is the one the feed's command runs through:
 	// the binary that reaches here with no executor has already failed
 	// there.
 	lookup := exec.Lookup(r.Env)
-	specs := make([]poo.FeedSpec, 0, r.Feeds.Len())
+	core := r.coreFeedSpecs()
+	specs := make([]poo.FeedSpec, 0, r.Feeds.Len()+len(core))
 	for _, spec := range r.Feeds.Specs() {
 		onIdle, err := onIdleOf(spec.OnIdle)
 		if err != nil {
@@ -2830,6 +2913,11 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 				}, io.Log)
 			},
 		})
+	}
+	// The core's own feeds carry their own runners, so they need neither
+	// the executor nor a manifest path.
+	for _, feed := range core {
+		specs = append(specs, feed.spec)
 	}
 	r.Options.Feeds = specs
 	return nil
@@ -4066,10 +4154,10 @@ func (r *Runtime) CompactionModel() (poo.ModelInfo, error) {
 // The transport talks to the endpoint the model is served by, with the
 // key EndpointKey resolves for it.
 func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
-	// The provider the catalog resolved decides the transport, and the wire
-	// API it speaks says whether that transport can carry the model at all.
-	// A provider added later is a case here, not a name every call site
-	// recognises.
+	// The Codex provider has a transport of its own, because its credential
+	// and its endpoint belong together. Every other provider is carried by
+	// the transport its model's wire API names. A provider added later is a
+	// case here, not a name every call site recognises.
 	switch model.Provider {
 	case auth.ProviderCodex:
 		return r.codexTransport(model)
@@ -4097,6 +4185,17 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 		}), nil
 	case poo.APIAnthropicMessages:
 		return anthropic.New(anthropic.Options{
+			Endpoint:      model.Endpoint,
+			Model:         model.ModelID,
+			APIKey:        r.EndpointKey(model),
+			SessionHeader: session,
+			ModelInfo:     model,
+			Sampling:      model.Sampling,
+			HTTPClient:    r.httpClient,
+			UserAgent:     r.Build.UserAgent(),
+		}), nil
+	case poo.APIResponses:
+		return responses.New(responses.Options{
 			Endpoint:      model.Endpoint,
 			Model:         model.ModelID,
 			APIKey:        r.EndpointKey(model),

@@ -373,6 +373,13 @@ class PooAgentCABundleTests(unittest.TestCase):
                 self.assertFalse(any(str(t).endswith("ca-bundle.pem") for _, t in env.uploads))
                 self.assertNotIn("SSL_CERT_FILE", agent.build_run_env())
 
+    def test_poo_ca_bundle_overrides_host_ca_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            custom = Path(tmp) / "custom-ca.pem"
+            custom.write_text("CUSTOM_ROOT\n", encoding="utf-8")
+            with patch.dict(os.environ, {"POO_CA_BUNDLE": str(custom)}, clear=True):
+                self.assertEqual(poo_agent_module.host_ca_bundle(), custom)
+
 
 class PooAgentMetadataTests(unittest.TestCase):
     """The metadata a trial reports when the run did not go cleanly."""
@@ -509,7 +516,8 @@ class PooAgentFlagTests(unittest.TestCase):
 
             run_cmd = env.commands[-1][0]
             self.assertNotIn("Fix the bug", run_cmd)
-            self.assertIn('-- "$(cat /logs/agent/instruction.txt)"', run_cmd)
+            self.assertNotIn("$(cat", run_cmd)
+            self.assertIn("--prompt-file /logs/agent/instruction.txt", run_cmd)
 
     def test_a_settings_run_sends_no_model_flags_of_its_own(self) -> None:
         # poo rejects --context-limit, --api-key-env or --tools-mode without

@@ -75,8 +75,19 @@ func TestConfiguredProfilesKeepGlobalToolExclusions(t *testing.T) {
 	}
 	defer info.Release()
 	defer sess.Close()
-	if len(info.Tools) != 2 || info.Tools[0].Name != "read" || info.Tools[1].Name != "history" {
-		t.Fatalf("reviewer tools = %+v, want read and history", info.Tools)
+	offered := map[string]bool{}
+	for _, tool := range info.Tools {
+		offered[tool.Name] = true
+	}
+	for _, want := range []string{"read", "history", "jobs", "cancel_job", "subscribe_feed"} {
+		if !offered[want] {
+			t.Fatalf("reviewer tools = %+v, want %s", info.Tools, want)
+		}
+	}
+	for _, gone := range []string{"grep", "edit"} {
+		if offered[gone] {
+			t.Errorf("reviewer tools = %+v, want %s excluded", info.Tools, gone)
+		}
 	}
 }
 
@@ -154,7 +165,14 @@ func TestConfiguredProfilesReadTheirOwnPromptAtSessionCreation(t *testing.T) {
 		t.Fatal("editing the file changed a session that was already open")
 	}
 	if !slices.ContainsFunc(srv.Profiles(), func(p protocol.ProfileInfo) bool {
-		return p.Name == "reviewer" && len(p.Tools) == 2 && p.Tools[0].Name == "read" && p.Tools[1].Name == "history"
+		if p.Name != "reviewer" {
+			return false
+		}
+		offered := map[string]bool{}
+		for _, tool := range p.Tools {
+			offered[tool.Name] = true
+		}
+		return offered["read"] && offered["history"] && offered["jobs"] && offered["cancel_job"] && offered["subscribe_feed"]
 	}) {
 		t.Fatalf("the handshake does not advertise the reviewer's tools: %+v", srv.Profiles())
 	}

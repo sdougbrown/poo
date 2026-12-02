@@ -44,7 +44,7 @@ func systemPromptEnv(opts *Options) prompt.Env {
 	for _, spec := range opts.Feeds {
 		fields := make([]prompt.FeedScope, 0, len(spec.Scope))
 		for _, field := range spec.Scope {
-			fields = append(fields, prompt.FeedScope{Name: field.Name, Pattern: field.Pattern})
+			fields = append(fields, prompt.FeedScope{Name: field.Name, Pattern: field.Pattern, Description: field.Description})
 		}
 		feed := prompt.Feed{Name: spec.Name, Description: spec.Description, Scope: fields}
 		if spec.Optional {

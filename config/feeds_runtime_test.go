@@ -633,13 +633,14 @@ func TestTheSettingsExecutorRunsTheFeedCommand(t *testing.T) {
 	executors.Register("counting", func(exec.Options) (exec.Executor, error) { return counting, nil })
 	runtime := buildIn(t, settings, config.Overrides{}, t.TempDir(), executors)
 	defer runtime.Store.Close()
-	if len(runtime.Options.Feeds) != 1 {
+	feeds := manifestFeeds(runtime.Options.Feeds)
+	if len(feeds) != 1 {
 		t.Fatalf("the build ran %v, want the one feed", runtime.Options.Feeds)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err = runtime.Options.Feeds[0].Run(ctx, poo.FeedIO{
+	err = feeds[0].Run(ctx, poo.FeedIO{
 		Emit: func(string, string, *poo.FeedImage, json.RawMessage) error {
 			cancel()
 			return nil
@@ -671,7 +672,7 @@ func TestAFeedsOnlyBuildBuildsAnExecutor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a read-only binary with a feed did not build: %v", err)
 	}
-	if len(runtime.Options.Feeds) != 1 {
+	if len(manifestFeeds(runtime.Options.Feeds)) != 1 {
 		t.Errorf("the build ran %v, want the one feed", runtime.Options.Feeds)
 	}
 
@@ -726,12 +727,13 @@ func TestAFeedCannotReachAScrubbedVariable(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
-	if len(runtime.Options.Feeds) != 1 {
+	feeds := manifestFeeds(runtime.Options.Feeds)
+	if len(feeds) != 1 {
 		t.Fatalf("the build ran %v, want the one feed", runtime.Options.Feeds)
 	}
 
 	emitted := 0
-	err = runtime.Options.Feeds[0].Run(context.Background(), poo.FeedIO{
+	err = feeds[0].Run(context.Background(), poo.FeedIO{
 		Emit: func(string, string, *poo.FeedImage, json.RawMessage) error {
 			emitted++
 			return nil
@@ -784,7 +786,8 @@ func TestAFeedReachesADeclaredCredential(t *testing.T) {
 	}
 	runtime := build(t, settings, config.EnvOverrides(config.Overrides{}))
 	defer runtime.Store.Close()
-	if len(runtime.Options.Feeds) != 1 {
+	feeds := manifestFeeds(runtime.Options.Feeds)
+	if len(feeds) != 1 {
 		t.Fatalf("the build ran %v, want the one feed", runtime.Options.Feeds)
 	}
 	// Clear the live process environment after the build captured it, so only
@@ -799,7 +802,7 @@ func TestAFeedReachesADeclaredCredential(t *testing.T) {
 	var emitted []string
 	// The fixture prints once and exits, so the runner's own supervision of a
 	// finished command is not what this test is about.
-	err = runtime.Options.Feeds[0].Run(ctx, poo.FeedIO{
+	err = feeds[0].Run(ctx, poo.FeedIO{
 		Emit: func(_, text string, _ *poo.FeedImage, _ json.RawMessage) error {
 			emitted = append(emitted, text)
 			return nil

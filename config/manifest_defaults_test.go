@@ -503,15 +503,13 @@ func TestAListingFollowsTheProfileWord(t *testing.T) {
 	}
 }
 
-// TestAListingFollowsTheProfileFeedsWord covers the feeds side of the
-// picker: the job tools a profile's listing offers follow the manifest
-// set the profile's own word resolves. The session runs the base
-// profile, whose word keeps the feed defaults on, so the session's feeds
-// are loaded; the quiet variant turns the feed defaults off and runs
-// nothing in the background, so its listing offers no job tools — under
-// a session-wide feeds word it would earn them from the session's
-// loaded feed. The linked code profile's listing keeps its job tools.
-func TestAListingFollowsTheProfileFeedsWord(t *testing.T) {
+// TestEveryListingOffersTheCoreTimer covers the picker's feeds side: the
+// manifest set a profile's word resolves still decides which manifest
+// feeds the session loads, but every listing offers the job tools and the
+// subscribe tool for the core's timer. The session runs the base profile
+// with the defaults on, and the quiet variant turns them off; both
+// listings keep the timer's tools.
+func TestEveryListingOffersTheCoreTimer(t *testing.T) {
 	pooDir := theDefaultsPooDir(t)
 	theDefaultFeedManifest(t, pooDir)
 	document := theDumbProfileSettings("profiles:\n  quiet:\n    base: base\n    feeds_defaults: false\n")
@@ -525,29 +523,18 @@ func TestAListingFollowsTheProfileFeedsWord(t *testing.T) {
 	if runtime.Feeds == nil || runtime.Feeds.Len() != 1 {
 		t.Fatalf("the session's feeds are %v, want the default feed", runtime.Feeds)
 	}
-	var quiet *poo.Profile
-	for i := range runtime.Profiles {
-		switch runtime.Profiles[i].Name {
-		case "quiet":
-			quiet = &runtime.Profiles[i]
-		case "code":
-			kept := false
-			for _, tool := range runtime.Profiles[i].Tools {
-				if tool.Name == "jobs" || tool.Name == "cancel_job" {
-					kept = true
-				}
-			}
-			if !kept {
-				t.Errorf("the code profile's listing offers no job tools, and its word keeps the feed defaults on")
-			}
+	for _, listed := range runtime.Profiles {
+		if listed.Name != "code" && listed.Name != "quiet" {
+			continue
 		}
-	}
-	if quiet == nil {
-		t.Fatal("the listing holds no quiet profile")
-	}
-	for _, tool := range quiet.Tools {
-		if tool.Name == "jobs" || tool.Name == "cancel_job" {
-			t.Errorf("the quiet profile's listing offers %s, and its word turns the feed defaults off", tool.Name)
+		offered := map[string]bool{}
+		for _, tool := range listed.Tools {
+			offered[tool.Name] = true
+		}
+		for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+			if !offered[name] {
+				t.Errorf("the %s profile's listing offers no %q for the timer", listed.Name, name)
+			}
 		}
 	}
 }
