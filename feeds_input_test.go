@@ -191,6 +191,12 @@ func TestTheWakeLimitHoldsAFeedInput(t *testing.T) {
 	waitForSink(t, sink, "the woken run to settle", func() bool {
 		return sink.Settled() != nil
 	})
+	// The run.settled record lands before the run is committed, and an input
+	// queued in between is held by the finalization, not by the wake limit.
+	// Waiting for the run puts the second input on the idle path.
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the woken run: %v", err)
+	}
 	// The second input is past the limit of one unattended wake.
 	if err := poo.QueueFeedInput(s, "inbox", "", "the second"); err != nil {
 		t.Fatalf("queueing the second input: %v", err)
