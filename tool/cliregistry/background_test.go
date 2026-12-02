@@ -1,7 +1,6 @@
 package cliregistry_test
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/sdougbrown/poo"
@@ -27,7 +26,6 @@ func TestTheCallToolTakesBackgroundJobs(t *testing.T) {
 // empty string, so a bare cast would turn a tool that never leaves the turn
 // into one that says nothing.
 func TestEntryToolsCarryTheDeclaredBackgroundMode(t *testing.T) {
-	t.Setenv(markerEnv, filepath.Join(t.TempDir(), "ran"))
 	tools := map[string]any{}
 	for name, mode := range map[string]string{
 		"detached": "always",
