@@ -1000,6 +1000,8 @@ func liveFeedOf(f *feedState) LiveFeed {
 	row := LiveFeed{
 		Name:      f.name,
 		Scope:     liveScope(f.scope),
+		Kind:      f.spec.effectiveKind(),
+		Target:    slices.Clone(f.spec.effectiveTarget()),
 		Status:    f.status,
 		Attempt:   f.attempt,
 		LastError: f.lastError,
@@ -1027,6 +1029,8 @@ func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
 		existing := state.Feeds[id]
 		existing.Name = row.Name
 		existing.Scope = row.Scope
+		existing.Kind = row.Kind
+		existing.Target = row.Target
 		existing.Status = row.Status
 		existing.Attempt = row.Attempt
 		existing.RestartAt = row.RestartAt

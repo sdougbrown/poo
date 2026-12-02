@@ -1,0 +1,470 @@
+package poo_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/feed"
+)
+
+// waitForLiveFeed waits via LiveStateChanged until the session's live state
+// satisfies check.
+func waitForLiveFeed(t *testing.T, s *poo.Session, desc string, check func(poo.LiveState) bool) poo.LiveState {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		rev, changed := s.LiveStateChanged()
+		state := s.LiveState()
+		if check(state) {
+			return state
+		}
+		if state.Rev != rev {
+			continue
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("timed out waiting for %s; last state: %+v", desc, s.LiveState().Feeds)
+		}
+	}
+}
+
+// TestTheProviderRequestNeverShowsAViewFeed verifies that view feeds never
+// appear in the system prompt or tool definitions, and that a session with
+// only view feeds and non-background tools offers no job tools at all.
+func TestTheProviderRequestNeverShowsAViewFeed(t *testing.T) {
+	t.Run("view_only_offers_no_job_tools", func(t *testing.T) {
+		tr := scripted([]fakeResponse{{text: "ok"}})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{background: poo.BackgroundNever}, sink)
+		opts.SystemPrompt = ""
+		s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{
+			Name:        "git-status",
+			Description: "Live repository status for the view.",
+			Kind:        poo.FeedKindState,
+			Target:      []string{poo.FeedTargetView},
+			Run:         waitingFeed,
+		}))
+
+		runSession(t, s, "hello")
+		reqs := tr.Requests()
+		if len(reqs) == 0 {
+			t.Fatal("expected at least one provider request")
+		}
+		prompt := systemPromptOf(t, reqs[0])
+		if strings.Contains(prompt, "git-status") || strings.Contains(prompt, "Live repository status") {
+			t.Errorf("system prompt leaked view feed:\n%s", prompt)
+		}
+		for _, tool := range reqs[0].Tools {
+			switch tool.Name {
+			case poo.JobsToolName, poo.CancelJobToolName, poo.SubscribeFeedToolName:
+				t.Errorf("provider request offered %q when only view feeds exist", tool.Name)
+			}
+		}
+		if jobs := s.Jobs(); len(jobs) != 0 {
+			t.Errorf("Jobs() = %+v, want empty for view-only feeds", jobs)
+		}
+		if err := s.CancelJob(string(poo.FeedOrigin("git-status"))); !errors.Is(err, poo.ErrUnknownJob) {
+			t.Errorf("CancelJob(view feed) = %v, want ErrUnknownJob", err)
+		}
+	})
+
+	t.Run("mixed_feeds_expose_only_model_feed", func(t *testing.T) {
+		tr := scripted([]fakeResponse{{text: "ok"}})
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{background: poo.BackgroundNever}, sink)
+		opts.SystemPrompt = ""
+		s := newTestSession(t, opts, poo.WithFeeds(
+			poo.FeedSpec{
+				Name:        "alerts",
+				Description: "Model-facing alerts.",
+				Kind:        poo.FeedKindMessages,
+				Target:      []string{poo.FeedTargetModel},
+				Run:         waitingFeed,
+			},
+			poo.FeedSpec{
+				Name:        "git-status",
+				Description: "View-only git status.",
+				Kind:        poo.FeedKindState,
+				Target:      []string{poo.FeedTargetView},
+				Run:         waitingFeed,
+			},
+		))
+
+		runSession(t, s, "hello")
+		reqs := tr.Requests()
+		if len(reqs) == 0 {
+			t.Fatal("expected at least one provider request")
+		}
+		prompt := systemPromptOf(t, reqs[0])
+		if !strings.Contains(prompt, "alerts") {
+			t.Errorf("system prompt missing model feed 'alerts':\n%s", prompt)
+		}
+		if strings.Contains(prompt, "git-status") || strings.Contains(prompt, "View-only git status") {
+			t.Errorf("system prompt leaked view feed 'git-status':\n%s", prompt)
+		}
+		for _, job := range s.Jobs() {
+			if job.JobID == string(poo.FeedOrigin("git-status")) {
+				t.Errorf("Jobs() listed view feed %+v", job)
+			}
+		}
+		if err := s.CancelJob(string(poo.FeedOrigin("git-status"))); !errors.Is(err, poo.ErrUnknownJob) {
+			t.Errorf("CancelJob(view feed) = %v, want ErrUnknownJob", err)
+		}
+	})
+}
+
+// TestSubscriptionCapacityIgnoresViewFeeds verifies that running view feeds do
+// not count toward MaxFeedInstances when subscribing to optional model feeds.
+func TestSubscriptionCapacityIgnoresViewFeeds(t *testing.T) {
+	var calls []poo.ToolCall
+	for i := 0; i < poo.MaxFeedInstances; i++ {
+		calls = append(calls, subscribeCall(
+			fmt.Sprintf("call_%d", i),
+			"git-feedback",
+			map[string]string{"url": fmt.Sprintf("https://example.test/%d", i)},
+		))
+	}
+	overCall := subscribeCall(
+		"call_over",
+		"git-feedback",
+		map[string]string{"url": "https://example.test/over"},
+	)
+	tr := scripted([]fakeResponse{
+		{calls: calls},
+		{calls: []poo.ToolCall{overCall}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	specs := []poo.FeedSpec{
+		theOptionalFeedSpec(waitingFeed, poo.OnIdleHold),
+		{
+			Name:   "view-one",
+			Kind:   poo.FeedKindState,
+			Target: []string{poo.FeedTargetView},
+			Run:    waitingFeed,
+		},
+		{
+			Name:   "view-two",
+			Kind:   poo.FeedKindState,
+			Target: []string{poo.FeedTargetView},
+			Run:    waitingFeed,
+		},
+	}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink), poo.WithFeeds(specs...))
+	runSession(t, s, "subscribe to all")
+
+	results := toolResults(sink, poo.SubscribeFeedToolName)
+	if len(results) != poo.MaxFeedInstances+1 {
+		t.Fatalf("got %d subscribe_feed results, want %d", len(results), poo.MaxFeedInstances+1)
+	}
+	for i := 0; i < poo.MaxFeedInstances; i++ {
+		if results[i].IsError {
+			t.Errorf("subscription %d failed unexpectedly: %s", i, results[i].Text)
+		}
+	}
+	if !results[poo.MaxFeedInstances].IsError {
+		t.Errorf("subscription %d succeeded past MaxFeedInstances: %s", poo.MaxFeedInstances, results[poo.MaxFeedInstances].Text)
+	}
+}
+
+// TestARestoredSubscriptionWhoseTargetChangedIsNotReplayed verifies that a
+// durable session does not replay a persisted subscription when that feed's
+// target changed to view in the new opening.
+func TestARestoredSubscriptionWhoseTargetChangedIsNotReplayed(t *testing.T) {
+	tool := &resumeTool{name: "echo"}
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "watch the inbox"),
+		assistantCall("r1", 1, poo.ContentBlock{Kind: poo.ContentText, Text: "watching"}),
+		&poo.FeedSubscribedRecord{
+			RecordMeta: poo.NewRecordMetaFrom("feed.subscribed", poo.FeedOrigin("inbox")),
+			Feed:       "inbox",
+			Instance:   "inbox",
+		},
+	)
+	store := resumeStore(t, dir)
+	tr := scripted([]fakeResponse{{text: "done"}})
+	viewSpec := poo.FeedSpec{
+		Name:   "inbox",
+		Kind:   poo.FeedKindState,
+		Target: []string{poo.FeedTargetView},
+		Run:    waitingFeed,
+	}
+	resumed := resumeDurable(t, store, resumeOptions(t, tr, tool), poo.WithFeeds(viewSpec))
+	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+	waitResumed(t, resumed.Session)
+
+	if jobs := resumed.Session.Jobs(); len(jobs) != 0 {
+		t.Errorf("Jobs() = %+v, want empty (subscription not replayed as model feed)", jobs)
+	}
+	recs := readResumeLog(t, dir, "s1")
+	if starts := namedRecords(recs, "feed.started"); len(starts) != 0 {
+		t.Errorf("log has %d feed.started records, want 0", len(starts))
+	}
+}
+
+// TestAcceptedFeedMessagesSurviveATargetChange verifies that feed messages
+// already accepted in an earlier opening (input.queued) and the recorded
+// system prompt stay intact when the feed's target changes to view.
+func TestAcceptedFeedMessagesSurviveATargetChange(t *testing.T) {
+	// Opening 1: model feed "alerts" emits a held message and a run records the prompt.
+	tr1 := scripted([]fakeResponse{{text: "first answer"}})
+	sink1 := &recordingSink{}
+	opts1 := testOptions(t, tr1, &echoTool{}, sink1)
+	opts1.SystemPrompt = ""
+	opts1.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	s1 := newTestSession(t, opts1, poo.WithFeeds(poo.FeedSpec{
+		Name:        "alerts",
+		Description: "Alerts from opening one.",
+		Kind:        poo.FeedKindMessages,
+		Target:      []string{poo.FeedTargetModel},
+		Run:         waitingFeed,
+	}))
+	runSession(t, s1, "first turn")
+	recordedPrompt := systemPromptOf(t, tr1.Requests()[0])
+	if !strings.Contains(recordedPrompt, "Alerts from opening one.") {
+		t.Fatalf("opening 1 prompt did not include alerts feed:\n%s", recordedPrompt)
+	}
+	if err := poo.QueueFeedInput(s1, "alerts", "ops", "disk at 90%"); err != nil {
+		t.Fatalf("queueing feed input: %v", err)
+	}
+	waitForSink(t, sink1, "held feed input", func() bool {
+		return sink1.count("input.held") >= 1
+	})
+	if err := s1.Close(); err != nil {
+		t.Fatalf("closing opening 1: %v", err)
+	}
+
+	// Opening 2: restore with "alerts" now targeting view.
+	tr2 := scripted([]fakeResponse{{text: "second answer"}})
+	sink2 := &recordingSink{}
+	opts2 := restoreOptions(t, tr2, sink2)
+	opts2.SystemPrompt = ""
+	opts2.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	records := append([]poo.Record{header("s1")}, sink1.allRecords()...)
+	s2, _, err := poo.Restore(opts2, records, poo.WithFeeds(poo.FeedSpec{
+		Name:        "alerts",
+		Description: "Now a view feed.",
+		Kind:        poo.FeedKindState,
+		Target:      []string{poo.FeedTargetView},
+		Run:         waitingFeed,
+	}))
+	if err != nil {
+		t.Fatalf("restoring opening 2: %v", err)
+	}
+	t.Cleanup(func() { s2.Close() })
+	waitForSink(t, sink2, "restored input.held", func() bool {
+		return sink2.count("input.held") >= 1
+	})
+
+	runSession(t, s2, "second turn")
+	if len(tr2.Requests()) == 0 {
+		t.Fatal("opening 2 made no provider request")
+	}
+	if gotPrompt := systemPromptOf(t, tr2.Requests()[0]); gotPrompt != recordedPrompt {
+		t.Errorf("opening 2 prompt changed:\ngot:  %q\nwant: %q", gotPrompt, recordedPrompt)
+	}
+	text, origin, ok := deliveredMessage(sink2)
+	if !ok {
+		t.Fatal("opening 2 did not deliver the previously accepted feed message")
+	}
+	if !strings.Contains(text, "disk at 90%") || origin != poo.FeedOrigin("alerts") {
+		t.Errorf("delivered = (%q, %q), want message containing 'disk at 90%%' from feed:alerts", text, origin)
+	}
+}
+
+// lineStreamExecutor is a minimal exec.Executor that writes canned stdout
+// lines to the runner without spawning a subprocess.
+type lineStreamExecutor struct {
+	mu       sync.Mutex
+	attempts int
+	lines    []string
+	hold     bool
+	ready    <-chan struct{}
+}
+
+func (e *lineStreamExecutor) Name() string { return "line-stream" }
+
+func (e *lineStreamExecutor) Start(ctx context.Context, _ exec.Command, out io.Writer) (exec.Process, error) {
+	e.mu.Lock()
+	e.attempts++
+	lines := slices.Clone(e.lines)
+	hold := e.hold
+	ready := e.ready
+	e.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if ready != nil {
+			select {
+			case <-ready:
+			case <-ctx.Done():
+				return
+			}
+		}
+		for _, line := range lines {
+			_, _ = io.WriteString(out, line+"\n")
+		}
+		if hold {
+			<-ctx.Done()
+		}
+	}()
+	return &lineStreamProcess{done: done}, nil
+}
+
+type lineStreamProcess struct {
+	done chan struct{}
+}
+
+func (p *lineStreamProcess) Wait() (int, error) {
+	<-p.done
+	return 0, nil
+}
+
+func (p *lineStreamProcess) Kill()         {}
+func (p *lineStreamProcess) Stopped() bool { return false }
+
+// TestInvalidStateDataRestartsOrFaults verifies state line validation,
+// restart vs faulted status, operator logging, and that no model input or
+// wake occurs.
+func TestInvalidStateDataRestartsOrFaults(t *testing.T) {
+	oversized := `{"data":"` + strings.Repeat("x", feed.MaxStateValueBytes+1) + `"}`
+	badLines := []struct {
+		name string
+		line string
+	}{
+		{"missing_data", `{"other":1}`},
+		{"text_present", `{"data":1,"text":"nope"}`},
+		{"image_present", `{"data":1,"image":{"path":"a.png"}}`},
+		{"invalid_json", `{not json`},
+		{"over_64kib", oversized},
+	}
+
+	for _, tc := range badLines {
+		for _, restart := range []bool{false, true} {
+			mode := "faulted"
+			if restart {
+				mode = "restarting"
+			}
+			t.Run(tc.name+"_"+mode, func(t *testing.T) {
+				ready := make(chan struct{})
+				ex := &lineStreamExecutor{lines: []string{tc.line}, ready: ready}
+				logger, logs := newCaptureLogger()
+				tr := scripted(nil)
+				sink := &recordingSink{}
+				opts := testOptions(t, tr, &echoTool{}, sink)
+				opts.Logger = logger
+				stateRun := feed.StateRunner(feed.Spec{
+					Name:    "status",
+					Command: []string{"status-feed"},
+					Kind:    feed.KindState,
+					Target:  []string{feed.TargetView},
+					Restart: restart,
+				}, ex, func(string) (string, bool) { return "", false })
+
+				s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{
+					Name:    "status",
+					Kind:    poo.FeedKindState,
+					Target:  []string{poo.FeedTargetView},
+					Restart: restart,
+					Run: func(ctx context.Context, io poo.FeedIO) error {
+						return stateRun(ctx, io.Dir, nil, func(data json.RawMessage) error {
+							return io.Emit("", "", nil, data)
+						}, io.Log)
+					},
+				}))
+				poo.SetFeedRestartDelay(s, func(time.Duration, time.Duration) time.Duration {
+					// Long enough that restarting stays observable without racing.
+					return time.Hour
+				})
+				close(ready)
+
+				id := string(poo.FeedOrigin("status"))
+				state := waitForLiveFeed(t, s, "feed row to reach "+mode, func(l poo.LiveState) bool {
+					row, ok := l.Feeds[id]
+					return ok && row.Status == mode && row.LastError != ""
+				})
+				row := state.Feeds[id]
+				if row.Kind != poo.FeedKindState || !slices.Equal(row.Target, []string{poo.FeedTargetView}) {
+					t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
+				}
+				if restart && row.RestartAt == "" {
+					t.Errorf("restarting row has empty RestartAt")
+				}
+				if !restart && row.RestartAt != "" {
+					t.Errorf("faulted row has non-empty RestartAt %q", row.RestartAt)
+				}
+				// Operator log must record the failure.
+				waitFor(t, "state feed attempt failure log", func() bool {
+					return len(logs.find("state feed attempt failed")) >= 1
+				})
+				gotLogs := logs.find("state feed attempt failed")
+				if gotLogs[0].attrs["feed"] != "status" {
+					t.Errorf("operator log feed attr = %v, want \"status\"", gotLogs[0].attrs["feed"])
+				}
+				if err := s.Close(); err != nil {
+					t.Fatalf("closing session: %v", err)
+				}
+				// Model must never see input or wake.
+				if len(tr.Requests()) != 0 {
+					t.Errorf("invalid state data woke the model (%d requests)", len(tr.Requests()))
+				}
+				if sink.count("input.queued") != 0 || sink.count("run.started") != 0 {
+					t.Errorf("invalid state data produced model records: input.queued=%d run.started=%d",
+						sink.count("input.queued"), sink.count("run.started"))
+				}
+			})
+		}
+	}
+
+	t.Run("data_null_is_valid", func(t *testing.T) {
+		ex := &lineStreamExecutor{lines: []string{`{"data": null}`}, hold: true}
+		tr := scripted(nil)
+		sink := &recordingSink{}
+		opts := testOptions(t, tr, &echoTool{}, sink)
+		stateRun := feed.StateRunner(feed.Spec{
+			Name:    "status",
+			Command: []string{"status-feed"},
+			Kind:    feed.KindState,
+			Target:  []string{feed.TargetView},
+		}, ex, func(string) (string, bool) { return "", false })
+
+		s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{
+			Name:   "status",
+			Kind:   poo.FeedKindState,
+			Target: []string{poo.FeedTargetView},
+			Run: func(ctx context.Context, io poo.FeedIO) error {
+				return stateRun(ctx, io.Dir, nil, func(data json.RawMessage) error {
+					return io.Emit("", "", nil, data)
+				}, io.Log)
+			},
+		}))
+
+		id := string(poo.FeedOrigin("status"))
+		state := waitForLiveFeed(t, s, "data: null value", func(l poo.LiveState) bool {
+			row, ok := l.Feeds[id]
+			return ok && row.ValueRev == 1
+		})
+		row := state.Feeds[id]
+		if string(row.Value) != "null" {
+			t.Errorf("row.Value = %q, want \"null\"", string(row.Value))
+		}
+		if row.Status != "running" {
+			t.Errorf("row.Status = %q, want \"running\"", row.Status)
+		}
+	})
+}
