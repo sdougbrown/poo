@@ -1110,6 +1110,14 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	handle := job.handle
 	tool := job.tool
 	text := out.result.Text
+	// The ended row is published with the decision, before the record is
+	// written: a run that installs while the write is in flight retires the
+	// row and does not have it added back after the retirement, and a write
+	// the store refuses leaves the row saying how the job ended rather than
+	// running for the session's life.
+	tx := s.liveTxLocked()
+	s.stageJobLocked(tx, job)
+	tx.commitLocked()
 	s.mu.Unlock()
 	for _, f := range ending {
 		s.stopFeedInstance(f)
@@ -1134,12 +1142,6 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 		return
 	}
 	s.events.emit(EventJobEnded, payload)
-
-	s.mu.Lock()
-	tx := s.liveTxLocked()
-	s.stageJobLocked(tx, job)
-	tx.commitLocked()
-	s.mu.Unlock()
 
 	s.queueJobResult(jobResult{
 		id:          inputID,

@@ -305,85 +305,233 @@ func TestAJobRefusedAtAcceptanceNeverAppears(t *testing.T) {
 }
 
 // TestAFastJobDoesNotReappear checks that a background job that finishes
-// immediately never returns to running after completion, even when the tool
-// receipt event is emitted after completion.
+// immediately never returns to running after completion: neither when the
+// tool receipt lands after completion, nor when the run settles while the
+// job's acceptance record is in flight, nor when the next run retires the row
+// while the job's end record is in flight.
 func TestAFastJobDoesNotReappear(t *testing.T) {
-	sink := &recordingSink{}
-	tr := scripted([]fakeResponse{
-		{calls: []poo.ToolCall{jobCall("fast", true)}},
-		{text: "first done"},
-		{text: "second done"},
-	})
-	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
-	tool.SetResult("instant")
-	tool.Release()
-	opts := jobOptions(t, tr, tool, sink)
-	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
-	s := newTestSession(t, opts)
+	t.Run("late receipt after completion", func(t *testing.T) {
+		sink := &recordingSink{}
+		tr := scripted([]fakeResponse{
+			{calls: []poo.ToolCall{jobCall("fast", true)}},
+			{text: "first done"},
+			{text: "second done"},
+		})
+		tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+		tool.SetResult("instant")
+		tool.Release()
+		opts := jobOptions(t, tr, tool, sink)
+		opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+		s := newTestSession(t, opts)
 
-	stopWatch := make(chan struct{})
-	reappeared := make(chan poo.LiveState, 1)
-	watchDone := make(chan struct{})
-	go func() {
-		defer close(watchDone)
-		sawEnded := false
-		for {
-			rev, changed := s.LiveStateChanged()
-			snap := s.LiveState()
-			if job, ok := snap.Jobs["j1"]; ok {
-				if job.Status != poo.JobRunning {
-					sawEnded = true
-				} else if sawEnded {
+		stopWatch := make(chan struct{})
+		reappeared := make(chan poo.LiveState, 1)
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			sawEnded := false
+			for {
+				rev, changed := s.LiveStateChanged()
+				snap := s.LiveState()
+				if job, ok := snap.Jobs["j1"]; ok {
+					if job.Status != poo.JobRunning {
+						sawEnded = true
+					} else if sawEnded {
+						select {
+						case reappeared <- snap:
+						default:
+						}
+					}
+				}
+				if snap.Rev > rev {
+					continue
+				}
+				select {
+				case <-changed:
+				case <-stopWatch:
+					return
+				}
+			}
+		}()
+
+		if _, err := s.Prompt(context.Background(), "run fast job"); err != nil {
+			t.Fatalf("Prompt: %v", err)
+		}
+		if _, err := s.Wait(context.Background()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		endedSnap := awaitLiveState(t, s, "j1 to end", func(st poo.LiveState) bool {
+			job, ok := st.Jobs["j1"]
+			return ok && job.Status != poo.JobRunning
+		})
+		if endedSnap.Jobs["j1"].Tool != "job" || endedSnap.Jobs["j1"].Status != string(poo.OutcomeOK) {
+			t.Fatalf("ended job j1 = %+v, want tool=job status=ok", endedSnap.Jobs["j1"])
+		}
+
+		close(stopWatch)
+		<-watchDone
+
+		select {
+		case snap := <-reappeared:
+			t.Fatalf("fast job j1 reappeared as running at rev %d: %+v", snap.Rev, snap.Jobs["j1"])
+		default:
+		}
+
+		// Starting the next run retires the ended job from LiveState.Jobs.
+		if _, err := s.Prompt(context.Background(), "next run"); err != nil {
+			t.Fatalf("second Prompt: %v", err)
+		}
+		if _, err := s.Wait(context.Background()); err != nil {
+			t.Fatalf("second Wait: %v", err)
+		}
+		if _, ok := s.LiveState().Jobs["j1"]; ok {
+			t.Fatalf("ended job j1 survived into next run: %+v", s.LiveState().Jobs)
+		}
+	})
+
+	t.Run("winding acceptance", func(t *testing.T) {
+		sink := newHoldRecordSink("job.started")
+		tr := scripted([]fakeResponse{
+			{calls: []poo.ToolCall{jobCall("slow", true)}},
+			{text: "done"},
+		})
+		tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+		tool.SetResult("never seen")
+		settling := make(chan struct{})
+		opts := jobOptions(t, tr, tool, sink)
+		opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+		opts.Observers = []poo.Observer{&eventObserver{event: poo.EventRunSettling, seen: settling}}
+		s := newTestSession(t, opts)
+		// The finalization waits for the acceptance below to land, and the
+		// hold outlasts a short budget: the wait is bounded, not waited out.
+		poo.SetRecordWriteBudget(s, 100*time.Millisecond)
+
+		stopWatch := make(chan struct{})
+		appearedRunning := make(chan poo.LiveState, 1)
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			for {
+				rev, changed := s.LiveStateChanged()
+				snap := s.LiveState()
+				if job, ok := snap.Jobs["j1"]; ok && job.Status == poo.JobRunning {
 					select {
-					case reappeared <- snap:
+					case appearedRunning <- snap:
 					default:
 					}
 				}
+				if snap.Rev > rev {
+					continue
+				}
+				select {
+				case <-changed:
+				case <-stopWatch:
+					return
+				}
 			}
-			if snap.Rev > rev {
-				continue
-			}
-			select {
-			case <-changed:
-			case <-stopWatch:
-				return
-			}
+		}()
+
+		var released sync.Once
+		release := func() { released.Do(func() { close(sink.release) }) }
+		defer release()
+		if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
+			t.Fatalf("Prompt: %v", err)
 		}
-	}()
+		select {
+		case <-sink.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("job.started never reached the sink")
+		}
 
-	if _, err := s.Prompt(context.Background(), "run fast job"); err != nil {
-		t.Fatalf("Prompt: %v", err)
-	}
-	if _, err := s.Wait(context.Background()); err != nil {
-		t.Fatalf("Wait: %v", err)
-	}
-	endedSnap := awaitLiveState(t, s, "j1 to end", func(st poo.LiveState) bool {
-		job, ok := st.Jobs["j1"]
-		return ok && job.Status != poo.JobRunning
+		// The run settles while the acceptance is in flight, so the job
+		// never launches: its end is the run's cancel, not an attempt.
+		s.Cancel("probe")
+		awaitSignal(t, settling, "the run to settle")
+		release()
+		if _, err := s.Wait(context.Background()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+
+		ended := awaitLiveState(t, s, "j1 to end cancelled", func(st poo.LiveState) bool {
+			job, ok := st.Jobs["j1"]
+			return ok && job.Status != poo.JobRunning
+		})
+		if got := ended.Jobs["j1"].Status; got != string(poo.OutcomeCancelled) {
+			t.Fatalf("the job that never launched ended %q, want %q", got, poo.OutcomeCancelled)
+		}
+
+		close(stopWatch)
+		<-watchDone
+		select {
+		case snap := <-appearedRunning:
+			t.Fatalf("the job that never launched appeared running at rev %d: %+v", snap.Rev, snap.Jobs["j1"])
+		default:
+		}
 	})
-	if endedSnap.Jobs["j1"].Tool != "job" || endedSnap.Jobs["j1"].Status != string(poo.OutcomeOK) {
-		t.Fatalf("ended job j1 = %+v, want tool=job status=ok", endedSnap.Jobs["j1"])
-	}
 
-	close(stopWatch)
-	<-watchDone
+	t.Run("retired row stays retired", func(t *testing.T) {
+		sink := newHoldRecordSink("job.ended")
+		tr := scripted([]fakeResponse{
+			{calls: []poo.ToolCall{jobCall("fast", true)}},
+			{text: "first done"},
+			{text: "second done"},
+		})
+		tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+		tool.SetResult("instant")
+		tool.ReleaseAll()
+		opts := jobOptions(t, tr, tool, sink)
+		opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+		s := newTestSession(t, opts)
 
-	select {
-	case snap := <-reappeared:
-		t.Fatalf("fast job j1 reappeared as running at rev %d: %+v", snap.Rev, snap.Jobs["j1"])
-	default:
-	}
+		var released sync.Once
+		release := func() { released.Do(func() { close(sink.release) }) }
+		defer release()
+		if _, err := s.Prompt(context.Background(), "run fast job"); err != nil {
+			t.Fatalf("Prompt: %v", err)
+		}
+		select {
+		case <-sink.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("job.ended never reached the sink")
+		}
+		// The row says how the job ended before its record lands.
+		held := awaitLiveState(t, s, "j1 to end while its record is held", func(st poo.LiveState) bool {
+			job, ok := st.Jobs["j1"]
+			return ok && job.Status != poo.JobRunning
+		})
+		if held.Jobs["j1"].Status != string(poo.OutcomeOK) {
+			t.Fatalf("the row of the held job = %+v, want status %q", held.Jobs["j1"], poo.OutcomeOK)
+		}
+		// The run cannot settle on the job's result while its record is in
+		// flight, so the cancel is what lets the session take the next run.
+		s.Cancel("probe")
+		if _, err := s.Wait(context.Background()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
 
-	// Starting the next run retires the ended job from LiveState.Jobs.
-	if _, err := s.Prompt(context.Background(), "next run"); err != nil {
-		t.Fatalf("second Prompt: %v", err)
-	}
-	if _, err := s.Wait(context.Background()); err != nil {
-		t.Fatalf("second Wait: %v", err)
-	}
-	if _, ok := s.LiveState().Jobs["j1"]; ok {
-		t.Fatalf("ended job j1 survived into next run: %+v", s.LiveState().Jobs)
-	}
+		// The next run installs while the record is in flight and retires
+		// the ended row. The install is part of what Prompt returns after,
+		// so the retirement stands when the prompt returns.
+		if _, err := s.Prompt(context.Background(), "next run"); err != nil {
+			t.Fatalf("second Prompt: %v", err)
+		}
+		if row, ok := s.LiveState().Jobs["j1"]; ok {
+			t.Fatalf("the install kept the ended row: %+v", row)
+		}
+
+		// The record lands after the retirement, and finishJob queues the
+		// result: the row it retired stays gone.
+		release()
+		awaitLiveState(t, s, "the result to be queued after the record", func(st poo.LiveState) bool {
+			return len(st.Results) == 1
+		})
+		if job, ok := s.LiveState().Jobs["j1"]; ok {
+			t.Fatalf("the ended row came back after its record landed: %+v", job)
+		}
+		if _, err := s.Wait(context.Background()); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+	})
 }
 
 // TestTwoHeldResultsOfOneFeedAreTwoRows checks that two held inputs from the
@@ -837,6 +985,52 @@ func TestAFailedRunStartReleasesItsStartupBatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestARefusedJobEndLeavesAnEndedRow checks that a job.ended record the store
+// refuses leaves the row saying how the job ended, rather than leaving the job
+// running for the session's life.
+func TestARefusedJobEndLeavesAnEndedRow(t *testing.T) {
+	sink := &refuseRecordSink{
+		recordingSink: &recordingSink{},
+		recordType:    "job.ended",
+		err:           errors.New("refused job.ended"),
+	}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("fast", true)}},
+		{text: "the answer"},
+	})
+	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	tool.SetResult("instant")
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	s := newTestSession(t, opts)
+
+	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	<-tool.Started()
+	waitFor(t, "the run to wait for the job", func() bool { return s.State() == poo.StateWaiting })
+	tool.ReleaseAll()
+
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if res.Reason != poo.ReasonStoreError {
+		t.Fatalf("settle reason = %q, want %q", res.Reason, poo.ReasonStoreError)
+	}
+	if sink.refusals() == 0 {
+		t.Fatal("the store never refused job.ended")
+	}
+	final := s.LiveState()
+	row, ok := final.Jobs["j1"]
+	if !ok {
+		t.Fatalf("the refused record left no j1 row: %+v", final.Jobs)
+	}
+	if row.Status != string(poo.OutcomeOK) {
+		t.Fatalf("the refused record left j1 = %+v, want the outcome it ended with", row)
 	}
 }
 
