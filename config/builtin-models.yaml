@@ -37,11 +37,14 @@
 # not a different model. The provider's model list is OpenAI-shaped, but it
 # cannot say which models decide and which chat, and a Snap model offered as a
 # chat one would be refused by the endpoint: the record is the word on what
-# each model serves, and the catalog's family rules fill in what the two
-# families share (subq-snap decides, subq-savant chats). A model SubQ ships
-# after this record reaches it in the operator's own settings. Snap reads the
-# question it is asked, so the endpoints declare instructions_per_question and
-# the decider folds the call's framing into each question.
+# each model serves, so Snap declares its systemone op and window here, the way
+# TypeSafe's models do. Savant needs two fields this vocabulary has no key for
+# — a temperature the API fixes at 1 and a prompt cache — so the catalog's
+# subq-savant family rule supplies those, and carries the quirk that drops the
+# reasoning SubQ encrypts. A model SubQ ships after this record reaches it in
+# the operator's own settings. Snap reads the question it is asked, so the
+# endpoint declares instructions_per_question and the decider folds the call's
+# framing into each question.
 #
 # POO_BUILTIN_MODELS names a file read instead of this one, in the same
 # vocabulary. The credential the openai-codex endpoint runs on is not an api
@@ -224,16 +227,27 @@ endpoints:
     models:
       subq-savant-1.4: {}
       subq-savant-latest: {}
-      subq-snap-1.1: {}
-      subq-snap-1.2: {}
-      subq-snap-latest: {}
-      subq-snap-preview: {}
+      subq-snap-1.1:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+      subq-snap-1.2:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+      subq-snap-latest:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+      subq-snap-preview:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
   subq-responses:
     endpoint: https://api.subq.ai/v1
     api: responses
     api_key_env: SUBQ_API_KEY
     skip_probe: true
-    instructions_per_question: true
     models:
       subq-savant-1.4:
         inputs: [text]

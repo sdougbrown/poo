@@ -10,6 +10,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/provider/openai"
 )
 
 // noNetwork is a client whose every request fails. A probe that cannot reach
@@ -87,7 +88,7 @@ func TestTheBuiltinSubqModelsAreOfferedOnTheirKey(t *testing.T) {
 	if chat.Temperature != poo.TempFixed {
 		t.Errorf("the temperature is %q, want fixed: the API takes only 1", chat.Temperature)
 	}
-	if !slices.Contains(chat.Quirks, "opaque_reasoning") {
+	if !slices.Contains(chat.Quirks, openai.QuirkOpaqueReasoning) {
 		t.Errorf("the quirks are %v, want the opaque reasoning dropped", chat.Quirks)
 	}
 	if got := runtime.EndpointKey(chat); got != "sq_sk_test" {

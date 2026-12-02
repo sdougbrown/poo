@@ -131,7 +131,7 @@ poo embeds `config/builtin-models.yaml` in the binary using the exact same `mode
 - `baseten` (`BASETEN_API_KEY`)
 - `opencode`, `opencode-go`, `opencode-anthropic`, `opencode-go-anthropic` (`OPENCODE_API_KEY`, `session_header: x-opencode-session`)
 - `typesafe` (`TYPESAFE_API_KEY`, `skip_probe: true`, `instructions_per_question: true`, `ops: [systemone]`)
-- `subq`, `subq-responses` (`SUBQ_API_KEY`, `skip_probe: true`, `instructions_per_question: true`; Chat Completions and Responses)
+- `subq` (`SUBQ_API_KEY`, `skip_probe: true`, `instructions_per_question: true`) and `subq-responses` (`SUBQ_API_KEY`, `skip_probe: true`; the Responses API)
 
 ### Gating and Precedence
 

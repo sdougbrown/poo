@@ -78,8 +78,8 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | `opencode` / `opencode-go` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `chat_completions` | Yes |
 | `opencode-anthropic` / `opencode-go-anthropic` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `anthropic_messages` | Yes |
 | `typesafe` | `poo login typesafe` | Key / `TYPESAFE_API_KEY` | Decisions (`ops: [systemone]`) | No |
-| `subq` | `poo login subq` | Key / `SUBQ_API_KEY` | `chat_completions`; Decisions (`ops: [systemone]`) | Yes |
-| `subq-responses` | `poo login subq` | Key / `SUBQ_API_KEY` | `responses` | Yes |
+| `subq` | `poo login subq` | Key / `SUBQ_API_KEY` | `chat_completions`; Decisions (`ops: [systemone]`) | No |
+| `subq-responses` | `poo login subq` | Key / `SUBQ_API_KEY` | `responses` | No |
 
 ::: tip Key input security
 Key-based `poo login <provider>` flows prompt interactively (with hidden input) or read a single line from `stdin`. There is no `--key` flag, keeping secrets out of shell history and process lists.
@@ -240,7 +240,7 @@ The built-in endpoint sets `instructions_per_question: true` (folding framing in
 poo login subq
 ```
 
-Stores a SubQ Console key (`SUBQ_API_KEY`) for `https://api.subq.ai/v1`. One key reaches every SubQ model, and the provider is declared twice because it speaks two wire APIs:
+`poo login subq` stores a SubQ Console key (`SUBQ_API_KEY`) for `https://api.subq.ai/v1`. One key reaches both endpoints, which are declared twice because the provider speaks two wire APIs:
 
 - **`subq`** speaks Chat Completions and serves Savant's chat models (`subq-savant-1.4`, `subq-savant-latest`) and Snap's decision models (`subq-snap-1.1`, `subq-snap-1.2`, and the `latest` and `preview` aliases).
 - **`subq-responses`** speaks the Responses API (in preview) with Savant's models. It is stateless: `poo` sends the whole history with `store: false`, so SubQ keeps no conversation on its side.
@@ -255,9 +255,11 @@ roles:
 
 Savant reasons before it answers. The model's reasoning setting maps to `reasoning_effort`, whose levels are `low`, `high`, and `max`; asking for `off` sends `low`, the quietest the API allows. The API fixes the temperature at `1`, so `poo` never sends one.
 
-SubQ streams Savant's reasoning as an encrypted blob rather than text. The `opaque_reasoning` quirk drops it: a blob is not the model's thinking, and Chat Completions has no field to send it back.
+SubQ streams Savant's reasoning as an encrypted blob rather than text. On Chat Completions the `opaque_reasoning` quirk drops it: a blob is not the model's thinking, and the wire has no field to send it back. On Responses the reader keeps the encrypted reasoning item as a provider block and replays it.
 
-Both endpoints declare `skip_probe: true`. The model list cannot say which models decide and which chat, so the record lists what SubQ serves. The catalog's family rules classify `subq-snap` as the decider and `subq-savant` as the chat model. Savant reads images on Chat Completions only, because the Responses API ignores image parts.
+Both endpoints declare `skip_probe: true`. The model list cannot say which models decide and which chat, so the record lists what SubQ serves and declares Snap's `systemone` op and window. Savant's fixed temperature and prompt cache have no models-file key, so the catalog's `subq-savant` family rule supplies them. To reach a model SubQ ships after this release, declare it under `models` on the `subq` endpoint with its `ops` and `context_limit`. Savant reads images on Chat Completions only, because the Responses API ignores image parts.
+
+A literal `api_key` in settings resolves per endpoint name, so write it under both `subq` and `subq-responses` if you use one. `poo login subq` and `SUBQ_API_KEY` need neither.
 
 SubQ's Conversations and Files APIs store history and documents on its side. `poo` keeps its own [session log](/operations/sessions-and-durability), so it uses neither.
 

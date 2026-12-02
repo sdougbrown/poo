@@ -105,17 +105,6 @@ var families = []family{
 			"transport never sends one, and the effort levels are the only way to ask " +
 			"for less reasoning.",
 	},
-	{
-		name:  "subq-snap",
-		match: hasPrefix("subq-snap"),
-		describe: func(info *poo.ModelInfo) {
-			info.ContextLimit = 393216
-			info.Ops = []poo.Op{poo.OpSystemOne}
-			info.Inputs = []poo.Modality{poo.ModalityText}
-		},
-		note: "snap answers decision questions and no chat turns, so its op is the " +
-			"decider's alone. The state the decider asks about is text.",
-	},
 }
 
 // hasPrefix returns a matcher for the model ids that start with a
