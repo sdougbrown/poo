@@ -48,6 +48,34 @@ Protocol rules:
 - Protocol violations fail the attempt immediately, including malformed JSON, lines over 1 MiB, missing text or image, and refused inputs. `poo` stops the command, discards remaining output, and reaps the process.
 - Stderr is written to the session's structured log (up to **64 KiB** per attempt) and never shown to the model.
 
+### State feeds for the view (`kind: state`, `target: view`)
+
+A feed manifest can also declare a view-only state feed (`"kind": "state"`, `"target": "view"`). Instead of sending messages to the model, it publishes a current JSON value into the session's live state.
+
+```json
+{
+  "version": 1,
+  "feeds": {
+    "git-status": {
+      "description": "Live repository status for the view.",
+      "command": ["git-status-feed"],
+      "kind": "state",
+      "target": "view",
+      "restart": true
+    }
+  }
+}
+```
+
+View-feed rules:
+
+- **Stdout protocol:** each non-blank line is one JSON object of the form `{"data": <JSON>}`. `data: null` is valid.
+- **Line failures:** missing `data`, `text` or `image` present, invalid JSON, or a value over **64 KiB** fails the attempt. With `restart: true`, the feed row shows `restarting` with `last_error`. Otherwise it shows `faulted`. Every failure goes to the operator log; the model never sees it.
+- **No log leakage:** state values update live state only. They never appear in the event log, wire notifications, or session record log.
+- **Model isolation:** view feeds never appear in the system prompt, `jobs`, `cancel_job`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
+- **Provenance:** view feeds load only from the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`). View entries in other manifest paths are skipped with a warning naming the file; model feeds in the same file still load.
+- **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
+
 ## Feed manifests
 
 Feed manifests are JSON, YAML (`.yaml`/`.yml`), or TOML (`.toml`) files loaded from `feeds.paths`, `$XDG_CONFIG_HOME/poo/feeds/` (unless disabled), `POO_FEEDS_PATH`, and `--feeds-path`.
