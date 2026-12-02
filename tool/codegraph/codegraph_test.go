@@ -3,6 +3,7 @@ package codegraph_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,4 +135,81 @@ func TestCodegraphBadArgsAreRejected(t *testing.T) {
 	if got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"x","extra":1}`); !got.IsError {
 		t.Fatalf("unknown argument accepted: %q", got.Text)
 	}
+}
+
+func TestCodegraphReviewPins(t *testing.T) {
+	t.Run("maxRowsCutDisclosed", func(t *testing.T) {
+		dir := t.TempDir()
+		var b strings.Builder
+		b.WriteString("package app\n")
+		for i := 0; i < 70; i++ {
+			fmt.Fprintf(&b, "func F%d() { helper() }\n", i)
+		}
+		source(t, dir, "many.go", b.String())
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+		rows := strings.Count(got.Text, "\n") - 1
+		if rows > 60 {
+			t.Fatalf("rows exceed the cap: %d", rows)
+		}
+		if !strings.Contains(got.Text, "first 60 shown") {
+			t.Fatalf("cut not disclosed: %q", got.Text[:120])
+		}
+	})
+	t.Run("selectorCallIsACall", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\ntype S struct{}\n\nfunc (s *S) Save() {}\n\nfunc Run(s *S) {\n\ts.Save()\n}\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"Save"}`)
+		if !strings.Contains(got.Text, "call in Run") {
+			t.Fatalf("selector call missed: %q", got.Text)
+		}
+	})
+	t.Run("varKindPinned", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nvar Limit = 3\n\nconst Name = \"app\"\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Limit"}`)
+		if !strings.Contains(got.Text, "var Limit") {
+			t.Fatalf("var kind mislabelled: %q", got.Text)
+		}
+		got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Name"}`)
+		if !strings.Contains(got.Text, "const Name") {
+			t.Fatalf("const kind mislabelled: %q", got.Text)
+		}
+	})
+	t.Run("funcLiteralCallAttributed", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nvar handler = func() {\n\thelper()\n}\n\nfunc helper() {}\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+		if !strings.Contains(got.Text, "call in handler") {
+			t.Fatalf("function-literal call not attributed: %q", got.Text)
+		}
+	})
+	t.Run("parseFailureDisclosed", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "broken.go", "package app\n\nfunc Broken( {\n")
+		source(t, dir, "good.go", "package app\n\nfunc helper() {}\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"helper"}`)
+		if !strings.Contains(got.Text, "failed to parse") {
+			t.Fatalf("broken file not disclosed: %q", got.Text)
+		}
+		if !strings.Contains(got.Text, "func helper") {
+			t.Fatalf("good file lost: %q", got.Text)
+		}
+	})
+	t.Run("wordBoundaryInStrings", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nvar note = \"the helpers of helperdom\"\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"helper"}`)
+		if strings.Contains(got.Text, "helperdom") || strings.Contains(got.Text, "helpers") {
+			t.Fatalf("substring matched inside a word: %q", got.Text)
+		}
+	})
+	t.Run("restrictReadRefused", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nfunc Hidden() {}\n")
+		env := poo.PrepareEnv{WorkingDir: dir, RestrictRead: true}
+		got := query(t, env, `{"verb":"defs","symbol":"Hidden","path":"../outside/a.go"}`)
+		if !got.IsError {
+			t.Fatalf("reach outside the working dir allowed: %q", got.Text)
+		}
+	})
 }

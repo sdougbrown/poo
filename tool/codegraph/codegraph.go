@@ -43,7 +43,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find declarations (defs), references (refs), or callers of a symbol across source files, without holding an index. Go results are resolved by the parser; Python, TypeScript/TSX, JavaScript, and Rust defs are parse-based; other edges are candidates labeled as such. Pairs with outline, which lists one file's declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb", "symbol"],
@@ -88,8 +88,18 @@ func (p prepared) CanonicalKey() json.RawMessage {
 		Verb   string `json:"verb"`
 		Symbol string `json:"symbol"`
 		Path   string `json:"path"`
-	}{p.verb, p.symbol, p.abs})
+	}{p.verb, p.symbol, p.canonicalPath()})
 	return key
+}
+
+// canonicalPath is the resolved search target: the file when the call named
+// one, else the directory. Two calls that differ only by file must not
+// share an exact key.
+func (p prepared) canonicalPath() string {
+	if p.file != "" {
+		return p.file
+	}
+	return p.abs
 }
 
 func (p prepared) EvidenceArguments() json.RawMessage {
@@ -152,6 +162,9 @@ type row struct {
 	name  string
 	via   string // resolution evidence, "" when the row needs none
 	count int
+	// candidate marks a row from a name-based walk rather than the Go
+	// parser; the header summarizes the mix.
+	candidate bool
 }
 
 func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
@@ -162,7 +175,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	if err := ctx.Err(); err != nil {
 		return failure(err)
 	}
-	rows, scanned, skipped, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths)
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths)
 	if err != nil {
 		return failure(err)
 	}
@@ -195,12 +208,22 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		}
 		shown = append(shown, label)
 	}
+	candidateRows := false
+	for _, r := range rows {
+		if r.candidate {
+			candidateRows = true
+			break
+		}
+	}
 	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, p.symbol, len(rows), scanned)
+	if failed > 0 {
+		header += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
+	}
 	if len(rows) > maxRows {
 		header += fmt.Sprintf(" · first %d shown", maxRows)
 	}
-	if p.verb != "defs" {
-		header += " · candidates, not resolved call graph"
+	if p.verb != "defs" && candidateRows {
+		header += " · non-Go rows are name-based candidates"
 	}
 	if skipped > 0 {
 		word := "files"
@@ -214,10 +237,11 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 
 // search walks the prepared root and answers the verb's question per file.
 // base is the directory row paths display against.
-func search(ctx context.Context, p prepared, base string, protected []string) ([]row, int, int, error) {
+func search(ctx context.Context, p prepared, base string, protected []string) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
+	failed := 0
 	err := filepath.WalkDir(p.abs, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are not the call's failure
@@ -235,18 +259,28 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 		if p.file != "" && path != p.file {
 			return nil
 		}
-		if blocked, _ := protect.Guarded(protected, path); blocked {
-			protectedSkipped++
-			return nil
-		}
 		ext := filepath.Ext(path)
 		if ext != ".C" {
 			ext = strings.ToLower(ext)
 		}
+		if ext != ".go" && treeLanguages[ext] == nil {
+			return nil // not a scanned language; not a skipped scan either
+		}
+		blocked, gerr := protect.Guarded(protected, path)
+		if gerr != nil {
+			failed++
+			return nil
+		}
+		if blocked {
+			protectedSkipped++
+			return nil
+		}
 		if ext == ".go" {
 			scanned++
 			found, err := goSearch(path, p.symbol, p.verb, base)
-			if err == nil {
+			if err != nil {
+				failed++
+			} else {
 				rows = append(rows, found...)
 			}
 			return nil
@@ -254,26 +288,35 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 		if p.verb == "defs" && treeLanguages[ext] != nil {
 			scanned++
 			found, err := treeDefs(path, ext, p.symbol, base)
-			if err == nil {
+			if err != nil {
+				failed++
+			} else {
+				for i := range found {
+					found[i].candidate = true
+				}
 				rows = append(rows, found...)
 			}
 		}
 		return nil
 	})
-	return rows, scanned, protectedSkipped, err
+	return rows, scanned, protectedSkipped, failed, err
 }
 
 // goSearch answers all three verbs for one Go file with the parser.
-func goSearch(path, symbol, verb, base string) ([]row, error) {
+func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 	data, err := os.ReadFile(path)
 	if err != nil || len(data) > maxFileBytes {
 		return nil, err
 	}
 	fset := token.NewFileSet()
-	file, _ := parser.ParseFile(fset, path, data, parser.ParseComments)
+	file, perr := parser.ParseFile(fset, path, data, parser.ParseComments)
 	if file == nil {
-		return nil, fmt.Errorf("parse failed")
+		return nil, fmt.Errorf("parse failed: %w", perr)
 	}
+	// A tolerant parse still yields declarations, so the rows go out and
+	// the error rides along: the caller counts the file as failed and
+	// discloses it, without losing the partial answer.
+	errOut = perr
 	rel := displayPath(path, base)
 
 	// Declaration sites, so refs skip the defining ident; and call targets,
@@ -322,13 +365,20 @@ func goSearch(path, symbol, verb, base string) ([]row, error) {
 
 	var functions []fnSpan
 	ast.Inspect(file, func(n ast.Node) bool {
-		if fn, ok := n.(*ast.FuncDecl); ok {
+		switch fn := n.(type) {
+		case *ast.FuncDecl:
 			name := fn.Name.Name
 			if fn.Recv != nil {
 				if recv := receiverTypeName(fn); recv != "" {
 					name = recv + "." + name
 				}
 			}
+			functions = append(functions, fnSpan{name: name, lo: fn.Pos(), hi: fn.End()})
+		case *ast.FuncLit:
+			// A function literal at package level names no FuncDecl; the
+			// variable or field it initialises does, so uses inside it name
+			// that declaration instead of vanishing.
+			name := functionLitName(file, fn)
 			functions = append(functions, fnSpan{name: name, lo: fn.Pos(), hi: fn.End()})
 		}
 		return true
@@ -374,7 +424,7 @@ func goSearch(path, symbol, verb, base string) ([]row, error) {
 	if verb == "refs" {
 		rows = append(rows, stringMentions(file, fset, data, symbol, rel)...)
 	}
-	return dedup(rows), nil
+	return dedup(rows), perr
 }
 
 // identCase answers refs and callers for one identifier use. It is a method
@@ -443,6 +493,53 @@ func isWordByte(b byte) bool {
 	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
+// functionLitName names the declaration a function literal initialises: the
+// variable, field, or assignment target whose value it is. "-" when none
+// matches, so the row reads as package level.
+func functionLitName(file *ast.File, lit *ast.FuncLit) string {
+	var name string
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.ValueSpec:
+			for _, value := range node.Values {
+				if exprContains(value, lit) && len(node.Names) > 0 {
+					name = node.Names[0].Name
+					return false
+				}
+			}
+		case *ast.AssignStmt:
+			for i, rhs := range node.Rhs {
+				if rhs == lit || exprContains(rhs, lit) {
+					if i < len(node.Lhs) {
+						if id, ok := node.Lhs[i].(*ast.Ident); ok {
+							name = id.Name
+							return false
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+	if name == "" {
+		return "-"
+	}
+	return name
+}
+
+// exprContains reports whether the literal sits anywhere in the expression.
+func exprContains(expr ast.Expr, lit ast.Expr) bool {
+	found := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		if n == lit {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 type fnSpan struct {
 	name string
 	lo   token.Pos
@@ -484,7 +581,7 @@ func dedup(rows []row) []row {
 	seen := map[string]int{}
 	out := make([]row, 0, len(rows))
 	for _, r := range rows {
-		key := fmt.Sprintf("%s|%d|%s|%s|%s", r.path, r.first, r.kind, r.name, r.via)
+		key := fmt.Sprintf("%s|%d|%d|%s|%s|%s", r.path, r.first, r.last, r.kind, r.name, r.via)
 		if i, ok := seen[key]; ok {
 			out[i].count++
 			continue
@@ -545,6 +642,13 @@ func treeDefs(path, ext, symbol, base string) ([]row, error) {
 		}
 	}
 	return rows, nil
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
 }
 
 func failure(err error) (poo.ToolResult, error) {
@@ -616,7 +720,9 @@ type grammar struct {
 var treeLanguages = func() map[string]func() (grammar, error) {
 	ts := loadGrammar(typescript.Language, tsDeclarations)
 	py := loadGrammar(python.Language, pyDeclarations)
-	js := loadGrammar(javascript.Language, tsDeclarations)
+	// The JS grammar has no type_identifier node, so the TS query does not
+	// compile against it; JS class names are plain identifiers.
+	js := loadGrammar(javascript.Language, jsDeclarations)
 	rs := loadGrammar(rust.Language, rustDeclarations)
 	return map[string]func() (grammar, error){
 		".ts": ts, ".mts": ts, ".cts": ts,
@@ -637,6 +743,14 @@ const tsDeclarations = `
 (interface_declaration name: (type_identifier) @name) @interface
 (type_alias_declaration name: (type_identifier) @name) @type
 (enum_declaration name: (identifier) @name) @enum
+`
+
+const jsDeclarations = `
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(variable_declarator name: (identifier) @name
+  value: [(arrow_function) (function_expression)]) @function
+(class_declaration name: (identifier) @name) @class
 `
 
 const pyDeclarations = `

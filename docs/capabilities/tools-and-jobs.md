@@ -180,8 +180,8 @@ The search skips `.git`, `node_modules` and `vendor`, and reads source files of 
 
 | Language | `defs` | `refs` and `callers` |
 |---|---|---|
-| Go | parser-resolved | name-based candidates |
-| JavaScript | declaration query | name-based candidates |
+| Go | parser-resolved | parser-resolved |
+| JavaScript | declaration query | not searched |
 | Python | declaration query | not searched |
 | Rust | declaration query | not searched |
 | TypeScript | declaration query | not searched |
