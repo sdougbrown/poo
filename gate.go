@@ -411,7 +411,7 @@ func (s *Session) compact(run *runState) (compactionOutcome, error) {
 		s.noteStoreError(&run.callOwner, err)
 		return compactionOutcome{}, errCompactionStore
 	}
-	if change != nil && !s.commitCompactionView(run, *change) {
+	if change != nil && !s.commitCompactionView(run, *change, rec) {
 		return compactionOutcome{}, errRunWindingDown
 	}
 	// The count is the session's own, so a strategy that paces itself

@@ -191,3 +191,135 @@ func TestUsageTotalsCountEveryReportedRequest(t *testing.T) {
 		t.Fatalf("context after late bill = %+v, want input_tokens=120", afterLate.Context)
 	}
 }
+
+// replaceFirstTurnCompactor replaces turn 1 with a short summary once.
+type replaceFirstTurnCompactor struct {
+	ran bool
+}
+
+func (c *replaceFirstTurnCompactor) ShouldCompact(view poo.View, _ poo.ContextBudget) bool {
+	return !c.ran && len(view.Turns()) >= 1
+}
+
+func (c *replaceFirstTurnCompactor) Compact(_ context.Context, _ poo.CompactionEnv) (poo.Compaction, error) {
+	c.ran = true
+	return poo.Compaction{
+		Strategy: "summary",
+		Replace: &poo.RangeReplacement{
+			Cut:      poo.TurnRange{First: 1, Last: 1},
+			Messages: []poo.Message{poo.NewTextMessage(poo.RoleUser, "short summary of turn 1")},
+		},
+	}, nil
+}
+
+// observingTransport wraps a transport and invokes onStream before delegating.
+type observingTransport struct {
+	poo.ChatTransport
+	onStream func(req poo.ChatRequest)
+}
+
+func (t *observingTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+	if t.onStream != nil {
+		t.onStream(req)
+	}
+	return t.ChatTransport.Stream(ctx, req)
+}
+
+// TestTheContextGaugeIsTheLastMainRequest covers the context gauge lifecycle:
+// absent before the first report, estimated after a compaction install,
+// cleared to the measured input on the next main-run report, and updated with
+// the new prompt limit on a model switch.
+func TestTheContextGaugeIsTheLastMainRequest(t *testing.T) {
+	var (
+		s              *poo.Session
+		streamCount    int
+		afterInstall   poo.LiveState
+		capturedSecond bool
+	)
+	baseTr := scripted([]fakeResponse{
+		{
+			calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"payload"}`)}},
+			usage: &poo.UsageReport{InputTokens: 4000, OutputTokens: 50},
+		},
+		{
+			text:  "done",
+			usage: &poo.UsageReport{InputTokens: 600, OutputTokens: 25},
+		},
+	})
+	tr := &observingTransport{
+		ChatTransport: baseTr,
+		onStream: func(_ poo.ChatRequest) {
+			streamCount++
+			if streamCount == 2 {
+				afterInstall = s.LiveState()
+				capturedSecond = true
+			}
+		},
+	}
+
+	opts := testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{})
+	opts.Model.Name = "alpha"
+	opts.Model.ContextLimit = 16000
+	opts.Compactor = &replaceFirstTurnCompactor{}
+	s = newTestSession(t, opts)
+
+	initial := s.LiveState()
+	if initial.Context.InputTokens != nil || initial.Context.Estimated || initial.Context.Limit != 16000 {
+		t.Fatalf("initial context = %+v, want nil input, estimated=false, limit=16000", initial.Context)
+	}
+	if initial.Compaction != nil {
+		t.Fatalf("initial compaction = %+v, want nil", initial.Compaction)
+	}
+
+	res := runSession(t, s, "start")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("run settled %q, want end_turn", res.Reason)
+	}
+	if !capturedSecond {
+		t.Fatal("did not observe the second main-run stream")
+	}
+
+	// Right after compaction install (before turn 2 reports usage), compaction
+	// is published and the context gauge holds the compaction's estimate.
+	if afterInstall.Compaction == nil {
+		t.Fatalf("compaction after install = nil, want populated")
+	}
+	if afterInstall.Compaction.Strategy != "summary" || afterInstall.Compaction.At == "" || afterInstall.Compaction.TokensAfter <= 0 {
+		t.Errorf("compaction after install = %+v, want strategy=summary, non-empty At, positive TokensAfter", afterInstall.Compaction)
+	}
+	if !afterInstall.Context.Estimated {
+		t.Errorf("context.estimated after install = false, want true")
+	}
+	if afterInstall.Context.InputTokens == nil || *afterInstall.Context.InputTokens != afterInstall.Compaction.TokensAfter {
+		t.Errorf("context.input_tokens after install = %v, want %d", afterInstall.Context.InputTokens, afterInstall.Compaction.TokensAfter)
+	}
+
+	// After turn 2 reports usage, estimated clears and input_tokens reflects turn 2.
+	afterRun := s.LiveState()
+	if afterRun.Context.Estimated {
+		t.Errorf("context.estimated after next main request = true, want false")
+	}
+	if afterRun.Context.InputTokens == nil || *afterRun.Context.InputTokens != 600 {
+		t.Errorf("context.input_tokens after next main request = %v, want 600", afterRun.Context.InputTokens)
+	}
+
+	// Switching models updates context.limit while preserving the last measured input.
+	beta := poo.ModelInfo{
+		Name:         "beta",
+		ModelID:      "beta-id",
+		API:          poo.APIChatCompletions,
+		Ops:          []poo.Op{poo.OpChat},
+		ContextLimit: 32000,
+		InputLimit:   24000,
+	}
+	if _, err := s.SetModel(beta); err != nil {
+		t.Fatalf("switching to beta: %v", err)
+	}
+	afterSwitch := s.LiveState()
+	if afterSwitch.Context.Limit != 24000 {
+		t.Errorf("context.limit after model switch = %d, want 24000", afterSwitch.Context.Limit)
+	}
+	if afterSwitch.Context.InputTokens == nil || *afterSwitch.Context.InputTokens != 600 || afterSwitch.Context.Estimated {
+		t.Errorf("context after model switch = %+v, want input_tokens=600 estimated=false", afterSwitch.Context)
+	}
+}

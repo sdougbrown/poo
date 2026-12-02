@@ -933,6 +933,24 @@ func (s *Session) stageContextInputLocked(tx *liveTx, tokens int, estimated bool
 	})
 }
 
+// stageCompactionLocked stages the last installed compaction into tx. The
+// caller holds s.mu.
+func (s *Session) stageCompactionLocked(tx *liveTx, rec *CompactionRecord) {
+	if rec == nil {
+		return
+	}
+	row := LiveCompaction{
+		At:           nowRFC3339(),
+		Strategy:     rec.Strategy,
+		TokensBefore: rec.TokensBefore,
+		TokensAfter:  rec.TokensAfter,
+	}
+	tx.stage(func(state *LiveState) {
+		copied := row
+		state.Compaction = &copied
+	})
+}
+
 // liveTx collects the live-state changes one operation makes under the
 // session's lock.
 //
