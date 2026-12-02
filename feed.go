@@ -487,6 +487,13 @@ type feedState struct {
 	// status is what the feed is doing: feedRunning, feedRestarting,
 	// feedSuspended or feedStopped.
 	status string
+	// restartAt is when the next attempt starts, and zero when none is
+	// scheduled. It is the scheduling decision's, so a cancel clears it
+	// with the status it stops.
+	restartAt time.Time
+	// lastError is why the last attempt ended, and empty when it ended
+	// well.
+	lastError string
 	// startedAt is when the latest attempt started.
 	startedAt time.Time
 	// filterPrompt is the question the model set on the instance, or the
@@ -532,6 +539,9 @@ func (s *Session) indexOptionalFeeds() {
 // with it, after every fallible step of the construction. An optional feed
 // gets no state here: it waits for the subscribe_feed tool.
 func (s *Session) buildFeeds() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
 	for _, spec := range s.opts.Feeds {
 		if spec.Optional {
 			continue
@@ -539,7 +549,12 @@ func (s *Session) buildFeeds() {
 		f := s.newFeedState(spec, nil, feedEnd{})
 		s.feeds[string(f.origin)] = f
 		s.feedOrder = append(s.feedOrder, f)
+		// A declared feed is the session's standing work, so its row is
+		// published before its first attempt: a reader learns the feed is
+		// there even if the runner is slow to start.
+		s.stageFeedLocked(tx, f)
 	}
+	tx.commitLocked()
 }
 
 // onDemandFeed returns the spec with the idle policy a feed it declares
@@ -681,7 +696,11 @@ func (s *Session) beginFeedAttempt(f *feedState) (time.Time, int, bool) {
 	f.attempt++
 	f.startedAt = startedAt
 	f.status = feedRunning
+	f.restartAt = time.Time{}
 	attempt := f.attempt
+	// The attempt and the row are one step, so a reader never sees a
+	// restart it has no attempt for.
+	s.publishFeedLocked(f)
 	gate, ok := s.beginWriteLocked("feed.started")
 	rec := &FeedStartedRecord{
 		RecordMeta: NewRecordMetaFrom("feed.started", f.origin),
@@ -918,10 +937,19 @@ func (s *Session) endFeedAttempt(f *feedState, outcome FeedOutcome, err error, d
 		restart = false
 	case restart:
 		f.status = feedRestarting
+		f.restartAt = time.Now().Add(delay)
 	default:
 		f.status = feedStopped
+		f.restartAt = time.Time{}
 		delay = 0
 	}
+	f.lastError = ""
+	if err != nil {
+		f.lastError = err.Error()
+	}
+	// The status, the wait and the error are the end's decision, so they
+	// are published together, before the record that says the same.
+	s.publishFeedLocked(f)
 	rec := &FeedEndedRecord{
 		RecordMeta: NewRecordMetaFrom("feed.ended", f.origin),
 		SessionID:  s.opts.SessionID,
@@ -977,6 +1005,12 @@ func (s *Session) setFeedStatus(f *feedState, status string) {
 		return
 	}
 	f.status = status
+	if status == feedStopped {
+		// A stopped feed has no next attempt, so the wait it was in is not
+		// part of what it is doing.
+		f.restartAt = time.Time{}
+	}
+	s.publishFeedLocked(f)
 }
 
 // feedFault is the report a suspended feed's filter leaves the model: what
@@ -1322,6 +1356,8 @@ func (s *Session) cancelFeed(instanceID string) error {
 	}
 	if f.status == feedSuspended {
 		f.status = feedStopped
+		f.restartAt = time.Time{}
+		s.publishFeedLocked(f)
 	}
 	// The cancel runs under the lock: a subscription that re-arms a
 	// suspended instance replaces the context and its cancel, so a cancel
@@ -1644,7 +1680,11 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			} else {
 				f.startedAt = time.Now()
 				f.status = feedRunning
+				f.restartAt = time.Time{}
 				f.started = true
+				// The instance is active now, so its row appears now: a
+				// subscription whose record the store refused leaves none.
+				s.publishFeedLocked(f)
 			}
 		}
 		if change != nil {
@@ -1759,7 +1799,9 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 		}
 		f.startedAt = time.Now()
 		f.status = feedRunning
+		f.restartAt = time.Time{}
 		f.started = true
+		s.publishFeedLocked(f)
 		s.mu.Unlock()
 
 		go s.runFeed(f)
