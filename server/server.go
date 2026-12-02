@@ -738,53 +738,69 @@ func (f *Server) Configure(ctx context.Context, sess *poo.Session, params protoc
 		return protocol.ConfigureResult{}, err
 	}
 	roles := rolesOf(sess, runtime)
+	var (
+		cfg     poo.Configuration
+		prepErr error
+		hasWork bool
+	)
 	if params.PromptOverrides != nil {
 		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
 		if err != nil {
 			return protocol.ConfigureResult{}, err
 		}
-		if err := sess.SetPrompt(edits...); err != nil {
-			return protocol.ConfigureResult{}, err
+		if len(edits) > 0 {
+			cfg.PromptEdits = edits
+			hasWork = true
 		}
 	}
 	if params.Models != nil && params.Models.Chat != "" {
 		model, ok := f.modelFor(params.Models.Chat)
 		if !ok {
-			return protocol.ConfigureResult{}, poo.ErrUnknownModel
+			prepErr = poo.ErrUnknownModel
+		} else if transport, err := runtime.Transport(model); err != nil {
+			prepErr = err
+		} else {
+			cfg.Chat = &poo.ModelConfiguration{Info: model, Transport: transport}
+			hasWork = true
 		}
-		transport, err := runtime.Transport(model)
-		if err != nil {
-			return protocol.ConfigureResult{}, err
-		}
-		changed, err := sess.SetModel(model, transport)
-		if err != nil {
-			return protocol.ConfigureResult{}, err
-		}
-		roles.Chat = changed.To
 	}
-	if params.Models != nil && params.Models.Decider != "" {
+	if prepErr == nil && params.Models != nil && params.Models.Decider != "" {
 		resolved, ok := f.modelFor(params.Models.Decider)
 		if !ok {
-			return protocol.ConfigureResult{}, poo.ErrUnknownModel
+			prepErr = poo.ErrUnknownModel
+		} else if model, decider, err := runtime.DeciderFor(resolved.Name); err != nil {
+			prepErr = err
+		} else {
+			cfg.Decider = &poo.DeciderConfiguration{Info: model, Decider: decider}
+			roles.Decider = model.Name
+			hasWork = true
 		}
-		model, decider, err := runtime.DeciderFor(resolved.Name)
-		if err != nil {
-			return protocol.ConfigureResult{}, err
-		}
-		if err := sess.SetDecider(model, decider); err != nil {
-			return protocol.ConfigureResult{}, err
-		}
-		roles.Decider = model.Name
 	}
 	// An empty level is "leave it alone" on the wire, so a session that
 	// has taken a level cannot be returned to its never-set state; off
 	// is the level that behaves the same at the transport.
-	if params.Reasoning != "" {
-		if err := sess.SetReasoning(params.Reasoning); err != nil {
-			return protocol.ConfigureResult{}, err
-		}
+	if prepErr == nil && params.Reasoning != "" {
+		level := params.Reasoning
+		cfg.Reasoning = &level
+		hasWork = true
 	}
-	return protocol.ConfigureResult{Models: roles, Reasoning: sess.ReasoningLevel()}, nil
+	if !hasWork {
+		if prepErr != nil {
+			return protocol.ConfigureResult{}, prepErr
+		}
+		return protocol.ConfigureResult{Models: roles, Reasoning: sess.ReasoningLevel()}, nil
+	}
+	res, err := sess.Configure(cfg)
+	if err != nil {
+		return protocol.ConfigureResult{}, err
+	}
+	if prepErr != nil {
+		return protocol.ConfigureResult{}, prepErr
+	}
+	if res.ModelSwitch != nil {
+		roles.Chat = res.ModelSwitch.To
+	}
+	return protocol.ConfigureResult{Models: roles, Reasoning: res.Reasoning}, nil
 }
 
 // Models returns the effective model catalog.

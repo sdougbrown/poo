@@ -3,9 +3,12 @@ package poo_test
 import (
 	"context"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/pootest"
 )
 
 // TestModelAndLimitsPublishOnChange covers model, reasoning and output-limit
@@ -321,5 +324,263 @@ func TestTheContextGaugeIsTheLastMainRequest(t *testing.T) {
 	}
 	if afterSwitch.Context.InputTokens == nil || *afterSwitch.Context.InputTokens != 600 || afterSwitch.Context.Estimated {
 		t.Errorf("context after model switch = %+v, want input_tokens=600 estimated=false", afterSwitch.Context)
+	}
+}
+
+// blockingModelsChangedSink holds the first session.models_changed write on a
+// channel while letting every other record write proceed normally.
+type blockingModelsChangedSink struct {
+	mu      sync.Mutex
+	records []poo.Record
+	blocked bool
+	entered chan struct{}
+	release chan struct{}
+}
+
+func newBlockingModelsChangedSink() *blockingModelsChangedSink {
+	return &blockingModelsChangedSink{
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+}
+
+func (s *blockingModelsChangedSink) Append(_ context.Context, rec poo.Record) error {
+	s.mu.Lock()
+	shouldBlock := false
+	if _, ok := rec.(*poo.ModelsChangedRecord); ok && !s.blocked {
+		s.blocked = true
+		shouldBlock = true
+	}
+	s.mu.Unlock()
+	if shouldBlock {
+		close(s.entered)
+		<-s.release
+	}
+	s.mu.Lock()
+	s.records = append(s.records, rec)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *blockingModelsChangedSink) Flush(_ context.Context) error { return nil }
+
+// TestOverlappingOperationsPublishIndependently covers operation-local
+// live-state transactions under concurrency:
+//  1. Two competing Configure calls are serialized and each publishes its own
+//     revision in order.
+//  2. A Prompt and a Close while a Configure's models_changed record write is
+//     blocked each publish their own revisions without blocking on, losing, or
+//     merging into the Configure transaction.
+func TestOverlappingOperationsPublishIndependently(t *testing.T) {
+	t.Run("two concurrent configures", func(t *testing.T) {
+		sink := newBlockingModelsChangedSink()
+		opts := testOptions(t, scripted(nil), &echoTool{}, sink)
+		opts.Model = poo.ModelInfo{
+			Name:         "alpha",
+			ModelID:      "alpha-id",
+			API:          poo.APIChatCompletions,
+			Ops:          []poo.Op{poo.OpChat},
+			ContextLimit: 16000,
+		}
+		s := newTestSession(t, opts)
+		startRev := s.LiveState().Rev
+
+		beta := poo.ModelInfo{Name: "beta", ModelID: "beta-id", API: poo.APIChatCompletions, Ops: []poo.Op{poo.OpChat}, ContextLimit: 16000}
+		gamma := poo.ModelInfo{Name: "gamma", ModelID: "gamma-id", API: poo.APIChatCompletions, Ops: []poo.Op{poo.OpChat}, ContextLimit: 16000}
+
+		err1 := make(chan error, 1)
+		go func() {
+			_, err := s.Configure(poo.Configuration{Chat: &poo.ModelConfiguration{Info: beta}})
+			err1 <- err
+		}()
+		<-sink.entered
+
+		// First configure has committed its live state and is blocked writing
+		// its record. Start a second configure; it must wait for the first.
+		err2 := make(chan error, 1)
+		go func() {
+			_, err := s.Configure(poo.Configuration{Chat: &poo.ModelConfiguration{Info: gamma}})
+			err2 <- err
+		}()
+
+		// While the first configure holds configureMu, live state stays at beta.
+		mid := s.LiveState()
+		if mid.Model.Chat != "beta" || mid.Rev != startRev+1 {
+			close(sink.release)
+			<-err1
+			<-err2
+			t.Fatalf("while first configure is blocked: chat=%q rev=%d, want beta rev=%d", mid.Model.Chat, mid.Rev, startRev+1)
+		}
+
+		// Subscribe before releasing so we observe gamma's revision cleanly.
+		_, waitGamma := s.LiveStateChanged()
+		close(sink.release)
+
+		if err := <-err1; err != nil {
+			t.Fatalf("first configure failed: %v", err)
+		}
+		if err := <-err2; err != nil {
+			t.Fatalf("second configure failed: %v", err)
+		}
+		<-waitGamma
+
+		final := s.LiveState()
+		if final.Model.Chat != "gamma" || final.Rev != startRev+2 {
+			t.Fatalf("after both configures: chat=%q rev=%d, want gamma rev=%d", final.Model.Chat, final.Rev, startRev+2)
+		}
+	})
+
+	t.Run("prompt and close while configure record write is blocked", func(t *testing.T) {
+		sink := newBlockingModelsChangedSink()
+		opts := testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{}, sink)
+		opts.Model = poo.ModelInfo{
+			Name:         "alpha",
+			ModelID:      "alpha-id",
+			API:          poo.APIChatCompletions,
+			Ops:          []poo.Op{poo.OpChat},
+			ContextLimit: 16000,
+		}
+		s := newTestSession(t, opts)
+		startRev := s.LiveState().Rev
+
+		beta := poo.ModelInfo{Name: "beta", ModelID: "beta-id", API: poo.APIChatCompletions, Ops: []poo.Op{poo.OpChat}, ContextLimit: 16000}
+
+		cfgErr := make(chan error, 1)
+		go func() {
+			_, err := s.Configure(poo.Configuration{Chat: &poo.ModelConfiguration{Info: beta}})
+			cfgErr <- err
+		}()
+		<-sink.entered
+
+		// Configure already published its revision before blocking on the sink.
+		afterCfg := s.LiveState()
+		if afterCfg.Model.Chat != "beta" || afterCfg.Rev != startRev+1 {
+			close(sink.release)
+			<-cfgErr
+			t.Fatalf("while configure write is blocked: chat=%q rev=%d, want beta rev=%d", afterCfg.Model.Chat, afterCfg.Rev, startRev+1)
+		}
+
+		// A Prompt runs and settles while Configure's record write is still blocked.
+		res := runSession(t, s, "hello")
+		if res.Reason != poo.ReasonEndTurn {
+			close(sink.release)
+			<-cfgErr
+			t.Fatalf("prompt settled %q, want end_turn", res.Reason)
+		}
+		afterPrompt := s.LiveState()
+		if afterPrompt.Rev <= afterCfg.Rev {
+			close(sink.release)
+			<-cfgErr
+			t.Fatalf("prompt did not publish its own revisions: rev=%d, configure rev=%d", afterPrompt.Rev, afterCfg.Rev)
+		}
+		if afterPrompt.Admission != "open" || afterPrompt.Model.Chat != "beta" {
+			close(sink.release)
+			<-cfgErr
+			t.Fatalf("after prompt: admission=%q chat=%q, want open/beta", afterPrompt.Admission, afterPrompt.Model.Chat)
+		}
+
+		// Close publishes admission=closing immediately under s.mu while
+		// Configure's record write is still blocked, then waits for the write
+		// to finish before returning.
+		_, waitClosing := s.LiveStateChanged()
+		closeErr := make(chan error, 1)
+		go func() {
+			closeErr <- s.Close()
+		}()
+		<-waitClosing
+		afterClose := s.LiveState()
+		if afterClose.Admission != "closing" || afterClose.Rev <= afterPrompt.Rev {
+			close(sink.release)
+			<-closeErr
+			<-cfgErr
+			t.Fatalf("after close: admission=%q rev=%d, want closing and rev>%d", afterClose.Admission, afterClose.Rev, afterPrompt.Rev)
+		}
+
+		// Release the blocked record write so both Configure and Close finish.
+		close(sink.release)
+		if err := <-cfgErr; err != nil {
+			t.Fatalf("configure failed after release: %v", err)
+		}
+		if err := <-closeErr; err != nil {
+			t.Fatalf("close failed after release: %v", err)
+		}
+		if got := s.LiveState(); got.Admission != "closing" || got.Model.Chat != "beta" {
+			t.Fatalf("final state: admission=%q chat=%q, want closing/beta", got.Admission, got.Model.Chat)
+		}
+	})
+}
+
+// TestConfigurePartialFailurePublishesAppliedPrefix covers D7: when Configure
+// switches the chat model and then fails on an invalid decider, the chat
+// switch stays applied, models_changed is emitted, the decider error is
+// returned, and exactly one live-state revision is published.
+func TestConfigurePartialFailurePublishesAppliedPrefix(t *testing.T) {
+	opts := testOptions(t, scripted(nil), &echoTool{}, &recordingSink{})
+	opts.Model = poo.ModelInfo{
+		Name:            "alpha",
+		ModelID:         "alpha-id",
+		API:             poo.APIChatCompletions,
+		Ops:             []poo.Op{poo.OpChat},
+		ContextLimit:    16000,
+		Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+		ReasoningLevels: []string{"off", "low", "high"},
+	}
+	s := newTestSession(t, opts)
+	if err := s.SetReasoning("high"); err != nil {
+		t.Fatalf("setting initial reasoning: %v", err)
+	}
+	before := s.LiveState()
+
+	beta := poo.ModelInfo{
+		Name:            "beta",
+		ModelID:         "beta-id",
+		API:             poo.APIChatCompletions,
+		Ops:             []poo.Op{poo.OpChat},
+		ContextLimit:    32000,
+		Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+		ReasoningLevels: []string{"off", "medium"},
+	}
+	badDeciderModel := poo.ModelInfo{
+		Name:    "chat-only",
+		ModelID: "chat-only-id",
+		Ops:     []poo.Op{poo.OpChat},
+	}
+	wantLevel := "medium"
+	_, err := s.Configure(poo.Configuration{
+		Chat:      &poo.ModelConfiguration{Info: beta},
+		Decider:   &poo.DeciderConfiguration{Info: badDeciderModel, Decider: pootest.NewStubDecider(0.7)},
+		Reasoning: &wantLevel,
+	})
+	if err == nil {
+		t.Fatal("Configure succeeded with invalid decider, want error")
+	}
+	if !strings.Contains(err.Error(), "systemone") {
+		t.Errorf("Configure error = %q, want decider operation error", err.Error())
+	}
+
+	after := s.LiveState()
+	if after.Rev != before.Rev+1 {
+		t.Errorf("rev = %d, want %d (exactly one revision)", after.Rev, before.Rev+1)
+	}
+	if after.Model.Chat != "beta" {
+		t.Errorf("model.chat = %q, want beta", after.Model.Chat)
+	}
+	// Reasoning was skipped after decider failed, so the reset level from the
+	// chat switch ("off") is what the session actually runs with.
+	if after.Model.Reasoning != "off" {
+		t.Errorf("model.reasoning = %q, want off", after.Model.Reasoning)
+	}
+
+	var changedEvents []poo.Event
+	for _, ev := range s.Events() {
+		if ev.Name == poo.EventModelsChanged {
+			changedEvents = append(changedEvents, ev)
+		}
+	}
+	if len(changedEvents) != 1 {
+		t.Fatalf("models_changed events = %d, want 1", len(changedEvents))
+	}
+	if changedEvents[0].Payload["from"] != "alpha" || changedEvents[0].Payload["to"] != "beta" {
+		t.Errorf("models_changed payload = %+v, want from=alpha to=beta", changedEvents[0].Payload)
 	}
 }

@@ -27,7 +27,19 @@ import (
 func (s *Session) SetReasoning(level string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// A level change is admitted when a prompt would be: between runs.
+	if err := s.setReasoningLocked(level); err != nil {
+		return err
+	}
+	tx := s.liveTxLocked()
+	s.stageModelLocked(tx)
+	tx.commitLocked()
+	return nil
+}
+
+// setReasoningLocked validates and applies a reasoning level while the caller
+// holds s.mu.
+func (s *Session) setReasoningLocked(level string) error {
+	// A change is admitted when a prompt would be: between runs.
 	if err := s.admissionErrLocked(); err != nil {
 		return err
 	}
@@ -44,9 +56,6 @@ func (s *Session) SetReasoning(level string) error {
 		return err
 	}
 	s.opts.ReasoningEffort = strings.ToLower(strings.TrimSpace(level))
-	tx := s.liveTxLocked()
-	s.stageModelLocked(tx)
-	tx.commitLocked()
 	return nil
 }
 

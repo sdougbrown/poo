@@ -46,20 +46,50 @@ type ModelSwitch struct {
 // The transport is the session's chat transport when the call names none,
 // and the one given when it does. A model on another endpoint needs its
 // own transport.
+// modelSwitchCommit carries the post-lock record and event payload for a
+// committed chat model switch.
+type modelSwitchCommit struct {
+	outcome ModelSwitch
+	omitted []OmittedBlock
+}
+
 func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwitch, error) {
 	if len(transport) > 1 {
 		return ModelSwitch{}, errors.New("poo: a model switch takes at most one transport")
 	}
+	var tr ChatTransport
+	if len(transport) == 1 {
+		tr = transport[0]
+	}
 	s.mu.Lock()
-	// A switch is admitted when a prompt would be: between runs.
-	if err := s.admissionErrLocked(); err != nil {
+	mc, err := s.setModelLocked(info, tr)
+	if err != nil {
 		s.mu.Unlock()
 		return ModelSwitch{}, err
 	}
+	tx := s.liveTxLocked()
+	s.stageModelLocked(tx)
+	tx.commitLocked()
+	s.mu.Unlock()
+
+	if err := s.writeModelsChanged(mc); err != nil {
+		return mc.outcome, err
+	}
+	return mc.outcome, nil
+}
+
+// setModelLocked validates and installs a chat model switch while the caller
+// holds s.mu. It does not publish live state or write the models_changed
+// record; the caller commits its transaction before unlocking and calls
+// writeModelsChanged afterwards.
+func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (modelSwitchCommit, error) {
+	// A change is admitted when a prompt would be: between runs.
+	if err := s.admissionErrLocked(); err != nil {
+		return modelSwitchCommit{}, err
+	}
 	// The model must serve the operation the chat role needs.
 	if !info.HasOp(OpChat) {
-		s.mu.Unlock()
-		return ModelSwitch{}, &ProviderError{
+		return modelSwitchCommit{}, &ProviderError{
 			Kind: ProviderKindSessionIncompatible,
 			Message: fmt.Sprintf("the model %q does not serve the %q operation",
 				modelLabel(info), OpChat),
@@ -67,8 +97,7 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	}
 	name := modelLabel(info)
 	if name == "" {
-		s.mu.Unlock()
-		return ModelSwitch{}, fmt.Errorf("poo: the model has no name")
+		return modelSwitchCommit{}, fmt.Errorf("poo: the model has no name")
 	}
 	// The wire API stays the one the session speaks unless the new model
 	// names another one.
@@ -80,8 +109,7 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	// request cannot be made without it.
 	omitted, err := foreignBlocks(s.history, api)
 	if err != nil {
-		s.mu.Unlock()
-		return ModelSwitch{}, err
+		return modelSwitchCommit{}, err
 	}
 	// The view must fit the new model's prompt limit and leave room to
 	// answer in its window. It is never truncated, so a view that does
@@ -126,14 +154,13 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	env.Variant = info.PromptVariant
 	promptText, promptSections, err := renderPrompt(s.promptBuilder.WithEnv(env), s.opts.SystemPrompt)
 	if err != nil {
-		s.mu.Unlock()
-		return ModelSwitch{}, err
+		return modelSwitchCommit{}, err
 	}
 
 	// The switch itself: the transport, the model's identity, the
 	// window and the output limit.
-	if len(transport) == 1 && transport[0] != nil {
-		s.opts.Transport = transport[0]
+	if transport != nil {
+		s.opts.Transport = transport
 	}
 	// The model keeps the identifier the endpoint calls it by, and the
 	// name is the fallback. The wire API stays the one the session
@@ -156,27 +183,28 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	s.promptBuilder = s.promptBuilder.WithEnv(env)
 	s.promptText = promptText
 	s.promptSections = promptSections
-	tx := s.liveTxLocked()
-	s.stageModelLocked(tx)
-	tx.commitLocked()
-	s.mu.Unlock()
+	return modelSwitchCommit{outcome: outcome, omitted: omitted}, nil
+}
 
+// writeModelsChanged persists the session.models_changed record and emits
+// EventModelsChanged outside s.mu.
+func (s *Session) writeModelsChanged(mc modelSwitchCommit) error {
 	rec := &ModelsChangedRecord{
 		RecordMeta: NewRecordMeta("session.models_changed"),
-		From:       from,
-		To:         name,
-		Warnings:   warnings,
-		Omitted:    omitted,
+		From:       mc.outcome.From,
+		To:         mc.outcome.To,
+		Warnings:   mc.outcome.Warnings,
+		Omitted:    mc.omitted,
 	}
 	if err := s.write(context.Background(), rec); err != nil {
-		return outcome, err
+		return err
 	}
 	s.events.emit(EventModelsChanged, map[string]any{
-		"from":     from,
-		"to":       name,
-		"warnings": warnings,
+		"from":     mc.outcome.From,
+		"to":       mc.outcome.To,
+		"warnings": mc.outcome.Warnings,
 	})
-	return outcome, nil
+	return nil
 }
 
 // SetDecider switches the session to another decision model.
@@ -190,20 +218,25 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 //
 // The switch happens between the runs, like the chat model's.
 func (s *Session) SetDecider(info ModelInfo, decider decide.Decider) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.setDeciderLocked(info, decider)
+}
+
+// setDeciderLocked validates and installs a decision model while the caller
+// holds s.mu.
+func (s *Session) setDeciderLocked(info ModelInfo, decider decide.Decider) error {
 	if decider != nil {
 		if err := checkDeciderModel(info); err != nil {
 			return err
 		}
 	}
-	s.mu.Lock()
-	// A switch is admitted when a prompt would be: between runs.
+	// A change is admitted when a prompt would be: between runs.
 	if err := s.admissionErrLocked(); err != nil {
-		s.mu.Unlock()
 		return err
 	}
 	s.deciderModel = info
 	s.decider = s.wrapDecider(decider)
-	s.mu.Unlock()
 	return nil
 }
 

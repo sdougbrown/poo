@@ -1,0 +1,107 @@
+package poo
+
+import (
+	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/prompt"
+)
+
+// Configuration describes a batch of session configuration changes applied by
+// Session.Configure in one lock hold and one live-state publication.
+type Configuration struct {
+	// PromptEdits are system-prompt edits applied in order when non-empty.
+	PromptEdits []func(*prompt.Builder)
+	// Chat switches the session's chat model when non-nil.
+	Chat *ModelConfiguration
+	// Decider switches the session's decision model when non-nil.
+	Decider *DeciderConfiguration
+	// Reasoning sets the session's reasoning level when non-nil.
+	Reasoning *string
+}
+
+// ModelConfiguration is the chat model and optional transport for a switch.
+type ModelConfiguration struct {
+	// Info is the chat model to install.
+	Info ModelInfo
+	// Transport replaces the session's chat transport when non-nil.
+	Transport ChatTransport
+}
+
+// DeciderConfiguration is the decision model and decider to install.
+// A nil Decider clears the session's decision model.
+type DeciderConfiguration struct {
+	// Info is the decision model's metadata.
+	Info ModelInfo
+	// Decider is the decision model implementation, or nil to clear it.
+	Decider decide.Decider
+}
+
+// ConfigureResult reports what a Session.Configure call produced.
+type ConfigureResult struct {
+	// ModelSwitch is populated when the chat model switched.
+	ModelSwitch *ModelSwitch
+	// Reasoning is the reasoning level the session runs at after the call.
+	Reasoning string
+}
+
+// Configure applies prompt edits, a chat model switch, a decision model switch,
+// and a reasoning level change under one session lock hold and publishes one
+// live-state revision for everything that applied.
+//
+// Steps run in legacy prefix order (prompt edits, chat model, decider,
+// reasoning). A failing step stops the remaining steps while keeping every
+// earlier step applied, publishes one live-state revision if anything changed,
+// and still writes and emits session.models_changed if the chat switch landed.
+// Competing Configure calls are serialized; unrelated operations such as Prompt
+// or Close publish their own independent revisions while any models_changed
+// record write runs outside s.mu.
+func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
+	s.configureMu.Lock()
+	defer s.configureMu.Unlock()
+
+	s.mu.Lock()
+	var (
+		result       ConfigureResult
+		modelChanged *modelSwitchCommit
+		stepErr      error
+	)
+	if len(cfg.PromptEdits) > 0 {
+		if err := s.setPromptLocked(cfg.PromptEdits...); err != nil {
+			stepErr = err
+		}
+	}
+	if stepErr == nil && cfg.Chat != nil {
+		mc, err := s.setModelLocked(cfg.Chat.Info, cfg.Chat.Transport)
+		if err != nil {
+			stepErr = err
+		} else {
+			modelChanged = &mc
+			outcome := mc.outcome
+			result.ModelSwitch = &outcome
+		}
+	}
+	if stepErr == nil && cfg.Decider != nil {
+		if err := s.setDeciderLocked(cfg.Decider.Info, cfg.Decider.Decider); err != nil {
+			stepErr = err
+		}
+	}
+	if stepErr == nil && cfg.Reasoning != nil {
+		if err := s.setReasoningLocked(*cfg.Reasoning); err != nil {
+			stepErr = err
+		}
+	}
+	result.Reasoning = s.opts.ReasoningEffort
+	tx := s.liveTxLocked()
+	s.stageModelLocked(tx)
+	tx.commitLocked()
+	s.mu.Unlock()
+
+	if modelChanged != nil {
+		if err := s.writeModelsChanged(*modelChanged); err != nil {
+			return result, err
+		}
+	}
+	if stepErr != nil {
+		return result, stepErr
+	}
+	return result, nil
+}
