@@ -10,6 +10,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/embed"
+	"github.com/sdougbrown/poo/tool/outline"
 )
 
 // semanticMaxCandidates bounds the prefilter: the texts one embed call
@@ -98,7 +99,7 @@ func collectCandidates(p prepared, base, query string) ([]semanticText, error) {
 			return nil
 		}
 		data, err := os.ReadFile(path)
-		if err != nil || len(data) > maxFileBytes {
+		if err != nil || len(data) > outline.MaxFileBytes {
 			return nil
 		}
 		rel := displayPath(path, base)

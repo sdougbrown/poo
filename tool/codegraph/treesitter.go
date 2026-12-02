@@ -5,6 +5,7 @@ import (
 	"os"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/sdougbrown/poo/tool/outline"
 )
 
 // treeRefVocabulary is one language's walk vocabulary: the node types that
@@ -81,10 +82,13 @@ func set(names ...string) map[string]bool {
 // names, not bindings.
 func treeRefs(path, ext, symbol, verb, base string) ([]row, error) {
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) > maxFileBytes {
+	if err != nil {
 		return nil, err
 	}
-	g, err := treeLanguages[ext]()
+	if len(data) > outline.MaxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
+	}
+	g, err := outline.LoadGrammar(ext)
 	if err != nil {
 		return nil, err
 	}
@@ -92,7 +96,7 @@ func treeRefs(path, ext, symbol, verb, base string) ([]row, error) {
 	if !ok {
 		return nil, fmt.Errorf("no reference vocabulary for %s", ext)
 	}
-	parser := gts.NewParser(g.language)
+	parser := gts.NewParser(g.Language)
 	tree, _ := parser.ParseStrict(data)
 	if tree != nil {
 		defer tree.Release()
@@ -102,7 +106,7 @@ func treeRefs(path, ext, symbol, verb, base string) ([]row, error) {
 	}
 	rel := displayPath(path, base)
 	var rows []row
-	collectTreeRefs(tree.RootNode(), nil, g.language, vocab, data, symbol, verb, rel, "-", &rows)
+	collectTreeRefs(tree.RootNode(), nil, g.Language, vocab, data, symbol, verb, rel, "-", &rows)
 	return dedup(rows), nil
 }
 
@@ -207,41 +211,6 @@ func isTreeDeclarationName(n, parent *gts.Node, lang *gts.Language, vocab treeRe
 // withinSubtree reports whether node b's span sits inside node a's.
 func withinSubtree(a, b *gts.Node) bool {
 	return a.StartByte() <= b.StartByte() && b.EndByte() <= a.EndByte()
-}
-
-// treeIdentText reads the identifier a name node carries: the last
-// identifier among the node's descendants, ignoring parameter lists. A C
-// declarator folds its name into pointer, array and qualified declarators,
-// so the node's own text is not the name; the rightmost identifier outside
-// a parameter list is — foo, fp, and Meter::read's read.
-func treeIdentText(n *gts.Node, lang *gts.Language, src []byte) string {
-	if t := n.Type(lang); t == "parameter_list" || t == "preproc_params" {
-		return ""
-	}
-	if isIdentType(n.Type(lang)) {
-		return n.Text(src)
-	}
-	// The name is the rightmost identifier outside a parameter list:
-	// read((*read)(void)) names read, not void. A list yields no name, and
-	// the walk keeps looking past it.
-	for i := n.ChildCount() - 1; i >= 0; i-- {
-		child := n.Child(i)
-		if t := child.Type(lang); t == "parameter_list" || t == "preproc_params" {
-			continue
-		}
-		if found := treeIdentText(child, lang, src); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
-func isIdentType(t string) bool {
-	switch t {
-	case "identifier", "type_identifier", "field_identifier", "namespace_identifier":
-		return true
-	}
-	return false
 }
 
 // treeCallPosition reports whether the identifier sits in call position:
