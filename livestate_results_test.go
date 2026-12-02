@@ -402,8 +402,9 @@ func TestAFastJobDoesNotReappear(t *testing.T) {
 		opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
 		opts.Observers = []poo.Observer{&eventObserver{event: poo.EventRunSettling, seen: settling}}
 		s := newTestSession(t, opts)
-		// The finalization waits for the acceptance below to land, and the
-		// hold outlasts a short budget: the wait is bounded, not waited out.
+		// The finalization waits for the held acceptance below, bounded by the
+		// record-write budget: a short budget lets the run reach settling while
+		// the acceptance is still held, which is the winding path under test.
 		poo.SetRecordWriteBudget(s, 100*time.Millisecond)
 
 		stopWatch := make(chan struct{})
@@ -1139,6 +1140,78 @@ func TestTheEndedJobRowsAreBoundedToTheNewest(t *testing.T) {
 	}
 }
 
+// TestARunningJobRowSurvivesTheEndedJobBound checks that the ended job bound
+// counts only the rows of jobs that ended: a job that still runs keeps its
+// row however many jobs end after it, and the ended rows stay the newest 32.
+func TestARunningJobRowSurvivesTheEndedJobBound(t *testing.T) {
+	const ended = 33
+	const keep = 32
+	longCall := jobCall("long", true)
+	longCall.Name = "slow"
+	turns := make([]fakeResponse, 0, ended+1)
+	turns = append(turns, fakeResponse{calls: []poo.ToolCall{longCall}})
+	for i := 1; i <= ended; i++ {
+		call := jobCall(fmt.Sprintf("fast-%d", i), true)
+		call.Name = "fast"
+		turns = append(turns, fakeResponse{calls: []poo.ToolCall{call}})
+	}
+	serial := &serialJobTransport{Transport: scripted(turns), allow: make(chan struct{}, 1)}
+	slow := pootest.NewJobTool("slow", poo.BackgroundAllowed)
+	slow.SetResult("the long job's result")
+	fast := pootest.NewJobTool("fast", poo.BackgroundAllowed)
+	fast.SetResult("ok")
+	opts := jobOptions(t, serial, fast, &recordingSink{})
+	opts.Tools = map[string]poo.Tool{"slow": slow, "fast": fast}
+	opts.ToolOrder = []string{"slow", "fast"}
+	opts.Jobs = poo.JobOptions{MaxRunning: ended + 1, OnIdle: poo.OnIdleHold}
+	s := newTestSession(t, opts)
+
+	if _, err := s.Prompt(context.Background(), "start the jobs"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	// The long job starts first and is never released, so each job after it
+	// ends while the long one still runs. The long job's row is older than
+	// every ended row, which is what the bound may not count it as.
+	awaitSignal(t, slow.Started(), "the long job to start")
+	awaitLiveState(t, s, "the long job's running row", func(st poo.LiveState) bool {
+		row, ok := st.Jobs["j1"]
+		return ok && row.Status == poo.JobRunning
+	})
+	for i := 1; i <= ended; i++ {
+		serial.allow <- struct{}{}
+		awaitSignal(t, fast.Started(), "the fast job to start")
+		fast.Release()
+		id := fmt.Sprintf("j%d", i+1)
+		awaitLiveState(t, s, "job "+id+" to end", func(st poo.LiveState) bool {
+			row, ok := st.Jobs[id]
+			return ok && row.Status != poo.JobRunning
+		})
+	}
+
+	snapshot := s.LiveState()
+	if row, ok := snapshot.Jobs["j1"]; !ok || row.Status != poo.JobRunning {
+		t.Fatalf("the running job's row = %+v (present %v), want the job still running", row, ok)
+	}
+	endedRows := 0
+	for _, row := range snapshot.Jobs {
+		if row.Status != poo.JobRunning {
+			endedRows++
+		}
+	}
+	if endedRows != keep {
+		t.Fatalf("the jobs collection kept %d ended rows, want %d", endedRows, keep)
+	}
+	if got := snapshot.JobsTruncated; got != ended-keep {
+		t.Fatalf("the jobs collection reports %d dropped rows, want %d", got, ended-keep)
+	}
+	if row, ok := snapshot.Jobs["j2"]; ok {
+		t.Errorf("the jobs collection kept the oldest ended row j2: %+v", row)
+	}
+	if row, ok := snapshot.Jobs[fmt.Sprintf("j%d", ended+1)]; !ok || row.Status != string(poo.OutcomeOK) {
+		t.Errorf("the newest ended row j%d = %+v (present %v), want status %q", ended+1, row, ok, poo.OutcomeOK)
+	}
+}
+
 // TestARefusedJobEndLeavesAnEndedRow checks that a job.ended record the store
 // refuses leaves the row saying how the job ended, rather than leaving the job
 // running for the session's life.
@@ -1161,7 +1234,7 @@ func TestARefusedJobEndLeavesAnEndedRow(t *testing.T) {
 	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
-	<-tool.Started()
+	awaitSignal(t, tool.Started(), "the job to start")
 	waitFor(t, "the run to wait for the job", func() bool { return s.State() == poo.StateWaiting })
 	tool.ReleaseAll()
 
@@ -1255,7 +1328,7 @@ func TestTheNextRunStartRetiresFinishedRowsAndKeepsRunningWork(t *testing.T) {
 	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
 		t.Fatalf("Prompt: %v", err)
 	}
-	<-tool.Started()
+	awaitSignal(t, tool.Started(), "the job to start")
 	waitFor(t, "the run to wait for the job", func() bool { return s.State() == poo.StateWaiting })
 	// The cancel settles the run and leaves the job running, so the next
 	// run installs with a job of the run before it on its books.
