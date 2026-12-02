@@ -97,6 +97,7 @@ func fieldsOf(s *Settings) SettingsFields {
 
 	f.JobsMaxRunning = number(float64(s.Jobs.MaxRunning))
 	f.JobsTimeoutS = number(float64(s.Jobs.TimeoutS))
+	f.JobsAutoBackgroundS = count(s.Jobs.AutoBackgroundS)
 	f.JobsOnIdle = pointer(s.Jobs.OnIdle)
 	f.JobsMaxUnattendedWakes = number(float64(s.Jobs.MaxUnattendedWakes))
 

@@ -284,6 +284,15 @@ func resolveTimeout(requested time.Duration, settings int, tool time.Duration) t
 // CanBackgroundRunningCall reports that Bash can finish under a job without restarting.
 func (*Tool) CanBackgroundRunningCall() bool { return true }
 
+// ForegroundTimeout returns the call's resolved foreground timeout bound.
+func (t *Tool) ForegroundTimeout(in poo.Prepared, settings poo.ToolSettings) time.Duration {
+	p, ok := in.(*prepared)
+	if !ok {
+		return 0
+	}
+	return resolveTimeout(p.timeout, settings.BashTimeoutS, t.Timeout)
+}
+
 // Call runs the command.
 func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
 	p, ok := in.(*prepared)

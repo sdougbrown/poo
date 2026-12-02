@@ -4,11 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // ErrCallNotBackgroundable means the named call cannot be moved to a job.
 var ErrCallNotBackgroundable = errors.New("poo: the call cannot move to the background")
+
+const (
+	progressTailMaxLines = 20
+	progressTailMaxBytes = 2000
+)
 
 type liveCall struct {
 	plan     callPlan
@@ -25,6 +33,17 @@ type liveCall struct {
 	// the job the call may become from the start: the env rides into the
 	// tool's Call once and cannot be revisited when the move happens.
 	jobID string
+	// startedAt, fgTimeout, and promotedTotal track the call's lifetime so
+	// a promoted call gets 2x its foreground timeout (capped at jobs.timeout_s).
+	startedAt     time.Time
+	fgTimeout     time.Duration
+	promotedTotal time.Duration
+	autoPromoted  bool
+	autoAfter     time.Duration
+
+	progMu     sync.Mutex
+	progressFn func() string
+
 	// The session lock orders completion and the reservation against cancellation.
 	finished bool
 	moving   bool
@@ -32,8 +51,38 @@ type liveCall struct {
 	err      error
 }
 
+func (c *liveCall) setProgress(fn func() string) {
+	c.progMu.Lock()
+	c.progressFn = fn
+	c.progMu.Unlock()
+}
+
+func (c *liveCall) progress() string {
+	c.progMu.Lock()
+	fn := c.progressFn
+	c.progMu.Unlock()
+	if fn == nil {
+		return ""
+	}
+	return fn()
+}
+
 func (c *liveCall) canMove() bool {
 	return !c.finished && !c.moving && c.activity.Err() == nil && c.ctx.Err() == nil
+}
+
+func (c *liveCall) promotedRemaining(jobCap time.Duration) time.Duration {
+	total := c.promotedTotal
+	if total <= 0 || total > jobCap {
+		total = jobCap
+	}
+	if rem := total - time.Since(c.startedAt); rem > 0 {
+		return rem
+	}
+	if c.fgTimeout > 0 && c.fgTimeout < jobCap {
+		return c.fgTimeout
+	}
+	return jobCap
 }
 
 // BackgroundCall moves a running foreground call into a session job.
@@ -88,9 +137,19 @@ func (s *Session) BackgroundCall(runID, handle string) (string, error) {
 
 func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool Tool, env ToolEnv, activity context.Context) (ToolResult, error, bool) {
 	ctx, cancel := context.WithCancelCause(s.jobCtx)
+	var fgTimeout time.Duration
+	if ft, ok := tool.(ForegroundTimeouter); ok {
+		fgTimeout = ft.ForegroundTimeout(plan.prepared, env.Settings)
+	}
+	jobCap := s.jobTimeout()
+	promotedTotal := jobCap
+	if fgTimeout > 0 && 2*fgTimeout < jobCap {
+		promotedTotal = 2 * fgTimeout
+	}
 	c := &liveCall{
 		plan: plan, turn: turn, activity: activity, ctx: ctx, cancel: cancel,
 		done: make(chan struct{}), transfer: make(chan *jobState, 1), receipt: make(chan struct{}),
+		startedAt: time.Now(), fgTimeout: fgTimeout, promotedTotal: promotedTotal,
 	}
 	s.mu.Lock()
 	if activity.Err() != nil {
@@ -120,6 +179,7 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 	// arms its own; a call that ends in the run stops it here.
 	stopDeadline := s.armJobTimeout(cancel)
 	env.JobID = c.jobID
+	env.SetProgress = c.setProgress
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -133,20 +193,54 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 		c.result, c.err = tool.Call(ctx, plan.prepared, env)
 	}()
 
+	var autoCh <-chan time.Time
+	autoBg := s.opts.Jobs.AutoBackground
+	if autoBg > 0 {
+		autoTimer := time.NewTimer(autoBg)
+		defer autoTimer.Stop()
+		autoCh = autoTimer.C
+	}
+
 	var job *jobState
-	select {
-	case job = <-c.transfer:
-	case <-c.done:
-		s.mu.Lock()
-		moving := c.moving
-		s.mu.Unlock()
-		if moving {
-			job = <-c.transfer
+resolve:
+	for job == nil {
+		select {
+		case job = <-c.transfer:
+		case <-autoCh:
+			autoCh = nil
+			if _, ok, _, _ := s.startJob(owner.run, turn, plan.handle, plan.call.CallID, plan.call.Name, plan.prepared, plan.summary, plan.call.Arguments, plan.stripped, plan.shorthand, c); ok {
+				c.autoPromoted = true
+				c.autoAfter = autoBg
+				job = <-c.transfer
+			} else {
+				select {
+				case job = <-c.transfer:
+				default:
+				}
+			}
+		case <-c.done:
+			s.mu.Lock()
+			moving := c.moving
+			s.mu.Unlock()
+			if moving {
+				job = <-c.transfer
+			}
+			break resolve
 		}
 	}
 	if job != nil {
 		stopDeadline()
-		s.recordJobReceipt(owner, turn, plan.handle, plan.call, job.id, plan.shorthand)
+		if c.autoPromoted {
+			text := fmt.Sprintf(AutoPromotedText, job.id, plan.call.Name, c.autoAfter, c.promotedTotal)
+			if tail := formatProgressTail(c.progress()); tail != "" {
+				text += "\nOutput so far:\n" + tail
+			} else {
+				text += "\nOutput so far: (no output yet)"
+			}
+			s.recordJobReceiptText(owner, turn, plan.handle, plan.call, job.id, text)
+		} else {
+			s.recordJobReceipt(owner, turn, plan.handle, plan.call, job.id, plan.shorthand)
+		}
 		close(c.receipt)
 		return ToolResult{}, nil, true
 	}
@@ -159,7 +253,7 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 
 func (s *Session) finishLiveJob(job *jobState, c *liveCall) {
 	defer c.cancel(nil)
-	defer s.armJobTimeout(c.cancel)()
+	defer s.armTimeout(c.promotedRemaining(s.jobTimeout()), c.cancel)()
 	<-c.done
 	<-c.receipt
 	s.completeJobCall(job, c.ctx, c.result, c.err)
@@ -171,6 +265,39 @@ func (s *Session) finishLiveJob(job *jobState, c *liveCall) {
 // deadline cause, so the completion classifies the job as timed out.
 // The returned stop releases the timer.
 func (s *Session) armJobTimeout(cancel context.CancelCauseFunc) (stop func()) {
-	timer := time.AfterFunc(s.jobTimeout(), func() { cancel(context.DeadlineExceeded) })
+	return s.armTimeout(s.jobTimeout(), cancel)
+}
+
+func (s *Session) armTimeout(d time.Duration, cancel context.CancelCauseFunc) (stop func()) {
+	timer := time.AfterFunc(d, func() { cancel(context.DeadlineExceeded) })
 	return func() { timer.Stop() }
+}
+
+// formatProgressTail returns at most the last progressTailMaxLines lines
+// and progressTailMaxBytes bytes of captured output, trimmed cleanly at
+// a UTF-8 rune boundary.
+func formatProgressTail(raw string) string {
+	s := strings.TrimRight(raw, "\r\n")
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	truncated := false
+	lines := strings.Split(s, "\n")
+	if len(lines) > progressTailMaxLines {
+		lines = lines[len(lines)-progressTailMaxLines:]
+		truncated = true
+	}
+	tail := strings.Join(lines, "\n")
+	if len(tail) > progressTailMaxBytes {
+		cut := len(tail) - progressTailMaxBytes
+		for cut < len(tail) && !utf8.RuneStart(tail[cut]) {
+			cut++
+		}
+		tail = tail[cut:]
+		truncated = true
+	}
+	if truncated {
+		return "...\n" + tail
+	}
+	return tail
 }

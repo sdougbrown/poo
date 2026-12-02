@@ -188,8 +188,10 @@ The repository includes annotated starter configs under `examples/`:
 | `examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
 | `examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
 | `examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
+| `examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
 
-Copy one to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`:
+Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The two manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
 
 ```bash
 poo run --settings examples/code.settings.yaml "Run go test ./... and summarize any failures."
@@ -289,7 +291,7 @@ Submitting a regular message (not a slash command) during an active run sends a 
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
 
 ::: tip Backgrounding with `/bg`
-`/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation, but it keeps the original `bash` command timeout. For long-running work that needs the full job timeout, instruct the model to run it in the background from the start (so it launches with `background: true`).
+`/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation and extends a `bash` call's timeout to twice its foreground bound (capped at `jobs.timeout_s`). Pass `background: true` at launch when a command needs the full job timeout.
 :::
 
 ## Permission Prompts
@@ -1461,14 +1463,16 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
   "version": 1,
   "feeds": {
     "git-feedback": {
-      "description": "Feedback on one repository's pull requests.",
-      "command": ["git-feedback", "--watch"],
+      "description": "Review-feedback events for one GitHub pull request or issue.",
+      "command": ["sh", "-c", "exec git-feedback feed \"$GIT_FEEDBACK_URL\" --include-self --debounce 2s"],
       "optional": true,
       "scope": {
-        "url": {"type": "string", "pattern": "^https://"}
+        "url": {"type": "string", "pattern": "^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$"}
       },
       "env": {
-        "GIT_FEEDBACK_URL": "scope:url"
+        "GIT_FEEDBACK_URL": "scope:url",
+        "HOME": "env:HOME",
+        "PATH": "env:PATH"
       },
       "on_idle": "wake",
       "restart": true
@@ -1477,10 +1481,15 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 }
 ```
 
+The command argv passes through literally, so the feed binds the scoped
+URL as an environment reference and a shell wrapper expands it into the
+positional the CLI requires. A complete example with setup steps lives in
+`examples/git-feedback/`.
+
 How subscriptions work:
 
-- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
-- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo]`). Unscoped optional feeds use `feed:<name>`.
+- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
+- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`.
 - **Idempotency:** subscribing to the same feed and scope reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
@@ -2375,6 +2384,27 @@ Direct-tool promotion is **all or nothing**. The entire catalog stays behind `ca
 Direct tools support `background: true` by default. If a manifest's `inputSchema` already defines a property named `background`, that tool keeps its own argument and runs foreground-only rather than failing the session.
 :::
 
+### Declaring a background mode
+
+A manifest entry may declare who decides whether a call becomes a [background job](/capabilities/tools-and-jobs): the model, always, or never.
+
+```json
+"avenor_await": {
+  "command": ["avenor", "await", "--until=done", "--print-output", "--format=json", "--timeout=35m"],
+  "background": "always"
+}
+```
+
+| `background` | A call runs |
+|---|---|
+| `"allowed"` (default, and an absent field) | in the turn unless the model asks for `background: true` |
+| `"always"` | as a job, every time; the call reports that it started, and its result arrives later as an input |
+| `"never"` | in the turn, and the tool is offered no `background` argument |
+
+`"always"` suits a command that hands work to something else and returns: a watcher, a long poll, a follow-up read. It takes the choice away from the model, so a tool the model should sometimes wait on declares `"allowed"`. A value the manifest misspells fails the load rather than falling back to the default.
+
+The mode belongs to the entry, and poo applies it where the entry is offered as a tool of its own. An entry reached through `call_cli` keeps that tool's mode. The job decision is made per tool name, so `background: true` on a `call_cli` call runs the job whatever the named entry declares.
+
 ## Disabling the registry
 
 To turn off the CLI registry for a session or profile without deleting manifests, disable `call_cli`:
@@ -3132,12 +3162,12 @@ A `bash` command that ends in a bare `&` is the same request. For example, `go t
 - While one or more of the run's background jobs are running, a `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused, whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`); the refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
 
-### Promoting a running call (`/bg`)
+### Promoting a running call (`/bg` and auto-background)
 
-In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process:
+In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process. Foreground backgroundable calls also auto-promote after `jobs.auto_background_s` seconds (default `120`, `0` disables) with a tail of output captured so far:
 
 - The promoted job survives run cancellation.
-- **Timeout caveat**: A promoted `bash` call keeps its original foreground timeout rather than switching to `jobs.timeout_s`. Pass `background: true` at launch when a command needs the full job timeout.
+- **Extended timeout**: A promoted `bash` call gets twice its foreground timeout, capped at `jobs.timeout_s`. Pass `background: true` at launch when a command needs the full job timeout.
 
 ### Job settings (`jobs.*`)
 
@@ -3145,6 +3175,7 @@ In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp`
 jobs:
   max_running: 64           # default: 64 concurrent jobs per session
   timeout_s: 1800           # default: 1800s (30 minutes) per job
+  auto_background_s: 120    # default: 120s (0 disables auto-promotion)
   on_idle: wake             # wake (default) or hold
   max_unattended_wakes: 0   # default: 0 (unlimited)
 ```
@@ -3153,6 +3184,7 @@ jobs:
 |---|---|---|
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Per-job wall-clock timeout in seconds (30 minutes). |
+| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted calls include a tail of partial output and extend their timeout to 2× the foreground bound (capped at `jobs.timeout_s`). |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |
 
@@ -4977,6 +5009,7 @@ Map of role name to model name (either a key in `models` or `<endpoint>/<id>` fr
 | `roles.chat` | `string` | None | Primary chat model for the session. |
 | `roles.decider` | `string` | None | Decision model used by the `decide` permission asker and CLI registry filtering. See [Decision Model](/capabilities/decision-model). |
 | `roles.compaction` | `string` | Falls back to `roles.chat` | Model used for compaction requests (`summary`, `mine`, `pointer`, `handoff`). |
+| `roles.embed` | `string` | None | Embedding model used by the `codegraph` tool's `semantic` verb. The model must declare `ops: [embed]` or the catalog refuses the assignment. See [Built-in Tools](/capabilities/tools-and-jobs). |
 
 ### `auth_file`, `pi_auth_file` & `auth_readonly`
 
@@ -5296,6 +5329,7 @@ A value of `0` disables the limit (except `truncation_retries`, where `0` disabl
 |---|---|---|---|
 | `jobs.max_running` | `int` | Runtime default | Maximum concurrent background jobs (`≥ 0`). |
 | `jobs.timeout_s` | `int` | Runtime default | Per-job wall-clock timeout, in seconds (`≥ 0`). |
+| `jobs.auto_background_s` | `int` | `120` (`0` disables) | Seconds before a foreground backgroundable call is auto-promoted to a background job (`≥ 0`). |
 | `jobs.on_idle` | `string` | Runtime default | Handling for a job result arriving while the session is idle: `wake` or `hold`. |
 | `jobs.max_unattended_wakes` | `int` | `0` (no limit) | Maximum consecutive woken runs without client input (`≥ 0`). |
 
@@ -5416,7 +5450,7 @@ endpoints:
     models:
       qwen3:
         model_id: qwen3-32b
-        ops: [chat, systemone]
+        ops: [chat, systemone, embed]
         inputs: [text, image]
         context_limit: 131072
         input_limit: 65536
@@ -5711,6 +5745,7 @@ Top-level envelope:
 | `inputSchema` | `object` | No | JSON Schema validating model arguments before spawning a process. |
 | `bindings` | `Binding[]` | No | Maps `inputSchema` properties onto argv or stdin. Each entry names `property`, `style` (`positional`, `equals`, `stdin`, `json`, etc.), and optional `flag`. |
 | `output` | `object` | No | `mode`: `"raw"`, `"json"`, or `"json-pointer"`. Optional `success_exit_codes` (`int[]`) treats listed exit codes as non-errors. |
+| `background` | `string` | No | Who decides whether a call becomes a background job. `"allowed"` (default) lets the model ask with `background: true`; `"always"` runs every call as a job; `"never"` runs in the turn and offers no `background` argument. Any other value fails the load. See [CLI Registry & Script Tools](/capabilities/cli-registry#declaring-a-background-mode). |
 
 An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers.
 

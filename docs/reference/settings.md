@@ -446,6 +446,7 @@ A value of `0` disables the limit (except `truncation_retries`, where `0` disabl
 |---|---|---|---|
 | `jobs.max_running` | `int` | Runtime default | Maximum concurrent background jobs (`≥ 0`). |
 | `jobs.timeout_s` | `int` | Runtime default | Per-job wall-clock timeout, in seconds (`≥ 0`). |
+| `jobs.auto_background_s` | `int` | `120` (`0` disables) | Seconds before a foreground backgroundable call is auto-promoted to a background job (`≥ 0`). |
 | `jobs.on_idle` | `string` | Runtime default | Handling for a job result arriving while the session is idle: `wake` or `hold`. |
 | `jobs.max_unattended_wakes` | `int` | `0` (no limit) | Maximum consecutive woken runs without client input (`≥ 0`). |
 

@@ -605,6 +605,10 @@ type Jobs struct {
 	MaxRunning int `json:"max_running,omitempty"`
 	// TimeoutS bounds one job, in seconds.
 	TimeoutS int `json:"timeout_s,omitempty"`
+	// AutoBackgroundS moves a running foreground backgroundable call into
+	// a background job after this many seconds. 0 disables it; omitting it
+	// uses poo.DefaultAutoBackground (120s).
+	AutoBackgroundS *int `json:"auto_background_s,omitempty"`
 	// OnIdle says what happens to a result that arrives while the
 	// session is idle: wake or hold.
 	OnIdle *string `json:"on_idle,omitempty"`

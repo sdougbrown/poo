@@ -66,7 +66,7 @@ Submitting a regular message (not a slash command) during an active run sends a 
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
 
 ::: tip Backgrounding with `/bg`
-`/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation, but it keeps the original `bash` command timeout. For long-running work that needs the full job timeout, instruct the model to run it in the background from the start (so it launches with `background: true`).
+`/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation and extends a `bash` call's timeout to twice its foreground bound (capped at `jobs.timeout_s`). Pass `background: true` at launch when a command needs the full job timeout.
 :::
 
 ## Permission Prompts

@@ -27,6 +27,9 @@ type JobOptions struct {
 	MaxRunning int
 	// Timeout bounds one job. Zero means DefaultJobTimeout.
 	Timeout time.Duration
+	// AutoBackground moves a running foreground backgroundable call into a
+	// background job after this duration. Zero disables auto-backgrounding.
+	AutoBackground time.Duration
 	// OnIdle says what happens to a result that arrives while the
 	// session is idle. It defaults to OnIdleWake.
 	OnIdle OnIdle
@@ -52,6 +55,9 @@ const (
 	DefaultMaxRunning = 64
 	// DefaultJobTimeout bounds one job.
 	DefaultJobTimeout = 1800 * time.Second
+	// DefaultAutoBackground is how long a foreground backgroundable call
+	// runs before being automatically promoted into a background job.
+	DefaultAutoBackground = 120 * time.Second
 	// DefaultFeedBacklog is how many undelivered inputs a feed may hold
 	// when its spec sets no cap of its own.
 	DefaultFeedBacklog = 16
@@ -70,6 +76,9 @@ const (
 const (
 	// StartedText is the model-facing text of a call that became a job.
 	StartedText = "[started job %s · %s; it keeps running after this turn ends. Its result arrives as a message and starts your next turn. If nothing else is left to do, end your turn now instead of sleeping or polling]"
+	// AutoPromotedText is the model-facing text of a foreground call that
+	// was automatically promoted to a background job.
+	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). Its result arrives as a message and starts your next turn. If it looks stuck, cancel it with cancel_job; otherwise continue independent work or end your turn now instead of sleeping or polling]"
 	// TooManyJobsText is the model-facing text of a call that found no
 	// free job slot.
 	TooManyJobsText = "too many jobs running; cancel one or end your turn: a job's result arrives as a message"

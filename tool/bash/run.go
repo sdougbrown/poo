@@ -61,6 +61,9 @@ func (t *Tool) run(ctx context.Context, command string, env poo.ToolEnv, timeout
 	}
 
 	buf := NewCappedBuffer(CaptureCap)
+	if env.SetProgress != nil {
+		env.SetProgress(buf.String)
+	}
 	// A context that has already ended runs nothing: a cancelled call
 	// must not let the command write its side effects first.
 	if err := runCtx.Err(); err != nil {
