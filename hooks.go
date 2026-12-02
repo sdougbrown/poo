@@ -552,7 +552,8 @@ const (
 	EventInputDelivered EventName = "input.delivered"
 	// EventInputDropped is emitted when an input is never delivered.
 	EventInputDropped EventName = "input.dropped"
-	// EventInputHeld is emitted when a job result is held.
+	// EventInputHeld is emitted when a job result is held, once the
+	// session has recorded the hold.
 	EventInputHeld EventName = "input.held"
 	// EventTurnInterrupted is emitted when a turn is cut short.
 	EventTurnInterrupted EventName = "turn.interrupted"
