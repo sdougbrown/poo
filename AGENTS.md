@@ -67,3 +67,7 @@ Keep `docs/` in sync in the same PR that changes user-facing behavior:
 ## Testing
 
 A rerun does not fix a flaky CI failure. Reproduce it, name the flaky test, and harden it in place: deterministic ordering, no sleeps, pinned time and ports. A known flake gets one rerun attempt; if it fails again, file the failure for hardening.
+
+## Review scope
+
+A PR fixes the defect it was opened for; review rounds do not enlarge it. When a reviewer or bot flags cleanup or refactoring beyond the reported defect, park it in a follow-up issue rather than expanding the PR. If a round grows the PR materially beyond the shape first reviewed, the operator decides on the expansion; the review loop does not.
