@@ -1204,9 +1204,7 @@ func (s *Session) Close() error {
 	}
 	s.closed = true
 	run := s.run
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.publishRunLocked()
 	// The lease watcher ends with the session: the lease it watched is
 	// gone with the close.
 	stopWatch := s.leaseStop

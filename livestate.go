@@ -762,6 +762,32 @@ func (s *Session) admissionLocked() string {
 	}
 }
 
+// reserveLocked takes the session's one reservation for the run named runID
+// and publishes it. The caller holds s.mu and has checked admission.
+func (s *Session) reserveLocked(runID string) {
+	s.reserved = true
+	s.reservedID = runID
+	s.publishRunLocked()
+}
+
+// releaseReservationLocked gives up the reservation and publishes what the
+// session holds after it. Every release path goes through here, so none
+// can leave a reserved row behind. The caller holds s.mu.
+func (s *Session) releaseReservationLocked() {
+	s.reserved = false
+	s.reservedID = ""
+	s.publishRunLocked()
+}
+
+// publishRunLocked publishes the run row and admission in a transaction of
+// their own, for an operation that changes nothing else in the live state.
+// The caller holds s.mu.
+func (s *Session) publishRunLocked() {
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx)
+	tx.commitLocked()
+}
+
 // stageRunLocked stages the run and admission together into tx for the caller
 // to commit. The caller holds s.mu.
 func (s *Session) stageRunLocked(tx *liveTx) {

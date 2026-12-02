@@ -1493,7 +1493,8 @@ func (s *Session) deliverJobResults() {
 // none follows the session's setting, so a job's result always follows it.
 func (s *Session) handleIdleJobResults() {
 	s.mu.Lock()
-	if s.run != nil || s.reserved || s.closed || s.broken {
+	// The wake takes the same admission decision Prompt does.
+	if s.admissionLocked() != liveAdmissionOpen {
 		s.mu.Unlock()
 		return
 	}
@@ -1528,11 +1529,7 @@ func (s *Session) handleIdleJobResults() {
 	// minted with the reservation so the reserved, active and settling rows
 	// all carry the same id.
 	runID := NewULID()
-	s.reserved = true
-	s.reservedID = runID
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.reserveLocked(runID)
 	s.mu.Unlock()
 
 	// The seam the race is tested at: the wake has the session's
@@ -1550,11 +1547,7 @@ func (s *Session) handleIdleJobResults() {
 	}
 	s.jobQueue = nil
 	if len(results) == 0 {
-		s.reserved = false
-		s.reservedID = ""
-		tx := s.liveTxLocked()
-		s.stageRunLocked(tx)
-		tx.commitLocked()
+		s.releaseReservationLocked()
 		s.mu.Unlock()
 		return
 	}
@@ -1570,11 +1563,7 @@ func (s *Session) handleIdleJobResults() {
 		for _, result := range results {
 			s.jobQueue = append(s.jobQueue, jobQueueItem{result: result, held: true})
 		}
-		s.reserved = false
-		s.reservedID = ""
-		tx := s.liveTxLocked()
-		s.stageRunLocked(tx)
-		tx.commitLocked()
+		s.releaseReservationLocked()
 		s.mu.Unlock()
 		return
 	}
@@ -1583,11 +1572,7 @@ func (s *Session) handleIdleJobResults() {
 	// result that queued in that window was skipped by the busy guard,
 	// and the release acts on it the way the prompt's release does.
 	s.mu.Lock()
-	s.reserved = false
-	s.reservedID = ""
-	tx = s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.releaseReservationLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
 }

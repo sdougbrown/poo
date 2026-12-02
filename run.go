@@ -47,14 +47,10 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	// minted with the reservation so the reserved, active and settling rows
 	// all carry the same id.
 	runID := NewULID()
-	s.reserved = true
-	s.reservedID = runID
 	// A client message resets the count of the unattended wakes: the
 	// chain of job → wake → job is broken by a person.
 	s.unattendedWakes = 0
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.reserveLocked(runID)
 	s.mu.Unlock()
 
 	runID, err = s.start(ctx, runID, text, TriggerPrompt, note)
@@ -64,11 +60,7 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	// only the release below can act on it.
 	s.raceHook("prompt-release")
 	s.mu.Lock()
-	s.reserved = false
-	s.reservedID = ""
-	tx = s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.releaseReservationLocked()
 	s.mu.Unlock()
 	// The reservation held the wake off: a result that queued while it
 	// stood was left on the queue by the idle pump, and the release has

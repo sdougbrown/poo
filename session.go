@@ -1124,9 +1124,7 @@ func (s *Session) setPendingRun(plan *ContinuationPlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = plan
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.publishRunLocked()
 }
 
 // pendingCoveredCalls returns the calls a continuation answers, by the
@@ -1248,24 +1246,23 @@ func (s *Session) ResumeRun(ctx context.Context) (string, error) {
 func (s *Session) claimPendingRun() (*ContinuationPlan, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case s.closed:
+	// The claim answers with the same admission decision Prompt does.
+	switch s.admissionLocked() {
+	case liveAdmissionOpen:
+	case liveAdmissionClosing:
 		return nil, "", ErrSessionClosed
-	case s.broken:
+	case liveAdmissionBroken:
 		return nil, "", ErrSessionBroken
-	case s.run != nil || s.reserved:
+	default:
 		return nil, "", ErrBusy
-	case s.pending == nil:
+	}
+	if s.pending == nil {
 		return nil, "", ErrNoPendingRun
 	}
 	plan := s.pending
 	s.pending = nil
-	s.reserved = true
-	s.reservedID = plan.RunID
 	s.unattendedWakes = 0
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.reserveLocked(plan.RunID)
 	return plan, plan.RunID, nil
 }
 
@@ -1294,11 +1291,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		// guard, and only the release below can act on it.
 		s.raceHook("resume-release")
 		s.mu.Lock()
-		s.reserved = false
-		s.reservedID = ""
-		tx := s.liveTxLocked()
-		s.stageRunLocked(tx)
-		tx.commitLocked()
+		s.releaseReservationLocked()
 		s.mu.Unlock()
 		// The release acts on a result that queued under the
 		// reservation, the way the prompt's and the wake's do.
@@ -1817,9 +1810,7 @@ func (s *Session) markBroken() {
 	s.broken = true
 	s.sunk = true
 	cancels := s.feedCancelsLocked()
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx)
-	tx.commitLocked()
+	s.publishRunLocked()
 	s.mu.Unlock()
 	// A feed feeds the store the session writes to: a store that refuses
 	// a record keeps losing the inputs the feed produces, so the feeds
