@@ -123,14 +123,16 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
   "version": 1,
   "feeds": {
     "git-feedback": {
-      "description": "Feedback on one repository's pull requests.",
-      "command": ["git-feedback", "--watch"],
+      "description": "Review-feedback events for one GitHub pull request or issue.",
+      "command": ["sh", "-c", "exec git-feedback feed \"$GIT_FEEDBACK_URL\" --include-self --debounce 2s"],
       "optional": true,
       "scope": {
-        "url": {"type": "string", "pattern": "^https://"}
+        "url": {"type": "string", "pattern": "^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$"}
       },
       "env": {
-        "GIT_FEEDBACK_URL": "scope:url"
+        "GIT_FEEDBACK_URL": "scope:url",
+        "HOME": "env:HOME",
+        "PATH": "env:PATH"
       },
       "on_idle": "wake",
       "restart": true
@@ -138,6 +140,11 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
   }
 }
 ```
+
+The command argv passes through literally, so the feed binds the scoped
+URL as an environment reference and a shell wrapper expands it into the
+positional the CLI requires. A complete example with setup steps lives in
+`examples/git-feedback/`.
 
 How subscriptions work:
 
