@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 
+	registry "github.com/sdougbrown/cli-registry"
+
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/internal/jsonutil"
@@ -63,8 +65,9 @@ func (t *entryTool) Spec() poo.ToolSpec {
 		Schema:      schema,
 		Class:       poo.ClassSideEffecting,
 		// A registered tool runs where bash runs, so it leaves the turn
-		// the same way: background true turns the call into a job.
-		Background: poo.BackgroundAllowed,
+		// the same way: a background-capable entry turns a call asked for
+		// in the background into a job.
+		Background: entryBackground(t.entry.Background),
 	}
 	// poo adds its own background argument to a tool that may run in the
 	// background and refuses a tool whose schema already defines it. A
@@ -74,6 +77,21 @@ func (t *entryTool) Spec() poo.ToolSpec {
 		spec.Background = poo.BackgroundNever
 	}
 	return spec
+}
+
+// entryBackground maps the mode a manifest declares onto poo's. The two
+// vocabularies do not meet on a string cast: the library writes "never"
+// where poo keeps the zero value, so a tool that never leaves the turn must
+// not arrive as one that said nothing.
+func entryBackground(mode registry.Background) poo.Background {
+	switch mode {
+	case registry.BackgroundNever:
+		return poo.BackgroundNever
+	case registry.BackgroundAlways:
+		return poo.BackgroundAlways
+	default:
+		return poo.BackgroundAllowed
+	}
 }
 
 // Prepare validates the arguments and plans the command.
