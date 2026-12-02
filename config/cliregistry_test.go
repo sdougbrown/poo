@@ -201,6 +201,42 @@ func TestARegistryReachesTheSessionAndItsPrompt(t *testing.T) {
 // decision model and more entries than the prompt should hold, the
 // session offers find_tool and the catalog section says so instead of
 // listing the entries.
+// TestAnEntrysBackgroundModeReachesTheSession pins the manifest's word
+// arriving at the scheduler's: a build offers the entry with the mode it
+// declared, so a tool that is always a job is not one the model may block
+// its turn on.
+func TestAnEntrysBackgroundModeReachesTheSession(t *testing.T) {
+	detached := registryEntry("Watch a child run")
+	detached["background"] = "always"
+	inline := registryEntry("Stamp a file")
+	inline["background"] = "never"
+	unsaid := registryEntry("List a directory")
+	dir := writeRegistryDoc(t, map[string]any{"version": 1, "tools": map[string]any{
+		"watch-child": detached,
+		"stamp-file":  inline,
+		"list-dir":    unsaid,
+	}})
+	settings, err := config.Parse([]byte(registrySettings(dir)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+
+	for name, want := range map[string]poo.Background{
+		"watch-child": poo.BackgroundAlways,
+		"stamp-file":  poo.BackgroundNever,
+		"list-dir":    poo.BackgroundAllowed,
+	} {
+		tool := runtime.Options.Tools[name]
+		if tool == nil {
+			t.Fatalf("the session offers no %q entry", name)
+		}
+		if got := tool.Spec().Background; got != want {
+			t.Errorf("the %q entry is %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestALargeRegistryIsSearchedInsteadOfListed(t *testing.T) {
 	names := make([]string, 0, 200)
 	for i := 0; i < 200; i++ {

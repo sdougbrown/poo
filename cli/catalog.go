@@ -63,6 +63,11 @@ type Entry struct {
 	// name order, required ones marked, an enum's values in brackets,
 	// or an empty string when the schema declares no properties.
 	Args string
+	// Background is the mode the manifest declares for a call: "never",
+	// "allowed" or "always". The catalog carries it so an entry offered on
+	// its own is scheduled the way its manifest asks, instead of
+	// inheriting one answer for the whole catalog.
+	Background cliregistry.Background
 }
 
 // Offered is one entry the model reaches through a tool that calls it.
@@ -169,6 +174,7 @@ func Load(paths ...string) (*Catalog, error) {
 			Description: tool.Description,
 			Schema:      tool.InputSchema,
 			Args:        argsHint(tool.InputSchema),
+			Background:  tool.Background,
 		})
 	}
 	sort.Slice(c.entries, func(i, j int) bool { return c.entries[i].Name < c.entries[j].Name })

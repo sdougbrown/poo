@@ -132,6 +132,27 @@ Direct-tool promotion is **all or nothing**. The entire catalog stays behind `ca
 Direct tools support `background: true` by default. If a manifest's `inputSchema` already defines a property named `background`, that tool keeps its own argument and runs foreground-only rather than failing the session.
 :::
 
+### Declaring a background mode
+
+A manifest entry may declare who decides whether a call becomes a [background job](/capabilities/tools-and-jobs): the model, always, or never.
+
+```json
+"avenor_await": {
+  "command": ["avenor", "await", "--until=done", "--print-output", "--format=json", "--timeout=35m"],
+  "background": "always"
+}
+```
+
+| `background` | A call runs |
+|---|---|
+| `"allowed"` (default, and an absent field) | in the turn unless the model asks for `background: true` |
+| `"always"` | as a job, every time; the call reports that it started, and its result arrives later as an input |
+| `"never"` | in the turn, and the tool is offered no `background` argument |
+
+`"always"` suits a command that hands work to something else and returns: a watcher, a long poll, a follow-up read. It takes the choice away from the model, so a tool the model should sometimes wait on declares `"allowed"`. A value the manifest misspells fails the load rather than falling back to the default.
+
+The mode belongs to the entry, and poo applies it where the entry is offered as a tool of its own. An entry reached through `call_cli` keeps that tool's mode. The job decision is made per tool name, so `background: true` on a `call_cli` call runs the job whatever the named entry declares.
+
 ## Disabling the registry
 
 To turn off the CLI registry for a session or profile without deleting manifests, disable `call_cli`:

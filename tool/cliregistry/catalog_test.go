@@ -56,6 +56,29 @@ func TestADuplicateNameFailsTheLoad(t *testing.T) {
 	}
 }
 
+// TestAMisspelledBackgroundModeFailsTheLoad covers the other side of
+// declaring one: the library refuses a mode it does not name instead of
+// reading a typo as the default, so an operator who writes "allways" learns
+// at load rather than from a call that ran in the turn they meant to detach.
+func TestAMisspelledBackgroundModeFailsTheLoad(t *testing.T) {
+	body := sayTool(t)
+	body["background"] = "sometimes"
+	path := writeManifest(t, t.TempDir(), "typo.json", map[string]any{"say": body})
+
+	catalog, err := cliregistry.Load(path)
+	if err == nil {
+		t.Fatal("the load accepted a background mode the library does not name")
+	}
+	if catalog != nil {
+		t.Error("a failed load returned a catalog")
+	}
+	for _, want := range []string{"background", "sometimes"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error %q does not name %q", err, want)
+		}
+	}
+}
+
 // TestADuplicateNameInsideADirectoryFailsTheLoad covers the same rule
 // when the paths are directories rather than files.
 func TestADuplicateNameInsideADirectoryFailsTheLoad(t *testing.T) {
