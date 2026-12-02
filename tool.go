@@ -369,7 +369,8 @@ type BackgroundableCaller interface {
 // ForegroundTimeouter is optionally implemented by a backgroundable tool
 // that knows a call's foreground timeout bound. When a foreground call is
 // promoted to a background job, the core extends the job's total timeout
-// to twice the foreground bound, capped at the session's job timeout.
+// to twice the foreground bound, capped at the session's job timeout, or
+// gives it one foreground bound more when that budget is already spent.
 type ForegroundTimeouter interface {
 	// ForegroundTimeout returns the call's foreground timeout bound, or
 	// zero when the tool has no per-call bound of its own.

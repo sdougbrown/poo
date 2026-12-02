@@ -364,6 +364,22 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 
 	stdout := bash.NewCappedBuffer(bash.CaptureCap)
 	stderr := bash.NewCappedBuffer(bash.CaptureCap)
+	if env.SetProgress != nil {
+		// Progress reads both streams live: the receipt a promoted call
+		// gets should show what the command wrote, not the fact that its
+		// output was split in two buffers.
+		env.SetProgress(func() string {
+			out, diag := stdout.String(), stderr.String()
+			switch {
+			case out == "":
+				return diag
+			case diag == "":
+				return out
+			default:
+				return out + "\n" + diag
+			}
+		})
+	}
 
 	start := time.Now()
 	proc, err := executor.Start(runCtx, exec.Command{

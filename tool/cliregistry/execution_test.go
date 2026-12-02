@@ -726,3 +726,59 @@ func TestACutCaptureSaysSo(t *testing.T) {
 		})
 	}
 }
+
+// TestARunningCLIReportsProgress covers the tail an auto-promoted call
+// shows: call_cli registers the same progress reader bash does, joining the
+// two streams, so the receipt is not empty while the command writes.
+func TestARunningCLIReportsProgress(t *testing.T) {
+	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	defer os.WriteFile(release, nil, 0o600)
+
+	tool := execTool(t, []string{"/bin/sh", "-c", fmt.Sprintf(
+		"printf 'first line\\n'; printf 'diagnostic\\n' >&2; while [ ! -f %q ]; do sleep 0.01; done", release,
+	)}, nil)
+	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
+	if err != nil {
+		t.Fatalf("preparing the call: %v", err)
+	}
+
+	progress := make(chan func() string, 1)
+	done := make(chan error, 1)
+	env := poo.ToolEnv{SetProgress: func(fn func() string) { progress <- fn }}
+	go func() {
+		_, err := tool.Call(context.Background(), prepared, env)
+		done <- err
+	}()
+
+	var read func() string
+	select {
+	case read = <-progress:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call never registered a progress reader")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var tail string
+	for time.Now().Before(deadline) {
+		tail = read()
+		if strings.Contains(tail, "first line") && strings.Contains(tail, "diagnostic") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(tail, "first line") || !strings.Contains(tail, "diagnostic") {
+		t.Fatalf("progress = %q, want both streams", tail)
+	}
+
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatalf("releasing the command: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("running the call: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the call did not finish after it was released")
+	}
+}

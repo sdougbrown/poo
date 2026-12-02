@@ -606,3 +606,63 @@ func TestADescriptionIsTheSummaryAndNeverThePermissionAsk(t *testing.T) {
 		t.Errorf("the permission ask would show %q, want the command", got)
 	}
 }
+
+// TestARunningBashReportsProgress covers the progress reader the core
+// installs on a backgroundable call: bash wires its capped capture into
+// it, so an auto-promoted call's receipt carries the output written so far.
+func TestARunningBashReportsProgress(t *testing.T) {
+	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	defer os.WriteFile(release, nil, 0o600)
+	tool := &bash.Tool{}
+	command := "printf 'first line\\n'; while [ ! -f " + strconv.Quote(release) + " ]; do sleep 0.01; done"
+	raw, err := json.Marshal(map[string]string{"command": command})
+	if err != nil {
+		t.Fatalf("marshalling args: %v", err)
+	}
+	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing the command: %v", err)
+	}
+
+	progress := make(chan func() string, 1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
+			PrepareEnv:  poo.PrepareEnv{WorkingDir: dir},
+			Env:         os.Environ(),
+			SetProgress: func(fn func() string) { progress <- fn },
+		})
+		done <- err
+	}()
+
+	var read func() string
+	select {
+	case read = <-progress:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call never registered a progress reader")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	var tail string
+	for time.Now().Before(deadline) {
+		tail = read()
+		if strings.Contains(tail, "first line") {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !strings.Contains(tail, "first line") {
+		t.Fatalf("progress = %q, want the output written so far", tail)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatalf("releasing the command: %v", err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("running the command: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command did not finish after it was released")
+	}
+}

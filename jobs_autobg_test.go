@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo"
 )
@@ -125,7 +126,6 @@ func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 	}
 	for _, want := range []string{
 		"auto-promoted to job j1 · work after 40ms",
-		"(timeout 200ms)",
 		"Output so far:\ncompiling step 1\ncompiling step 2",
 		"cancel_job",
 	} {
@@ -133,6 +133,29 @@ func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 			t.Errorf("receipt = %q, want substring %q", receipt, want)
 		}
 	}
+	if d := receiptTimeout(t, receipt); d < 100*time.Millisecond || d >= 200*time.Millisecond {
+		t.Errorf("receipt timeout = %v, want the unspent part of the 200ms promoted bound", d)
+	}
+}
+
+// receiptTimeout reads the duration a promotion receipt names.
+func receiptTimeout(t *testing.T, receipt string) time.Duration {
+	t.Helper()
+	const marker = "(timeout "
+	at := strings.Index(receipt, marker)
+	if at < 0 {
+		t.Fatalf("receipt = %q, want a timeout", receipt)
+	}
+	rest := receipt[at+len(marker):]
+	end := strings.IndexByte(rest, ')')
+	if end < 0 {
+		t.Fatalf("receipt = %q, want a closed timeout", receipt)
+	}
+	d, err := time.ParseDuration(rest[:end])
+	if err != nil {
+		t.Fatalf("receipt timeout %q: %v", rest[:end], err)
+	}
+	return d
 }
 
 func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) {
@@ -165,7 +188,9 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 		if _, err := s.Prompt(context.Background(), "run"); err != nil {
 			t.Fatalf("Prompt: %v", err)
 		}
-		res, err := s.Wait(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		res, err := s.Wait(ctx)
 		if err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
@@ -173,14 +198,22 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 			t.Fatalf("Reason = %q, want end_turn", res.Reason)
 		}
 		var ended *poo.JobEndedRecord
+		var receipt string
 		for _, rec := range sink.allRecords() {
-			if r, ok := rec.(*poo.JobEndedRecord); ok {
+			switch r := rec.(type) {
+			case *poo.JobEndedRecord:
 				ended = r
-				break
+			case *poo.ToolResultRecord:
+				if r.Outcome == poo.OutcomeStarted {
+					receipt = r.Text
+				}
 			}
 		}
 		if ended == nil || !ended.TimedOut {
 			t.Fatalf("job.ended = %+v, want TimedOut=true", ended)
+		}
+		if d := receiptTimeout(t, receipt); d < 80*time.Millisecond || d >= 160*time.Millisecond {
+			t.Errorf("receipt timeout = %v, want at least the foreground bound and less than 2x it", d)
 		}
 	})
 
@@ -213,7 +246,9 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 		if _, err := s.Prompt(context.Background(), "run"); err != nil {
 			t.Fatalf("Prompt: %v", err)
 		}
-		if _, err := s.Wait(context.Background()); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := s.Wait(ctx); err != nil {
 			t.Fatalf("Wait: %v", err)
 		}
 		var receipt string
@@ -223,8 +258,8 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 				break
 			}
 		}
-		if !strings.Contains(receipt, "(timeout 120ms)") {
-			t.Errorf("receipt = %q, want capped timeout 120ms", receipt)
+		if d := receiptTimeout(t, receipt); d <= 0 || d >= 120*time.Millisecond {
+			t.Errorf("receipt timeout = %v, want it under the 120ms job timeout", d)
 		}
 		if !strings.Contains(receipt, "Output so far: (no output yet)") {
 			t.Errorf("receipt = %q, want empty-output note", receipt)
@@ -326,5 +361,128 @@ func TestAutoBackgroundProgressTailCapsLongOutput(t *testing.T) {
 	}
 	if strings.Contains(receipt, "line 01") {
 		t.Errorf("receipt = %q, should not contain trimmed early line 01", receipt)
+	}
+}
+
+// TestAutoBackgroundAcceptanceFailureDoesNotDeadlock covers a failed move:
+// when the job.started record cannot be written, startJob cancels the call
+// and sends nil on the transfer channel. The promotion goroutine must treat
+// that as the only transfer it will get and settle the run, not wait forever
+// for a job that was never admitted.
+func TestAutoBackgroundAcceptanceFailureDoesNotDeadlock(t *testing.T) {
+	tool := &autoBgTool{
+		name:      "work",
+		fgTimeout: 100 * time.Millisecond,
+		started:   make(chan struct{}, 1),
+		release:   make(chan struct{}),
+	}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{{CallID: "c1", Name: "work", Arguments: json.RawMessage(`{}`)}}},
+		{text: "unexpected"},
+	})
+	sink := &failingSink{failRecord: "job.started"}
+	s := newTestSession(t, poo.Options{
+		Transport:  tr,
+		Tools:      map[string]poo.Tool{"work": tool},
+		ToolOrder:  []string{"work"},
+		Sink:       sink,
+		SessionID:  "s-autobg-failed-start",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+		Jobs: poo.JobOptions{
+			AutoBackground: 25 * time.Millisecond,
+			Timeout:        5 * time.Second,
+		},
+	})
+	if _, err := s.Prompt(context.Background(), "run"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	res, err := s.Wait(ctx)
+	if err != nil {
+		t.Fatalf("the run did not settle after the failed promotion: %v (state %s)", err, s.State())
+	}
+	if res.Reason != poo.ReasonStoreError {
+		t.Errorf("the run settled %q, want store_error", res.Reason)
+	}
+}
+
+// TestAutoBackgroundProgressTailCapsLongOutputBytes covers the byte cap:
+// a 20-line tail can still exceed progressTailMaxBytes, and the cut must
+// stay under the cap and on a rune boundary. The lines are sized so the
+// byte cut lands inside a multi-byte rune.
+func TestAutoBackgroundProgressTailCapsLongOutputBytes(t *testing.T) {
+	const runesPerLine = 52
+	const lines = 25
+	var b strings.Builder
+	for i := 1; i <= lines; i++ {
+		fmt.Fprintf(&b, "line %02d %s\n", i, strings.Repeat("é", runesPerLine))
+	}
+	tool := &autoBgTool{
+		name:      "work",
+		fgTimeout: 100 * time.Millisecond,
+		started:   make(chan struct{}, 1),
+		release:   make(chan struct{}),
+		progress:  b.String(),
+	}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{{CallID: "c1", Name: "work", Arguments: json.RawMessage(`{}`)}}},
+		{text: "waiting"},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, poo.Options{
+		Transport:  tr,
+		Tools:      map[string]poo.Tool{"work": tool},
+		ToolOrder:  []string{"work"},
+		Sink:       sink,
+		SessionID:  "s-autobg-tail-bytes",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+		Jobs: poo.JobOptions{
+			AutoBackground: 25 * time.Millisecond,
+			Timeout:        5 * time.Second,
+		},
+	})
+	if _, err := s.Prompt(context.Background(), "run"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitFor(t, "auto-promoted job receipt", func() bool {
+		return sink.count("job.started") == 1
+	})
+	close(tool.release)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	var receipt string
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Outcome == poo.OutcomeStarted {
+			receipt = r.Text
+			break
+		}
+	}
+	const marker = "Output so far:\n"
+	at := strings.Index(receipt, marker)
+	if at < 0 {
+		t.Fatalf("receipt = %q, want an output tail", receipt)
+	}
+	tail := receipt[at+len(marker):]
+	if !strings.HasPrefix(tail, "...\n") {
+		t.Errorf("tail = %q, want the truncation marker first", tail)
+	}
+	if !utf8.ValidString(tail) {
+		t.Errorf("tail = %q, want valid UTF-8 after the byte cut", tail)
+	}
+	// The marker adds four bytes above the 2000-byte content cap.
+	if len(tail) > 2004 {
+		t.Errorf("tail is %d bytes, want at most 2004", len(tail))
+	}
+	lastLine := fmt.Sprintf("line %02d %s", lines, strings.Repeat("é", runesPerLine))
+	if !strings.HasSuffix(tail, lastLine) {
+		t.Errorf("tail = %q, want it to end with %q", tail, lastLine)
+	}
+	if strings.Contains(tail, "line 06") {
+		t.Errorf("tail = %q, should not contain the trimmed early line 06", tail)
 	}
 }

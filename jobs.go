@@ -642,6 +642,12 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 	s.mu.Unlock()
 	s.signalWorkLocked(&run.callOwner)
 
+	if live != nil {
+		// The move has been accepted, so the job gets the call's remaining
+		// lifetime. Computing it once here keeps the receipt's timeout and
+		// the timer that enforces it the same value.
+		live.promotedTimeout = live.promotedRemaining(s.jobTimeout())
+	}
 	go s.runJob(job, prepared, live)
 	if live != nil {
 		live.transfer <- job

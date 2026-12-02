@@ -34,12 +34,18 @@ type liveCall struct {
 	// tool's Call once and cannot be revisited when the move happens.
 	jobID string
 	// startedAt, fgTimeout, and promotedTotal track the call's lifetime so
-	// a promoted call gets 2x its foreground timeout (capped at jobs.timeout_s).
+	// a promoted call gets the rest of 2x its foreground timeout (capped at
+	// jobs.timeout_s), or one foreground bound more when that budget is
+	// already spent.
 	startedAt     time.Time
 	fgTimeout     time.Duration
 	promotedTotal time.Duration
-	autoPromoted  bool
-	autoAfter     time.Duration
+	// promotedTimeout is the bound the job is armed with when the call
+	// moves. It is computed at admission so the receipt and the timer
+	// name the same value.
+	promotedTimeout time.Duration
+	autoPromoted    bool
+	autoAfter       time.Duration
 
 	progMu     sync.Mutex
 	progressFn func() string
@@ -76,13 +82,24 @@ func (c *liveCall) promotedRemaining(jobCap time.Duration) time.Duration {
 	if total <= 0 || total > jobCap {
 		total = jobCap
 	}
-	if rem := total - time.Since(c.startedAt); rem > 0 {
+	elapsed := time.Since(c.startedAt)
+	if rem := total - elapsed; rem > 0 {
 		return rem
 	}
-	if c.fgTimeout > 0 && c.fgTimeout < jobCap {
-		return c.fgTimeout
+	// The move landed after the promoted lifetime was spent. Give the job
+	// one foreground bound more, but never extend it past the job cap the
+	// call has already been running under.
+	grace := c.fgTimeout
+	if grace <= 0 {
+		grace = jobCap
 	}
-	return jobCap
+	if rem := jobCap - elapsed; rem < grace {
+		grace = rem
+	}
+	if grace < 0 {
+		return 0
+	}
+	return grace
 }
 
 // BackgroundCall moves a running foreground call into a session job.
@@ -205,18 +222,21 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 resolve:
 	for job == nil {
 		select {
-		case job = <-c.transfer:
+		case moved := <-c.transfer:
+			// A failed move sends nil after cancelling the call, and no
+			// second transfer follows. The call stays foreground and is
+			// already ending, so wait for its result instead of reading
+			// the transfer again.
+			if moved == nil {
+				break resolve
+			}
+			job = moved
 		case <-autoCh:
 			autoCh = nil
 			if _, ok, _, _ := s.startJob(owner.run, turn, plan.handle, plan.call.CallID, plan.call.Name, plan.prepared, plan.summary, plan.call.Arguments, plan.stripped, plan.shorthand, c); ok {
 				c.autoPromoted = true
 				c.autoAfter = autoBg
 				job = <-c.transfer
-			} else {
-				select {
-				case job = <-c.transfer:
-				default:
-				}
 			}
 		case <-c.done:
 			s.mu.Lock()
@@ -231,7 +251,7 @@ resolve:
 	if job != nil {
 		stopDeadline()
 		if c.autoPromoted {
-			text := fmt.Sprintf(AutoPromotedText, job.id, plan.call.Name, c.autoAfter, c.promotedTotal)
+			text := fmt.Sprintf(AutoPromotedText, job.id, plan.call.Name, c.autoAfter, c.promotedTimeout)
 			if tail := formatProgressTail(c.progress()); tail != "" {
 				text += "\nOutput so far:\n" + tail
 			} else {
@@ -253,7 +273,7 @@ resolve:
 
 func (s *Session) finishLiveJob(job *jobState, c *liveCall) {
 	defer c.cancel(nil)
-	defer s.armTimeout(c.promotedRemaining(s.jobTimeout()), c.cancel)()
+	defer s.armTimeout(c.promotedTimeout, c.cancel)()
 	<-c.done
 	<-c.receipt
 	s.completeJobCall(job, c.ctx, c.result, c.err)
