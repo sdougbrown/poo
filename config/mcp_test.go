@@ -11,6 +11,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/pootest"
 )
 
 // theMCPSettings are the settings the mcp tests build from: a model, a chat
@@ -369,6 +370,56 @@ func TestASelectedResourceFeedNamesItsSourceWithoutAnExecutor(t *testing.T) {
 	}
 	if strings.Contains(failure.Message, "the settings name a feed") {
 		t.Errorf("the message %q blames the feeds the settings never named", failure.Message)
+	}
+}
+
+// TestASelectedResourceFeedNamesItsSourceWithViewFeedPresent verifies that a
+// view-only feed in the user feeds directory does not cause the missing-executor
+// diagnostic to blame the default feeds directory when an MCP resource feed is
+// the reason an executor is required.
+func TestASelectedResourceFeedNamesItsSourceWithViewFeedPresent(t *testing.T) {
+	pootest.IsolateUserConfigDirT(t, t.TempDir())
+	userDir, err := config.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	feedsDir := filepath.Join(userDir, "feeds")
+	if err := os.MkdirAll(feedsDir, 0o700); err != nil {
+		t.Fatalf("mkdir feeds dir: %v", err)
+	}
+	viewManifest := `{"version":1,"feeds":{"status":{"command":["true"],"kind":"state","target":"view"}}}`
+	if writeErr := os.WriteFile(filepath.Join(feedsDir, "view.json"), []byte(viewManifest), 0o600); writeErr != nil {
+		t.Fatalf("write view manifest: %v", writeErr)
+	}
+
+	poo := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
+		"inbox": map[string]any{"resource": "avenor://inbox"},
+	}}}}
+	path := mcpManifest(t, map[string]any{"avenor": stdioServer()}, poo)
+	document := theMCPSettings(path) + "profiles:\n  watcher:\n    base: base\n    mcp_servers: [avenor]\nprofile: watcher\n"
+	settings, err := config.Parse([]byte(document), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	_, err = config.Build(config.BuildOptions{
+		Settings:       settings,
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: "code",
+		Tools:          theTools(),
+		Profiles:       theProfiles(),
+	})
+	if err == nil {
+		t.Fatal("the binary links no executor, and the build took the session anyway")
+	}
+	var failure *config.Error
+	if !errors.As(err, &failure) {
+		t.Fatalf("the failure is %T, want a config error", err)
+	}
+	if !strings.Contains(failure.Message, "a selected mcp server declares a feed") {
+		t.Errorf("the message %q does not name the mcp manifest as the source", failure.Message)
+	}
+	if strings.Contains(failure.Message, "the default feeds directory names a feed") {
+		t.Errorf("the message %q wrongly blames the default feeds directory for a view-only feed", failure.Message)
 	}
 }
 

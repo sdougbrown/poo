@@ -2853,12 +2853,19 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	if linksTool(opts, ToolBash) || r.needsExecutor() {
 		feedSource := ""
 		if r.hasCommandFeeds() {
+			modelFeeds := 0
+			for _, spec := range r.Feeds.Specs() {
+				if spec.TargetsModel() {
+					modelFeeds++
+				}
+			}
 			switch {
-			case len(r.Feeds.Specs()) == 0:
-				// The feed manifests named nothing, so the feed the session
-				// runs is a resource feed a selected mcp server declares:
-				// the source is the selection, not the feeds the settings
-				// never named.
+			case modelFeeds == 0:
+				// No manifest names a feed the model runs, so the feed that
+				// needs the executor is a resource feed a selected mcp server
+				// declares. A view feed also names a command, and it needs no
+				// executor at build time: the source is the selection, not the
+				// view feeds the settings named.
 				feedSource = "a selected mcp server declares a feed, and "
 			case r.feedsFromDefaults:
 				feedSource = "the default feeds directory names a feed, and "
