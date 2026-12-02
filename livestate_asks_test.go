@@ -2,6 +2,7 @@ package poo_test
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -384,4 +385,51 @@ func (t *backgroundEcho) Spec() poo.ToolSpec {
 	spec := t.echoTool.Spec()
 	spec.Background = poo.BackgroundAllowed
 	return spec
+}
+
+// TestTheAskAndCallRowsAreShownWhenTheirEventsArrive covers the order the
+// rows' publication takes against their events: a client that pulls the live
+// state when it sees permission.asked or tool.call already sees the row the
+// event announces.
+func TestTheAskAndCallRowsAreShownWhenTheirEventsArrive(t *testing.T) {
+	asker := &gatedAsker{entered: make(chan struct{}), release: make(chan struct{})}
+	s := askingSession(t, asker, &recordingSink{})
+
+	// The seam runs in the goroutine that emits the event, so the read it makes
+	// is the one a client's pull at that event returns.
+	var mu sync.Mutex
+	var failures []string
+	restore := poo.SetLiveEventHook(s, func(ev poo.Event) {
+		switch ev.Name {
+		case poo.EventPermissionAsked:
+			if shown := len(s.LiveState().Asks); shown != 1 {
+				mu.Lock()
+				failures = append(failures, fmt.Sprintf(
+					"permission.asked arrived while the live state showed %d asks, want the one the event announces", shown))
+				mu.Unlock()
+			}
+		case poo.EventToolCall:
+			handle, _ := ev.Payload["handle"].(string)
+			if _, shown := s.LiveState().Calls[handle]; !shown {
+				mu.Lock()
+				failures = append(failures, fmt.Sprintf(
+					"tool.call arrived while the live state showed no row for the call %q it announces", handle))
+				mu.Unlock()
+			}
+		}
+	})
+	defer restore()
+
+	out := startRun(t, s)
+	<-asker.entered
+	close(asker.release)
+	if res := awaitRun(t, out); res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q, want end_turn", res.Reason)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	for _, failure := range failures {
+		t.Error(failure)
+	}
 }

@@ -56,6 +56,12 @@ type eventBus struct {
 	// the committed state, under the bus's lock, before it wakes the waiters,
 	// so a test reads what is already true when a revision is published.
 	afterLiveCommit func(*LiveState)
+	// afterLiveEvent is a test seam. When it is set, emit calls it with the
+	// event it published, in the emitting goroutine and after the bus's lock
+	// is released, so a test reads what is already true when the event is
+	// emitted. The caller holds the session's lock, so the seam must not take
+	// it.
+	afterLiveEvent func(Event)
 }
 
 // observerSlot is one observer's slot on the bus.
@@ -462,7 +468,11 @@ func (b *eventBus) emit(name EventName, payload map[string]any) Event {
 			o.mu.Unlock()
 		}
 	}
+	hook := b.afterLiveEvent
 	b.mu.Unlock()
+	if hook != nil {
+		hook(ev)
+	}
 
 	return ev
 }

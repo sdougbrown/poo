@@ -682,11 +682,11 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if eligible {
 		payload["backgroundable"] = true
 	}
-	s.events.emit(EventToolCall, payload)
-	// The call is admitted at its event: its row appears with the tool.call the
-	// model asked for, and the row's live flag follows the handle the call
-	// installs when it can move to a job.
+	// The call is published before its event is emitted: a client that pulls
+	// the live state when it sees tool.call already sees the row, and the row's
+	// live flag follows the handle the call installs when it can move to a job.
 	s.publishCall(owner, handle, call.Name, eligible)
+	s.events.emit(EventToolCall, payload)
 
 	// An incomplete call in a truncated response is skipped: the model
 	// was cut off before it could finish the call.

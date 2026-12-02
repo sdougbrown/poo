@@ -350,11 +350,14 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 			if ask.RepeatCount != nil {
 				payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
 			}
-			s.events.emit(EventPermissionAsked, payload)
-			// The ask is offered where its event is emitted, so the row
-			// appears exactly when the legacy event does. A request the
-			// seal already ended is never shown.
+			// The ask is offered before its event is emitted, so a client
+			// that pulls the live state when it sees permission.asked
+			// already sees the row. The offer takes the request's lock and
+			// the bus's, so it is one of the writes that publish without
+			// the session's. A request the seal already ended is never
+			// shown.
 			s.offerAsk(p)
+			s.events.emit(EventPermissionAsked, payload)
 		}
 	}
 	answer := p.Result()

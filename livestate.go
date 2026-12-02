@@ -102,6 +102,12 @@ type LiveState struct {
 	// InterruptedRuns are the runs a restore found interrupted.
 	InterruptedRuns []string `json:"interrupted_runs"`
 	// Asks are the permission asks waiting for an answer, by ask id.
+	//
+	// An ask's row is the one field a request owns: it is published and retired
+	// by the request itself, through a bus update taken under the request's own
+	// lock rather than the session's (D8). The offer and the retirement are
+	// therefore ordered by that lock, and each of those updates touches only its
+	// own key, so the state is never half-applied.
 	Asks map[string]LiveAsk `json:"asks"`
 	// Calls are the tool calls the session knows, by handle.
 	Calls map[string]LiveCall `json:"calls"`
@@ -967,6 +973,12 @@ func (s *Session) stageCompactionLocked(tx *liveTx, rec *CompactionRecord) {
 // runs and about the bytes it is handed.
 //
 // Every method on a transaction expects the session's lock to be held.
+//
+// The permission asks are the one field that is not staged here: a request
+// publishes its own row through eventBus.publishLive under its own lock, and
+// its closures touch only that request's key. The session's lock is never
+// taken on that path, which is what lets an offer and the terminal transition
+// order against each other (D8).
 type liveTx struct {
 	// s is the session the transaction publishes to.
 	s *Session
