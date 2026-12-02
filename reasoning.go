@@ -44,6 +44,9 @@ func (s *Session) SetReasoning(level string) error {
 		return err
 	}
 	s.opts.ReasoningEffort = strings.ToLower(strings.TrimSpace(level))
+	tx := s.liveTxLocked()
+	s.stageModelLocked(tx)
+	tx.commitLocked()
 	return nil
 }
 

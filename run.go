@@ -1652,6 +1652,9 @@ func (s *Session) learnOutputLimit(run *runState, turn int, perr *ProviderError,
 	learn := model.MaxOutput <= 0 && limit < sent && limit >= MinOutputTokens
 	if learn {
 		s.opts.Model.MaxOutput = limit
+		tx := s.liveTxLocked()
+		s.stageModelLocked(tx)
+		tx.commitLocked()
 	}
 	s.mu.Unlock()
 	if !learn {

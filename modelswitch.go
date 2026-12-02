@@ -156,6 +156,9 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	s.promptBuilder = s.promptBuilder.WithEnv(env)
 	s.promptText = promptText
 	s.promptSections = promptSections
+	tx := s.liveTxLocked()
+	s.stageModelLocked(tx)
+	tx.commitLocked()
 	s.mu.Unlock()
 
 	rec := &ModelsChangedRecord{
