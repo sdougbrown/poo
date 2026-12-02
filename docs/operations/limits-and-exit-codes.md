@@ -34,7 +34,7 @@ limits:
 These two controls are distinct:
 
 - **`limits.max_duration_s`** is a run budget. The session checks elapsed time at turn boundaries and settles cleanly with `budget_exhausted` (exit code `14`, detail source `max_duration`). Once 90% of the budget has elapsed, the session appends a single time-budget notice before the next turn so the model can wrap up.
-- **`poo run --timeout <duration>`** sets a Go context deadline on the invocation. When the deadline expires, the in-flight request or tool call is cancelled immediately and the run settles with `cancelled` (exit code `130`, detail source `cancel:deadline`).
+- **`poo run --timeout <duration>`** sets a Go context deadline on the invocation. Once 90% of the deadline has elapsed, the session appends the same single time-budget notice before the next turn. When the deadline expires, the in-flight request or tool call is cancelled immediately and the run settles with `cancelled` (exit code `130`, detail source `cancel:deadline`).
 
 ## Settle-Reason Exit Codes (`poo run`)
 
