@@ -2008,11 +2008,13 @@ func TestTheInspectPageHoldsItsByteBudget(t *testing.T) {
 // that lowers the queue's byte budget lowers the page budgets with it,
 // so a page is never a line the queue refuses.
 func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
-	// The queue holds every byte these runs send, so a client that reads
-	// slowly cannot fill it and fail the transport, and the bound is
-	// under twice that total, so the clamp still cuts the stream into
-	// pages. A bound under the stream's own size makes the page check a
-	// race on the client's scheduling instead of a check on the clamp.
+	// The queue holds every notification these runs send, so a client
+	// that reads slowly cannot fill it and fail the transport, and the
+	// bound is under twice that total, so the clamp still cuts the
+	// stream into pages. Responses do not pile up: each answers a request
+	// the test waits on before it sends the next. A bound under the
+	// notifications' own size makes the page check a race on the
+	// client's scheduling instead of a check on the clamp.
 	const queueBytes = 8192
 	factory := newTestFactory(t, func() poo.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: strings.Repeat("x", 3000), Finish: "stop"})
@@ -2110,7 +2112,7 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 	}
 	h.mu.Unlock()
 	if sent > queueBytes {
-		t.Fatalf("the runs sent %d bytes, over the queue's %d: the queue holds the whole stream, "+
+		t.Fatalf("the runs' notifications took %d bytes, over the queue's %d: the queue holds them all, "+
 			"so a client that reads slowly cannot fail the transport", sent, queueBytes)
 	}
 	if pages < 2 {
