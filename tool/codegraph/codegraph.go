@@ -36,7 +36,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, Rust, C, and C++; Makefiles are outline-only, and codegraph does not trace symbols in Make. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb", "symbol"],
@@ -122,7 +122,7 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 		root = fileio.Resolve(a.Path, env.WorkingDir)
 	}
 	abs := protect.Resolve(root)
-	if env.RestrictRead && !fileio.Reachable(env, abs) {
+	if env.RestrictRead && !reachable(env, abs) {
 		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
@@ -225,7 +225,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		}
 		header += fmt.Sprintf(" · %d protected %s skipped", skipped, word)
 	}
-	return poo.ToolResult{Text: caps.Render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
+	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
 
 // search walks the prepared root and answers the verb's question per file.
@@ -238,6 +238,9 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 	// processFile guards, counts, and answers one file. ok reports whether
 	// the file was in scope to scan at all.
 	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
+		// The read resolves symlinks, so the guard checks the resolved
+		// target: a link named outside a protected glob must not read a
+		// protected file through it.
 		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
 			path = resolved
 		}
@@ -262,17 +265,17 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			found, err := goSearch(path, p.symbol, p.verb, base)
 			return found, true, false, err
 		}
-		found, err := treeDefs(ctx, path, ext, p.symbol, base)
-		for i := range found {
+		rows2, err := treeRows(ctx, path, ext, p.symbol, p.verb, base)
+		for i := range rows2 {
 			// The tree languages' rows come from name-based walks, not the
 			// Go parser: the header summarizes exactly these rows.
-			found[i].candidate = true
+			rows2[i].candidate = true
 		}
-		return found, true, false, err
+		return rows2, true, false, err
 	}
+	// A single-file call parses one file; walking the tree to filter every
+	// entry against it is a full-tree stat for nothing.
 	if p.file != "" {
-		// A single-file call parses one file; walking the tree to filter
-		// every entry against it is a full-tree stat for nothing.
 		found, ok, blocked, gerr := processFile(p.file)
 		if len(found) > 0 {
 			rows = append(rows, found...)
@@ -306,9 +309,6 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			}
 			return nil
 		}
-		if p.file != "" && path != p.file {
-			return nil
-		}
 		found, ok, blocked, gerr := processFile(path)
 		if len(found) > 0 {
 			rows = append(rows, found...)
@@ -331,6 +331,18 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 }
 
 // goSearch answers all three verbs for one Go file with the parser.
+
+// treeRows answers the verb for one tree-language file: declaration
+// queries for defs, the name-based walk for refs and callers.
+func treeRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
+	switch verb {
+	case "defs":
+		return treeDefs(ctx, path, ext, symbol, base)
+	default:
+		return treeRefs(path, ext, symbol, verb, base)
+	}
+}
+
 func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -577,17 +589,15 @@ type fnSpan struct {
 	hi   token.Pos
 }
 
-// functionAt names the innermost span that holds the position. Spans nest
-// (a closure sits inside its FuncDecl), and the sort by start position
-// puts outer spans first, so the last match wins.
+// functionAt names the innermost function whose span holds the position.
+// Functions cannot nest in Go, so at most one span matches.
 func functionAt(spans []fnSpan, pos token.Pos) string {
-	name := ""
 	for _, s := range spans {
 		if s.lo <= pos && pos <= s.hi {
-			name = s.name
+			return s.name
 		}
 	}
-	return name
+	return ""
 }
 
 func receiverTypeName(fn *ast.FuncDecl) string {
@@ -626,6 +636,8 @@ func dedup(rows []row) []row {
 	return out
 }
 
+// treeDefs answers defs for one tree-sitter language file by reusing the
+// declaration queries, then keeping the rows the symbol names.
 // treeDefs answers defs for one tree-sitter language file by reusing the
 // declaration queries, then keeping the rows the symbol names.
 func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error) {
@@ -731,6 +743,23 @@ func failure(err error) (poo.ToolResult, error) {
 	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
 }
 
+// reachable reports whether the resolved path is one the session may open.
+// The rule is read's, so the file tools reach the same files.
+func reachable(env poo.PrepareEnv, abs string) bool {
+	if env.WorkingDir == "" {
+		return true
+	}
+	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
+		return true
+	}
+	for _, root := range env.ReadRoots {
+		if protect.Within(protect.Resolve(root), abs) {
+			return true
+		}
+	}
+	return false
+}
+
 // displayPath renders one path relative to the search's display base, the
 // working directory unless the call named a path.
 func displayPath(path, base string) string {
@@ -742,4 +771,30 @@ func displayPath(path, base string) string {
 		return filepath.ToSlash(path)
 	}
 	return filepath.ToSlash(rel)
+}
+
+func render(header string, rows []string, limit int) string {
+	if limit <= 0 {
+		limit = caps.ObservationMax
+	}
+	remaining := limit - caps.RuneCount(header)
+	if remaining < 0 {
+		return caps.RunePrefix(header, limit-1) + "…"
+	}
+	var out strings.Builder
+	out.WriteString(header)
+	for i, row := range rows {
+		const notice = "\n[more results elided]"
+		width := caps.RuneCount(row) + 1
+		if width > remaining || i+1 < len(rows) && width+len(notice) > remaining {
+			if len(notice) <= remaining {
+				out.WriteString(notice)
+			}
+			break
+		}
+		out.WriteByte('\n')
+		out.WriteString(row)
+		remaining -= width
+	}
+	return out.String()
 }

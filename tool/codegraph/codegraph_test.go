@@ -224,11 +224,11 @@ func TestCodegraphOversizeFileDisclosed(t *testing.T) {
 	source(t, dir, "big.go", body)
 	source(t, dir, "small.go", "package app\n\nfunc Small() {}\n")
 	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Oversized"}`)
-	if !strings.Contains(got.Text, "failed to parse") && !strings.Contains(got.Text, "exceeds") {
-		t.Fatalf("oversized file not disclosed: %q", got.Text[:200])
+	if !strings.Contains(got.Text, "failed to parse") {
+		t.Fatalf("oversized file not disclosed: %q", got.Text)
 	}
 	if strings.Contains(got.Text, "func Oversized") {
-		t.Fatalf("oversized file body leaked: %q", got.Text[:200])
+		t.Fatalf("oversized file body leaked: %q", got.Text)
 	}
 }
 func TestCodegraphCDeclaratorDefsMatch(t *testing.T) {

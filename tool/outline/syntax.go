@@ -149,6 +149,27 @@ func syntaxMatch(match gts.QueryMatch, lang *gts.Language, src []byte) (syntaxDe
 }
 
 func nestDeclarations(found []syntaxDeclaration) []declaration {
+	// One declaration, two queries: the field arm and the method arm can
+	// both match the same declarator. The later kind (method) wins, and the
+	// duplicate span renders once.
+	deduped := make([]syntaxDeclaration, 0, len(found))
+	type spanName struct {
+		lo, hi int
+		name   string
+	}
+	seen := make(map[spanName]bool, len(found))
+	for _, d := range found {
+		key := spanName{int(d.span.StartByte), int(d.span.EndByte), d.name}
+		if seen[key] {
+			// The same declaration matched two arms (a field arm and a
+			// method arm on the same declarator); the later kind wins.
+			deduped[len(deduped)-1] = d
+			continue
+		}
+		seen[key] = true
+		deduped = append(deduped, d)
+	}
+	found = deduped
 	slices.SortStableFunc(found, func(a, b syntaxDeclaration) int {
 		if order := cmp.Compare(a.span.StartByte, b.span.StartByte); order != 0 {
 			return order
