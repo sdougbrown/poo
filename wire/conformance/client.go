@@ -246,6 +246,9 @@ func (c *client) handle(line []byte) {
 	case msg.Method != "" && len(msg.ID) > 0:
 		// A request from the server: the permission ask.
 		c.answerAsk(msg)
+	case msg.Method == protocol.MethodSessionLiveStateChanged:
+		// A live-state invalidation hint.
+		c.recordLiveStateHint(msg.Params)
 	case msg.Method != "":
 		// A notification: an event.
 		c.record(msg.Params)
@@ -281,6 +284,21 @@ func (c *client) answerAsk(msg message) {
 		"id":      json.RawMessage(msg.ID),
 		"result":  result,
 	})
+}
+
+// recordLiveStateHint validates a live-state invalidation hint the binary sent.
+func (c *client) recordLiveStateHint(raw json.RawMessage) {
+	var params protocol.LiveStateChangedParams
+	c.decode(raw, &params)
+	if params.SessionID == "" {
+		c.t.Errorf("live_state_changed hint has empty session_id: %s", string(raw))
+	}
+	if params.Opening <= 0 {
+		c.t.Errorf("live_state_changed hint has opening %d, want > 0: %s", params.Opening, string(raw))
+	}
+	if params.Rev < 1 {
+		c.t.Errorf("live_state_changed hint has rev %d, want >= 1: %s", params.Rev, string(raw))
+	}
 }
 
 // record files an event the binary sent.
@@ -420,6 +438,21 @@ func (c *client) call(method string, params any, shape any) json.RawMessage {
 		c.decode(ans.result, shape)
 	}
 	return ans.result
+}
+
+// tryCall sends a request and returns its result, or the failure it answers
+// with.
+//
+// A flow that skips on a refusal it expects from an older binary reads the
+// failure; a flow that expects an answer calls call.
+func (c *client) tryCall(method string, params any) (json.RawMessage, *protocol.Error) {
+	c.t.Helper()
+	ans := c.send(method, params).wait(c.t)
+	if ans.failure != nil {
+		c.decodeFailure(ans.failureRaw)
+		return nil, ans.failure
+	}
+	return ans.result, nil
 }
 
 // refuse sends a request and returns the failure it answers with.

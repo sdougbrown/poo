@@ -34,6 +34,10 @@ type ClientCapabilities struct {
 	// PermissionAnswers says the client answers permission asks.
 	// Without it the client is never asked, and every ask falls back.
 	PermissionAnswers bool `json:"permission_answers,omitempty"`
+	// LiveState says the client speaks the live-state contract: it
+	// receives session/live_state_changed invalidations, opening numbers,
+	// load history boundaries, and permission ask ids in session/history.
+	LiveState bool `json:"live_state,omitempty"`
 }
 
 // Build names the binary the client is talking to.
@@ -69,6 +73,11 @@ type Capabilities struct {
 	// rest, so a client can tell a line the person typed from a job's
 	// result, a feed's message or a hook's step.
 	HistoryOrigin bool `json:"history_origin"`
+	// LiveState says the binary serves session/live_state snapshots,
+	// coalesced session/live_state_changed invalidations, load history
+	// boundaries, and permission ask ids in session/history. Announced
+	// only when the binary enables it and the client declared live_state.
+	LiveState bool `json:"live_state,omitempty"`
 }
 
 // ToolInfo describes one tool the session offers.
@@ -273,6 +282,14 @@ type SessionInfo struct {
 	// PendingRun is the run the session has left to continue, and
 	// nil when there is none.
 	PendingRun *PendingRunInfo `json:"pending_run,omitempty"`
+	// Opening identifies this registration of the session on the wire.
+	// Present only for clients that declared the live_state capability.
+	Opening int64 `json:"opening,omitempty"`
+	// HistoryBeforeSeq is one past the last record recovered by
+	// session/load. A live_state client pages session/history below it
+	// so no record from the new opening is paged. Present only on load
+	// for clients that declared the live_state capability.
+	HistoryBeforeSeq int64 `json:"history_before_seq,omitempty"`
 }
 
 // GetParams are the params of session/get.
@@ -470,6 +487,9 @@ type HistoryItem struct {
 	Outcome string `json:"outcome,omitempty"`
 	// Decision is the permission answer's decision.
 	Decision string `json:"decision,omitempty"`
+	// AskID identifies the permission ask, for a permission item.
+	// Present only for clients that declared the live_state capability.
+	AskID string `json:"ask_id,omitempty"`
 	// Reason is the run's settle reason, for a settled run.
 	Reason string `json:"reason,omitempty"`
 	// At is the record's timestamp.
@@ -486,6 +506,239 @@ type HistoryResult struct {
 	// HasMore says that older entries exist.
 	HasMore bool `json:"has_more"`
 }
+
+// LiveStateParams are the params of session/live_state.
+type LiveStateParams struct {
+	// SessionID identifies the session.
+	SessionID string `json:"session_id"`
+}
+
+// LiveStateResult is the result of session/live_state.
+type LiveStateResult struct {
+	// Opening identifies the registration of the session this snapshot
+	// came from. A client discards any response whose opening is not the
+	// current one for that session.
+	Opening int64 `json:"opening"`
+	// State is the session's live state snapshot, fitted to the response
+	// frame budget.
+	State LiveState `json:"state"`
+}
+
+// LiveStateChangedParams are the params of the session/live_state_changed
+// invalidation notification.
+type LiveStateChangedParams struct {
+	// SessionID identifies the session.
+	SessionID string `json:"session_id"`
+	// Opening identifies the registration of the session this hint came
+	// from.
+	Opening int64 `json:"opening"`
+	// Rev is the latest live-state revision published for this opening.
+	Rev int64 `json:"rev"`
+}
+
+// LiveState is the wire representation of a session's live state.
+type LiveState struct {
+	// Session is the session's identity.
+	Session LiveSession `json:"session"`
+	// Admission is whether the session accepts a prompt: open, busy,
+	// broken or closing.
+	Admission string `json:"admission"`
+	// Run is the active or pending run, and nil when idle.
+	Run *LiveRun `json:"run,omitempty"`
+	// InterruptedRuns are the runs a restore found interrupted.
+	InterruptedRuns []string `json:"interrupted_runs"`
+	// Asks are the permission asks waiting for an answer, by ask id.
+	Asks map[string]LiveAsk `json:"asks"`
+	// Calls are the tool calls the session knows, by handle.
+	Calls map[string]LiveCall `json:"calls"`
+	// Jobs are the session's jobs, by job id.
+	Jobs map[string]LiveJob `json:"jobs"`
+	// Results are the job and feed results the session holds, by input id.
+	Results map[string]LiveResult `json:"results"`
+	// ResultsTruncated is how many finished result rows the bound dropped.
+	ResultsTruncated int `json:"results_truncated,omitempty"`
+	// Feeds are the feed instances, by instance id.
+	Feeds map[string]LiveFeed `json:"feeds"`
+	// FeedsTruncated is how many state feeds are refused a value now.
+	FeedsTruncated int `json:"feeds_truncated,omitempty"`
+	// Model is the model the session talks to and its reasoning control.
+	Model LiveModel `json:"model"`
+	// Context is how full the session's context is.
+	Context LiveContext `json:"context"`
+	// Usage is what the session has reported since it was opened.
+	Usage LiveUsage `json:"usage"`
+	// LastRequest is the last main-run request's report.
+	LastRequest *LiveLastRequest `json:"last_request,omitempty"`
+	// Compaction is the last installed compaction.
+	Compaction *LiveCompaction `json:"compaction,omitempty"`
+	// Asides are the side conversations the session runs.
+	Asides []LiveAside `json:"asides"`
+	// Rev is the revision the state was published at.
+	Rev int64 `json:"rev"`
+	// Counts is how many rows each collection held in the summary form.
+	Counts map[string]int `json:"counts,omitempty"`
+	// Truncated reports a fitted summary or minimal form.
+	Truncated bool `json:"truncated,omitempty"`
+
+	// form is the form the state renders as. The zero form is the full
+	// state, so a state no Fit has touched encodes whole.
+	form uint8
+}
+
+// LiveSession is the session identity carried in LiveState.
+type LiveSession struct {
+	// ID is the session's id.
+	ID string `json:"id"`
+	// Mode is how the session was opened.
+	Mode string `json:"mode"`
+	// WorkingDir is the directory the tools work in.
+	WorkingDir string `json:"working_dir"`
+	// RecordsDir is the directory the opening's records live in.
+	RecordsDir string `json:"records_dir"`
+}
+
+// LiveRun is the active or pending run carried in LiveState.
+type LiveRun struct {
+	// ID is the run's id.
+	ID string `json:"id"`
+	// Phase is reserved, active, settling, or pending.
+	Phase string `json:"phase"`
+}
+
+// LiveAsk is one permission ask waiting for an answer.
+type LiveAsk struct {
+	// Tool is the tool the ask is about.
+	Tool string `json:"tool"`
+	// Summary is what the call would do.
+	Summary string `json:"summary"`
+	// Class is the tool's class.
+	Class string `json:"class"`
+	// Deadline is when the ask times out.
+	Deadline string `json:"deadline"`
+}
+
+// LiveCall is one tool call the session knows.
+type LiveCall struct {
+	// Tool is the tool's name.
+	Tool string `json:"tool"`
+	// Eligible reports that the call could go live.
+	Eligible bool `json:"eligible"`
+	// Live reports that the call's live handle is installed.
+	Live bool `json:"live"`
+}
+
+// LiveJob is one background job.
+type LiveJob struct {
+	// Tool is the tool the job runs.
+	Tool string `json:"tool"`
+	// Handle is the call's handle.
+	Handle string `json:"handle"`
+	// RunID is the run that started the job.
+	RunID string `json:"run_id"`
+	// StartedAt is when the job started.
+	StartedAt string `json:"started_at"`
+	// Status is what the job is doing.
+	Status string `json:"status"`
+}
+
+// LiveResult is one job or feed result the session holds.
+type LiveResult struct {
+	// OriginKind is job or feed.
+	OriginKind string `json:"origin_kind"`
+	// Origin is the job id or feed instance id.
+	Origin string `json:"origin"`
+	// State is queued, held, delivering, delivered, recorded, or dropped.
+	State string `json:"state"`
+}
+
+// LiveFeed is one feed instance.
+type LiveFeed struct {
+	// Name is the feed's manifest name.
+	Name string `json:"name"`
+	// Scope are the values a subscription supplied.
+	Scope map[string]string `json:"scope"`
+	// Kind is messages or state.
+	Kind string `json:"kind"`
+	// Target is who the feed's output is for.
+	Target []string `json:"target"`
+	// Status is running, restarting, suspended, faulted, or stopped.
+	Status string `json:"status"`
+	// Attempt is the number of the latest attempt.
+	Attempt int `json:"attempt"`
+	// RestartAt is when the next attempt starts.
+	RestartAt string `json:"restart_at,omitempty"`
+	// LastError is why the last attempt ended.
+	LastError string `json:"last_error,omitempty"`
+	// ValueRefused is why the state refuses the feed's value.
+	ValueRefused string `json:"value_refused,omitempty"`
+	// Value is a state feed's latest value.
+	Value json.RawMessage `json:"value,omitempty"`
+	// ValueRev is the revision of the feed's value.
+	ValueRev int64 `json:"value_rev,omitempty"`
+	// ValueAt is when the value was published.
+	ValueAt string `json:"value_at,omitempty"`
+}
+
+// LiveModel is the model the session talks to.
+type LiveModel struct {
+	// Chat is the model the session sends its requests to.
+	Chat string `json:"chat"`
+	// Reasoning is the reasoning level the session asks for.
+	Reasoning string `json:"reasoning,omitempty"`
+	// ReasoningMode is how the model's reasoning is controlled.
+	ReasoningMode string `json:"reasoning_mode,omitempty"`
+	// ReasoningLevels are the levels the model accepts, lowest first.
+	ReasoningLevels []string `json:"reasoning_levels"`
+	// ContextLimit is the model's context window, in tokens.
+	ContextLimit int `json:"context_limit"`
+	// InputLimit is the largest prompt the endpoint accepts.
+	InputLimit int `json:"input_limit,omitempty"`
+	// MaxOutput is the most the model writes in one response.
+	MaxOutput int `json:"max_output,omitempty"`
+}
+
+// LiveContext is how full the session's context is.
+type LiveContext struct {
+	// InputTokens is the input the last main-run request reported.
+	InputTokens *int `json:"input_tokens,omitempty"`
+	// Limit is the largest prompt the session may send, in tokens.
+	Limit int `json:"limit"`
+	// Estimated reports that InputTokens is a compaction estimate.
+	Estimated bool `json:"estimated,omitempty"`
+}
+
+// LiveUsage is what the session has used since it was opened.
+type LiveUsage struct {
+	// Input is the reported input tokens.
+	Input int `json:"input"`
+	// Output is the reported output tokens.
+	Output int `json:"output"`
+	// CacheRead is the reported prompt tokens served from cache.
+	CacheRead int `json:"cache_read"`
+}
+
+// LiveLastRequest is the last main-run request's report.
+type LiveLastRequest struct {
+	// Input is the input the request reported.
+	Input *int `json:"input,omitempty"`
+	// CacheRead is the cached prompt tokens the request reported.
+	CacheRead *int `json:"cache_read,omitempty"`
+}
+
+// LiveCompaction is the last installed compaction.
+type LiveCompaction struct {
+	// At is when the compaction was installed.
+	At string `json:"at"`
+	// Strategy is the strategy that produced it.
+	Strategy string `json:"strategy"`
+	// TokensBefore is how many tokens the view held before it.
+	TokensBefore int `json:"tokens_before"`
+	// TokensAfter is how many it held after it.
+	TokensAfter int `json:"tokens_after"`
+}
+
+// LiveAside is one side conversation (reserved).
+type LiveAside struct{}
 
 // Delivered says how much of a reply the user had seen.
 //

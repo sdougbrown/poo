@@ -84,6 +84,8 @@ type HistoryItem struct {
 	Outcome Outcome `json:"outcome,omitempty"`
 	// Decision is the permission answer's decision.
 	Decision string `json:"decision,omitempty"`
+	// AskID identifies the permission ask, for a permission item.
+	AskID string `json:"ask_id,omitempty"`
 	// Reason is the run's settle reason, for a settled run.
 	Reason Reason `json:"reason,omitempty"`
 	// At is the record's timestamp.
@@ -123,8 +125,20 @@ func ProjectHistory(records []Record, beforeSeq int64, limit int) HistoryPage {
 // The paging and the limit are ProjectHistory's. A budget of zero or
 // less takes PageByteBudget.
 func ProjectHistoryBudget(records []Record, beforeSeq int64, limit, budget int) HistoryPage {
+	return ProjectHistoryBudgetSized(records, beforeSeq, limit, budget, sizeOfItem)
+}
+
+// ProjectHistoryBudgetSized computes the projection with a page byte budget
+// and a caller-supplied item sizer.
+//
+// The paging and the limit are ProjectHistory's. A budget of zero or less
+// takes PageByteBudget, and a nil sizer measures the item's JSON encoding.
+func ProjectHistoryBudgetSized(records []Record, beforeSeq int64, limit, budget int, size func(HistoryItem) int) HistoryPage {
 	if budget <= 0 {
 		budget = PageByteBudget
+	}
+	if size == nil {
+		size = sizeOfItem
 	}
 	if limit <= 0 {
 		limit = DefaultHistoryLimit
@@ -148,7 +162,7 @@ func ProjectHistoryBudget(records []Record, beforeSeq int64, limit, budget int) 
 	// The byte budget keeps the newest entries that fit, and says that
 	// older ones exist, so a client pages back for what it dropped.
 	var byteCut bool
-	older, byteCut = PageWithinByteBudget(older, sizeOfItem, budget)
+	older, byteCut = PageWithinByteBudget(older, size, budget)
 	if byteCut {
 		page.HasMore = true
 	}
@@ -203,11 +217,13 @@ func historyItems(records []Record) []HistoryItem {
 		case *PermissionAskedRecord:
 			item.Type = HistoryPermission
 			item.RunID = r.RunID
+			item.AskID = r.AskID
 			item.Tool = r.Tool
 			item.Text = r.Summary
 		case *PermissionAnsweredRecord:
 			item.Type = HistoryPermission
 			item.RunID = r.RunID
+			item.AskID = r.AskID
 			item.Decision = r.Decision
 		case *CompactionRecord:
 			item.Type = HistoryCompaction

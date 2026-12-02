@@ -4470,6 +4470,10 @@ If no protocol version is shared, the server returns `-32001` (`protocol_version
 Only a client that declares `capabilities.permission_answers: true` receives `permission/ask` requests from the server. Clients that omit it are never asked—every ask falls back immediately, and `session/create` / `session/load` report a warning.
 :::
 
+::: info Client capability: `live_state`
+When both the binary and the client declare `capabilities.live_state: true`, the server announces `capabilities.live_state: true` in the handshake result and serves `session/live_state` snapshots. The same client receives `session/live_state_changed` invalidations, reads `opening` on `session/create` and `session/load`, reads `history_before_seq` on `session/load`, and receives `ask_id` on permission history items. A client that omits the capability reads the exact traffic of a server without it, including the handshake result and `method_not_found` for `session/live_state`.
+:::
+
 ## Strict parameter decoding
 
 Every method decodes its `params` object strictly via `protocol.DecodeParams`:
@@ -4483,11 +4487,12 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | Method | Purpose | Key behavior |
 |---|---|---|
 | `session/create` | Create a new session | Requires `working_dir`. Optional `mode` must be in the handshake's `capabilities.persistence`. Response is queued before the event observer attaches, so no event arrives before the client learns `session_id`. Returns `lease_lost` if the store lease is lost before activation begins. |
-| `session/load` | Open a recorded session | Requires `session_id`. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. Returns `lease_lost` if the store lease is lost before activation begins. |
+| `session/load` | Open a recorded session | Requires `session_id`. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. Returns `lease_lost` if the store lease is lost before activation begins. For a client that negotiated `live_state`, the result also carries `opening` and `history_before_seq`. |
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
 | `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
-| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. |
+| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. |
+| `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
 | `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
 
 ## Run, job, and catalog methods
@@ -4502,6 +4507,22 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `job/cancel` | Stop a background job or feed | Requires `session_id` and `job` (e.g. `j1` or `feed:inbox`). Idempotent for unknown or finished jobs. |
 | `models/list` | Return the effective model catalog | Accepts optional `refresh: true`. Returns `{"models": [...]}`. |
 | `settings/get` | Return effective merged settings | Returns the post-override settings object. |
+
+## Live state
+
+A session's live state says where the session is: its admission, the run, the asks, jobs, feeds, model, context, usage, and the last compaction. It is not the transcript. The events say what happened, and the live state says what the session is doing now. Each field's owner publishes it when the change commits, so one logical operation steps the revision once.
+
+`session/live_state` returns a snapshot with its `rev`. The snapshot deep-copies its feed values, so a client may keep it. The state is fitted to the response line's budget. The full state comes back when it fits. Otherwise the server sends a summary with a count per collection. When that does not fit either, it sends the minimal form: session id, admission, run and revision. Every fitted form carries `truncated: true`.
+
+A client that negotiated `live_state` pulls state; it never receives it. The server pushes `session/live_state_changed` with the session id, the opening and the latest revision. The hint carries no data. It is coalesced to one per session opening, replaced in place by a newer revision, and evicted before any reliable line. An evicted hint is queued again once the output queue drains, so a hint never fails reliable traffic.
+
+Client rule: track the highest `rev` you hold, pull when a hint exceeds it, and keep one pull in flight. Pull again when a hint newer than the response arrives meanwhile. Discard any response or hint whose `opening` is not the current opening for that session.
+
+### Openings and the history boundary
+
+Each registration of a session id on the wire is an opening with its own number. A reload of the same session is a new opening. Its hints and snapshot carry its number. The close of the old opening removes only its own registration.
+
+`session/load` reports `history_before_seq` for a client that negotiated `live_state`: one past the last record the load recovered. A client pages `session/history` below it, and takes this opening's events from sequence 1. No record is then paged from the wrong opening. A durable continuation replays a recorded call under its recorded handle. A re-ask reuses the recorded ask id. A client therefore reconciles tool calls by `(run_id, handle)` and asks by `ask_id`, treating a repeat as the same logical row.
 
 ## Server notifications and requests
 
@@ -4557,9 +4578,9 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 
 - Envelope types: `Request`, `Response`, `Notification`, `Error`, `ErrorData`
 - Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.)
-- Parameter and result DTOs for every method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
+- Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
-- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
+- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `live_state_too_large`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
 
