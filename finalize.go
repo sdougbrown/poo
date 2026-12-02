@@ -219,7 +219,9 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	result := Result{Reason: reason, Detail: detail, Turns: turns}
 	s.mu.Lock()
 	run.result = result
-	waiters := s.commitRunLocked(run, result)
+	tx := s.liveTxLocked()
+	waiters := s.commitRunLocked(tx, run, result)
+	tx.commitLocked()
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
 		"reason": string(reason),
@@ -350,7 +352,7 @@ func (s *Session) resume(run *runState) ([]candidate, bool) {
 			return nil, false
 		}
 	}
-	s.transitionLocked(StateRequesting)
+	s.transitionLocked(nil, StateRequesting)
 	// An interrupt that arrived after the turn's last check has no turn to
 	// note: the turn it would have cut short has already ended, and its
 	// message is drained at the gate. It must not surface as an
@@ -707,10 +709,16 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 // The caller holds the session's lock and publishes the outcome before
 // it releases the waiters the return names, so a waiter never runs
 // ahead of what the session reports.
-func (s *Session) commitRunLocked(run *runState, result Result) []chan Result {
+func (s *Session) commitRunLocked(tx *liveTx, run *runState, result Result) []chan Result {
 	if s.run == run {
 		s.run = nil
-		s.transitionLocked(StateSettled)
+		// A reservation that outlives its run no longer names it: the row
+		// would otherwise show a settled run as reserved until the release.
+		if s.reservedID == run.id {
+			s.reservedID = ""
+		}
+		s.transitionLocked(tx, StateSettled)
+		s.stageRunLocked(tx)
 	}
 	s.lastResult = result
 	s.lastRunID = run.id
@@ -1196,6 +1204,7 @@ func (s *Session) Close() error {
 	}
 	s.closed = true
 	run := s.run
+	s.publishRunLocked()
 	// The lease watcher ends with the session: the lease it watched is
 	// gone with the close.
 	stopWatch := s.leaseStop

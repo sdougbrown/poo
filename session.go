@@ -125,6 +125,9 @@ type Session struct {
 	// a concurrent prompt race for one reservation: the loser of a
 	// prompt race gets busy, and nothing is accepted.
 	reserved bool
+	// reservedID is the run identifier minted for the active reservation, so
+	// the reserved row carries the same id the run will install under.
+	reservedID string
 	// broken reports that the store failed and the session cannot be
 	// used any more.
 	broken bool
@@ -1121,6 +1124,7 @@ func (s *Session) setPendingRun(plan *ContinuationPlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = plan
+	s.publishRunLocked()
 }
 
 // pendingCoveredCalls returns the calls a continuation answers, by the
@@ -1242,20 +1246,17 @@ func (s *Session) ResumeRun(ctx context.Context) (string, error) {
 func (s *Session) claimPendingRun() (*ContinuationPlan, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	switch {
-	case s.closed:
-		return nil, "", ErrSessionClosed
-	case s.broken:
-		return nil, "", ErrSessionBroken
-	case s.run != nil || s.reserved:
-		return nil, "", ErrBusy
-	case s.pending == nil:
+	// The claim answers with the same admission decision Prompt does.
+	if err := s.admissionErrLocked(); err != nil {
+		return nil, "", err
+	}
+	if s.pending == nil {
 		return nil, "", ErrNoPendingRun
 	}
 	plan := s.pending
 	s.pending = nil
-	s.reserved = true
 	s.unattendedWakes = 0
+	s.reserveLocked(plan.RunID)
 	return plan, plan.RunID, nil
 }
 
@@ -1284,7 +1285,7 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		// guard, and only the release below can act on it.
 		s.raceHook("resume-release")
 		s.mu.Lock()
-		s.reserved = false
+		s.releaseReservationLocked()
 		s.mu.Unlock()
 		// The release acts on a result that queued under the
 		// reservation, the way the prompt's and the wake's do.
@@ -1325,7 +1326,10 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	run.globalTurn = s.sessionTurns[turnKey{run: runID, turn: plan.Turn}]
 	s.resumedAsks = append(s.resumedAsks[:0], plan.LiveAsks...)
 	s.awaiting = awaitingOf(plan)
-	s.transitionLocked(StateRequesting)
+	tx := s.liveTxLocked()
+	s.transitionLocked(tx, StateRequesting)
+	s.stageRunLocked(tx)
+	tx.commitLocked()
 	s.mu.Unlock()
 
 	// The resumption is on the log before anything else it does: a crash
@@ -1800,6 +1804,7 @@ func (s *Session) markBroken() {
 	s.broken = true
 	s.sunk = true
 	cancels := s.feedCancelsLocked()
+	s.publishRunLocked()
 	s.mu.Unlock()
 	// A feed feeds the store the session writes to: a store that refuses
 	// a record keeps losing the inputs the feed produces, so the feeds

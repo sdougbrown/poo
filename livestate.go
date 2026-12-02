@@ -34,10 +34,18 @@ const (
 // liveEllipsis marks a string a bound cut.
 const liveEllipsis = "…"
 
-// The admission and result values the bounds read.
+// The admission and result values the live state publishes.
 const (
 	// liveAdmissionOpen is the admission every session starts at.
 	liveAdmissionOpen = "open"
+	// liveAdmissionBusy is the admission while a run or reservation holds the
+	// session.
+	liveAdmissionBusy = "busy"
+	// liveAdmissionBroken is the admission after a store failure breaks the
+	// session.
+	liveAdmissionBroken = "broken"
+	// liveAdmissionClosing is the admission once Close begins.
+	liveAdmissionClosing = "closing"
 	// liveResultDelivered is the state of a result the model has seen.
 	liveResultDelivered = "delivered"
 	// liveResultRecorded is the state of a result whose delivery completed
@@ -740,6 +748,93 @@ func liveList[V any](rows []V) []V {
 	return rows
 }
 
+// admissionLocked reports the same admission decision as Prompt.
+func (s *Session) admissionLocked() string {
+	switch {
+	case s.closed:
+		return liveAdmissionClosing
+	case s.broken:
+		return liveAdmissionBroken
+	case s.run != nil || s.reserved:
+		return liveAdmissionBusy
+	default:
+		return liveAdmissionOpen
+	}
+}
+
+// reserveLocked takes the session's one reservation for the run named runID
+// and publishes it. The caller holds s.mu and has checked admission.
+func (s *Session) reserveLocked(runID string) {
+	s.reserved = true
+	s.reservedID = runID
+	s.publishRunLocked()
+}
+
+// releaseReservationLocked gives up the reservation and publishes what the
+// session holds after it. Every release path goes through here, so none
+// can leave a reserved row behind. The caller holds s.mu.
+func (s *Session) releaseReservationLocked() {
+	s.reserved = false
+	s.reservedID = ""
+	s.publishRunLocked()
+}
+
+// publishRunLocked publishes the run row and admission in a transaction of
+// their own, for an operation that changes nothing else in the live state.
+// The caller holds s.mu.
+func (s *Session) publishRunLocked() {
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx)
+	tx.commitLocked()
+}
+
+// admissionErrLocked is the error an operation that needs an open session
+// returns, from the same decision admissionLocked publishes: nil when the
+// session is open, ErrSessionClosed, ErrSessionBroken, or ErrBusy otherwise.
+// An admission it does not recognize refuses as busy. The caller holds s.mu.
+func (s *Session) admissionErrLocked() error {
+	switch s.admissionLocked() {
+	case liveAdmissionOpen:
+		return nil
+	case liveAdmissionClosing:
+		return ErrSessionClosed
+	case liveAdmissionBroken:
+		return ErrSessionBroken
+	default:
+		return ErrBusy
+	}
+}
+
+// stageRunLocked stages the run and admission together into tx for the caller
+// to commit. The caller holds s.mu.
+func (s *Session) stageRunLocked(tx *liveTx) {
+	admission := s.admissionLocked()
+	var run *LiveRun
+	switch {
+	case s.run != nil:
+		phase := "active"
+		if s.state == StateSettling {
+			phase = "settling"
+		}
+		run = &LiveRun{ID: s.run.id, Phase: phase}
+	case s.reserved && s.reservedID != "":
+		// A reservation whose run already settled shows no row; the
+		// admission stays busy until the release.
+		run = &LiveRun{ID: s.reservedID, Phase: "reserved"}
+	case s.pending != nil:
+		run = &LiveRun{ID: s.pending.RunID, Phase: "pending"}
+	}
+	curAdmission, curRun := tx.runState()
+	if curAdmission == admission && ((curRun == nil && run == nil) ||
+		(curRun != nil && run != nil && *curRun == *run)) {
+		return
+	}
+	tx.stage(func(state *LiveState) {
+		state.Admission = admission
+		state.Run = run
+	})
+}
+
 // liveTx collects the live-state changes one operation makes under the
 // session's lock.
 //
@@ -799,6 +894,28 @@ func (tx *liveTx) projection() LiveState {
 		mut(&state)
 	}
 	return state
+}
+
+// runState returns the admission and run row the transaction sees so far.
+//
+// A transaction that has staged nothing reads the published state without
+// copying the rest of the snapshot. A transaction that has staged a change
+// reads its projection, because the commit will see what this operation
+// already staged.
+func (tx *liveTx) runState() (string, *LiveRun) {
+	if len(tx.staged) == 0 {
+		b := tx.s.events
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		var run *LiveRun
+		if b.live.Run != nil {
+			copied := *b.live.Run
+			run = &copied
+		}
+		return b.live.Admission, run
+	}
+	staged := tx.projection()
+	return staged.Admission, staged.Run
 }
 
 // valueSlot returns what a value staged now would land in: the feed's row,

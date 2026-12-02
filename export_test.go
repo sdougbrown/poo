@@ -130,6 +130,14 @@ func SetFeedRestartDelay(s *Session, fn func(ran, prev time.Duration) time.Durat
 	return func() { s.feedDelay = previous }
 }
 
+// ClearJobQueueForTest empties the session's queued job results so a test
+// can drive the wake path that finds an empty queue after reserving.
+func ClearJobQueueForTest(s *Session) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobQueue = nil
+}
+
 // RequeueAtFront puts a queued input back at the front of the session's
 // job queue, the way an abandoned delivery does. The queue is in
 // completion order, so a test reaches the reordered queue the backlog
