@@ -3129,6 +3129,7 @@ A `bash` command that ends in a bare `&` is the same request. For example, `go t
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
 - A job runs under `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A watcher or listener that needs longer belongs in a feed rather than a job.
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
+- While one or more of the run's background jobs are running, a `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused, whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`); the refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
 
 ### Promoting a running call (`/bg`)

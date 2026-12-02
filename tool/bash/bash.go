@@ -235,6 +235,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if strings.TrimSpace(a.Command) == "" {
 		return nil, poo.InvalidArgsf("bash: command must not be empty")
 	}
+	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
+		return nil, err
+	}
 	return &prepared{command: a.Command, description: a.Description, timeout: requestedTimeout(a.Timeout)}, nil
 }
 
