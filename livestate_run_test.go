@@ -1,0 +1,478 @@
+package poo_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/pootest"
+)
+
+// The admission a prompt is measured by and the run's phase follow the
+// reservation and the run that takes it.
+//
+// Every test reads what the owner published, through the session's public
+// live state, and drives the interleaving it needs through the seams the
+// session already offers.
+
+// runPhase names the phase of the snapshot's run, and is empty when the
+// snapshot holds none.
+func runPhase(state poo.LiveState) string {
+	if state.Run == nil {
+		return ""
+	}
+	return state.Run.Phase
+}
+
+// settledSnapshot is what an observer read when a run settled, and what the
+// prompt it sent from there did.
+type settledSnapshot struct {
+	// state is the live state the observer read.
+	state poo.LiveState
+	// runID is the run the prompt started, and empty when it was refused.
+	runID string
+	// err is why the prompt was refused.
+	err error
+}
+
+// snapshotOnSettleObserver reads the live state the moment a run settles and
+// prompts from there, the way a client that answers one run with the next
+// one's prompt does.
+type snapshotOnSettleObserver struct {
+	// session is the session the observer reads and prompts.
+	session *poo.Session
+	// outcome receives what the observer saw and did.
+	outcome chan settledSnapshot
+	// once guards the read and the prompt: the second run's settle is not a
+	// second one.
+	once sync.Once
+}
+
+// Observe reads the state and prompts when it sees a run settle.
+func (o *snapshotOnSettleObserver) Observe(ev poo.Event) error {
+	if ev.Name != poo.EventRunSettled {
+		return nil
+	}
+	o.once.Do(func() {
+		state := o.session.LiveState()
+		runID, err := o.session.Prompt(context.Background(), "the next one")
+		o.outcome <- settledSnapshot{state: state, runID: runID, err: err}
+	})
+	return nil
+}
+
+// TestAdmissionFollowsTheRunLifecycle covers the admission and the run's
+// phase from the reservation to the session's next prompt: a prompt is
+// admitted as a reservation, carried out as an active run, closed to new
+// input while the run settles, and open again once it is idle.
+//
+// The observer prompts from run.settled, so the snapshot it reads is the one
+// a client acts on.
+func TestAdmissionFollowsTheRunLifecycle(t *testing.T) {
+	observer := &snapshotOnSettleObserver{outcome: make(chan settledSnapshot, 1)}
+	opts := testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{result: "echoed"}, &recordingSink{})
+	opts.Observers = []poo.Observer{observer}
+	s := newTestSession(t, opts)
+	observer.session = s
+
+	// The seam the reservation is read at: the run has the session's
+	// reservation and is not installed yet.
+	reserved := make(chan poo.LiveState, 1)
+	// The seam the settling run is read at: the finalization is under way
+	// and the run's end is not committed.
+	settling := make(chan poo.LiveState, 1)
+	var reservedOnce, settlingOnce sync.Once
+	commitGate := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseCommit := func() { releaseOnce.Do(func() { close(commitGate) }) }
+	defer releaseCommit()
+	restoreHooks := s.SetJobRaceHooks(&poo.JobRaceHooks{
+		BeforeRunStart: func() {
+			reservedOnce.Do(func() {
+				reserved <- s.LiveState()
+				if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrBusy) {
+					t.Errorf("prompt under reservation: %v, want busy", err)
+				}
+			})
+		},
+		BeforeCommit: func(poo.WaitForResult) {
+			settlingOnce.Do(func() {
+				settling <- s.LiveState()
+				if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrBusy) {
+					t.Errorf("prompt while settling: %v, want busy", err)
+				}
+				<-commitGate
+			})
+		},
+	})
+	defer restoreHooks()
+
+	runID, err := s.Prompt(context.Background(), "do the thing")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	defer releaseCommit()
+
+	reservedState := awaitSignal(t, reserved, "the reservation's snapshot")
+	if got := runPhase(reservedState); got != "reserved" {
+		t.Errorf("the admitted session publishes the phase %q, want reserved", got)
+	}
+	if reservedState.Admission != "busy" {
+		t.Errorf("the admitted session publishes the admission %q, want busy", reservedState.Admission)
+	}
+
+	settlingState := awaitSignal(t, settling, "the settling run's snapshot")
+	if got := runPhase(settlingState); got != "settling" {
+		t.Errorf("the settling run publishes the phase %q, want settling", got)
+	}
+	if settlingState.Run == nil || settlingState.Run.ID != runID {
+		t.Errorf("the settling run is %+v, want the run %s", settlingState.Run, runID)
+	}
+	if settlingState.Admission != "busy" {
+		t.Errorf("the settling session publishes the admission %q, want busy", settlingState.Admission)
+	}
+	releaseCommit()
+
+	out := awaitSignal(t, observer.outcome, "the snapshot taken at run.settled")
+	if out.state.Run != nil {
+		t.Errorf("the session publishes the run %+v when run.settled arrives, want none", out.state.Run)
+	}
+	if out.state.Admission != "open" {
+		t.Errorf("the session publishes the admission %q when run.settled arrives, want open", out.state.Admission)
+	}
+	if out.err != nil {
+		t.Fatalf("the prompt sent when run.settled arrived was refused: %v; want it accepted", out.err)
+	}
+	if out.runID == "" {
+		t.Fatal("the prompt sent when run.settled arrived started no run")
+	}
+
+	for _, id := range []string{runID, out.runID} {
+		if _, err := s.WaitRun(context.Background(), id); err != nil {
+			t.Fatalf("waiting for the run %s: %v", id, err)
+		}
+	}
+	if got := runPhase(s.LiveState()); got != "" {
+		t.Errorf("the idle session publishes the phase %q, want none", got)
+	}
+
+	t.Run("settle before release", func(t *testing.T) {
+		opts := testOptions(t, scripted(nil), &echoTool{}, &recordingSink{})
+		opts.BeforeRun = []poo.BeforeRunHook{beforeRunFunc(func(poo.HookContext, poo.RunTrigger) (poo.StartDecision, error) {
+			return poo.StartDecision{}, errors.New("refuse run")
+		})}
+		s := newTestSession(t, opts)
+		restore := s.SetJobRaceHooks(&poo.JobRaceHooks{BeforePromptRelease: func() {
+			state := s.LiveState()
+			if state.Admission != "busy" || runPhase(state) != "reserved" {
+				t.Errorf("settled under reservation: %+v", state)
+			}
+			if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrBusy) {
+				t.Errorf("prompt under settled reservation: %v, want busy", err)
+			}
+		}})
+		defer restore()
+		if _, err := s.Prompt(context.Background(), "refused run"); err != nil {
+			t.Fatal(err)
+		}
+		state := s.LiveState()
+		if state.Admission != "open" || state.Run != nil {
+			t.Errorf("released reservation: %+v", state)
+		}
+	})
+}
+
+// TestAReleasedReservationLeavesNoTrace covers the reservation that is
+// released without a run: the session publishes the reservation it took, and
+// the release leaves it with no run and the admission its state deserves.
+//
+// Each release path the session has is driven here:
+//
+//   - a prompt's release, when the run's start refuses the reservation
+//     because the session closed under it (run.go, Prompt);
+//   - a wake's release, when the run's start refuses it for the same reason
+//     (jobs.go, handleIdleJobResults).
+func TestAReleasedReservationLeavesNoTrace(t *testing.T) {
+	t.Run("prompt", func(t *testing.T) {
+		s := liveStateSession(t)
+		restoreHooks := s.SetJobRaceHooks(closingOnStart(s))
+		defer restoreHooks()
+
+		if _, err := s.Prompt(context.Background(), "do the thing"); err == nil {
+			t.Fatal("the closed session accepted the prompt")
+		}
+		assertNoReservation(t, s)
+	})
+
+	t.Run("wake", func(t *testing.T) {
+		s := liveStateSession(t)
+		// The close runs on the goroutine that holds the input's
+		// completion, so it waits for its own acceptance: the budget is
+		// what bounds that wait, and the test does not spend the default
+		// one on it.
+		poo.SetRecordWriteBudget(s, 20*time.Millisecond)
+		restoreHooks := s.SetJobRaceHooks(closingOnStart(s))
+		defer restoreHooks()
+
+		// The feed input joins the queue the idle policy acts on, and the
+		// wake it asks for is the reservation the release has to give up.
+		if err := poo.QueueFeedInput(s, "feed-1", "alice", "the feed's message"); err != nil {
+			t.Fatalf("queueing the feed input: %v", err)
+		}
+		assertNoReservation(t, s)
+	})
+}
+
+// closingOnStart returns hooks that close the session when a run takes the
+// session's reservation.
+//
+// The close lands between the reservation and the run's install, which is the
+// interleaving the release exists for.
+func closingOnStart(s *poo.Session) *poo.JobRaceHooks {
+	var once sync.Once
+	return &poo.JobRaceHooks{
+		BeforeRunStart: func() { once.Do(func() { _ = s.Close() }) },
+	}
+}
+
+// assertNoReservation fails when the session publishes a run row, or an
+// admission that says it takes a prompt, after its reservation was released.
+func assertNoReservation(t *testing.T, s *poo.Session) {
+	t.Helper()
+	state := s.LiveState()
+	if state.Run != nil {
+		t.Errorf("the released session publishes the run %+v, want none", state.Run)
+	}
+	if state.Admission != "closing" {
+		t.Errorf("the closed session publishes the admission %q, want closing", state.Admission)
+	}
+	if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrSessionClosed) {
+		t.Errorf("prompt after close: %v, want session closed", err)
+	}
+}
+
+// heldTurnTransport serves the first request as a stream that carries a tool
+// call and then waits for its context to end, so an interrupt lands while the
+// turn is still streaming.
+type heldTurnTransport struct {
+	*pootest.Transport
+	// started closes when the held stream has sent its call.
+	started chan struct{}
+	// once guards the held stream, so a later request is served normally.
+	once sync.Once
+}
+
+// Stream serves the held turn first and the scripted ones after it.
+func (t *heldTurnTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+	first := false
+	t.once.Do(func() { first = true })
+	if first {
+		return &heldToolCallReader{ctx: ctx, started: t.started}, poo.Rendered{API: poo.APIChatCompletions}, nil
+	}
+	return t.Transport.Stream(ctx, req)
+}
+
+// TestATurnInterruptKeepsTheRunActive covers the rule: an interrupt ends the
+// turn, and not the run. The run goes on to the gate with its phase active,
+// and the session still refuses a prompt until the run settles.
+//
+// The after-turn hook reads the live state on the interrupted turn itself, so
+// the snapshot is taken while the run is between the interrupt and its next
+// request.
+func TestATurnInterruptKeepsTheRunActive(t *testing.T) {
+	tr := &heldTurnTransport{
+		Transport: scripted([]fakeResponse{{text: "done"}}),
+		started:   make(chan struct{}),
+	}
+	hook := newInterruptedSnapshotHook()
+	s := newTestSession(t, testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{}), poo.WithAfterTurn(hook))
+	hook.session = s
+
+	runID, err := s.Prompt(context.Background(), "do the thing")
+	if err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	awaitSignal(t, tr.started, "the held turn's tool call")
+	if _, err := s.Send("stop there", poo.Interrupt); err != nil {
+		t.Fatalf("sending the interrupt: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+
+	state := awaitSignal(t, hook.state, "the interrupted turn's snapshot")
+	if got := runPhase(state); got != "active" {
+		t.Errorf("the interrupted session publishes the phase %q, want active", got)
+	}
+	if state.Run == nil || state.Run.ID != runID {
+		t.Errorf("the interrupted session publishes the run %+v, want %s", state.Run, runID)
+	}
+	if state.Admission != "busy" {
+		t.Errorf("the interrupted session publishes the admission %q, want busy", state.Admission)
+	}
+}
+
+// interruptedSnapshotHook reads the live state on an interrupted turn.
+type interruptedSnapshotHook struct {
+	// session is the session the hook reads.
+	session *poo.Session
+	// state receives the snapshot the hook took.
+	state chan poo.LiveState
+	// once guards the snapshot, so a second interrupted turn is not a second
+	// read.
+	once sync.Once
+}
+
+// newInterruptedSnapshotHook returns a hook with its signal ready.
+func newInterruptedSnapshotHook() *interruptedSnapshotHook {
+	return &interruptedSnapshotHook{state: make(chan poo.LiveState, 1)}
+}
+
+// AfterTurn reads the state of the run the interrupt cut a turn short of.
+func (h *interruptedSnapshotHook) AfterTurn(ctx poo.HookContext) (poo.TurnDecision, error) {
+	if !ctx.Interrupted {
+		return poo.TurnDecision{}, nil
+	}
+	h.once.Do(func() { h.state <- h.session.LiveState() })
+	return poo.TurnDecision{}, nil
+}
+
+// TestAStoreFailurePublishesBroken covers the admission a store failure
+// leaves: the session cannot write, so it takes no prompt, and a client reads
+// that from the live state rather than from a refusal it has to provoke.
+//
+// The idle break is the one only the break itself publishes: the refused
+// input never becomes a run, so the admission the client reads is markBroken's
+// own.
+func TestAStoreFailurePublishesBroken(t *testing.T) {
+	t.Run("mid-run", func(t *testing.T) {
+		sink := &failingSink{failRecord: "tool.result"}
+		tr := scripted([]fakeResponse{
+			{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
+			{text: "done"},
+		})
+		s := newTestSession(t, testOptions(t, tr, &echoTool{result: "echoed"}, sink))
+
+		res := runSession(t, s, "do the thing")
+		if res.Reason != poo.ReasonStoreError {
+			t.Fatalf("the run settled %q, want store_error", res.Reason)
+		}
+		state := s.LiveState()
+		if state.Admission != "broken" {
+			t.Errorf("the broken session publishes the admission %q, want broken", state.Admission)
+		}
+		if state.Run != nil {
+			t.Errorf("the broken session publishes the run %+v, want none", state.Run)
+		}
+	})
+
+	t.Run("idle", func(t *testing.T) {
+		sink := &failingSink{failRecord: "input.queued"}
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink))
+
+		if err := poo.QueueFeedInput(s, "feed-1", "alice", "the feed's message"); err == nil {
+			t.Fatal("the refused input was accepted")
+		}
+		state := s.LiveState()
+		if state.Admission != "broken" {
+			t.Errorf("the session publishes the admission %q after its store refused a record, want broken",
+				state.Admission)
+		}
+		if state.Run != nil {
+			t.Errorf("the broken idle session publishes the run %+v, want none", state.Run)
+		}
+		if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrSessionBroken) {
+			t.Errorf("prompt after store failure: %v, want session broken", err)
+		}
+	})
+}
+
+// heldNativeTransport holds the native compaction's answer until the test
+// lets it go.
+type eventNames struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+// Observe records the event's name.
+func (o *eventNames) Observe(ev poo.Event) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.seen = append(o.seen, string(ev.Name))
+	return nil
+}
+
+// has reports whether the observer saw an event of that name.
+func (o *eventNames) has(name string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for _, seen := range o.seen {
+		if seen == name {
+			return true
+		}
+	}
+	return false
+}
+
+// TestAResumedRunShowsActiveWithoutANewEvent covers the resumed run's
+// publication: the run a durable session carries on is the run its records
+// name, so the live state shows it active while it runs, and the transcript
+// gains no run.started for it.
+func TestAResumedRunShowsActiveWithoutANewEvent(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	tool := &resumeTool{name: "echo", class: poo.ClassSideEffecting}
+	tool.call = func(ctx context.Context) (poo.ToolResult, error) {
+		close(entered)
+		select {
+		case <-release:
+			return poo.ToolResult{Text: "ran"}, nil
+		case <-ctx.Done():
+			return poo.ToolResult{}, ctx.Err()
+		}
+	}
+	var releaseOnce sync.Once
+	releaseIt := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseIt)
+
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "go"),
+		assistantCall("r1", 1, callBlock("call_1", "echo", `{"text":"a"}`)),
+		callRecord("r1", 1, "r1", "call_1", "echo", `{"text":"a"}`),
+	)
+	store := resumeStore(t, dir)
+	observer := &eventNames{}
+	opts := resumeOptions(t, scripted([]fakeResponse{{text: "done"}}), tool)
+	opts.Observers = []poo.Observer{observer}
+	resumed := resumeDurable(t, store, opts)
+	pending := resumed.Session.LiveState()
+	if pending.Admission != "open" || pending.Run == nil || pending.Run.ID != "r1" || pending.Run.Phase != "pending" {
+		t.Errorf("pending continuation: %+v", pending)
+	}
+
+	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+	awaitSignal(t, entered, "the replayed call")
+	state := resumed.Session.LiveState()
+	if state.Run == nil || state.Run.ID != "r1" || state.Run.Phase != "active" {
+		t.Errorf("the resumed session publishes the run %+v, want r1 active", state.Run)
+	}
+	if state.Admission != "busy" {
+		t.Errorf("the resumed session publishes the admission %q, want busy", state.Admission)
+	}
+	if observer.has(string(poo.EventRunStarted)) {
+		t.Errorf("the resumed run emitted %s: a resumption continues the run its records name",
+			poo.EventRunStarted)
+	}
+
+	releaseIt()
+	if result := waitResumed(t, resumed.Session); result.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the resumed run settled %q (%s), want end_turn", result.Reason, result.Detail.Text)
+	}
+}

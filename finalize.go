@@ -711,6 +711,9 @@ func (s *Session) commitRunLocked(run *runState, result Result) []chan Result {
 	if s.run == run {
 		s.run = nil
 		s.transitionLocked(StateSettled)
+		tx := s.liveTxLocked()
+		s.stageRunLocked(tx, "")
+		tx.commitLocked()
 	}
 	s.lastResult = result
 	s.lastRunID = run.id
@@ -1196,6 +1199,9 @@ func (s *Session) Close() error {
 	}
 	s.closed = true
 	run := s.run
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	// The lease watcher ends with the session: the lease it watched is
 	// gone with the close.
 	stopWatch := s.leaseStop

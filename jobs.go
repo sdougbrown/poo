@@ -1526,6 +1526,9 @@ func (s *Session) handleIdleJobResults() {
 	// concurrent prompt race for one reservation: the loser of a prompt
 	// race gets busy, and nothing is accepted.
 	s.reserved = true
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	s.mu.Unlock()
 
 	// The seam the race is tested at: the wake has the session's
@@ -1544,6 +1547,9 @@ func (s *Session) handleIdleJobResults() {
 	s.jobQueue = nil
 	if len(results) == 0 {
 		s.reserved = false
+		tx := s.liveTxLocked()
+		s.stageRunLocked(tx, "")
+		tx.commitLocked()
 		s.mu.Unlock()
 		return
 	}
@@ -1560,6 +1566,9 @@ func (s *Session) handleIdleJobResults() {
 			s.jobQueue = append(s.jobQueue, jobQueueItem{result: result, held: true})
 		}
 		s.reserved = false
+		tx := s.liveTxLocked()
+		s.stageRunLocked(tx, "")
+		tx.commitLocked()
 		s.mu.Unlock()
 		return
 	}
@@ -1569,6 +1578,9 @@ func (s *Session) handleIdleJobResults() {
 	// and the release acts on it the way the prompt's release does.
 	s.mu.Lock()
 	s.reserved = false
+	tx = s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
 }

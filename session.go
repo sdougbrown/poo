@@ -1121,6 +1121,9 @@ func (s *Session) setPendingRun(plan *ContinuationPlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = plan
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 }
 
 // pendingCoveredCalls returns the calls a continuation answers, by the
@@ -1256,6 +1259,9 @@ func (s *Session) claimPendingRun() (*ContinuationPlan, string, error) {
 	s.pending = nil
 	s.reserved = true
 	s.unattendedWakes = 0
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, plan.RunID)
+	tx.commitLocked()
 	return plan, plan.RunID, nil
 }
 
@@ -1285,6 +1291,9 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		s.raceHook("resume-release")
 		s.mu.Lock()
 		s.reserved = false
+		tx := s.liveTxLocked()
+		s.stageRunLocked(tx, "")
+		tx.commitLocked()
 		s.mu.Unlock()
 		// The release acts on a result that queued under the
 		// reservation, the way the prompt's and the wake's do.
@@ -1326,6 +1335,9 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	s.resumedAsks = append(s.resumedAsks[:0], plan.LiveAsks...)
 	s.awaiting = awaitingOf(plan)
 	s.transitionLocked(StateRequesting)
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	s.mu.Unlock()
 
 	// The resumption is on the log before anything else it does: a crash
@@ -1799,6 +1811,9 @@ func (s *Session) markBroken() {
 	s.mu.Lock()
 	s.broken = true
 	s.sunk = true
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	cancels := s.feedCancelsLocked()
 	s.mu.Unlock()
 	// A feed feeds the store the session writes to: a store that refuses

@@ -740,6 +740,50 @@ func liveList[V any](rows []V) []V {
 	return rows
 }
 
+// admissionLocked reports the same admission decision as Prompt.
+func (s *Session) admissionLocked() string {
+	switch {
+	case s.closed:
+		return "closing"
+	case s.broken:
+		return "broken"
+	case s.run != nil || s.reserved:
+		return "busy"
+	default:
+		return liveAdmissionOpen
+	}
+}
+
+// stageRunLocked publishes the run and admission together. The caller holds s.mu.
+func (s *Session) stageRunLocked(tx *liveTx, reservedID string) {
+	admission := s.admissionLocked()
+	state := tx.projection()
+	if reservedID == "" && state.Run != nil && state.Run.Phase == "reserved" {
+		reservedID = state.Run.ID
+	}
+	var run *LiveRun
+	switch {
+	case s.run != nil:
+		phase := "active"
+		if s.state == StateSettling {
+			phase = "settling"
+		}
+		run = &LiveRun{ID: s.run.id, Phase: phase}
+	case s.reserved:
+		run = &LiveRun{ID: reservedID, Phase: "reserved"}
+	case s.pending != nil:
+		run = &LiveRun{ID: s.pending.RunID, Phase: "pending"}
+	}
+	if state.Admission == admission && ((state.Run == nil && run == nil) ||
+		(state.Run != nil && run != nil && *state.Run == *run)) {
+		return
+	}
+	tx.stage(func(state *LiveState) {
+		state.Admission = admission
+		state.Run = run
+	})
+}
+
 // liveTx collects the live-state changes one operation makes under the
 // session's lock.
 //

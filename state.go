@@ -94,4 +94,9 @@ func (s *Session) transitionLocked(to State) {
 	}
 	s.state = to
 	s.transitions = append(s.transitions, to)
+	if to == StateSettling {
+		tx := s.liveTxLocked()
+		s.stageRunLocked(tx, "")
+		tx.commitLocked()
+	}
 }

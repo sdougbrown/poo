@@ -19,15 +19,14 @@ import (
 // settles.
 func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) (string, error) {
 	s.mu.Lock()
-	if s.closed {
+	switch s.admissionLocked() {
+	case "closing":
 		s.mu.Unlock()
 		return "", ErrSessionClosed
-	}
-	if s.broken {
+	case "broken":
 		s.mu.Unlock()
 		return "", ErrSessionBroken
-	}
-	if s.run != nil || s.reserved {
+	case "busy":
 		s.mu.Unlock()
 		return "", ErrBusy
 	}
@@ -44,6 +43,9 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	// A client message resets the count of the unattended wakes: the
 	// chain of job → wake → job is broken by a person.
 	s.unattendedWakes = 0
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	s.mu.Unlock()
 
 	runID, err := s.start(ctx, text, TriggerPrompt, note)
@@ -54,6 +56,9 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	s.raceHook("prompt-release")
 	s.mu.Lock()
 	s.reserved = false
+	tx = s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	s.mu.Unlock()
 	// The reservation held the wake off: a result that queued while it
 	// stood was left on the queue by the idle pump, and the release has
@@ -112,6 +117,9 @@ func (s *Session) start(ctx context.Context, text string, trigger TriggerKind, n
 	// the run: a turn keeps its number across the runs, and a handle
 	// names a call for the life of the session.
 	s.transitionLocked(StateRequesting)
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx, "")
+	tx.commitLocked()
 	// The results that were held are delivered at the start of the run,
 	// before the prompt text. They are the session's own work coming
 	// back, and the client asked for them.
