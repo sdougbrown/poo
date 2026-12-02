@@ -35,8 +35,8 @@ type OpenAI struct {
 func New(model poo.ModelInfo, apiKey string) *OpenAI {
 	// The settings hold the endpoint's base URL, versioned or not; the
 	// request names the version itself, so a base that carries /v1 does
-	// not say it twice.
-	endpoint := strings.TrimSuffix(model.Endpoint, "/v1")
+	// not say it twice, and a trailing slash is not doubled either.
+	endpoint := strings.TrimSuffix(strings.TrimRight(model.Endpoint, "/"), "/v1")
 	return &OpenAI{
 		endpoint: endpoint,
 		model:    model.ModelID,

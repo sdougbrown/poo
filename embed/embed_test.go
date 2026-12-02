@@ -81,3 +81,23 @@ func TestTheEndpointMayCarryTheVersion(t *testing.T) {
 		t.Errorf("the request went to %v, want /v1/embeddings once", got)
 	}
 }
+
+// TestTheEndpointMayCarryTheVersionAndASlash covers a base URL that ends
+// in "/v1/": the slash goes, then the version, and the path is not
+// doubled to /v1//v1/embeddings.
+func TestTheEndpointMayCarryTheVersionAndASlash(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[{"embedding":[0.1,0.2]}]}`))
+	}))
+	defer srv.Close()
+	c := embed.New(poo.ModelInfo{Endpoint: srv.URL + "/v1/", ModelID: "nomic-embed"}, "k")
+	if _, err := c.Embed(context.Background(), []string{"x"}); err != nil {
+		t.Fatalf("the embed call failed: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/v1/embeddings" {
+		t.Errorf("the request went to %v, want /v1/embeddings once", got)
+	}
+}
