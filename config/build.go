@@ -1247,31 +1247,22 @@ func manifestPaths(paths []string, settingsKey string, on bool) ([]string, bool)
 // reports any provenance warnings and whether the default directory was the
 // only source.
 func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*feed.Set, []string, bool, error) {
-	var userDir string
-	if on {
-		if dir, ok := defaultManifestDir("feeds"); ok {
-			userDir = dir
+	paths, fromDefaultsOnly := manifestPaths(
+		append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...), "feeds", on)
+	if len(paths) == 0 {
+		return nil, nil, fromDefaultsOnly, nil
+	}
+	resolved, err := againstDir(paths, workingDir)
+	if err != nil {
+		return nil, nil, fromDefaultsOnly, &Error{
+			Code:    CodeInvalid,
+			Field:   "feeds.paths",
+			Message: "the feeds paths cannot be resolved",
+			Err:     err,
 		}
 	}
-	otherRaw := append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...)
-	fromDefaultsOnly := userDir != "" && len(otherRaw) == 0
-	if userDir == "" && len(otherRaw) == 0 {
-		return nil, nil, false, nil
-	}
-	var otherResolved []string
-	if len(otherRaw) > 0 {
-		var err error
-		otherResolved, err = againstDir(otherRaw, workingDir)
-		if err != nil {
-			return nil, nil, fromDefaultsOnly, &Error{
-				Code:    CodeInvalid,
-				Field:   "feeds.paths",
-				Message: "the feeds paths cannot be resolved",
-				Err:     err,
-			}
-		}
-	}
-	set, warnings, err := feed.LoadFrom(userDir, otherResolved...)
+	userDir, _ := defaultManifestDir("feeds")
+	set, warnings, err := feed.LoadFrom(userDir, resolved...)
 	if err != nil {
 		return nil, nil, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,

@@ -136,6 +136,10 @@ func TestStateFeedManifestKeysAreChecked(t *testing.T) {
 		{"on_idle_empty", "on_idle", ""},
 		{"max_pending_positive", "max_pending", 5},
 		{"max_pending_zero", "max_pending", 0},
+		{"mixed_case_Optional", "Optional", true},
+		{"mixed_case_Filter", "Filter", map[string]any{"command": []string{"cat"}}},
+		{"mixed_case_ON_IDLE", "ON_IDLE", "wake"},
+		{"mixed_case_Max_Pending", "Max_Pending", 5},
 	}
 	for _, tc := range refused {
 		t.Run(tc.name, func(t *testing.T) {
@@ -179,7 +183,7 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 	})
 	otherFile := filepath.Join(otherDir, "feeds.json")
 
-	set, warnings, err := feed.LoadFrom(userDir, otherDir)
+	set, warnings, err := feed.LoadFrom(userDir, userDir, otherDir)
 	if err != nil {
 		t.Fatalf("feed.LoadFrom failed: %v", err)
 	}
@@ -205,7 +209,7 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 	if err := os.WriteFile(dupFile, []byte(`{"version":1,"feeds":{"user-view":{"command":["true"],"kind":"state","target":"view"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	set, warnings, err = feed.LoadFrom(userDir, dupFile)
+	set, warnings, err = feed.LoadFrom(userDir, userDir, dupFile)
 	if err != nil {
 		t.Fatalf("feed.LoadFrom failed on shadowed out-of-dir view feed: %v", err)
 	}
@@ -214,5 +218,91 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], dupFile) {
 		t.Errorf("warnings = %v, want warning naming %q", warnings, dupFile)
+	}
+}
+
+func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
+	userDir := writeManifest(t, map[string]any{
+		"user-view": map[string]any{
+			"command": []string{"true"},
+			"kind":    "state",
+			"target":  "view",
+		},
+		"user-model": map[string]any{
+			"command": []string{"true"},
+		},
+	})
+	otherDir := writeManifest(t, map[string]any{
+		"project-model": map[string]any{
+			"command": []string{"true"},
+		},
+		"project-view": map[string]any{
+			"command": []string{"true"},
+			"kind":    "state",
+			"target":  "view",
+		},
+	})
+	userFile := filepath.Join(userDir, "feeds.json")
+
+	// Naming the user dir (or a file in it) alongside defaults must not
+	// produce a duplicate-definition error.
+	set, warnings, err := feed.LoadFrom(userDir, userDir, userDir, otherDir)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom(userDir, userDir, userDir, otherDir): %v", err)
+	}
+	if !set.Has("user-view") || !set.Has("user-model") || !set.Has("project-model") || set.Has("project-view") {
+		t.Fatalf("unexpected specs: %+v", set.Specs())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "project-view") {
+		t.Fatalf("warnings = %v, want 1 warning for project-view", warnings)
+	}
+
+	setFile, warnings, err := feed.LoadFrom(userDir, userDir, userFile)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom(userDir, userDir, userFile): %v", err)
+	}
+	if !setFile.Has("user-view") || !setFile.Has("user-model") || len(warnings) != 0 {
+		t.Fatalf("unexpected result for repeated user file: specs=%+v warnings=%v", setFile.Specs(), warnings)
+	}
+
+	// Defaults off (userDir not prepended to paths), but userDir explicitly
+	// listed in paths: its view entries still load because they are in userDir.
+	setExplicit, warnings, err := feed.LoadFrom(userDir, userFile)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom(userDir, userFile): %v", err)
+	}
+	if !setExplicit.Has("user-view") || !setExplicit.Has("user-model") || len(warnings) != 0 {
+		t.Fatalf("explicit user file with defaults off: specs=%+v warnings=%v", setExplicit.Specs(), warnings)
+	}
+
+	// Defaults off and only otherDir listed: userDir is not loaded at all,
+	// and otherDir's view entry is skipped with a warning.
+	setOtherOnly, warnings, err := feed.LoadFrom(userDir, otherDir)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom(userDir, otherDir): %v", err)
+	}
+	if setOtherOnly.Has("user-view") || setOtherOnly.Has("user-model") {
+		t.Fatalf("defaults off with only otherDir should not load userDir feeds: %+v", setOtherOnly.Specs())
+	}
+	if !setOtherOnly.Has("project-model") || setOtherOnly.Has("project-view") {
+		t.Fatalf("defaults off with only otherDir: got %+v", setOtherOnly.Specs())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "project-view") {
+		t.Fatalf("warnings = %v, want 1 warning for project-view", warnings)
+	}
+
+	// File discovery order matches feed.Load: when otherDir precedes userDir
+	// and both define a colliding model feed, the duplicate error names
+	// otherDir's file first, identical to feed.Load(otherDir, userDir).
+	dupOther := writeManifest(t, map[string]any{
+		"user-model": map[string]any{"command": []string{"true"}},
+	})
+	_, wantErr := feed.Load(dupOther, userDir)
+	_, _, gotErr := feed.LoadFrom(userDir, dupOther, userDir)
+	if wantErr == nil || gotErr == nil {
+		t.Fatalf("expected duplicate errors: Load=%v LoadFrom=%v", wantErr, gotErr)
+	}
+	if gotErr.Error() != wantErr.Error() {
+		t.Errorf("duplicate error order mismatch:\ngot:  %s\nwant: %s", gotErr.Error(), wantErr.Error())
 	}
 }

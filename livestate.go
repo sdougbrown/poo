@@ -8,6 +8,8 @@ import (
 	"sort"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sdougbrown/poo/scopeschema"
 )
 
 // The live state's bounds.
@@ -23,7 +25,7 @@ const (
 	liveNameMax = 256
 	// liveValueMax is how many bytes a state feed's value may occupy. A
 	// value over it is a feed's fault, not something the state may cut.
-	liveValueMax = 64 << 10
+	liveValueMax = scopeschema.MaxStateValueBytes
 	// liveResultsKept is how many finished result rows the results
 	// collection keeps. A row that is still in flight is always kept.
 	liveResultsKept = 32

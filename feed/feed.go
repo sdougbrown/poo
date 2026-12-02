@@ -32,6 +32,7 @@ package feed
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -249,51 +250,41 @@ func Load(paths ...string) (*Set, error) {
 	return &Set{specs: specs}, nil
 }
 
-// LoadFrom reads feed manifests from userDir (when non-empty) and otherPaths,
-// enforcing provenance before merging: view-targeted feeds load only from
-// userDir, and any view-targeted entry discovered in otherPaths is skipped
-// with a warning naming the file while model-targeted entries in the same
-// file still load.
-func LoadFrom(userDir string, otherPaths ...string) (*Set, []string, error) {
-	var userFiles []string
+// LoadFrom reads feed manifests from paths, enforcing view-feed provenance
+// against userDir: view-targeted feeds load only from files discovered inside
+// userDir, and any view-targeted entry from another file is skipped with a
+// warning naming the file while model-targeted entries in the same file still
+// load. Discovery runs once over paths so repeated paths deduplicate and file
+// order matches Load.
+func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
+	if len(paths) == 0 {
+		return &Set{}, nil, nil
+	}
+	files, err := manifest.Discover(paths...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("feed manifests: %w", err)
+	}
+	userSet := map[string]bool{}
 	if userDir != "" {
-		var err error
-		userFiles, err = manifest.Discover(userDir)
-		if err != nil {
+		userFiles, err := manifest.Discover(userDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, fmt.Errorf("feed manifests: %w", err)
 		}
-	}
-	var otherFiles []string
-	if len(otherPaths) > 0 {
-		var err error
-		otherFiles, err = manifest.Discover(otherPaths...)
-		if err != nil {
-			return nil, nil, fmt.Errorf("feed manifests: %w", err)
+		for _, f := range userFiles {
+			userSet[f] = true
 		}
 	}
 	defined := map[string]string{}
 	var specs []Spec
 	var warnings []string
-	for _, file := range userFiles {
+	for _, file := range files {
 		fileSpecs, err := readFile(file)
 		if err != nil {
 			return nil, nil, err
 		}
+		trusted := userSet[file]
 		for _, spec := range fileSpecs {
-			if first, dup := defined[spec.Name]; dup {
-				return nil, nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
-			}
-			defined[spec.Name] = file
-			specs = append(specs, spec)
-		}
-	}
-	for _, file := range otherFiles {
-		fileSpecs, err := readFile(file)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, spec := range fileSpecs {
-			if spec.TargetsView() {
+			if !trusted && spec.TargetsView() {
 				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, file))
 				continue
 			}
@@ -567,9 +558,16 @@ func checkStateViewKeys(path, name string, raw json.RawMessage) error {
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return fmt.Errorf("feed manifest %s: feed %q: %w", path, name, err)
 	}
+	present := make([]string, 0, len(fields))
+	for field := range fields {
+		present = append(present, field)
+	}
+	sort.Strings(present)
 	for _, key := range stateViewRefusedKeys {
-		if _, present := fields[key]; present {
-			return fmt.Errorf("feed manifest %s: feed %q: state feed targeting view does not accept %q", path, name, key)
+		for _, field := range present {
+			if strings.EqualFold(field, key) {
+				return fmt.Errorf("feed manifest %s: feed %q: state feed targeting view does not accept %q", path, name, field)
+			}
 		}
 	}
 	return nil

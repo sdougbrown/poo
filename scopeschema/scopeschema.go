@@ -15,3 +15,7 @@ const ScopeNamePattern = `^[a-z][a-z0-9_]*$`
 // A scope value reaches the feed as an environment variable's value, so it
 // is a string: a field of another type would have no way to arrive.
 const ScopeStringType = "string"
+
+// MaxStateValueBytes is the maximum encoded byte size of a state feed's
+// JSON value, shared between the feed runner and the session's live state.
+const MaxStateValueBytes = 64 << 10

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/scopeschema"
 )
 
 // The limits one attempt reads under.
@@ -26,8 +27,9 @@ const (
 	// is not the feed's output.
 	maxStderrBytes = 64 << 10
 	// MaxStateValueBytes is the maximum encoded byte size of a state
-	// feed's "data" JSON value. A larger value fails the attempt.
-	MaxStateValueBytes = 64 << 10
+	// feed's "data" JSON value, derived from the shared live-state limit.
+	// A larger value fails the attempt.
+	MaxStateValueBytes = scopeschema.MaxStateValueBytes
 )
 
 // silentLogger drops what a runner that was given no logger says.
@@ -58,6 +60,9 @@ type Image struct {
 	// read must agree with it when it is not.
 	MediaType string `json:"media,omitempty"`
 }
+
+// StateRun is one attempt of a state feed's process.
+type StateRun func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(data json.RawMessage) error, log *slog.Logger) error
 
 // Runner returns the run that runs one attempt of a feed's command.
 //
@@ -99,9 +104,6 @@ type Image struct {
 // scoped reference — `session:id` or `scope:NAME` — resolves through the
 // resolver the caller hands over. A reference that does not resolve fails
 // the attempt, and the command does not start.
-// StateRun is one attempt of a state feed's process.
-type StateRun func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(data json.RawMessage) error, log *slog.Logger) error
-
 func Runner(spec Spec, ex exec.Executor, env func(string) (string, bool)) Run {
 	return func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(from, text string, image *Image) error, log *slog.Logger) error {
 		return runAttempt(ctx, spec, ex, env, dir, session, log, func(cancel context.CancelFunc) *lineReader {
