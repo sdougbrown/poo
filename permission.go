@@ -342,12 +342,16 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 		rec.Fallback = p.options.Fallback
 		if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 			s.noteStoreError(owner, err)
+		} else {
+			// The ask is published only once the log holds it: an
+			// observer or a wire client is never shown an ask the log
+			// cannot replay.
+			payload := map[string]any{"run_id": owner.id, "ask_id": ask.AskID, "tool": ask.Tool, "summary": ask.Summary, "class": string(ask.Class), "reason": ask.Reason}
+			if ask.RepeatCount != nil {
+				payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
+			}
+			s.events.emit(EventPermissionAsked, payload)
 		}
-		payload := map[string]any{"run_id": owner.id, "ask_id": ask.AskID, "tool": ask.Tool, "summary": ask.Summary, "class": string(ask.Class), "reason": ask.Reason}
-		if ask.RepeatCount != nil {
-			payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
-		}
-		s.events.emit(EventPermissionAsked, payload)
 	}
 	answer := p.Result()
 	if answer.Decision == "" || p.answerWritten {
@@ -362,13 +366,17 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 	rec := &PermissionAnsweredRecord{RecordMeta: NewRecordMeta("permission.answered"), RunID: owner.id, AskID: answer.AskID, Decision: answer.Decision, AnsweredBy: answer.AnsweredBy, Provenance: answer.Provenance, Reason: answer.Reason, Message: answer.Message}
 	if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 		s.noteStoreError(owner, err)
+	} else {
+		// The answer is published only once the log holds it, like the
+		// ask: a client is never shown an answer the log cannot replay.
+		payload := map[string]any{"run_id": owner.id, "ask_id": answer.AskID, "decision": answer.Decision, "answered_by": answer.AnsweredBy, "provenance": answer.Provenance, "reason": answer.Reason}
+		if answer.Message != "" {
+			payload["message"] = answer.Message
+		}
+		s.events.emit(EventPermissionAnswered, payload)
 	}
-	payload := map[string]any{"run_id": owner.id, "ask_id": answer.AskID, "decision": answer.Decision, "answered_by": answer.AnsweredBy, "provenance": answer.Provenance, "reason": answer.Reason}
-	if answer.Message != "" {
-		payload["message"] = answer.Message
-	}
-	s.events.emit(EventPermissionAnswered, payload)
-	// The wait the ask published is over: the answer is the run's.
+	// The wait the ask published is over whether or not its record was
+	// written: the answer is the run's.
 	s.clearAwaiting(answer.AskID)
 }
 

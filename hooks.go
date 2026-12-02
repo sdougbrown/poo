@@ -576,9 +576,11 @@ const (
 	EventToolCall EventName = "tool.call"
 	// EventToolResult is emitted when a call's result is ready.
 	EventToolResult EventName = "tool.result"
-	// EventPermissionAsked is emitted when the run needs an answer.
+	// EventPermissionAsked is emitted when the run needs an answer, once
+	// the session has recorded the ask.
 	EventPermissionAsked EventName = "permission.asked"
-	// EventPermissionAnswered is emitted when the answer arrives.
+	// EventPermissionAnswered is emitted when the answer arrives, once
+	// the session has recorded it.
 	EventPermissionAnswered EventName = "permission.answered"
 	// EventDecision is emitted when a decision call finishes.
 	EventDecision EventName = "decision"
