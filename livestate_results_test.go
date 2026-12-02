@@ -622,16 +622,40 @@ func TestARefusedDeliveryRequeuesTheResult(t *testing.T) {
 	}
 }
 
-// TestAWakeBatchPutBackIsHeld checks that when a wake's start is refused
-// because the session closed before run install, the wake batch is put back on
-// the queue and published as held.
+// refuseTextSink refuses the input.queued record whose text carries marker,
+// so a test can break the store with a second input while a first one is
+// already queued.
+type refuseTextSink struct {
+	*recordingSink
+	marker string
+	err    error
+}
+
+func (s *refuseTextSink) Append(ctx context.Context, rec poo.Record) error {
+	if queued, ok := rec.(*poo.InputQueuedRecord); ok && strings.Contains(queued.Text, s.marker) {
+		return s.err
+	}
+	return s.recordingSink.Append(ctx, rec)
+}
+
+// TestAWakeBatchPutBackIsHeld checks that when a wake's start is refused, the
+// wake batch is put back on the queue and published as held.
+//
+// The refusal is the store's, not a close: the session is still open when the
+// wake takes its batch, and the input that breaks it arrives at that moment.
+// Nothing else publishes a held row afterwards, so the state a client reads is
+// the put-back's own.
 func TestAWakeBatchPutBackIsHeld(t *testing.T) {
-	opts := testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{result: "ok"}, &recordingSink{})
+	sink := &refuseTextSink{
+		recordingSink: &recordingSink{},
+		marker:        "break the store",
+		err:           errors.New("refused input.queued"),
+	}
+	opts := testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{result: "ok"}, sink)
 	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleWake}
 	s := newTestSession(t, opts)
 
 	var once sync.Once
-	closeDone := make(chan error, 1)
 	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{
 		BeforeRunStart: func() {
 			once.Do(func() {
@@ -645,14 +669,12 @@ func TestAWakeBatchPutBackIsHeld(t *testing.T) {
 						t.Errorf("before wake start result %s state = %q, want delivering", id, row.State)
 					}
 				}
-				// Close sets s.closed and publishes closing before waiting for
-				// this feed input's completion to finish.
-				go func() {
-					closeDone <- s.Close()
-				}()
-				awaitLiveState(t, s, "session admission closing", func(st poo.LiveState) bool {
-					return st.Admission == "closing"
-				})
+				// The store refuses an acceptance now: the session is broken
+				// before the run installs, so start refuses the batch and the
+				// wake puts it back itself.
+				if err := poo.QueueFeedInput(s, "inbox", "alice", "break the store"); err == nil {
+					t.Errorf("the refused input was accepted")
+				}
 			})
 		},
 	})
@@ -661,18 +683,25 @@ func TestAWakeBatchPutBackIsHeld(t *testing.T) {
 	if err := poo.QueueFeedInput(s, "inbox", "alice", "wake me"); err != nil {
 		t.Fatalf("queueing feed input: %v", err)
 	}
-	if err := <-closeDone; err != nil {
-		t.Fatalf("Close: %v", err)
-	}
 
-	final := s.LiveState()
-	if len(final.Results) != 1 {
-		t.Fatalf("final results = %+v, want 1 held row", final.Results)
-	}
+	final := awaitLiveState(t, s, "the put-back batch to be held", func(st poo.LiveState) bool {
+		if len(st.Results) != 1 {
+			return false
+		}
+		for _, row := range st.Results {
+			if row.State != "held" {
+				return false
+			}
+		}
+		return true
+	})
 	for id, row := range final.Results {
 		if row.OriginKind != "feed" || row.Origin != "feed:inbox" || row.State != "held" {
 			t.Fatalf("result %s = %+v, want {OriginKind:feed Origin:feed:inbox State:held}", id, row)
 		}
+	}
+	if final.Admission != "broken" {
+		t.Fatalf("the broken session publishes the admission %q, want broken", final.Admission)
 	}
 }
 
@@ -701,6 +730,7 @@ func TestAFeedCancelledInBackoffShowsStopped(t *testing.T) {
 		return ok && row.Name == "inbox" && row.Status == poo.JobRunning && row.Attempt >= 1
 	})
 
+	before := time.Now()
 	close(fail)
 	restarting := awaitLiveState(t, s, "feed restarting in backoff", func(st poo.LiveState) bool {
 		row, ok := st.Feeds["feed:inbox"]
@@ -709,6 +739,19 @@ func TestAFeedCancelledInBackoffShowsStopped(t *testing.T) {
 	row := restarting.Feeds["feed:inbox"]
 	if row.RestartAt == "" {
 		t.Fatalf("restarting feed has empty restart_at: %+v", row)
+	}
+	// The row names the wait the restart was scheduled with, not the moment
+	// the attempt ended: a feed a client reads as restarting in an hour is one
+	// it stops waiting for an hour from now.
+	restartAt, err := time.Parse(time.RFC3339Nano, row.RestartAt)
+	if err != nil {
+		t.Fatalf("parsing restart_at %q: %v", row.RestartAt, err)
+	}
+	if earliest := before.Add(time.Hour); restartAt.Before(earliest) {
+		t.Fatalf("restart_at = %s, want the scheduled time %s at the earliest", restartAt, earliest)
+	}
+	if latest := time.Now().Add(time.Hour); restartAt.After(latest) {
+		t.Fatalf("restart_at = %s, want the scheduled time %s at the latest", restartAt, latest)
 	}
 	if row.LastError != "the feed broke" {
 		t.Fatalf("restarting feed last_error = %q, want %q", row.LastError, "the feed broke")
@@ -798,6 +841,9 @@ func TestAnOptionalFeedAppearsOnlyWhenActivated(t *testing.T) {
 		}
 		if len(s.LiveState().Feeds) != 0 {
 			t.Fatalf("final LiveState.Feeds = %+v, want empty", s.LiveState().Feeds)
+		}
+		if sink.refusals() == 0 {
+			t.Fatal("the store never refused feed.subscribed, so the activation never reached it")
 		}
 	})
 
@@ -1000,52 +1046,6 @@ func TestAFailedRunStartReleasesItsStartupBatch(t *testing.T) {
 	}
 }
 
-// TestARefusedJobEndLeavesAnEndedRow checks that a job.ended record the store
-// refuses leaves the row saying how the job ended, rather than leaving the job
-// running for the session's life.
-func TestARefusedJobEndLeavesAnEndedRow(t *testing.T) {
-	sink := &refuseRecordSink{
-		recordingSink: &recordingSink{},
-		recordType:    "job.ended",
-		err:           errors.New("refused job.ended"),
-	}
-	tr := scripted([]fakeResponse{
-		{calls: []poo.ToolCall{jobCall("fast", true)}},
-		{text: "the answer"},
-	})
-	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
-	tool.SetResult("instant")
-	opts := jobOptions(t, tr, tool, sink)
-	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
-	s := newTestSession(t, opts)
-
-	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
-		t.Fatalf("Prompt: %v", err)
-	}
-	<-tool.Started()
-	waitFor(t, "the run to wait for the job", func() bool { return s.State() == poo.StateWaiting })
-	tool.ReleaseAll()
-
-	res, err := s.Wait(context.Background())
-	if err != nil {
-		t.Fatalf("Wait: %v", err)
-	}
-	if res.Reason != poo.ReasonStoreError {
-		t.Fatalf("settle reason = %q, want %q", res.Reason, poo.ReasonStoreError)
-	}
-	if sink.refusals() == 0 {
-		t.Fatal("the store never refused job.ended")
-	}
-	final := s.LiveState()
-	row, ok := final.Jobs["j1"]
-	if !ok {
-		t.Fatalf("the refused record left no j1 row: %+v", final.Jobs)
-	}
-	if row.Status != string(poo.OutcomeOK) {
-		t.Fatalf("the refused record left j1 = %+v, want the outcome it ended with", row)
-	}
-}
-
 // serialJobTransport hands out each scripted response after the test allows
 // it, so a test keeps a run from starting one job before the job it started
 // last has ended.
@@ -1136,5 +1136,230 @@ func TestTheEndedJobRowsAreBoundedToTheNewest(t *testing.T) {
 		if row.Status != string(poo.OutcomeOK) {
 			t.Errorf("the ended row j%d = %+v, want status %q", i, row, poo.OutcomeOK)
 		}
+	}
+}
+
+// TestARefusedJobEndLeavesAnEndedRow checks that a job.ended record the store
+// refuses leaves the row saying how the job ended, rather than leaving the job
+// running for the session's life.
+func TestARefusedJobEndLeavesAnEndedRow(t *testing.T) {
+	sink := &refuseRecordSink{
+		recordingSink: &recordingSink{},
+		recordType:    "job.ended",
+		err:           errors.New("refused job.ended"),
+	}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("fast", true)}},
+		{text: "the answer"},
+	})
+	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	tool.SetResult("instant")
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	s := newTestSession(t, opts)
+
+	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	<-tool.Started()
+	waitFor(t, "the run to wait for the job", func() bool { return s.State() == poo.StateWaiting })
+	tool.ReleaseAll()
+
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if res.Reason != poo.ReasonStoreError {
+		t.Fatalf("settle reason = %q, want %q", res.Reason, poo.ReasonStoreError)
+	}
+	if sink.refusals() == 0 {
+		t.Fatal("the store never refused job.ended")
+	}
+	final := s.LiveState()
+	row, ok := final.Jobs["j1"]
+	if !ok {
+		t.Fatalf("the refused record left no j1 row: %+v", final.Jobs)
+	}
+	if row.Status != string(poo.OutcomeOK) {
+		t.Fatalf("the refused record left j1 = %+v, want the outcome it ended with", row)
+	}
+}
+
+// TestAFeedInputAtTheBacklogPublishesOnlyTheOldestDrop checks that the drop a
+// feed's acceptance makes publishes the dropped input's row and leaves the
+// rows of the inputs the backlog still holds alone.
+func TestAFeedInputAtTheBacklogPublishesOnlyTheOldestDrop(t *testing.T) {
+	opts := testOptions(t, scripted([]fakeResponse{{text: "the answer"}}), &echoTool{}, &recordingSink{})
+	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	opts.Feeds = []poo.FeedSpec{backlogFeedSpec("inbox", 2)}
+	s := newTestSession(t, opts)
+
+	for i := 1; i <= 3; i++ {
+		if err := poo.QueueFeedInput(s, "inbox", "alice", fmt.Sprintf("input %d", i)); err != nil {
+			t.Fatalf("queueing input %d: %v", i, err)
+		}
+	}
+
+	snapshot := awaitLiveState(t, s, "one dropped row and two held rows", func(st poo.LiveState) bool {
+		dropped, held := 0, 0
+		for _, row := range st.Results {
+			switch row.State {
+			case "dropped":
+				dropped++
+			case "held":
+				held++
+			}
+		}
+		return dropped == 1 && held == 2
+	})
+	if row, ok := snapshot.Results["s1-ji1"]; !ok || row.State != "dropped" {
+		t.Fatalf("the oldest input's row = %+v (present %v), want state dropped", row, ok)
+	}
+	for _, id := range []string{"s1-ji2", "s1-ji3"} {
+		row, ok := snapshot.Results[id]
+		if !ok || row.State != "held" {
+			t.Errorf("the backlog's row %s = %+v (present %v), want state held", id, row, ok)
+		}
+	}
+}
+
+// TestTheNextRunStartRetiresFinishedRowsAndKeepsRunningWork checks what one
+// install retires: the delivered, recorded and dropped result rows go, a
+// running job and a declared feed that stopped stay, and a held result becomes
+// the run's delivering work.
+func TestTheNextRunStartRetiresFinishedRowsAndKeepsRunningWork(t *testing.T) {
+	sink := newHoldRecordSink("run.started")
+	sink.after = 1
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("long", true)}},
+		{text: "the first run"},
+		{text: "the next run"},
+	})
+	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	opts := jobOptions(t, tr, tool, sink)
+	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{Name: "inbox", Run: blockingFeedRunner}))
+
+	awaitLiveState(t, s, "the declared feed running", func(st poo.LiveState) bool {
+		row, ok := st.Feeds["feed:inbox"]
+		return ok && row.Status == poo.JobRunning
+	})
+	if err := s.CancelJob("feed:inbox"); err != nil {
+		t.Fatalf("cancelling the declared feed: %v", err)
+	}
+	awaitLiveState(t, s, "the declared feed stopped", func(st poo.LiveState) bool {
+		row, ok := st.Feeds["feed:inbox"]
+		return ok && row.Status == "stopped"
+	})
+
+	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	<-tool.Started()
+	waitFor(t, "the run to wait for the job", func() bool { return s.State() == poo.StateWaiting })
+	// The cancel settles the run and leaves the job running, so the next
+	// run installs with a job of the run before it on its books.
+	s.Cancel("cancel:test")
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	awaitLiveState(t, s, "the job still running after its run settled", func(st poo.LiveState) bool {
+		row, ok := st.Jobs["j1"]
+		return ok && row.Status == poo.JobRunning
+	})
+
+	if err := poo.QueueFeedInput(s, "inbox", "alice", "hold me"); err != nil {
+		t.Fatalf("queueing the feed input: %v", err)
+	}
+	var heldID string
+	heldSnap := awaitLiveState(t, s, "the feed input held", func(st poo.LiveState) bool {
+		for _, row := range st.Results {
+			if row.State == "held" {
+				return true
+			}
+		}
+		return false
+	})
+	for id, row := range heldSnap.Results {
+		if row.State == "held" {
+			heldID = id
+			break
+		}
+	}
+
+	// The finished rows one run can leave: a delivered result, one recorded
+	// after its run sealed, and one the backlog dropped.
+	finished := map[string]string{
+		"s1-ji901": "delivered",
+		"s1-ji902": "recorded",
+		"s1-ji903": "dropped",
+	}
+	poo.LiveTransaction(s, func(stage func(func(*poo.LiveState))) {
+		stage(func(l *poo.LiveState) {
+			for id, state := range finished {
+				l.Results[id] = poo.LiveResult{OriginKind: "job", Origin: "job-9", State: state}
+			}
+		})
+	})
+
+	var released sync.Once
+	release := func() { released.Do(func() { close(sink.release) }) }
+	defer release()
+	promptDone := make(chan error, 1)
+	go func() {
+		_, err := s.Prompt(context.Background(), "the next run")
+		promptDone <- err
+	}()
+	select {
+	case <-sink.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the next run's run.started never reached the sink")
+	}
+
+	installed := s.LiveState()
+	for id, state := range finished {
+		if row, ok := installed.Results[id]; ok {
+			t.Errorf("the install kept the %s result row %s: %+v", state, id, row)
+		}
+	}
+	if row, ok := installed.Results[heldID]; !ok || row.State != "delivering" {
+		t.Errorf("the install published the held result %s as %+v (present %v), want delivering", heldID, row, ok)
+	}
+	if row, ok := installed.Jobs["j1"]; !ok || row.Status != poo.JobRunning {
+		t.Errorf("the install published the running job j1 as %+v (present %v), want it kept running", row, ok)
+	}
+	if row, ok := installed.Feeds["feed:inbox"]; !ok || row.Status != "stopped" {
+		t.Errorf("the install published the declared stopped feed as %+v (present %v), want it kept", row, ok)
+	}
+
+	release()
+	if err := <-promptDone; err != nil {
+		t.Fatalf("second Prompt: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("second Wait: %v", err)
+	}
+}
+
+// TestACancelledSuspendedFeedShowsStopped checks that cancelling a feed a fault
+// suspended moves its row to stopped: the supervisor that records an attempt's
+// end is gone, so the cancel is what records the stop.
+func TestACancelledSuspendedFeedShowsStopped(t *testing.T) {
+	s := newTestSession(t, testOptions(t, scripted([]fakeResponse{{text: "done"}}), &echoTool{}, &recordingSink{}),
+		poo.WithFeeds(poo.FeedSpec{Name: "inbox", OnIdle: poo.OnIdleHold, Run: faultedFeed}))
+	awaitLiveState(t, s, "the feed suspended", func(st poo.LiveState) bool {
+		row, ok := st.Feeds["feed:inbox"]
+		return ok && row.Status == poo.JobSuspended && row.RestartAt == ""
+	})
+
+	if err := s.CancelJob("feed:inbox"); err != nil {
+		t.Fatalf("CancelJob: %v", err)
+	}
+	stopped := awaitLiveState(t, s, "the suspended feed stopped", func(st poo.LiveState) bool {
+		row, ok := st.Feeds["feed:inbox"]
+		return ok && row.Status == "stopped"
+	})
+	if stopped.Feeds["feed:inbox"].RestartAt != "" {
+		t.Fatalf("the stopped feed still has restart_at = %q, want empty", stopped.Feeds["feed:inbox"].RestartAt)
 	}
 }
