@@ -96,3 +96,55 @@ func TestTheAskEventFollowsTheAskRecord(t *testing.T) {
 		})
 	}
 }
+
+// TestTheAnswerEventFollowsTheAnswerRecord covers the same rule for the
+// answer: the run publishes permission.answered only once its record is
+// written.
+func TestTheAnswerEventFollowsTheAnswerRecord(t *testing.T) {
+	tests := []struct {
+		name    string
+		refused bool
+	}{
+		{name: "the record is written"},
+		{name: "the record is refused", refused: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy, err := perm.New(perm.Options{Askers: []perm.Asker{allowingAsker{}}})
+			if err != nil {
+				t.Fatalf("building the policy: %v", err)
+			}
+			tool := &echoTool{class: poo.ClassSideEffecting, result: "the effect"}
+			tr := scripted([]fakeResponse{
+				{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
+				{text: "done"},
+			})
+			var sink poo.RecordSink = &recordingSink{}
+			if tt.refused {
+				sink = &failingSink{failRecord: "permission.answered"}
+			}
+			s := newTestSession(t, testOptions(t, tr, tool, sink), poo.WithPolicy(policy))
+
+			res := runSession(t, s, "start")
+
+			var answers []poo.Event
+			for _, ev := range s.Events() {
+				if ev.Name == poo.EventPermissionAnswered {
+					answers = append(answers, ev)
+				}
+			}
+			if !tt.refused {
+				if len(answers) != 1 {
+					t.Fatalf("the session emitted %d answer event(s), want 1", len(answers))
+				}
+				return
+			}
+			if res.Reason != poo.ReasonStoreError {
+				t.Errorf("the run settled %q, want store_error", res.Reason)
+			}
+			if len(answers) != 0 {
+				t.Fatalf("the refused record emitted %d answer event(s): %+v", len(answers), answers)
+			}
+		})
+	}
+}
