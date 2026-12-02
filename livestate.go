@@ -185,9 +185,9 @@ type LiveState struct {
 	// resultOrder lists the finished result rows in the order they arrived,
 	// so the bound drops the oldest and never a row that just arrived.
 	resultOrder []string
-	// jobOrder lists the ended job rows in the order they ended, so the
+	// endedJobOrder lists the ended job rows in the order they ended, so the
 	// bound drops the oldest and never the row a client just watched end.
-	jobOrder []string
+	endedJobOrder []string
 }
 
 // liveForm is the form a fitted state is in.
@@ -581,7 +581,7 @@ func (l LiveState) cloneSharingValues() LiveState { return l.copy(false) }
 func (l LiveState) copy(values bool) LiveState {
 	out := l
 	out.resultOrder = nil
-	out.jobOrder = nil
+	out.endedJobOrder = nil
 	if l.Run != nil {
 		run := *l.Run
 		out.Run = &run
@@ -698,8 +698,8 @@ func (l *LiveState) bound() {
 	// session never ordered, staged by a seam rather than by a job's own
 	// finish, follow in id order so the order is the same on every run.
 	ended := make([]string, 0, len(l.Jobs))
-	seenEnded := make(map[string]bool, len(l.jobOrder))
-	for _, id := range l.jobOrder {
+	seenEnded := make(map[string]bool, len(l.endedJobOrder))
+	for _, id := range l.endedJobOrder {
 		if job, ok := l.Jobs[id]; ok && job.Status != JobRunning && !seenEnded[id] {
 			seenEnded[id] = true
 			ended = append(ended, id)
@@ -713,12 +713,12 @@ func (l *LiveState) bound() {
 	}
 	sort.Strings(unstaged)
 	ended = append(ended, unstaged...)
-	dropJobs, orderJobs := retainOldest(l.jobOrder, ended, liveJobsKept)
+	dropJobs, orderJobs := retainOldest(l.endedJobOrder, ended, liveJobsKept)
 	for _, id := range dropJobs {
 		delete(l.Jobs, id)
 	}
 	l.JobsTruncated += len(dropJobs)
-	l.jobOrder = orderJobs
+	l.endedJobOrder = orderJobs
 
 	// The finished result rows are the ones the bound limits: a row that is
 	// still in flight is the work the session has to do, so it is kept
@@ -963,10 +963,10 @@ func (s *Session) stageJobLocked(tx *liveTx, job *jobState) {
 		// An ended row joins the order the bound keeps, so the oldest ended
 		// row is the one that goes first. Staging the same row again keeps
 		// one place in the order.
-		if row.Status == JobRunning || slices.Contains(state.jobOrder, id) {
+		if row.Status == JobRunning || slices.Contains(state.endedJobOrder, id) {
 			return
 		}
-		state.jobOrder = append(state.jobOrder, id)
+		state.endedJobOrder = append(state.endedJobOrder, id)
 	})
 }
 

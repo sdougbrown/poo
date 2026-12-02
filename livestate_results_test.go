@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -602,6 +603,22 @@ func TestARefusedDeliveryRequeuesTheResult(t *testing.T) {
 		t.Fatalf("result %s state = %q while delivery is blocked, want delivering", inputID, row.State)
 	}
 
+	// The re-queue is a transient state: the idle policy holds the row again
+	// once the run settles, so the test reads every committed revision rather
+	// than racing the hold with a snapshot.
+	var (
+		statesMu sync.Mutex
+		states   []string
+	)
+	restoreCommit := poo.SetLiveStateCommitHook(s, func(state *poo.LiveState) {
+		if row, ok := state.Results[inputID]; ok {
+			statesMu.Lock()
+			states = append(states, row.State)
+			statesMu.Unlock()
+		}
+	})
+	defer restoreCommit()
+
 	close(sink.release)
 	if err := <-promptDone; err != nil {
 		t.Fatalf("Prompt: %v", err)
@@ -614,12 +631,14 @@ func TestARefusedDeliveryRequeuesTheResult(t *testing.T) {
 		t.Fatalf("settle reason = %q, want %q", res.Reason, poo.ReasonStoreError)
 	}
 
-	requeued := awaitLiveState(t, s, "refused delivery to requeue", func(st poo.LiveState) bool {
-		row, ok := st.Results[inputID]
-		return ok && row.State == "queued"
-	})
-	if len(requeued.Results) != 1 {
-		t.Fatalf("results = %+v, want only %s", requeued.Results, inputID)
+	statesMu.Lock()
+	seen := slices.Clone(states)
+	statesMu.Unlock()
+	if !slices.Contains(seen, "queued") {
+		t.Fatalf("result %s went through %v after the refused delivery, want it queued again", inputID, seen)
+	}
+	if final := s.LiveState(); len(final.Results) != 1 {
+		t.Fatalf("results = %+v, want only %s", final.Results, inputID)
 	}
 }
 
