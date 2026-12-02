@@ -9,6 +9,7 @@ const cDeclarations = `
 (struct_specifier name: (type_identifier) @name body: (_)) @struct
 (union_specifier name: (type_identifier) @name body: (_)) @union
 (enum_specifier name: (type_identifier) @name body: (_)) @enum
+(field_declaration declarator: (_) @declarator) @field
 (preproc_def name: (identifier) @name) @macro
 (preproc_function_def name: (identifier) @name) @macro
 `

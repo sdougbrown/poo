@@ -213,41 +213,6 @@ func withinSubtree(a, b *gts.Node) bool {
 	return a.StartByte() <= b.StartByte() && b.EndByte() <= a.EndByte()
 }
 
-// treeIdentText reads the identifier a name node carries: the last
-// identifier among the node's descendants, ignoring parameter lists. A C
-// declarator folds its name into pointer, array and qualified declarators,
-// so the node's own text is not the name; the rightmost identifier outside
-// a parameter list is — foo, fp, and Meter::read's read.
-func treeIdentText(n *gts.Node, lang *gts.Language, src []byte) string {
-	if t := n.Type(lang); t == "parameter_list" || t == "preproc_params" {
-		return ""
-	}
-	if isIdentType(n.Type(lang)) {
-		return n.Text(src)
-	}
-	// The name is the rightmost identifier outside a parameter list:
-	// read((*read)(void)) names read, not void. A list yields no name, and
-	// the walk keeps looking past it.
-	for i := n.ChildCount() - 1; i >= 0; i-- {
-		child := n.Child(i)
-		if t := child.Type(lang); t == "parameter_list" || t == "preproc_params" {
-			continue
-		}
-		if found := treeIdentText(child, lang, src); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
-func isIdentType(t string) bool {
-	switch t {
-	case "identifier", "type_identifier", "field_identifier", "namespace_identifier":
-		return true
-	}
-	return false
-}
-
 // treeCallPosition reports whether the identifier sits in call position:
 // directly as its call's function child, or as the tail of a member
 // expression that is one.
