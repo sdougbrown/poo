@@ -705,3 +705,37 @@ func TestAServerFaultReportSpeaksForTheServer(t *testing.T) {
 		t.Errorf("the server fault's error %q does not open with the server's sentence", err)
 	}
 }
+
+// TestFaultErrorRefusedOnModelFeed verifies that only a state feed targeting
+// the view may start faulted: a model feed has a supervisor to report its own
+// failures, and a FaultError there would publish a row no feed runs under.
+func TestFaultErrorRefusedOnModelFeed(t *testing.T) {
+	tr := scripted(nil)
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	_, err := poo.New(opts, poo.WithFeeds(poo.FeedSpec{
+		Name:       "alerts",
+		Kind:       poo.FeedKindMessages,
+		Target:     []string{poo.FeedTargetModel},
+		Run:        waitingFeed,
+		FaultError: "no executor",
+	}))
+	if err == nil {
+		t.Fatal("poo.New accepted FaultError on a model feed, want refusal")
+	}
+	if !strings.Contains(err.Error(), "FaultError") || !strings.Contains(err.Error(), "alerts") {
+		t.Errorf("error = %q, want it to name FaultError and the feed", err.Error())
+	}
+
+	// The state feed targeting view is the one spec that starts faulted.
+	s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{
+		Name:       "status",
+		Kind:       poo.FeedKindState,
+		Target:     []string{poo.FeedTargetView},
+		FaultError: "no executor",
+	}))
+	row, ok := s.LiveState().Feeds[string(poo.FeedOrigin("status"))]
+	if !ok || row.Status != "faulted" {
+		t.Fatalf("LiveState() = %+v, want the state feed's row faulted", s.LiveState().Feeds)
+	}
+}

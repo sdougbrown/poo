@@ -195,10 +195,10 @@ type FeedSpec struct {
 	// Target is who the feed's output is for: FeedTargetModel (default),
 	// FeedTargetView, or both.
 	Target []string
-	// FaultError, when non-empty, marks the feed as faulted from the start
-	// (such as a view feed on a binary with no linked executor): the session
-	// runs no supervisor for it and publishes its row as faulted with this
-	// error.
+	// FaultError, when non-empty, marks a state feed targeting the view as
+	// faulted from the start (such as a view feed on a binary with no linked
+	// executor): the session runs no supervisor for it and publishes its row
+	// as faulted with this error. No other feed starts faulted.
 	FaultError string
 	// Run runs one attempt.
 	Run FeedRunner
@@ -473,6 +473,9 @@ func checkFeeds(specs []FeedSpec) error {
 			if spec.Optional || len(spec.Scope) > 0 || spec.OnIdle != "" || spec.MaxPending != 0 || spec.ScriptFilter || spec.FilterQuestion != "" {
 				return fmt.Errorf("poo: the state feed %q targeting view does not accept model-only options", spec.Name)
 			}
+		}
+		if spec.FaultError != "" && !isStateView {
+			return fmt.Errorf("poo: the feed %q carries a FaultError, and a feed that starts faulted is a state feed targeting view", spec.Name)
 		}
 		if spec.Run == nil && spec.FaultError == "" {
 			return fmt.Errorf("poo: the feed %q has no runner", spec.Name)
