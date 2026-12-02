@@ -100,8 +100,15 @@ var personaSection = prompt.Persona()
 // section, and neither the core's own section, the tools', nor the
 // model family's are added. A later edit still has the base to change.
 //
-// The consumer's own changes come last, so they win over the core's.
-func buildPrompt(opts *Options) *prompt.Builder {
+// The consumer's own changes come last, so they win over the core's:
+// the mutations in Options.Prompt first, then the ones WithPrompt added.
+//
+// The between hook runs after Options.Prompt's mutations and before the
+// WithPrompt edits, and a nil hook runs nothing. The session reads the
+// model family's start warning there, because the warning explains the
+// sections the core and the prompt directory put in the builder: a
+// WithPrompt edit that replaces the family section does not silence it.
+func buildPrompt(opts *Options, between func(*prompt.Builder)) *prompt.Builder {
 	env := systemPromptEnv(opts)
 	b := prompt.New(env)
 	b.SetTemplateDefault("base", baseSection)
@@ -140,6 +147,14 @@ func buildPrompt(opts *Options) *prompt.Builder {
 			edit(b)
 		}
 	}
+	if between != nil {
+		between(b)
+	}
+	for _, edit := range opts.withPrompt {
+		if edit != nil {
+			edit(b)
+		}
+	}
 	return b
 }
 
@@ -148,19 +163,21 @@ func buildPrompt(opts *Options) *prompt.Builder {
 //
 // The builder is the session's own: the core's own section, the
 // sections the linked tools bring and the consumer's changes, in the
-// order they happen. A consumer that shows the prompt to a person uses
-// this, so the text the person reads is the text the model gets.
+// order they happen, with the WithPrompt edits last. A consumer that
+// shows the prompt to a person uses this, so the text the person reads
+// is the text the model gets.
 func PromptBuilder(opts Options) *prompt.Builder {
-	return buildPrompt(&opts)
+	return buildPrompt(&opts, nil)
 }
 
 // CheckPrompt reports whether a session with these options has a prompt
 // that renders.
 //
-// A build calls it, so a loaded file that cannot render on the build's own
-// data fails the build before a session is opened.
+// The check covers the prompt the session would build, the WithPrompt
+// edits included. A build calls it, so a loaded file that cannot render on
+// the build's own data fails the build before a session is opened.
 func CheckPrompt(opts Options) error {
-	_, _, err := renderPrompt(buildPrompt(&opts), opts.SystemPrompt)
+	_, _, err := renderPrompt(buildPrompt(&opts, nil), opts.SystemPrompt)
 	return err
 }
 

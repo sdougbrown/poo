@@ -370,3 +370,28 @@ func TestHookSetWinsOverAVariant(t *testing.T) {
 		t.Fatalf("later BeforeRun Set ignored by tool variant: %q", got)
 	}
 }
+
+// TestAConsumerReplacementKeepsTheFamilyWarning covers the rule that the
+// session reads the family's start warning before the consumer's edits
+// land: a session whose variant names no family says so even when a
+// WithPrompt override puts its own text in the family section, and the
+// run carries the consumer's text.
+func TestAConsumerReplacementKeepsTheFamilyWarning(t *testing.T) {
+	tr := scripted([]fakeResponse{{text: "done"}})
+	opts := variantOptions(t, tr, &echoTool{})
+	opts.ModelFamily = true
+	s := newTestSession(t, opts,
+		poo.WithPromptVariant("made-up-family"),
+		poo.WithPrompt(func(b *prompt.Builder) {
+			b.Set(prompt.FamilySection, "the consumer's own family note")
+		}),
+	)
+	warnings := s.StartWarnings()
+	if !slices.Contains(warnings, `the prompt variant "made-up-family" names no family the prompt ships, so the model family's guidance does not render in a session that keeps it`) {
+		t.Errorf("the session's start warnings are %v, want the family note", warnings)
+	}
+	runSession(t, s, "start")
+	if got := systemPromptOf(t, tr.Requests()[0]); !strings.Contains(got, "the consumer's own family note") {
+		t.Errorf("the prompt does not carry the consumer's family text: %q", got)
+	}
+}

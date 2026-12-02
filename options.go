@@ -131,10 +131,11 @@ func WithObserver(o Observer) Option {
 // WithPrompt changes the session's system prompt.
 //
 // The mutation is called with the session's prompt builder, after the
-// core's own sections and the tools' sections are in it, and before the
-// session's first run. Several mutations compose, in the order they
-// were added, so a consumer may change the prompt in as many layers as
-// it needs.
+// core's own sections, the tools' sections and the Options.Prompt changes
+// are in it, and before the session's first run. Several mutations
+// compose, in the order they were added, so a consumer may change the
+// prompt in as many layers as it needs. PromptBuilder and CheckPrompt
+// apply them too, so what a build checks is what the session renders.
 //
 // A mutation that sets a section changes that section, a mutation that
 // removes one takes it away, and a mutation that replaces the prompt

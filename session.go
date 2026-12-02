@@ -655,7 +655,8 @@ type Options struct {
 	//
 	// Every mutation is called with the session's prompt builder, in
 	// the order they were added, after the core's own sections and the
-	// tools' sections are in it. A mutation that is nil is skipped.
+	// tools' sections are in it, and before the WithPrompt edits. A
+	// mutation that is nil is skipped.
 	Prompt     []func(*prompt.Builder)
 	withPrompt []func(*prompt.Builder)
 	loadPrompt func(dir string) ([]func(*prompt.Builder), error)
@@ -993,24 +994,22 @@ func constructSession(opts Options) (*Session, error) {
 	// The prompt is assembled from the sections the core and the
 	// consumer put in the builder. The job tools are registered by
 	// now, so their own sections are in it too. The family start
-	// warning is recorded before WithPrompt overrides apply so every
-	// start-warning source flows through StartWarnings. It renders
-	// here, once: every value a template reads is known, so a loaded
-	// file that cannot render fails the session and not a run.
-	s.promptBuilder = buildPrompt(&s.opts)
+	// warning is read between the options' own changes and the
+	// WithPrompt edits, so every start-warning source flows through
+	// StartWarnings and a consumer's override of the family section
+	// does not silence it. The prompt renders here, once: every value a
+	// template reads is known, so a loaded file that cannot render
+	// fails the session and not a run.
 	s.promptVariant = s.opts.PromptVariant
-	// The family guidance is a profile's opt-in, and the section rides
-	// the variant the session starts in: the family's own warning says
-	// when it cannot follow, and the session carries it for the caller
-	// that presents the session.
-	if warning, ok := prompt.FamilyWarning(s.promptBuilder, s.promptVariant); ok {
-		s.startWarnings = []string{warning}
-	}
-	for _, edit := range s.opts.withPrompt {
-		if edit != nil {
-			edit(s.promptBuilder)
+	s.promptBuilder = buildPrompt(&s.opts, func(b *prompt.Builder) {
+		// The family guidance is a profile's opt-in, and the section
+		// rides the variant the session starts in: the family's own
+		// warning says when it cannot follow, and the session carries
+		// it for the caller that presents the session.
+		if warning, ok := prompt.FamilyWarning(b, s.promptVariant); ok {
+			s.startWarnings = []string{warning}
 		}
-	}
+	})
 	if err := s.renderPromptLocked(); err != nil {
 		return nil, &ErrSessionInit{Cause: err}
 	}
