@@ -1643,10 +1643,13 @@ func (s *Session) holdJobResultsLocked(reason Cause) {
 	}
 }
 
-// writePendingHeld writes the held record, if there is one.
+// writePendingHeld writes the held record, if there is one, and announces
+// the hold it recorded.
 //
 // The write happens outside the session's lock, because the write takes
-// it too.
+// it too. A store that refuses the record leaves the hold unannounced:
+// a held result is delivered by a later load from the log, so an event
+// without its record would announce a hold that no load can find.
 func (s *Session) writePendingHeld() {
 	s.mu.Lock()
 	held := s.pendingHeld
@@ -1655,7 +1658,9 @@ func (s *Session) writePendingHeld() {
 	if held == nil {
 		return
 	}
-	_ = s.writeClaimed(context.Background(), held.rec, held.gate)
+	if err := s.writeClaimed(context.Background(), held.rec, held.gate); err != nil {
+		return
+	}
 	s.events.emit(EventInputHeld, map[string]any{
 		"jobs":   held.rec.Jobs,
 		"reason": held.rec.Reason,
