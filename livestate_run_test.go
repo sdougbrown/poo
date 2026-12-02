@@ -5,7 +5,6 @@ import (
 	"errors"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/pootest"
@@ -114,11 +113,27 @@ func TestAdmissionFollowsTheRunLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	defer releaseCommit()
+
+	// Release-before-settle: Prompt has already released its reservation while
+	// commitGate still holds the run, so the session stays busy with that run.
+	afterRelease := s.LiveState()
+	if afterRelease.Admission != "busy" {
+		t.Errorf("after prompt release before settle, admission is %q, want busy", afterRelease.Admission)
+	}
+	if afterRelease.Run == nil || afterRelease.Run.ID != runID ||
+		(afterRelease.Run.Phase != "active" && afterRelease.Run.Phase != "settling") {
+		t.Errorf("after prompt release before settle, run is %+v, want %s active or settling", afterRelease.Run, runID)
+	}
+	if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrBusy) {
+		t.Errorf("prompt after release before settle: %v, want busy", err)
+	}
 
 	reservedState := awaitSignal(t, reserved, "the reservation's snapshot")
 	if got := runPhase(reservedState); got != "reserved" {
 		t.Errorf("the admitted session publishes the phase %q, want reserved", got)
+	}
+	if reservedState.Run == nil || reservedState.Run.ID == "" || reservedState.Run.ID != runID {
+		t.Errorf("the admitted session publishes the run %+v, want %s reserved", reservedState.Run, runID)
 	}
 	if reservedState.Admission != "busy" {
 		t.Errorf("the admitted session publishes the admission %q, want busy", reservedState.Admission)
@@ -155,6 +170,16 @@ func TestAdmissionFollowsTheRunLifecycle(t *testing.T) {
 			t.Fatalf("waiting for the run %s: %v", id, err)
 		}
 	}
+	var startedRunID string
+	for _, ev := range s.Events() {
+		if ev.Name == poo.EventRunStarted {
+			startedRunID, _ = ev.Payload["run_id"].(string)
+			break
+		}
+	}
+	if reservedState.Run == nil || startedRunID == "" || reservedState.Run.ID != startedRunID {
+		t.Errorf("reserved run id %+v does not match run.started run_id %q", reservedState.Run, startedRunID)
+	}
 	if got := runPhase(s.LiveState()); got != "" {
 		t.Errorf("the idle session publishes the phase %q, want none", got)
 	}
@@ -185,15 +210,21 @@ func TestAdmissionFollowsTheRunLifecycle(t *testing.T) {
 	})
 }
 
-// TestAReleasedReservationLeavesNoTrace covers the reservation that is
-// released without a run: the session publishes the reservation it took, and
-// the release leaves it with no run and the admission its state deserves.
+// TestAReleasedReservationLeavesNoTrace covers every reservation release path:
+// the session publishes the reservation it took, and releasing it leaves no
+// run row and the admission the session's state deserves.
 //
-// Each release path the session has is driven here:
+// Each of the five release paths is driven here:
 //
-//   - a prompt's release, when the run's start refuses the reservation
-//     because the session closed under it (run.go, Prompt);
-//   - a wake's release, when the run's start refuses it for the same reason
+//   - a prompt's release, when start refuses the reservation because the
+//     session closed under it (run.go, Prompt);
+//   - a wake's release, when start refuses it because the session closed under
+//     it (jobs.go, handleIdleJobResults);
+//   - a resume's release, when the resumed run settles before the deferred
+//     release runs (session.go, resumeStart);
+//   - a wake's release, when the queue is emptied before start is called
+//     (jobs.go, handleIdleJobResults);
+//   - a wake's release, when the woken run settles before the release runs
 //     (jobs.go, handleIdleJobResults).
 func TestAReleasedReservationLeavesNoTrace(t *testing.T) {
 	t.Run("prompt", func(t *testing.T) {
@@ -209,21 +240,157 @@ func TestAReleasedReservationLeavesNoTrace(t *testing.T) {
 
 	t.Run("wake", func(t *testing.T) {
 		s := liveStateSession(t)
-		// The close runs on the goroutine that holds the input's
-		// completion, so it waits for its own acceptance: the budget is
-		// what bounds that wait, and the test does not spend the default
-		// one on it.
-		poo.SetRecordWriteBudget(s, 20*time.Millisecond)
-		restoreHooks := s.SetJobRaceHooks(closingOnStart(s))
+		atStart := make(chan struct{})
+		releaseStart := make(chan struct{})
+		closeDone := make(chan struct{})
+		var startOnce sync.Once
+		restoreHooks := s.SetJobRaceHooks(&poo.JobRaceHooks{
+			BeforeRunStart: func() {
+				startOnce.Do(func() {
+					close(atStart)
+					<-releaseStart
+				})
+			},
+		})
 		defer restoreHooks()
+
+		// Close runs on another goroutine so it does not deadlock waiting for
+		// QueueFeedInput's own job completion on the same goroutine.
+		go func() {
+			<-atStart
+			go func() {
+				_ = s.Close()
+				close(closeDone)
+			}()
+			awaitLiveState(t, s, "closing admission", func(state poo.LiveState) bool {
+				return state.Admission == "closing"
+			})
+			close(releaseStart)
+		}()
 
 		// The feed input joins the queue the idle policy acts on, and the
 		// wake it asks for is the reservation the release has to give up.
 		if err := poo.QueueFeedInput(s, "feed-1", "alice", "the feed's message"); err != nil {
 			t.Fatalf("queueing the feed input: %v", err)
 		}
+		awaitSignal(t, closeDone, "close completion")
 		assertNoReservation(t, s)
 	})
+
+	t.Run("resume", func(t *testing.T) {
+		tool := &resumeTool{name: "echo", class: poo.ClassSideEffecting}
+		tool.call = func(ctx context.Context) (poo.ToolResult, error) {
+			return poo.ToolResult{Text: "ran"}, nil
+		}
+		dir := writeResumeLog(t,
+			resumeHeader(t, tool),
+			startedRun("r1"),
+			userMessage("r1", 0, "go"),
+			assistantCall("r1", 1, callBlock("call_1", "echo", `{"text":"a"}`)),
+			callRecord("r1", 1, "r1", "call_1", "echo", `{"text":"a"}`),
+		)
+		store := resumeStore(t, dir)
+		opts := resumeOptions(t, scripted([]fakeResponse{{text: "resumed"}, {text: "next"}}), tool)
+		resumed := resumeDurable(t, store, opts)
+		s := resumed.Session
+
+		var releaseOnce sync.Once
+		restoreHooks := s.SetJobRaceHooks(&poo.JobRaceHooks{
+			BeforeResumeRelease: func() {
+				releaseOnce.Do(func() {
+					// Let the resumed run settle while the reservation still
+					// stands so the deferred release is what opens admission.
+					if _, err := s.WaitRun(context.Background(), "r1"); err != nil {
+						t.Errorf("waiting for resumed run: %v", err)
+					}
+					state := s.LiveState()
+					if state.Admission != "busy" || state.Run == nil || state.Run.ID != "r1" || state.Run.Phase != "reserved" {
+						t.Errorf("settled under resume reservation: %+v, want r1 reserved busy", state)
+					}
+				})
+			},
+		})
+		defer restoreHooks()
+
+		if _, err := s.ResumeRun(context.Background()); err != nil {
+			t.Fatalf("resuming the run: %v", err)
+		}
+		assertOpenAfterRelease(t, s)
+	})
+
+	t.Run("wake empty queue", func(t *testing.T) {
+		s := newTestSession(t, testOptions(t, scripted([]fakeResponse{{text: "after empty wake"}}), &echoTool{}, &recordingSink{}))
+		var wakeOnce sync.Once
+		restoreHooks := s.SetJobRaceHooks(&poo.JobRaceHooks{
+			BeforeWake: func() {
+				wakeOnce.Do(func() {
+					state := s.LiveState()
+					if state.Admission != "busy" || state.Run == nil || state.Run.ID == "" || state.Run.Phase != "reserved" {
+						t.Errorf("at wake seam: %+v, want non-empty reserved run with busy admission", state)
+					}
+					poo.ClearJobQueueForTest(s)
+				})
+			},
+		})
+		defer restoreHooks()
+
+		if err := poo.QueueFeedInput(s, "feed-1", "alice", "the feed's message"); err != nil {
+			t.Fatalf("queueing the feed input: %v", err)
+		}
+		assertOpenAfterRelease(t, s)
+	})
+
+	t.Run("wake settled", func(t *testing.T) {
+		opts := testOptions(t, scripted([]fakeResponse{{text: "after settled wake"}}), &echoTool{}, &recordingSink{})
+		opts.BeforeRun = []poo.BeforeRunHook{beforeRunFunc(func(_ poo.HookContext, trigger poo.RunTrigger) (poo.StartDecision, error) {
+			if trigger.Kind != poo.TriggerPrompt {
+				return poo.StartDecision{}, errors.New("refuse woken run")
+			}
+			return poo.StartDecision{}, nil
+		})}
+		s := newTestSession(t, opts)
+
+		if err := poo.QueueFeedInput(s, "feed-1", "alice", "the feed's message"); err != nil {
+			t.Fatalf("queueing the feed input: %v", err)
+		}
+		assertOpenAfterRelease(t, s)
+	})
+}
+
+// awaitLiveState waits using LiveStateChanged until match reports true.
+func awaitLiveState(t *testing.T, s *poo.Session, what string, match func(poo.LiveState) bool) poo.LiveState {
+	t.Helper()
+	for {
+		rev, changed := s.LiveStateChanged()
+		state := s.LiveState()
+		if match(state) {
+			return state
+		}
+		if state.Rev > rev {
+			continue
+		}
+		awaitSignal(t, changed, what)
+	}
+}
+
+// assertOpenAfterRelease verifies that a non-closing reservation release left
+// no run row, restored open admission, and allows a subsequent prompt to run.
+func assertOpenAfterRelease(t *testing.T, s *poo.Session) {
+	t.Helper()
+	state := s.LiveState()
+	if state.Run != nil {
+		t.Errorf("the released session publishes the run %+v, want none", state.Run)
+	}
+	if state.Admission != "open" {
+		t.Errorf("the released session publishes the admission %q, want open", state.Admission)
+	}
+	runID, err := s.Prompt(context.Background(), "next prompt")
+	if err != nil {
+		t.Fatalf("prompt after reservation release: %v", err)
+	}
+	if _, err := s.WaitRun(context.Background(), runID); err != nil {
+		t.Fatalf("waiting for prompt after reservation release: %v", err)
+	}
 }
 
 // closingOnStart returns hooks that close the session when a run takes the
@@ -390,8 +557,7 @@ func TestAStoreFailurePublishesBroken(t *testing.T) {
 	})
 }
 
-// heldNativeTransport holds the native compaction's answer until the test
-// lets it go.
+// eventNames records the names of every event delivered to an observer.
 type eventNames struct {
 	mu   sync.Mutex
 	seen []string
@@ -466,13 +632,97 @@ func TestAResumedRunShowsActiveWithoutANewEvent(t *testing.T) {
 	if state.Admission != "busy" {
 		t.Errorf("the resumed session publishes the admission %q, want busy", state.Admission)
 	}
-	if observer.has(string(poo.EventRunStarted)) {
-		t.Errorf("the resumed run emitted %s: a resumption continues the run its records name",
-			poo.EventRunStarted)
-	}
 
 	releaseIt()
 	if result := waitResumed(t, resumed.Session); result.Reason != poo.ReasonEndTurn {
 		t.Fatalf("the resumed run settled %q (%s), want end_turn", result.Reason, result.Detail.Text)
 	}
+	if err := resumed.Session.Close(); err != nil {
+		t.Fatalf("closing the resumed session: %v", err)
+	}
+	if observer.has(string(poo.EventRunStarted)) {
+		t.Errorf("the resumed run emitted %s: a resumption continues the run its records name",
+			poo.EventRunStarted)
+	}
+	for _, ev := range resumed.Session.Events() {
+		if ev.Name == poo.EventRunStarted {
+			t.Errorf("the resumed session's event log contains %s: a resumption continues the run its records name",
+				poo.EventRunStarted)
+		}
+	}
+}
+
+// TestClosePublishesClosing covers Close's own live-state publication: closing
+// an idle session publishes closing with no run, and closing while a run is
+// active publishes closing before the run settles.
+func TestClosePublishesClosing(t *testing.T) {
+	t.Run("idle", func(t *testing.T) {
+		s := liveStateSession(t)
+		if err := s.Close(); err != nil {
+			t.Fatalf("closing the idle session: %v", err)
+		}
+		state := s.LiveState()
+		if state.Admission != "closing" {
+			t.Errorf("the closed idle session publishes admission %q, want closing", state.Admission)
+		}
+		if state.Run != nil {
+			t.Errorf("the closed idle session publishes run %+v, want none", state.Run)
+		}
+		if _, err := s.Prompt(context.Background(), "after close"); !errors.Is(err, poo.ErrSessionClosed) {
+			t.Errorf("prompt after close: %v, want session closed", err)
+		}
+	})
+
+	t.Run("active run", func(t *testing.T) {
+		tr := &heldTurnTransport{
+			Transport: scripted(nil),
+			started:   make(chan struct{}),
+		}
+		s := newTestSession(t, testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{}))
+
+		atCommit := make(chan struct{})
+		commitGate := make(chan struct{})
+		var commitOnce, releaseOnce sync.Once
+		releaseCommit := func() { releaseOnce.Do(func() { close(commitGate) }) }
+		defer releaseCommit()
+		restoreHooks := s.SetJobRaceHooks(&poo.JobRaceHooks{
+			BeforeCommit: func(poo.WaitForResult) {
+				commitOnce.Do(func() {
+					close(atCommit)
+					<-commitGate
+				})
+			},
+		})
+		defer restoreHooks()
+
+		runID, err := s.Prompt(context.Background(), "do the thing")
+		if err != nil {
+			t.Fatalf("starting the run: %v", err)
+		}
+		awaitSignal(t, tr.started, "the held turn's tool call")
+
+		closeDone := make(chan error, 1)
+		go func() { closeDone <- s.Close() }()
+
+		awaitSignal(t, atCommit, "the settling run held before commit")
+		state := s.LiveState()
+		if state.Admission != "closing" {
+			t.Errorf("while closing an active run, admission is %q, want closing", state.Admission)
+		}
+		if state.Run == nil || state.Run.ID != runID {
+			t.Errorf("while closing an active run before commit, run is %+v, want %s", state.Run, runID)
+		}
+		if _, err := s.Prompt(context.Background(), "during close"); !errors.Is(err, poo.ErrSessionClosed) {
+			t.Errorf("prompt during close: %v, want session closed", err)
+		}
+
+		releaseCommit()
+		if err := awaitSignal(t, closeDone, "close completion"); err != nil {
+			t.Fatalf("closing the session: %v", err)
+		}
+		final := s.LiveState()
+		if final.Admission != "closing" || final.Run != nil {
+			t.Errorf("after close completes, state is admission=%q run=%+v, want closing and nil", final.Admission, final.Run)
+		}
+	})
 }
