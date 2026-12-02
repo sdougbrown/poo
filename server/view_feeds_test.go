@@ -612,6 +612,31 @@ func mixedFeedFile(t *testing.T, dir, prefix string) string {
 	})
 }
 
+// waitForViewRow waits until the session publishes a first value for the feed
+// and checks the row's kind and target.
+func waitForViewRow(t *testing.T, sess *poo.Session, id string) {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		state := sess.LiveState()
+		if row, exists := state.Feeds[id]; exists && row.ValueRev >= 1 {
+			if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
+				t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
+			}
+			return
+		}
+		rev, changed := sess.LiveStateChanged()
+		if rev != state.Rev {
+			continue
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("the negotiated opening published no view row %q: %+v", id, state.Feeds)
+		}
+	}
+}
+
 // TestTheTrustBoundaryHoldsThroughTheConfigLayer verifies that the settings'
 // feeds.paths and POO_FEEDS_PATH are untrusted sources for view feeds: a
 // negotiated opening runs no view feed from either file, the model feeds in
@@ -706,25 +731,7 @@ func TestAnExplicitUserFeedsPathLoadsItsViewFeedWithDefaultsOff(t *testing.T) {
 	}()
 
 	id := string(poo.FeedOrigin("status"))
-	deadline := time.After(5 * time.Second)
-	for {
-		state := sess.LiveState()
-		if row, exists := state.Feeds[id]; exists && row.ValueRev >= 1 {
-			if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
-				t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
-			}
-			return
-		}
-		rev, changed := sess.LiveStateChanged()
-		if rev != state.Rev {
-			continue
-		}
-		select {
-		case <-changed:
-		case <-deadline:
-			t.Fatalf("the negotiated opening published no view row %q: %+v", "status", state.Feeds)
-		}
-	}
+	waitForViewRow(t, sess, id)
 }
 
 // TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest builds sessions
@@ -765,25 +772,7 @@ func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
 			_ = sess.Close()
 			_ = info.Release()
 		}()
-		deadline := time.After(5 * time.Second)
-		for {
-			state := sess.LiveState()
-			if row, exists := state.Feeds[id]; exists && row.ValueRev >= 1 {
-				if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
-					t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
-				}
-				break
-			}
-			rev, changed := sess.LiveStateChanged()
-			if rev != state.Rev {
-				continue
-			}
-			select {
-			case <-changed:
-			case <-deadline:
-				t.Fatalf("the negotiated opening ran no view feed %q: %+v", "status", state.Feeds)
-			}
-		}
+		waitForViewRow(t, sess, id)
 	})
 
 	t.Run("non_negotiated", func(t *testing.T) {

@@ -275,7 +275,7 @@ A command filter runs an external command once per source record, transforming o
 ## Profile feed declarations and `feeds.defaults`
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
-- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present (inherited and merged from `base`). This is a **presence assertion**, not a switch — `feeds.paths` and defaults still decide what loads, and an MCP resource feed satisfies the name as well. If a declared feed is not loaded, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths` and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 ## `poo daemon`
 

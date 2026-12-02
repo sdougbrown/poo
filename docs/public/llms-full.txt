@@ -1303,7 +1303,7 @@ profiles:
 | `prompt_append` | string | Inline text appended to the `profile` section after the base's prose (or after `prompt_file` if both are set). Mutually exclusive with `prompt_append_file`. |
 | `prompt_append_file` | string | File form of `prompt_append`, resolved against the same directory as `prompt_file`. Mutually exclusive with `prompt_append`. |
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
-| `feeds` | list of strings | Feed manifest names this profile declares it needs; adds to the base's feeds (deduplicated). This is a presence assertion, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed that is not loaded is skipped with a warning rather than failing the session. |
+| `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning rather than failing the session; a loaded state/view feed does not answer it. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `mcp_defaults` | bool | Overrides `mcp.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
@@ -1747,7 +1747,7 @@ A command filter runs an external command once per source record, transforming o
 ## Profile feed declarations and `feeds.defaults`
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
-- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present (inherited and merged from `base`). This is a **presence assertion**, not a switch — `feeds.paths` and defaults still decide what loads, and an MCP resource feed satisfies the name as well. If a declared feed is not loaded, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths` and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 ## `poo daemon`
 
@@ -5905,7 +5905,7 @@ profiles:
 Two profile lists interact with manifests differently:
 
 - **`profiles.<name>.mcp_servers`** is a **selection**: loading `mcp.json` only declares servers; a session starts only the servers named in its profile's `mcp_servers` (merged with `base`). An unknown server name emits a warning.
-- **`profiles.<name>.feeds`** is a **presence assertion**, not a filter. It declares feeds the profile expects to exist, satisfied by either a feed manifest or an active MCP server's resource feed. Missing names emit a warning; loaded feeds still run regardless of this list.
+- **`profiles.<name>.feeds`** is a **presence assertion** over **model** feeds, not a filter. It declares feeds the profile expects to exist as model feeds, satisfied by a model-targeted feed manifest or an active MCP server's resource feed. A loaded state/view feed does not answer it. Missing names emit a warning; loaded feeds still run regardless of this list.
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for full profile inheritance rules.
 

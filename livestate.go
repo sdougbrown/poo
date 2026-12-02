@@ -303,7 +303,7 @@ type LiveFeed struct {
 	// together is not supported yet.
 	Target []string `json:"target"`
 	// Status is what the feed is doing, one of the statuses a feed is
-	// listed with: running, restarting, suspended or stopped.
+	// listed with: running, restarting, suspended, faulted or stopped.
 	Status string `json:"status"`
 	// Attempt is the number of the latest attempt, from 1.
 	Attempt int `json:"attempt"`

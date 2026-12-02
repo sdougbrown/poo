@@ -67,7 +67,7 @@ profiles:
 Two profile lists interact with manifests differently:
 
 - **`profiles.<name>.mcp_servers`** is a **selection**: loading `mcp.json` only declares servers; a session starts only the servers named in its profile's `mcp_servers` (merged with `base`). An unknown server name emits a warning.
-- **`profiles.<name>.feeds`** is a **presence assertion**, not a filter. It declares feeds the profile expects to exist, satisfied by either a feed manifest or an active MCP server's resource feed. Missing names emit a warning; loaded feeds still run regardless of this list.
+- **`profiles.<name>.feeds`** is a **presence assertion** over **model** feeds, not a filter. It declares feeds the profile expects to exist as model feeds, satisfied by a model-targeted feed manifest or an active MCP server's resource feed. A loaded state/view feed does not answer it. Missing names emit a warning; loaded feeds still run regardless of this list.
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for full profile inheritance rules.
 

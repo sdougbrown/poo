@@ -71,7 +71,7 @@ profiles:
 | `prompt_append` | string | Inline text appended to the `profile` section after the base's prose (or after `prompt_file` if both are set). Mutually exclusive with `prompt_append_file`. |
 | `prompt_append_file` | string | File form of `prompt_append`, resolved against the same directory as `prompt_file`. Mutually exclusive with `prompt_append`. |
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
-| `feeds` | list of strings | Feed manifest names this profile declares it needs; adds to the base's feeds (deduplicated). This is a presence assertion, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed that is not loaded is skipped with a warning rather than failing the session. |
+| `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning rather than failing the session; a loaded state/view feed does not answer it. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `mcp_defaults` | bool | Overrides `mcp.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
