@@ -1021,6 +1021,9 @@ func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
 	id := string(f.origin)
 	row := liveFeedOf(f)
 	tx.stage(func(state *LiveState) {
+		if state.Feeds == nil {
+			state.Feeds = map[string]LiveFeed{}
+		}
 		existing := state.Feeds[id]
 		existing.Name = row.Name
 		existing.Scope = row.Scope
@@ -1154,15 +1157,26 @@ func (s *Session) stageContextInputLocked(tx *liveTx, tokens int, estimated bool
 	})
 }
 
-// stageCompactionLocked stages the last installed compaction into tx. The
-// caller holds s.mu.
+// stageCompactionLocked stages the last installed compaction into tx. Both the
+// live install path and the restored opening baseline stage through here so
+// they produce identical rows: At takes the record's own timestamp (falling
+// back to now only when absent) and Strategy takes rec.Strategy (falling back
+// to rec.Compaction.Strategy). The caller holds s.mu.
 func (s *Session) stageCompactionLocked(tx *liveTx, rec *CompactionRecord) {
 	if rec == nil {
 		return
 	}
+	at := rec.TS
+	if at == "" {
+		at = nowRFC3339()
+	}
+	strategy := rec.Strategy
+	if strategy == "" {
+		strategy = rec.Compaction.Strategy
+	}
 	row := LiveCompaction{
-		At:           nowRFC3339(),
-		Strategy:     rec.Strategy,
+		At:           at,
+		Strategy:     strategy,
 		TokensBefore: rec.TokensBefore,
 		TokensAfter:  rec.TokensAfter,
 	}
@@ -1554,60 +1568,37 @@ type baselineInfo struct {
 // publishBaseline publishes the opening baseline once as revision 1 at the end
 // of construction, before any driver, feed producer, or recovery action starts.
 //
-// Nothing publishes a live-state revision during construction, so stepping from
-// the bus's current revision produces revision 1 and exposes any stray
-// construction-time publish immediately.
+// Each field is staged through its owner into one transaction and committed
+// through commitLive from the zero state, so nothing publishes a revision
+// during construction, stepping produces revision 1, and commit hooks observe
+// the baseline too.
 func (s *Session) publishBaseline(info baselineInfo) {
 	s.mu.Lock()
-	model := s.opts.Model
-	state := LiveState{
-		Session: LiveSession{
-			ID:         s.opts.SessionID,
-			Mode:       s.opts.openingMode,
-			WorkingDir: s.opts.WorkingDir,
-			// The records a session keeps live in the session directory it
-			// was built with, whichever persistence mode it was opened in.
-			RecordsDir: s.opts.SessionDir,
-		},
-		Admission:       s.admissionLocked(),
-		InterruptedRuns: slices.Clone(info.interrupted),
-		Feeds:           make(map[string]LiveFeed, len(s.feedOrder)),
-		Model:           liveModelOf(model, s.opts.ReasoningEffort),
-		// The context's limit is the model's, so a reader measures the
-		// session against the window it was opened with before the first
-		// request reports anything.
-		Context: LiveContext{Limit: PromptLimitOf(model.ContextLimit, model.InputLimit)},
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	identity := LiveSession{
+		ID:         s.opts.SessionID,
+		Mode:       s.opts.openingMode,
+		WorkingDir: s.opts.WorkingDir,
+		// The records a session keeps live in the session directory it
+		// was built with, whichever persistence mode it was opened in.
+		RecordsDir: s.opts.SessionDir,
 	}
-	if s.pending != nil {
-		state.Run = &LiveRun{ID: s.pending.RunID, Phase: "pending"}
-	}
+	interrupted := slices.Clone(info.interrupted)
+	tx.stage(func(state *LiveState) {
+		state.Session = identity
+		state.InterruptedRuns = interrupted
+	})
+	s.stageRunLocked(tx)
+	s.stageModelLocked(tx)
 	for _, f := range s.feedOrder {
-		state.Feeds[string(f.origin)] = liveFeedOf(f)
+		s.stageFeedLocked(tx, f)
 	}
 	if rec := info.lastCompaction; rec != nil {
-		strategy := rec.Strategy
-		if strategy == "" {
-			strategy = rec.Compaction.Strategy
-		}
-		state.Compaction = &LiveCompaction{
-			At:           rec.TS,
-			Strategy:     strategy,
-			TokensBefore: rec.TokensBefore,
-			TokensAfter:  rec.TokensAfter,
-		}
-		if s.compactedReportPending && rec.TokensAfter > 0 {
-			est := rec.TokensAfter
-			state.Context.InputTokens = &est
-			state.Context.Estimated = true
+		s.stageCompactionLocked(tx, rec)
+		if s.compactedReportPending {
+			s.stageContextInputLocked(tx, rec.TokensAfter, true)
 		}
 	}
-	state.bound()
-	s.events.mu.Lock()
-	state.Rev = s.events.live.Rev + 1
-	s.events.live = state
-	changed := s.events.liveChanged
-	s.events.liveChanged = make(chan struct{})
-	s.events.mu.Unlock()
-	s.mu.Unlock()
-	close(changed)
+	tx.commitLocked()
 }

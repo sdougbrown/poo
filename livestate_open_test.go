@@ -842,6 +842,88 @@ func TestTheRestoredBaselineCarriesTheLastCompactionAndEstimatedGauge(t *testing
 			t.Errorf("baseline usage=%+v last_request=%+v, want empty", snap.Usage, snap.LastRequest)
 		}
 	})
+
+	t.Run("ignores_end_compaction", func(t *testing.T) {
+		endMeta := poo.NewRecordMeta("compaction")
+		endMeta.TS = "2026-01-01T00:09:00Z"
+		records := append(baseRecords(), &poo.CompactionRecord{
+			RecordMeta:   endMeta,
+			RunID:        "r1",
+			Strategy:     "handoff",
+			Form:         "end",
+			TokensBefore: 900,
+			TokensAfter:  0,
+			Compaction: poo.Compaction{
+				Strategy: "handoff",
+				End:      &poo.EndRun{Handoff: "continue in a fresh session"},
+			},
+		})
+		var snap poo.LiveState
+		opts := restoreOptions(t, scripted(nil), &recordingSink{})
+		sess, _, err := poo.Restore(opts, records,
+			poo.WithConstructionBarrier(func(s *poo.Session) {
+				snap = s.LiveState()
+			}),
+		)
+		if err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+
+		if snap.Compaction == nil {
+			t.Fatal("baseline compaction is nil, want the earlier non-End compaction")
+		}
+		if snap.Compaction.At != "2026-01-01T00:05:00Z" || snap.Compaction.Strategy != "summary" ||
+			snap.Compaction.TokensBefore != 1200 || snap.Compaction.TokensAfter != 420 {
+			t.Errorf("baseline compaction = %+v, want summary compaction (ignoring End != nil)", snap.Compaction)
+		}
+		if snap.Context.InputTokens == nil || *snap.Context.InputTokens != 420 || !snap.Context.Estimated {
+			t.Errorf("baseline context = %+v, want input_tokens=420 estimated=true", snap.Context)
+		}
+	})
+
+	t.Run("matches_live_compaction_row", func(t *testing.T) {
+		sink := &recordingSink{}
+		tr := scripted([]fakeResponse{
+			{
+				calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"payload"}`)}},
+				usage: &poo.UsageReport{InputTokens: 4000, OutputTokens: 50},
+			},
+			{
+				text:  "done",
+				usage: &poo.UsageReport{InputTokens: 600, OutputTokens: 25},
+			},
+		})
+		opts := testOptions(t, tr, &echoTool{result: "echoed"}, sink)
+		opts.Model.ContextLimit = 16000
+		opts.Compactor = &replaceFirstTurnCompactor{}
+		sess := newTestSession(t, opts)
+		res := runSession(t, sess, "start")
+		if res.Reason != poo.ReasonEndTurn {
+			t.Fatalf("run settled %q, want end_turn", res.Reason)
+		}
+		liveSnap := sess.LiveState()
+		if liveSnap.Compaction == nil {
+			t.Fatal("live compaction is nil after compacting run")
+		}
+
+		// Restore from the exact recorded log (prepended with a header) and
+		// verify the restored baseline compaction row matches the live one.
+		recs := append([]poo.Record{header(opts.SessionID)}, sink.allRecords()...)
+		var restoredSnap poo.LiveState
+		restored, _, err := poo.Restore(restoreOptions(t, scripted(nil), &recordingSink{}), recs,
+			poo.WithConstructionBarrier(func(s *poo.Session) {
+				restoredSnap = s.LiveState()
+			}),
+		)
+		if err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+		t.Cleanup(func() { _ = restored.Close() })
+		if !reflect.DeepEqual(restoredSnap.Compaction, liveSnap.Compaction) {
+			t.Fatalf("restored compaction = %+v, live compaction = %+v; want identical rows", restoredSnap.Compaction, liveSnap.Compaction)
+		}
+	})
 }
 
 // TestManualAndAutoResumeReachActiveThroughResumeStart checks that both manual
