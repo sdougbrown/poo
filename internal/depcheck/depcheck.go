@@ -209,6 +209,8 @@ func (c Checker) rules() []rule {
 				// The settings package's models-file reader: one foreign
 				// format translated into the core vocabulary.
 				m + "/config/internal/piimport",
+				// The embed client the settings resolve for an embed role.
+				m + "/embed",
 				m + "/decide",
 				m + "/exec",
 				m + "/feed",

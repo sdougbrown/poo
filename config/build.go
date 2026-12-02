@@ -24,6 +24,7 @@ import (
 	pointerstrategy "github.com/sdougbrown/poo/compact/pointer"
 	"github.com/sdougbrown/poo/compact/summary"
 	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/embed"
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/feed"
 	"github.com/sdougbrown/poo/hook"
@@ -402,6 +403,12 @@ type Runtime struct {
 	decider decide.Decider
 	// deciderErr is why the session has no decider.
 	deciderErr error
+	// embedModel, embedClient and embedErr are the embed role's resolution,
+	// read once; embedClient is nil when the settings name no embed role.
+	embedModel  poo.ModelInfo
+	embedClient embed.Client
+	embedErr    error
+	embedOnce   sync.Once
 	// Policy is the permission policy.
 	Policy *perm.Policy
 	// Askers are the asker chain, in order.
@@ -536,6 +543,10 @@ type ToolOptions struct {
 	Inputs []poo.Modality
 	// CodemodeEngine is the engine selected for the codemode tool.
 	CodemodeEngine string
+	// Embedder is the client the tools that embed share. It is nil when
+	// the settings name no embed role, and a tool that reads nil degrades
+	// to its no-embed behavior.
+	Embedder embed.Client
 	// ToolNames are the names of the tools the session offers. A tool
 	// whose refusal points at another tool offers that tool only when
 	// this list holds its name.
@@ -2757,6 +2768,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		// A file that names an engine keeps it; an unset one gets the
 		// default, the same engine the settings check judges limits by.
 		CodemodeEngine: DefaultCodemodeEngine,
+		Embedder:       r.Embedder(),
 		ToolNames:      offered,
 	}
 	if settings.Tools.Codemode.Engine != nil {
@@ -4131,6 +4143,39 @@ func (r *Runtime) DeciderModel() (poo.ModelInfo, error) {
 		return poo.ModelInfo{}, fmt.Errorf("config: %w", err)
 	}
 	return model, nil
+}
+
+// EmbedModel returns the model that turns text into vectors for the
+// tools that score candidates.
+//
+// A session without an embed role has no embedder: the failure is only
+// a failure when the caller asked for one.
+func (r *Runtime) EmbedModel() (poo.ModelInfo, error) {
+	if r.Catalog == nil {
+		return poo.ModelInfo{}, &Error{Code: CodeInvalid, Message: "the build has no catalog"}
+	}
+	model, err := r.Catalog.Role(catalog.RoleEmbed)
+	if err != nil {
+		return poo.ModelInfo{}, fmt.Errorf("config: %w", err)
+	}
+	return model, nil
+}
+
+// Embedder returns the client the tools that embed share.
+//
+// The client is nil when the settings name no embed role or the role is
+// unresolved, so a tool reads one answer and degrades to its no-embed
+// behavior; a failed lookup is remembered, so a repeat call does not
+// re-resolve.
+func (r *Runtime) Embedder() embed.Client {
+	r.embedOnce.Do(func() {
+		r.embedModel, r.embedErr = r.EmbedModel()
+		if r.embedErr != nil {
+			return
+		}
+		r.embedClient = embed.New(r.embedModel, r.EndpointKey(r.embedModel))
+	})
+	return r.embedClient
 }
 
 // CompactionModel returns the model the session's compaction strategies

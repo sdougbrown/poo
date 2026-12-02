@@ -126,6 +126,7 @@ Map of role name to model name (either a key in `models` or `<endpoint>/<id>` fr
 | `roles.chat` | `string` | None | Primary chat model for the session. |
 | `roles.decider` | `string` | None | Decision model used by the `decide` permission asker and CLI registry filtering. See [Decision Model](/capabilities/decision-model). |
 | `roles.compaction` | `string` | Falls back to `roles.chat` | Model used for compaction requests (`summary`, `mine`, `pointer`, `handoff`). |
+| `roles.embed` | `string` | None | Embedding model used by the `codegraph` tool's `semantic` verb. The model must declare `ops: [embed]` or the catalog refuses the assignment. See [Built-in Tools](/capabilities/tools-and-jobs). |
 
 ### `auth_file`, `pi_auth_file` & `auth_readonly`
 

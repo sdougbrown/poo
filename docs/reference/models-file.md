@@ -36,7 +36,7 @@ endpoints:
     models:
       qwen3:
         model_id: qwen3-32b
-        ops: [chat, systemone]
+        ops: [chat, systemone, embed]
         inputs: [text, image]
         context_limit: 131072
         input_limit: 65536
