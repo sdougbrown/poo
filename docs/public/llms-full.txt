@@ -3022,6 +3022,8 @@ The search skips `.git`, `node_modules` and `vendor`, and reads source files of 
 
 | Language | `defs` | `refs` and `callers` |
 |---|---|---|
+| C | declaration query | not searched |
+| C++ (and `.h`) | declaration query | not searched |
 | Go | parser-resolved | parser-resolved |
 | JavaScript | declaration query | not searched |
 | Python | declaration query | not searched |

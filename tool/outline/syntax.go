@@ -3,11 +3,9 @@ package outline
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	gts "github.com/odvcencio/gotreesitter"
 	makefile "github.com/odvcencio/gotreesitter/grammars/make"
@@ -34,6 +32,7 @@ const pythonDeclarations = `
 `
 
 type grammar struct {
+	ext      string
 	language *gts.Language
 	query    *gts.Query
 	// collect replaces the query when a language's outline is not a list of named declarations, as Make's rules are.
@@ -50,10 +49,10 @@ func loadMakeGrammar() (grammar, error) {
 var treeLanguages = func() map[string]grammarLoader {
 	out := make(map[string]grammarLoader, len(DeclarationQueries)+1)
 	for ext := range DeclarationQueries {
-		load, query := LoadGrammar, ext
+		ext := ext
 		out[ext] = func() (grammar, error) {
-			g, err := load(query)
-			return grammar{language: g.Language, query: g.Query}, err
+			g, err := LoadGrammar(ext)
+			return grammar{ext: ext, language: g.Language, query: g.Query}, err
 		}
 	}
 	out[".mk"] = sync.OnceValues(loadMakeGrammar)
@@ -61,35 +60,19 @@ var treeLanguages = func() map[string]grammarLoader {
 }()
 
 func treeDeclarations(ctx context.Context, g grammarLoader, src []byte) ([]declaration, bool, error) {
-	grammar, err := g()
+	loaded, err := g()
 	if err != nil {
-		return nil, false, fmt.Errorf("loading declaration query: %w", err)
-	}
-	lang := grammar.language
-	parser := gts.NewParser(lang)
-	var cancelled uint32
-	parser.SetCancellationFlag(&cancelled)
-	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&cancelled, 1) })
-	defer stop()
-	tree, parseErr := parser.ParseStrict(src)
-	if tree != nil {
-		defer tree.Release()
-	}
-	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	if tree == nil || tree.RootNode() == nil {
-		return nil, false, fmt.Errorf("could not parse source: %v", parseErr)
+	analyzed, err := Analyze(ctx, Grammar{Language: loaded.language, Query: loaded.query}, src)
+	if err != nil {
+		return nil, false, err
 	}
-	root := tree.RootNode()
+	defer analyzed.Close()
+	root, lang, cursor := analyzed.Root, loaded.language, analyzed.Cursor
 	var found []syntaxDeclaration
-	if grammar.collect != nil {
-		found = grammar.collect(root, lang, src)
-	}
-	var cursor *gts.QueryCursor
-	if grammar.query != nil {
-		cursor = grammar.query.Exec(root, lang, src)
-		cursor.SetMatchWorkBudget(100000)
+	if loaded.collect != nil {
+		found = loaded.collect(root, lang, src)
 	}
 	for more := cursor != nil; more; {
 		var match gts.QueryMatch
@@ -105,8 +88,7 @@ func treeDeclarations(ctx context.Context, g grammarLoader, src []byte) ([]decla
 			found = append(found, d)
 		}
 	}
-	partial := parseErr != nil || root.HasErrorOrMissing() || cursor != nil && cursor.DidExceedMatchLimit()
-	return nestDeclarations(found), partial, nil
+	return nestDeclarations(found), analyzed.Partial(), nil
 }
 
 type syntaxDeclaration struct {

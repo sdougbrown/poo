@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync/atomic"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/sdougbrown/poo"
@@ -39,7 +38,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, Rust, C, and C++, matching outline's languages. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb", "symbol"],
@@ -610,24 +609,14 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 	if err != nil {
 		return nil, err
 	}
-	lang := g.Language
-	parser := gts.NewParser(lang)
-	var cancelled uint32
-	parser.SetCancellationFlag(&cancelled)
-	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&cancelled, 1) })
-	defer stop()
-	tree, parseErr := parser.ParseStrict(data)
-	if tree != nil {
-		defer tree.Release()
+	analyzed, err := outline.Analyze(ctx, g, data)
+	if err != nil {
+		return nil, err
 	}
-	if tree == nil || tree.RootNode() == nil {
-		return nil, fmt.Errorf("parse failed")
-	}
-	root := tree.RootNode()
+	defer analyzed.Close()
 	rel := displayPath(path, base)
 	var rows []row
-	cursor := g.Query.Exec(root, lang, data)
-	cursor.SetMatchWorkBudget(100000)
+	cursor := analyzed.Cursor
 	for {
 		match, more := cursor.NextMatch()
 		if !more {
@@ -658,7 +647,7 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
 		}
 	}
-	if parseErr != nil || root.HasErrorOrMissing() || cursor.DidExceedMatchLimit() {
+	if analyzed.Partial() {
 		return rows, fmt.Errorf("partial: analysis hit its limits")
 	}
 	return rows, nil
