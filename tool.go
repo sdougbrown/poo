@@ -95,6 +95,9 @@ type PrepareEnv struct {
 	RestrictGrep  bool
 	RestrictEdit  bool
 	RestrictWrite bool
+	// RunningJobs are the IDs of background jobs currently running in the
+	// session (e.g. "j1"), in start order. Nested calls leave this empty.
+	RunningJobs []string
 }
 
 // ToolEnv is the environment a tool sees while running.

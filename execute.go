@@ -404,7 +404,11 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 		}
 		return plan
 	}
-	prepared, err := tool.Prepare(plan.stripped, s.prepareEnv())
+	prepEnv := s.prepareEnv()
+	if !nested {
+		prepEnv.RunningJobs = s.runningJobIDs()
+	}
+	prepared, err := tool.Prepare(plan.stripped, prepEnv)
 	if err != nil {
 		plan.invalid = true
 		plan.prepareErr = err
