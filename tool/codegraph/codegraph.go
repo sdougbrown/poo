@@ -263,6 +263,11 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			return found, true, false, err
 		}
 		found, err := treeDefs(ctx, path, ext, p.symbol, base)
+		for i := range found {
+			// The tree languages' rows come from name-based walks, not the
+			// Go parser: the header summarizes exactly these rows.
+			found[i].candidate = true
+		}
 		return found, true, false, err
 	}
 	if p.file != "" {
@@ -306,9 +311,6 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		}
 		found, ok, blocked, gerr := processFile(path)
 		if len(found) > 0 {
-			for i := range found {
-				found[i].candidate = true
-			}
 			rows = append(rows, found...)
 		}
 		if gerr != nil {

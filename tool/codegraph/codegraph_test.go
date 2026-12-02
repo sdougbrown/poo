@@ -271,3 +271,21 @@ func TestCodegraphSingleFileCallParsesOneFile(t *testing.T) {
 		t.Fatalf("single-file scan count wrong: %q", got.Text[:160])
 	}
 }
+func TestCodegraphCandidateNoteMatchesRows(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\nfunc Shared() {}\n")
+	source(t, dir, "m.py", "def Shared():\n    return 1\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Shared"}`)
+	if strings.Contains(got.Text, "non-Go rows are name-based candidates") {
+		t.Fatalf("mixed-language defs must not blanket-label candidates: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "a.go") || !strings.Contains(got.Text, "m.py") {
+		t.Fatalf("both definitions missing: %q", got.Text)
+	}
+	// A Go-only search carries no candidates note either.
+	source(t, dir, "b.go", "package app\n\nfunc Solo() {}\n")
+	got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Solo"}`)
+	if strings.Contains(got.Text, "candidates") {
+		t.Fatalf("Go-only defs mislabelled: %q", got.Text)
+	}
+}
