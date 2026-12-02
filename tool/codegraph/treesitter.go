@@ -15,6 +15,14 @@ type treeRefVocabulary struct {
 	idents  map[string]bool // node types that can name a symbol
 	callers map[string]bool // call node types
 	members map[string]bool // member node types whose parent may be a call
+	// scopeNameField names the field a scope's name sits in; "name" almost
+	// everywhere, "declarator" in C and C++, where the grammar folds the
+	// name into a declarator node.
+	scopeNameField string
+	// declRoots lists the node types a declaration hangs from. When set,
+	// an identifier whose ancestors reach a root before any statement is
+	// a declaration; when empty, the parent's name field decides.
+	declRoots map[string]bool
 }
 
 var treeRefVocabularies = map[string]treeRefVocabulary{
@@ -41,6 +49,22 @@ var treeRefVocabularies = map[string]treeRefVocabulary{
 		idents:  set("identifier", "type_identifier"),
 		callers: set("call_expression"),
 		members: set("field_expression"),
+	},
+	"c": {
+		scopes:         set("function_definition"),
+		idents:         set("identifier", "field_identifier", "type_identifier"),
+		callers:        set("call_expression"),
+		members:        set("field_expression"),
+		scopeNameField: "declarator",
+		declRoots:      set("function_definition", "declaration", "type_definition", "struct_specifier", "union_specifier", "enum_specifier", "preproc_def", "preproc_function_def", "field_declaration"),
+	},
+	"cpp": {
+		scopes:         set("function_definition"),
+		idents:         set("identifier", "field_identifier", "type_identifier", "namespace_identifier"),
+		callers:        set("call_expression"),
+		members:        set("field_expression"),
+		scopeNameField: "declarator",
+		declRoots:      set("function_definition", "declaration", "type_definition", "struct_specifier", "union_specifier", "enum_specifier", "preproc_def", "preproc_function_def", "field_declaration", "class_specifier", "namespace_definition", "alias_declaration"),
 	},
 }
 
@@ -95,14 +119,25 @@ func collectTreeRefs(n, parent *gts.Node, lang *gts.Language, vocab treeRefVocab
 	// function value; an anonymous function or a plain initialiser keeps
 	// the enclosing name.
 	if vocab.scopes[kind] {
-		if name := n.ChildByFieldName("name", lang); name != nil {
-			if kind != "variable_declarator" || isFunctionValueNode(n, lang) {
+		field := vocab.scopeNameField
+		if field == "" {
+			field = "name"
+		}
+		if name := n.ChildByFieldName(field, lang); name != nil {
+			switch {
+			case kind == "variable_declarator":
+				if isFunctionValueNode(n, lang) {
+					fn = treeIdentText(name, lang, src)
+				}
+			case field == "declarator":
+				fn = treeIdentText(name, lang, src)
+			default:
 				fn = name.Text(src)
 			}
 		}
 	}
 
-	if vocab.idents[kind] && n.Text(src) == symbol && !isTreeDeclarationName(n, parent, lang) {
+	if vocab.idents[kind] && n.Text(src) == symbol && !isTreeDeclarationName(n, parent, lang, vocab) {
 		called := treeCallPosition(n, parent, lang, vocab)
 		switch verb {
 		case "refs":
@@ -141,14 +176,72 @@ func isFunctionValueNode(declarator *gts.Node, lang *gts.Language) bool {
 }
 
 // isTreeDeclarationName reports whether the identifier names its own
-// declaration, so refs skip the defining site. A grammar points at its
-// declared name with the parent's name field.
-func isTreeDeclarationName(n, parent *gts.Node, lang *gts.Language) bool {
-	if parent == nil {
+// declaration, so refs skip the defining site.
+//
+// Where the vocabulary declares roots (C, C++), the climb checks each
+// ancestor's name field: an identifier inside the name subtree of a root is
+// a declaration, and one inside any other field — a call's function, an
+// initialiser's value, a body — is a use. Where it does not, the parent's
+// name field decides, as the grammars point at declared names directly.
+func isTreeDeclarationName(n, parent *gts.Node, lang *gts.Language, vocab treeRefVocabulary) bool {
+	if len(vocab.declRoots) == 0 {
+		if parent == nil {
+			return false
+		}
+		name := parent.ChildByFieldName("name", lang)
+		return name != nil && name == n
+	}
+	for cur := n.Parent(); cur != nil; cur = cur.Parent() {
+		nameNode := cur.ChildByFieldName(vocab.scopeNameField, lang)
+		if nameNode == nil {
+			continue
+		}
+		if withinSubtree(nameNode, n) {
+			return vocab.declRoots[cur.Type(lang)]
+		}
 		return false
 	}
-	name := parent.ChildByFieldName("name", lang)
-	return name != nil && name == n
+	return false
+}
+
+// withinSubtree reports whether node b's span sits inside node a's.
+func withinSubtree(a, b *gts.Node) bool {
+	return a.StartByte() <= b.StartByte() && b.EndByte() <= a.EndByte()
+}
+
+// treeIdentText reads the identifier a name node carries: the last
+// identifier among the node's descendants, ignoring parameter lists. A C
+// declarator folds its name into pointer, array and qualified declarators,
+// so the node's own text is not the name; the rightmost identifier outside
+// a parameter list is — foo, fp, and Meter::read's read.
+func treeIdentText(n *gts.Node, lang *gts.Language, src []byte) string {
+	if t := n.Type(lang); t == "parameter_list" || t == "preproc_params" {
+		return ""
+	}
+	if isIdentType(n.Type(lang)) {
+		return n.Text(src)
+	}
+	// The name is the rightmost identifier outside a parameter list:
+	// read((*read)(void)) names read, not void. A list yields no name, and
+	// the walk keeps looking past it.
+	for i := n.ChildCount() - 1; i >= 0; i-- {
+		child := n.Child(i)
+		if t := child.Type(lang); t == "parameter_list" || t == "preproc_params" {
+			continue
+		}
+		if found := treeIdentText(child, lang, src); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+func isIdentType(t string) bool {
+	switch t {
+	case "identifier", "type_identifier", "field_identifier", "namespace_identifier":
+		return true
+	}
+	return false
 }
 
 // treeCallPosition reports whether the identifier sits in call position:
@@ -183,6 +276,10 @@ func vocabKey(ext string) string {
 		return "javascript"
 	case ".rs":
 		return "rust"
+	case ".c":
+		return "c"
+	case ".C", ".h", ".cc", ".cpp", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++":
+		return "cpp"
 	}
 	return ""
 }

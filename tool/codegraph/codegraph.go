@@ -17,6 +17,8 @@ import (
 	"sync"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/c"
+	cppgrammar "github.com/odvcencio/gotreesitter/grammars/cpp"
 	"github.com/odvcencio/gotreesitter/grammars/javascript"
 	"github.com/odvcencio/gotreesitter/grammars/python"
 	"github.com/odvcencio/gotreesitter/grammars/rust"
@@ -301,8 +303,6 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 				for i := range found {
 					found[i].candidate = true
 				}
-				rows = append(rows, found...)
-			}
 				rows = append(rows, found...)
 			}
 		}
@@ -645,7 +645,14 @@ func treeDefs(path, ext, symbol, base string) ([]row, error) {
 		if nameNode == nil || node == nil || nameNode.IsMissing() {
 			continue
 		}
-		if nameNode.Text(data) == symbol {
+		// A grammar may capture a declarator rather than the bare name (C
+		// and C++ fold the name into pointer, array and function
+		// declarators), so the text resolves to an identifier first.
+		name := nameNode.Text(data)
+		if !isIdentType(nameNode.Type(lang)) {
+			name = treeIdentText(nameNode, lang, data)
+		}
+		if name == symbol {
 			span := node.Range()
 			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
 		}
@@ -733,12 +740,18 @@ var treeLanguages = func() map[string]func() (grammar, error) {
 	// compile against it; JS class names are plain identifiers.
 	js := loadGrammar(javascript.Language, jsDeclarations)
 	rs := loadGrammar(rust.Language, rustDeclarations)
+	c := loadGrammar(cLanguage, cDeclarations)
+	cxx := loadGrammar(cppLanguage, cppDeclarations)
 	return map[string]func() (grammar, error){
 		".ts": ts, ".mts": ts, ".cts": ts,
 		".tsx": loadGrammar(tsx.Language, tsDeclarations),
 		".js":  js, ".mjs": js, ".cjs": js, ".jsx": js,
 		".py": py, ".pyi": py,
 		".rs": rs,
+		".c":  c,
+		".h":  cxx, // a header reads as C++: the superset query sees C shapes too
+		".C":  cxx, ".cc": cxx, ".cpp": cxx, ".cxx": cxx, ".c++": cxx,
+		".hh": cxx, ".hpp": cxx, ".hxx": cxx, ".h++": cxx,
 	}
 }()
 
@@ -767,6 +780,25 @@ const pyDeclarations = `
 (class_definition name: (identifier) @name) @class
 `
 
+const cDeclarations = `
+(function_definition declarator: (_) @name) @function
+(declaration declarator: (_) @name) @prototype
+(type_definition declarator: (_) @name) @type
+(struct_specifier name: (type_identifier) @name body: (_)) @struct
+(union_specifier name: (type_identifier) @name body: (_)) @union
+(enum_specifier name: (type_identifier) @name body: (_)) @enum
+(field_declaration declarator: (_) @name) @field
+(preproc_def name: (identifier) @name) @macro
+(preproc_function_def name: (identifier) @name) @macro
+`
+
+const cppDeclarations = cDeclarations + `
+(field_declaration declarator: (_) @name) @method
+(class_specifier name: (type_identifier) @name body: (_)) @class
+(namespace_definition name: (identifier) @name body: (_)) @namespace
+(alias_declaration name: (type_identifier) @name) @type
+`
+
 const rustDeclarations = `
 (function_item name: (identifier) @name) @function
 (struct_item name: (type_identifier) @name) @struct
@@ -774,6 +806,10 @@ const rustDeclarations = `
 (trait_item name: (type_identifier) @name) @trait
 (impl_item type: (type_identifier) @name) @impl
 `
+
+func cLanguage() *gts.Language { return c.Language() }
+
+func cppLanguage() *gts.Language { return cppgrammar.Language() }
 
 func loadGrammar(load func() *gts.Language, definitions string) func() (grammar, error) {
 	return sync.OnceValues(func() (grammar, error) {

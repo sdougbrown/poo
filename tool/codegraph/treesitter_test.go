@@ -93,3 +93,54 @@ func TestCodegraphTreeDefsUnchangedWithRefsLive(t *testing.T) {
 		t.Fatalf("ts defs regressed: %q", got.Text)
 	}
 }
+
+func TestCodegraphCDefsAndCallers(t *testing.T) {
+	dir := t.TempDir()
+	treeSource(t, dir, "m.c", "#include <stdio.h>\n\nint helper(int x) {\n    return x + 1;\n}\n\nint run(void) {\n    return helper(1);\n}\n")
+	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"helper"}`)
+	if got.IsError || !strings.Contains(got.Text, "m.c") || !strings.Contains(got.Text, "function helper") {
+		t.Fatalf("c function def missing: %q", got.Text)
+	}
+	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+	if got.IsError || !strings.Contains(got.Text, "call in run") {
+		t.Fatalf("c caller missing: %q", got.Text)
+	}
+	if strings.Contains(got.Text, "function helper") {
+		t.Fatalf("c callers leaked the declaration: %q", got.Text)
+	}
+}
+
+func TestCodegraphCDeclaratorForms(t *testing.T) {
+	dir := t.TempDir()
+	treeSource(t, dir, "m.c", "struct Meter {\n    int (*read)(void);\n    int total;\n};\n\nstatic const char *name = \"m\";\n\nint main(void) {\n    return 0;\n}\n")
+	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
+	if got.IsError || !strings.Contains(got.Text, "struct Meter") {
+		t.Fatalf("struct def missing: %q", got.Text)
+	}
+	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"read"}`)
+	if got.IsError || !strings.Contains(got.Text, "m.c") {
+		t.Fatalf("field pointer declarator def missing: %q", got.Text)
+	}
+}
+
+func TestCodegraphCppDefsAndScopes(t *testing.T) {
+	dir := t.TempDir()
+	treeSource(t, dir, "m.cpp", "namespace app {\n\nclass Meter {\npublic:\n    int read();\n};\n\nint Meter::read() {\n    return 1;\n}\n\nint run() {\n    Meter m;\n    return m.read();\n}\n\n}\n")
+	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
+	if got.IsError || !strings.Contains(got.Text, "class Meter") {
+		t.Fatalf("cpp class def missing: %q", got.Text)
+	}
+	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"read"}`)
+	if got.IsError || !strings.Contains(got.Text, "call in run") {
+		t.Fatalf("cpp method call not attributed: %q", got.Text)
+	}
+}
+
+func TestCodegraphHeaderReadsAsCpp(t *testing.T) {
+	dir := t.TempDir()
+	treeSource(t, dir, "m.h", "class Widget {\npublic:\n    void draw();\n};\n")
+	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Widget"}`)
+	if got.IsError || !strings.Contains(got.Text, "class Widget") {
+		t.Fatalf("header class def missing: %q", got.Text)
+	}
+}
