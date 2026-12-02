@@ -197,10 +197,14 @@ func TestCodegraphReviewPins(t *testing.T) {
 	})
 	t.Run("wordBoundaryInStrings", func(t *testing.T) {
 		dir := t.TempDir()
-		source(t, dir, "a.go", "package app\n\nvar note = \"the helpers of helperdom\"\n")
+		source(t, dir, "a.go", "package app\n\nvar note = \"call helper here, not helpers or helperdom\"\n")
 		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"helper"}`)
-		if strings.Contains(got.Text, "helperdom") || strings.Contains(got.Text, "helpers") {
-			t.Fatalf("substring matched inside a word: %q", got.Text)
+		mentions := strings.Count(got.Text, "in string literal")
+		if mentions != 1 {
+			t.Fatalf("word boundaries must match one mention, got %d: %q", mentions, got.Text)
+		}
+		if !strings.Contains(got.Text, "ref in - (in string literal)") {
+			t.Fatalf("string-mention row shape wrong: %q", got.Text)
 		}
 	})
 	t.Run("restrictReadRefused", func(t *testing.T) {

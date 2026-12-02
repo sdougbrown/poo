@@ -36,7 +36,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, Rust, C, and C++, matching outline's languages. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, Rust, C, and C++; Makefiles are outline-only, and codegraph does not trace symbols in Make. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb", "symbol"],
@@ -278,7 +278,6 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			protectedSkipped++
 		} else if ok {
 			scanned++
-			rows = append(rows, found...)
 		}
 		return rows, scanned, protectedSkipped, failed, nil
 	}
@@ -324,12 +323,6 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			return nil
 		}
 		scanned++
-		if len(found) > 0 {
-			for i := range found {
-				found[i].candidate = true
-			}
-			rows = append(rows, found...)
-		}
 		return nil
 	})
 	return rows, scanned, protectedSkipped, failed, err
