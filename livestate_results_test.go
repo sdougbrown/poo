@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,14 +15,19 @@ import (
 	"github.com/sdougbrown/poo/pootest"
 )
 
-// holdRecordSink holds the first record of recordType until the test releases
-// it, so the test reads the live state in exactly that write's window.
+// holdRecordSink holds a record of recordType until the test releases it, so
+// the test reads the live state in exactly that write's window.
 type holdRecordSink struct {
 	*recordingSink
 	recordType string
-	entered    chan struct{}
-	release    chan struct{}
-	once       sync.Once
+	// after is how many records of the type pass before one is held, so a
+	// test can hold the second run's record rather than the first's.
+	after   int
+	mu      sync.Mutex
+	matched int
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
 }
 
 func newHoldRecordSink(recordType string) *holdRecordSink {
@@ -34,27 +41,39 @@ func newHoldRecordSink(recordType string) *holdRecordSink {
 
 func (s *holdRecordSink) Append(ctx context.Context, rec poo.Record) error {
 	if rec.Meta().Record == s.recordType {
-		s.once.Do(func() {
-			close(s.entered)
-			<-s.release
-		})
+		s.mu.Lock()
+		s.matched++
+		hold := s.matched > s.after
+		s.mu.Unlock()
+		if hold {
+			s.once.Do(func() {
+				close(s.entered)
+				<-s.release
+			})
+		}
 	}
 	return s.recordingSink.Append(ctx, rec)
 }
 
-// refuseRecordSink refuses every record of recordType with err.
+// refuseRecordSink refuses every record of recordType with err, and counts
+// the refusals so a test can tell a refusal from a path that never wrote.
 type refuseRecordSink struct {
 	*recordingSink
 	recordType string
 	err        error
+	refused    atomic.Int32
 }
 
 func (s *refuseRecordSink) Append(ctx context.Context, rec poo.Record) error {
 	if rec.Meta().Record == s.recordType {
+		s.refused.Add(1)
 		return s.err
 	}
 	return s.recordingSink.Append(ctx, rec)
 }
+
+// refusals returns how many records of the refused type the store refused.
+func (s *refuseRecordSink) refusals() int { return int(s.refused.Load()) }
 
 // TestALateDeliveryAfterTheSealIsRecorded checks that a job result whose
 // delivery write lands durably after the run was sealed publishes the
@@ -818,5 +837,98 @@ func TestAFailedRunStartReleasesItsStartupBatch(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// serialJobTransport hands out each scripted response after the test allows
+// it, so a test keeps a run from starting one job before the job it started
+// last has ended.
+type serialJobTransport struct {
+	*pootest.Transport
+	mu       sync.Mutex
+	requests int
+	allow    chan struct{}
+}
+
+// Stream waits for the test's allowance before it hands out a response past
+// the first, and returns the request's failure when the run is cancelled
+// while it waits.
+func (t *serialJobTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+	t.mu.Lock()
+	t.requests++
+	request := t.requests
+	t.mu.Unlock()
+	if request > 1 {
+		select {
+		case <-t.allow:
+		case <-ctx.Done():
+			return nil, poo.Rendered{}, ctx.Err()
+		}
+	}
+	return t.Transport.Stream(ctx, req)
+}
+
+// TestTheEndedJobRowsAreBoundedToTheNewest checks that the jobs collection
+// keeps at most the last 32 ended jobs and counts the rows it dropped: a
+// session that has run for hours answers with its recent jobs, not with every
+// job it ever started.
+func TestTheEndedJobRowsAreBoundedToTheNewest(t *testing.T) {
+	const started = 40
+	const keep = 32
+	turns := make([]fakeResponse, 0, started+1)
+	for i := 1; i <= started; i++ {
+		turns = append(turns, fakeResponse{calls: []poo.ToolCall{jobCall(fmt.Sprintf("job-%d", i), true)}})
+	}
+	turns = append(turns, fakeResponse{text: "done"})
+	serial := &serialJobTransport{Transport: scripted(turns), allow: make(chan struct{}, 1)}
+	tool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	tool.SetResult("ok")
+	opts := jobOptions(t, serial, tool, &recordingSink{})
+	opts.Jobs = poo.JobOptions{MaxRunning: started, OnIdle: poo.OnIdleHold}
+	s := newTestSession(t, opts)
+
+	if _, err := s.Prompt(context.Background(), "start the jobs"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	// One job per turn, released only after the one before it has ended, so
+	// the jobs end in the order they started.
+	for i := 1; i <= started; i++ {
+		select {
+		case <-tool.Started():
+		case <-time.After(5 * time.Second):
+			t.Fatalf("job %d never started", i)
+		}
+		tool.Release()
+		id := fmt.Sprintf("j%d", i)
+		awaitLiveState(t, s, "job "+id+" to end", func(st poo.LiveState) bool {
+			row, ok := st.Jobs[id]
+			return ok && row.Status != poo.JobRunning
+		})
+		serial.allow <- struct{}{}
+	}
+	// The run is still asking: its last answer arrived before the last job's
+	// result, so it waits for the result and asks again. The rows are what
+	// this test reads, and the close that ends the run cancels the request.
+	snapshot := s.LiveState()
+	if len(snapshot.Jobs) != keep {
+		t.Fatalf("the jobs collection kept %d ended rows, want %d", len(snapshot.Jobs), keep)
+	}
+	if got := snapshot.JobsTruncated; got != started-keep {
+		t.Fatalf("the jobs collection reports %d dropped rows, want %d", got, started-keep)
+	}
+	for i := 1; i <= started-keep; i++ {
+		if row, ok := snapshot.Jobs[fmt.Sprintf("j%d", i)]; ok {
+			t.Errorf("the jobs collection kept the oldest ended row j%d: %+v", i, row)
+		}
+	}
+	for i := started - keep + 1; i <= started; i++ {
+		row, ok := snapshot.Jobs[fmt.Sprintf("j%d", i)]
+		if !ok {
+			t.Errorf("the jobs collection dropped j%d, which ended among the newest %d", i, keep)
+			continue
+		}
+		if row.Status != string(poo.OutcomeOK) {
+			t.Errorf("the ended row j%d = %+v, want status %q", i, row, poo.OutcomeOK)
+		}
 	}
 }

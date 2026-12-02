@@ -27,6 +27,9 @@ const (
 	// liveResultsKept is how many finished result rows the results
 	// collection keeps. A row that is still in flight is always kept.
 	liveResultsKept = 32
+	// liveJobsKept is how many ended job rows the jobs collection keeps. A
+	// job that is still running is always kept.
+	liveJobsKept = 32
 	// liveFeedValuesKept is how many state feeds the session carries a value
 	// for. A value beyond them is refused where it is staged.
 	liveFeedValuesKept = 16
@@ -143,6 +146,8 @@ type LiveState struct {
 	Results map[string]LiveResult `json:"results"`
 	// ResultsTruncated is how many finished result rows the bound dropped.
 	ResultsTruncated int `json:"results_truncated,omitempty"`
+	// JobsTruncated is how many ended job rows the bound dropped.
+	JobsTruncated int `json:"jobs_truncated,omitempty"`
 	// Feeds are the feed instances, by instance id.
 	Feeds map[string]LiveFeed `json:"feeds"`
 	// FeedsTruncated is how many state feeds are refused a value now: the
@@ -180,6 +185,9 @@ type LiveState struct {
 	// resultOrder lists the finished result rows in the order they arrived,
 	// so the bound drops the oldest and never a row that just arrived.
 	resultOrder []string
+	// jobOrder lists the ended job rows in the order they ended, so the
+	// bound drops the oldest and never the row a client just watched end.
+	jobOrder []string
 }
 
 // liveForm is the form a fitted state is in.
@@ -573,6 +581,7 @@ func (l LiveState) cloneSharingValues() LiveState { return l.copy(false) }
 func (l LiveState) copy(values bool) LiveState {
 	out := l
 	out.resultOrder = nil
+	out.jobOrder = nil
 	if l.Run != nil {
 		run := *l.Run
 		out.Run = &run
@@ -682,6 +691,34 @@ func (l *LiveState) bound() {
 		feed.Target = liveList(feed.Target)
 		l.Feeds[id] = feed
 	}
+
+	// The ended job rows are the ones the bound limits: a job that is still
+	// running is the work the session has to do, so its row stays however
+	// many jobs end. The rows go in the order they ended, and the ones the
+	// session never ordered, staged by a seam rather than by a job's own
+	// finish, follow in id order so the order is the same on every run.
+	ended := make([]string, 0, len(l.Jobs))
+	seenEnded := make(map[string]bool, len(l.jobOrder))
+	for _, id := range l.jobOrder {
+		if job, ok := l.Jobs[id]; ok && job.Status != JobRunning && !seenEnded[id] {
+			seenEnded[id] = true
+			ended = append(ended, id)
+		}
+	}
+	unstaged := make([]string, 0, len(l.Jobs))
+	for id, job := range l.Jobs {
+		if job.Status != JobRunning && !seenEnded[id] {
+			unstaged = append(unstaged, id)
+		}
+	}
+	sort.Strings(unstaged)
+	ended = append(ended, unstaged...)
+	dropJobs, orderJobs := retainOldest(l.jobOrder, ended, liveJobsKept)
+	for _, id := range dropJobs {
+		delete(l.Jobs, id)
+	}
+	l.JobsTruncated += len(dropJobs)
+	l.jobOrder = orderJobs
 
 	// The finished result rows are the ones the bound limits: a row that is
 	// still in flight is the work the session has to do, so it is kept
@@ -923,6 +960,13 @@ func (s *Session) stageJobLocked(tx *liveTx, job *jobState) {
 	}
 	tx.stage(func(state *LiveState) {
 		state.Jobs[id] = row
+		// An ended row joins the order the bound keeps, so the oldest ended
+		// row is the one that goes first. Staging the same row again keeps
+		// one place in the order.
+		if row.Status == JobRunning || slices.Contains(state.jobOrder, id) {
+			return
+		}
+		state.jobOrder = append(state.jobOrder, id)
 	})
 }
 
@@ -1007,9 +1051,10 @@ func liveScope(scope map[string]string) map[string]string {
 // has stopped.
 //
 // A row retires at the next run because the session then has new work to
-// show. The bound is what keeps the finished rows from growing in between,
-// so the retire here is a clean slate rather than a second bound. The caller
-// holds s.mu.
+// show. The bound keeps the ended job and finished result rows within their
+// limit between runs, so the retire here gives the state a clean slate rather
+// than holding a second bound: it takes every finished row, not the oldest
+// ones. The caller holds s.mu.
 func (s *Session) stageRetirementsLocked(tx *liveTx) {
 	running := make(map[string]bool, len(s.jobOrder))
 	for _, id := range s.jobOrder {
