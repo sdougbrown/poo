@@ -2008,7 +2008,12 @@ func TestTheInspectPageHoldsItsByteBudget(t *testing.T) {
 // that lowers the queue's byte budget lowers the page budgets with it,
 // so a page is never a line the queue refuses.
 func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
-	const queueBytes = 4096
+	// The queue holds every byte these runs send, so a client that reads
+	// slowly cannot fill it and fail the transport, and the bound is
+	// under twice that total, so the clamp still cuts the stream into
+	// pages. A bound under the stream's own size makes the page check a
+	// race on the client's scheduling instead of a check on the clamp.
+	const queueBytes = 8192
 	factory := newTestFactory(t, func() poo.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: strings.Repeat("x", 3000), Finish: "stop"})
 	})
@@ -2016,10 +2021,11 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 	h.initialize()
 
 	sessionID := createSession(t, h)
-	// Each prompt waits for its own run.settled: the harness's scan
-	// sees the last run's event, so the wait is on a higher sequence
-	// number. A wait satisfied by an older run stacks events in the
-	// small queue, and the queue can overflow.
+	// Each prompt waits for its own run.settled: the harness's scan sees
+	// the last run's event, so the wait is on a higher sequence number. A
+	// wait satisfied by an older run lets the next run's events land while
+	// the page walk reads them, and the walk would see a stream that still
+	// grows.
 	lastSettled := int64(0)
 	for i := 0; i < 4; i++ {
 		if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
@@ -2041,6 +2047,8 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 			}
 			select {
 			case <-h.events:
+			case <-h.finished:
+				t.Fatalf("the server stopped before prompt %d settled: %v", i+1, h.serverErr())
 			case <-deadline:
 				t.Fatalf("prompt %d sent no new run.settled", i+1)
 			}
@@ -2085,8 +2093,8 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 			}
 			bytes += len(raw.Events[i]) + 1
 		}
-		// The events are far over the budget, so every page holds one of
-		// them alone: the clamp keeps the page at the queue's half.
+		// The clamp keeps the page at the queue's half, past the one event
+		// a page takes even when that event is over the budget.
 		if bytes-first > queueBytes/2 {
 			t.Errorf("the page carries %d bytes of events past its first, over the queue's half", bytes-first)
 		}
@@ -2094,6 +2102,16 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 			break
 		}
 		after = inspected.NextSeq
+	}
+	h.mu.Lock()
+	sent := 0
+	for _, evt := range h.all {
+		sent += evt.Bytes
+	}
+	h.mu.Unlock()
+	if sent > queueBytes {
+		t.Fatalf("the runs sent %d bytes, over the queue's %d: the queue holds the whole stream, "+
+			"so a client that reads slowly cannot fail the transport", sent, queueBytes)
 	}
 	if pages < 2 {
 		t.Errorf("the run came back in %d pages, want more: the budget cut nothing", pages)

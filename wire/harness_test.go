@@ -85,6 +85,9 @@ type event struct {
 	Reason string `json:"reason"`
 	// Fields is the whole notification.
 	Fields map[string]any `json:"-"`
+	// Bytes is how many bytes the notification took in the server's
+	// output queue.
+	Bytes int `json:"-"`
 }
 
 // newHarness starts a server and returns the client that drives it.
@@ -193,6 +196,7 @@ func (h *harness) dispatch(line []byte) {
 		var evt event
 		_ = json.Unmarshal(msg.Params, &evt)
 		_ = json.Unmarshal(msg.Params, &evt.Fields)
+		evt.Bytes = len(line) + 1
 		h.mu.Lock()
 		h.all = append(h.all, evt)
 		h.mu.Unlock()
