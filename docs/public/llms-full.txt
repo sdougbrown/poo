@@ -6760,6 +6760,7 @@ The bash tool's payload is the observation the model reads, as JSON:
 |---|---|---|
 | `returncode` | integer or null | The command's exit status. Null when the process was killed, which is the case for a timeout. |
 | `timed_out` | boolean | Whether the command hit its timeout. |
+| `signal` | string | The name of the signal that terminated the process, such as `SIGKILL`. Absent when the process exited normally, timed out, or was cancelled. |
 | `output` | string | The output, when it fits under the observation cap. |
 | `output_head` | string | The head of the output, when it was elided. |
 | `output_tail` | string | The tail of the output, when it was elided. |

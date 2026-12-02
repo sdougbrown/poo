@@ -378,6 +378,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 	}
 	code, waitErr := proc.Wait()
 
+	var signal string
 	out := registry.Output{
 		Stdout:    []byte(stdout.String()),
 		Stderr:    []byte(stderr.String()),
@@ -396,10 +397,20 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 		}
 	}
 
+	// A command that died by a signal on its own has no exit status. The
+	// failure envelope names the signal, the way bash's does; a command
+	// the run's context stopped reports the timeout or the cancellation
+	// instead.
+	if !proc.Stopped() && code < 0 {
+		if sp, ok := proc.(exec.SignaledProcess); ok {
+			signal = sp.Signal()
+		}
+	}
+
 	// A failed tool's exit and diagnostics take precedence over an incomplete write.
 	res, err := p.plan.Finish(out)
 	if err != nil {
-		return failed(tool, err, cap)
+		return failed(tool, err, cap, signal)
 	}
 	if errors.Is(waitErr, exec.ErrStdinIncomplete) {
 		return poo.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), exec.ErrStdinIncomplete)
@@ -421,7 +432,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
 		if err := enc.Encode(res.Decoded); err != nil {
-			return failed(tool, err, cap)
+			return failed(tool, err, cap, "")
 		}
 		// The encoder appends a newline; drop it.
 		buf.Truncate(buf.Len() - 1)
@@ -486,17 +497,19 @@ func stoppedResult(err error, out registry.Output, cap int) (poo.ToolResult, boo
 // both streams, and may try something else. Anything else is the
 // environment being unusable, and it goes back as an error, named after the
 // tool that ran it.
-func failed(tool string, err error, cap int) (poo.ToolResult, error) {
+func failed(tool string, err error, cap int, signal string) (poo.ToolResult, error) {
 	var exited *registry.ExecError
 	if errors.As(err, &exited) {
 		// A process that died by a signal has no exit status, so the
-		// field is null, as it is in bash's envelope.
+		// field is null, as it is in bash's envelope, and the signal the
+		// envelope names is the one that killed it.
 		var code *int
 		if exited.ExitCode >= 0 {
 			code = &exited.ExitCode
 		}
 		text, structured := bash.Envelope(bash.Observation{
 			ExitCode:  code,
+			Signal:    signal,
 			Output:    string(exited.Stdout),
 			Stderr:    string(exited.Stderr),
 			Cap:       cap,
