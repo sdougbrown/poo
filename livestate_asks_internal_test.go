@@ -2,6 +2,7 @@ package poo
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -162,6 +163,15 @@ func TestAnAnswerRetiresTheAskBeforeItsDoneCloses(t *testing.T) {
 	}
 }
 
+// failingCallSink refuses every tool.call record and accepts the rest.
+type failingCallSink struct{}
+
+func (failingCallSink) Append(context.Context, Record) error {
+	return errors.New("the store refused the record")
+}
+
+func (failingCallSink) Flush(context.Context) error { return nil }
+
 // TestASealRetiresItsAsksAndCallsInOneRevision covers the seal's retirement
 // batch: two offered asks the seal ends and a call it issues leave the live
 // state together, in one revision of their own, and their Done channels close
@@ -261,5 +271,28 @@ func TestASealRetiresItsAsksAndCallsInOneRevision(t *testing.T) {
 	s.settlePendingAsks(run)
 	if answeredWithRow {
 		t.Error("permission.answered arrived while the live state still showed the sealed asks")
+	}
+}
+
+// TestAJobOwnedCallWhoseRecordFailsLeavesNoRow covers the row of a call a
+// job's script makes: nothing seals a job's owner, so a call whose record the
+// store refused retires its own row instead of leaving it behind.
+func TestAJobOwnedCallWhoseRecordFailsLeavesNoRow(t *testing.T) {
+	s, _ := askTestSession(failingCallSink{})
+	t.Cleanup(s.events.stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	owner := &callOwner{
+		id:           "run",
+		ctx:          ctx,
+		jobOwned:     true,
+		pendingCalls: map[string]*issuedCall{},
+		workDone:     make(chan struct{}, 1),
+	}
+	plan := callPlan{handle: "r1", call: ToolCall{CallID: "c1", Name: "no-such-tool"}, complete: true}
+	s.executeOne(owner, 0, plan)
+
+	if row, ok := s.LiveState().Calls["r1"]; ok {
+		t.Fatalf("the live state still shows the call %+v whose record the store refused", row)
 	}
 }

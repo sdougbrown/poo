@@ -662,6 +662,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Source: "store",
 				Text:   err.Error(),
 			}))
+			s.retireJobCallRow(owner, handle)
 			return false
 		}
 		return true
@@ -879,9 +880,11 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	// may have happened.
 	if tool.Spec().Class == ClassSideEffecting {
 		if !s.writeToolStarted(owner, turn, handle, call.CallID, call.Name) {
-			// The call was claimed started, so the finalization owns its
-			// result: a refused record has already settled the run broken,
-			// and a close that fenced the write has cancelled the activity.
+			// The call was claimed started, so a turn's finalization owns its
+			// result: a refused record has already settled the run broken, and a
+			// close that fenced the write has cancelled the activity. A job's
+			// owner has no finalization, so the call retires its own row.
+			s.retireJobCallRow(owner, handle)
 			return
 		}
 	}
@@ -1587,6 +1590,23 @@ func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked boo
 		}
 	}
 	return !taken, tracked
+}
+
+// retireJobCallRow removes a call's row when its owner is a job's.
+//
+// Nothing seals a job's owner, so no finalization gives its calls a synthetic
+// result: a call whose record the store refused would leave its row in the
+// live state for good. A turn's call keeps its row here, because the
+// finalization retires it with the rest of the run.
+func (s *Session) retireJobCallRow(owner *callOwner, handle string) {
+	if !owner.jobOwned {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	s.retireCallLocked(tx, handle)
+	tx.commitLocked()
 }
 
 // addCandidate adds a settle candidate to the run.
