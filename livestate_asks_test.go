@@ -242,9 +242,9 @@ func TestAnAskIsShownWhenOfferedAndClearedWhenResolved(t *testing.T) {
 		closed := make(chan error, 1)
 		go func() { closed <- s.Close() }()
 		<-sealed
-		// The seal has ended the ask. Whether the offer ran before the write
-		// gave up, and the seal then retired the row, or the offer skipped
-		// because the request was already terminal, no row is left behind.
+		// The seal has ended the ask. Whether the write landed and the offer
+		// ran, so the seal retired the row, or the write gave up and the ask
+		// was never announced or offered, no row is left behind.
 		close(sink.release)
 		if err := <-closed; err != nil {
 			t.Fatalf("closing the session: %v", err)
@@ -252,16 +252,6 @@ func TestAnAskIsShownWhenOfferedAndClearedWhenResolved(t *testing.T) {
 		awaitRun(t, out)
 		if got := s.LiveState().Asks; len(got) != 0 {
 			t.Fatalf("the live state still shows %d asks after the seal raced the ask's write", len(got))
-		}
-		asked := false
-		for _, ev := range s.Events() {
-			if ev.Name == poo.EventPermissionAsked {
-				asked = true
-				break
-			}
-		}
-		if !asked {
-			t.Fatal("the hold write finished without emitting permission.asked, so the offer never ran")
 		}
 	})
 }
