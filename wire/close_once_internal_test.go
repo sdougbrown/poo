@@ -1,0 +1,127 @@
+package wire
+
+import (
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/pootest"
+)
+
+// heldRelease stands in for the store a close releases.
+//
+// It counts the close works that reach it and holds every one until the
+// test lets go, so a close can be stopped in the middle of its work while
+// another caller of the session's close arrives.
+type heldRelease struct {
+	// mu guards calls.
+	mu sync.Mutex
+	// calls is the number of close works that reached the release.
+	calls int
+	// entered is closed when the first close work reaches the release.
+	entered chan struct{}
+	// goAhead ends every hold.
+	goAhead chan struct{}
+	// letGoOnce lets the test let go from its own body and from a
+	// cleanup.
+	letGoOnce sync.Once
+}
+
+// newHeldRelease returns a release that holds until the test lets go.
+func newHeldRelease() *heldRelease {
+	return &heldRelease{entered: make(chan struct{}), goAhead: make(chan struct{})}
+}
+
+// release is the session's Info.Release.
+func (r *heldRelease) release() error {
+	r.mu.Lock()
+	r.calls++
+	if r.calls == 1 {
+		close(r.entered)
+	}
+	r.mu.Unlock()
+	<-r.goAhead
+	return nil
+}
+
+// count returns the close works that reached the release.
+func (r *heldRelease) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.calls
+}
+
+// letGo ends every hold on the release.
+func (r *heldRelease) letGo() { r.letGoOnce.Do(func() { close(r.goAhead) }) }
+
+// TestTheCloseRunsOnceForASession covers a caller of a session's close
+// that arrives while the session's first close is still running.
+//
+// The close releases what the session held: the store that took its lock
+// and the lock itself. A close that runs twice frees that twice, so the
+// work is run-once: the caller that arrives second waits for the first to
+// end and reads its result.
+func TestTheCloseRunsOnceForASession(t *testing.T) {
+	srv := newServer(Options{})
+	release := newHeldRelease()
+	sess, err := poo.New(poo.Options{
+		Transport:  pootest.NewTransport(pootest.Turn{Text: "done"}),
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("building the session: %v", err)
+	}
+	entry := newSession(sess, &Info{Release: release.release})
+	srv.register(entry)
+	t.Cleanup(release.letGo)
+
+	// The server's close runs the work and stops in the middle of it.
+	allClosed := make(chan struct{})
+	go func() {
+		srv.closeAll(sourceCancelClose)
+		close(allClosed)
+	}()
+	select {
+	case <-release.entered:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the close never reached its release")
+	}
+
+	// The client's close arrives while the session is still closing, as it
+	// does when it passed the lookup before the server's close started.
+	clientClosed := make(chan error, 1)
+	go func() { clientClosed <- srv.closeSession(entry, sourceCancelClose) }()
+
+	// Both callers return: the first with its work done, the second once
+	// the work it waits for has ended.
+	release.letGo()
+	select {
+	case <-allClosed:
+	case <-time.After(closeSignalCap):
+		t.Fatal("the server's close never returned")
+	}
+	select {
+	case err := <-clientClosed:
+		if err != nil {
+			t.Fatalf("the client's close failed: %v", err)
+		}
+	case <-time.After(closeSignalCap):
+		t.Fatal("the client's close never returned")
+	}
+
+	if calls := release.count(); calls != 1 {
+		t.Fatalf("the close work ran %d times for one session, want 1", calls)
+	}
+
+	// A caller that arrives once the close has ended reads the same result
+	// and runs no work of its own.
+	if err := srv.closeSession(entry, sourceCancelClose); err != nil {
+		t.Fatalf("the later close failed: %v", err)
+	}
+	if calls := release.count(); calls != 1 {
+		t.Fatalf("the close work ran %d times in all, want 1", calls)
+	}
+}
