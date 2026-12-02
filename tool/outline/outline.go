@@ -20,7 +20,10 @@ import (
 
 const Name = "outline"
 
-const maxFileBytes = 1 << 20
+// MaxFileBytes is the largest source file the declaration tools read.
+const MaxFileBytes = 1 << 20
+
+const maxFileBytes = MaxFileBytes
 
 type Tool struct{}
 

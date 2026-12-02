@@ -26,8 +26,6 @@ import (
 
 const Name = "codegraph"
 
-const maxFileBytes = 1 << 20
-
 // maxRows bounds every verb's result; the header says when rows were cut.
 const maxRows = 60
 
@@ -305,8 +303,8 @@ func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(path, base))
+	if len(data) > outline.MaxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
 	}
 	fset := token.NewFileSet()
 	file, perr := parser.ParseFile(fset, path, data, parser.ParseComments)
@@ -602,8 +600,8 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(path, base))
+	if len(data) > outline.MaxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
 	}
 	g, err := outline.LoadGrammar(ext)
 	if err != nil {
@@ -614,6 +612,7 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 		return nil, err
 	}
 	defer analyzed.Close()
+	lang := g.Language
 	rel := displayPath(path, base)
 	var rows []row
 	cursor := analyzed.Cursor
@@ -642,7 +641,14 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 		if nameNode == nil || node == nil || nameNode.IsMissing() {
 			continue
 		}
-		if nameNode.Text(data) == symbol {
+		// A grammar may capture a whole declarator (C, C++ fold the name
+		// into pointer, array and function declarators), so the captured
+		// text resolves to an identifier first.
+		name := nameNode.Text(data)
+		if !isIdentType(nameNode.Type(lang)) {
+			name = treeIdentText(nameNode, lang, data)
+		}
+		if name == symbol {
 			span := node.Range()
 			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
 		}
@@ -651,6 +657,34 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 		return rows, fmt.Errorf("partial: analysis hit its limits")
 	}
 	return rows, nil
+}
+
+// treeIdentText reads the identifier a name node carries: the last
+// identifier among the node's descendants, outside parameter lists. A C
+// declarator folds its name into pointer, array and function declarators,
+// so the node's own text is not the name.
+func treeIdentText(n *gts.Node, lang *gts.Language, src []byte) string {
+	if isIdentType(n.Type(lang)) {
+		return n.Text(src)
+	}
+	for i := n.ChildCount() - 1; i >= 0; i-- {
+		child := n.Child(i)
+		if t := child.Type(lang); t == "parameter_list" || t == "preproc_params" {
+			continue
+		}
+		if found := treeIdentText(child, lang, src); found != "" {
+			return found
+		}
+	}
+	return ""
+}
+
+func isIdentType(t string) bool {
+	switch t {
+	case "identifier", "type_identifier", "field_identifier", "namespace_identifier":
+		return true
+	}
+	return false
 }
 
 func pluralS(n int) string {

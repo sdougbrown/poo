@@ -180,13 +180,15 @@ The search skips `.git`, `node_modules` and `vendor`, and reads source files of 
 
 | Language | `defs` | `refs` and `callers` |
 |---|---|---|
-| C | declaration query | not searched |
-| C++ (and `.h`) | declaration query | not searched |
+| C | declaration query | defs rows as candidates |
+| C++ (and `.h`) | declaration query | defs rows as candidates |
 | Go | parser-resolved | parser-resolved |
-| JavaScript | declaration query | not searched |
-| Python | declaration query | not searched |
-| Rust | declaration query | not searched |
-| TypeScript | declaration query | not searched |
+| JavaScript | declaration query | defs rows as candidates |
+| Python | declaration query | defs rows as candidates |
+| Rust | declaration query | defs rows as candidates |
+| TypeScript | declaration query | defs rows as candidates |
+
+Outside Go, `refs` and `callers` return the declaration rows whose name matches, labeled as candidates: a reference-only match is invisible to them.
 
 
 ## `fetch`

@@ -227,3 +227,11 @@ func TestCodegraphOversizeFileDisclosed(t *testing.T) {
 		t.Fatalf("oversized file body leaked: %q", got.Text[:200])
 	}
 }
+func TestCodegraphCDeclaratorDefsMatch(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "m.c", "int fast_slot(int key) {\n    return key;\n}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"fast_slot"}`)
+	if got.IsError || !strings.Contains(got.Text, "m.c") || !strings.Contains(got.Text, "function fast_slot") {
+		t.Fatalf("c declarator defs gap: %q", got.Text)
+	}
+}
