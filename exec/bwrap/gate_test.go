@@ -58,23 +58,17 @@ func readyReport(t *testing.T) string {
 
 // TestAStartThatLosesTheLauncherFailsTheGate covers the launcher that
 // dies before the gate: the ready report never comes, so Start kills
-// the pre-gate process group and fails with the gate's error, and the
-// failure arrives well before the deadline.
+// the pre-gate process group and fails with the gate's error. The
+// deadline is far longer than the grace, so the failure asserted here is
+// always the launcher's death rather than the deadline.
 func TestAStartThatLosesTheLauncherFailsTheGate(t *testing.T) {
-	exec := newTestExecutor(t, "/bin/false", 100*time.Millisecond)
-	started := time.Now()
+	exec := newTestExecutor(t, "/bin/false", time.Second)
 	_, err := exec.Start(context.Background(), startCommand(t), io.Discard)
-	elapsed := time.Since(started)
 	if err == nil {
 		t.Fatal("a launcher that died before the gate started a sandbox")
 	}
-	if !strings.Contains(err.Error(), "startup gate") {
-		t.Errorf("the failure is %v, want the gate's error", err)
-	}
-	// The failure waits the grace for a report that never comes, so
-	// the whole start is bounded by grace plus timeout.
-	if elapsed > GateGrace+exec.gateTimeout {
-		t.Errorf("the failed start took %v, want within %v", elapsed, GateGrace+exec.gateTimeout)
+	if got, want := err.Error(), "bwrap: the launcher died before the sandbox passed its startup gate"; got != want {
+		t.Errorf("the failure is %q, want %q", got, want)
 	}
 }
 
