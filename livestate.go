@@ -788,6 +788,23 @@ func (s *Session) publishRunLocked() {
 	tx.commitLocked()
 }
 
+// admissionErrLocked is the error an operation that needs an open session
+// returns, from the same decision admissionLocked publishes: nil when the
+// session is open, ErrSessionClosed, ErrSessionBroken, or ErrBusy otherwise.
+// An admission it does not recognize refuses as busy. The caller holds s.mu.
+func (s *Session) admissionErrLocked() error {
+	switch s.admissionLocked() {
+	case liveAdmissionOpen:
+		return nil
+	case liveAdmissionClosing:
+		return ErrSessionClosed
+	case liveAdmissionBroken:
+		return ErrSessionBroken
+	default:
+		return ErrBusy
+	}
+}
+
 // stageRunLocked stages the run and admission together into tx for the caller
 // to commit. The caller holds s.mu.
 func (s *Session) stageRunLocked(tx *liveTx) {

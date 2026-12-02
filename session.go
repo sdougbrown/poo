@@ -1247,14 +1247,8 @@ func (s *Session) claimPendingRun() (*ContinuationPlan, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// The claim answers with the same admission decision Prompt does.
-	switch s.admissionLocked() {
-	case liveAdmissionOpen:
-	case liveAdmissionClosing:
-		return nil, "", ErrSessionClosed
-	case liveAdmissionBroken:
-		return nil, "", ErrSessionBroken
-	default:
-		return nil, "", ErrBusy
+	if err := s.admissionErrLocked(); err != nil {
+		return nil, "", err
 	}
 	if s.pending == nil {
 		return nil, "", ErrNoPendingRun

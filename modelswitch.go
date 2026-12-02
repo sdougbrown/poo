@@ -51,17 +51,10 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 		return ModelSwitch{}, errors.New("poo: a model switch takes at most one transport")
 	}
 	s.mu.Lock()
-	if s.closed {
+	// A switch is admitted when a prompt would be: between runs.
+	if err := s.admissionErrLocked(); err != nil {
 		s.mu.Unlock()
-		return ModelSwitch{}, ErrSessionClosed
-	}
-	if s.broken {
-		s.mu.Unlock()
-		return ModelSwitch{}, ErrSessionBroken
-	}
-	if s.run != nil || s.reserved {
-		s.mu.Unlock()
-		return ModelSwitch{}, ErrBusy
+		return ModelSwitch{}, err
 	}
 	// The model must serve the operation the chat role needs.
 	if !info.HasOp(OpChat) {
@@ -200,17 +193,10 @@ func (s *Session) SetDecider(info ModelInfo, decider decide.Decider) error {
 		}
 	}
 	s.mu.Lock()
-	if s.closed {
+	// A switch is admitted when a prompt would be: between runs.
+	if err := s.admissionErrLocked(); err != nil {
 		s.mu.Unlock()
-		return ErrSessionClosed
-	}
-	if s.broken {
-		s.mu.Unlock()
-		return ErrSessionBroken
-	}
-	if s.run != nil || s.reserved {
-		s.mu.Unlock()
-		return ErrBusy
+		return err
 	}
 	s.deciderModel = info
 	s.decider = s.wrapDecider(decider)

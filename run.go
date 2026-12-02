@@ -19,21 +19,9 @@ import (
 // settles.
 func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) (string, error) {
 	s.mu.Lock()
-	switch s.admissionLocked() {
-	case liveAdmissionOpen:
-	case liveAdmissionClosing:
+	if err := s.admissionErrLocked(); err != nil {
 		s.mu.Unlock()
-		return "", ErrSessionClosed
-	case liveAdmissionBroken:
-		s.mu.Unlock()
-		return "", ErrSessionBroken
-	case liveAdmissionBusy:
-		s.mu.Unlock()
-		return "", ErrBusy
-	default:
-		// Refuse any unrecognized admission rather than reserving the session.
-		s.mu.Unlock()
-		return "", ErrBusy
+		return "", err
 	}
 	// The delivery note is validated against the session's message-id
 	// registry even for a prompt.

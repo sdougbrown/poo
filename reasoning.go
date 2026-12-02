@@ -27,14 +27,9 @@ import (
 func (s *Session) SetReasoning(level string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return ErrSessionClosed
-	}
-	if s.broken {
-		return ErrSessionBroken
-	}
-	if s.run != nil || s.reserved {
-		return ErrBusy
+	// A level change is admitted when a prompt would be: between runs.
+	if err := s.admissionErrLocked(); err != nil {
+		return err
 	}
 	// The session's own model is what the level is checked against: a
 	// switch may have moved it since the session was built.
