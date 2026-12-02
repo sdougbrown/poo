@@ -2218,3 +2218,50 @@ func TestConfigureTakesAReasoningLevel(t *testing.T) {
 		t.Errorf("the refusal is %q, want it to name the model's levels", rerr.Message)
 	}
 }
+
+type wireLeaseStore struct {
+	session.Store
+	lost <-chan struct{}
+}
+
+func (w *wireLeaseStore) LeaseLost() <-chan struct{} { return w.lost }
+
+// TestLoadLeaseLostAtConstructionReturnsLeaseLost checks that a wire
+// session/load whose lease is lost before construction finishes answers with
+// data.code "lease_lost" rather than "internal_error".
+func TestLoadLeaseLostAtConstructionReturnsLeaseLost(t *testing.T) {
+	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	raw, rerr := h.call(protocol.MethodSessionCreate, protocol.CreateParams{
+		WorkingDir: factory.dir,
+		Mode:       string(session.ModeLogged),
+	})
+	if rerr != nil {
+		t.Fatalf("create failed: %v", rerr)
+	}
+	var created protocol.SessionInfo
+	if err := json.Unmarshal(raw, &created); err != nil {
+		t.Fatalf("decode create: %v", err)
+	}
+	if _, rerr := h.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: created.SessionID}); rerr != nil {
+		t.Fatalf("close failed: %v", rerr)
+	}
+
+	factory.wrapLoadStore = func(s session.Store) (session.Store, []poo.Option) {
+		lost := make(chan struct{})
+		return &wireLeaseStore{Store: s, lost: lost}, []poo.Option{
+			poo.WithSessionAttach(func(_ context.Context, _ *poo.Attach) (func() error, error) {
+				close(lost)
+				return nil, nil
+			}),
+		}
+	}
+	_, rerr = h.call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: created.SessionID})
+	if rerr == nil {
+		t.Fatal("session/load succeeded despite lease loss during construction")
+	}
+	if got := dataCode(rerr); got != protocol.DataLeaseLost {
+		t.Fatalf("session/load error code = %q, want %q (err: %v)", got, protocol.DataLeaseLost, rerr)
+	}
+}

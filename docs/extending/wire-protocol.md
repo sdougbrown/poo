@@ -36,7 +36,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | Method | Purpose | Key behavior |
 |---|---|---|
 | `session/create` | Create a new session | Requires `working_dir`. Optional `mode` must be in the handshake's `capabilities.persistence`. Response is queued before the event observer attaches, so no event arrives before the client learns `session_id`. |
-| `session/load` | Open a recorded session | Requires `session_id`. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. |
+| `session/load` | Open a recorded session | Requires `session_id`. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. Returns `lease_lost` if the store lease is lost before activation begins. |
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
 | `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
@@ -112,6 +112,6 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.)
 - Parameter and result DTOs for every method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
-- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
+- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.

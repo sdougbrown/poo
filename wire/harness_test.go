@@ -530,6 +530,9 @@ type testFactory struct {
 	onCreate func(poo.Observer)
 	// onLoad fires an event while a session is loaded, when it is set.
 	onLoad func(poo.Observer)
+	// wrapLoadStore wraps the opened store and adds extra options on Load,
+	// when it is set.
+	wrapLoadStore func(session.Store) (session.Store, []poo.Option)
 	// settings returns the settings the factory reports, when it is
 	// set.
 	settings func() (map[string]any, error)
@@ -692,12 +695,20 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 	if err != nil {
 		return nil, nil, err
 	}
-	recorder := &session.Recording{Store: store}
+	loadStore := store
+	loadOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	if f.wrapLoadStore != nil {
+		var extra []poo.Option
+		loadStore, extra = f.wrapLoadStore(store)
+		loadOpts = append(loadOpts, extra...)
+	}
+	recorder := &session.Recording{Store: loadStore}
 	policy, err := f.policy(env)
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err
 	}
+	loadOpts = append(loadOpts, poo.WithPolicy(policy))
 	resumed, err := session.Resume(ctx, recorder, params.SessionID, poo.Options{
 		Transport:  f.transport(),
 		Tools:      map[string]poo.Tool{"test": testTool{}},
@@ -707,7 +718,7 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		Build:      poo.BuildInfo{Name: "poo-test", Version: "test"},
 		WorkingDir: f.dir,
 		ToolsMode:  "native",
-	}, poo.WithObserver(env.Observer), poo.WithPolicy(policy))
+	}, loadOpts...)
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err

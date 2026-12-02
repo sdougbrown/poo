@@ -825,7 +825,9 @@ type Options struct {
 // and then activates its lease watcher and declared feed producers.
 //
 // The build is transactional: a failure at any step rolls the session
-// back, and nothing is recorded. A session without a transport or
+// back, and nothing is recorded. If the store's lease is lost before
+// activation begins, New rolls back construction and returns ErrLeaseLost
+// wrapped in ErrSessionInit. A session without a transport or
 // without a context window is a typed error, because a session that
 // cannot talk to a model, or that cannot measure its context, would
 // fail later in a way that is much harder to see.
@@ -1071,13 +1073,10 @@ func (s *Session) leaseAlreadyLost() bool {
 	}
 }
 
-// finishConstruction closes the construct phase: it verifies the lease is still
-// held, publishes the single revision-1 baseline, runs any test barrier, and
-// re-checks the lease before activation may begin.
+// finishConstruction closes the construct phase: it publishes the single
+// revision-1 baseline, runs any test barrier, and verifies the lease is still
+// held before activation may begin.
 func (s *Session) finishConstruction(info baselineInfo) error {
-	if s.leaseAlreadyLost() {
-		return &ErrSessionInit{Cause: ErrLeaseLost}
-	}
 	s.publishBaseline(info)
 	if s.opts.constructionBarrier != nil {
 		s.opts.constructionBarrier(s)

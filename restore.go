@@ -187,7 +187,9 @@ type Restored struct {
 // restore accepts. With WithAutoResume the restore resumes it itself.
 //
 // The session's feeds start once those results are queued, so a feed's
-// first input joins them instead of racing the hold.
+// first input joins them instead of racing the hold. If the store's lease is
+// lost before activation begins, Restore rolls back construction and returns
+// ErrLeaseLost wrapped in ErrSessionInit.
 //
 // The session takes new runs when the restore returns.
 func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored, error) {
