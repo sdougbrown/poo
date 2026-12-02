@@ -182,6 +182,7 @@ Top-level envelope:
 | `inputSchema` | `object` | No | JSON Schema validating model arguments before spawning a process. |
 | `bindings` | `Binding[]` | No | Maps `inputSchema` properties onto argv or stdin. Each entry names `property`, `style` (`positional`, `equals`, `stdin`, `json`, etc.), and optional `flag`. |
 | `output` | `object` | No | `mode`: `"raw"`, `"json"`, or `"json-pointer"`. Optional `success_exit_codes` (`int[]`) treats listed exit codes as non-errors. |
+| `background` | `string` | No | Who decides whether a call becomes a background job. `"allowed"` (default) lets the model ask with `background: true`; `"always"` runs every call as a job; `"never"` runs in the turn and offers no `background` argument. Any other value fails the load. See [CLI Registry & Script Tools](/capabilities/cli-registry#declaring-a-background-mode). |
 
 An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers.
 
