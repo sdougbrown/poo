@@ -192,6 +192,16 @@ type modelSwitchCommit struct {
 // writeModelsChanged persists the session.models_changed record and emits
 // EventModelsChanged outside s.mu.
 func (s *Session) writeModelsChanged(mc modelSwitchCommit) error {
+	if err := s.writeModelsChangedRecord(mc); err != nil {
+		return err
+	}
+	s.emitModelsChanged(mc)
+	return nil
+}
+
+// writeModelsChangedRecord persists the session.models_changed record for a
+// committed chat model switch. The caller does not hold s.mu.
+func (s *Session) writeModelsChangedRecord(mc modelSwitchCommit) error {
 	rec := &ModelsChangedRecord{
 		RecordMeta: NewRecordMeta("session.models_changed"),
 		From:       mc.outcome.From,
@@ -199,15 +209,17 @@ func (s *Session) writeModelsChanged(mc modelSwitchCommit) error {
 		Warnings:   mc.outcome.Warnings,
 		Omitted:    mc.omitted,
 	}
-	if err := s.write(context.Background(), rec); err != nil {
-		return err
-	}
+	return s.write(context.Background(), rec)
+}
+
+// emitModelsChanged emits EventModelsChanged for a switch whose record was
+// written.
+func (s *Session) emitModelsChanged(mc modelSwitchCommit) {
 	s.events.emit(EventModelsChanged, map[string]any{
 		"from":     mc.outcome.From,
 		"to":       mc.outcome.To,
 		"warnings": mc.outcome.Warnings,
 	})
-	return nil
 }
 
 // SetDecider switches the session to another decision model.

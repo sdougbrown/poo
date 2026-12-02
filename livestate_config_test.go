@@ -493,7 +493,7 @@ func TestOverlappingOperationsPublishIndependently(t *testing.T) {
 		<-sink.entered
 
 		// Configure commits its single live-state transaction in its second
-		// lock hold (after writeModelsChanged), so live state is still at alpha
+		// lock hold (after the models_changed record write), so live state is still at alpha
 		// while the record write is blocked.
 		whileBlocked := s.LiveState()
 		if whileBlocked.Model.Chat != "alpha" || whileBlocked.Rev != startRev {

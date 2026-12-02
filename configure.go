@@ -5,8 +5,8 @@ import (
 	"github.com/sdougbrown/poo/prompt"
 )
 
-// Configuration describes a batch of session configuration changes applied by
-// Session.Configure in one lock hold and one live-state publication.
+// Configuration describes a batch of session configuration changes that
+// Session.Configure applies in order and publishes as one live-state revision.
 type Configuration struct {
 	// PromptEdits are system-prompt edits applied in order when non-empty.
 	PromptEdits []func(*prompt.Builder)
@@ -48,16 +48,18 @@ type ConfigureResult struct {
 // everything that applied (or none if nothing changed).
 //
 // Steps run in legacy prefix order (prompt edits, chat model, decider,
-// reasoning). When a chat switch lands, Configure releases s.mu to write
-// session.models_changed and emit EventModelsChanged before taking s.mu again:
-// if the write fails, Configure publishes the applied prefix (prompt edits and
-// chat switch) as its one revision and returns the write error without applying
-// decider or reasoning; if it succeeds, Configure applies decider and reasoning
-// and publishes everything in that single revision. A failing step stops the
-// remaining steps while keeping every earlier step applied. Competing Configure
-// and SetModel calls are serialized; unrelated operations such as Prompt or
-// Close publish their own independent revisions while any models_changed record
-// write runs outside s.mu.
+// reasoning). When a chat switch lands, Configure releases s.mu to write the
+// session.models_changed record before taking s.mu again: if the write fails,
+// Configure publishes the applied prefix (prompt edits and chat switch) as its
+// one revision and returns the write error without applying decider or
+// reasoning; if it succeeds, Configure applies decider and reasoning and
+// publishes everything in that single revision. EventModelsChanged is emitted
+// after that revision, so a client that reads live state on the event sees the
+// new model. While the record write runs, live state still shows the previous
+// model. A failing step stops the remaining steps while keeping every earlier
+// step applied. Competing Configure and SetModel calls are serialized;
+// unrelated operations such as Prompt or Close publish their own revisions
+// while the record write runs outside s.mu.
 func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 	s.configureMu <- struct{}{}
 	defer func() { <-s.configureMu }()
@@ -88,7 +90,7 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 		// on I/O, and wait for the write result before applying decider or
 		// reasoning so a write failure matches the legacy setter chain.
 		s.mu.Unlock()
-		writeErr := s.writeModelsChanged(*modelChanged)
+		writeErr := s.writeModelsChangedRecord(*modelChanged)
 
 		s.mu.Lock()
 		if writeErr != nil {
@@ -118,6 +120,9 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 	tx.commitLocked()
 	s.mu.Unlock()
 
+	if modelChanged != nil {
+		s.emitModelsChanged(*modelChanged)
+	}
 	if stepErr != nil {
 		return result, stepErr
 	}
