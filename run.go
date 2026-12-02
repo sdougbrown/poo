@@ -511,10 +511,20 @@ func (s *Session) now() time.Time {
 	return time.Now()
 }
 
-// maybeWarnDuration appends a single calm notice once 90% of MaxDuration has
-// elapsed, giving the model a sense of the deadline before the hard limit hits.
+// maybeWarnDuration appends a single calm notice once 90% of the effective run
+// time budget (the shorter of MaxDuration and run.ctx's deadline) has elapsed,
+// giving the model a sense of the deadline before the hard limit hits.
 func (s *Session) maybeWarnDuration(run *runState, turn int) error {
-	if s.opts.MaxDuration <= 0 || turn <= 1 {
+	if turn <= 1 {
+		return nil
+	}
+	budget := s.opts.MaxDuration
+	if deadline, ok := run.ctx.Deadline(); ok {
+		if d := deadline.Sub(run.startedAt); d > 0 && (budget <= 0 || d < budget) {
+			budget = d
+		}
+	}
+	if budget <= 0 {
 		return nil
 	}
 	s.mu.Lock()
@@ -523,22 +533,28 @@ func (s *Session) maybeWarnDuration(run *runState, turn int) error {
 		return nil
 	}
 	elapsed := s.now().Sub(run.startedAt)
-	threshold := s.opts.MaxDuration * 9 / 10
-	if elapsed < threshold || elapsed >= s.opts.MaxDuration {
+	threshold := budget * 9 / 10
+	if elapsed < threshold || elapsed >= budget {
 		s.mu.Unlock()
 		return nil
 	}
 	run.durationWarned = true
 	s.mu.Unlock()
 
-	remaining := s.opts.MaxDuration - elapsed
+	remaining := budget - elapsed
 	if remaining >= time.Second {
 		remaining = remaining.Round(time.Second)
 	} else {
 		remaining = remaining.Round(time.Millisecond)
 	}
+	limit := budget
+	if limit >= time.Second {
+		limit = limit.Round(time.Second)
+	} else {
+		limit = limit.Round(time.Millisecond)
+	}
 	note := fmt.Sprintf("Time budget notice: about %s remaining of the %s run limit. Focus on wrapping up and verifying your work.",
-		remaining, s.opts.MaxDuration)
+		remaining, limit)
 	return s.appendModelNote(run, turn, note)
 }
 
