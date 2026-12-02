@@ -312,9 +312,16 @@ func (s *Session) nextHandle() string {
 // is known before its repeat counts are taken, and is counted toward
 // the near key.
 func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, truncated, nested bool) []callPlan {
+	// The environment's job list is the run's own: the jobs an earlier
+	// run started never hold a run open, so they do not arm the tools
+	// that read the list either. The list is read once for the batch.
+	var runningJobs []string
+	if !nested {
+		runningJobs = s.jobsRunningFor(owner.id)
+	}
 	var plans []callPlan
 	for i, call := range calls {
-		plans = append(plans, s.planOneCall(s.nextHandle(), i, call, truncated, nested))
+		plans = append(plans, s.planOneCall(s.nextHandle(), i, call, truncated, nested, runningJobs))
 	}
 	return plans
 }
@@ -325,7 +332,7 @@ func (s *Session) planCalls(owner *callOwner, turn int, calls []ToolCall, trunca
 // session's next one, and a call a continuation replays keeps the handle
 // its records carry, so its result pairs with the record the crashed run
 // wrote.
-func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated, nested bool) callPlan {
+func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated, nested bool, runningJobs []string) callPlan {
 	plan := callPlan{handle: handle, call: call, index: index, complete: true}
 	if truncated && !isCompleteJSONObject(call.Arguments) {
 		plan.complete = false
@@ -406,7 +413,7 @@ func (s *Session) planOneCall(handle string, index int, call ToolCall, truncated
 	}
 	prepEnv := s.prepareEnv()
 	if !nested {
-		prepEnv.RunningJobs = s.runningJobIDs()
+		prepEnv.RunningJobs = runningJobs
 	}
 	prepared, err := tool.Prepare(plan.stripped, prepEnv)
 	if err != nil {
@@ -452,7 +459,7 @@ func (s *Session) resumeExecuting(run *runState, plan *ContinuationPlan) []candi
 // is the turn the log's last record belongs to: a batch that stopped partway
 // held the turn open.
 func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) bool {
-	plans := s.replayPlans(plan.ReplayCalls, plan.LiveAsks)
+	plans := s.replayPlans(run.id, plan.ReplayCalls, plan.LiveAsks)
 	if len(plans) == 0 {
 		return false
 	}
@@ -477,7 +484,12 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) bool {
 // A planned ask is re-run as the call it asked about: the policy slot asks
 // again when the call reaches it, and the resumption arms the ask with the
 // deadline the log recorded.
-func (s *Session) replayPlans(calls []PlannedCall, asks []PlannedAsk) []callPlan {
+//
+// runID scopes the environment's job list the way planCalls scopes it:
+// the replayed batch belongs to the run that resumes, so only that run's
+// jobs arm the tools that read the list.
+func (s *Session) replayPlans(runID string, calls []PlannedCall, asks []PlannedAsk) []callPlan {
+	runningJobs := s.jobsRunningFor(runID)
 	plans := make([]callPlan, 0, len(calls)+len(asks))
 	for _, call := range calls {
 		if call.Handle == "" {
@@ -487,7 +499,7 @@ func (s *Session) replayPlans(calls []PlannedCall, asks []PlannedAsk) []callPlan
 			CallID:    call.CallID,
 			Name:      call.Tool,
 			Arguments: call.Arguments,
-		}, false, false)
+		}, false, false, runningJobs)
 		plan.replayed = true
 		plans = append(plans, plan)
 	}
@@ -504,7 +516,7 @@ func (s *Session) replayPlans(calls []PlannedCall, asks []PlannedAsk) []callPlan
 			CallID:    ask.CallID,
 			Name:      ask.Tool,
 			Arguments: ask.Arguments,
-		}, false, false)
+		}, false, false, runningJobs)
 		plan.replayed = true
 		plans = append(plans, plan)
 	}

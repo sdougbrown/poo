@@ -11,7 +11,7 @@ import (
 )
 
 // SleepWaitThreshold is the minimum leading sleep duration refused while
-// one or more session background jobs are running.
+// one or more of the run's background jobs are running.
 const SleepWaitThreshold = 15 * time.Second
 
 // checkSleepWait refuses commands that start with a long sleep while

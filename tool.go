@@ -95,8 +95,10 @@ type PrepareEnv struct {
 	RestrictGrep  bool
 	RestrictEdit  bool
 	RestrictWrite bool
-	// RunningJobs are the IDs of background jobs currently running in the
-	// session (e.g. "j1"), in start order. Nested calls leave this empty.
+	// RunningJobs are the IDs of the active run's background jobs that
+	// are still running (e.g. "j1"), in start order. The jobs an earlier
+	// run started are not on the list: they wake or hold the session but
+	// never concern this run. Nested calls leave the list empty.
 	RunningJobs []string
 }
 
