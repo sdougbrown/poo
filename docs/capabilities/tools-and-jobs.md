@@ -17,6 +17,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
 | `outline` | `read_only` | `path` | No | List declarations and source line ranges in source files |
+| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -160,6 +161,31 @@ Make outlines show rules, targets and prerequisites as written, and recipe line 
 A `.h` file needs a dialect, because its extension names neither language. The tool picks one and prints the choice in the header. It reads the caller's `dialect` first, then `compile_commands.json`, then the header's own syntax, then the sources beside it. Only a header with no evidence falls back to C++.
 
 The tool reads the current file on each call, at the same reach as [`read`](#read): the working directory, plus any read root the session offers, unless `tools.read.restrict_to_working_dir` confines reads. It honors `tools.protected_paths` and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
+
+## `codegraph`
+
+Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it. The tool parses on every call and holds no index, so an answer is as fresh as the tree. Use [`outline`](#outline) to read one file's shape, and `codegraph` to trace a name across the tree.
+
+- `verb` (string, required): `defs` lists declarations, `refs` lists uses, `callers` lists uses in call position inside a function or method.
+- `symbol` (string, required): The identifier to look up.
+- `path` (string, optional): Restrict the search to one file or directory. The default is the working directory.
+
+```json
+{"verb": "callers", "symbol": "Start", "path": "server"}
+```
+
+Go answers are resolved with the parser. The other languages' `defs` come from declaration queries; their references and every call edge are name-based candidates, and the result header says so. Verify a surprising row with [`read`](#read) before building on it.
+
+The search skips `.git`, `node_modules` and `vendor`, and reads source files of at most 1 MiB. Rows beyond the display cap are cut, and the header reports the cut.
+
+| Language | `defs` | `refs` and `callers` |
+|---|---|---|
+| Go | parser-resolved | name-based candidates |
+| JavaScript | declaration query | name-based candidates |
+| Python | declaration query | not searched |
+| Rust | declaration query | not searched |
+| TypeScript | declaration query | not searched |
+
 
 ## `fetch`
 

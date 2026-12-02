@@ -88,7 +88,7 @@ func (p prepared) CanonicalKey() json.RawMessage {
 		Verb   string `json:"verb"`
 		Symbol string `json:"symbol"`
 		Path   string `json:"path"`
-	}{p.verb, p.symbol, p.path})
+	}{p.verb, p.symbol, p.abs})
 	return key
 }
 
@@ -282,6 +282,7 @@ func goSearch(path, symbol, verb, base string) ([]row, error) {
 	declPos := map[token.Pos]bool{}
 	constPos := map[token.Pos]bool{}
 	callPos := map[token.Pos]bool{}
+	selectorPos := map[token.Pos]bool{}
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch node := n.(type) {
 		case *ast.FuncDecl:
@@ -306,6 +307,8 @@ func goSearch(path, symbol, verb, base string) ([]row, error) {
 					}
 				}
 			}
+		case *ast.SelectorExpr:
+			selectorPos[node.Sel.Pos()] = true
 		case *ast.CallExpr:
 			switch fun := node.Fun.(type) {
 			case *ast.Ident:
@@ -335,7 +338,7 @@ func goSearch(path, symbol, verb, base string) ([]row, error) {
 	var rows []row
 	ast.Inspect(file, func(n ast.Node) bool {
 		if node, ok := n.(*ast.Ident); ok {
-			return identCase(file, node, symbol, verb, declPos, constPos, callPos, functions, fset, rel, &rows)
+			return identCase(node, symbol, verb, declPos, callPos, selectorPos, functions, fset, rel, &rows)
 		}
 		if verb != "defs" {
 			return true
@@ -376,7 +379,7 @@ func goSearch(path, symbol, verb, base string) ([]row, error) {
 
 // identCase answers refs and callers for one identifier use. It is a method
 // shaped as a free function so the decl switch above stays verb-gated.
-func identCase(file *ast.File, node *ast.Ident, symbol, verb string, declPos, constPos, callPos map[token.Pos]bool, functions []fnSpan, fset *token.FileSet, rel string, rows *[]row) bool {
+func identCase(node *ast.Ident, symbol, verb string, declPos, callPos, selectorPos map[token.Pos]bool, functions []fnSpan, fset *token.FileSet, rel string, rows *[]row) bool {
 	if node.Name != symbol || declPos[node.Pos()] {
 		return true
 	}
@@ -385,7 +388,7 @@ func identCase(file *ast.File, node *ast.Ident, symbol, verb string, declPos, co
 		kind = "call"
 	}
 	via := ""
-	if _, ok := nodeParentSelector(file, node); ok {
+	if selectorPos[node.Pos()] {
 		via = "selector"
 	}
 	switch verb {
@@ -438,21 +441,6 @@ func stringMentions(file *ast.File, fset *token.FileSet, data []byte, symbol, re
 
 func isWordByte(b byte) bool {
 	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
-}
-
-// nodeParentSelector reports whether the ident is the selector of a
-// SelectorExpr in the file, by span containment: the selector's expression
-// starts at the ident when they are the same node.
-func nodeParentSelector(file *ast.File, node *ast.Ident) (*ast.SelectorExpr, bool) {
-	var found *ast.SelectorExpr
-	ast.Inspect(file, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel == node {
-			found = sel
-			return false
-		}
-		return true
-	})
-	return found, found != nil
 }
 
 type fnSpan struct {
