@@ -147,6 +147,9 @@ type FactoryEnv struct {
 	// the calls the policy wants to ask about, and a client that did
 	// not declare the permission_answers capability is never asked.
 	Client perm.Client
+	// LiveState reports whether the connected client negotiated the
+	// live_state capability for this opening.
+	LiveState bool
 }
 
 // Factory builds the sessions the server serves.

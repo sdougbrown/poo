@@ -407,6 +407,10 @@ type Runtime struct {
 	// that run one, the feeds, and the command a hook's probe runs. It
 	// is nil when nothing runs a command.
 	executor exec.Executor
+	// viewExecutorErr is why view feeds cannot run when the binary links
+	// no executor for them. A negotiated opening reports this error on
+	// each view feed's faulted row instead of failing the build.
+	viewExecutorErr string
 	// hooks are the hooks the chosen profile runs, compiled once. Each
 	// session builds its own runners from them, so the policy is
 	// shared read-only and the firing counts are the session's.
@@ -941,6 +945,9 @@ func (r *Runtime) coreFeeds() map[string]bool {
 func (r *Runtime) sessionFeeds() map[string]bool {
 	feeds := r.coreFeeds()
 	for _, spec := range r.Feeds.Specs() {
+		if !spec.TargetsModel() {
+			continue
+		}
 		feeds[spec.Name] = spec.Optional
 	}
 	for _, server := range r.MCPServers {
@@ -964,23 +971,37 @@ func (r *Runtime) hasFeeds() bool {
 	return len(r.sessionFeeds()) > 0
 }
 
-// hasCommandFeeds reports whether the session runs a feed that starts a
-// command or a server. A core feed says whether it does; the timer is
-// native. A build that offers only the timer stays executor-free.
+// hasCommandFeeds reports whether the session runs a model-targeted feed that
+// starts a command or a server. A core feed says whether it does; the timer is
+// native. View-only feeds activate per opening and do not force an executor at
+// build time.
 func (r *Runtime) hasCommandFeeds() bool {
 	for _, core := range r.coreFeedSpecs() {
 		if core.command {
 			return true
 		}
 	}
-	if r.Feeds.Len() > 0 {
-		return true
+	for _, spec := range r.Feeds.Specs() {
+		if spec.TargetsModel() {
+			return true
+		}
 	}
 	if r.mcpSet == nil {
 		return false
 	}
 	for _, server := range r.MCPServers {
 		if len(r.mcpSet.Feeds(server)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// hasViewCommandFeeds reports whether the loaded feed manifests declare at
+// least one view-targeted command feed.
+func (r *Runtime) hasViewCommandFeeds() bool {
+	for _, spec := range r.Feeds.Specs() {
+		if spec.TargetsView() {
 			return true
 		}
 	}
@@ -1221,34 +1242,45 @@ func manifestPaths(paths []string, settingsKey string, on bool) ([]string, bool)
 }
 
 // loadFeeds loads the feed manifests the kind's word on the defaults
-// selects. No paths is no set: the resolver returns nil, and the session
-// runs none. It reports whether the default directory was the only
-// source.
-func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*feed.Set, bool, error) {
-	paths, fromDefaultsOnly := manifestPaths(
-		append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...), "feeds", on)
-	if len(paths) == 0 {
-		return nil, fromDefaultsOnly, nil
-	}
-	resolved, err := againstDir(paths, workingDir)
-	if err != nil {
-		return nil, fromDefaultsOnly, &Error{
-			Code:    CodeInvalid,
-			Field:   "feeds.paths",
-			Message: "the feeds paths cannot be resolved",
-			Err:     err,
+// selects, enforcing view-feed provenance (user feeds directory only). No
+// paths is no set: the resolver returns nil, and the session runs none. It
+// reports any provenance warnings and whether the default directory was the
+// only source.
+func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*feed.Set, []string, bool, error) {
+	var userDir string
+	if on {
+		if dir, ok := defaultManifestDir("feeds"); ok {
+			userDir = dir
 		}
 	}
-	set, err := feed.Load(resolved...)
+	otherRaw := append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...)
+	fromDefaultsOnly := userDir != "" && len(otherRaw) == 0
+	if userDir == "" && len(otherRaw) == 0 {
+		return nil, nil, false, nil
+	}
+	var otherResolved []string
+	if len(otherRaw) > 0 {
+		var err error
+		otherResolved, err = againstDir(otherRaw, workingDir)
+		if err != nil {
+			return nil, nil, fromDefaultsOnly, &Error{
+				Code:    CodeInvalid,
+				Field:   "feeds.paths",
+				Message: "the feeds paths cannot be resolved",
+				Err:     err,
+			}
+		}
+	}
+	set, warnings, err := feed.LoadFrom(userDir, otherResolved...)
 	if err != nil {
-		return nil, fromDefaultsOnly, &Error{
+		return nil, nil, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
 			Field:   "feeds.paths",
 			Message: "the feeds do not load",
 			Err:     err,
 		}
 	}
-	return set, fromDefaultsOnly, nil
+	return set, warnings, fromDefaultsOnly, nil
 }
 
 // loadMCP loads the mcp.json manifests the kind's word on the defaults
@@ -1441,9 +1473,12 @@ func againstDir(paths []string, dir string) ([]string, error) {
 // once, when the session is built; a session never reloads it. Nothing
 // starts a feed here.
 func (r *Runtime) resolveFeeds(opts BuildOptions, workingDir string) error {
-	set, fromDefaultsOnly, err := r.loadFeeds(opts, workingDir, r.chosenWords(opts).feeds)
+	set, warnings, fromDefaultsOnly, err := r.loadFeeds(opts, workingDir, r.chosenWords(opts).feeds)
 	if err != nil {
 		return err
+	}
+	for _, warning := range warnings {
+		r.warn(warning)
 	}
 	// An empty set the defaults alone produced is no feed set at all:
 	// the session runs nothing, and the build says nothing.
@@ -2338,7 +2373,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		// listing offers a variant whose one manifest fails without
 		// losing the feeds and tools its other manifests earned.
 		var pair manifestPair
-		feeds, _, err := r.loadFeeds(opts, workingDir, key.feeds)
+		feeds, _, _, err := r.loadFeeds(opts, workingDir, key.feeds)
 		if err != nil {
 			return pair, err
 		}
@@ -2379,7 +2414,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		// from the same coreFeeds map. A manifest's feeds and a selected
 		// server's resource feeds add to that.
 		core := r.coreFeeds()
-		feeds := pair.feeds.Len() > 0 || len(core) > 0
+		feeds := len(core) > 0
 		optionalFeed := false
 		for _, optional := range core {
 			if optional {
@@ -2387,12 +2422,13 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 				break
 			}
 		}
-		if !optionalFeed {
-			for _, spec := range pair.feeds.Specs() {
-				if spec.Optional {
-					optionalFeed = true
-					break
-				}
+		for _, spec := range pair.feeds.Specs() {
+			if !spec.TargetsModel() {
+				continue
+			}
+			feeds = true
+			if spec.Optional {
+				optionalFeed = true
 			}
 		}
 		// A selected server's resource feed is a feed the session runs, so
@@ -2898,6 +2934,31 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		}
 		toolOptions.Executor = executor
 		r.executor = executor
+	} else if r.hasViewCommandFeeds() {
+		// View-only feeds activate per negotiated opening: construct the
+		// executor when the binary links one, and record the missing-executor
+		// reason when it does not so negotiated openings report faulted rows
+		// without failing build or non-negotiated openings.
+		switch {
+		case opts.Executors == nil:
+			r.viewExecutorErr = "this binary links no executor"
+		case !opts.Executors.Has(executorName):
+			r.viewExecutorErr = fmt.Sprintf("this binary links no executor named %q", executorName)
+		default:
+			executor, err := opts.Executors.New(executorName, exec.Options{
+				Masker: protected,
+				Sandbox: exec.SandboxOptions{
+					Network: settings.Tools.Bwrap.Network,
+					ROBinds: settings.Tools.Bwrap.ROBinds,
+					RWBinds: settings.Tools.Bwrap.RWBinds,
+				},
+			})
+			if err != nil {
+				r.viewExecutorErr = err.Error()
+			} else {
+				r.executor = executor
+			}
+		}
 	}
 	tools := map[string]poo.Tool{}
 	var order []string
@@ -2975,6 +3036,9 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 	core := r.coreFeedSpecs()
 	specs := make([]poo.FeedSpec, 0, r.Feeds.Len()+len(core))
 	for _, spec := range r.Feeds.Specs() {
+		if !spec.TargetsModel() {
+			continue
+		}
 		onIdle, err := onIdleOf(spec.OnIdle)
 		if err != nil {
 			return &Error{
@@ -2992,6 +3056,8 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 		specs = append(specs, poo.FeedSpec{
 			Name:        spec.Name,
 			Description: spec.Description,
+			Kind:        spec.Kind,
+			Target:      slices.Clone(spec.Target),
 			Restart:     spec.Restart,
 			OnIdle:      onIdle,
 			MaxPending:  spec.MaxPending,
@@ -3038,6 +3104,57 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 	}
 	r.Options.Feeds = specs
 	return nil
+}
+
+// ViewFeedsOption returns a session option that activates view-targeted feeds
+// for a negotiated opening without mutating the cached Runtime. When liveState
+// is false or no view feeds are loaded, it returns a no-op option. When the
+// binary has no executor for them, each view feed is added in a pre-faulted
+// state naming the missing executor so the opening still succeeds.
+func (r *Runtime) ViewFeedsOption(liveState bool) poo.Option {
+	if !liveState || r.Feeds == nil {
+		return func(*poo.Options) {}
+	}
+	var specs []poo.FeedSpec
+	lookup := exec.Lookup(r.Env)
+	for _, spec := range r.Feeds.Specs() {
+		if !spec.IsStateView() {
+			continue
+		}
+		if r.executor == nil {
+			errMsg := r.viewExecutorErr
+			if errMsg == "" {
+				errMsg = "this binary links no executor"
+			}
+			specs = append(specs, poo.FeedSpec{
+				Name:        spec.Name,
+				Description: spec.Description,
+				Kind:        poo.FeedKindState,
+				Target:      []string{poo.FeedTargetView},
+				Restart:     spec.Restart,
+				FaultError:  errMsg,
+			})
+			continue
+		}
+		run := feed.StateRunner(spec, r.executor, lookup)
+		specs = append(specs, poo.FeedSpec{
+			Name:        spec.Name,
+			Description: spec.Description,
+			Kind:        poo.FeedKindState,
+			Target:      []string{poo.FeedTargetView},
+			Restart:     spec.Restart,
+			Run: func(ctx context.Context, io poo.FeedIO) error {
+				session := exec.ScopedResolver(io.SessionID, io.Scope)
+				return run(ctx, io.Dir, session, func(data json.RawMessage) error {
+					return io.Emit("", "", nil, data)
+				}, io.Log)
+			},
+		})
+	}
+	if len(specs) == 0 {
+		return func(*poo.Options) {}
+	}
+	return poo.WithFeeds(specs...)
 }
 
 // scopeFields maps a manifest's scope schema onto the core's.

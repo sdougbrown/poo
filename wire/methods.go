@@ -147,7 +147,7 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 			"this process does not serve the %q mode", params.Mode)
 	}
 	obs := &observer{srv: s}
-	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client})
+	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -177,7 +177,7 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 		return nil, invalidParams("the session id is required")
 	}
 	obs := &observer{srv: s}
-	sess, info, err := s.factory.Load(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client})
+	sess, info, err := s.factory.Load(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}

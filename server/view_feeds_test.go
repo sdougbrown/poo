@@ -1,0 +1,552 @@
+package server_test
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/profile"
+	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/tool/bash"
+	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/history"
+	"github.com/sdougbrown/poo/tool/read"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// writeUserFeedsManifest isolates the user config dir and writes a feed
+// manifest into <userConfigDir>/poo/feeds/<filename>.
+func writeUserFeedsManifest(t *testing.T, filename string, feeds map[string]any) string {
+	t.Helper()
+	pootest.IsolateUserConfigDirT(t, t.TempDir())
+	userDir, err := config.UserConfigDir()
+	if err != nil {
+		t.Fatalf("UserConfigDir: %v", err)
+	}
+	feedsDir := filepath.Join(userDir, "feeds")
+	if err := os.MkdirAll(feedsDir, 0o700); err != nil {
+		t.Fatalf("mkdir user feeds dir: %v", err)
+	}
+	body, err := json.Marshal(map[string]any{"version": 1, "feeds": feeds})
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	path := filepath.Join(feedsDir, filename)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	return userDir
+}
+
+func readOnlyTools() map[string]config.ToolFactory {
+	return map[string]config.ToolFactory{
+		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
+		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+	}
+}
+
+func localExecutors() *exec.Registry {
+	reg := bash.NewRegistry()
+	reg.Register("local", func(exec.Options) (exec.Executor, error) { return bash.NewLocal(), nil })
+	return reg
+}
+
+// wireHarness connects a real wire.Serve to an in-process JSON-RPC client and
+// records every line the server writes to the wire stream.
+type wireHarness struct {
+	t              *testing.T
+	inW            *io.PipeWriter
+	outR           *io.PipeReader
+	done           chan error
+	lines          chan string
+	readErr        chan error
+	rawLines       []string
+	highestHintRev int64
+	reqID          int
+	closing        bool
+}
+
+func startWireHarness(t *testing.T, srv *server.Server) *wireHarness {
+	t.Helper()
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	h := &wireHarness{
+		t:       t,
+		inW:     inW,
+		outR:    outR,
+		done:    make(chan error, 1),
+		lines:   make(chan string, 256),
+		readErr: make(chan error, 1),
+	}
+	go func() {
+		h.done <- wire.Serve(wire.Options{
+			In:      inR,
+			Out:     outW,
+			Factory: srv,
+			Build:   protocol.Build{Name: "poo-test", Version: "0.0.1"},
+		})
+		_ = outW.Close()
+	}()
+	go func() {
+		scanner := bufio.NewScanner(outR)
+		scanner.Buffer(make([]byte, 0, 64<<10), 4<<20)
+		for scanner.Scan() {
+			h.lines <- scanner.Text()
+		}
+		h.readErr <- scanner.Err()
+		close(h.lines)
+	}()
+	t.Cleanup(func() {
+		h.close()
+	})
+	return h
+}
+
+func (h *wireHarness) close() {
+	if h.closing {
+		return
+	}
+	h.closing = true
+	_ = h.inW.Close()
+	select {
+	case <-h.done:
+	case <-time.After(5 * time.Second):
+		h.t.Errorf("wire.Serve did not exit after client close")
+	}
+	_ = h.outR.Close()
+}
+
+func (h *wireHarness) recordLine(line string) {
+	h.rawLines = append(h.rawLines, line)
+	var notif struct {
+		Method string `json:"method"`
+		Params struct {
+			Rev int64 `json:"rev"`
+		} `json:"params"`
+	}
+	if json.Unmarshal([]byte(line), &notif) == nil && notif.Method == protocol.MethodSessionLiveStateChanged {
+		if notif.Params.Rev > h.highestHintRev {
+			h.highestHintRev = notif.Params.Rev
+		}
+	}
+}
+
+func (h *wireHarness) call(method string, params any) (json.RawMessage, *protocol.Error) {
+	h.t.Helper()
+	h.reqID++
+	id := h.reqID
+	encodedParams, err := json.Marshal(params)
+	if err != nil {
+		h.t.Fatalf("marshal params for %s: %v", method, err)
+	}
+	reqLine, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      id,
+		"method":  method,
+		"params":  json.RawMessage(encodedParams),
+	})
+	if err != nil {
+		h.t.Fatalf("marshal request %s: %v", method, err)
+	}
+	if _, err := h.inW.Write(append(reqLine, '\n')); err != nil {
+		h.t.Fatalf("write request %s: %v", method, err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case line, ok := <-h.lines:
+			if !ok {
+				h.t.Fatalf("wire closed while waiting for response to %s", method)
+			}
+			h.recordLine(line)
+			var msg struct {
+				ID     *int            `json:"id"`
+				Result json.RawMessage `json:"result"`
+				Error  *protocol.Error `json:"error"`
+			}
+			if err := json.Unmarshal([]byte(line), &msg); err != nil {
+				h.t.Fatalf("invalid JSON from wire: %v: %s", err, line)
+			}
+			if msg.ID != nil && *msg.ID == id {
+				return msg.Result, msg.Error
+			}
+		case <-deadline:
+			h.t.Fatalf("timed out waiting for response to %s", method)
+		}
+	}
+}
+
+func (h *wireHarness) waitLiveState(sessionID string, pred func(protocol.LiveState) bool) protocol.LiveState {
+	h.t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		raw, rerr := h.call(protocol.MethodSessionLiveState, protocol.LiveStateParams{SessionID: sessionID})
+		if rerr != nil {
+			h.t.Fatalf("session/live_state error: %+v", rerr)
+		}
+		var res protocol.LiveStateResult
+		if err := json.Unmarshal(raw, &res); err != nil {
+			h.t.Fatalf("decode LiveStateResult: %v", err)
+		}
+		if pred(res.State) {
+			return res.State
+		}
+		if h.highestHintRev > res.State.Rev {
+			continue
+		}
+		select {
+		case line, ok := <-h.lines:
+			if !ok {
+				h.t.Fatalf("wire closed while waiting for live state")
+			}
+			h.recordLine(line)
+		case <-deadline:
+			h.t.Fatalf("timed out waiting for live state; last feeds: %+v", res.State.Feeds)
+		}
+	}
+}
+
+// TestAViewOnlyBinaryNeedsNoExecutorWithoutNegotiation verifies that a binary
+// with no linked executor builds and opens a session cleanly when only user
+// view feeds exist and the client does not negotiate live_state.
+func TestAViewOnlyBinaryNeedsNoExecutorWithoutNegotiation(t *testing.T) {
+	writeUserFeedsManifest(t, "view.json", map[string]any{
+		"status": map[string]any{
+			"description": "View-only status feed.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
+			"kind":        "state",
+			"target":      "view",
+		},
+	})
+	srv, err := server.New(server.Options{
+		Settings:       servedSettings(t, search.Name, `{"chat":"chat-model"}`),
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      nil,
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New failed for view-only binary without executor: %v", err)
+	}
+	sess, info, err := srv.Create(context.Background(), protocol.CreateParams{
+		Mode: "ephemeral",
+	}, wire.FactoryEnv{LiveState: false})
+	if err != nil {
+		t.Fatalf("Create failed without negotiation: %v", err)
+	}
+	defer func() {
+		_ = sess.Close()
+		_ = info.Release()
+	}()
+	if _, exists := sess.LiveState().Feeds[string(poo.FeedOrigin("status"))]; exists {
+		t.Errorf("view feed was activated on non-negotiated opening: %+v", sess.LiveState().Feeds)
+	}
+}
+
+// TestANegotiatedOpeningWithoutAnExecutorFaultsItsViewFeeds verifies that a
+// negotiated opening on a binary with no executor succeeds with its view feed
+// rows faulted and last_error naming the missing executor, without mutating
+// the cached default runtime.
+func TestANegotiatedOpeningWithoutAnExecutorFaultsItsViewFeeds(t *testing.T) {
+	writeUserFeedsManifest(t, "view.json", map[string]any{
+		"status": map[string]any{
+			"description": "View-only status feed.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
+			"kind":        "state",
+			"target":      "view",
+		},
+	})
+	srv, err := server.New(server.Options{
+		Settings:       servedSettings(t, search.Name, `{"chat":"chat-model"}`),
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      nil,
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New failed: %v", err)
+	}
+
+	sess, info, err := srv.Create(context.Background(), protocol.CreateParams{
+		Mode: "ephemeral",
+	}, wire.FactoryEnv{LiveState: true})
+	if err != nil {
+		t.Fatalf("negotiated Create failed without executor: %v", err)
+	}
+	defer func() {
+		_ = sess.Close()
+		_ = info.Release()
+	}()
+
+	row, ok := sess.LiveState().Feeds[string(poo.FeedOrigin("status"))]
+	if !ok {
+		t.Fatalf("expected faulted view feed row in live state, got %+v", sess.LiveState().Feeds)
+	}
+	if row.Status != "faulted" {
+		t.Errorf("row.Status = %q, want \"faulted\"", row.Status)
+	}
+	if !strings.Contains(strings.ToLower(row.LastError), "executor") {
+		t.Errorf("row.LastError = %q, want it to name the missing executor", row.LastError)
+	}
+	if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
+		t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
+	}
+
+	// Verify the cached default runtime was not mutated by the negotiated opening.
+	sess2, info2, err := srv.Create(context.Background(), protocol.CreateParams{
+		Mode: "ephemeral",
+	}, wire.FactoryEnv{LiveState: false})
+	if err != nil {
+		t.Fatalf("second non-negotiated Create failed: %v", err)
+	}
+	defer func() {
+		_ = sess2.Close()
+		_ = info2.Release()
+	}()
+	if _, exists := sess2.LiveState().Feeds[string(poo.FeedOrigin("status"))]; exists {
+		t.Errorf("cached default runtime leaked view feed into non-negotiated opening")
+	}
+}
+
+// TestAViewFeedRunsWhenNegotiated verifies that an executor-linked binary with
+// no model-facing command tools discovers settings and a mixed manifest, runs
+// the view feed when live_state is negotiated, and leaves it off when not.
+func TestAViewFeedRunsWhenNegotiated(t *testing.T) {
+	t.Setenv(config.EnvSettings, "")
+	t.Setenv("POO_TEST_KEY", "test-key")
+	userDir := writeUserFeedsManifest(t, "mixed.json", map[string]any{
+		"status": map[string]any{
+			"description": "View-only status.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"branch":"main","dirty":true}}\n'; exec sleep 60`},
+			"kind":        "state",
+			"target":      "view",
+		},
+		"alerts": map[string]any{
+			"description": "Model-facing alerts.",
+			"command":     []string{"/bin/sh", "-c", `exec sleep 60`},
+			"kind":        "messages",
+			"target":      "model",
+		},
+	})
+	settingsYAML := `version: 1
+profile: search
+session:
+  mode: ephemeral
+endpoints:
+  grace:
+    endpoint: http://grace:4000/v1
+    api_key_env: POO_TEST_KEY
+models:
+  chat-model:
+    endpoint: grace
+    model_id: chat-model
+    api: chat_completions
+    tools_mode: native
+    ops: [chat]
+    inputs: [text]
+    context_limit: 32768
+roles:
+  chat: chat-model
+`
+	if err := os.WriteFile(filepath.Join(userDir, "settings.yaml"), []byte(settingsYAML), 0o600); err != nil {
+		t.Fatalf("write user settings.yaml: %v", err)
+	}
+	workDir := t.TempDir()
+	settingsPath, err := config.FindSettings("", workDir)
+	if err != nil {
+		t.Fatalf("config.FindSettings: %v", err)
+	}
+	if settingsPath == "" {
+		t.Fatalf("config.FindSettings did not discover settings.yaml in %s", userDir)
+	}
+	loaded, err := config.Load(settingsPath)
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+
+	srv, err := server.New(server.Options{
+		Settings:       loaded,
+		WorkingDir:     workDir,
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      localExecutors(),
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+
+	// Negotiated wire client: view feed runs and emits immediately.
+	h := startWireHarness(t, srv)
+	_, rerr := h.call(protocol.MethodInitialize, protocol.InitializeParams{
+		ProtocolVersions: []int{protocol.Version},
+		Client: protocol.Client{
+			Name:         "test-tui",
+			Version:      "0.1",
+			Capabilities: protocol.ClientCapabilities{LiveState: true},
+		},
+	})
+	if rerr != nil {
+		t.Fatalf("initialize: %+v", rerr)
+	}
+	rawCreate, rerr := h.call(protocol.MethodSessionCreate, protocol.CreateParams{
+		Mode:       "ephemeral",
+		WorkingDir: workDir,
+	})
+	if rerr != nil {
+		t.Fatalf("session/create: %+v", rerr)
+	}
+	var created protocol.SessionInfo
+	if err := json.Unmarshal(rawCreate, &created); err != nil {
+		t.Fatalf("decode CreateResult: %v", err)
+	}
+	id := string(poo.FeedOrigin("status"))
+	state := h.waitLiveState(created.SessionID, func(l protocol.LiveState) bool {
+		row, ok := l.Feeds[id]
+		return ok && row.ValueRev >= 1
+	})
+	row := state.Feeds[id]
+	if string(row.Value) != `{"branch":"main","dirty":true}` {
+		t.Errorf("status value = %s, want {\"branch\":\"main\",\"dirty\":true}", string(row.Value))
+	}
+	if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
+		t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
+	}
+
+	// Non-negotiated opening on the same server: view feed does not run.
+	sessNoNeg, infoNoNeg, err := srv.Create(context.Background(), protocol.CreateParams{
+		Mode: "ephemeral",
+	}, wire.FactoryEnv{LiveState: false})
+	if err != nil {
+		t.Fatalf("non-negotiated Create: %v", err)
+	}
+	defer func() {
+		_ = sessNoNeg.Close()
+		_ = infoNoNeg.Release()
+	}()
+	if _, exists := sessNoNeg.LiveState().Feeds[id]; exists {
+		t.Errorf("view feed ran on non-negotiated opening")
+	}
+	if _, exists := sessNoNeg.LiveState().Feeds[string(poo.FeedOrigin("alerts"))]; !exists {
+		t.Errorf("model feed 'alerts' missing on non-negotiated opening")
+	}
+}
+
+// TestAStateFeedValueReachesLiveStateAndNoLog verifies that a state feed's
+// value reaches live state and never appears in the event log, the wire
+// notification stream, or the session record log.
+func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
+	const sentinel = "view-secret-42"
+	writeUserFeedsManifest(t, "state.json", map[string]any{
+		"status": map[string]any{
+			"description": "View-only status.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"sentinel":"` + sentinel + `"}}\n'; exec sleep 60`},
+			"kind":        "state",
+			"target":      "view",
+		},
+	})
+	sessionDir := t.TempDir()
+	workDir := t.TempDir()
+	settings := servedSettings(t, search.Name, `{"chat":"chat-model"}`)
+	mode := "logged"
+	settings.Session.Mode = &mode
+	settings.Session.Dir = &sessionDir
+
+	srv, err := server.New(server.Options{
+		Settings:       settings,
+		WorkingDir:     workDir,
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      localExecutors(),
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+
+	h := startWireHarness(t, srv)
+	_, rerr := h.call(protocol.MethodInitialize, protocol.InitializeParams{
+		ProtocolVersions: []int{protocol.Version},
+		Client: protocol.Client{
+			Name:         "test-tui",
+			Version:      "0.1",
+			Capabilities: protocol.ClientCapabilities{LiveState: true},
+		},
+	})
+	if rerr != nil {
+		t.Fatalf("initialize: %+v", rerr)
+	}
+	rawCreate, rerr := h.call(protocol.MethodSessionCreate, protocol.CreateParams{
+		Mode:       "logged",
+		WorkingDir: workDir,
+		SessionDir: sessionDir,
+	})
+	if rerr != nil {
+		t.Fatalf("session/create: %+v", rerr)
+	}
+	var created protocol.SessionInfo
+	if err := json.Unmarshal(rawCreate, &created); err != nil {
+		t.Fatalf("decode SessionInfo: %v", err)
+	}
+	id := string(poo.FeedOrigin("status"))
+	state := h.waitLiveState(created.SessionID, func(l protocol.LiveState) bool {
+		row, ok := l.Feeds[id]
+		return ok && row.ValueRev >= 1
+	})
+	if !strings.Contains(string(state.Feeds[id].Value), sentinel) {
+		t.Fatalf("live state value = %s, want sentinel %q", string(state.Feeds[id].Value), sentinel)
+	}
+	if _, rerr := h.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: created.SessionID}); rerr != nil {
+		t.Fatalf("session/close: %+v", rerr)
+	}
+	h.close()
+
+	// Check the wire log: no notification (event or hint) may contain the state value.
+	for _, line := range h.rawLines {
+		var envelope struct {
+			Method string `json:"method"`
+		}
+		_ = json.Unmarshal([]byte(line), &envelope)
+		if envelope.Method != "" && strings.Contains(line, sentinel) {
+			t.Errorf("wire notification (%s) leaked state value: %s", envelope.Method, line)
+		}
+	}
+
+	// Check the record log on disk: no file in sessionDir may contain the state value.
+	err = filepath.WalkDir(sessionDir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, rerr := os.ReadFile(path)
+		if rerr != nil {
+			return rerr
+		}
+		if strings.Contains(string(data), sentinel) {
+			t.Errorf("record log file %s leaked state value", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walking sessionDir: %v", err)
+	}
+}

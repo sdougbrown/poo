@@ -522,7 +522,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	// Factory configuration (prompt overrides and decider) runs before
 	// session construction finishes so no producer starts and no baseline
 	// publishes before configuration succeeds.
-	createOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	createOpts := []poo.Option{poo.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
 	if params.PromptOverrides != nil {
 		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
 		if err != nil {
@@ -647,7 +647,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// The header records the decider the session ran with, which may
 	// override the settings' default. Resolve it before construction so
 	// no producer or auto-resume starts if this build cannot build it.
-	resumeOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	resumeOpts := []poo.Option{poo.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
 	if role := meta.Roles.Decider; role != nil && role.Name != "" {
 		if runtime.Options.Decider == nil || runtime.Options.DeciderModel.Name != role.Name {
 			deciderModel, decider, err := runtime.DeciderFor(role.Name)
