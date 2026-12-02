@@ -43,6 +43,7 @@ func TestSleepWaitGuard(t *testing.T) {
 		{name: "summed args at threshold", command: "sleep 10 5", env: withJobs, refuse: true},
 		{name: "bin sleep", command: "/bin/sleep 20", env: withJobs, refuse: true},
 		{name: "usr bin sleep", command: "/usr/bin/sleep 20", env: withJobs, refuse: true},
+		{name: "env prefix", command: "FOO=1 sleep 60", env: withJobs, refuse: true},
 		{name: "double quoted arg", command: `sleep "30"`, env: withJobs, refuse: true},
 		{name: "single quoted arg", command: `sleep '30'`, env: withJobs, refuse: true},
 		{name: "semicolon poll", command: "sleep 540; tail -n 50 /tmp/build.log", env: withJobs, refuse: true},
