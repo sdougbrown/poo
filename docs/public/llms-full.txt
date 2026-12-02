@@ -4482,7 +4482,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 
 | Method | Purpose | Key behavior |
 |---|---|---|
-| `session/create` | Create a new session | Requires `working_dir`. Optional `mode` must be in the handshake's `capabilities.persistence`. Response is queued before the event observer attaches, so no event arrives before the client learns `session_id`. |
+| `session/create` | Create a new session | Requires `working_dir`. Optional `mode` must be in the handshake's `capabilities.persistence`. Response is queued before the event observer attaches, so no event arrives before the client learns `session_id`. Returns `lease_lost` if the store lease is lost before activation begins. |
 | `session/load` | Open a recorded session | Requires `session_id`. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. Returns `lease_lost` if the store lease is lost before activation begins. |
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
 | `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |

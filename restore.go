@@ -218,6 +218,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// does. The session-start hooks are still dropped below: the
 	// records hold the messages they appended.
 	opts.Prompt = slices.Clone(opts.Prompt)
+	opts.withPrompt = slices.Clone(opts.withPrompt)
 	for _, fn := range fns {
 		if fn != nil {
 			fn(&opts)

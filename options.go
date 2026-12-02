@@ -141,7 +141,7 @@ func WithObserver(o Observer) Option {
 // takes the whole thing over.
 func WithPrompt(edit func(*prompt.Builder)) Option {
 	return func(opts *Options) {
-		opts.Prompt = append(opts.Prompt, edit)
+		opts.withPrompt = append(opts.withPrompt, edit)
 	}
 }
 

@@ -477,6 +477,7 @@ func TestARefusedResumeStartsNoContinuationEffects(t *testing.T) {
 
 	t.Run("refused", func(t *testing.T) {
 		var subFeedStarted atomic.Bool
+		obs := newOpenObserver()
 		tr := pootest.NewTransport(pootest.Turn{Text: "should not run"})
 		baseSink := &recordingSink{}
 		sink := &refusingSink{
@@ -487,6 +488,7 @@ func TestARefusedResumeStartsNoContinuationEffects(t *testing.T) {
 		opts := restoreOptions(t, tr, sink)
 
 		sess, _, err := poo.Restore(opts, []poo.Record{header("s1")},
+			poo.WithObserver(obs),
 			poo.WithContinuation(makePlan()),
 			poo.WithAutoResume(false),
 			poo.WithFeeds(poo.FeedSpec{
@@ -541,10 +543,13 @@ func TestARefusedResumeStartsNoContinuationEffects(t *testing.T) {
 		if _, ok := snap.Feeds[string(poo.FeedOrigin("alerts"))]; ok {
 			t.Errorf("optional feed row present in live state despite refused run.resumed: %+v", snap.Feeds)
 		}
-		// Close joins any started feed or run goroutines before checking
-		// runner/transport side effects.
+		// Close joins any started feed or run goroutines and drains observers
+		// before checking observer, runner, and transport side effects.
 		if err := sess.Close(); err != nil {
 			t.Fatalf("Close failed: %v", err)
+		}
+		if got := obs.count(poo.EventInputDropped); got != 0 {
+			t.Errorf("input.dropped observer events = %d, want 0 (in-1 must not have been requeued before run.resumed)", got)
 		}
 		if subFeedStarted.Load() {
 			t.Error("optional feed subscription started despite refused run.resumed")

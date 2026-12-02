@@ -657,6 +657,7 @@ type Options struct {
 	// the order they were added, after the core's own sections and the
 	// tools' sections are in it. A mutation that is nil is skipped.
 	Prompt     []func(*prompt.Builder)
+	withPrompt []func(*prompt.Builder)
 	loadPrompt func(dir string) ([]func(*prompt.Builder), error)
 	// SessionAttach starts the subsystems a live session owns beyond
 	// its tools and feeds: the MCP servers its profile selected, say.
@@ -833,6 +834,7 @@ type Options struct {
 // fail later in a way that is much harder to see.
 func New(opts Options, fns ...Option) (*Session, error) {
 	opts.Prompt = slices.Clone(opts.Prompt)
+	opts.withPrompt = slices.Clone(opts.withPrompt)
 	for _, fn := range fns {
 		if fn != nil {
 			fn(&opts)
@@ -990,20 +992,27 @@ func constructSession(opts Options) (*Session, error) {
 
 	// The prompt is assembled from the sections the core and the
 	// consumer put in the builder. The job tools are registered by
-	// now, so their own sections are in it too. It renders here, once:
-	// every value a template reads is known, so a loaded file that
-	// cannot render fails the session and not a run.
+	// now, so their own sections are in it too. The family start
+	// warning is recorded before WithPrompt overrides apply so every
+	// start-warning source flows through StartWarnings. It renders
+	// here, once: every value a template reads is known, so a loaded
+	// file that cannot render fails the session and not a run.
 	s.promptBuilder = buildPrompt(&s.opts)
 	s.promptVariant = s.opts.PromptVariant
-	if err := s.renderPromptLocked(); err != nil {
-		return nil, &ErrSessionInit{Cause: err}
-	}
 	// The family guidance is a profile's opt-in, and the section rides
 	// the variant the session starts in: the family's own warning says
 	// when it cannot follow, and the session carries it for the caller
 	// that presents the session.
 	if warning, ok := prompt.FamilyWarning(s.promptBuilder, s.promptVariant); ok {
 		s.startWarnings = []string{warning}
+	}
+	for _, edit := range s.opts.withPrompt {
+		if edit != nil {
+			edit(s.promptBuilder)
+		}
+	}
+	if err := s.renderPromptLocked(); err != nil {
+		return nil, &ErrSessionInit{Cause: err}
 	}
 
 	// The observers start before anything can emit an event, and the
