@@ -1,0 +1,218 @@
+package feed_test
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo/feed"
+)
+
+func TestUnsupportedFeedCombinationsAreRefused(t *testing.T) {
+	refused := []struct {
+		name  string
+		entry map[string]any
+		want  string
+	}{
+		{
+			name:  "messages_to_view",
+			entry: map[string]any{"command": []string{"true"}, "kind": "messages", "target": "view"},
+			want:  "not supported yet",
+		},
+		{
+			name:  "default_kind_to_view",
+			entry: map[string]any{"command": []string{"true"}, "target": "view"},
+			want:  "not supported yet",
+		},
+		{
+			name:  "messages_to_both",
+			entry: map[string]any{"command": []string{"true"}, "kind": "messages", "target": []string{"model", "view"}},
+			want:  "not supported yet",
+		},
+		{
+			name:  "state_to_model",
+			entry: map[string]any{"command": []string{"true"}, "kind": "state", "target": "model"},
+			want:  "not supported yet",
+		},
+		{
+			name:  "state_to_default_target",
+			entry: map[string]any{"command": []string{"true"}, "kind": "state"},
+			want:  "not supported yet",
+		},
+		{
+			name:  "state_to_both",
+			entry: map[string]any{"command": []string{"true"}, "kind": "state", "target": []string{"model", "view"}},
+			want:  "not supported yet",
+		},
+		{
+			name:  "unknown_kind",
+			entry: map[string]any{"command": []string{"true"}, "kind": "events"},
+			want:  "kind",
+		},
+		{
+			name:  "unknown_target_string",
+			entry: map[string]any{"command": []string{"true"}, "target": "stderr"},
+			want:  "target",
+		},
+		{
+			name:  "empty_target_list",
+			entry: map[string]any{"command": []string{"true"}, "target": []string{}},
+			want:  "target",
+		},
+		{
+			name:  "duplicate_target",
+			entry: map[string]any{"command": []string{"true"}, "kind": "state", "target": []string{"view", "view"}},
+			want:  "target",
+		},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := feed.Load(writeManifest(t, map[string]any{"probe": tc.entry}))
+			if err == nil {
+				t.Fatalf("feed.Load accepted %s, want refusal", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want substring %q", err.Error(), tc.want)
+			}
+		})
+	}
+
+	// Supported v1 combinations load with normalized kind and target.
+	set, err := feed.Load(writeManifest(t, map[string]any{
+		"default-model":  map[string]any{"command": []string{"true"}},
+		"explicit-model": map[string]any{"command": []string{"true"}, "kind": "messages", "target": "model"},
+		"view-string":    map[string]any{"command": []string{"true"}, "kind": "state", "target": "view"},
+		"view-list":      map[string]any{"command": []string{"true"}, "kind": "state", "target": []string{"view"}},
+	}))
+	if err != nil {
+		t.Fatalf("feed.Load failed for supported combinations: %v", err)
+	}
+	byName := map[string]feed.Spec{}
+	for _, spec := range set.Specs() {
+		byName[spec.Name] = spec
+	}
+	for _, name := range []string{"default-model", "explicit-model"} {
+		spec := byName[name]
+		if spec.Kind != feed.KindMessages || !slices.Equal(spec.Target, []string{feed.TargetModel}) {
+			t.Errorf("%s: got kind=%q target=%v, want messages/[model]", name, spec.Kind, spec.Target)
+		}
+	}
+	for _, name := range []string{"view-string", "view-list"} {
+		spec := byName[name]
+		if spec.Kind != feed.KindState || !slices.Equal(spec.Target, []string{feed.TargetView}) {
+			t.Errorf("%s: got kind=%q target=%v, want state/[view]", name, spec.Kind, spec.Target)
+		}
+	}
+}
+
+func TestStateFeedManifestKeysAreChecked(t *testing.T) {
+	// Every allowed key on a state->view feed is accepted.
+	allowed := map[string]any{
+		"description": "Live git status for the view.",
+		"command":     []string{"git-status-feed"},
+		"env":         map[string]any{"FOO": "bar", "SESSION": "session:id"},
+		"restart":     true,
+		"kind":        "state",
+		"target":      "view",
+	}
+	if _, err := feed.Load(writeManifest(t, map[string]any{"status": allowed})); err != nil {
+		t.Fatalf("feed.Load refused valid state->view manifest: %v", err)
+	}
+
+	// Each model-only key is refused on state->view, even when set to a zero value.
+	refused := []struct {
+		name  string
+		key   string
+		value any
+	}{
+		{"optional_true", "optional", true},
+		{"optional_false", "optional", false},
+		{"scope", "scope", map[string]any{"repo": map[string]any{"type": "string"}}},
+		{"filter_command", "filter", map[string]any{"command": []string{"cat"}}},
+		{"filter_question", "filter", map[string]any{"question": "important?", "min_no_probability": 0.8}},
+		{"on_idle_wake", "on_idle", "wake"},
+		{"on_idle_empty", "on_idle", ""},
+		{"max_pending_positive", "max_pending", 5},
+		{"max_pending_zero", "max_pending", 0},
+	}
+	for _, tc := range refused {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := map[string]any{
+				"command": []string{"git-status-feed"},
+				"kind":    "state",
+				"target":  "view",
+				tc.key:    tc.value,
+			}
+			_, err := feed.Load(writeManifest(t, map[string]any{"status": entry}))
+			if err == nil {
+				t.Fatalf("feed.Load accepted state->view feed with %q", tc.key)
+			}
+			if !strings.Contains(err.Error(), tc.key) {
+				t.Errorf("error = %q, want it to name %q", err.Error(), tc.key)
+			}
+		})
+	}
+}
+
+func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
+	userDir := writeManifest(t, map[string]any{
+		"user-view": map[string]any{
+			"command": []string{"true"},
+			"kind":    "state",
+			"target":  "view",
+		},
+		"user-model": map[string]any{
+			"command": []string{"true"},
+		},
+	})
+	otherDir := writeManifest(t, map[string]any{
+		"project-view": map[string]any{
+			"command": []string{"true"},
+			"kind":    "state",
+			"target":  "view",
+		},
+		"project-model": map[string]any{
+			"command": []string{"true"},
+		},
+	})
+	otherFile := filepath.Join(otherDir, "feeds.json")
+
+	set, warnings, err := feed.LoadFrom(userDir, otherDir)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom failed: %v", err)
+	}
+	var names []string
+	for _, spec := range set.Specs() {
+		names = append(names, spec.Name)
+	}
+	wantNames := []string{"project-model", "user-model", "user-view"}
+	if !slices.Equal(names, wantNames) {
+		t.Fatalf("loaded feeds = %v, want %v", names, wantNames)
+	}
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %v, want 1 warning", warnings)
+	}
+	if !strings.Contains(warnings[0], otherFile) || !strings.Contains(warnings[0], "project-view") {
+		t.Errorf("warning %q does not name file %q and feed %q", warnings[0], otherFile, "project-view")
+	}
+
+	// A view feed outside the user directory with the same name as a user feed
+	// is skipped before merging and does not collide.
+	dupDir := t.TempDir()
+	dupFile := filepath.Join(dupDir, "dup.json")
+	if err := os.WriteFile(dupFile, []byte(`{"version":1,"feeds":{"user-view":{"command":["true"],"kind":"state","target":"view"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, warnings, err = feed.LoadFrom(userDir, dupFile)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom failed on shadowed out-of-dir view feed: %v", err)
+	}
+	if !set.Has("user-view") || !set.Has("user-model") {
+		t.Fatalf("expected user feeds to remain loaded, got %+v", set.Specs())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], dupFile) {
+		t.Errorf("warnings = %v, want warning naming %q", warnings, dupFile)
+	}
+}

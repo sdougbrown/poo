@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +54,18 @@ const (
 	// OnIdleHold queues a feed input and leaves it held until a run is
 	// already going.
 	OnIdleHold = "hold"
+)
+
+// The kinds and targets a feed's manifest may name.
+const (
+	// KindMessages is a feed that emits discrete messages. It is the default.
+	KindMessages = "messages"
+	// KindState is a feed that publishes a current JSON value.
+	KindState = "state"
+	// TargetModel directs a feed's output to the model. It is the default.
+	TargetModel = "model"
+	// TargetView directs a feed's output to the view's live state.
+	TargetView = "view"
 )
 
 // manifestVersion is the feed manifest version this package loads.
@@ -116,6 +129,27 @@ type Spec struct {
 	// Filter is the manifest's optional delivery screen. The config
 	// layer applies it to each emitted record; the runner ignores it.
 	Filter *Filter
+	// Kind is what the feed produces: KindMessages (default) or KindState.
+	Kind string
+	// Target is who the feed's output is for: TargetModel (default),
+	// TargetView, or both.
+	Target []string
+}
+
+// TargetsModel reports whether the feed's output is directed to the model.
+// A spec with no target defaults to TargetModel.
+func (s Spec) TargetsModel() bool {
+	return len(s.Target) == 0 || slices.Contains(s.Target, TargetModel)
+}
+
+// TargetsView reports whether the feed's output is directed to the view.
+func (s Spec) TargetsView() bool {
+	return slices.Contains(s.Target, TargetView)
+}
+
+// IsStateView reports whether the feed is a view-only state feed.
+func (s Spec) IsStateView() bool {
+	return s.Kind == KindState && s.TargetsView() && !s.TargetsModel()
 }
 
 // Filter is a feed's delivery screen: the one place a feed's records are
@@ -215,6 +249,65 @@ func Load(paths ...string) (*Set, error) {
 	return &Set{specs: specs}, nil
 }
 
+// LoadFrom reads feed manifests from userDir (when non-empty) and otherPaths,
+// enforcing provenance before merging: view-targeted feeds load only from
+// userDir, and any view-targeted entry discovered in otherPaths is skipped
+// with a warning naming the file while model-targeted entries in the same
+// file still load.
+func LoadFrom(userDir string, otherPaths ...string) (*Set, []string, error) {
+	var userFiles []string
+	if userDir != "" {
+		var err error
+		userFiles, err = manifest.Discover(userDir)
+		if err != nil {
+			return nil, nil, fmt.Errorf("feed manifests: %w", err)
+		}
+	}
+	var otherFiles []string
+	if len(otherPaths) > 0 {
+		var err error
+		otherFiles, err = manifest.Discover(otherPaths...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("feed manifests: %w", err)
+		}
+	}
+	defined := map[string]string{}
+	var specs []Spec
+	var warnings []string
+	for _, file := range userFiles {
+		fileSpecs, err := readFile(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, spec := range fileSpecs {
+			if first, dup := defined[spec.Name]; dup {
+				return nil, nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
+			}
+			defined[spec.Name] = file
+			specs = append(specs, spec)
+		}
+	}
+	for _, file := range otherFiles {
+		fileSpecs, err := readFile(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, spec := range fileSpecs {
+			if spec.TargetsView() {
+				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, file))
+				continue
+			}
+			if first, dup := defined[spec.Name]; dup {
+				return nil, nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
+			}
+			defined[spec.Name] = file
+			specs = append(specs, spec)
+		}
+	}
+	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
+	return &Set{specs: specs}, warnings, nil
+}
+
 // Len is the number of loaded feeds.
 func (s *Set) Len() int {
 	if s == nil {
@@ -248,6 +341,7 @@ func (s *Set) Specs() []Spec {
 		spec.Command = append([]string(nil), spec.Command...)
 		spec.Env = append([]cliregistry.EnvBinding(nil), spec.Env...)
 		spec.Scope = append([]ScopeField(nil), spec.Scope...)
+		spec.Target = append([]string(nil), spec.Target...)
 		if spec.Filter != nil {
 			filter := *spec.Filter
 			filter.Command = append([]string(nil), spec.Filter.Command...)
@@ -277,6 +371,8 @@ type body struct {
 	Filter      *Filter                    `json:"filter"`
 	Optional    bool                       `json:"optional"`
 	Scope       map[string]scopeFieldEntry `json:"scope"`
+	Kind        string                     `json:"kind"`
+	Target      json.RawMessage            `json:"target"`
 }
 
 // scopeFieldEntry is one field of a feed's scope schema, as the manifest
@@ -333,6 +429,29 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 	}
 	if len(b.Command) == 0 {
 		return Spec{}, fmt.Errorf("feed manifest %s: feed %q has an empty command", path, name)
+	}
+	kind := b.Kind
+	if kind == "" {
+		kind = KindMessages
+	}
+	switch kind {
+	case KindMessages, KindState:
+	default:
+		return Spec{}, fmt.Errorf("feed manifest %s: feed %q has a kind %q, want %q or %q", path, name, kind, KindMessages, KindState)
+	}
+	target, err := readTarget(path, name, b.Target)
+	if err != nil {
+		return Spec{}, err
+	}
+	isMessagesModel := kind == KindMessages && slices.Equal(target, []string{TargetModel})
+	isStateView := kind == KindState && slices.Equal(target, []string{TargetView})
+	if !isMessagesModel && !isStateView {
+		return Spec{}, fmt.Errorf("feed manifest %s: feed %q: kind %q with target %s is not supported yet", path, name, kind, formatTargets(target))
+	}
+	if isStateView {
+		if err := checkStateViewKeys(path, name, raw); err != nil {
+			return Spec{}, err
+		}
 	}
 	switch b.OnIdle {
 	case "", OnIdleWake, OnIdleHold:
@@ -391,7 +510,69 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 		Optional:    b.Optional,
 		Scope:       scope,
 		Filter:      b.Filter,
+		Kind:        kind,
+		Target:      target,
 	}, nil
+}
+
+// readTarget decodes a feed's target field: a single string ("model" or "view")
+// or a non-empty list of distinct targets. When omitted, target defaults to
+// ["model"].
+func readTarget(path, name string, raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{TargetModel}, nil
+	}
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		if single != TargetModel && single != TargetView {
+			return nil, fmt.Errorf("feed manifest %s: feed %q has a target %q, want %q or %q", path, name, single, TargetModel, TargetView)
+		}
+		return []string{single}, nil
+	}
+	var list []string
+	if err := json.Unmarshal(raw, &list); err == nil {
+		if len(list) == 0 {
+			return nil, fmt.Errorf("feed manifest %s: feed %q has an empty target list", path, name)
+		}
+		seen := make(map[string]bool, len(list))
+		for _, item := range list {
+			if item != TargetModel && item != TargetView {
+				return nil, fmt.Errorf("feed manifest %s: feed %q has a target %q, want %q or %q", path, name, item, TargetModel, TargetView)
+			}
+			if seen[item] {
+				return nil, fmt.Errorf("feed manifest %s: feed %q lists target %q more than once", path, name, item)
+			}
+			seen[item] = true
+		}
+		return list, nil
+	}
+	return nil, fmt.Errorf("feed manifest %s: feed %q has an invalid target: want %q, %q, or a list of them", path, name, TargetModel, TargetView)
+}
+
+// formatTargets formats a target list for error messages.
+func formatTargets(targets []string) string {
+	if len(targets) == 1 {
+		return fmt.Sprintf("%q", targets[0])
+	}
+	return fmt.Sprintf("[%s]", strings.Join(targets, ", "))
+}
+
+// stateViewRefusedKeys are the model-only manifest keys refused on a
+// state->view feed even when set to a zero value.
+var stateViewRefusedKeys = []string{"optional", "scope", "filter", "on_idle", "max_pending"}
+
+// checkStateViewKeys refuses model-only keys on a state->view manifest entry.
+func checkStateViewKeys(path, name string, raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("feed manifest %s: feed %q: %w", path, name, err)
+	}
+	for _, key := range stateViewRefusedKeys {
+		if _, present := fields[key]; present {
+			return fmt.Errorf("feed manifest %s: feed %q: state feed targeting view does not accept %q", path, name, key)
+		}
+	}
+	return nil
 }
 
 // ValidateFilter validates a feed's filter.
