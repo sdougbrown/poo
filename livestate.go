@@ -995,15 +995,8 @@ func (s *Session) publishResultLocked(result jobResult, state string) {
 	tx.commitLocked()
 }
 
-// stageFeedLocked stages one feed's row. The caller holds s.mu.
-//
-// The value fields are left to the value staging that owns them, so a row
-// written here keeps the value the feed already carries.
-func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
-	if f == nil {
-		return
-	}
-	id := string(f.origin)
+// liveFeedOf builds the live-state feed row's own fields from a feed instance.
+func liveFeedOf(f *feedState) LiveFeed {
 	row := LiveFeed{
 		Name:      f.name,
 		Scope:     liveScope(f.scope),
@@ -1014,6 +1007,19 @@ func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
 	if !f.restartAt.IsZero() {
 		row.RestartAt = f.restartAt.UTC().Format(time.RFC3339Nano)
 	}
+	return row
+}
+
+// stageFeedLocked stages one feed's row. The caller holds s.mu.
+//
+// The value fields are left to the value staging that owns them, so a row
+// written here keeps the value the feed already carries.
+func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
+	if f == nil {
+		return
+	}
+	id := string(f.origin)
+	row := liveFeedOf(f)
 	tx.stage(func(state *LiveState) {
 		existing := state.Feeds[id]
 		existing.Name = row.Name
@@ -1536,14 +1542,23 @@ func (b *eventBus) setCommitHook(fn func(*LiveState)) func() {
 	}
 }
 
-// seedLiveState publishes the opening baseline as revision 1.
+// baselineInfo carries the restore-only facts that join the opening baseline.
+type baselineInfo struct {
+	// interrupted are the runs the restore found interrupted.
+	interrupted []string
+	// lastCompaction is the last installed compaction record, or nil when none
+	// was installed.
+	lastCompaction *CompactionRecord
+}
+
+// publishBaseline publishes the opening baseline once as revision 1 at the end
+// of construction, before any driver, feed producer, or recovery action starts.
 //
-// The baseline is the identity, the model and the context limit the session
-// was built with. It is published before the bus takes an observer and before
-// anything can emit an event or start work, so the first pull a client makes
-// returns it, and nothing it carries can be a lie about a change that has not
-// happened yet.
-func (s *Session) seedLiveState() {
+// Nothing publishes a live-state revision during construction, so stepping from
+// the bus's current revision produces revision 1 and exposes any stray
+// construction-time publish immediately.
+func (s *Session) publishBaseline(info baselineInfo) {
+	s.mu.Lock()
 	model := s.opts.Model
 	state := LiveState{
 		Session: LiveSession{
@@ -1554,16 +1569,45 @@ func (s *Session) seedLiveState() {
 			// was built with, whichever persistence mode it was opened in.
 			RecordsDir: s.opts.SessionDir,
 		},
-		Admission: liveAdmissionOpen,
-		Model:     liveModelOf(model, s.opts.ReasoningEffort),
+		Admission:       s.admissionLocked(),
+		InterruptedRuns: slices.Clone(info.interrupted),
+		Feeds:           make(map[string]LiveFeed, len(s.feedOrder)),
+		Model:           liveModelOf(model, s.opts.ReasoningEffort),
 		// The context's limit is the model's, so a reader measures the
 		// session against the window it was opened with before the first
 		// request reports anything.
 		Context: LiveContext{Limit: PromptLimitOf(model.ContextLimit, model.InputLimit)},
-		Rev:     1,
+	}
+	if s.pending != nil {
+		state.Run = &LiveRun{ID: s.pending.RunID, Phase: "pending"}
+	}
+	for _, f := range s.feedOrder {
+		state.Feeds[string(f.origin)] = liveFeedOf(f)
+	}
+	if rec := info.lastCompaction; rec != nil {
+		strategy := rec.Strategy
+		if strategy == "" {
+			strategy = rec.Compaction.Strategy
+		}
+		state.Compaction = &LiveCompaction{
+			At:           rec.TS,
+			Strategy:     strategy,
+			TokensBefore: rec.TokensBefore,
+			TokensAfter:  rec.TokensAfter,
+		}
+		if s.compactedReportPending && rec.TokensAfter > 0 {
+			est := rec.TokensAfter
+			state.Context.InputTokens = &est
+			state.Context.Estimated = true
+		}
 	}
 	state.bound()
 	s.events.mu.Lock()
+	state.Rev = s.events.live.Rev + 1
 	s.events.live = state
+	changed := s.events.liveChanged
+	s.events.liveChanged = make(chan struct{})
 	s.events.mu.Unlock()
+	s.mu.Unlock()
+	close(changed)
 }

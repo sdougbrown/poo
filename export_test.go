@@ -289,3 +289,11 @@ func SetNowForTest(s *Session, fn func() time.Time) {
 func TimerFeedForTest(now func() time.Time, after func(time.Duration) (<-chan time.Time, func())) FeedSpec {
 	return timerFeed(now, after)
 }
+
+// WithConstructionBarrier installs the seam called at the end of construction,
+// after the baseline is published and before activation begins.
+func WithConstructionBarrier(fn func(*Session)) Option {
+	return func(opts *Options) {
+		opts.constructionBarrier = fn
+	}
+}
