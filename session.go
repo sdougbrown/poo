@@ -139,9 +139,10 @@ type Session struct {
 	// closed reports that the session is closing or closed.
 	closed bool
 	// configureMu serializes competing Configure and SetModel calls across
-	// their lock holds and models_changed record writes. A 1-buffered channel
-	// is used so concurrent tests can observe durable blocking under synctest.
-	// Lock order: configureMu -> mu -> events.mu.
+	// their lock holds and models_changed record writes. It is a one-slot
+	// channel rather than a sync.Mutex because a goroutine blocked on a
+	// channel counts as durably blocked under testing/synctest. Lock order:
+	// configureMu -> mu -> events.mu.
 	configureMu chan struct{}
 	// fenced reports that the close has begun: a record write that has
 	// not registered yet is refused, and the close waits for the ones

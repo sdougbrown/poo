@@ -68,7 +68,6 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 		modelChanged *modelSwitchCommit
 		stepErr      error
 	)
-	tx := s.liveTxLocked()
 	if len(cfg.PromptEdits) > 0 {
 		if err := s.setPromptLocked(cfg.PromptEdits...); err != nil {
 			stepErr = err
@@ -94,6 +93,7 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 		s.mu.Lock()
 		if writeErr != nil {
 			result.Reasoning = s.opts.ReasoningEffort
+			tx := s.liveTxLocked()
 			s.stageModelLocked(tx)
 			tx.commitLocked()
 			s.mu.Unlock()
@@ -111,6 +111,9 @@ func (s *Session) Configure(cfg Configuration) (ConfigureResult, error) {
 		}
 	}
 	result.Reasoning = s.opts.ReasoningEffort
+	// The revision is staged in the last lock hold, so it is committed before
+	// that hold ends and carries everything the call applied.
+	tx := s.liveTxLocked()
 	s.stageModelLocked(tx)
 	tx.commitLocked()
 	s.mu.Unlock()
