@@ -1,0 +1,291 @@
+package codegraph_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/tool/codegraph"
+)
+
+func source(t *testing.T, dir, name, text string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func query(t *testing.T, env poo.PrepareEnv, args string) poo.ToolResult {
+	t.Helper()
+	tool := codegraph.New()
+	p, err := tool.Prepare(json.RawMessage(args), env)
+	if err != nil {
+		return poo.ToolResult{Text: err.Error(), IsError: true}
+	}
+	r, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestCodegraphFindsDefsAndDistinguishesKinds(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\ntype Store struct{}\n\nfunc (s *Store) Save() {}\n\nfunc Load() {}\n\nconst StoreLimit = 3\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Store"}`)
+	if got.IsError || !strings.Contains(got.Text, "a.go:3-3 type Store") {
+		t.Fatalf("type def missing: %q", got.Text)
+	}
+	got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Save"}`)
+	if got.IsError || !strings.Contains(got.Text, "method Save") {
+		t.Fatalf("method def missing: %q", got.Text)
+	}
+	got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"StoreLimit"}`)
+	if got.IsError || !strings.Contains(got.Text, "const StoreLimit") {
+		t.Fatalf("const def missing: %q", got.Text)
+	}
+}
+
+func TestCodegraphCallersNamesTheEnclosingFunction(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\nfunc helper() {}\n\nfunc Run() {\n\thelper()\n\thelper()\n}\n\nfunc init() {\n\thelper()\n}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+	if got.IsError || !strings.Contains(got.Text, "call in Run") {
+		t.Fatalf("caller in Run missing: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "call in init") {
+		t.Fatalf("call site in init missing: %q", got.Text)
+	}
+	if strings.Contains(got.Text, "func helper") {
+		t.Fatalf("callers leaked the declaration: %q", got.Text)
+	}
+}
+
+func TestCodegraphRefsSkipTheDeclarationSite(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\ntype T struct{}\n\nfunc use() T { return T{} }\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"T"}`)
+	if got.IsError || strings.Contains(got.Text, "func T") || strings.Contains(got.Text, "type T") {
+		t.Fatalf("refs leaked the declaration: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "ref in use") {
+		t.Fatalf("the use in use is missing: %q", got.Text)
+	}
+}
+
+func TestCodegraphFlagsStringMentions(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\nvar note = \"call helper here\"\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"helper"}`)
+	if got.IsError || !strings.Contains(got.Text, "in string literal") {
+		t.Fatalf("string mention not flagged: %q", got.Text)
+	}
+}
+
+func TestCodegraphDefsReachTreeLanguages(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "m.py", "class Meter:\n    def read(self):\n        return 1\n")
+	source(t, dir, "s.ts", "export function score(n: number): number { return n }\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
+	if got.IsError || !strings.Contains(got.Text, "m.py") || !strings.Contains(got.Text, "class Meter") {
+		t.Fatalf("python class def missing: %q", got.Text)
+	}
+	got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"score"}`)
+	if got.IsError || !strings.Contains(got.Text, "s.ts") || !strings.Contains(got.Text, "function score") {
+		t.Fatalf("ts function def missing: %q", got.Text)
+	}
+}
+
+func TestCodegraphPathNarrowsToOneFile(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\nfunc Target() {}\n")
+	source(t, dir, "b.go", "package app\n\nfunc Target() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Target","path":"a.go"}`)
+	if got.IsError || strings.Contains(got.Text, "b.go") || !strings.Contains(got.Text, "a.go") {
+		t.Fatalf("path filter failed: %q", got.Text)
+	}
+}
+
+func TestCodegraphPreparesLikeTheFileTools(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "secret.go", "package app\n\nfunc Hidden() {}\n")
+	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(dir, "secret.go")}}
+	got := query(t, env, `{"verb":"defs","symbol":"Hidden"}`)
+	if got.IsError || strings.Contains(got.Text, "func Hidden") {
+		t.Fatalf("protected file searched: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "protected file skipped") {
+		t.Fatalf("protected skip not disclosed: %q", got.Text)
+	}
+	if got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"nope","symbol":"x"}`); !got.IsError {
+		t.Fatalf("bad verb accepted: %q", got.Text)
+	}
+	if got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs"}`); !got.IsError {
+		t.Fatalf("missing symbol accepted: %q", got.Text)
+	}
+}
+
+func TestCodegraphBadArgsAreRejected(t *testing.T) {
+	dir := t.TempDir()
+	if got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"x","extra":1}`); !got.IsError {
+		t.Fatalf("unknown argument accepted: %q", got.Text)
+	}
+}
+
+func TestCodegraphReviewPins(t *testing.T) {
+	t.Run("maxRowsCutDisclosed", func(t *testing.T) {
+		dir := t.TempDir()
+		var b strings.Builder
+		b.WriteString("package app\n")
+		for i := 0; i < 70; i++ {
+			fmt.Fprintf(&b, "func F%d() { helper() }\n", i)
+		}
+		source(t, dir, "many.go", b.String())
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+		rows := strings.Count(got.Text, "\n")
+		if rows > 60 {
+			t.Fatalf("rows exceed the cap: %d", rows)
+		}
+		if !strings.Contains(got.Text, "first 60 shown") {
+			t.Fatalf("cut not disclosed: %q", got.Text[:120])
+		}
+	})
+	t.Run("selectorCallIsACall", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\ntype S struct{}\n\nfunc (s *S) Save() {}\n\nfunc Run(s *S) {\n\ts.Save()\n}\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"Save"}`)
+		if !strings.Contains(got.Text, "call in Run") {
+			t.Fatalf("selector call missed: %q", got.Text)
+		}
+	})
+	t.Run("varKindPinned", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nvar Limit = 3\n\nconst Name = \"app\"\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Limit"}`)
+		if !strings.Contains(got.Text, "var Limit") {
+			t.Fatalf("var kind mislabelled: %q", got.Text)
+		}
+		got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Name"}`)
+		if !strings.Contains(got.Text, "const Name") {
+			t.Fatalf("const kind mislabelled: %q", got.Text)
+		}
+	})
+	t.Run("funcLiteralCallAttributed", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nvar handler = func() {\n\thelper()\n}\n\nfunc helper() {}\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+		if !strings.Contains(got.Text, "call in handler") {
+			t.Fatalf("function-literal call not attributed: %q", got.Text)
+		}
+	})
+	t.Run("parseFailureDisclosed", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "broken.go", "package app\n\nfunc Broken( {\n")
+		source(t, dir, "good.go", "package app\n\nfunc helper() {}\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"helper"}`)
+		if !strings.Contains(got.Text, "failed to parse") {
+			t.Fatalf("broken file not disclosed: %q", got.Text)
+		}
+		if !strings.Contains(got.Text, "func helper") {
+			t.Fatalf("good file lost: %q", got.Text)
+		}
+	})
+	t.Run("wordBoundaryInStrings", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nvar note = \"call helper here, not helpers or helperdom\"\n")
+		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"helper"}`)
+		mentions := strings.Count(got.Text, "in string literal")
+		if mentions != 1 {
+			t.Fatalf("word boundaries must match one mention, got %d: %q", mentions, got.Text)
+		}
+		if !strings.Contains(got.Text, "ref in - (in string literal)") {
+			t.Fatalf("string-mention row shape wrong: %q", got.Text)
+		}
+	})
+	t.Run("restrictReadRefused", func(t *testing.T) {
+		dir := t.TempDir()
+		source(t, dir, "a.go", "package app\n\nfunc Hidden() {}\n")
+		env := poo.PrepareEnv{WorkingDir: dir, RestrictRead: true}
+		got := query(t, env, `{"verb":"defs","symbol":"Hidden","path":"../outside/a.go"}`)
+		if !got.IsError {
+			t.Fatalf("reach outside the working dir allowed: %q", got.Text)
+		}
+	})
+}
+func TestCodegraphOversizeFileDisclosed(t *testing.T) {
+	dir := t.TempDir()
+	pad := strings.Repeat("x", 1<<20)
+	body := "package app\n\nfunc Oversized() {\n\tvar pad = \"" + pad + "\"\n}\n"
+	source(t, dir, "big.go", body)
+	source(t, dir, "small.go", "package app\n\nfunc Small() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Oversized"}`)
+	if !strings.Contains(got.Text, "failed to parse") && !strings.Contains(got.Text, "exceeds") {
+		t.Fatalf("oversized file not disclosed: %q", got.Text[:200])
+	}
+	if strings.Contains(got.Text, "func Oversized") {
+		t.Fatalf("oversized file body leaked: %q", got.Text[:200])
+	}
+}
+func TestCodegraphCDeclaratorDefsMatch(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "m.c", "int fast_slot(int key) {\n    return key;\n}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"fast_slot"}`)
+	if got.IsError || !strings.Contains(got.Text, "m.c") || !strings.Contains(got.Text, "function fast_slot") {
+		t.Fatalf("c declarator defs gap: %q", got.Text)
+	}
+}
+func TestCodegraphSymlinkToProtectedRefused(t *testing.T) {
+	dir := t.TempDir()
+	secret := t.TempDir()
+	source(t, dir, "open.go", "package app\n\nfunc Open() {}\n")
+	source(t, secret, "secret.go", "package app\n\nfunc Hidden() {}\n")
+	link := filepath.Join(dir, "link.go")
+	if err := os.Symlink(filepath.Join(secret, "secret.go"), link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(secret, "secret.go")}, RestrictRead: true}
+	got := query(t, env, `{"verb":"defs","symbol":"Hidden"}`)
+	if strings.Contains(got.Text, "func Hidden") {
+		t.Fatalf("symlink read through the guard: %q", got.Text)
+	}
+	got = query(t, poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(secret, "secret.go")}}, `{"verb":"defs","symbol":"Hidden","path":"link.go"}`)
+	if strings.Contains(got.Text, "func Hidden") {
+		t.Fatalf("single-file symlink read through the guard: %q", got.Text)
+	}
+}
+
+func TestCodegraphSingleFileCallParsesOneFile(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "target.go", "package app\n\nfunc Target() {}\n")
+	source(t, dir, "other.go", "package app\n\nfunc Target() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Target","path":"target.go"}`)
+	if strings.Contains(got.Text, "other.go") {
+		t.Fatalf("single-file call leaked the sibling: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "1 files scanned") && !strings.Contains(got.Text, "1 file scanned") {
+		t.Fatalf("single-file scan count wrong: %q", got.Text[:160])
+	}
+}
+func TestCodegraphCandidateNoteMatchesRows(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n\nfunc Shared() {}\n")
+	source(t, dir, "m.py", "def Shared():\n    return 1\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Shared"}`)
+	if strings.Contains(got.Text, "non-Go rows are name-based candidates") {
+		t.Fatalf("mixed-language defs must not blanket-label candidates: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "a.go") || !strings.Contains(got.Text, "m.py") {
+		t.Fatalf("both definitions missing: %q", got.Text)
+	}
+	// A Go-only search carries no candidates note either.
+	source(t, dir, "b.go", "package app\n\nfunc Solo() {}\n")
+	got = query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Solo"}`)
+	if strings.Contains(got.Text, "candidates") {
+		t.Fatalf("Go-only defs mislabelled: %q", got.Text)
+	}
+}

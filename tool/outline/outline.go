@@ -20,7 +20,10 @@ import (
 
 const Name = "outline"
 
-const maxFileBytes = 1 << 20
+// MaxFileBytes is the largest source file the declaration tools read.
+const MaxFileBytes = 1 << 20
+
+const maxFileBytes = MaxFileBytes
 
 type Tool struct{}
 
@@ -115,7 +118,7 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 		return nil, poo.InvalidArgsf("%s: dialect must be auto, c or cpp", Name)
 	}
 	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
-	if env.RestrictRead && !reachable(env, abs) {
+	if env.RestrictRead && !fileio.Reachable(env, abs) {
 		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, a.Path)
 	}
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
@@ -199,29 +202,11 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	if partial {
 		header += " · partial: source did not parse cleanly or exceeded analysis limits"
 	}
-	return poo.ToolResult{Text: render(header+"]", rows, env.Settings.ObservationCapChars)}, nil
+	return poo.ToolResult{Text: caps.Render(header+"]", rows, env.Settings.ObservationCapChars)}, nil
 }
 
 func failure(err error) (poo.ToolResult, error) {
 	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
-}
-
-// reachable reports whether the resolved path is one the session may open: inside the working directory, or inside a root it offers.
-//
-// The rule is read's, so the two file tools reach the same files.
-func reachable(env poo.PrepareEnv, abs string) bool {
-	if env.WorkingDir == "" {
-		return true
-	}
-	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
-		return true
-	}
-	for _, root := range env.ReadRoots {
-		if protect.Within(protect.Resolve(root), abs) {
-			return true
-		}
-	}
-	return false
 }
 
 // isMakefile reports whether the path names a Makefile, whose declarations the make grammar reads whatever the path extension.
@@ -264,30 +249,4 @@ func readSource(env poo.ToolEnv, path string) ([]byte, error) {
 func displayPath(path string) string {
 	quoted := strconv.QuoteToGraphic(filepath.ToSlash(path))
 	return quoted[1 : len(quoted)-1]
-}
-
-func render(header string, rows []string, limit int) string {
-	if limit <= 0 {
-		limit = caps.ObservationMax
-	}
-	remaining := limit - caps.RuneCount(header)
-	if remaining < 0 {
-		return caps.RunePrefix(header, limit-1) + "…"
-	}
-	var out strings.Builder
-	out.WriteString(header)
-	for i, row := range rows {
-		const notice = "\n[more results elided]"
-		width := caps.RuneCount(row) + 1
-		if width > remaining || i+1 < len(rows) && width+len(notice) > remaining {
-			if len(notice) <= remaining {
-				out.WriteString(notice)
-			}
-			break
-		}
-		out.WriteByte('\n')
-		out.WriteString(row)
-		remaining -= width
-	}
-	return out.String()
 }

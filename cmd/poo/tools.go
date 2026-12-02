@@ -19,6 +19,7 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
+	"github.com/sdougbrown/poo/tool/codegraph"
 	"github.com/sdougbrown/poo/tool/codemode"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/fetch"
@@ -74,7 +75,9 @@ const defaultProfile = code.Name
 func linkedProfiles() []profile.Profile {
 	coding, searching := code.Profile(), search.Profile()
 	coding.Tools = append(coding.Tools, outline.Name)
+	coding.Tools = append(coding.Tools, codegraph.Name)
 	searching.Tools = append(searching.Tools, outline.Name)
+	searching.Tools = append(searching.Tools, codegraph.Name)
 	return []profile.Profile{base.Profile(), coding, searching}
 }
 
@@ -90,6 +93,7 @@ func linkedTools() map[string]config.ToolFactory {
 		},
 		"read":       func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
 		"grep":       func(config.ToolOptions) poo.Tool { return grep.New() },
+		"codegraph":  func(config.ToolOptions) poo.Tool { return codegraph.New() },
 		outline.Name: func(config.ToolOptions) poo.Tool { return outline.New() },
 		"history":    func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":       func(opts config.ToolOptions) poo.Tool { return edit.New() },
