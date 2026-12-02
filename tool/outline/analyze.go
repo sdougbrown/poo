@@ -58,9 +58,14 @@ func Analyze(ctx context.Context, g Grammar, src []byte) (Analyzed, error) {
 	// The tree outlives this call: the caller reads the cursor and then
 	// releases it through Close.
 	root := tree.RootNode()
-	cursor := g.Query.Exec(root, g.Language, src)
-	cursor.SetMatchWorkBudget(100000)
-	partial := parseErr != nil || root.HasErrorOrMissing() || cursor.DidExceedMatchLimit()
+	// A collect-only grammar (Make) has no query: the cursor stays nil and
+	// the caller reads the collect results alone.
+	var cursor *gts.QueryCursor
+	if g.Query != nil {
+		cursor = g.Query.Exec(root, g.Language, src)
+		cursor.SetMatchWorkBudget(100000)
+	}
+	partial := parseErr != nil || root.HasErrorOrMissing() || cursor != nil && cursor.DidExceedMatchLimit()
 	return Analyzed{
 		Root:    root,
 		Cursor:  cursor,
