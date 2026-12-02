@@ -82,6 +82,29 @@ var families = []family{
 		note: "minimax thinks before it answers and takes no reasoning control, so " +
 			"the catalog cannot turn the thinking off.",
 	},
+	{
+		name:  "subq-savant",
+		match: hasPrefix("subq-savant"),
+		describe: func(info *poo.ModelInfo) {
+			info.ContextLimit = 4000000
+			info.Ops = []poo.Op{poo.OpChat}
+			info.Inputs = []poo.Modality{poo.ModalityText, poo.ModalityImage}
+			info.Tools = poo.ToolCalling{Mode: poo.ToolsNative, TextFormat: "auto"}
+			info.Reasoning = poo.ReasoningControl{
+				Mode:  poo.ReasoningEffort,
+				Param: poo.ReasoningPathEffort,
+			}
+			info.ReasoningLevels = []string{"low", "high", "max"}
+			info.Temperature = poo.TempFixed
+			info.PromptCache = poo.CacheAuto
+			info.Quirks = []string{"opaque_reasoning"}
+		},
+		note: "savant streams its reasoning encrypted rather than as text, so the " +
+			"transport drops the blob instead of showing it as the model's thinking. " +
+			"The API fixes the temperature at 1 and takes no other value, so the " +
+			"transport never sends one, and the effort levels are the only way to ask " +
+			"for less reasoning.",
+	},
 }
 
 // hasPrefix returns a matcher for the model ids that start with a

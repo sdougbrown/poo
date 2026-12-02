@@ -51,6 +51,55 @@ func TestTheThinkTagsAreStrippedIntoThinking(t *testing.T) {
 	}
 }
 
+// TestTheOpaqueReasoningIsDropped covers SubQ Savant's reasoning: the
+// server streams it encrypted rather than as the model's thinking, and the
+// quirk leaves it out of the answer. The recorded stream is the one
+// https://api.subq.ai/v1/chat/completions sent on 2026-12-02.
+func TestTheOpaqueReasoningIsDropped(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		quirks []string
+		// wantThinking reports whether the answer holds the blob the
+		// recorded stream carries.
+		wantThinking bool
+	}{
+		{name: "with the quirk", quirks: []string{openai.QuirkOpaqueReasoning}},
+		{name: "without the quirk", wantThinking: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := newSSEServer(t, fixture(t, "subq-answer.sse"))
+			tr := openai.New(openai.Options{
+				Endpoint:  srv.URL,
+				Model:     "subq-savant-1.4",
+				ModelInfo: poo.ModelInfo{Name: "subq-savant-1.4", Quirks: c.quirks},
+			})
+
+			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "subq-savant-1.4", MaxTokens: 200})
+			if err != nil {
+				t.Fatalf("starting the request: %v", err)
+			}
+			defer reader.Close()
+
+			events := read(t, reader)
+			if got := textOf(events); got != "1,2,3" {
+				t.Errorf("the text is %q, want the answer alone", got)
+			}
+			var thinking strings.Builder
+			for _, ev := range events {
+				if ev.Kind == "delta" && ev.Delta != nil && ev.Delta.Kind == "thinking" {
+					thinking.WriteString(ev.Delta.Text)
+				}
+			}
+			if c.wantThinking && !strings.HasPrefix(thinking.String(), "rt1.0.") {
+				t.Errorf("the thinking is %q, want the encrypted blob the stream carries", thinking.String())
+			}
+			if !c.wantThinking && thinking.Len() != 0 {
+				t.Errorf("the answer carries the opaque reasoning %q, want it dropped", thinking.String())
+			}
+		})
+	}
+}
+
 // TestTheChatTemplateThinkingIsAskedFor covers the request shaping: the
 // model is asked to think through its chat template.
 func TestTheChatTemplateThinkingIsAskedFor(t *testing.T) {

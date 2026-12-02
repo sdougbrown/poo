@@ -236,10 +236,7 @@ func (t *Transport) open(ctx context.Context, body []byte, settings requestSetti
 			return req, nil
 		},
 		Build: func(stream support.Stream) *chat.Reader {
-			return chat.NewReader(stream, chat.ReaderOptions{
-				Filters:     t.textFilters(settings),
-				DeferParsed: t.sendsTools(settings),
-			})
+			return chat.NewReader(stream, t.readerOptions(settings))
 		},
 	})
 }

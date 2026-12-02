@@ -40,6 +40,11 @@ const (
 	// spec names in `input_audio`. Some servers, SGLang among them, mirror
 	// `image_url` for sound and refuse the spec's part.
 	QuirkAudioURL = "audio_url"
+	// QuirkOpaqueReasoning drops reasoning a server sends as an opaque blob
+	// rather than text. SubQ Savant streams its reasoning encrypted, and a
+	// blob is not the model's thinking; the wire has no field to send it
+	// back, so the reader leaves it out.
+	QuirkOpaqueReasoning = "opaque_reasoning"
 )
 
 // quirkProfile is one named quirk.
@@ -128,6 +133,9 @@ type responseRepair struct {
 	// textCalls reports that the tool calls the model writes as text
 	// are to be read.
 	textCalls bool
+	// dropReasoning reports that the server's reasoning is an opaque blob
+	// and is left out of the answer.
+	dropReasoning bool
 }
 
 // addFilter adds a filter over the model's text.
@@ -167,6 +175,12 @@ func init() {
 		name: QuirkTextToolCalls,
 		repairResponse: func(r *responseRepair) {
 			r.textCalls = true
+		},
+	})
+	registerQuirk(quirkProfile{
+		name: QuirkOpaqueReasoning,
+		repairResponse: func(r *responseRepair) {
+			r.dropReasoning = true
 		},
 	})
 	registerQuirk(quirkProfile{
@@ -227,11 +241,13 @@ func simplifySchema(raw json.RawMessage) json.RawMessage {
 	return out
 }
 
-// textFilters returns the filters the response is read through.
+// readerOptions returns how the answer is read: the filters the text goes
+// through, whether the calls the model writes as text wait for a native
+// call, and whether the server's reasoning is dropped.
 //
-// The quirks add theirs in the order the model info named them, and the
-// parser is last: it reads the text the others passed on.
-func (t *Transport) textFilters(settings requestSettings) []chat.TextFilter {
+// The quirks add their filters in the order the model info named them, and
+// the parser is last: it reads the text the others passed on.
+func (t *Transport) readerOptions(settings requestSettings) chat.ReaderOptions {
 	repair := &responseRepair{logger: t.logger, model: settings.info.Name}
 	for _, quirk := range settings.quirks {
 		if quirk.repairResponse != nil {
@@ -248,7 +264,11 @@ func (t *Transport) textFilters(settings requestSettings) []chat.TextFilter {
 	if mode == "text" || mode == "auto" {
 		filters = append(filters, chat.NewParser(mode, settings.info.Tools.TextFormat))
 	}
-	return filters
+	return chat.ReaderOptions{
+		Filters:       filters,
+		DeferParsed:   t.sendsTools(settings),
+		DropReasoning: repair.dropReasoning,
+	}
 }
 
 // sendsTools reports whether the request carries the tools.

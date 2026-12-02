@@ -64,6 +64,14 @@ var typesafe = auth.Flow{
 	Method:   auth.MethodKey,
 }
 
+// subq is the fifth way in: a SubQ key, which reaches Savant's chat turns and
+// Snap's decisions.
+var subq = auth.Flow{
+	Name:     "SubQ",
+	Provider: auth.Subq,
+	Method:   auth.MethodKey,
+}
+
 // probeClient is the client a sign-in's probe uses. The binary leaves it nil, and
 // the catalog makes its own; a test stands a fixture in its place, the way listenOn
 // stands in for a listener, because a probe reaches a provider and no test does.
@@ -71,7 +79,7 @@ var probeClient *http.Client
 
 // logins are the sign-ins this command offers, in the order the picker shows them.
 func logins() []auth.Flow {
-	return []auth.Flow{auth.CodexLogin, ollamaCloud, deepseek, baseten, opencode, typesafe}
+	return []auth.Flow{auth.CodexLogin, ollamaCloud, deepseek, baseten, opencode, typesafe, subq}
 }
 
 // loginOptions are the flags of `poo login`.
@@ -199,9 +207,10 @@ func (o *loginOptions) signInAndStore(ctx context.Context, flow auth.Flow, setti
 // because the offering is decided when they load, and the key that wakes an endpoint was
 // not there when the caller loaded them.
 //
-// A provider whose endpoints declare their models — Codex, TypeSafe — has nothing to ask,
-// and a probe that fails leaves the catalog as it was: a sign-in that stored the credential
-// is a success whatever the endpoint answers.
+// A provider whose endpoints declare their models — Codex, TypeSafe, SubQ — has
+// nothing to ask, and a probe that fails leaves the catalog as it was: a
+// sign-in that stored the credential is a success whatever the endpoint
+// answers.
 func (o *loginOptions) probeSignedIn(ctx context.Context, flow auth.Flow, settingsPath string, stdout io.Writer) {
 	settings, err := o.reloadSettings(settingsPath)
 	if err != nil {

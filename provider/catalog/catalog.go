@@ -4,8 +4,10 @@
 //
 //  1. The curated layer is embedded in the binary: the family rules in
 //     families.go describe families of local models. What a hosted provider
-//     serves is not here — a snapshot of it goes stale the day the provider
-//     adds or retires a model, and the provider's own list is one probe away.
+//     serves is its own record or list, not here — a snapshot of it goes stale
+//     the day the provider adds or retires a model, and the provider's own list
+//     is one probe away. A hosted family earns a rule only for a field its
+//     record cannot express, such as a temperature the API fixes.
 //  2. The discovery layer holds what the endpoints report about the
 //     models they serve.
 //  3. The models file layer is what the operator's models file declares.

@@ -164,6 +164,7 @@ Shipped quirks:
 | `degenerate_stream` | Response | Detects and logs repetitive/degenerate output loops without interrupting the stream |
 | `text_tool_calls` | Response | Enables the text tool-call parser even when `tools_mode` is not `text` or `auto` |
 | `audio_url` | Request | Rewrites `input_audio` content parts to `audio_url` data URLs (needed by servers such as SGLang that mirror `image_url`) |
+| `opaque_reasoning` | Response | Drops reasoning a server streams as an encrypted blob rather than text (SubQ Savant), because a blob is not the model's thinking |
 
 Rules:
 - Quirks run in the order listed.

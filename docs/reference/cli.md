@@ -218,6 +218,7 @@ Sign in to a provider and store the credential in `auth_file` (or poo's default 
 - `baseten` — Baseten (API key)
 - `opencode` — OpenCode (API key)
 - `typesafe` — TypeSafe (API key)
+- `subq` — SubQ (API key)
 
 A bare `poo login` presents the provider list interactively.
 

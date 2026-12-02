@@ -30,6 +30,22 @@
 # instructions_per_question and the decider folds the call's framing
 # into each question when it asks.
 #
+# The subq endpoints are a pair, one key and one base for SubQ's two wire
+# APIs: Savant's chat turns over Chat Completions, and the Responses API (in
+# preview). poo's Responses transport is stateless — every request carries the
+# whole history with store: false — so the second API is a second endpoint and
+# not a different model. The provider's model list is OpenAI-shaped, but it
+# cannot say which models decide and which chat, and a Snap model offered as a
+# chat one would be refused by the endpoint: the record is the word on what
+# each model serves, so Snap declares its systemone op and window here, the way
+# TypeSafe's models do. Savant needs two fields this vocabulary has no key for
+# — a temperature the API fixes at 1 and a prompt cache — so the catalog's
+# subq-savant family rule supplies those, and carries the quirk that drops the
+# reasoning SubQ encrypts. A model SubQ ships after this record reaches it in
+# the operator's own settings. Snap reads the question it is asked, so the
+# endpoint declares instructions_per_question and the decider folds the call's
+# framing into each question.
+#
 # POO_BUILTIN_MODELS names a file read instead of this one, in the same
 # vocabulary. The credential the openai-codex endpoint runs on is not an api
 # key, so none is declared here, and poo sends its credential only to the
@@ -203,6 +219,40 @@ endpoints:
         ops: [systemone]
         inputs: [text]
         context_limit: 64000
+  subq:
+    endpoint: https://api.subq.ai/v1
+    api_key_env: SUBQ_API_KEY
+    skip_probe: true
+    instructions_per_question: true
+    models:
+      subq-savant-1.4: {}
+      subq-savant-latest: {}
+      subq-snap-1.1:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+      subq-snap-1.2:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+      subq-snap-latest:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+      subq-snap-preview:
+        ops: [systemone]
+        inputs: [text]
+        context_limit: 393216
+  subq-responses:
+    endpoint: https://api.subq.ai/v1
+    api: responses
+    api_key_env: SUBQ_API_KEY
+    skip_probe: true
+    models:
+      subq-savant-1.4:
+        inputs: [text]
+      subq-savant-latest:
+        inputs: [text]
   deepseek:
     endpoint: https://api.deepseek.com/v1
     api_key_env: DEEPSEEK_API_KEY

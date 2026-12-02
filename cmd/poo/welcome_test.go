@@ -29,7 +29,13 @@ func defaultsFor(t *testing.T) *config.Settings {
 // own fixtures wake.
 func noAmbientKeys(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OLLAMA_API_KEY", "DEEPSEEK_API_KEY", "BASETEN_API_KEY", "OPENCODE_API_KEY", "TYPESAFE_API_KEY"} {
+	keys := []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+	for _, provider := range auth.KeyProviders() {
+		if provider.Env != "" {
+			keys = append(keys, provider.Env)
+		}
+	}
+	for _, key := range keys {
 		t.Setenv(key, "")
 	}
 }

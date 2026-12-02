@@ -30,6 +30,20 @@ decider:
 
 The TypeSafe endpoint rejects a request-level `instructions` field and has no OpenAI-shaped `/models` list. Its built-in definition therefore sets `instructions_per_question: true` (folding call framing into each question) and `skip_probe: true`.
 
+### Built-in SubQ provider
+
+`poo` ships a built-in `subq` endpoint serving `subq/subq-snap-1.2` and `subq/subq-snap-latest` as decision models. Snap answers typed questions with probabilities and serves no chat turns. The same endpoint also serves Savant's chat turns, so the catalog classifies the two families rather than the endpoint.
+
+Authenticate with `poo login subq` or set `SUBQ_API_KEY` in the environment (see [Providers & Auth](/configuration/providers-and-auth)), then assign the role:
+
+```yaml
+roles:
+  chat: subq/subq-savant-1.4
+  decider: subq/subq-snap-1.2
+```
+
+Snap answers what each question asks, so the endpoint sets `instructions_per_question: true`. Its model list cannot say which models decide, so the endpoint is unprobed and the record lists what SubQ serves.
+
 ### Custom decision endpoints and models
 
 To point `roles.decider` at a newer TypeSafe model or a self-hosted `systemone`-compatible endpoint, declare the endpoint and model with `ops: [systemone]`:

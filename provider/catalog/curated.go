@@ -10,9 +10,10 @@ import (
 //
 // The layer describes families of models — a local model a llama.cpp server
 // serves, a gateway's GLM — and nothing else. What a hosted provider serves is
-// the provider's own report, read by the probes, because a snapshot in the
-// binary goes stale the day the provider adds or retires a model, and the
-// endpoint that serves it is the one thing poo does not have to guess.
+// the provider's own record or report, read by the probes, because a snapshot in
+// the binary goes stale the day the provider adds or retires a model, and the
+// endpoint that serves it is the one thing poo does not have to guess. A hosted
+// family earns a rule only for a field its record cannot express.
 type curated struct{}
 
 // newCurated returns the curated layer.

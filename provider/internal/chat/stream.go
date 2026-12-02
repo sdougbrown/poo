@@ -78,6 +78,10 @@ type ReaderOptions struct {
 	// DeferParsed reports that the calls the model writes as text wait for
 	// a native call that would win over them.
 	DeferParsed bool
+	// DropReasoning reports that the server's reasoning is an opaque blob
+	// rather than text: it cannot be read as the model's thinking, and the
+	// wire has no field to carry it back, so the reader leaves it out.
+	DropReasoning bool
 }
 
 // Reader reads a Chat Completions SSE answer.
@@ -117,6 +121,9 @@ type Reader struct {
 	// deferred holds the calls the model wrote as text, waiting to see
 	// whether the response carries a native call.
 	deferred []poo.StreamItem
+	// dropReasoning reports that the server's reasoning is not the model's
+	// thinking and is left out of the answer.
+	dropReasoning bool
 	// progress restarts the stream's progress bound.
 	progress support.Progress
 }
@@ -124,14 +131,15 @@ type Reader struct {
 // NewReader returns a reader over the answer a request opened.
 func NewReader(stream support.Stream, opts ReaderOptions) *Reader {
 	return &Reader{
-		closer:      support.Closer{Body: stream.Body, Cancel: stream.Cancel},
-		frames:      support.NewFrames(support.SSEScanner(stream.Reader)),
-		filters:     opts.Filters,
-		deferParsed: opts.DeferParsed,
-		ctx:         stream.Context,
-		parent:      stream.Parent,
-		ttft:        stream.TTFT,
-		progress:    stream.Progress,
+		closer:        support.Closer{Body: stream.Body, Cancel: stream.Cancel},
+		frames:        support.NewFrames(support.SSEScanner(stream.Reader)),
+		filters:       opts.Filters,
+		deferParsed:   opts.DeferParsed,
+		dropReasoning: opts.DropReasoning,
+		ctx:           stream.Context,
+		parent:        stream.Parent,
+		ttft:          stream.TTFT,
+		progress:      stream.Progress,
 	}
 }
 
@@ -301,18 +309,20 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 			delta.ToolCalls = choice.Message.ToolCalls
 		}
 
-		if thinking := delta.ReasoningContent; thinking != "" {
-			r.ttft.Mark()
-			out = append(out, poo.StreamItem{
-				Kind:  "delta",
-				Delta: &poo.Delta{Kind: "thinking", Text: thinking},
-			})
-		} else if thinking := delta.Reasoning; thinking != "" {
-			r.ttft.Mark()
-			out = append(out, poo.StreamItem{
-				Kind:  "delta",
-				Delta: &poo.Delta{Kind: "thinking", Text: thinking},
-			})
+		if !r.dropReasoning {
+			if thinking := delta.ReasoningContent; thinking != "" {
+				r.ttft.Mark()
+				out = append(out, poo.StreamItem{
+					Kind:  "delta",
+					Delta: &poo.Delta{Kind: "thinking", Text: thinking},
+				})
+			} else if thinking := delta.Reasoning; thinking != "" {
+				r.ttft.Mark()
+				out = append(out, poo.StreamItem{
+					Kind:  "delta",
+					Delta: &poo.Delta{Kind: "thinking", Text: thinking},
+				})
+			}
 		}
 
 		if delta.Content != "" {

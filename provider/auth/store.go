@@ -69,6 +69,11 @@ const (
 	// variable, so the names meet there and nowhere else.
 	ProviderTypesafe = "typesafe"
 
+	// ProviderSubq is the provider id the SubQ key is stored under. One
+	// key serves both of the provider's endpoints, the chat completions
+	// one and the Responses one.
+	ProviderSubq = "subq"
+
 	// DefaultTokenURL is the endpoint pi trades a Codex refresh token at.
 	DefaultTokenURL = "https://auth.openai.com/oauth/token"
 
