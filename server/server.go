@@ -447,26 +447,26 @@ func (f *Server) Roles() protocol.ModelRoles {
 func rolesOf(sess *poo.Session, runtime *config.Runtime) protocol.ModelRoles {
 	roles := protocol.ModelRoles{}
 	if sess != nil {
-		if model := sess.ChatModel(); model.Name != "" {
-			roles.Chat = model.Name
+		if name := sess.ChatModel().RoleName(); name != "" {
+			roles.Chat = name
 		}
 		if model, ok := sess.DeciderModel(); ok {
-			roles.Decider = model.Name
+			roles.Decider = model.RoleName()
 		}
 		if model, ok := sess.CompactionModel(); ok {
-			roles.Compaction = model.Name
+			roles.Compaction = model.RoleName()
 		}
 	} else if model, err := runtime.ChatModel(); err == nil {
-		roles.Chat = model.Name
+		roles.Chat = model.RoleName()
 	}
 	if roles.Decider == "" {
 		if model, err := runtime.DeciderModel(); err == nil {
-			roles.Decider = model.Name
+			roles.Decider = model.RoleName()
 		}
 	}
 	if roles.Compaction == "" {
 		if model, err := runtime.CompactionModel(); err == nil {
-			roles.Compaction = model.Name
+			roles.Compaction = model.RoleName()
 		}
 	}
 	return roles
@@ -789,21 +789,6 @@ func (f *Server) Configure(ctx context.Context, sess *poo.Session, params protoc
 	return protocol.ConfigureResult{Models: roles, Reasoning: sess.ReasoningLevel()}, nil
 }
 
-// reasoningMode maps a model's reasoning control onto the wire's name
-// for it. The core's zero mode is the one that cannot be moved.
-func reasoningMode(mode poo.ReasoningMode) string {
-	switch mode {
-	case poo.ReasoningEffort:
-		return protocol.ReasoningModeEffort
-	case poo.ReasoningBudget:
-		return protocol.ReasoningModeBudget
-	case poo.ReasoningToggle:
-		return protocol.ReasoningModeToggle
-	default:
-		return protocol.ReasoningModeNone
-	}
-}
-
 // Models returns the effective model catalog.
 func (f *Server) Models(ctx context.Context, refresh bool) ([]protocol.ModelInfo, error) {
 	runtime, err := f.runtimeFor("", "")
@@ -824,7 +809,7 @@ func (f *Server) Models(ctx context.Context, refresh bool) ([]protocol.ModelInfo
 		// A model that says nothing about its reasoning control is one
 		// that cannot move: the catalog says so rather than leaving a
 		// client to read the empty string either way.
-		mode := reasoningMode(model.Reasoning.Mode)
+		mode := model.Reasoning.Mode.WireName()
 		out = append(out, protocol.ModelInfo{
 			Name:            model.Name,
 			ModelID:         model.ModelID,

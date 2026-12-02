@@ -58,7 +58,7 @@ func TestAPromptThatFailsWithTheAddedToolTakesTheConfigExit(t *testing.T) {
 	}
 	runtime.Options.Prompt = append(runtime.Options.Prompt, promptMutation(runtime, runtime.Options.Model))
 
-	sess, code, err := newSession(runtime)
+	sess, code, err := newSession(runtime, runtime.SessionMode)
 	if sess != nil {
 		sess.Close()
 	}

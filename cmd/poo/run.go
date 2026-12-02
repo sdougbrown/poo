@@ -236,7 +236,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		runtime.Options.Decider = decider
 	}
 
-	sess, code, err := newSession(runtime)
+	sess, code, err := newSession(runtime, created.Mode)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{code}
@@ -512,18 +512,21 @@ func (o *runOptions) workingDirectory() (string, error) {
 // newSession constructs the session from the runtime, and returns the
 // exit code a construction failure takes. The caller prints the error.
 //
+// The mode is the one the session's header names, so the session publishes
+// where its records are kept rather than the process's own mode.
+//
 // The prompt renders again here, after the command has put its own tool
 // and its own sections in the options the build checked. A prompt that
 // does not render in that environment is the settings' failure: it
 // carries the build's message and takes the build's exit code. Every
 // other construction failure is the run's own.
-func newSession(runtime *config.Runtime) (*poo.Session, int, error) {
+func newSession(runtime *config.Runtime, mode string) (*poo.Session, int, error) {
 	edits, err := runtime.SessionPrompt(runtime.Options.WorkingDir)
 	if err != nil {
 		return nil, 2, err
 	}
 	runtime.Options.Prompt = append(runtime.Options.Prompt, edits...)
-	sess, err := poo.New(runtime.Options, poo.WithPolicy(runtime.Policy), runtime.HooksAttachOption(), runtime.MCPAttachOption())
+	sess, err := poo.New(runtime.Options, poo.WithPolicy(runtime.Policy), runtime.HooksAttachOption(), runtime.MCPAttachOption(), poo.WithOpening(mode))
 	if err == nil {
 		return sess, 0, nil
 	}

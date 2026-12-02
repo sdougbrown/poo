@@ -243,6 +243,21 @@ func WithCompactor(c Compactor) Option {
 	}
 }
 
+// WithOpening names the persistence mode the session is opened in.
+//
+// The mode is how the session's records are kept: logged, ephemeral or
+// durable. It reaches clients through the live state's identity, so a client
+// that did not open the session can still tell what it is looking at.
+//
+// The option decides the mode only for a caller of New that owns the
+// session's record. A session made by config.Runtime.CreateSession or by
+// Restore takes the mode its record names, whatever this option says.
+func WithOpening(mode string) Option {
+	return func(opts *Options) {
+		opts.openingMode = mode
+	}
+}
+
 // WithBudgets sets the run's budgets.
 //
 // A budget of zero is off, so the zero value of the options means "no

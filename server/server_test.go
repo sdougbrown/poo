@@ -945,18 +945,18 @@ func TestTheCatalogAnnouncesTheReasoningLevels(t *testing.T) {
 	}
 	// The mode is what a client reads to know whether a model without
 	// declared levels has anything to cycle: a budget model does not.
-	if got := byName["chat-model"].ReasoningMode; got != string(poo.ReasoningEffort) {
+	if got := byName["chat-model"].ReasoningMode; got != protocol.ReasoningModeEffort {
 		t.Errorf("the catalog announces the mode %q for chat-model, want effort", got)
 	}
-	if got := byName["plain-model"].ReasoningMode; got != string(poo.ReasoningNone) {
+	if got := byName["plain-model"].ReasoningMode; got != protocol.ReasoningModeNone {
 		t.Errorf("the catalog announces the mode %q for a model that controls nothing, want none", got)
 	}
 	// Every control a client can act on is announced as itself: a budget
 	// model reported as none would tell the repl to say the wrong thing.
-	if got := byName["budget-model"].ReasoningMode; got != string(poo.ReasoningBudget) {
+	if got := byName["budget-model"].ReasoningMode; got != protocol.ReasoningModeBudget {
 		t.Errorf("the catalog announces the mode %q for a budget model, want budget", got)
 	}
-	if got := byName["toggle-model"].ReasoningMode; got != string(poo.ReasoningToggle) {
+	if got := byName["toggle-model"].ReasoningMode; got != protocol.ReasoningModeToggle {
 		t.Errorf("the catalog announces the mode %q for a toggle model, want toggle", got)
 	}
 }
@@ -1209,6 +1209,88 @@ func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 	// later keeps it, as it does for a durable file session.
 	if info.SessionDir != dir {
 		t.Errorf("the loaded session's directory is %q, want %q", info.SessionDir, dir)
+	}
+}
+
+// TestAServedSessionPublishesItsPersistenceMode checks that live state names
+// the mode the session was opened in: a created session and a loaded one
+// read the mode their records name, not an empty identity.
+func TestAServedSessionPublishesItsPersistenceMode(t *testing.T) {
+	const storeName = "server_test_live_mode"
+	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build poo.BuildInfo) (session.Store, error) {
+		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
+		durable := session.DurableOptions{MaxResumptions: settings.MaxResumptions}
+		return sqlite.New(filepath.Join(dir, "sessions.db"), sqlite.WithBuild(build), sqlite.WithLeaseOptions(lease), sqlite.WithDurableOptions(durable))
+	}); err != nil {
+		t.Fatalf("registering the sqlite backend: %v", err)
+	}
+	settings := durableServedSettings(t, search.Name, "sqlite")
+	*settings.Session.Durable.Store = storeName
+	srv := newServer(t, settings)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	sess, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "durable", SessionDir: dir}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	if got := sess.LiveState().Session.Mode; got != "durable" {
+		t.Errorf("the created session publishes the mode %q, want durable", got)
+	}
+	id := sess.ID()
+	if err := sess.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
+	// A request that names no mode gets the process's own, and the session
+	// publishes that rather than an empty identity.
+	defaulted, info, err := srv.Create(ctx, protocol.CreateParams{SessionDir: t.TempDir()}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating a session in the process's own mode: %v", err)
+	}
+	if got := defaulted.LiveState().Session.Mode; got != "durable" {
+		t.Errorf("a session created without a mode publishes %q, want the process's durable mode", got)
+	}
+	if err := defaulted.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
+	// A durable process serves an ephemeral session too, and the session
+	// publishes the mode its own header names rather than the process's.
+	plain, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "ephemeral"}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating an ephemeral session: %v", err)
+	}
+	if got := plain.LiveState().Session.Mode; got != "ephemeral" {
+		t.Errorf("an ephemeral session publishes the mode %q, want ephemeral", got)
+	}
+	if err := plain.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
+	loaded, info, err := srv.Load(ctx, protocol.LoadParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("loading the session: %v", err)
+	}
+	defer func() {
+		if err := loaded.Close(); err != nil {
+			t.Errorf("closing the loaded session: %v", err)
+		}
+		if err := info.Release(); err != nil {
+			t.Errorf("releasing the store: %v", err)
+		}
+	}()
+	if got := loaded.LiveState().Session.Mode; got != "durable" {
+		t.Errorf("the loaded session publishes the mode %q, want the recorded durable mode", got)
 	}
 }
 

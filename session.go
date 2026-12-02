@@ -678,6 +678,12 @@ type Options struct {
 	// reads names a file beside the session it belongs to. The empty
 	// directory means the working directory.
 	SessionDir string
+	// openingMode is the persistence mode the session was opened in:
+	// logged, ephemeral or durable.
+	//
+	// It comes from the factory through WithOpening, and the live state's
+	// identity carries it to a client that did not open the session.
+	openingMode string
 	// Env is the scrubbed child environment for the tools.
 	Env []string
 	// Settings holds the tools' tunable knobs.
@@ -980,6 +986,9 @@ func New(opts Options, fns ...Option) (*Session, error) {
 	// The observers start before anything can emit an event, and the
 	// bus's reporter starts with them.
 	s.events = newEventBus(s.logger().With(slog.String("session_id", opts.SessionID)))
+	// The live state's baseline is revision 1, published before the bus
+	// takes an observer and before anything can emit or start work.
+	s.seedLiveState()
 	// The decision model is wrapped before the session-start hooks run,
 	// so a hook may ask it a question.
 	s.decider = s.wrapDecider(opts.Decider)

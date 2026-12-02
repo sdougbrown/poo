@@ -3987,7 +3987,12 @@ func (r *Runtime) CreateSession(ctx context.Context, store session.Store, create
 	}
 	opts.Sink = store
 	opts.SessionID = created.SessionID
-	sess, err := poo.New(opts, append(fns, poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.MCPAttachOption())...)
+	// The mode the session publishes is the one its header names, so the
+	// option goes after the caller's: how a session's records are kept is a
+	// fact about the session, not a decision every call site repeats. A process
+	// serves more than one mode, so the runtime's own mode is not the answer
+	// either.
+	sess, err := poo.New(opts, append(fns, poo.WithOpening(created.Mode), poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.MCPAttachOption())...)
 	if err != nil {
 		if errors.Is(err, poo.ErrPromptRender) {
 			return nil, PromptRenderError(err)

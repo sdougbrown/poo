@@ -1,6 +1,9 @@
 package poo
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // SetRecordWriteBudget changes how long one record write may take on
 // one session.
@@ -194,6 +197,44 @@ func RetireFaultReport(s *Session, instance string, attempt int) {
 // SetSettleSeam installs the seam a settled run's finalization holds at,
 // and returns a function that removes it.
 func SetSettleSeam(s *Session, seam func()) func() { return s.setSettleSeam(seam) }
+
+// LiveTransaction runs fn as one live-state transaction under the session's
+// lock, the way an owner does: everything fn stages commits as one revision
+// before the lock is released.
+func LiveTransaction(s *Session, fn func(stage func(func(*LiveState)))) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	fn(tx.stage)
+	tx.commitLocked()
+}
+
+// LiveOperation runs fn as one live-state transaction under the session's
+// lock and hands it the transaction's feed staging, so a test drives an
+// operation that stages several changes, rows and values among them.
+func LiveOperation(s *Session, fn func(stage func(func(*LiveState)), stageValue func(string, json.RawMessage, int64, string) error)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	fn(tx.stage, tx.stageFeedValue)
+	tx.commitLocked()
+}
+
+// StageLiveFeedValue stages one state feed's value the way a feed's owner
+// does, publishes what the refusal staged, and reports the refusal.
+func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64, at string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	err := tx.stageFeedValue(id, value, rev, at)
+	tx.commitLocked()
+	return err
+}
+
+// SetLiveStateReadHook installs the seam the revision read calls after one
+// look has taken the revision and the channel, and before the look whose pair
+// it returns, and returns a function that removes it.
+func SetLiveStateReadHook(s *Session, fn func()) func() { return s.events.setReadHook(fn) }
 
 // SetDeliveredSeam installs the seam a delivery holds at once its message
 // is in the view and its event is published, and returns a function that
