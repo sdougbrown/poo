@@ -2747,6 +2747,21 @@ func modalities(names []string) []poo.Modality {
 	return out
 }
 
+// newExecutor builds an executor over the protected paths and the sandbox the
+// settings name. The caller checks the registry holds the name: a missing
+// executor is a refusal with a message of its own, and a missing name here is
+// the registry's error.
+func newExecutor(executors *exec.Registry, name string, protected *protect.Set, sandbox Bwrap) (exec.Executor, error) {
+	return executors.New(name, exec.Options{
+		Masker: protected,
+		Sandbox: exec.SandboxOptions{
+			Network: sandbox.Network,
+			ROBinds: sandbox.ROBinds,
+			RWBinds: sandbox.RWBinds,
+		},
+	})
+}
+
 // resolveTools builds the tools the session offers.
 //
 // The tools are the ones the profile names. The tools that run a command
@@ -2907,14 +2922,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		toolOptions.CodemodeEngine = *settings.Tools.Codemode.Engine
 	}
 	if r.needsExecutor() {
-		executor, err := opts.Executors.New(executorName, exec.Options{
-			Masker: protected,
-			Sandbox: exec.SandboxOptions{
-				Network: settings.Tools.Bwrap.Network,
-				ROBinds: settings.Tools.Bwrap.ROBinds,
-				RWBinds: settings.Tools.Bwrap.RWBinds,
-			},
-		})
+		executor, err := newExecutor(opts.Executors, executorName, protected, settings.Tools.Bwrap)
 		if err != nil {
 			return &Error{
 				Code:    CodeUnsupported,
@@ -2936,14 +2944,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		case !opts.Executors.Has(executorName):
 			r.viewExecutorErr = fmt.Sprintf("this binary links no executor named %q", executorName)
 		default:
-			executor, err := opts.Executors.New(executorName, exec.Options{
-				Masker: protected,
-				Sandbox: exec.SandboxOptions{
-					Network: settings.Tools.Bwrap.Network,
-					ROBinds: settings.Tools.Bwrap.ROBinds,
-					RWBinds: settings.Tools.Bwrap.RWBinds,
-				},
-			})
+			executor, err := newExecutor(opts.Executors, executorName, protected, settings.Tools.Bwrap)
 			if err != nil {
 				r.viewExecutorErr = err.Error()
 			} else {
