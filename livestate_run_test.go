@@ -192,8 +192,8 @@ func TestAdmissionFollowsTheRunLifecycle(t *testing.T) {
 		s := newTestSession(t, opts)
 		restore := s.SetJobRaceHooks(&poo.JobRaceHooks{BeforePromptRelease: func() {
 			state := s.LiveState()
-			if state.Admission != "busy" || runPhase(state) != "reserved" {
-				t.Errorf("settled under reservation: %+v", state)
+			if state.Admission != "busy" || state.Run != nil {
+				t.Errorf("settled under reservation: %+v, want busy with no run row", state)
 			}
 			if _, err := s.Prompt(context.Background(), "collision"); !errors.Is(err, poo.ErrBusy) {
 				t.Errorf("prompt under settled reservation: %v, want busy", err)
@@ -257,6 +257,9 @@ func TestAReleasedReservationLeavesNoTrace(t *testing.T) {
 		// Close runs on another goroutine so it does not deadlock waiting for
 		// QueueFeedInput's own job completion on the same goroutine.
 		go func() {
+			// The start is always released, so a failed wait below fails
+			// the test instead of hanging QueueFeedInput.
+			defer close(releaseStart)
 			<-atStart
 			go func() {
 				_ = s.Close()
@@ -265,7 +268,6 @@ func TestAReleasedReservationLeavesNoTrace(t *testing.T) {
 			awaitLiveState(t, s, "closing admission", func(state poo.LiveState) bool {
 				return state.Admission == "closing"
 			})
-			close(releaseStart)
 		}()
 
 		// The feed input joins the queue the idle policy acts on, and the
@@ -304,8 +306,8 @@ func TestAReleasedReservationLeavesNoTrace(t *testing.T) {
 						t.Errorf("waiting for resumed run: %v", err)
 					}
 					state := s.LiveState()
-					if state.Admission != "busy" || state.Run == nil || state.Run.ID != "r1" || state.Run.Phase != "reserved" {
-						t.Errorf("settled under resume reservation: %+v, want r1 reserved busy", state)
+					if state.Admission != "busy" || state.Run != nil {
+						t.Errorf("settled under resume reservation: %+v, want busy with no run row", state)
 					}
 				})
 			},

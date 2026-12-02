@@ -774,7 +774,9 @@ func (s *Session) stageRunLocked(tx *liveTx) {
 			phase = "settling"
 		}
 		run = &LiveRun{ID: s.run.id, Phase: phase}
-	case s.reserved:
+	case s.reserved && s.reservedID != "":
+		// A reservation whose run already settled shows no row; the
+		// admission stays busy until the release.
 		run = &LiveRun{ID: s.reservedID, Phase: "reserved"}
 	case s.pending != nil:
 		run = &LiveRun{ID: s.pending.RunID, Phase: "pending"}

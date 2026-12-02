@@ -712,6 +712,11 @@ func (s *Session) settleIssuedCalls(run *runState, issued []*issuedCall) {
 func (s *Session) commitRunLocked(tx *liveTx, run *runState, result Result) []chan Result {
 	if s.run == run {
 		s.run = nil
+		// A reservation that outlives its run no longer names it: the row
+		// would otherwise show a settled run as reserved until the release.
+		if s.reservedID == run.id {
+			s.reservedID = ""
+		}
 		s.transitionLocked(tx, StateSettled)
 		s.stageRunLocked(tx)
 	}
