@@ -110,6 +110,15 @@ type Process interface {
 	Stopped() bool
 }
 
+// SignaledProcess is optionally implemented by a Process that can report
+// the signal that terminated the command.
+type SignaledProcess interface {
+	// Signal returns the terminating signal name (for example "SIGKILL"
+	// or "SIGSEGV"), or the empty string when the command exited normally
+	// or the signal is unknown. Wait has to have returned.
+	Signal() string
+}
+
 // Masker expands the protected paths to mask.
 //
 // A sandbox asks it about every directory the sandbox mounts, not only the

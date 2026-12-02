@@ -191,6 +191,7 @@ type localProcess struct {
 	// the command's own process is reaped.
 	stopped bool
 	code    int
+	signal  string
 	err     error
 }
 
@@ -208,6 +209,7 @@ func (p *localProcess) Wait() (int, error) {
 		p.mu.Lock()
 		p.stopped = p.stopping
 		p.code = exitCode(p.cmd)
+		p.signal = exec.WaitSignal(p.cmd.ProcessState)
 		p.exited = true
 		p.mu.Unlock()
 
@@ -255,6 +257,14 @@ func (p *localProcess) Stopped() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.stopped
+}
+
+// Signal returns the terminating signal name, or "" when the command did
+// not die from a signal.
+func (p *localProcess) Signal() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.signal
 }
 
 // closePipes closes the read ends the wait has finished with.

@@ -38,7 +38,7 @@ Runs a shell command via `/bin/bash -c` in the session's working directory, insi
 
 - Captures up to **1 MiB** of output; excess output is drained and flagged with `truncated: true`.
 - Observations are capped at `min(30000, floor(0.06 × context_limit × 3.5))` characters. Longer output is elided in the middle (`output_head`, `output_tail`, `elided_chars`, `hint`).
-- Returns a JSON envelope with `returncode` (`null` if killed/timed out) and `timed_out`. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
+- Returns a JSON envelope with `returncode` (`null` if killed or timed out), `timed_out`, and `signal` (such as `SIGKILL`) on signal death. Timeouts and signal kills are marked as recoverable errors so the model does not mistake partial output for success.
 
 **Settings:**
 

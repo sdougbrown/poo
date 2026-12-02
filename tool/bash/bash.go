@@ -100,6 +100,9 @@ const (
 	EnvelopeReturncode = "returncode"
 	// EnvelopeTimedOut is the field that holds the timeout flag.
 	EnvelopeTimedOut = "timed_out"
+	// EnvelopeSignal is the field that names the terminating signal when a
+	// process dies by a signal on its own. It is omitted otherwise.
+	EnvelopeSignal = "signal"
 	// EnvelopeHint is the field that holds the hint about the elided
 	// middle, or about the dropped end.
 	EnvelopeHint = "hint"
@@ -309,6 +312,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	text, structured := Envelope(Observation{
 		ExitCode:  res.exitCode,
 		TimedOut:  res.timedOut,
+		Signal:    res.signal,
 		Output:    res.output,
 		Truncated: res.truncated,
 		Cap:       cap,
