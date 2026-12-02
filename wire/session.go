@@ -37,6 +37,14 @@ type session struct {
 	// info is what the factory said about the session.
 	info *Info
 
+	// closeOnce runs the session's close work once. The caller that finds
+	// the work not yet started runs it, and every other caller waits for
+	// it to end.
+	closeOnce sync.Once
+	// closeErr is the outcome the close work reported, written before
+	// closeOnce releases its callers and read after they are released.
+	closeErr error
+
 	// mu guards the fields below it.
 	mu sync.Mutex
 	// events are the session's events, oldest first.
@@ -427,13 +435,26 @@ func (s *server) closeAll(source string) {
 	}
 }
 
-// closeSession closes one session, in the plan's order.
+// closeSession closes one session, once.
+//
+// A session's close is run-once: the caller that finds the close work not
+// yet started runs it, and a concurrent or later caller waits for it to
+// end and reads the same result. A second run of the work would release
+// the store and the lock the first run already released.
+func (s *server) closeSession(entry *session, source string) error {
+	entry.closeOnce.Do(func() {
+		entry.closeErr = s.closeWork(entry, source)
+	})
+	return entry.closeErr
+}
+
+// closeWork closes one session's resources, in the plan's order.
 //
 // The steps are the plan's: the session is marked closing under its
 // own lock, the run is finalized and waited for, the waiters are
 // released, the observers and the jobs are stopped, and the lock is
 // released at the end.
-func (s *server) closeSession(entry *session, source string) error {
+func (s *server) closeWork(entry *session, source string) error {
 	// Step 1: the session is closing, so new requests fail with
 	// session_closed and no job starts or wakes.
 	entry.markClosing()
