@@ -46,13 +46,6 @@ type ModelSwitch struct {
 // The transport is the session's chat transport when the call names none,
 // and the one given when it does. A model on another endpoint needs its
 // own transport.
-// modelSwitchCommit carries the post-lock record and event payload for a
-// committed chat model switch.
-type modelSwitchCommit struct {
-	outcome ModelSwitch
-	omitted []OmittedBlock
-}
-
 func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwitch, error) {
 	if len(transport) > 1 {
 		return ModelSwitch{}, errors.New("poo: a model switch takes at most one transport")
@@ -61,6 +54,9 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	if len(transport) == 1 {
 		tr = transport[0]
 	}
+	s.configureMu <- struct{}{}
+	defer func() { <-s.configureMu }()
+
 	s.mu.Lock()
 	mc, err := s.setModelLocked(info, tr)
 	if err != nil {
@@ -184,6 +180,13 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	s.promptText = promptText
 	s.promptSections = promptSections
 	return modelSwitchCommit{outcome: outcome, omitted: omitted}, nil
+}
+
+// modelSwitchCommit carries the post-lock record and event payload for a
+// committed chat model switch.
+type modelSwitchCommit struct {
+	outcome ModelSwitch
+	omitted []OmittedBlock
 }
 
 // writeModelsChanged persists the session.models_changed record and emits

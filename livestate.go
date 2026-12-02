@@ -920,7 +920,9 @@ func (s *Session) stageLastRequestLocked(tx *liveTx, usage *UsageReport) {
 
 // stageContextInputLocked stages the context gauge's input token count and
 // whether it is a compaction estimate. A non-positive count leaves the gauge
-// unchanged. The caller holds s.mu.
+// unchanged: a main request that reports output tokens with input 0 means input
+// is unknown, so any existing compaction estimate stays in place. The caller
+// holds s.mu.
 func (s *Session) stageContextInputLocked(tx *liveTx, tokens int, estimated bool) {
 	if tokens <= 0 {
 		return
