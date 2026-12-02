@@ -221,12 +221,6 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	run.result = result
 	tx := s.liveTxLocked()
 	waiters := s.commitRunLocked(tx, run, result)
-	retirement := run.askRetirement
-	run.askRetirement = nil
-	var endedAsks []*PermissionRequest
-	if retirement != nil {
-		endedAsks = retirement.retireLocked(tx)
-	}
 	tx.commitLocked()
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
@@ -237,12 +231,6 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
 	s.mu.Unlock()
-	// The seal's asks left the live state with the run's end. Their Done closes
-	// only now, so a caller that sees an ask resolved never pulls a state that
-	// still shows it.
-	for _, p := range endedAsks {
-		close(p.done)
-	}
 	// The seam the published end is tested at: the run's end is committed,
 	// its events have their sequence numbers, and the waiters are still
 	// held. A session that installed one holds the finalization here.
@@ -607,6 +595,9 @@ func (s *Session) inFlightLocked(run *runState) int {
 // sealLocked seals the run and takes ownership of every claim that was
 // made but not finished.
 //
+// The asks and calls the seal ended leave the live state in one revision of
+// their own, committed here before the settlement announces their answers.
+//
 // A stalled seal leaves run.delivering with its writers: a delivery write
 // that outlived the wait may still land, so its input is not added to the
 // returned undelivered list. The writer resolves it after the seal without
@@ -617,7 +608,8 @@ func (s *Session) sealLocked(run *runState, stalled bool) ([]*issuedCall, []Unde
 	run.sealed = true
 	// A request that already resolved keeps its answer: the seal only ends the
 	// ones still pending. The offers the seal ends join one retirement batch,
-	// so their rows leave in one revision and their Done closes after it.
+	// which is published in one revision below, before the settlement announces
+	// the answers.
 	retirement := &askRetirement{}
 	for _, ask := range run.asks {
 		ask.mu.Lock()
@@ -671,14 +663,20 @@ func (s *Session) sealLocked(run *runState, stalled bool) ([]*issuedCall, []Unde
 	for _, input := range pending {
 		undelivered = append(undelivered, UndeliveredInput{InputID: input.id, Mode: string(input.mode)})
 	}
-	// The asks and calls the seal ended leave the live state with the run's
-	// end, and each ask's Done closes after that revision.
-	callHandles := make([]string, 0, len(issued))
+	// The asks and calls the seal ended leave the live state now, in one
+	// revision of their own: the settlement's permission.answered and
+	// tool.result are published after this hold, and each ask's Done closes
+	// after this revision, so neither a client that pulls the state at an event
+	// nor one that observes a resolved ask ever sees a retired row.
+	tx := s.liveTxLocked()
+	ended := retirement.retireLocked(tx)
 	for _, call := range issued {
-		callHandles = append(callHandles, call.handle)
+		s.retireCallLocked(tx, call.handle)
 	}
-	retirement.addCalls(callHandles)
-	run.askRetirement = retirement
+	tx.commitLocked()
+	for _, p := range ended {
+		close(p.done)
+	}
 	return issued, undelivered
 }
 

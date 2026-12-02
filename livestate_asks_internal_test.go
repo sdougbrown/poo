@@ -44,6 +44,7 @@ func askTestSession(sink RecordSink) (*Session, *runState) {
 		opts:              Options{Sink: sink, Model: ModelInfo{ContextLimit: 32768}},
 		run:               run,
 		events:            newEventBus(nil),
+		resultMeta:        map[string]resultMeta{},
 		recordWriteBudget: time.Second,
 	}
 	return s, run
@@ -158,5 +159,107 @@ func TestAnAnswerRetiresTheAskBeforeItsDoneCloses(t *testing.T) {
 	}
 	if row, ok := askRow(s, "a1"); ok {
 		t.Fatalf("the live state still shows the ask %+v after Done", row)
+	}
+}
+
+// TestASealRetiresItsAsksAndCallsInOneRevision covers the seal's retirement
+// batch: two offered asks the seal ends and a call it issues leave the live
+// state together, in one revision of their own, and their Done channels close
+// only after it.
+func TestASealRetiresItsAsksAndCallsInOneRevision(t *testing.T) {
+	s, run := askTestSession(nil)
+	t.Cleanup(s.events.stop)
+	// The asks' own context is one the seal does not cancel, so only the seal
+	// itself ends them.
+	opts := PermissionRequestOptions{Context: context.Background(), Deadline: time.Now().Add(time.Hour), Fallback: "deny"}
+	a1 := s.beginPermission(&run.callOwner, PermissionAsk{
+		AskID: "a1", Tool: "bash", Summary: "rm -rf build", Class: ClassSideEffecting, Reason: AskReasonPolicy,
+	}, opts)
+	a2 := s.beginPermission(&run.callOwner, PermissionAsk{
+		AskID: "a2", Tool: "bash", Summary: "rm -rf dist", Class: ClassSideEffecting, Reason: AskReasonPolicy,
+	}, opts)
+	if !s.issueCall(&run.callOwner, 0, "r1", ToolCall{CallID: "c1", Name: "bash"}, "", "") {
+		t.Fatal("the call was not issued")
+	}
+	s.publishCall(&run.callOwner, "r1", "bash", true)
+	asks := []*PermissionRequest{a1, a2}
+
+	state := s.LiveState()
+	if len(state.Asks) != 2 || len(state.Calls) != 1 {
+		t.Fatalf("the live state shows %d asks and %d calls before the seal, want 2 and 1",
+			len(state.Asks), len(state.Calls))
+	}
+	for _, p := range asks {
+		select {
+		case <-p.Done():
+			t.Fatalf("the ask %q resolved before the seal", p.ask.AskID)
+		default:
+		}
+	}
+
+	shown := 3
+	removals := 0
+	var resolvedAtCommit []string
+	restore := SetLiveStateCommitHook(s, func(state *LiveState) {
+		remaining := len(state.Asks) + len(state.Calls)
+		if remaining == shown {
+			return
+		}
+		removals++
+		shown = remaining
+		if remaining != 0 {
+			t.Errorf("the seal's revision left %d asks and %d calls, want none",
+				len(state.Asks), len(state.Calls))
+		}
+		for _, p := range asks {
+			select {
+			case <-p.Done():
+				resolvedAtCommit = append(resolvedAtCommit, p.ask.AskID)
+			default:
+			}
+		}
+	})
+	defer restore()
+
+	s.mu.Lock()
+	issued, _ := s.sealLocked(run, false)
+	s.mu.Unlock()
+
+	if len(issued) != 1 || issued[0].handle != "r1" {
+		t.Fatalf("the seal took %d issued calls, want the admitted r1", len(issued))
+	}
+	if removals != 1 {
+		t.Fatalf("the seal's retirement took %d revisions, want one", removals)
+	}
+	if len(resolvedAtCommit) != 0 {
+		t.Fatalf("the asks %v resolved at the seal's commit, before it closed Done", resolvedAtCommit)
+	}
+	if state := s.LiveState(); len(state.Asks) != 0 || len(state.Calls) != 0 {
+		t.Fatalf("the live state shows %d asks and %d calls after the seal, want none",
+			len(state.Asks), len(state.Calls))
+	}
+	for _, p := range asks {
+		select {
+		case <-p.Done():
+		default:
+			t.Fatalf("the ask %q did not resolve after the seal's revision", p.ask.AskID)
+		}
+	}
+
+	// The answers the seal ends the asks with are announced only after their
+	// rows left: the settlement writes them from the requests the seal ended.
+	var answeredWithRow bool
+	restoreEvents := SetLiveEventHook(s, func(ev Event) {
+		if ev.Name != EventPermissionAnswered {
+			return
+		}
+		if len(s.LiveState().Asks) != 0 {
+			answeredWithRow = true
+		}
+	})
+	defer restoreEvents()
+	s.settlePendingAsks(run)
+	if answeredWithRow {
+		t.Error("permission.answered arrived while the live state still showed the sealed asks")
 	}
 }

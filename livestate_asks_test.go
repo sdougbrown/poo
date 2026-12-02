@@ -433,3 +433,91 @@ func TestTheAskAndCallRowsAreShownWhenTheirEventsArrive(t *testing.T) {
 		t.Error(failure)
 	}
 }
+
+// TestTheSealRetiresItsRowsBeforeTheAnswerEvents covers the seal's publication
+// order: the call the seal ends leaves the live state in a revision of its
+// own, before tool.result announces its end and before the run's own end is
+// committed.
+func TestTheSealRetiresItsRowsBeforeTheAnswerEvents(t *testing.T) {
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseCall := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseCall)
+	// The tool takes no cancellation, so the call is still in flight when the
+	// finalization's wait runs out and the seal takes it.
+	entered := make(chan struct{})
+	tool := &echoTool{result: "ran", class: poo.ClassSideEffecting}
+	tool.call = func(context.Context) (poo.ToolResult, error) {
+		close(entered)
+		<-release
+		return poo.ToolResult{Text: "ran"}, nil
+	}
+	opts := testOptions(t, scripted([]fakeResponse{
+		{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"touch"}`)}}},
+	}), tool, &recordingSink{})
+	s := newTestSession(t, opts)
+	poo.SetRecordWriteBudget(s, 10*time.Millisecond)
+
+	out := startRun(t, s)
+	<-entered
+	if _, shown := s.LiveState().Calls["r1"]; !shown {
+		t.Fatal("the live state holds no row for the call the tool is running")
+	}
+
+	shown := true
+	removals := 0
+	runAtRemoval := false
+	restoreCommit := poo.SetLiveStateCommitHook(s, func(state *poo.LiveState) {
+		_, callShown := state.Calls["r1"]
+		if callShown {
+			shown = true
+			return
+		}
+		if shown {
+			shown = false
+			removals++
+			runAtRemoval = state.Run != nil
+		}
+	})
+	defer restoreCommit()
+
+	var mu sync.Mutex
+	var failures []string
+	restoreEvents := poo.SetLiveEventHook(s, func(ev poo.Event) {
+		if ev.Name != poo.EventToolResult {
+			return
+		}
+		if handle, _ := ev.Payload["handle"].(string); handle != "r1" {
+			return
+		}
+		if _, shown := s.LiveState().Calls["r1"]; shown {
+			mu.Lock()
+			failures = append(failures, "tool.result for the sealed call arrived while the live state still showed its row")
+			mu.Unlock()
+		}
+	})
+	defer restoreEvents()
+
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	if err := <-closed; err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	releaseCall()
+	awaitRun(t, out)
+
+	if removals != 1 {
+		t.Fatalf("the seal's row left in %d revisions, want one", removals)
+	}
+	if !runAtRemoval {
+		t.Error("the seal's row left with the run's end, want a revision of its own while the run still shows")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, failure := range failures {
+		t.Error(failure)
+	}
+	if state := s.LiveState(); len(state.Calls) != 0 {
+		t.Fatalf("the live state still shows %d call rows after the seal", len(state.Calls))
+	}
+}

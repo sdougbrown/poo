@@ -194,14 +194,11 @@ func (a *liveAsk) retire(id string) {
 }
 
 // askRetirement collects the asks one seal ends, so their rows leave the live
-// state in one revision with the run's end and their Done channels close after
-// it.
+// state in one revision and their Done channels close after it.
 type askRetirement struct {
 	mu sync.Mutex
 	// ids are the ask rows the seal retires.
 	ids []string
-	// calls are the call rows the seal retires.
-	calls []string
 	// requests are the requests whose Done closes once the revision is
 	// published.
 	requests []*PermissionRequest
@@ -224,30 +221,21 @@ func (r *askRetirement) add(p *PermissionRequest) bool {
 	return true
 }
 
-// addCalls takes the call rows the seal retires.
-func (r *askRetirement) addCalls(handles []string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls = append(r.calls, handles...)
-}
-
 // retireLocked stages the rows the seal ended into tx, and returns the requests
 // whose Done closes once the transaction commits. The caller holds s.mu and
-// commits tx, because the rows leave with the run's end: a caller that sees an
-// ask resolved never pulls a state that still shows it.
+// commits tx in the seal's own hold, before the settlement announces the
+// answers: a caller that sees an ask resolved never pulls a state that still
+// shows it.
 func (r *askRetirement) retireLocked(tx *liveTx) []*PermissionRequest {
 	r.mu.Lock()
-	ids, calls, requests := r.ids, r.calls, r.requests
-	r.ids, r.calls, r.requests = nil, nil, nil
+	ids, requests := r.ids, r.requests
+	r.ids, r.requests = nil, nil
 	r.published = true
 	r.mu.Unlock()
-	if len(ids) > 0 || len(calls) > 0 {
+	if len(ids) > 0 {
 		tx.stage(func(state *LiveState) {
 			for _, id := range ids {
 				delete(state.Asks, id)
-			}
-			for _, handle := range calls {
-				delete(state.Calls, handle)
 			}
 		})
 	}
