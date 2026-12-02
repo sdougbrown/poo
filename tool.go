@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/sdougbrown/poo/decide"
 	"github.com/sdougbrown/poo/prompt"
@@ -139,6 +140,11 @@ type ToolEnv struct {
 	Tools []ToolInfo
 	// Settings holds the tool's own settings block.
 	Settings ToolSettings
+	// SetProgress registers a function the core may call to read the call's
+	// partial output while it is still running (for example when
+	// auto-promoting a foreground call into a background job). Nil when
+	// live progress is not tracked.
+	SetProgress func(fn func() string)
 }
 
 // ToolSettings holds the tunable knobs a tool reads.
@@ -358,6 +364,17 @@ type BackgroundableCaller interface {
 	// CanBackgroundRunningCall reports that the tool's running call
 	// can finish under a job without restarting.
 	CanBackgroundRunningCall() bool
+}
+
+// ForegroundTimeouter is optionally implemented by a backgroundable tool
+// that knows a call's foreground timeout bound. When a foreground call is
+// promoted to a background job, the core extends the job's total timeout
+// to twice the foreground bound, capped at the session's job timeout, or
+// gives it one foreground bound more when that budget is already spent.
+type ForegroundTimeouter interface {
+	// ForegroundTimeout returns the call's foreground timeout bound, or
+	// zero when the tool has no per-call bound of its own.
+	ForegroundTimeout(prepared Prepared, settings ToolSettings) time.Duration
 }
 
 // ErrInvalidArgs marks a validation failure. It is recoverable: the model

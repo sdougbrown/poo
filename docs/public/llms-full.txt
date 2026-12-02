@@ -188,8 +188,10 @@ The repository includes annotated starter configs under `examples/`:
 | `examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
 | `examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
 | `examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
+| `examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
 
-Copy one to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`:
+Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The two manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
 
 ```bash
 poo run --settings examples/code.settings.yaml "Run go test ./... and summarize any failures."
@@ -289,7 +291,7 @@ Submitting a regular message (not a slash command) during an active run sends a 
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
 
 ::: tip Backgrounding with `/bg`
-`/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation, but it keeps the original `bash` command timeout. For long-running work that needs the full job timeout, instruct the model to run it in the background from the start (so it launches with `background: true`).
+`/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation and extends a `bash` call's timeout to twice its foreground bound (capped at `jobs.timeout_s`). Pass `background: true` at launch when a command needs the full job timeout.
 :::
 
 ## Permission Prompts
@@ -1493,14 +1495,16 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
   "version": 1,
   "feeds": {
     "git-feedback": {
-      "description": "Feedback on one repository's pull requests.",
-      "command": ["git-feedback", "--watch"],
+      "description": "Review-feedback events for one GitHub pull request or issue.",
+      "command": ["sh", "-c", "exec git-feedback feed \"$GIT_FEEDBACK_URL\" --include-self --debounce 2s"],
       "optional": true,
       "scope": {
-        "url": {"type": "string", "pattern": "^https://"}
+        "url": {"type": "string", "pattern": "^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$"}
       },
       "env": {
-        "GIT_FEEDBACK_URL": "scope:url"
+        "GIT_FEEDBACK_URL": "scope:url",
+        "HOME": "env:HOME",
+        "PATH": "env:PATH"
       },
       "on_idle": "wake",
       "restart": true
@@ -1509,10 +1513,15 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 }
 ```
 
+The command argv passes through literally, so the feed binds the scoped
+URL as an environment reference and a shell wrapper expands it into the
+positional the CLI requires. A complete example with setup steps lives in
+`examples/git-feedback/`.
+
 How subscriptions work:
 
-- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
-- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo]`). Unscoped optional feeds use `feed:<name>`.
+- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
+- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`.
 - **Idempotency:** subscribing to the same feed and scope reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
@@ -3199,12 +3208,12 @@ A `bash` command that ends in a bare `&` is the same request. For example, `go t
 - While one or more of the run's background jobs are running, a `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused, whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`); the refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
 
-### Promoting a running call (`/bg`)
+### Promoting a running call (`/bg` and auto-background)
 
-In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process:
+In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process. Foreground backgroundable calls also auto-promote after `jobs.auto_background_s` seconds (default `120`, `0` disables). A promoted `bash` or `call_cli` call reports a tail of the output captured so far; a promoted `call_mcp` call has no captured output to report:
 
 - The promoted job survives run cancellation.
-- **Timeout caveat**: A promoted `bash` call keeps its original foreground timeout rather than switching to `jobs.timeout_s`. Pass `background: true` at launch when a command needs the full job timeout.
+- **Extended timeout**: A promoted `bash` call gets twice its foreground timeout, capped at `jobs.timeout_s`. If that bound has already elapsed when the move lands, it gets one foreground timeout more, still capped at `jobs.timeout_s`. Pass `background: true` at launch when a command needs the full job timeout.
 
 ### Job settings (`jobs.*`)
 
@@ -3212,6 +3221,7 @@ In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp`
 jobs:
   max_running: 64           # default: 64 concurrent jobs per session
   timeout_s: 1800           # default: 1800s (30 minutes) per job
+  auto_background_s: 120    # default: 120s (0 disables auto-promotion)
   on_idle: wake             # wake (default) or hold
   max_unattended_wakes: 0   # default: 0 (unlimited)
 ```
@@ -3220,6 +3230,7 @@ jobs:
 |---|---|---|
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Per-job wall-clock timeout in seconds (30 minutes). |
+| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. A promoted `bash` call extends its timeout to 2× the foreground bound, or one foreground bound more if that has already elapsed, capped at `jobs.timeout_s`. |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |
 
@@ -5365,6 +5376,7 @@ A value of `0` disables the limit (except `truncation_retries`, where `0` disabl
 |---|---|---|---|
 | `jobs.max_running` | `int` | Runtime default | Maximum concurrent background jobs (`≥ 0`). |
 | `jobs.timeout_s` | `int` | Runtime default | Per-job wall-clock timeout, in seconds (`≥ 0`). |
+| `jobs.auto_background_s` | `int` | `120` (`0` disables) | Seconds before a foreground backgroundable call is auto-promoted to a background job (`≥ 0`). |
 | `jobs.on_idle` | `string` | Runtime default | Handling for a job result arriving while the session is idle: `wake` or `hold`. |
 | `jobs.max_unattended_wakes` | `int` | `0` (no limit) | Maximum consecutive woken runs without client input (`≥ 0`). |
 

@@ -35,6 +35,7 @@ type SettingsFields struct {
 	FeedsPaths                      []string "json:\"feeds.paths,omitempty\""
 	FinishSchemaFile                *string  "json:\"finish.schema_file,omitempty\""
 	HooksFiles                      []string "json:\"hooks_files,omitempty\""
+	JobsAutoBackgroundS             *float64 "json:\"jobs.auto_background_s,omitempty\""
 	JobsMaxRunning                  *float64 "json:\"jobs.max_running,omitempty\""
 	JobsMaxUnattendedWakes          *float64 "json:\"jobs.max_unattended_wakes,omitempty\""
 	JobsOnIdle                      *string  "json:\"jobs.on_idle,omitempty\""
@@ -148,6 +149,7 @@ type SettingsAvailability struct {
 	FeedsPaths                      FieldStatus
 	FinishSchemaFile                FieldStatus
 	HooksFiles                      FieldStatus
+	JobsAutoBackgroundS             FieldStatus
 	JobsMaxRunning                  FieldStatus
 	JobsMaxUnattendedWakes          FieldStatus
 	JobsOnIdle                      FieldStatus
@@ -319,6 +321,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	FinishSchemaFileSatisfied := func() bool { v := f.FinishSchemaFile; return v != nil && *v != "" }()
 	HooksFilesEnabled := true
 	HooksFilesSatisfied := len(f.HooksFiles) > 0
+	JobsAutoBackgroundSEnabled := true
+	JobsAutoBackgroundSSatisfied := f.JobsAutoBackgroundS != nil
 	JobsMaxRunningEnabled := true
 	JobsMaxRunningSatisfied := f.JobsMaxRunning != nil
 	JobsMaxUnattendedWakesEnabled := true
@@ -1119,6 +1123,34 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			}(),
 			Reasons: func() []string {
 				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		JobsAutoBackgroundS: FieldStatus{
+			Required:  JobsAutoBackgroundSEnabled && false,
+			Enabled:   JobsAutoBackgroundSEnabled,
+			Satisfied: JobsAutoBackgroundSSatisfied,
+			Fair:      f.JobsAutoBackgroundS != nil && *f.JobsAutoBackgroundS >= 0,
+			Reason: func() *string {
+				var reasons []string
+				if !(f.JobsAutoBackgroundS != nil && *f.JobsAutoBackgroundS >= 0) && "jobs.auto_background_s must not be negative" != "" {
+					reasons = append(reasons, "jobs.auto_background_s must not be negative")
+				}
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if !(f.JobsAutoBackgroundS != nil && *f.JobsAutoBackgroundS >= 0) && "jobs.auto_background_s must not be negative" != "" {
+					reasons = append(reasons, "jobs.auto_background_s must not be negative")
+				}
 				if reasons == nil {
 					reasons = []string{}
 				}
@@ -3102,6 +3134,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "HooksFiles":
 		return len(f.HooksFiles) > 0
+	case "JobsAutoBackgroundS":
+		return f.JobsAutoBackgroundS != nil
 	case "JobsMaxRunning":
 		return f.JobsMaxRunning != nil
 	case "JobsMaxUnattendedWakes":
@@ -3411,6 +3445,7 @@ var ruleMeta = []RuleMetaEntry{
 	{Field: "ContextSummaryMaxTokens", RuleType: "check", Expr: "f.ContextSummaryMaxTokens != nil && *f.ContextSummaryMaxTokens >= 0", Reason: "context.summary.max_tokens must not be negative"},
 	{Field: "ContextSummaryRatio", RuleType: "check", Expr: "f.ContextSummaryRatio != nil && *f.ContextSummaryRatio >= 0 && *f.ContextSummaryRatio <= 1", Reason: "context.summary.ratio must be between 0 and 1"},
 	{Field: "DeciderTimeoutMs", RuleType: "check", Expr: "f.DeciderTimeoutMs != nil && *f.DeciderTimeoutMs >= 1", Reason: "decider.timeout_ms must be at least a millisecond"},
+	{Field: "JobsAutoBackgroundS", RuleType: "check", Expr: "f.JobsAutoBackgroundS != nil && *f.JobsAutoBackgroundS >= 0", Reason: "jobs.auto_background_s must not be negative"},
 	{Field: "JobsMaxRunning", RuleType: "check", Expr: "f.JobsMaxRunning != nil && *f.JobsMaxRunning >= 0", Reason: "jobs.max_running must not be negative"},
 	{Field: "JobsMaxUnattendedWakes", RuleType: "check", Expr: "f.JobsMaxUnattendedWakes != nil && *f.JobsMaxUnattendedWakes >= 0", Reason: "jobs.max_unattended_wakes must not be negative"},
 	{Field: "JobsOnIdle", RuleType: "check", Expr: "f.JobsOnIdle != nil && isValidRegexMatch(*f.JobsOnIdle, \"^(wake|hold)$\")", Reason: "jobs.on_idle must be wake or hold"},
@@ -3630,6 +3665,13 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
+	case "JobsAutoBackgroundS", "jobs.auto_background_s":
+		found = true
+		status = avail.JobsAutoBackgroundS
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+		explanations = append(explanations, "* check: jobs.auto_background_s must not be negative")
 	case "JobsMaxRunning", "jobs.max_running":
 		found = true
 		status = avail.JobsMaxRunning

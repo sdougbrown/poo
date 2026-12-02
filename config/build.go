@@ -3360,9 +3360,14 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	if settings.Context.HardRatio != nil {
 		r.warn("context.hard_ratio is removed and no longer has any effect")
 	}
+	autoBackground := poo.DefaultAutoBackground
+	if settings.Jobs.AutoBackgroundS != nil {
+		autoBackground = time.Duration(*settings.Jobs.AutoBackgroundS) * time.Second
+	}
 	r.Options.Jobs = poo.JobOptions{
 		MaxRunning:         settings.Jobs.MaxRunning,
 		Timeout:            time.Duration(settings.Jobs.TimeoutS) * time.Second,
+		AutoBackground:     autoBackground,
 		MaxUnattendedWakes: settings.Jobs.MaxUnattendedWakes,
 	}
 	if settings.Jobs.OnIdle != nil {

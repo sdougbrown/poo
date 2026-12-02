@@ -290,12 +290,12 @@ A `bash` command that ends in a bare `&` is the same request. For example, `go t
 - While one or more of the run's background jobs are running, a `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused, whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`); the refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
 
-### Promoting a running call (`/bg`)
+### Promoting a running call (`/bg` and auto-background)
 
-In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process:
+In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp` call is running detaches it into a background job without restarting the process. Foreground backgroundable calls also auto-promote after `jobs.auto_background_s` seconds (default `120`, `0` disables). A promoted `bash` or `call_cli` call reports a tail of the output captured so far; a promoted `call_mcp` call has no captured output to report:
 
 - The promoted job survives run cancellation.
-- **Timeout caveat**: A promoted `bash` call keeps its original foreground timeout rather than switching to `jobs.timeout_s`. Pass `background: true` at launch when a command needs the full job timeout.
+- **Extended timeout**: A promoted `bash` call gets twice its foreground timeout, capped at `jobs.timeout_s`. If that bound has already elapsed when the move lands, it gets one foreground timeout more, still capped at `jobs.timeout_s`. Pass `background: true` at launch when a command needs the full job timeout.
 
 ### Job settings (`jobs.*`)
 
@@ -303,6 +303,7 @@ In `poo repl`, typing `/bg` while a foreground `bash`, `call_cli`, or `call_mcp`
 jobs:
   max_running: 64           # default: 64 concurrent jobs per session
   timeout_s: 1800           # default: 1800s (30 minutes) per job
+  auto_background_s: 120    # default: 120s (0 disables auto-promotion)
   on_idle: wake             # wake (default) or hold
   max_unattended_wakes: 0   # default: 0 (unlimited)
 ```
@@ -311,6 +312,7 @@ jobs:
 |---|---|---|
 | `jobs.max_running` | `64` | Maximum concurrent background jobs per session. Further background calls are refused until a job finishes or is cancelled. |
 | `jobs.timeout_s` | `1800` | Per-job wall-clock timeout in seconds (30 minutes). |
+| `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. A promoted `bash` call extends its timeout to 2× the foreground bound, or one foreground bound more if that has already elapsed, capped at `jobs.timeout_s`. |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |
 

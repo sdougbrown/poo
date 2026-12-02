@@ -79,6 +79,7 @@
     "limits.truncation_retries": { "isEmpty": "number" },
     "jobs.max_running": { "isEmpty": "number" },
     "jobs.timeout_s": { "isEmpty": "number" },
+    "jobs.auto_background_s": { "isEmpty": "number" },
     "jobs.on_idle": { "isEmpty": "string" },
     "jobs.max_unattended_wakes": { "isEmpty": "number" },
     "reasoning.chat": { "isEmpty": "string" },
@@ -367,6 +368,13 @@
       "op": "min",
       "value": 0,
       "reason": "jobs.timeout_s must not be negative"
+    },
+    {
+      "type": "check",
+      "field": "jobs.auto_background_s",
+      "op": "min",
+      "value": 0,
+      "reason": "jobs.auto_background_s must not be negative"
     },
     {
       "type": "check",

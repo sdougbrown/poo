@@ -3113,6 +3113,35 @@ func TestANegativeTruncationRetryIsRefused(t *testing.T) {
 	}
 }
 
+func TestJobsAutoBackgroundFollowsSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		jobs string
+		want time.Duration
+	}{
+		{name: "unnamed takes the default", want: poo.DefaultAutoBackground},
+		{name: "zero disables it", jobs: "jobs:\n  auto_background_s: 0\n", want: 0},
+		{name: "named", jobs: "jobs:\n  auto_background_s: 90\n", want: 90 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := config.Parse([]byte(theModelSettings+tc.jobs), config.FormatYAML)
+			if err != nil {
+				t.Fatalf("decoding the settings: %v", err)
+			}
+			if got := build(t, settings, config.Overrides{}).Options.Jobs.AutoBackground; got != tc.want {
+				t.Errorf("Jobs.AutoBackground = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	_, err := config.Parse([]byte(theModelSettings+"jobs:\n  auto_background_s: -1\n"), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the settings accepted a negative jobs.auto_background_s")
+	}
+	if !strings.Contains(err.Error(), "jobs.auto_background_s must not be negative") {
+		t.Errorf("the settings refused it with %q, want jobs.auto_background_s reason", err)
+	}
+}
+
 func TestAModelRetryOverrideIsReadFromTheSettings(t *testing.T) {
 	document := `version: 1
 endpoints:

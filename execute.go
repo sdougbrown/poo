@@ -1003,6 +1003,10 @@ func (s *Session) recordJobReceipt(owner *callOwner, turn int, handle string, ca
 	if shorthand != nil {
 		text += " The trailing & requested this job."
 	}
+	s.recordJobReceiptText(owner, turn, handle, call, jobID, text)
+}
+
+func (s *Session) recordJobReceiptText(owner *callOwner, turn int, handle string, call ToolCall, jobID, text string) {
 	s.recordResult(owner, turn, handle, call.Name, call.CallID, ToolResult{Text: text}, OutcomeStarted)
 	s.events.emit(EventJobStarted, map[string]any{
 		"job":    jobID,

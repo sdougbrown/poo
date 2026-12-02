@@ -374,11 +374,11 @@ type movableEcho struct{ *echoTool }
 // finish under a job without restarting.
 func (movableEcho) CanBackgroundRunningCall() bool { return true }
 
-// TestAMovedCallKeepsTheJobTimeout covers the rule: a moved call runs
-// under the job timeout, not the per-call one — a bash call held past
-// its own timeout survives until the job's bound ends it, and the
-// job.ended says the job timed out.
-func TestAMovedCallKeepsTheJobTimeout(t *testing.T) {
+// TestAMovedCallSurvivesItsForegroundTimeout covers the promoted bound: a
+// moved call survives its per-call timeout and ends on the promoted timer
+// instead. The auto-background tests pin the 2x bound itself; this one pins
+// that the per-call timeout no longer stops the call once it is a job.
+func TestAMovedCallSurvivesItsForegroundTimeout(t *testing.T) {
 	dir := t.TempDir()
 	sink := &recordingSink{}
 	bt := bash.New()
@@ -420,12 +420,66 @@ func TestAMovedCallKeepsTheJobTimeout(t *testing.T) {
 		return false
 	})
 	if !ended.TimedOut {
-		t.Errorf("the moved call's job ended timed_out=%v; the job timeout, not the per-call one, owns the deadline", ended.TimedOut)
+		t.Errorf("the moved call's job ended timed_out=%v; it survived its per-call timeout and should end on the promoted timer", ended.TimedOut)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestBackgroundCallStoreFailureDoesNotDeadlock covers a model-initiated
+// move whose acceptance record is refused: startJob cancels the call and
+// sends nil on the transfer channel. BackgroundCall returns the refusal,
+// and the run must settle on the store error instead of the promotion
+// goroutine waiting for a job that was never admitted.
+func TestBackgroundCallStoreFailureDoesNotDeadlock(t *testing.T) {
+	dir := t.TempDir()
+	release := filepath.Join(dir, "release")
+	defer os.WriteFile(release, nil, 0o600)
+	sink := &failingSink{failRecord: "job.started"}
+	s := newTestSession(t, poo.Options{
+		Transport: scripted([]fakeResponse{
+			{calls: []poo.ToolCall{{CallID: "one", Name: "bash", Arguments: []byte(`{"command":"echo $$ > started; until [ -f release ]; do /bin/sleep 0.02; done"}`)}}},
+			{text: "done"},
+		}),
+		Tools: map[string]poo.Tool{"bash": bash.New()}, Sink: sink, WorkingDir: dir,
+		Model: poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Prompt(context.Background(), "run it")
+		done <- err
+	}()
+	waitForFile(t, dir, "started", 10*time.Second)
+	var runID string
+	records, err := sink.ReadRecords(context.Background())
+	if err != nil {
+		t.Fatalf("reading the records: %v", err)
+	}
+	for _, rec := range records {
+		if r, ok := rec.(*poo.ToolCallRecord); ok && r.Handle == "r1" {
+			runID = r.RunID
+		}
+	}
+	if runID == "" {
+		t.Fatal("the run recorded no call for r1")
+	}
+	if _, err := s.BackgroundCall(runID, "r1"); err == nil {
+		t.Fatal("moving the call succeeded despite the refused job.started record")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	res, err := s.Wait(ctx)
+	if err != nil {
+		t.Fatalf("the run did not settle after the refused move: %v (state %s)", err, s.State())
+	}
+	if res.Reason != poo.ReasonStoreError {
+		t.Errorf("the run settled %q, want store_error", res.Reason)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("Prompt: %v", err)
 	}
 }
