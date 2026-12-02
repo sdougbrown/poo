@@ -180,7 +180,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	// The path is resolved once, so the file that is read is the file
 	// the protection check named.
 	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
-	if env.RestrictRead && !reachable(env, abs) {
+	if env.RestrictRead && !fileio.Reachable(env, abs) {
 		return nil, poo.InvalidArgsf("read: path is outside the working directory: %s", a.Path)
 	}
 	// A protected path is refused before the file is opened, so the
@@ -271,20 +271,6 @@ func mp3Head(head []byte) bool {
 // A session that offers skills names their directories as roots: the
 // prompt tells the model to read a skill, and the guidance lives outside
 // the tree the session works in.
-func reachable(env poo.PrepareEnv, abs string) bool {
-	if env.WorkingDir == "" {
-		return true
-	}
-	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
-		return true
-	}
-	for _, root := range env.ReadRoots {
-		if protect.Within(protect.Resolve(root), abs) {
-			return true
-		}
-	}
-	return false
-}
 
 // Call reads the file.
 //

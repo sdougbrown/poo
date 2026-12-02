@@ -14,19 +14,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	gts "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars/javascript"
-	"github.com/odvcencio/gotreesitter/grammars/python"
-	"github.com/odvcencio/gotreesitter/grammars/rust"
-	"github.com/odvcencio/gotreesitter/grammars/tsx"
-	"github.com/odvcencio/gotreesitter/grammars/typescript"
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/tool/outline"
 )
 
 const Name = "codegraph"
@@ -129,7 +124,7 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 		root = fileio.Resolve(a.Path, env.WorkingDir)
 	}
 	abs := protect.Resolve(root)
-	if env.RestrictRead && !reachable(env, abs) {
+	if env.RestrictRead && !fileio.Reachable(env, abs) {
 		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
@@ -232,7 +227,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		}
 		header += fmt.Sprintf(" · %d protected %s skipped", skipped, word)
 	}
-	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
+	return poo.ToolResult{Text: caps.Render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
 
 // search walks the prepared root and answers the verb's question per file.
@@ -263,7 +258,7 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 		if ext != ".C" {
 			ext = strings.ToLower(ext)
 		}
-		if ext != ".go" && treeLanguages[ext] == nil {
+		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
 			return nil // not a scanned language; not a skipped scan either
 		}
 		blocked, gerr := protect.Guarded(protected, path)
@@ -285,7 +280,7 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 			}
 			return nil
 		}
-		if p.verb == "defs" && treeLanguages[ext] != nil {
+		if outline.DeclarationQueries[ext] != "" {
 			scanned++
 			found, err := treeDefs(path, ext, p.symbol, base)
 			if err != nil {
@@ -305,8 +300,11 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 // goSearch answers all three verbs for one Go file with the parser.
 func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) > maxFileBytes {
+	if err != nil {
 		return nil, err
+	}
+	if len(data) > maxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(path, base))
 	}
 	fset := token.NewFileSet()
 	file, perr := parser.ParseFile(fset, path, data, parser.ParseComments)
@@ -597,14 +595,17 @@ func dedup(rows []row) []row {
 // declaration queries, then keeping the rows the symbol names.
 func treeDefs(path, ext, symbol, base string) ([]row, error) {
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) > maxFileBytes {
-		return nil, err
-	}
-	g, err := treeLanguages[ext]()
 	if err != nil {
 		return nil, err
 	}
-	lang := g.language
+	if len(data) > maxFileBytes {
+		return nil, fmt.Errorf("file exceeds %d bytes: %s", maxFileBytes, displayPath(path, base))
+	}
+	g, err := outline.LoadGrammar(ext)
+	if err != nil {
+		return nil, err
+	}
+	lang := g.Language
 	parser := gts.NewParser(lang)
 	tree, _ := parser.ParseStrict(data)
 	if tree != nil {
@@ -616,7 +617,7 @@ func treeDefs(path, ext, symbol, base string) ([]row, error) {
 	root := tree.RootNode()
 	rel := displayPath(path, base)
 	var rows []row
-	cursor := g.query.Exec(root, lang, data)
+	cursor := g.Query.Exec(root, lang, data)
 	cursor.SetMatchWorkBudget(100000)
 	for {
 		match, more := cursor.NextMatch()
@@ -655,23 +656,6 @@ func failure(err error) (poo.ToolResult, error) {
 	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
 }
 
-// reachable reports whether the resolved path is one the session may open.
-// The rule is read's, so the file tools reach the same files.
-func reachable(env poo.PrepareEnv, abs string) bool {
-	if env.WorkingDir == "" {
-		return true
-	}
-	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
-		return true
-	}
-	for _, root := range env.ReadRoots {
-		if protect.Within(protect.Resolve(root), abs) {
-			return true
-		}
-	}
-	return false
-}
-
 // displayPath renders one path relative to the search's display base, the
 // working directory unless the call named a path.
 func displayPath(path, base string) string {
@@ -683,93 +667,4 @@ func displayPath(path, base string) string {
 		return filepath.ToSlash(path)
 	}
 	return filepath.ToSlash(rel)
-}
-
-func render(header string, rows []string, limit int) string {
-	if limit <= 0 {
-		limit = caps.ObservationMax
-	}
-	remaining := limit - caps.RuneCount(header)
-	if remaining < 0 {
-		return caps.RunePrefix(header, limit-1) + "…"
-	}
-	var out strings.Builder
-	out.WriteString(header)
-	for i, row := range rows {
-		const notice = "\n[more results elided]"
-		width := caps.RuneCount(row) + 1
-		if width > remaining || i+1 < len(rows) && width+len(notice) > remaining {
-			if len(notice) <= remaining {
-				out.WriteString(notice)
-			}
-			break
-		}
-		out.WriteByte('\n')
-		out.WriteString(row)
-		remaining -= width
-	}
-	return out.String()
-}
-
-// grammar is one language's parser and declaration query, loaded once.
-type grammar struct {
-	language *gts.Language
-	query    *gts.Query
-}
-
-var treeLanguages = func() map[string]func() (grammar, error) {
-	ts := loadGrammar(typescript.Language, tsDeclarations)
-	py := loadGrammar(python.Language, pyDeclarations)
-	// The JS grammar has no type_identifier node, so the TS query does not
-	// compile against it; JS class names are plain identifiers.
-	js := loadGrammar(javascript.Language, jsDeclarations)
-	rs := loadGrammar(rust.Language, rustDeclarations)
-	return map[string]func() (grammar, error){
-		".ts": ts, ".mts": ts, ".cts": ts,
-		".tsx": loadGrammar(tsx.Language, tsDeclarations),
-		".js":  js, ".mjs": js, ".cjs": js, ".jsx": js,
-		".py": py, ".pyi": py,
-		".rs": rs,
-	}
-}()
-
-const tsDeclarations = `
-(function_declaration name: (identifier) @name) @function
-(generator_function_declaration name: (identifier) @name) @function
-(variable_declarator name: (identifier) @name
-  value: [(arrow_function) (function_expression)]) @function
-(class_declaration name: (type_identifier) @name) @class
-(method_definition name: (_) @name) @method
-(interface_declaration name: (type_identifier) @name) @interface
-(type_alias_declaration name: (type_identifier) @name) @type
-(enum_declaration name: (identifier) @name) @enum
-`
-
-const jsDeclarations = `
-(function_declaration name: (identifier) @name) @function
-(generator_function_declaration name: (identifier) @name) @function
-(variable_declarator name: (identifier) @name
-  value: [(arrow_function) (function_expression)]) @function
-(class_declaration name: (identifier) @name) @class
-`
-
-const pyDeclarations = `
-(function_definition name: (identifier) @name) @function
-(class_definition name: (identifier) @name) @class
-`
-
-const rustDeclarations = `
-(function_item name: (identifier) @name) @function
-(struct_item name: (type_identifier) @name) @struct
-(enum_item name: (type_identifier) @name) @enum
-(trait_item name: (type_identifier) @name) @trait
-(impl_item type: (type_identifier) @name) @impl
-`
-
-func loadGrammar(load func() *gts.Language, definitions string) func() (grammar, error) {
-	return sync.OnceValues(func() (grammar, error) {
-		lang := load()
-		query, err := gts.NewQuery(definitions, lang)
-		return grammar{language: lang, query: query}, err
-	})
 }

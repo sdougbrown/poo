@@ -10,14 +10,7 @@ import (
 	"sync/atomic"
 
 	gts "github.com/odvcencio/gotreesitter"
-	"github.com/odvcencio/gotreesitter/grammars/c"
-	"github.com/odvcencio/gotreesitter/grammars/cpp"
-	"github.com/odvcencio/gotreesitter/grammars/javascript"
 	makefile "github.com/odvcencio/gotreesitter/grammars/make"
-	"github.com/odvcencio/gotreesitter/grammars/python"
-	"github.com/odvcencio/gotreesitter/grammars/rust"
-	"github.com/odvcencio/gotreesitter/grammars/tsx"
-	"github.com/odvcencio/gotreesitter/grammars/typescript"
 )
 
 const typescriptDeclarations = `
@@ -63,21 +56,16 @@ func loadMakeGrammar() (grammar, error) {
 }
 
 var treeLanguages = func() map[string]grammarLoader {
-	ts := loadGrammar(typescript.Language, typescriptDeclarations)
-	py := loadGrammar(python.Language, pythonDeclarations)
-	cxx := loadGrammar(cpp.Language, cppDeclarations)
-	js := loadGrammar(javascript.Language, javascriptDeclarations)
-	return map[string]grammarLoader{
-		".ts": ts, ".mts": ts, ".cts": ts,
-		".tsx": loadGrammar(tsx.Language, typescriptDeclarations),
-		".js":  js, ".mjs": js, ".cjs": js, ".jsx": js,
-		".py": py, ".pyi": py,
-		".rs": loadGrammar(rust.Language, rustDeclarations),
-		".c":  loadGrammar(c.Language, cDeclarations),
-		".mk": sync.OnceValues(loadMakeGrammar),
-		".C":  cxx, ".cc": cxx, ".cpp": cxx, ".cxx": cxx, ".c++": cxx,
-		".hh": cxx, ".hpp": cxx, ".hxx": cxx, ".h++": cxx,
+	out := make(map[string]grammarLoader, len(DeclarationQueries)+1)
+	for ext := range DeclarationQueries {
+		load, query := LoadGrammar, ext
+		out[ext] = func() (grammar, error) {
+			g, err := load(query)
+			return grammar{language: g.Language, query: g.Query}, err
+		}
 	}
+	out[".mk"] = sync.OnceValues(loadMakeGrammar)
+	return out
 }()
 
 func treeDeclarations(ctx context.Context, g grammarLoader, src []byte) ([]declaration, bool, error) {

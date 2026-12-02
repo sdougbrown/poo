@@ -213,3 +213,17 @@ func TestCodegraphReviewPins(t *testing.T) {
 		}
 	})
 }
+func TestCodegraphOversizeFileDisclosed(t *testing.T) {
+	dir := t.TempDir()
+	pad := strings.Repeat("x", 1<<20)
+	body := "package app\n\nfunc Oversized() {\n\tvar pad = \"" + pad + "\"\n}\n"
+	source(t, dir, "big.go", body)
+	source(t, dir, "small.go", "package app\n\nfunc Small() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Oversized"}`)
+	if !strings.Contains(got.Text, "failed to parse") && !strings.Contains(got.Text, "exceeds") {
+		t.Fatalf("oversized file not disclosed: %q", got.Text[:200])
+	}
+	if strings.Contains(got.Text, "func Oversized") {
+		t.Fatalf("oversized file body leaked: %q", got.Text[:200])
+	}
+}
