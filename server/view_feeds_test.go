@@ -665,6 +665,68 @@ func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
 	}
 }
 
+// TestAnExplicitUserFeedsPathLoadsItsViewFeedWithDefaultsOff covers a session
+// whose settings turn the default feeds directory off and name one file in it:
+// the path is inside the user feeds directory, so its view feed is trusted and
+// a negotiated opening publishes the row.
+func TestAnExplicitUserFeedsPathLoadsItsViewFeedWithDefaultsOff(t *testing.T) {
+	userDir := writeUserFeedsManifest(t, "view.json", map[string]any{
+		"status": map[string]any{
+			"description": "View-only status feed.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'; exec sleep 60`},
+			"kind":        "state",
+			"target":      "view",
+		},
+	})
+	settings := servedSettings(t, search.Name, `{"chat":"chat-model"}`)
+	off := false
+	settings.Feeds.Defaults = &off
+	settings.Feeds.Paths = []string{filepath.Join(userDir, "feeds", "view.json")}
+
+	srv, err := server.New(server.Options{
+		Settings:       settings,
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      localExecutors(),
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	sess, info, err := srv.Create(context.Background(), protocol.CreateParams{Mode: "ephemeral"},
+		wire.FactoryEnv{LiveState: true})
+	if err != nil {
+		t.Fatalf("negotiated Create: %v", err)
+	}
+	defer func() {
+		_ = sess.Close()
+		_ = info.Release()
+	}()
+
+	id := string(poo.FeedOrigin("status"))
+	deadline := time.After(5 * time.Second)
+	for {
+		state := sess.LiveState()
+		if row, exists := state.Feeds[id]; exists && row.ValueRev >= 1 {
+			if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
+				t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
+			}
+			return
+		}
+		rev, changed := sess.LiveStateChanged()
+		if rev != state.Rev {
+			continue
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("the negotiated opening published no view row %q: %+v", "status", state.Feeds)
+		}
+	}
+}
+
 // TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest builds sessions
 // through the config layer from a user view-only manifest: a negotiated
 // opening runs the feed once, and the model's request carries neither the feed
