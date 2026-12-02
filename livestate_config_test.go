@@ -733,3 +733,46 @@ func TestConfigureModelsChangedWriteFailureStopsBeforeDeciderAndReasoning(t *tes
 		t.Error("Decider() = non-nil, want nil (decider step must not apply)")
 	}
 }
+
+// TestAnOutputOnlyReportKeepsTheEstimate covers a main request that reports
+// output tokens but no input: its usage counts, and the context gauge keeps the
+// compaction's estimate, because an unknown input says nothing about the
+// context's size.
+func TestAnOutputOnlyReportKeepsTheEstimate(t *testing.T) {
+	cache := 7
+	tr := scripted([]fakeResponse{
+		{
+			calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"payload"}`)}},
+			usage: &poo.UsageReport{InputTokens: 4000, OutputTokens: 50},
+		},
+		{
+			text:  "done",
+			usage: &poo.UsageReport{InputTokens: 0, OutputTokens: 25, CacheReadTokens: &cache},
+		},
+	})
+	opts := testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{})
+	opts.Model.ContextLimit = 16000
+	opts.Compactor = &replaceFirstTurnCompactor{}
+	s := newTestSession(t, opts)
+
+	res := runSession(t, s, "start")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("run settled %q, want end_turn", res.Reason)
+	}
+	state := s.LiveState()
+	if state.Compaction == nil {
+		t.Fatal("no compaction was published")
+	}
+	if state.Usage.Output != 75 {
+		t.Errorf("usage.output = %d, want 75: the output-only report counts", state.Usage.Output)
+	}
+	if !state.Context.Estimated {
+		t.Error("context.estimated = false, want true: an output-only report does not measure the context")
+	}
+	if state.Context.InputTokens == nil || *state.Context.InputTokens != state.Compaction.TokensAfter {
+		t.Errorf("context.input_tokens = %v, want the compaction's estimate %d", state.Context.InputTokens, state.Compaction.TokensAfter)
+	}
+	if state.LastRequest == nil || state.LastRequest.Input != nil {
+		t.Errorf("last_request = %+v, want a request with no input", state.LastRequest)
+	}
+}
