@@ -42,14 +42,6 @@ type grammar struct {
 
 type grammarLoader func() (grammar, error)
 
-func loadGrammar(load func() *gts.Language, definitions string) grammarLoader {
-	return sync.OnceValues(func() (grammar, error) {
-		lang := load()
-		query, err := gts.NewQuery(definitions, lang)
-		return grammar{language: lang, query: query}, err
-	})
-}
-
 func loadMakeGrammar() (grammar, error) {
 	lang := makefile.Language()
 	return grammar{language: lang, collect: makeOutline}, nil

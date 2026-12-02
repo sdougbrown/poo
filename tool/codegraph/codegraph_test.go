@@ -147,7 +147,7 @@ func TestCodegraphReviewPins(t *testing.T) {
 		}
 		source(t, dir, "many.go", b.String())
 		got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
-		rows := strings.Count(got.Text, "\n") - 1
+		rows := strings.Count(got.Text, "\n")
 		if rows > 60 {
 			t.Fatalf("rows exceed the cap: %d", rows)
 		}

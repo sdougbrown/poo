@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	gts "github.com/odvcencio/gotreesitter"
 	"github.com/sdougbrown/poo"
@@ -273,23 +274,25 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 		if ext == ".go" {
 			scanned++
 			found, err := goSearch(path, p.symbol, p.verb, base)
+			if len(found) > 0 {
+				rows = append(rows, found...)
+			}
 			if err != nil {
 				failed++
-			} else {
-				rows = append(rows, found...)
 			}
 			return nil
 		}
 		if outline.DeclarationQueries[ext] != "" {
 			scanned++
-			found, err := treeDefs(path, ext, p.symbol, base)
-			if err != nil {
-				failed++
-			} else {
+			found, err := treeDefs(ctx, path, ext, p.symbol, base)
+			if len(found) > 0 {
 				for i := range found {
 					found[i].candidate = true
 				}
 				rows = append(rows, found...)
+			}
+			if err != nil {
+				failed++
 			}
 		}
 		return nil
@@ -544,15 +547,17 @@ type fnSpan struct {
 	hi   token.Pos
 }
 
-// functionAt names the innermost function whose span holds the position.
-// Functions cannot nest in Go, so at most one span matches.
+// functionAt names the innermost span that holds the position. Spans nest
+// (a closure sits inside its FuncDecl), and the sort by start position
+// puts outer spans first, so the last match wins.
 func functionAt(spans []fnSpan, pos token.Pos) string {
+	name := ""
 	for _, s := range spans {
 		if s.lo <= pos && pos <= s.hi {
-			return s.name
+			name = s.name
 		}
 	}
-	return ""
+	return name
 }
 
 func receiverTypeName(fn *ast.FuncDecl) string {
@@ -593,7 +598,7 @@ func dedup(rows []row) []row {
 
 // treeDefs answers defs for one tree-sitter language file by reusing the
 // declaration queries, then keeping the rows the symbol names.
-func treeDefs(path, ext, symbol, base string) ([]row, error) {
+func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -607,7 +612,11 @@ func treeDefs(path, ext, symbol, base string) ([]row, error) {
 	}
 	lang := g.Language
 	parser := gts.NewParser(lang)
-	tree, _ := parser.ParseStrict(data)
+	var cancelled uint32
+	parser.SetCancellationFlag(&cancelled)
+	stop := context.AfterFunc(ctx, func() { atomic.StoreUint32(&cancelled, 1) })
+	defer stop()
+	tree, parseErr := parser.ParseStrict(data)
 	if tree != nil {
 		defer tree.Release()
 	}
@@ -624,12 +633,19 @@ func treeDefs(path, ext, symbol, base string) ([]row, error) {
 		if !more {
 			break
 		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		var nameNode, node *gts.Node
 		var kind string
 		for _, capture := range match.Captures {
 			switch capture.Name {
-			case "name":
-				nameNode = capture.Node
+			case "name", "declarator":
+				// The C family captures the whole declarator; the name
+				// resolves from it below.
+				if nameNode == nil {
+					nameNode = capture.Node
+				}
 			default:
 				node, kind = capture.Node, capture.Name
 			}
@@ -641,6 +657,9 @@ func treeDefs(path, ext, symbol, base string) ([]row, error) {
 			span := node.Range()
 			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
 		}
+	}
+	if parseErr != nil || root.HasErrorOrMissing() || cursor.DidExceedMatchLimit() {
+		return rows, fmt.Errorf("partial: analysis hit its limits")
 	}
 	return rows, nil
 }

@@ -264,14 +264,6 @@ func mp3Head(head []byte) bool {
 	return version != 0x01 && layer != 0x00
 }
 
-// reachable reports whether the resolved path is one the read tool may
-// open: inside the working directory, or inside a root the session
-// offers.
-//
-// A session that offers skills names their directories as roots: the
-// prompt tells the model to read a skill, and the guidance lives outside
-// the tree the session works in.
-
 // Call reads the file.
 //
 // The context is honoured: a cancelled run stops paying for the read.
