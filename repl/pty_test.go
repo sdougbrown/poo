@@ -699,6 +699,46 @@ func TestEscapeStopsTheRunAndTheSessionGoesOn(t *testing.T) {
 	}
 }
 
+// TestAnEscapeThatLandsBeforeTheHoldStopsTheRun covers a cancel that
+// reaches the server while the held run is still starting: the run
+// settles on that cancel instead of waiting for one the client never
+// sends. The hold's own count is what the cancel has to land ahead of,
+// so the test releases the run only after the server has the cancel.
+func TestAnEscapeThatLandsBeforeTheHoldStopsTheRun(t *testing.T) {
+	reached := make(chan struct{})
+	landed := make(chan struct{})
+	server := &fakeServer{t: t, holdRun: true}
+	server.beforeHold = func() {
+		close(reached)
+		<-landed
+	}
+	term, code := startTerminalRepl(t, server)
+	waitFor(t, term, promptMark)
+	term.press("work\r")
+	if prompts := server.waitPrompts(t, 1); prompts[0] != "work" {
+		t.Fatalf("the session got %v, want \"work\"", prompts)
+	}
+	// The run is at its hold and the escape lands before the hold takes
+	// its count of cancels. The reply's words on the screen are the
+	// receipt that the client holds the run: the keys after them reach
+	// it.
+	<-reached
+	waitFor(t, term, "Hello,")
+	term.press("\x1b")
+	server.waitCancels(t, 1)
+	close(landed)
+	waitFor(t, term, "✓ cancelled")
+	term.press("/quit\r")
+	select {
+	case got := <-code:
+		if got != 0 {
+			t.Fatalf("the repl exited %d, want 0", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("the repl never left; it drew:\n%s", term.String())
+	}
+}
+
 func TestEscapeStopsARunWokenByAJob(t *testing.T) {
 	server := &fakeServer{t: t}
 	server.script = func(s *fakeServer) {

@@ -47,6 +47,11 @@ type fakeServer struct {
 	interrupted   []string
 	// cancels are the run ids the client's cancels named, in order.
 	cancels []string
+	// cancelBase is how many cancels had arrived when the server
+	// accepted the run. The client cancels a run only after the reply
+	// that names it, so this run's cancel is the first one past this
+	// count, whenever the run's goroutine reaches its hold.
+	cancelBase int
 	// refusePrompt makes run/prompt refuse, for the refusal tests.
 	refusePrompt bool
 	// refuseHistory makes session/history refuse, for the refusal tests.
@@ -66,6 +71,10 @@ type fakeServer struct {
 	// holdRun keeps the run open until the client cancels it, so a
 	// test has a run to stop.
 	holdRun bool
+	// beforeHold, when set, runs in the held run before it takes its
+	// count of cancels, so a test can land a cancel ahead of the hold
+	// instead of racing the run's goroutine.
+	beforeHold func()
 	// staleSettle sends a settle for a run that is not the session's
 	// before the real one, so a test can watch the guard that ignores
 	// it. staleSettled closes once it has gone out.
@@ -315,6 +324,7 @@ func (s *fakeServer) line(line []byte) {
 		json.Unmarshal(req.Params, &params)
 		s.mu.Lock()
 		s.prompts = append(s.prompts, params.Text)
+		s.cancelBase = len(s.cancels)
 		s.mu.Unlock()
 		s.signal()
 		if s.refusePrompt {
@@ -434,12 +444,6 @@ func (s *fakeServer) acceptsLocked(level string) bool {
 // run plays the scripted run: a reply that streams, a tool call whose
 // permission the client must answer, and the settle.
 func (s *fakeServer) run() {
-	// The cancel the hold waits for is one that arrives after the run
-	// started, not one the count already answered: under load the
-	// Escape's cancel can land while the run's own deltas are still
-	// going out, and a hold that wants count+1 from the hold point
-	// waits for a second cancel nobody sends.
-	wantCancels := s.cancelCount() + 1
 	s.event("turn.started", map[string]any{"run_id": "r1", "turn": 1})
 	s.event("message.delta", map[string]any{
 		"run_id": "r1", "message_id": "m1", "kind": "text", "text": "Hello, ",
@@ -465,8 +469,14 @@ func (s *fakeServer) run() {
 		}
 	}
 	if s.holdRun {
-		// The run waits for a cancel of its own: an earlier run's
-		// cancel is not an answer.
+		if s.beforeHold != nil {
+			s.beforeHold()
+		}
+		// The run waits for a cancel of its own: a cancel from a run
+		// before it is not an answer.
+		s.mu.Lock()
+		wantCancels := s.cancelBase + 1
+		s.mu.Unlock()
 		s.waitCancel(wantCancels)
 		s.event("run.settled", map[string]any{"run_id": "r1", "reason": "cancelled", "turns": 1})
 		return
