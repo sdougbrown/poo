@@ -70,13 +70,16 @@ func IsLegal(from, to State) bool {
 func (s *Session) transition(to State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.transitionLocked(to)
+	tx := s.liveTxLocked()
+	s.transitionLocked(tx, to)
+	tx.commitLocked()
 }
 
 // transitionLocked moves the session to a new state.
 //
-// The caller holds the session's lock.
-func (s *Session) transitionLocked(to State) {
+// The caller holds the session's lock. When tx is non-nil and the run enters
+// StateSettling, the settling phase is staged into tx for the caller to commit.
+func (s *Session) transitionLocked(tx *liveTx, to State) {
 	if s.state == to {
 		return
 	}
@@ -94,9 +97,7 @@ func (s *Session) transitionLocked(to State) {
 	}
 	s.state = to
 	s.transitions = append(s.transitions, to)
-	if to == StateSettling {
-		tx := s.liveTxLocked()
-		s.stageRunLocked(tx, "")
-		tx.commitLocked()
+	if to == StateSettling && tx != nil {
+		s.stageRunLocked(tx)
 	}
 }

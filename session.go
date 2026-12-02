@@ -125,6 +125,9 @@ type Session struct {
 	// a concurrent prompt race for one reservation: the loser of a
 	// prompt race gets busy, and nothing is accepted.
 	reserved bool
+	// reservedID is the run identifier minted for the active reservation, so
+	// the reserved row carries the same id the run will install under.
+	reservedID string
 	// broken reports that the store failed and the session cannot be
 	// used any more.
 	broken bool
@@ -1122,7 +1125,7 @@ func (s *Session) setPendingRun(plan *ContinuationPlan) {
 	defer s.mu.Unlock()
 	s.pending = plan
 	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, "")
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 }
 
@@ -1258,9 +1261,10 @@ func (s *Session) claimPendingRun() (*ContinuationPlan, string, error) {
 	plan := s.pending
 	s.pending = nil
 	s.reserved = true
+	s.reservedID = plan.RunID
 	s.unattendedWakes = 0
 	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, plan.RunID)
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 	return plan, plan.RunID, nil
 }
@@ -1291,8 +1295,9 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 		s.raceHook("resume-release")
 		s.mu.Lock()
 		s.reserved = false
+		s.reservedID = ""
 		tx := s.liveTxLocked()
-		s.stageRunLocked(tx, "")
+		s.stageRunLocked(tx)
 		tx.commitLocked()
 		s.mu.Unlock()
 		// The release acts on a result that queued under the
@@ -1334,9 +1339,9 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 	run.globalTurn = s.sessionTurns[turnKey{run: runID, turn: plan.Turn}]
 	s.resumedAsks = append(s.resumedAsks[:0], plan.LiveAsks...)
 	s.awaiting = awaitingOf(plan)
-	s.transitionLocked(StateRequesting)
 	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, "")
+	s.transitionLocked(tx, StateRequesting)
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 	s.mu.Unlock()
 
@@ -1811,10 +1816,10 @@ func (s *Session) markBroken() {
 	s.mu.Lock()
 	s.broken = true
 	s.sunk = true
-	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, "")
-	tx.commitLocked()
 	cancels := s.feedCancelsLocked()
+	tx := s.liveTxLocked()
+	s.stageRunLocked(tx)
+	tx.commitLocked()
 	s.mu.Unlock()
 	// A feed feeds the store the session writes to: a store that refuses
 	// a record keeps losing the inputs the feed produces, so the feeds

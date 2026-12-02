@@ -116,7 +116,7 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 	}
 
 	s.mu.Lock()
-	s.transitionLocked(StateExecuting)
+	s.transitionLocked(nil, StateExecuting)
 	s.mu.Unlock()
 
 	// The turn's summary is built from the calls the model made, so a
@@ -459,7 +459,7 @@ func (s *Session) replayBatch(run *runState, plan *ContinuationPlan) bool {
 		return false
 	}
 	s.mu.Lock()
-	s.transitionLocked(StateExecuting)
+	s.transitionLocked(nil, StateExecuting)
 	s.mu.Unlock()
 	s.beginTurn(run, turn, plans)
 	s.startActivity(run)

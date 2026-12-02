@@ -34,10 +34,18 @@ const (
 // liveEllipsis marks a string a bound cut.
 const liveEllipsis = "…"
 
-// The admission and result values the bounds read.
+// The admission and result values the live state publishes.
 const (
 	// liveAdmissionOpen is the admission every session starts at.
 	liveAdmissionOpen = "open"
+	// liveAdmissionBusy is the admission while a run or reservation holds the
+	// session.
+	liveAdmissionBusy = "busy"
+	// liveAdmissionBroken is the admission after a store failure breaks the
+	// session.
+	liveAdmissionBroken = "broken"
+	// liveAdmissionClosing is the admission once Close begins.
+	liveAdmissionClosing = "closing"
 	// liveResultDelivered is the state of a result the model has seen.
 	liveResultDelivered = "delivered"
 	// liveResultRecorded is the state of a result whose delivery completed
@@ -744,23 +752,20 @@ func liveList[V any](rows []V) []V {
 func (s *Session) admissionLocked() string {
 	switch {
 	case s.closed:
-		return "closing"
+		return liveAdmissionClosing
 	case s.broken:
-		return "broken"
+		return liveAdmissionBroken
 	case s.run != nil || s.reserved:
-		return "busy"
+		return liveAdmissionBusy
 	default:
 		return liveAdmissionOpen
 	}
 }
 
-// stageRunLocked publishes the run and admission together. The caller holds s.mu.
-func (s *Session) stageRunLocked(tx *liveTx, reservedID string) {
+// stageRunLocked stages the run and admission together into tx for the caller
+// to commit. The caller holds s.mu.
+func (s *Session) stageRunLocked(tx *liveTx) {
 	admission := s.admissionLocked()
-	state := tx.projection()
-	if reservedID == "" && state.Run != nil && state.Run.Phase == "reserved" {
-		reservedID = state.Run.ID
-	}
 	var run *LiveRun
 	switch {
 	case s.run != nil:
@@ -770,12 +775,13 @@ func (s *Session) stageRunLocked(tx *liveTx, reservedID string) {
 		}
 		run = &LiveRun{ID: s.run.id, Phase: phase}
 	case s.reserved:
-		run = &LiveRun{ID: reservedID, Phase: "reserved"}
+		run = &LiveRun{ID: s.reservedID, Phase: "reserved"}
 	case s.pending != nil:
 		run = &LiveRun{ID: s.pending.RunID, Phase: "pending"}
 	}
-	if state.Admission == admission && ((state.Run == nil && run == nil) ||
-		(state.Run != nil && run != nil && *state.Run == *run)) {
+	curAdmission, curRun := tx.runState()
+	if curAdmission == admission && ((curRun == nil && run == nil) ||
+		(curRun != nil && run != nil && *curRun == *run)) {
 		return
 	}
 	tx.stage(func(state *LiveState) {
@@ -843,6 +849,28 @@ func (tx *liveTx) projection() LiveState {
 		mut(&state)
 	}
 	return state
+}
+
+// runState returns the admission and run row the transaction sees so far.
+//
+// A transaction that has staged nothing reads the published state without
+// copying the rest of the snapshot. A transaction that has staged a change
+// reads its projection, because the commit will see what this operation
+// already staged.
+func (tx *liveTx) runState() (string, *LiveRun) {
+	if len(tx.staged) == 0 {
+		b := tx.s.events
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		var run *LiveRun
+		if b.live.Run != nil {
+			copied := *b.live.Run
+			run = &copied
+		}
+		return b.live.Admission, run
+	}
+	staged := tx.projection()
+	return staged.Admission, staged.Run
 }
 
 // valueSlot returns what a value staged now would land in: the feed's row,

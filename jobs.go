@@ -1524,10 +1524,14 @@ func (s *Session) handleIdleJobResults() {
 	}
 	// The reservation is taken under the lock, so a wake and a
 	// concurrent prompt race for one reservation: the loser of a prompt
-	// race gets busy, and nothing is accepted.
+	// race gets busy, and nothing is accepted. The run identifier is
+	// minted with the reservation so the reserved, active and settling rows
+	// all carry the same id.
+	runID := NewULID()
 	s.reserved = true
+	s.reservedID = runID
 	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, "")
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 	s.mu.Unlock()
 
@@ -1547,8 +1551,9 @@ func (s *Session) handleIdleJobResults() {
 	s.jobQueue = nil
 	if len(results) == 0 {
 		s.reserved = false
+		s.reservedID = ""
 		tx := s.liveTxLocked()
-		s.stageRunLocked(tx, "")
+		s.stageRunLocked(tx)
 		tx.commitLocked()
 		s.mu.Unlock()
 		return
@@ -1560,14 +1565,15 @@ func (s *Session) handleIdleJobResults() {
 	// the first request goes through the gate. A Close or a break that
 	// lands between the check above and start's own keeps the results
 	// on the queue, where the close's held-record pass covers them.
-	if _, err := s.start(context.Background(), "", triggerFor(results), nil, results...); err != nil {
+	if _, err := s.start(context.Background(), runID, "", triggerFor(results), nil, results...); err != nil {
 		s.mu.Lock()
 		for _, result := range results {
 			s.jobQueue = append(s.jobQueue, jobQueueItem{result: result, held: true})
 		}
 		s.reserved = false
+		s.reservedID = ""
 		tx := s.liveTxLocked()
-		s.stageRunLocked(tx, "")
+		s.stageRunLocked(tx)
 		tx.commitLocked()
 		s.mu.Unlock()
 		return
@@ -1578,8 +1584,9 @@ func (s *Session) handleIdleJobResults() {
 	// and the release acts on it the way the prompt's release does.
 	s.mu.Lock()
 	s.reserved = false
+	s.reservedID = ""
 	tx = s.liveTxLocked()
-	s.stageRunLocked(tx, "")
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 	s.mu.Unlock()
 	s.handleIdleJobResults()
@@ -2083,7 +2090,7 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 	// The transition and the check are one step, so a result that
 	// arrives at the same time either finds the run waiting and wakes
 	// it, or is seen here and drained.
-	s.transitionLocked(StateWaiting)
+	s.transitionLocked(nil, StateWaiting)
 	// A wake that arrived before the run waited is stale, and it is
 	// dropped here: the run must wait for something new.
 	select {
@@ -2117,7 +2124,7 @@ func (s *Session) waitWhileWaiting(run *runState) {
 	s.mu.Lock()
 	if s.run == run && s.state == StateWaiting {
 		// The run leaves the waiting state and goes to the gate.
-		s.transitionLocked(StateRequesting)
+		s.transitionLocked(nil, StateRequesting)
 	}
 	s.mu.Unlock()
 }

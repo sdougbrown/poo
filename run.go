@@ -20,13 +20,18 @@ import (
 func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) (string, error) {
 	s.mu.Lock()
 	switch s.admissionLocked() {
-	case "closing":
+	case liveAdmissionOpen:
+	case liveAdmissionClosing:
 		s.mu.Unlock()
 		return "", ErrSessionClosed
-	case "broken":
+	case liveAdmissionBroken:
 		s.mu.Unlock()
 		return "", ErrSessionBroken
-	case "busy":
+	case liveAdmissionBusy:
+		s.mu.Unlock()
+		return "", ErrBusy
+	default:
+		// Refuse any unrecognized admission rather than reserving the session.
 		s.mu.Unlock()
 		return "", ErrBusy
 	}
@@ -38,17 +43,21 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 		return "", err
 	}
 	// The run is reserved under the lock, so a wake that is starting
-	// at the same time does not start a second run.
+	// at the same time does not start a second run. The run identifier is
+	// minted with the reservation so the reserved, active and settling rows
+	// all carry the same id.
+	runID := NewULID()
 	s.reserved = true
+	s.reservedID = runID
 	// A client message resets the count of the unattended wakes: the
 	// chain of job → wake → job is broken by a person.
 	s.unattendedWakes = 0
 	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, "")
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 	s.mu.Unlock()
 
-	runID, err := s.start(ctx, text, TriggerPrompt, note)
+	runID, err = s.start(ctx, runID, text, TriggerPrompt, note)
 	// The seam the prompt-release race is tested at: the run has
 	// returned, and the admission reservation still stands. A result
 	// that queues here is skipped by the idle pump's busy guard, and
@@ -56,8 +65,9 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	s.raceHook("prompt-release")
 	s.mu.Lock()
 	s.reserved = false
+	s.reservedID = ""
 	tx = s.liveTxLocked()
-	s.stageRunLocked(tx, "")
+	s.stageRunLocked(tx)
 	tx.commitLocked()
 	s.mu.Unlock()
 	// The reservation held the wake off: a result that queued while it
@@ -71,12 +81,12 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	return runID, nil
 }
 
-// start begins a run and returns its identifier.
+// start begins a run with the identifier minted at reservation and returns it.
 //
 // The caller has checked the session's state. A run that was woken by job
 // results carries them, and the results are appended before the run's
 // first request.
-func (s *Session) start(ctx context.Context, text string, trigger TriggerKind, note *DeliveryNote, jobs ...jobResult) (string, error) {
+func (s *Session) start(ctx context.Context, runID, text string, trigger TriggerKind, note *DeliveryNote, jobs ...jobResult) (string, error) {
 	// The admission is the last step of the reservation, and the
 	// session's lock decides it together with Close: a close that got
 	// the lock first refuses the run, and a run that got it first is
@@ -94,7 +104,6 @@ func (s *Session) start(ctx context.Context, text string, trigger TriggerKind, n
 		s.mu.Unlock()
 		return "", ErrSessionBroken
 	}
-	runID := NewULID()
 	runCtx, cancel := context.WithCancelCause(ctx)
 	run := &runState{
 		callOwner: callOwner{
@@ -116,14 +125,14 @@ func (s *Session) start(ctx context.Context, text string, trigger TriggerKind, n
 	// The turn summaries and the results belong to the session, not to
 	// the run: a turn keeps its number across the runs, and a handle
 	// names a call for the life of the session.
-	s.transitionLocked(StateRequesting)
 	tx := s.liveTxLocked()
-	s.stageRunLocked(tx, "")
-	tx.commitLocked()
+	s.transitionLocked(tx, StateRequesting)
+	s.stageRunLocked(tx)
 	// The results that were held are delivered at the start of the run,
 	// before the prompt text. They are the session's own work coming
 	// back, and the client asked for them.
 	held := s.takeHeldResultsLocked()
+	tx.commitLocked()
 	s.mu.Unlock()
 
 	// The run's own record of its beginning. The write is claimed
@@ -596,7 +605,7 @@ func (s *Session) loop(run *runState) []candidate {
 		run.turn++
 		run.requests++
 		turn := run.turn
-		s.transitionLocked(StateRequesting)
+		s.transitionLocked(nil, StateRequesting)
 		s.mu.Unlock()
 
 		// The turn starts here: the session numbers it, and the
