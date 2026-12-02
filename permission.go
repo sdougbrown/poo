@@ -351,6 +351,10 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 				payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
 			}
 			s.events.emit(EventPermissionAsked, payload)
+			// The ask is offered where its event is emitted, so the row
+			// appears exactly when the legacy event does. A request the
+			// seal already ended is never shown.
+			s.offerAsk(p)
 		}
 	}
 	answer := p.Result()
@@ -378,6 +382,14 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 	// The wait the ask published is over whether or not its record was
 	// written: the answer is the run's.
 	s.clearAwaiting(answer.AskID)
+}
+
+// offerAsk publishes the request's row into the session's live state, unless
+// the request resolved already.
+func (s *Session) offerAsk(p *PermissionRequest) {
+	p.mu.Lock()
+	p.offerLocked(s.events)
+	p.mu.Unlock()
 }
 
 // settlePendingAsks drains every request's single writer before settlement.

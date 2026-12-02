@@ -678,10 +678,15 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		// The parent's presence is what says the call is nested.
 		payload["parent"] = plan.parent
 	}
-	if s.backgroundableCall(call.Name, plan.parent) {
+	eligible := s.backgroundableCall(call.Name, plan.parent)
+	if eligible {
 		payload["backgroundable"] = true
 	}
 	s.events.emit(EventToolCall, payload)
+	// The call is admitted at its event: its row appears with the tool.call the
+	// model asked for, and the row's live flag follows the handle the call
+	// installs when it can move to a job.
+	s.publishCall(owner, handle, call.Name, eligible)
 
 	// An incomplete call in a truncated response is skipped: the model
 	// was cut off before it could finish the call.
@@ -1557,6 +1562,11 @@ func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked boo
 	}
 	_, pending := owner.pendingCalls[handle]
 	delete(owner.pendingCalls, handle)
+	// The call's row leaves when its result is claimed: the result is what a
+	// client was waiting for.
+	tx := s.liveTxLocked()
+	s.retireCallLocked(tx, handle)
+	tx.commitLocked()
 	if owner.settledCalls == nil {
 		owner.settledCalls = map[string]bool{}
 	}

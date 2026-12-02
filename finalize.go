@@ -221,6 +221,12 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	run.result = result
 	tx := s.liveTxLocked()
 	waiters := s.commitRunLocked(tx, run, result)
+	retirement := run.askRetirement
+	run.askRetirement = nil
+	var endedAsks []*PermissionRequest
+	if retirement != nil {
+		endedAsks = retirement.retireLocked(tx)
+	}
 	tx.commitLocked()
 	s.events.emit(EventRunSettled, map[string]any{
 		"run_id": run.id,
@@ -231,6 +237,12 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
 	s.mu.Unlock()
+	// The seal's asks left the live state with the run's end. Their Done closes
+	// only now, so a caller that sees an ask resolved never pulls a state that
+	// still shows it.
+	for _, p := range endedAsks {
+		close(p.done)
+	}
 	// The seam the published end is tested at: the run's end is committed,
 	// its events have their sequence numbers, and the waiters are still
 	// held. A session that installed one holds the finalization here.
@@ -603,12 +615,18 @@ func (s *Session) inFlightLocked(run *runState) int {
 // The caller holds the session's lock, and the caller releases it.
 func (s *Session) sealLocked(run *runState, stalled bool) ([]*issuedCall, []UndeliveredInput) {
 	run.sealed = true
-	// A request that already resolved keeps its answer: the seal only
-	// ends the ones still pending.
+	// A request that already resolved keeps its answer: the seal only ends the
+	// ones still pending. The offers the seal ends join one retirement batch,
+	// so their rows leave in one revision and their Done closes after it.
+	retirement := &askRetirement{}
 	for _, ask := range run.asks {
-		select {
-		case <-ask.Done():
-		default:
+		ask.mu.Lock()
+		pending := ask.answer == nil
+		if pending {
+			ask.seal = retirement
+		}
+		ask.mu.Unlock()
+		if pending {
 			ask.Send(PermissionTransition{Kind: PermissionSeal})
 		}
 	}
@@ -653,6 +671,14 @@ func (s *Session) sealLocked(run *runState, stalled bool) ([]*issuedCall, []Unde
 	for _, input := range pending {
 		undelivered = append(undelivered, UndeliveredInput{InputID: input.id, Mode: string(input.mode)})
 	}
+	// The asks and calls the seal ended leave the live state with the run's
+	// end, and each ask's Done closes after that revision.
+	callHandles := make([]string, 0, len(issued))
+	for _, call := range issued {
+		callHandles = append(callHandles, call.handle)
+	}
+	retirement.addCalls(callHandles)
+	run.askRetirement = retirement
 	return issued, undelivered
 }
 

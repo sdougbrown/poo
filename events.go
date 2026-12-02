@@ -52,6 +52,10 @@ type eventBus struct {
 	// after one look has taken the revision and the channel, and before the
 	// look whose pair it returns.
 	afterLiveRead func()
+	// afterLiveCommit is a test seam. When it is set, commitLive calls it with
+	// the committed state, under the bus's lock, before it wakes the waiters,
+	// so a test reads what is already true when a revision is published.
+	afterLiveCommit func(*LiveState)
 }
 
 // observerSlot is one observer's slot on the bus.

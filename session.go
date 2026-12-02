@@ -415,6 +415,9 @@ type runState struct {
 	callOwner
 	// cancel stops the run's work, with a cause.
 	cancel context.CancelCauseFunc
+	// askRetirement holds the asks and calls the seal ended, whose rows leave
+	// the live state with the run's end.
+	askRetirement *askRetirement
 	// requests counts the provider requests made so far.
 	requests int
 	// tokens counts the run's cumulative input and output tokens.

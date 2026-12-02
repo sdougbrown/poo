@@ -250,6 +250,13 @@ func StageLiveFeedValue(s *Session, id string, value json.RawMessage, rev int64,
 // it returns, and returns a function that removes it.
 func SetLiveStateReadHook(s *Session, fn func()) func() { return s.events.setReadHook(fn) }
 
+// SetLiveStateCommitHook installs the seam the bus calls with each committed
+// revision before it wakes the waiters, and returns a function that removes it.
+// The hook runs under the bus's lock and must not read the session.
+func SetLiveStateCommitHook(s *Session, fn func(*LiveState)) func() {
+	return s.events.setCommitHook(fn)
+}
+
 // SetDeliveredSeam installs the seam a delivery holds at once its message
 // is in the view and its event is published, and returns a function that
 // removes it.

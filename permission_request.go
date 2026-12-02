@@ -89,6 +89,14 @@ type PermissionRequest struct {
 	active          bool
 	answer          *PermissionAnswer
 	done            chan struct{}
+	// live is the session's live state the ask's row is published to, and nil
+	// until the ask is offered. A request no session publishes never has one.
+	// It is guarded by mu, and its publications take only the bus's lock, so a
+	// request never waits for the session's.
+	live *liveAsk
+	// seal is the retirement batch the seal ends the request with, and nil for
+	// a request no seal owns. It is guarded by mu.
+	seal *askRetirement
 	// logDrop reports an input that was dropped as stale.
 	logDrop func(PermissionTransition)
 
@@ -125,6 +133,127 @@ type PermissionRequests interface {
 // Done closes at the request's only terminal transition.
 func (p *PermissionRequest) Done() <-chan struct{} { return p.done }
 
+// liveAsk is where a request's row lives in the session's live state: the bus
+// that carries it. Its updates take only the bus's lock, so the request's own
+// lock is enough to order an offer against the terminal transition that retires
+// the row.
+type liveAsk struct {
+	bus *eventBus
+}
+
+// offerLocked publishes the ask's row into the live state.
+//
+// The offer is decided under the request's lock, so it cannot interleave with
+// the terminal transition's retirement: an ask is either shown and later
+// retired, or never shown. A request that resolved already is never shown. The
+// caller holds mu.
+func (p *PermissionRequest) offerLocked(bus *eventBus) {
+	if p.live != nil || p.answer != nil {
+		return
+	}
+	p.live = &liveAsk{bus: bus}
+	row := LiveAsk{Tool: p.ask.Tool, Summary: p.ask.Summary, Class: string(p.ask.Class)}
+	if !p.options.Deadline.IsZero() {
+		row.Deadline = p.options.Deadline.UTC().Format(time.RFC3339Nano)
+	}
+	id := p.ask.AskID
+	bus.publishLive(func(state *LiveState) {
+		if state.Asks == nil {
+			state.Asks = map[string]LiveAsk{}
+		}
+		state.Asks[id] = row
+	})
+}
+
+// finishLocked retires the request's row, then closes Done.
+//
+// A caller that observes Done and pulls the session's live state therefore
+// never sees the ask. A seal retires every row it ends in one revision: an
+// offered request joins the seal's batch, and the seal closes its Done after
+// that revision. The caller holds mu.
+func (p *PermissionRequest) finishLocked() {
+	live := p.live
+	p.live = nil
+	if live == nil {
+		// The ask was never offered, so there is no row to retire.
+		close(p.done)
+		return
+	}
+	if p.seal != nil && p.seal.add(p) {
+		return
+	}
+	live.retire(p.ask.AskID)
+	close(p.done)
+}
+
+// retire removes the ask's row in a revision of its own.
+func (a *liveAsk) retire(id string) {
+	a.bus.publishLive(func(state *LiveState) {
+		delete(state.Asks, id)
+	})
+}
+
+// askRetirement collects the asks one seal ends, so their rows leave the live
+// state in one revision with the run's end and their Done channels close after
+// it.
+type askRetirement struct {
+	mu sync.Mutex
+	// ids are the ask rows the seal retires.
+	ids []string
+	// calls are the call rows the seal retires.
+	calls []string
+	// requests are the requests whose Done closes once the revision is
+	// published.
+	requests []*PermissionRequest
+	// published reports that the seal's rows are staged, so a request that
+	// resolves after it retires its own row.
+	published bool
+}
+
+// add takes a request the seal ends. It reports false when the seal's rows are
+// already staged, and the request then retires its own row. The caller holds
+// the request's lock.
+func (r *askRetirement) add(p *PermissionRequest) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.published {
+		return false
+	}
+	r.ids = append(r.ids, p.ask.AskID)
+	r.requests = append(r.requests, p)
+	return true
+}
+
+// addCalls takes the call rows the seal retires.
+func (r *askRetirement) addCalls(handles []string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, handles...)
+}
+
+// retireLocked stages the rows the seal ended into tx, and returns the requests
+// whose Done closes once the transaction commits. The caller holds s.mu and
+// commits tx, because the rows leave with the run's end: a caller that sees an
+// ask resolved never pulls a state that still shows it.
+func (r *askRetirement) retireLocked(tx *liveTx) []*PermissionRequest {
+	r.mu.Lock()
+	ids, calls, requests := r.ids, r.calls, r.requests
+	r.ids, r.calls, r.requests = nil, nil, nil
+	r.published = true
+	r.mu.Unlock()
+	if len(ids) > 0 || len(calls) > 0 {
+		tx.stage(func(state *LiveState) {
+			for _, id := range ids {
+				delete(state.Asks, id)
+			}
+			for _, handle := range calls {
+				delete(state.Calls, handle)
+			}
+		})
+	}
+	return requests
+}
+
 // Result returns the terminal answer, or an empty answer while pending.
 func (p *PermissionRequest) Result() PermissionAnswer {
 	p.mu.Lock()
@@ -157,7 +286,7 @@ func (p *PermissionRequest) Send(in PermissionTransition) uint64 {
 		}
 		p.answer = &answer
 		p.active = false
-		close(p.done)
+		p.finishLocked()
 	}
 	cancel := func(interrupted bool) {
 		provenance := ProvenanceCancelled
