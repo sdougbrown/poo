@@ -299,7 +299,8 @@ type LiveFeed struct {
 	Scope map[string]string `json:"scope"`
 	// Kind is what the feed produces: messages or state.
 	Kind string `json:"kind"`
-	// Target is who the feed's output is for: the model, the view, or both.
+	// Target is who the feed's output is for: the model or the view. Both
+	// together is not supported yet.
 	Target []string `json:"target"`
 	// Status is what the feed is doing, one of the statuses a feed is
 	// listed with: running, restarting, suspended or stopped.

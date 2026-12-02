@@ -327,8 +327,8 @@ func TestAnUnreadableUserDirDoesNotFailALoadThatNeverNamesIt(t *testing.T) {
 		t.Fatalf("changing the user directory's mode: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(userDir, 0o700) })
-	if os.Geteuid() == 0 {
-		t.Skip("the root user reads every directory")
+	if _, err := os.ReadDir(userDir); err == nil {
+		t.Skip("the user directory is still readable despite mode 000")
 	}
 
 	set, warnings, err := feed.LoadFrom(userDir, otherDir)

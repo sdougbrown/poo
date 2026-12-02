@@ -192,8 +192,8 @@ type FeedSpec struct {
 	// Kind is what the feed produces: FeedKindMessages (default) or
 	// FeedKindState.
 	Kind string
-	// Target is who the feed's output is for: FeedTargetModel (default),
-	// FeedTargetView, or both.
+	// Target is who the feed's output is for: FeedTargetModel (default) or
+	// FeedTargetView. Both together is not supported yet.
 	Target []string
 	// FaultError, when non-empty, marks a state feed targeting the view as
 	// faulted from the start (such as a view feed on a binary with no linked
@@ -428,12 +428,12 @@ var feedNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 var scopeNamePattern = regexp.MustCompile(scopeschema.ScopeNamePattern)
 
 // MissingFeedWarning is what the build and the restore say when a
-// profile declares a feed the settings do not load.
+// profile declares a feed the settings have no model feed for.
 //
 // The profile declares a need; the operator's feeds.paths still control
 // which feeds load, so the loss is a warning, never a failure.
 func MissingFeedWarning(profile, feed string) string {
-	return fmt.Sprintf("the profile %q declares the feed %q, and the settings load no feed by that name", profile, feed)
+	return fmt.Sprintf("the profile %q declares the feed %q, and the settings load no model feed by that name", profile, feed)
 }
 
 // checkFeeds validates the feeds a session is built with.

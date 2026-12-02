@@ -133,8 +133,8 @@ type Spec struct {
 	Filter *Filter
 	// Kind is what the feed produces: KindMessages (default) or KindState.
 	Kind string
-	// Target is who the feed's output is for: TargetModel (default),
-	// TargetView, or both.
+	// Target is who the feed's output is for: TargetModel (default) or
+	// TargetView. Both together is not supported yet.
 	Target []string
 }
 
@@ -232,23 +232,8 @@ func Load(paths ...string) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("feed manifests: %w", err)
 	}
-	defined := map[string]string{}
-	var specs []Spec
-	for _, file := range files {
-		fileSpecs, err := readFile(file)
-		if err != nil {
-			return nil, err
-		}
-		for _, spec := range fileSpecs {
-			if first, dup := defined[spec.Name]; dup {
-				return nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
-			}
-			defined[spec.Name] = file
-			specs = append(specs, spec)
-		}
-	}
-	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
-	return &Set{specs: specs}, nil
+	set, _, err := loadFiles(files, func(string) bool { return true })
+	return set, err
 }
 
 // LoadFrom reads feed manifests from paths, enforcing view-feed provenance
@@ -263,9 +248,6 @@ func Load(paths ...string) (*Set, error) {
 // names nothing there trusts no file, and a user directory it never reads
 // cannot fail it.
 func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
-	if len(paths) == 0 {
-		return &Set{}, nil, nil
-	}
 	files, err := manifest.Discover(paths...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("feed manifests: %w", err)
@@ -280,6 +262,13 @@ func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
 			userSet[f] = true
 		}
 	}
+	return loadFiles(files, func(file string) bool { return userSet[file] })
+}
+
+// loadFiles reads and validates the manifests in files. A view-targeted entry
+// in a file that is not trusted is skipped with a warning naming the file;
+// Load trusts every file, and LoadFrom trusts only the user feeds directory's.
+func loadFiles(files []string, trusted func(string) bool) (*Set, []string, error) {
 	defined := map[string]string{}
 	var specs []Spec
 	var warnings []string
@@ -288,9 +277,9 @@ func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		trusted := userSet[file]
+		fileTrusted := trusted(file)
 		for _, spec := range fileSpecs {
-			if !trusted && spec.TargetsView() {
+			if !fileTrusted && spec.TargetsView() {
 				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, file))
 				continue
 			}
