@@ -61,21 +61,25 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	return runID, nil
 }
 
-// disposeStartupBatch lets go of the results a run claimed at install when its
+// disposeStartupBatch retires the results a run claimed at install when its
 // first record is refused.
 //
 // The claims have an owner from the install on, and this is the owner giving
-// them up: the model never read them, nothing says they were held or
-// delivered, and the next run does not owe them. Their rows say dropped, the
-// state the session itself takes, and the records the acceptance wrote are
-// untouched, so a load recovers the inputs it always did.
+// them up: the model never read them, and the next run does not owe them. The
+// rows retire as if the install had never claimed them, and the records the
+// acceptance wrote are untouched, so a load recovers the inputs it always
+// did. Dropped is the backlog drop's state, where an input is gone for good
+// and input.dropped says so; a claim whose run never started is not that.
 func (s *Session) disposeStartupBatch(batches ...[]jobResult) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tx := s.liveTxLocked()
 	for _, batch := range batches {
 		for _, result := range batch {
-			s.stageResultLocked(tx, result, liveResultDropped)
+			id := result.id
+			tx.stage(func(state *LiveState) {
+				delete(state.Results, id)
+			})
 		}
 	}
 	tx.commitLocked()

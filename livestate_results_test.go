@@ -870,7 +870,7 @@ func TestAnOptionalFeedAppearsOnlyWhenActivated(t *testing.T) {
 
 // TestAFailedRunStartReleasesItsStartupBatch checks that a run whose first
 // record the store refuses lets go of the results it claimed at install: the
-// rows say dropped rather than delivering forever, the acceptance's own
+// rows retire as if the install had never claimed them, the acceptance's own
 // records are untouched, and a later load recovers the same inputs from them.
 func TestAFailedRunStartReleasesItsStartupBatch(t *testing.T) {
 	for _, batch := range []string{"held results", "wake batch"} {
@@ -912,17 +912,6 @@ func TestAFailedRunStartReleasesItsStartupBatch(t *testing.T) {
 			}
 			// The run that took the batch could not write its first record,
 			// so it lets the batch go and settles on the store's refusal.
-			awaitLiveState(t, s, "the refused batch to be let go", func(st poo.LiveState) bool {
-				if len(st.Results) != len(texts) {
-					return false
-				}
-				for _, row := range st.Results {
-					if row.State != "dropped" {
-						return false
-					}
-				}
-				return true
-			})
 			res, err := s.Wait(context.Background())
 			if err != nil {
 				t.Fatalf("Wait: %v", err)
@@ -930,40 +919,63 @@ func TestAFailedRunStartReleasesItsStartupBatch(t *testing.T) {
 			if res.Reason != poo.ReasonStoreError {
 				t.Fatalf("the settled run = %+v, want reason %q", res, poo.ReasonStoreError)
 			}
+			if sink.refusals() == 0 {
+				t.Fatal("the store never refused run.started, so the batch was never let go")
+			}
 
 			final := s.LiveState()
-			if len(final.Results) != len(texts) {
-				t.Fatalf("final results = %+v, want %d rows", final.Results, len(texts))
-			}
-			for id, row := range final.Results {
-				if row.State != "dropped" {
-					t.Errorf("result %s = %+v after the refused run.started, want state dropped", id, row)
-				}
-				if row.OriginKind != "feed" || row.Origin != "feed:inbox" {
-					t.Errorf("result %s = %+v, want a feed row of feed:inbox", id, row)
-				}
+			// The claims retire: the install's delivering rows are gone, and
+			// nothing was written to say they were dropped, because dropped
+			// is the backlog drop's state and this input was never lost.
+			if len(final.Results) != 0 {
+				t.Fatalf("final results = %+v, want the claimed batch's rows gone", final.Results)
 			}
 			if final.Run != nil {
 				t.Errorf("the settled session publishes the run %+v, want none", final.Run)
 			}
 
-			// The batch left no record of its own: the acceptance's
-			// input.queued records are the whole of what a load has to
-			// recover it by.
-			var queued []poo.Record
-			for _, rec := range sink.Records() {
-				if _, ok := rec.(*poo.InputQueuedRecord); ok {
-					queued = append(queued, rec)
+			// The refused start writes no fate for the batch: the log holds
+			// the acceptance's input.queued records, the holds the session
+			// took before the run, and the run's settle, and nothing says an
+			// input was dropped or delivered. A load reads the same inputs
+			// back, and nothing tells it the batch was lost.
+			batchIDs := make(map[string]bool, len(texts))
+			for i := 1; i <= len(texts); i++ {
+				batchIDs[fmt.Sprintf("s1-ji%d", i)] = true
+			}
+			records := sink.Records()
+			for _, rec := range records {
+				switch rec := rec.(type) {
+				case *poo.InputDroppedRecord:
+					if batchIDs[rec.InputID] {
+						t.Errorf("the refused start recorded %s as dropped", rec.InputID)
+					}
+				case *poo.InputDeliveredRecord:
+					if batchIDs[rec.InputID] {
+						t.Errorf("the refused start recorded %s as delivered", rec.InputID)
+					}
+				}
+				switch rec.Meta().Record {
+				case "input.queued", "input.held", "run.settled":
+				default:
+					t.Errorf("the refused start added a record of type %q: %+v", rec.Meta().Record, rec)
 				}
 			}
-			if len(queued) != len(texts) {
-				t.Fatalf("the sink holds %d input.queued records, want %d", len(queued), len(texts))
+			if n := sink.count("input.queued"); n != len(texts) {
+				t.Fatalf("the sink holds %d input.queued records, want %d", n, len(texts))
+			}
+			for _, ev := range s.Events() {
+				switch ev.Name {
+				case poo.EventInputQueued, poo.EventInputHeld, poo.EventRunSettling, poo.EventRunSettled:
+				default:
+					t.Errorf("the refused start published the event %q", ev.Name)
+				}
 			}
 
 			restoreSink := &recordingSink{}
 			restoreOpts := restoreOptions(t, scripted([]fakeResponse{{text: "the answer"}}), restoreSink)
 			restoreOpts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
-			restored, _, err := poo.Restore(restoreOpts, append([]poo.Record{header("s1")}, queued...))
+			restored, _, err := poo.Restore(restoreOpts, append([]poo.Record{header("s1")}, records...))
 			if err != nil {
 				t.Fatalf("restoring the session: %v", err)
 			}
