@@ -123,7 +123,7 @@ Each markdown file is parsed as a Go `text/template` and receives the same data 
 
 A single trailing newline at EOF is stripped during rendering; an extra blank line preserves a trailing newline.
 
-Templates are syntax-checked at load time and rendered when a session is constructed (or reconfigured with a new model or variant). A render failure prevents session creation (`config.Error` with code `invalid_value` on `system_prompt` in CLI mode, or `invalid_settings` on `session/create` over the wire). On `session/configure`, a render error rejects the change and leaves the session unchanged.
+Templates are syntax-checked at load time and rendered when a session is constructed or reconfigured. A render failure prevents session creation (`config.Error` with code `invalid_value` on `system_prompt` in CLI mode, or `invalid_settings` on `session/create`). On `session/configure`, steps apply in order, and a failing step keeps the earlier ones.
 
 ### Prompt layer precedence
 
