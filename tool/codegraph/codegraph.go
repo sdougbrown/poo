@@ -1,0 +1,673 @@
+// Package codegraph answers symbol questions across files: where a name is
+// declared, referenced, and called. It parses on call and holds no index, so
+// an answer is always as fresh as the tree.
+package codegraph
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+
+	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/javascript"
+	"github.com/odvcencio/gotreesitter/grammars/python"
+	"github.com/odvcencio/gotreesitter/grammars/rust"
+	"github.com/odvcencio/gotreesitter/grammars/tsx"
+	"github.com/odvcencio/gotreesitter/grammars/typescript"
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/internal/caps"
+	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/protect"
+)
+
+const Name = "codegraph"
+
+const maxFileBytes = 1 << 20
+
+// maxRows bounds every verb's result; the header says when rows were cut.
+const maxRows = 60
+
+type Tool struct{}
+
+func New() *Tool { return &Tool{} }
+
+func (*Tool) Spec() poo.ToolSpec {
+	return poo.ToolSpec{
+		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
+		Description: "Find declarations (defs), references (refs), or callers of a symbol across source files, without holding an index. Go results are resolved by the parser; Python, TypeScript/TSX, JavaScript, and Rust defs are parse-based; other edges are candidates labeled as such. Pairs with outline, which lists one file's declarations.",
+		Schema: json.RawMessage(`{
+  "type": "object",
+  "required": ["verb", "symbol"],
+  "additionalProperties": false,
+  "properties": {
+    "verb": {"type": "string", "enum": ["defs", "refs", "callers"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method."},
+    "symbol": {"type": "string", "description": "The identifier to look up."},
+    "path": {"type": "string", "description": "Restrict the search to this file or directory. Omit for the whole working directory."}
+  }
+}`),
+	}
+}
+
+// args are the tool's arguments, as the model writes them.
+type args struct {
+	Verb   string `json:"verb"`
+	Symbol string `json:"symbol"`
+	Path   string `json:"path"`
+}
+
+// prepared is a validated codegraph call.
+type prepared struct {
+	verb   string
+	symbol string
+	// path is the spelling the model used, for messages; abs the resolved
+	// search root; file, when the model named one file, the only file read.
+	path string
+	abs  string
+	file string
+}
+
+func (p prepared) Summary() string {
+	where := p.path
+	if where == "" {
+		where = "."
+	}
+	return Name + " " + p.verb + " " + p.symbol + " in " + where
+}
+
+func (p prepared) CanonicalKey() json.RawMessage {
+	key, _ := json.Marshal(struct {
+		Verb   string `json:"verb"`
+		Symbol string `json:"symbol"`
+		Path   string `json:"path"`
+	}{p.verb, p.symbol, p.path})
+	return key
+}
+
+func (p prepared) EvidenceArguments() json.RawMessage {
+	args, _ := json.Marshal(struct {
+		Verb   string `json:"verb"`
+		Symbol string `json:"symbol"`
+		Path   string `json:"path"`
+	}{p.verb, p.symbol, p.path})
+	return args
+}
+
+func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+	var a args
+	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
+		return nil, poo.InvalidArgsf("%s: %v", Name, err)
+	}
+	if strings.TrimSpace(a.Symbol) == "" {
+		return nil, poo.InvalidArgsf("%s: symbol is required", Name)
+	}
+	switch a.Verb {
+	case "defs", "refs", "callers":
+	default:
+		return nil, poo.InvalidArgsf("%s: verb must be defs, refs or callers", Name)
+	}
+	root := env.WorkingDir
+	if a.Path != "" {
+		root = fileio.Resolve(a.Path, env.WorkingDir)
+	}
+	abs := protect.Resolve(root)
+	if env.RestrictRead && !reachable(env, abs) {
+		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
+	}
+	protected, err := protect.Guarded(env.ProtectedPaths, abs)
+	if err != nil {
+		return nil, poo.InvalidArgsf("%s: %v", Name, err)
+	}
+	if protected {
+		return nil, poo.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return nil, poo.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
+	}
+	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs}
+	if !info.IsDir() {
+		// A single file is a one-file search: walk its directory and keep
+		// only this file's rows.
+		p.file = abs
+		p.abs = filepath.Dir(abs)
+	}
+	return p, nil
+}
+
+// row is one answer line, before rendering.
+type row struct {
+	path  string
+	first int
+	last  int
+	kind  string // func, method, type, var, const, ref, call
+	name  string
+	via   string // resolution evidence, "" when the row needs none
+	count int
+}
+
+func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	p, ok := in.(prepared)
+	if !ok {
+		return poo.ToolResult{}, fmt.Errorf("%s: unexpected prepared input", Name)
+	}
+	if err := ctx.Err(); err != nil {
+		return failure(err)
+	}
+	rows, scanned, skipped, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths)
+	if err != nil {
+		return failure(err)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].path != rows[j].path {
+			return rows[i].path < rows[j].path
+		}
+		if rows[i].first != rows[j].first {
+			return rows[i].first < rows[j].first
+		}
+		return rows[i].kind < rows[j].kind
+	})
+	shown := make([]string, 0, len(rows))
+	for i, r := range rows {
+		if i == maxRows {
+			break
+		}
+		var label string
+		switch r.kind {
+		case "ref", "call":
+			label = fmt.Sprintf("%s:%d %s in %s", r.path, r.first, r.kind, r.name)
+			if r.count > 1 {
+				label += fmt.Sprintf(" ×%d", r.count)
+			}
+		default:
+			label = fmt.Sprintf("%s:%d-%d %s %s", r.path, r.first, r.last, r.kind, r.name)
+		}
+		if r.via != "" {
+			label += " (" + r.via + ")"
+		}
+		shown = append(shown, label)
+	}
+	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, p.symbol, len(rows), scanned)
+	if len(rows) > maxRows {
+		header += fmt.Sprintf(" · first %d shown", maxRows)
+	}
+	if p.verb != "defs" {
+		header += " · candidates, not resolved call graph"
+	}
+	if skipped > 0 {
+		word := "files"
+		if skipped == 1 {
+			word = "file"
+		}
+		header += fmt.Sprintf(" · %d protected %s skipped", skipped, word)
+	}
+	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
+}
+
+// search walks the prepared root and answers the verb's question per file.
+// base is the directory row paths display against.
+func search(ctx context.Context, p prepared, base string, protected []string) ([]row, int, int, error) {
+	var rows []row
+	scanned := 0
+	protectedSkipped := 0
+	err := filepath.WalkDir(p.abs, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil // unreadable entries are not the call's failure
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if p.file != "" && path != p.file {
+			return nil
+		}
+		if blocked, _ := protect.Guarded(protected, path); blocked {
+			protectedSkipped++
+			return nil
+		}
+		ext := filepath.Ext(path)
+		if ext != ".C" {
+			ext = strings.ToLower(ext)
+		}
+		if ext == ".go" {
+			scanned++
+			found, err := goSearch(path, p.symbol, p.verb, base)
+			if err == nil {
+				rows = append(rows, found...)
+			}
+			return nil
+		}
+		if p.verb == "defs" && treeLanguages[ext] != nil {
+			scanned++
+			found, err := treeDefs(path, ext, p.symbol, base)
+			if err == nil {
+				rows = append(rows, found...)
+			}
+		}
+		return nil
+	})
+	return rows, scanned, protectedSkipped, err
+}
+
+// goSearch answers all three verbs for one Go file with the parser.
+func goSearch(path, symbol, verb, base string) ([]row, error) {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) > maxFileBytes {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	file, _ := parser.ParseFile(fset, path, data, parser.ParseComments)
+	if file == nil {
+		return nil, fmt.Errorf("parse failed")
+	}
+	rel := displayPath(path, base)
+
+	// Declaration sites, so refs skip the defining ident; and call targets,
+	// so an ident in call position reads as a call. go/ast offers no parent
+	// pointers, so both come from pre-passes over the same tree.
+	declPos := map[token.Pos]bool{}
+	constPos := map[token.Pos]bool{}
+	callPos := map[token.Pos]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.FuncDecl:
+			declPos[node.Name.Pos()] = true
+		case *ast.TypeSpec:
+			declPos[node.Name.Pos()] = true
+		case *ast.ValueSpec:
+			for _, name := range node.Names {
+				declPos[name.Pos()] = true
+			}
+		case *ast.Field:
+			for _, name := range node.Names {
+				declPos[name.Pos()] = true
+			}
+		case *ast.GenDecl:
+			if node.Tok == token.CONST {
+				for _, spec := range node.Specs {
+					if vs, ok := spec.(*ast.ValueSpec); ok {
+						for _, name := range vs.Names {
+							constPos[name.Pos()] = true
+						}
+					}
+				}
+			}
+		case *ast.CallExpr:
+			switch fun := node.Fun.(type) {
+			case *ast.Ident:
+				callPos[fun.Pos()] = true
+			case *ast.SelectorExpr:
+				callPos[fun.Sel.Pos()] = true
+			}
+		}
+		return true
+	})
+
+	var functions []fnSpan
+	ast.Inspect(file, func(n ast.Node) bool {
+		if fn, ok := n.(*ast.FuncDecl); ok {
+			name := fn.Name.Name
+			if fn.Recv != nil {
+				if recv := receiverTypeName(fn); recv != "" {
+					name = recv + "." + name
+				}
+			}
+			functions = append(functions, fnSpan{name: name, lo: fn.Pos(), hi: fn.End()})
+		}
+		return true
+	})
+	sort.Slice(functions, func(i, j int) bool { return functions[i].lo < functions[j].lo })
+
+	var rows []row
+	ast.Inspect(file, func(n ast.Node) bool {
+		if node, ok := n.(*ast.Ident); ok {
+			return identCase(file, node, symbol, verb, declPos, constPos, callPos, functions, fset, rel, &rows)
+		}
+		if verb != "defs" {
+			return true
+		}
+		switch node := n.(type) {
+		case *ast.FuncDecl:
+			if node.Name.Name != symbol {
+				return true
+			}
+			kind := "func"
+			if node.Recv != nil {
+				kind = "method"
+			}
+			rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: kind, name: symbol})
+		case *ast.TypeSpec:
+			if node.Name.Name == symbol {
+				rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: "type", name: symbol})
+			}
+		case *ast.ValueSpec:
+			for _, name := range node.Names {
+				if name.Name != symbol {
+					continue
+				}
+				kind := "var"
+				if constPos[name.Pos()] {
+					kind = "const"
+				}
+				rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: kind, name: symbol})
+			}
+		}
+		return true
+	})
+	if verb == "refs" {
+		rows = append(rows, stringMentions(file, fset, data, symbol, rel)...)
+	}
+	return dedup(rows), nil
+}
+
+// identCase answers refs and callers for one identifier use. It is a method
+// shaped as a free function so the decl switch above stays verb-gated.
+func identCase(file *ast.File, node *ast.Ident, symbol, verb string, declPos, constPos, callPos map[token.Pos]bool, functions []fnSpan, fset *token.FileSet, rel string, rows *[]row) bool {
+	if node.Name != symbol || declPos[node.Pos()] {
+		return true
+	}
+	kind := "ref"
+	if _, called := callPos[node.Pos()]; called {
+		kind = "call"
+	}
+	via := ""
+	if _, ok := nodeParentSelector(file, node); ok {
+		via = "selector"
+	}
+	switch verb {
+	case "refs":
+		fn := functionAt(functions, node.Pos())
+		if fn == "" {
+			fn = "-"
+		}
+		*rows = append(*rows, row{path: rel, first: line(fset, node.Pos()), kind: kind, name: fn, via: via})
+	case "callers":
+		if kind == "call" {
+			if fn := functionAt(functions, node.Pos()); fn != "" {
+				*rows = append(*rows, row{path: rel, first: line(fset, node.Pos()), kind: kind, name: fn, via: via})
+			}
+		}
+	}
+	return true
+}
+
+// stringMentions finds the symbol inside string literals, where the parser
+// sees no identifier: a mention there is text, and the row says so.
+func stringMentions(file *ast.File, fset *token.FileSet, data []byte, symbol, rel string) []row {
+	var rows []row
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		start := fset.Position(lit.Pos()).Offset
+		raw := data[start:fset.Position(lit.End()).Offset]
+		base := fset.Position(lit.Pos()).Line
+		for i := 0; i+len(symbol) <= len(raw); {
+			j := strings.Index(string(raw[i:]), symbol)
+			if j < 0 {
+				break
+			}
+			i += j
+			before := i == 0 || !isWordByte(raw[i-1])
+			after := i+len(symbol) >= len(raw) || !isWordByte(raw[i+len(symbol)])
+			if before && after {
+				lineNo := base + strings.Count(string(raw[:i]), "\n")
+				rows = append(rows, row{path: rel, first: lineNo, kind: "ref", name: "-", via: "in string literal"})
+			}
+			i += len(symbol)
+		}
+		return true
+	})
+	return rows
+}
+
+func isWordByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// nodeParentSelector reports whether the ident is the selector of a
+// SelectorExpr in the file, by span containment: the selector's expression
+// starts at the ident when they are the same node.
+func nodeParentSelector(file *ast.File, node *ast.Ident) (*ast.SelectorExpr, bool) {
+	var found *ast.SelectorExpr
+	ast.Inspect(file, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel == node {
+			found = sel
+			return false
+		}
+		return true
+	})
+	return found, found != nil
+}
+
+type fnSpan struct {
+	name string
+	lo   token.Pos
+	hi   token.Pos
+}
+
+// functionAt names the innermost function whose span holds the position.
+// Functions cannot nest in Go, so at most one span matches.
+func functionAt(spans []fnSpan, pos token.Pos) string {
+	for _, s := range spans {
+		if s.lo <= pos && pos <= s.hi {
+			return s.name
+		}
+	}
+	return ""
+}
+
+func receiverTypeName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return ""
+	}
+	switch t := fn.Recv.List[0].Type.(type) {
+	case *ast.StarExpr:
+		if id, ok := t.X.(*ast.Ident); ok {
+			return id.Name
+		}
+	case *ast.Ident:
+		return t.Name
+	}
+	return ""
+}
+
+func line(fset *token.FileSet, pos token.Pos) int {
+	return fset.Position(pos).Line
+}
+
+// dedup folds same-site rows and sums their counts.
+func dedup(rows []row) []row {
+	seen := map[string]int{}
+	out := make([]row, 0, len(rows))
+	for _, r := range rows {
+		key := fmt.Sprintf("%s|%d|%s|%s|%s", r.path, r.first, r.kind, r.name, r.via)
+		if i, ok := seen[key]; ok {
+			out[i].count++
+			continue
+		}
+		seen[key] = len(out)
+		r.count = 1
+		out = append(out, r)
+	}
+	return out
+}
+
+// treeDefs answers defs for one tree-sitter language file by reusing the
+// declaration queries, then keeping the rows the symbol names.
+func treeDefs(path, ext, symbol, base string) ([]row, error) {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) > maxFileBytes {
+		return nil, err
+	}
+	g, err := treeLanguages[ext]()
+	if err != nil {
+		return nil, err
+	}
+	lang := g.language
+	parser := gts.NewParser(lang)
+	tree, _ := parser.ParseStrict(data)
+	if tree != nil {
+		defer tree.Release()
+	}
+	if tree == nil || tree.RootNode() == nil {
+		return nil, fmt.Errorf("parse failed")
+	}
+	root := tree.RootNode()
+	rel := displayPath(path, base)
+	var rows []row
+	cursor := g.query.Exec(root, lang, data)
+	cursor.SetMatchWorkBudget(100000)
+	for {
+		match, more := cursor.NextMatch()
+		if !more {
+			break
+		}
+		var nameNode, node *gts.Node
+		var kind string
+		for _, capture := range match.Captures {
+			switch capture.Name {
+			case "name":
+				nameNode = capture.Node
+			default:
+				node, kind = capture.Node, capture.Name
+			}
+		}
+		if nameNode == nil || node == nil || nameNode.IsMissing() {
+			continue
+		}
+		if nameNode.Text(data) == symbol {
+			span := node.Range()
+			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
+		}
+	}
+	return rows, nil
+}
+
+func failure(err error) (poo.ToolResult, error) {
+	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
+}
+
+// reachable reports whether the resolved path is one the session may open.
+// The rule is read's, so the file tools reach the same files.
+func reachable(env poo.PrepareEnv, abs string) bool {
+	if env.WorkingDir == "" {
+		return true
+	}
+	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
+		return true
+	}
+	for _, root := range env.ReadRoots {
+		if protect.Within(protect.Resolve(root), abs) {
+			return true
+		}
+	}
+	return false
+}
+
+// displayPath renders one path relative to the search's display base, the
+// working directory unless the call named a path.
+func displayPath(path, base string) string {
+	if base == "" {
+		return filepath.ToSlash(path)
+	}
+	rel, err := filepath.Rel(base, path)
+	if err != nil {
+		return filepath.ToSlash(path)
+	}
+	return filepath.ToSlash(rel)
+}
+
+func render(header string, rows []string, limit int) string {
+	if limit <= 0 {
+		limit = caps.ObservationMax
+	}
+	remaining := limit - caps.RuneCount(header)
+	if remaining < 0 {
+		return caps.RunePrefix(header, limit-1) + "…"
+	}
+	var out strings.Builder
+	out.WriteString(header)
+	for i, row := range rows {
+		const notice = "\n[more results elided]"
+		width := caps.RuneCount(row) + 1
+		if width > remaining || i+1 < len(rows) && width+len(notice) > remaining {
+			if len(notice) <= remaining {
+				out.WriteString(notice)
+			}
+			break
+		}
+		out.WriteByte('\n')
+		out.WriteString(row)
+		remaining -= width
+	}
+	return out.String()
+}
+
+// grammar is one language's parser and declaration query, loaded once.
+type grammar struct {
+	language *gts.Language
+	query    *gts.Query
+}
+
+var treeLanguages = func() map[string]func() (grammar, error) {
+	ts := loadGrammar(typescript.Language, tsDeclarations)
+	py := loadGrammar(python.Language, pyDeclarations)
+	js := loadGrammar(javascript.Language, tsDeclarations)
+	rs := loadGrammar(rust.Language, rustDeclarations)
+	return map[string]func() (grammar, error){
+		".ts": ts, ".mts": ts, ".cts": ts,
+		".tsx": loadGrammar(tsx.Language, tsDeclarations),
+		".js":  js, ".mjs": js, ".cjs": js, ".jsx": js,
+		".py": py, ".pyi": py,
+		".rs": rs,
+	}
+}()
+
+const tsDeclarations = `
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(variable_declarator name: (identifier) @name
+  value: [(arrow_function) (function_expression)]) @function
+(class_declaration name: (type_identifier) @name) @class
+(method_definition name: (_) @name) @method
+(interface_declaration name: (type_identifier) @name) @interface
+(type_alias_declaration name: (type_identifier) @name) @type
+(enum_declaration name: (identifier) @name) @enum
+`
+
+const pyDeclarations = `
+(function_definition name: (identifier) @name) @function
+(class_definition name: (identifier) @name) @class
+`
+
+const rustDeclarations = `
+(function_item name: (identifier) @name) @function
+(struct_item name: (type_identifier) @name) @struct
+(enum_item name: (type_identifier) @name) @enum
+(trait_item name: (type_identifier) @name) @trait
+(impl_item type: (type_identifier) @name) @impl
+`
+
+func loadGrammar(load func() *gts.Language, definitions string) func() (grammar, error) {
+	return sync.OnceValues(func() (grammar, error) {
+		lang := load()
+		query, err := gts.NewQuery(definitions, lang)
+		return grammar{language: lang, query: query}, err
+	})
+}
