@@ -550,3 +550,201 @@ func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
 		t.Fatalf("walking sessionDir: %v", err)
 	}
 }
+
+// writeFeedFile writes a feed manifest into a directory of its own and returns
+// the file's path.
+func writeFeedFile(t *testing.T, dir, name string, feeds map[string]any) string {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"version": 1, "feeds": feeds})
+	if err != nil {
+		t.Fatalf("marshal manifest: %v", err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+	return path
+}
+
+// mixedFeedFile is one file declaring a view feed and a model feed.
+func mixedFeedFile(t *testing.T, dir, prefix string) string {
+	t.Helper()
+	return writeFeedFile(t, dir, prefix+".json", map[string]any{
+		prefix + "-view": map[string]any{
+			"description": "A view feed that must not load from here.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
+			"kind":        "state",
+			"target":      "view",
+		},
+		prefix + "-model": map[string]any{
+			"description": "A model feed in the same file.",
+			"command":     []string{"/bin/sh", "-c", `exec sleep 60`},
+		},
+	})
+}
+
+// TestTheTrustBoundaryHoldsThroughTheConfigLayer verifies that the settings'
+// feeds.paths and POO_FEEDS_PATH are untrusted sources for view feeds: a
+// negotiated opening runs no view feed from either file, the model feeds in
+// the same files still load, and the build's warning names each skipped file.
+func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
+	pootest.IsolateUserConfigDirT(t, t.TempDir())
+	settingsFile := mixedFeedFile(t, t.TempDir(), "from-settings")
+	envFile := mixedFeedFile(t, t.TempDir(), "from-env")
+	t.Setenv(config.EnvFeedsPath, envFile)
+
+	settings := servedSettings(t, search.Name, `{"chat":"chat-model"}`)
+	settings.Feeds.Paths = []string{settingsFile}
+	srv, err := server.New(server.Options{
+		Settings:       settings,
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      localExecutors(),
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	warning := srv.Warning()
+	for _, path := range []string{settingsFile, envFile} {
+		if !strings.Contains(warning, path) {
+			t.Errorf("the build warning %q does not name the skipped file %q", warning, path)
+		}
+	}
+
+	sess, info, err := srv.Create(context.Background(), protocol.CreateParams{Mode: "ephemeral"},
+		wire.FactoryEnv{LiveState: true})
+	if err != nil {
+		t.Fatalf("negotiated Create: %v", err)
+	}
+	defer func() {
+		_ = sess.Close()
+		_ = info.Release()
+	}()
+	feeds := sess.LiveState().Feeds
+	for _, name := range []string{"from-settings-view", "from-env-view"} {
+		if row, exists := feeds[string(poo.FeedOrigin(name))]; exists {
+			t.Errorf("view feed %q ran from an untrusted file: %+v", name, row)
+		}
+	}
+	for _, name := range []string{"from-settings-model", "from-env-model"} {
+		if _, exists := feeds[string(poo.FeedOrigin(name))]; !exists {
+			t.Errorf("model feed %q in the same file did not load: %+v", name, feeds)
+		}
+	}
+}
+
+// TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest builds sessions
+// through the config layer from a user view-only manifest: a negotiated
+// opening runs the feed once, and the model's request carries neither the feed
+// nor a job for it. The job tools themselves belong to the core's timer, which
+// every session offers.
+func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
+	writeUserFeedsManifest(t, "view.json", map[string]any{
+		"status": map[string]any{
+			"description": "View-only status feed.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'; exec sleep 60`},
+			"kind":        "state",
+			"target":      "view",
+		},
+	})
+	srv, err := server.New(server.Options{
+		Settings:       servedSettings(t, search.Name, `{"chat":"chat-model"}`),
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      localExecutors(),
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	ctx := context.Background()
+	id := string(poo.FeedOrigin("status"))
+
+	t.Run("negotiated", func(t *testing.T) {
+		sess, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "ephemeral"}, wire.FactoryEnv{LiveState: true})
+		if err != nil {
+			t.Fatalf("negotiated Create: %v", err)
+		}
+		defer func() {
+			_ = sess.Close()
+			_ = info.Release()
+		}()
+		deadline := time.After(5 * time.Second)
+		for {
+			state := sess.LiveState()
+			if row, exists := state.Feeds[id]; exists && row.ValueRev >= 1 {
+				if row.Kind != "state" || !slices.Equal(row.Target, []string{"view"}) {
+					t.Errorf("row kind/target = (%q, %v), want (state, [view])", row.Kind, row.Target)
+				}
+				break
+			}
+			rev, changed := sess.LiveStateChanged()
+			if rev != state.Rev {
+				continue
+			}
+			select {
+			case <-changed:
+			case <-deadline:
+				t.Fatalf("the negotiated opening ran no view feed %q: %+v", "status", state.Feeds)
+			}
+		}
+	})
+
+	t.Run("non_negotiated", func(t *testing.T) {
+		sess, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "ephemeral"}, wire.FactoryEnv{})
+		if err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+		defer func() {
+			_ = sess.Close()
+			_ = info.Release()
+		}()
+		if row, exists := sess.LiveState().Feeds[id]; exists {
+			t.Errorf("a non-negotiated opening ran the view feed: %+v", row)
+		}
+		transport := pootest.NewTransport(pootest.Turn{Text: "done"})
+		chat := poo.ModelInfo{
+			Name: "chat-model", ModelID: "chat-model", API: poo.APIChatCompletions,
+			Ops: []poo.Op{poo.OpChat}, Inputs: []poo.Modality{poo.ModalityText},
+			ContextLimit: 32768, Tools: poo.ToolCalling{Mode: poo.ToolsNative},
+		}
+		if _, err := sess.SetModel(chat, transport); err != nil {
+			t.Fatalf("SetModel: %v", err)
+		}
+		if _, err := sess.Prompt(ctx, "hello"); err != nil {
+			t.Fatalf("Prompt: %v", err)
+		}
+		if _, err := sess.Wait(ctx); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		requests := transport.Requests()
+		if len(requests) == 0 {
+			t.Fatal("the session made no provider request")
+		}
+		prompt := ""
+		for _, message := range requests[0].Messages {
+			if message.Role == poo.RoleSystem {
+				prompt += message.Text()
+			}
+		}
+		if strings.Contains(prompt, "status") || strings.Contains(prompt, "View-only status feed.") {
+			t.Errorf("the system prompt names the view feed:\n%s", prompt)
+		}
+		for _, tool := range requests[0].Tools {
+			offered := tool.Name + " " + tool.Description + " " + string(tool.Schema)
+			if strings.Contains(offered, "status") || strings.Contains(offered, "View-only status feed.") {
+				t.Errorf("the tool %q names the view feed: %s", tool.Name, offered)
+			}
+		}
+		for _, job := range sess.Jobs() {
+			if job.JobID == id {
+				t.Errorf("Jobs() lists the view feed as %+v", job)
+			}
+		}
+	})
+}
