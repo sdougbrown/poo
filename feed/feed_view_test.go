@@ -222,6 +222,7 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 }
 
 func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
+	collideDir := t.TempDir()
 	userDir := writeManifest(t, map[string]any{
 		"user-view": map[string]any{
 			"command": []string{"true"},
@@ -291,18 +292,50 @@ func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
 		t.Fatalf("warnings = %v, want 1 warning for project-view", warnings)
 	}
 
-	// File discovery order matches feed.Load: when otherDir precedes userDir
-	// and both define a colliding model feed, the duplicate error names
-	// otherDir's file first, identical to feed.Load(otherDir, userDir).
-	dupOther := writeManifest(t, map[string]any{
-		"user-model": map[string]any{"command": []string{"true"}},
-	})
-	_, wantErr := feed.Load(dupOther, userDir)
-	_, _, gotErr := feed.LoadFrom(userDir, dupOther, userDir)
+	// File discovery orders files by absolute path, and t.TempDir numbers its
+	// directories in call order. collideDir is created before userDir, so the
+	// colliding file sorts ahead of the user file: a loader that read the user
+	// directory in a pass of its own would name the two files the other way
+	// round.
+	collideFile := filepath.Join(collideDir, "feeds.json")
+	if err := os.WriteFile(collideFile, []byte(`{"version":1,"feeds":{"user-model":{"command":["true"]}}}`), 0o600); err != nil {
+		t.Fatalf("writing the colliding manifest: %v", err)
+	}
+	_, wantErr := feed.Load(collideDir, userDir)
+	_, _, gotErr := feed.LoadFrom(userDir, collideDir, userDir)
 	if wantErr == nil || gotErr == nil {
 		t.Fatalf("expected duplicate errors: Load=%v LoadFrom=%v", wantErr, gotErr)
 	}
+	if at := strings.Index(wantErr.Error(), collideFile); at < 0 || at > strings.Index(wantErr.Error(), userFile) {
+		t.Fatalf("feed.Load named the colliding file late, so the comparison proves nothing: %v", wantErr)
+	}
 	if gotErr.Error() != wantErr.Error() {
 		t.Errorf("duplicate error order mismatch:\ngot:  %s\nwant: %s", gotErr.Error(), wantErr.Error())
+	}
+}
+
+// TestAnUnreadableUserDirDoesNotFailALoadThatNeverNamesIt covers a load whose
+// paths all stay outside the user feeds directory: it trusts no file there, so
+// it does not read that directory, and the directory's permissions cannot fail
+// it.
+func TestAnUnreadableUserDirDoesNotFailALoadThatNeverNamesIt(t *testing.T) {
+	otherDir := writeManifest(t, map[string]any{
+		"project-model": map[string]any{"command": []string{"true"}},
+	})
+	userDir := t.TempDir()
+	if err := os.Chmod(userDir, 0o000); err != nil {
+		t.Fatalf("changing the user directory's mode: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(userDir, 0o700) })
+	if os.Geteuid() == 0 {
+		t.Skip("the root user reads every directory")
+	}
+
+	set, warnings, err := feed.LoadFrom(userDir, otherDir)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom(userDir, otherDir) read an unreadable user directory: %v", err)
+	}
+	if !set.Has("project-model") || len(warnings) != 0 {
+		t.Fatalf("specs = %+v, warnings = %v, want the model feed and no warning", set.Specs(), warnings)
 	}
 }

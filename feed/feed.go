@@ -35,6 +35,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -256,6 +257,11 @@ func Load(paths ...string) (*Set, error) {
 // warning naming the file while model-targeted entries in the same file still
 // load. Discovery runs once over paths so repeated paths deduplicate and file
 // order matches Load.
+//
+// userDir is read only when paths name it or something under it, which the
+// default directory does whenever a load takes its defaults. A load that
+// names nothing there trusts no file, and a user directory it never reads
+// cannot fail it.
 func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
 	if len(paths) == 0 {
 		return &Set{}, nil, nil
@@ -265,7 +271,7 @@ func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
 		return nil, nil, fmt.Errorf("feed manifests: %w", err)
 	}
 	userSet := map[string]bool{}
-	if userDir != "" {
+	if userDir != "" && namesUserDir(files, userDir) {
 		userFiles, err := manifest.Discover(userDir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, fmt.Errorf("feed manifests: %w", err)
@@ -297,6 +303,23 @@ func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
 	}
 	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
 	return &Set{specs: specs}, warnings, nil
+}
+
+// namesUserDir reports whether a discovered file is the user feeds directory
+// or lies under it. Both sides are compared as cleaned absolute paths, the
+// form Discover returns.
+func namesUserDir(files []string, userDir string) bool {
+	root, err := filepath.Abs(userDir)
+	if err != nil {
+		return false
+	}
+	root = filepath.Clean(root)
+	for _, file := range files {
+		if file == root || strings.HasPrefix(file, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Len is the number of loaded feeds.
