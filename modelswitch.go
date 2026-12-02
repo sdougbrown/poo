@@ -54,30 +54,20 @@ func (s *Session) SetModel(info ModelInfo, transport ...ChatTransport) (ModelSwi
 	if len(transport) == 1 {
 		tr = transport[0]
 	}
-	s.configureMu <- struct{}{}
-	defer func() { <-s.configureMu }()
-
-	s.mu.Lock()
-	mc, err := s.setModelLocked(info, tr)
-	if err != nil {
-		s.mu.Unlock()
+	// A switch is a configure with only the chat step, so both entry points
+	// share one ordering: the record is written before the revision that
+	// shows the new model, and the event follows the revision.
+	res, err := s.Configure(Configuration{Chat: &ModelConfiguration{Info: info, Transport: tr}})
+	if res.ModelSwitch == nil {
 		return ModelSwitch{}, err
 	}
-	tx := s.liveTxLocked()
-	s.stageModelLocked(tx)
-	tx.commitLocked()
-	s.mu.Unlock()
-
-	if err := s.writeModelsChanged(mc); err != nil {
-		return mc.outcome, err
-	}
-	return mc.outcome, nil
+	return *res.ModelSwitch, err
 }
 
 // setModelLocked validates and installs a chat model switch while the caller
 // holds s.mu. It does not publish live state or write the models_changed
-// record; the caller commits its transaction before unlocking and calls
-// writeModelsChanged afterwards.
+// record: Configure writes the record outside the lock, then publishes and
+// emits.
 func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (modelSwitchCommit, error) {
 	// A change is admitted when a prompt would be: between runs.
 	if err := s.admissionErrLocked(); err != nil {
@@ -187,16 +177,6 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 type modelSwitchCommit struct {
 	outcome ModelSwitch
 	omitted []OmittedBlock
-}
-
-// writeModelsChanged persists the session.models_changed record and emits
-// EventModelsChanged outside s.mu.
-func (s *Session) writeModelsChanged(mc modelSwitchCommit) error {
-	if err := s.writeModelsChangedRecord(mc); err != nil {
-		return err
-	}
-	s.emitModelsChanged(mc)
-	return nil
 }
 
 // writeModelsChangedRecord persists the session.models_changed record for a

@@ -95,7 +95,10 @@ func TestModelAndLimitsPublishOnChange(t *testing.T) {
 // lateBillingCompactor runs one synchronous side request during compaction and
 // a second side request only after the run has settled and been sealed.
 type lateBillingCompactor struct {
-	settled      <-chan struct{}
+	settled <-chan struct{}
+	// started closes when the late request's goroutine is launched, so a
+	// test that fails before compaction does not wait for it.
+	started      chan struct{}
 	postSealDone chan struct{}
 	ran          bool
 }
@@ -112,6 +115,7 @@ func (c *lateBillingCompactor) Compact(ctx context.Context, env poo.CompactionEn
 	if _, err := env.Ask(ctx, []poo.Message{poo.NewTextMessage(poo.RoleUser, "summarize")}, 64); err != nil {
 		return poo.Compaction{}, err
 	}
+	close(c.started)
 	go func() {
 		defer close(c.postSealDone)
 		<-c.settled
@@ -145,6 +149,7 @@ func TestUsageTotalsCountEveryReportedRequest(t *testing.T) {
 		{text: "late", usage: &poo.UsageReport{InputTokens: 70, OutputTokens: 15, CacheReadTokens: &cacheLate}},
 	})
 	settled := make(chan struct{})
+	started := make(chan struct{})
 	postSealDone := make(chan struct{})
 	defer func() {
 		select {
@@ -152,13 +157,19 @@ func TestUsageTotalsCountEveryReportedRequest(t *testing.T) {
 		default:
 			close(settled)
 		}
-		<-postSealDone
+		// The late request runs only once compaction launched it; a test
+		// that failed earlier has nothing to wait for.
+		select {
+		case <-started:
+			<-postSealDone
+		default:
+		}
 	}()
 
 	opts := testOptions(t, mainTr, &echoTool{result: "echoed"}, &recordingSink{})
 	opts.SideTransport = sideTr
 	opts.SideModel = opts.Model
-	opts.Compactor = &lateBillingCompactor{settled: settled, postSealDone: postSealDone}
+	opts.Compactor = &lateBillingCompactor{settled: settled, started: started, postSealDone: postSealDone}
 	s := newTestSession(t, opts)
 
 	res := runSession(t, s, "start")
