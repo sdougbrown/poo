@@ -400,10 +400,13 @@ func TestABackgroundJobIsStoppedByCancelJob(t *testing.T) {
 					Arguments: json.RawMessage(`{"command":"` + jobCommand + `","background":true}`),
 				}}},
 				// The second call holds the turn open, so the run is
-				// still running when the test cancels it.
+				// still running when the test cancels it. The echo
+				// keeps the sleep from being the call's first
+				// statement, which the sleep-wait guard refuses while
+				// a job runs.
 				pootest.Turn{Calls: []pootest.Call{{
 					Name:      "bash",
-					Arguments: json.RawMessage(`{"command":"sleep 30"}`),
+					Arguments: json.RawMessage(`{"command":"echo waiting; sleep 30"}`),
 				}}},
 				pootest.Turn{Calls: []pootest.Call{{
 					Name:      "cancel_job",
