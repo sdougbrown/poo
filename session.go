@@ -257,6 +257,8 @@ type Session struct {
 	// compactedReportPending reports that a compaction was applied and no
 	// usage report has landed since.
 	compactedReportPending bool
+	// usage is the cumulative reported token spend since this session opened.
+	usage LiveUsage
 	// decider is the session's decision model, or nil when it has none.
 	//
 	// The handle is the recording wrapper: every call writes a record

@@ -1,6 +1,7 @@
 package poo_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -83,5 +84,110 @@ func TestModelAndLimitsPublishOnChange(t *testing.T) {
 	afterLearn := s.LiveState()
 	if afterLearn.Model.MaxOutput != 16384 {
 		t.Errorf("model.max_output = %d, want 16384", afterLearn.Model.MaxOutput)
+	}
+}
+
+// lateBillingCompactor runs one synchronous side request during compaction and
+// a second side request only after the run has settled and been sealed.
+type lateBillingCompactor struct {
+	settled      <-chan struct{}
+	postSealDone chan struct{}
+	ran          bool
+}
+
+func (c *lateBillingCompactor) ShouldCompact(view poo.View, _ poo.ContextBudget) bool {
+	return !c.ran && len(view.Turns()) >= 1
+}
+
+func (c *lateBillingCompactor) Compact(ctx context.Context, env poo.CompactionEnv) (poo.Compaction, error) {
+	if c.ran {
+		return poo.Compaction{}, nil
+	}
+	c.ran = true
+	if _, err := env.Ask(ctx, []poo.Message{poo.NewTextMessage(poo.RoleUser, "summarize")}, 64); err != nil {
+		return poo.Compaction{}, err
+	}
+	go func() {
+		defer close(c.postSealDone)
+		<-c.settled
+		_, _ = env.Ask(context.Background(), []poo.Message{poo.NewTextMessage(poo.RoleUser, "late")}, 64)
+	}()
+	return poo.Compaction{}, nil
+}
+
+// TestUsageTotalsCountEveryReportedRequest covers session-wide reported usage:
+// main-run requests, compaction side requests, and requests billed after the
+// run is sealed all accumulate into Usage; LastRequest and Context follow only
+// main-run requests; a report with zero input and zero output is treated as
+// missing.
+func TestUsageTotalsCountEveryReportedRequest(t *testing.T) {
+	cacheMain := 40
+	cacheComp := 10
+	cacheLate := 5
+	cacheZero := 99
+	mainTr := scripted([]fakeResponse{
+		{
+			calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"hi"}`)}},
+			usage: &poo.UsageReport{InputTokens: 120, OutputTokens: 30, CacheReadTokens: &cacheMain},
+		},
+		{
+			text:  "done",
+			usage: &poo.UsageReport{InputTokens: 0, OutputTokens: 0, CacheReadTokens: &cacheZero},
+		},
+	})
+	sideTr := scripted([]fakeResponse{
+		{text: "summary", usage: &poo.UsageReport{InputTokens: 50, OutputTokens: 20, CacheReadTokens: &cacheComp}},
+		{text: "late", usage: &poo.UsageReport{InputTokens: 70, OutputTokens: 15, CacheReadTokens: &cacheLate}},
+	})
+	settled := make(chan struct{})
+	postSealDone := make(chan struct{})
+	defer func() {
+		select {
+		case <-settled:
+		default:
+			close(settled)
+		}
+		<-postSealDone
+	}()
+
+	opts := testOptions(t, mainTr, &echoTool{result: "echoed"}, &recordingSink{})
+	opts.SideTransport = sideTr
+	opts.SideModel = opts.Model
+	opts.Compactor = &lateBillingCompactor{settled: settled, postSealDone: postSealDone}
+	s := newTestSession(t, opts)
+
+	res := runSession(t, s, "start")
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("run settled %q, want end_turn", res.Reason)
+	}
+
+	beforeLate := s.LiveState()
+	if beforeLate.Usage != (poo.LiveUsage{Input: 170, Output: 50, CacheRead: 50}) {
+		t.Fatalf("usage before late bill = %+v, want {Input:170 Output:50 CacheRead:50}", beforeLate.Usage)
+	}
+	if beforeLate.LastRequest == nil || beforeLate.LastRequest.Input == nil || *beforeLate.LastRequest.Input != 120 {
+		t.Fatalf("last_request = %+v, want input 120", beforeLate.LastRequest)
+	}
+	if beforeLate.LastRequest.CacheRead == nil || *beforeLate.LastRequest.CacheRead != 40 {
+		t.Fatalf("last_request.cache_read = %+v, want 40", beforeLate.LastRequest.CacheRead)
+	}
+	if beforeLate.Context.InputTokens == nil || *beforeLate.Context.InputTokens != 120 || beforeLate.Context.Estimated {
+		t.Fatalf("context = %+v, want input_tokens=120 estimated=false", beforeLate.Context)
+	}
+
+	// Release the post-seal side request and verify its usage is counted
+	// without disturbing LastRequest or Context.
+	close(settled)
+	<-postSealDone
+
+	afterLate := s.LiveState()
+	if afterLate.Usage != (poo.LiveUsage{Input: 240, Output: 65, CacheRead: 55}) {
+		t.Fatalf("usage after late bill = %+v, want {Input:240 Output:65 CacheRead:55}", afterLate.Usage)
+	}
+	if afterLate.LastRequest == nil || afterLate.LastRequest.Input == nil || *afterLate.LastRequest.Input != 120 {
+		t.Fatalf("last_request after late bill = %+v, want input 120", afterLate.LastRequest)
+	}
+	if afterLate.Context.InputTokens == nil || *afterLate.Context.InputTokens != 120 {
+		t.Fatalf("context after late bill = %+v, want input_tokens=120", afterLate.Context)
 	}
 }

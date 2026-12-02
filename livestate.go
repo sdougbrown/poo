@@ -875,6 +875,64 @@ func (s *Session) stageModelLocked(tx *liveTx) {
 	})
 }
 
+// hasReportedUsage reports whether a usage report carries a measured request.
+//
+// A report with zero input and zero output tokens is treated as missing so the
+// session's totals, last-request snapshot, and context gauge stay untouched.
+func hasReportedUsage(usage *UsageReport) bool {
+	return usage != nil && (usage.InputTokens > 0 || usage.OutputTokens > 0)
+}
+
+// stageReportedUsageLocked adds a reported request's tokens to the session's
+// process-local totals and stages them into tx. The caller holds s.mu.
+func (s *Session) stageReportedUsageLocked(tx *liveTx, usage *UsageReport) {
+	if !hasReportedUsage(usage) {
+		return
+	}
+	s.usage.Input += usage.InputTokens
+	s.usage.Output += usage.OutputTokens
+	if usage.CacheReadTokens != nil {
+		s.usage.CacheRead += *usage.CacheReadTokens
+	}
+	total := s.usage
+	tx.stage(func(state *LiveState) {
+		state.Usage = total
+	})
+}
+
+// stageLastRequestLocked stages the last main-run request's report into tx.
+// The caller holds s.mu.
+func (s *Session) stageLastRequestLocked(tx *liveTx, usage *UsageReport) {
+	if !hasReportedUsage(usage) {
+		return
+	}
+	last := LiveLastRequest{CacheRead: cloneInt(usage.CacheReadTokens)}
+	if usage.InputTokens > 0 {
+		last.Input = cloneInt(&usage.InputTokens)
+	}
+	tx.stage(func(state *LiveState) {
+		copied := last
+		copied.Input = cloneInt(last.Input)
+		copied.CacheRead = cloneInt(last.CacheRead)
+		state.LastRequest = &copied
+	})
+}
+
+// stageContextInputLocked stages the context gauge's input token count and
+// whether it is a compaction estimate. A non-positive count leaves the gauge
+// unchanged. The caller holds s.mu.
+func (s *Session) stageContextInputLocked(tx *liveTx, tokens int, estimated bool) {
+	if tokens <= 0 {
+		return
+	}
+	value := tokens
+	tx.stage(func(state *LiveState) {
+		copied := value
+		state.Context.InputTokens = &copied
+		state.Context.Estimated = estimated
+	})
+}
+
 // liveTx collects the live-state changes one operation makes under the
 // session's lock.
 //
