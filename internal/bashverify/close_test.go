@@ -24,7 +24,7 @@ func TestSessionCloseLeavesNoDescendant(t *testing.T) {
 					Arguments: json.RawMessage(`{"command":"` + jobCommand + `","background":true}`),
 				}}},
 				pootest.Turn{Calls: []pootest.Call{{
-					Name:      "bash",
+					Name: "bash",
 					// The sleep-wait guard refuses this while job j1
 					// runs, so close lands with the job running but
 					// the run already settled.

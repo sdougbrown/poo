@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/tool/bash"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 func TestSleepWaitGuard(t *testing.T) {
@@ -231,5 +232,35 @@ func TestSessionRefusesSleepWaitForegroundAndBackground(t *testing.T) {
 	}
 	if bashResults != 3 {
 		t.Errorf("the log holds %d bash results, want 3", bashResults)
+	}
+}
+
+// TestSleepWaitGuardEnvPrefixShape pins the parse shape the env-prefix
+// case depends on: a leading assignment is a CallExpr assign, not an
+// argument, so the parsed call's first argument is still the sleep and
+// the guard refuses it. A parser upgrade that folds the assignment into
+// the arguments fails here first, with the reason in hand.
+func TestSleepWaitGuardEnvPrefixShape(t *testing.T) {
+	const command = "FOO=1 sleep 60"
+
+	tool := bash.New()
+	raw, _ := json.Marshal(map[string]any{"command": command})
+	if _, err := tool.Prepare(raw, poo.PrepareEnv{RunningJobs: []string{"j36"}}); err == nil {
+		t.Fatal("Prepare succeeded, want the env-prefixed sleep refused")
+	}
+
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil {
+		t.Fatalf("parsing %q: %v", command, err)
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok {
+		t.Fatalf("the statement's command is %T, want *syntax.CallExpr", file.Stmts[0].Cmd)
+	}
+	if len(call.Assigns) != 1 || call.Assigns[0].Name.Value != "FOO" {
+		t.Errorf("the call's assignments are %v, want one named FOO", call.Assigns)
+	}
+	if len(call.Args) != 2 || call.Args[0].Lit() != "sleep" {
+		t.Errorf("the call's arguments are %v, want [sleep 60]", call.Args)
 	}
 }
