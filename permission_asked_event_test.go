@@ -119,7 +119,8 @@ func TestTheAnswerEventFollowsTheAnswerRecord(t *testing.T) {
 				{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
 				{text: "done"},
 			})
-			var sink poo.RecordSink = &recordingSink{}
+			recording := &recordingSink{}
+			var sink poo.RecordSink = recording
 			if tt.refused {
 				sink = &failingSink{failRecord: "permission.answered"}
 			}
@@ -136,6 +137,29 @@ func TestTheAnswerEventFollowsTheAnswerRecord(t *testing.T) {
 			if !tt.refused {
 				if len(answers) != 1 {
 					t.Fatalf("the session emitted %d answer event(s), want 1", len(answers))
+				}
+				var logged *poo.PermissionAnsweredRecord
+				for _, rec := range recording.Records() {
+					if r, ok := rec.(*poo.PermissionAnsweredRecord); ok {
+						logged = r
+					}
+				}
+				if logged == nil {
+					t.Fatal("the log holds no permission.answered record")
+				}
+				want := map[string]any{
+					"run_id":      logged.RunID,
+					"ask_id":      logged.AskID,
+					"decision":    logged.Decision,
+					"answered_by": logged.AnsweredBy,
+					"provenance":  logged.Provenance,
+					"reason":      logged.Reason,
+				}
+				if logged.Message != "" {
+					want["message"] = logged.Message
+				}
+				if !reflect.DeepEqual(answers[0].Payload, want) {
+					t.Errorf("the answer event carries %v, want %v", answers[0].Payload, want)
 				}
 				return
 			}
