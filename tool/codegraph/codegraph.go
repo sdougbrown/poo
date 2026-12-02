@@ -14,17 +14,26 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	gts "github.com/odvcencio/gotreesitter"
+	"github.com/odvcencio/gotreesitter/grammars/c"
+	cppgrammar "github.com/odvcencio/gotreesitter/grammars/cpp"
+	"github.com/odvcencio/gotreesitter/grammars/javascript"
+	"github.com/odvcencio/gotreesitter/grammars/python"
+	"github.com/odvcencio/gotreesitter/grammars/rust"
+	"github.com/odvcencio/gotreesitter/grammars/tsx"
+	"github.com/odvcencio/gotreesitter/grammars/typescript"
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/protect"
-	"github.com/sdougbrown/poo/tool/outline"
 )
 
 const Name = "codegraph"
+
+const maxFileBytes = 1 << 20
 
 // maxRows bounds every verb's result; the header says when rows were cut.
 const maxRows = 60
@@ -36,7 +45,7 @@ func New() *Tool { return &Tool{} }
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, Rust, C, and C++; Makefiles are outline-only, and codegraph does not trace symbols in Make. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb", "symbol"],
@@ -122,7 +131,7 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 		root = fileio.Resolve(a.Path, env.WorkingDir)
 	}
 	abs := protect.Resolve(root)
-	if env.RestrictRead && !fileio.Reachable(env, abs) {
+	if env.RestrictRead && !reachable(env, abs) {
 		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
@@ -168,7 +177,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	if err := ctx.Err(); err != nil {
 		return failure(err)
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots)
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths)
 	if err != nil {
 		return failure(err)
 	}
@@ -225,67 +234,16 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 		}
 		header += fmt.Sprintf(" · %d protected %s skipped", skipped, word)
 	}
-	return poo.ToolResult{Text: caps.Render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
+	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
 
 // search walks the prepared root and answers the verb's question per file.
 // base is the directory row paths display against.
-func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string) ([]row, int, int, int, error) {
+func search(ctx context.Context, p prepared, base string, protected []string) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
 	failed := 0
-	// processFile guards, counts, and answers one file. ok reports whether
-	// the file was in scope to scan at all.
-	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
-		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
-			path = resolved
-		}
-		if restrictRead && !fileio.Reachable(poo.PrepareEnv{WorkingDir: base, ReadRoots: readRoots}, protect.Resolve(path)) {
-			return nil, false, false, nil
-		}
-		ext := filepath.Ext(path)
-		if ext != ".C" {
-			ext = strings.ToLower(ext)
-		}
-		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
-			return nil, false, false, nil
-		}
-		guarded, guardErr := protect.Guarded(protected, path)
-		if guardErr != nil {
-			return nil, true, false, guardErr
-		}
-		if guarded {
-			return nil, true, true, nil
-		}
-		if ext == ".go" {
-			found, err := goSearch(path, p.symbol, p.verb, base)
-			return found, true, false, err
-		}
-		rows2, err := treeRows(ctx, path, ext, p.symbol, p.verb, base)
-		for i := range rows2 {
-			// The tree languages' rows come from name-based walks, not the
-			// Go parser: the header summarizes exactly these rows.
-			rows2[i].candidate = true
-		}
-		return rows2, true, false, err
-	}
-	if p.file != "" {
-		// A single-file call parses one file; walking the tree to filter
-		// every entry against it is a full-tree stat for nothing.
-		found, ok, blocked, gerr := processFile(p.file)
-		if len(found) > 0 {
-			rows = append(rows, found...)
-		}
-		if gerr != nil {
-			failed++
-		} else if blocked {
-			protectedSkipped++
-		} else if ok {
-			scanned++
-		}
-		return rows, scanned, protectedSkipped, failed, nil
-	}
 	err := filepath.WalkDir(p.abs, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are not the call's failure
@@ -294,14 +252,8 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			return err
 		}
 		if d.IsDir() {
-			// Every dot-directory is skipped, matching grep's walker: a
-			// dot-directory of source files (.venv, site-packages) is not
-			// code the session works with.
-			if strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
-			}
 			switch d.Name() {
-			case "node_modules", "vendor":
+			case ".git", "node_modules", "vendor":
 				return filepath.SkipDir
 			}
 			return nil
@@ -309,10 +261,14 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		if p.file != "" && path != p.file {
 			return nil
 		}
-		found, ok, blocked, gerr := processFile(path)
-		if len(found) > 0 {
-			rows = append(rows, found...)
+		ext := filepath.Ext(path)
+		if ext != ".C" {
+			ext = strings.ToLower(ext)
 		}
+		if ext != ".go" && treeLanguages[ext] == nil {
+			return nil // not a scanned language; not a skipped scan either
+		}
+		blocked, gerr := protect.Guarded(protected, path)
 		if gerr != nil {
 			failed++
 			return nil
@@ -321,10 +277,35 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			protectedSkipped++
 			return nil
 		}
-		if !ok {
+		if ext == ".go" {
+			scanned++
+			found, err := goSearch(path, p.symbol, p.verb, base)
+			if err != nil {
+				failed++
+			} else {
+				rows = append(rows, found...)
+			}
 			return nil
 		}
-		scanned++
+		if treeLanguages[ext] != nil {
+			scanned++
+			var found []row
+			var err error
+			switch p.verb {
+			case "defs":
+				found, err = treeDefs(path, ext, p.symbol, base)
+			case "refs", "callers":
+				found, err = treeRefs(path, ext, p.symbol, p.verb, base)
+			}
+			if err != nil {
+				failed++
+			} else {
+				for i := range found {
+					found[i].candidate = true
+				}
+				rows = append(rows, found...)
+			}
+		}
 		return nil
 	})
 	return rows, scanned, protectedSkipped, failed, err
@@ -333,11 +314,8 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 // goSearch answers all three verbs for one Go file with the parser.
 func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 	data, err := os.ReadFile(path)
-	if err != nil {
+	if err != nil || len(data) > maxFileBytes {
 		return nil, err
-	}
-	if len(data) > outline.MaxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
 	}
 	fset := token.NewFileSet()
 	file, perr := parser.ParseFile(fset, path, data, parser.ParseComments)
@@ -571,34 +549,21 @@ func exprContains(expr ast.Expr, lit ast.Expr) bool {
 	return found
 }
 
-// treeRows answers the verb for one tree-language file: declaration
-// queries for defs, the name-based walk for refs and callers.
-func treeRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
-	switch verb {
-	case "defs":
-		return treeDefs(ctx, path, ext, symbol, base)
-	default:
-		return treeRefs(path, ext, symbol, verb, base)
-	}
-}
-
 type fnSpan struct {
 	name string
 	lo   token.Pos
 	hi   token.Pos
 }
 
-// functionAt names the innermost span that holds the position. Spans nest
-// (a closure sits inside its FuncDecl), and the sort by start position
-// puts outer spans first, so the last match wins.
+// functionAt names the innermost function whose span holds the position.
+// Functions cannot nest in Go, so at most one span matches.
 func functionAt(spans []fnSpan, pos token.Pos) string {
-	name := ""
 	for _, s := range spans {
 		if s.lo <= pos && pos <= s.hi {
-			name = s.name
+			return s.name
 		}
 	}
-	return name
+	return ""
 }
 
 func receiverTypeName(fn *ast.FuncDecl) string {
@@ -639,45 +604,40 @@ func dedup(rows []row) []row {
 
 // treeDefs answers defs for one tree-sitter language file by reusing the
 // declaration queries, then keeping the rows the symbol names.
-func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error) {
+func treeDefs(path, ext, symbol, base string) ([]row, error) {
 	data, err := os.ReadFile(path)
+	if err != nil || len(data) > maxFileBytes {
+		return nil, err
+	}
+	g, err := treeLanguages[ext]()
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > outline.MaxFileBytes {
-		return nil, fmt.Errorf("file exceeds %d bytes: %s", outline.MaxFileBytes, displayPath(path, base))
+	lang := g.language
+	parser := gts.NewParser(lang)
+	tree, _ := parser.ParseStrict(data)
+	if tree != nil {
+		defer tree.Release()
 	}
-	g, err := outline.LoadGrammar(ext)
-	if err != nil {
-		return nil, err
+	if tree == nil || tree.RootNode() == nil {
+		return nil, fmt.Errorf("parse failed")
 	}
-	analyzed, err := outline.Analyze(ctx, g, data)
-	if err != nil {
-		return nil, err
-	}
-	defer analyzed.Close()
-	lang := g.Language
+	root := tree.RootNode()
 	rel := displayPath(path, base)
 	var rows []row
-	cursor := analyzed.Cursor
+	cursor := g.query.Exec(root, lang, data)
+	cursor.SetMatchWorkBudget(100000)
 	for {
 		match, more := cursor.NextMatch()
 		if !more {
 			break
 		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		var nameNode, node *gts.Node
 		var kind string
 		for _, capture := range match.Captures {
 			switch capture.Name {
-			case "name", "declarator":
-				// The C family captures the whole declarator; the name
-				// resolves from it below.
-				if nameNode == nil {
-					nameNode = capture.Node
-				}
+			case "name":
+				nameNode = capture.Node
 			default:
 				node, kind = capture.Node, capture.Name
 			}
@@ -685,9 +645,9 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 		if nameNode == nil || node == nil || nameNode.IsMissing() {
 			continue
 		}
-		// A grammar may capture a whole declarator (C, C++ fold the name
-		// into pointer, array and function declarators), so the captured
-		// text resolves to an identifier first.
+		// A grammar may capture a declarator rather than the bare name (C
+		// and C++ fold the name into pointer, array and function
+		// declarators), so the text resolves to an identifier first.
 		name := nameNode.Text(data)
 		if !isIdentType(nameNode.Type(lang)) {
 			name = treeIdentText(nameNode, lang, data)
@@ -697,38 +657,7 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
 		}
 	}
-	if analyzed.Partial() {
-		return rows, fmt.Errorf("partial: analysis hit its limits")
-	}
 	return rows, nil
-}
-
-// treeIdentText reads the identifier a name node carries: the last
-// identifier among the node's descendants, outside parameter lists. A C
-// declarator folds its name into pointer, array and function declarators,
-// so the node's own text is not the name.
-func treeIdentText(n *gts.Node, lang *gts.Language, src []byte) string {
-	if isIdentType(n.Type(lang)) {
-		return n.Text(src)
-	}
-	for i := n.ChildCount() - 1; i >= 0; i-- {
-		child := n.Child(i)
-		if t := child.Type(lang); t == "parameter_list" || t == "preproc_params" {
-			continue
-		}
-		if found := treeIdentText(child, lang, src); found != "" {
-			return found
-		}
-	}
-	return ""
-}
-
-func isIdentType(t string) bool {
-	switch t {
-	case "identifier", "type_identifier", "field_identifier", "namespace_identifier":
-		return true
-	}
-	return false
 }
 
 func pluralS(n int) string {
@@ -742,6 +671,23 @@ func failure(err error) (poo.ToolResult, error) {
 	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
 }
 
+// reachable reports whether the resolved path is one the session may open.
+// The rule is read's, so the file tools reach the same files.
+func reachable(env poo.PrepareEnv, abs string) bool {
+	if env.WorkingDir == "" {
+		return true
+	}
+	if protect.Within(protect.Resolve(env.WorkingDir), abs) {
+		return true
+	}
+	for _, root := range env.ReadRoots {
+		if protect.Within(protect.Resolve(root), abs) {
+			return true
+		}
+	}
+	return false
+}
+
 // displayPath renders one path relative to the search's display base, the
 // working directory unless the call named a path.
 func displayPath(path, base string) string {
@@ -753,4 +699,122 @@ func displayPath(path, base string) string {
 		return filepath.ToSlash(path)
 	}
 	return filepath.ToSlash(rel)
+}
+
+func render(header string, rows []string, limit int) string {
+	if limit <= 0 {
+		limit = caps.ObservationMax
+	}
+	remaining := limit - caps.RuneCount(header)
+	if remaining < 0 {
+		return caps.RunePrefix(header, limit-1) + "…"
+	}
+	var out strings.Builder
+	out.WriteString(header)
+	for i, row := range rows {
+		const notice = "\n[more results elided]"
+		width := caps.RuneCount(row) + 1
+		if width > remaining || i+1 < len(rows) && width+len(notice) > remaining {
+			if len(notice) <= remaining {
+				out.WriteString(notice)
+			}
+			break
+		}
+		out.WriteByte('\n')
+		out.WriteString(row)
+		remaining -= width
+	}
+	return out.String()
+}
+
+// grammar is one language's parser and declaration query, loaded once.
+type grammar struct {
+	language *gts.Language
+	query    *gts.Query
+}
+
+var treeLanguages = func() map[string]func() (grammar, error) {
+	ts := loadGrammar(typescript.Language, tsDeclarations)
+	py := loadGrammar(python.Language, pyDeclarations)
+	// The JS grammar has no type_identifier node, so the TS query does not
+	// compile against it; JS class names are plain identifiers.
+	js := loadGrammar(javascript.Language, jsDeclarations)
+	rs := loadGrammar(rust.Language, rustDeclarations)
+	c := loadGrammar(cLanguage, cDeclarations)
+	cxx := loadGrammar(cppLanguage, cppDeclarations)
+	return map[string]func() (grammar, error){
+		".ts": ts, ".mts": ts, ".cts": ts,
+		".tsx": loadGrammar(tsx.Language, tsDeclarations),
+		".js":  js, ".mjs": js, ".cjs": js, ".jsx": js,
+		".py": py, ".pyi": py,
+		".rs": rs,
+		".c":  c,
+		".h":  cxx, // a header reads as C++: the superset query sees C shapes too
+		".C":  cxx, ".cc": cxx, ".cpp": cxx, ".cxx": cxx, ".c++": cxx,
+		".hh": cxx, ".hpp": cxx, ".hxx": cxx, ".h++": cxx,
+	}
+}()
+
+const tsDeclarations = `
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(variable_declarator name: (identifier) @name
+  value: [(arrow_function) (function_expression)]) @function
+(class_declaration name: (type_identifier) @name) @class
+(method_definition name: (_) @name) @method
+(interface_declaration name: (type_identifier) @name) @interface
+(type_alias_declaration name: (type_identifier) @name) @type
+(enum_declaration name: (identifier) @name) @enum
+`
+
+const jsDeclarations = `
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(variable_declarator name: (identifier) @name
+  value: [(arrow_function) (function_expression)]) @function
+(class_declaration name: (identifier) @name) @class
+`
+
+const pyDeclarations = `
+(function_definition name: (identifier) @name) @function
+(class_definition name: (identifier) @name) @class
+`
+
+const cDeclarations = `
+(function_definition declarator: (_) @name) @function
+(declaration declarator: (_) @name) @prototype
+(type_definition declarator: (_) @name) @type
+(struct_specifier name: (type_identifier) @name body: (_)) @struct
+(union_specifier name: (type_identifier) @name body: (_)) @union
+(enum_specifier name: (type_identifier) @name body: (_)) @enum
+(field_declaration declarator: (_) @name) @field
+(preproc_def name: (identifier) @name) @macro
+(preproc_function_def name: (identifier) @name) @macro
+`
+
+const cppDeclarations = cDeclarations + `
+(field_declaration declarator: (_) @name) @method
+(class_specifier name: (type_identifier) @name body: (_)) @class
+(namespace_definition name: (identifier) @name body: (_)) @namespace
+(alias_declaration name: (type_identifier) @name) @type
+`
+
+const rustDeclarations = `
+(function_item name: (identifier) @name) @function
+(struct_item name: (type_identifier) @name) @struct
+(enum_item name: (type_identifier) @name) @enum
+(trait_item name: (type_identifier) @name) @trait
+(impl_item type: (type_identifier) @name) @impl
+`
+
+func cLanguage() *gts.Language { return c.Language() }
+
+func cppLanguage() *gts.Language { return cppgrammar.Language() }
+
+func loadGrammar(load func() *gts.Language, definitions string) func() (grammar, error) {
+	return sync.OnceValues(func() (grammar, error) {
+		lang := load()
+		query, err := gts.NewQuery(definitions, lang)
+		return grammar{language: lang, query: query}, err
+	})
 }
