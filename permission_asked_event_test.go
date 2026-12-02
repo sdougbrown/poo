@@ -1,0 +1,98 @@
+package poo_test
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/perm"
+)
+
+// askedEvents returns the session's ask events.
+func askedEvents(s *poo.Session) []poo.Event {
+	var out []poo.Event
+	for _, ev := range s.Events() {
+		if ev.Name == poo.EventPermissionAsked {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// TestTheAskEventFollowsTheAskRecord covers the rule that the run publishes an
+// ask only once its record is written: an observer and a wire client see the
+// asks the log can show them. The success path keeps the event's payload.
+func TestTheAskEventFollowsTheAskRecord(t *testing.T) {
+	tests := []struct {
+		name string
+		// refusal is the store failure the sink reports, or nil for a sink
+		// that writes the record.
+		refusal *failingSink
+	}{
+		{name: "the record is written"},
+		{name: "the record is refused", refusal: &failingSink{failRecord: "permission.asked"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			policy, err := perm.New(perm.Options{Askers: []perm.Asker{allowingAsker{}}})
+			if err != nil {
+				t.Fatalf("building the policy: %v", err)
+			}
+			// The call is side-effecting, so the policy asks about it.
+			tool := &echoTool{class: poo.ClassSideEffecting, result: "the effect"}
+			tr := scripted([]fakeResponse{
+				{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
+				{text: "done"},
+			})
+			recording := &recordingSink{}
+			var sink poo.RecordSink = recording
+			if tt.refusal != nil {
+				sink = tt.refusal
+			}
+			s := newTestSession(t, testOptions(t, tr, tool, sink), poo.WithPolicy(policy))
+
+			res := runSession(t, s, "start")
+
+			asks := askedEvents(s)
+			if tt.refusal != nil {
+				// The refused record is still the run's store failure: the
+				// run settles it and the session breaks, as before.
+				if res.Reason != poo.ReasonStoreError {
+					t.Errorf("the run settled %q, want store_error", res.Reason)
+				}
+				if !s.Broken() {
+					t.Error("the session is not broken")
+				}
+				if len(asks) != 0 {
+					t.Fatalf("the refused record emitted %d ask event(s): %+v", len(asks), asks)
+				}
+				return
+			}
+			if len(asks) != 1 {
+				t.Fatalf("the session emitted %d ask event(s), want 1", len(asks))
+			}
+			var logged *poo.PermissionAskedRecord
+			for _, rec := range recording.Records() {
+				if r, ok := rec.(*poo.PermissionAskedRecord); ok {
+					logged = r
+				}
+			}
+			if logged == nil {
+				t.Fatal("the log holds no permission.asked record")
+			}
+			want := map[string]any{
+				"run_id":  logged.RunID,
+				"ask_id":  logged.AskID,
+				"tool":    logged.Tool,
+				"summary": logged.Summary,
+				"class":   string(logged.Class),
+				"reason":  logged.Reason,
+			}
+			// The policy's asker allows the call, so the event carries no
+			// repeat count.
+			if !reflect.DeepEqual(asks[0].Payload, want) {
+				t.Errorf("the ask event carries %v, want %v", asks[0].Payload, want)
+			}
+		})
+	}
+}

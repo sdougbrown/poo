@@ -342,12 +342,16 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 		rec.Fallback = p.options.Fallback
 		if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 			s.noteStoreError(owner, err)
+		} else {
+			// The ask is published only once the log holds it: an
+			// observer or a wire client is never shown an ask the log
+			// cannot replay.
+			payload := map[string]any{"run_id": owner.id, "ask_id": ask.AskID, "tool": ask.Tool, "summary": ask.Summary, "class": string(ask.Class), "reason": ask.Reason}
+			if ask.RepeatCount != nil {
+				payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
+			}
+			s.events.emit(EventPermissionAsked, payload)
 		}
-		payload := map[string]any{"run_id": owner.id, "ask_id": ask.AskID, "tool": ask.Tool, "summary": ask.Summary, "class": string(ask.Class), "reason": ask.Reason}
-		if ask.RepeatCount != nil {
-			payload["repeat_count"] = map[string]any{"exact": ask.RepeatCount.Exact, "near": ask.RepeatCount.Near}
-		}
-		s.events.emit(EventPermissionAsked, payload)
 	}
 	answer := p.Result()
 	if answer.Decision == "" || p.answerWritten {
