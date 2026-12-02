@@ -518,9 +518,15 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	}
 	// Factory configuration (prompt overrides and decider) runs before
 	// session construction finishes so no producer starts and no baseline
-	// publishes before configuration succeeds.
+	// publishes before configuration succeeds. Compute the family warning
+	// before applying client overrides so replacing or removing the family
+	// section still reports the warning in info.Warnings, as on main.
 	createOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	var baseFamilyWarning string
 	if params.PromptOverrides != nil {
+		if warning, ok := prompt.FamilyWarning(poo.PromptBuilder(runtime.Options), runtime.Options.PromptVariant); ok {
+			baseFamilyWarning = warning
+		}
 		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
 		if err != nil {
 			return nil, nil, err
@@ -572,8 +578,15 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	}
 	// The session's own start may carry warnings of its own: the family
 	// guidance a profile opted into rides the variant the session
-	// renders in, and the session knows whether it does.
-	info.Warnings = append(info.Warnings, sess.StartWarnings()...)
+	// renders in, and the session knows whether it does. When client
+	// overrides were applied, report the pre-override family warning.
+	if params.PromptOverrides != nil {
+		if baseFamilyWarning != "" {
+			info.Warnings = append(info.Warnings, baseFamilyWarning)
+		}
+	} else {
+		info.Warnings = append(info.Warnings, sess.StartWarnings()...)
+	}
 	if mode == string(session.ModeLogged) || mode == string(session.ModeDurable) {
 		info.SessionDir = session.StoreDir(store)
 	}
