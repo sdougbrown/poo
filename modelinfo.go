@@ -96,6 +96,8 @@ const (
 	OpDecisions Op = "decisions"
 	// OpCompact is a native compaction.
 	OpCompact Op = "compact"
+	// OpEmbed is an embedding request.
+	OpEmbed Op = "embed"
 )
 
 // Reads reports whether the model declares an input modality.

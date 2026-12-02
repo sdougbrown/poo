@@ -17,6 +17,9 @@ const (
 	// RoleCompaction is the model that answers a compaction strategy's
 	// own requests: the summary or reconstruction it writes.
 	RoleCompaction Role = "compaction"
+	// RoleEmbed is the model that turns text into vectors for a tool
+	// that scores candidates against a query.
+	RoleEmbed Role = "embed"
 )
 
 // CredentialSource names where an endpoint's key comes from.
@@ -194,6 +197,8 @@ func opsForRole(role Role) []poo.Op {
 		return []poo.Op{poo.OpSystemOne, poo.OpDecisions}
 	case RoleCompaction:
 		return []poo.Op{poo.OpChat}
+	case RoleEmbed:
+		return []poo.Op{poo.OpEmbed}
 	}
 	return nil
 }

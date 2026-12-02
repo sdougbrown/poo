@@ -25,6 +25,7 @@ import (
 	"github.com/odvcencio/gotreesitter/grammars/tsx"
 	"github.com/odvcencio/gotreesitter/grammars/typescript"
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/embed"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
@@ -38,9 +39,21 @@ const maxFileBytes = 1 << 20
 // maxRows bounds every verb's result; the header says when rows were cut.
 const maxRows = 60
 
-type Tool struct{}
+type Tool struct {
+	// embedder is the client the semantic verb scores with. It is nil
+	// when the session names no embed role, and semantic then refuses
+	// with the reason rather than pretending to search.
+	embedder embed.Client
+}
 
 func New() *Tool { return &Tool{} }
+
+// WithEmbedder gives the tool the session's embedder, for the semantic
+// verb. A nil client leaves the verb unavailable.
+func (t *Tool) WithEmbedder(c embed.Client) *Tool {
+	t.embedder = c
+	return t
+}
 
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
@@ -51,8 +64,8 @@ func (*Tool) Spec() poo.ToolSpec {
   "required": ["verb", "symbol"],
   "additionalProperties": false,
   "properties": {
-    "verb": {"type": "string", "enum": ["defs", "refs", "callers"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method."},
-    "symbol": {"type": "string", "description": "The identifier to look up."},
+    "verb": {"type": "string", "enum": ["defs", "refs", "callers", "semantic"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method, semantic reranks the tree against a natural-language query."},
+    "symbol": {"type": "string", "description": "The identifier to look up, or the query text for the semantic verb."},
     "path": {"type": "string", "description": "Restrict the search to this file or directory. Omit for the whole working directory."}
   }
 }`),
@@ -122,9 +135,9 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 		return nil, poo.InvalidArgsf("%s: symbol is required", Name)
 	}
 	switch a.Verb {
-	case "defs", "refs", "callers":
+	case "defs", "refs", "callers", "semantic":
 	default:
-		return nil, poo.InvalidArgsf("%s: verb must be defs, refs or callers", Name)
+		return nil, poo.InvalidArgsf("%s: verb must be defs, refs, callers or semantic", Name)
 	}
 	root := env.WorkingDir
 	if a.Path != "" {
@@ -169,13 +182,16 @@ type row struct {
 	candidate bool
 }
 
-func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
 	p, ok := in.(prepared)
 	if !ok {
 		return poo.ToolResult{}, fmt.Errorf("%s: unexpected prepared input", Name)
 	}
 	if err := ctx.Err(); err != nil {
 		return failure(err)
+	}
+	if p.verb == "semantic" {
+		return semanticAnswers(ctx, t.embedder, p, env.WorkingDir)
 	}
 	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths)
 	if err != nil {
