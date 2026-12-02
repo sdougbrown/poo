@@ -609,6 +609,45 @@ func TestAnOldRegistryKeyStillLoads(t *testing.T) {
 	}
 }
 
+// TestAnEmbedRoleLoads covers the embed role: a settings file that assigns
+// a model to it passes the roles check, which is what lets a session
+// resolve the embedder the codegraph semantic verb scores with.
+func TestAnEmbedRoleLoads(t *testing.T) {
+	settings := "version: 1\n" +
+		"endpoints:\n" +
+		"  home:\n" +
+		"    endpoint: \"http://grace:4000/v1\"\n" +
+		"    api_key_env: \"HOME_MODELS_KEY\"\n" +
+		"models:\n" +
+		"  nomic-embed:\n" +
+		"    endpoint: home\n" +
+		"    model_id: \"nomic-embed\"\n" +
+		"    api: chat_completions\n" +
+		"    ops: [embed]\n" +
+		"roles:\n" +
+		"  embed: nomic-embed\n"
+	parsed, err := config.Parse([]byte(settings), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("an embed role was refused: %v", err)
+	}
+	if parsed.Roles["embed"] != "nomic-embed" {
+		t.Errorf("the embed role came out %q, want nomic-embed", parsed.Roles["embed"])
+	}
+}
+
+// TestAnUnknownRoleIsRefused keeps the roles check honest: a role the
+// settings do not know is a typo the file hears about, not a silent
+// miss that leaves a session without the model it asked for.
+func TestAnUnknownRoleIsRefused(t *testing.T) {
+	_, err := config.Parse([]byte("version: 1\nroles:\n  embedder: nomic-embed\n"), config.FormatYAML)
+	if err == nil {
+		t.Fatalf("an unknown role loaded")
+	}
+	if !strings.Contains(err.Error(), "the settings do not have this role") {
+		t.Errorf("an unknown role failed with %v, want the role message", err)
+	}
+}
+
 // TestAnOldBaseURLKeyStillLoads covers the base_url → endpoint rename on
 // an endpoint: a settings file that predates the rename loads to the
 // settings the new name gives, and a file that names both fails loudly.

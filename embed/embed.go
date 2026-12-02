@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/poo"
@@ -32,8 +33,12 @@ type OpenAI struct {
 
 // New returns a client for one model's endpoint.
 func New(model poo.ModelInfo, apiKey string) *OpenAI {
+	// The settings hold the endpoint's base URL, versioned or not; the
+	// request names the version itself, so a base that carries /v1 does
+	// not say it twice.
+	endpoint := strings.TrimSuffix(model.Endpoint, "/v1")
 	return &OpenAI{
-		endpoint: model.Endpoint,
+		endpoint: endpoint,
 		model:    model.ModelID,
 		apiKey:   apiKey,
 		http:     &http.Client{Timeout: 60 * time.Second},

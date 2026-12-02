@@ -164,7 +164,7 @@ func (s *Settings) checkValues() error {
 func (s *Settings) checkRoles() error {
 	for name := range s.Roles {
 		switch name {
-		case "chat", "decider", "compaction":
+		case "chat", "decider", "compaction", "embed":
 		default:
 			return &Error{
 				Code:    CodeInvalid,
