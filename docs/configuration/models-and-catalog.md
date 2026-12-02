@@ -45,6 +45,7 @@ A role can reference a model declared under `models` (`coder`) or a model provid
 | `chat` | Primary conversation and tool-calling turns | `chat` | Yes (session fails to build if unresolved) |
 | `decider` | Fast yes/no permission and state decisions (see [Decision Model](/capabilities/decision-model)) | `systemone` or `decisions` | Optional (warning if unresolved) |
 | `compaction` | Summarizing or reconstructing history during compaction (see [Context Compaction](/capabilities/compaction)) | `chat` | Optional (warning if unresolved) |
+| `embed` | Turning text into vectors for a tool that scores candidates against a query (the codegraph tool's `semantic` verb) | `embed` | Optional (warning if unresolved) |
 
 If no layer sets `ops` on a model, the catalog defaults it to `[chat]`. Assigning a model that does not declare the operation a role needs (for example, assigning a `systemone`-only decider model to `chat`) is a configuration error.
 

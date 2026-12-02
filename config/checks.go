@@ -161,6 +161,11 @@ func (s *Settings) checkValues() error {
 }
 
 // checkRoles checks that the settings name the roles they know.
+//
+// The names are the catalog's vocabulary: a role lives here and in the
+// catalog's opsForRole, and a new role name must join both in the same
+// change — a name that stops here alone disables its operation check,
+// for the catalog answers a role it does not know with no operations.
 func (s *Settings) checkRoles() error {
 	for name := range s.Roles {
 		switch name {
