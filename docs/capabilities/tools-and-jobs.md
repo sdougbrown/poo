@@ -174,12 +174,13 @@ Answer one symbol's questions across files: where it is declared, where it is re
 {"verb": "callers", "symbol": "Start", "path": "server"}
 ```
 
-Go answers are resolved with the parser. The other languages' `defs` come from declaration queries; their references and every call edge are name-based candidates, and the result header says so. Verify a surprising row with [`read`](#read) before building on it.
+Go answers are resolved with the parser. The other languages' rows come from parse-tree walks, so they are name-based candidates; the result header says so. Verify a surprising row with [`read`](#read) before building on it.
 
 The search skips `.git`, `node_modules` and `vendor`, and reads source files of at most 1 MiB. Rows beyond the display cap are cut, and the header reports the cut.
 
 | Language | `defs` | `refs` and `callers` |
 |---|---|---|
+<<<<<<< HEAD
 | C | declaration query | defs rows as candidates |
 | C++ (and `.h`) | declaration query | defs rows as candidates |
 | Go | parser-resolved | parser-resolved |
@@ -189,6 +190,21 @@ The search skips `.git`, `node_modules` and `vendor`, and reads source files of 
 | TypeScript | declaration query | defs rows as candidates |
 
 Outside Go, `refs` and `callers` return the declaration rows whose name matches, labeled as candidates: a reference-only match is invisible to them.
+=======
+<<<<<<< HEAD
+| Go | parser-resolved | parser-resolved |
+| JavaScript | declaration query | not searched |
+| Python | declaration query | not searched |
+| Rust | declaration query | not searched |
+| TypeScript | declaration query | not searched |
+=======
+| Go | parser-resolved | name-based candidates |
+| JavaScript | declaration query | name-based candidates |
+| Python | declaration query | name-based candidates |
+| Rust | declaration query | name-based candidates |
+| TypeScript | declaration query | name-based candidates |
+>>>>>>> 9f7a1f14 (🔬 Answer refs and callers for the tree-sitter languages)
+>>>>>>> ae443ab9 (🔬 Answer refs and callers for the tree-sitter languages)
 
 
 ## `fetch`

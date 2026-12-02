@@ -262,13 +262,13 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			found, err := goSearch(path, p.symbol, p.verb, base)
 			return found, true, false, err
 		}
-		found, err := treeDefs(ctx, path, ext, p.symbol, base)
-		for i := range found {
+		rows2, err := treeRows(ctx, path, ext, p.symbol, p.verb, base)
+		for i := range rows2 {
 			// The tree languages' rows come from name-based walks, not the
 			// Go parser: the header summarizes exactly these rows.
-			found[i].candidate = true
+			rows2[i].candidate = true
 		}
-		return found, true, false, err
+		return rows2, true, false, err
 	}
 	if p.file != "" {
 		// A single-file call parses one file; walking the tree to filter
@@ -569,6 +569,17 @@ func exprContains(expr ast.Expr, lit ast.Expr) bool {
 		return true
 	})
 	return found
+}
+
+// treeRows answers the verb for one tree-language file: declaration
+// queries for defs, the name-based walk for refs and callers.
+func treeRows(ctx context.Context, path, ext, symbol, verb, base string) ([]row, error) {
+	switch verb {
+	case "defs":
+		return treeDefs(ctx, path, ext, symbol, base)
+	default:
+		return treeRefs(path, ext, symbol, verb, base)
+	}
 }
 
 type fnSpan struct {
