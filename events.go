@@ -59,8 +59,8 @@ type eventBus struct {
 	// afterLiveEvent is a test seam. When it is set, emit calls it with the
 	// event it published, in the emitting goroutine and after the bus's lock
 	// is released, so a test reads what is already true when the event is
-	// emitted. The caller holds the session's lock, so the seam must not take
-	// it.
+	// emitted. The caller may hold the session's lock, so the seam must not
+	// take it; reading the live state is safe.
 	afterLiveEvent func(Event)
 }
 
