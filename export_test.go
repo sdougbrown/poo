@@ -297,3 +297,27 @@ func WithConstructionBarrier(fn func(*Session)) Option {
 		opts.constructionBarrier = fn
 	}
 }
+
+// LogDispatcherStopped returns the channel closed when the session's log
+// dispatcher goroutine exits, or nil when the session has no logger.
+func LogDispatcherStopped(s *Session) <-chan struct{} {
+	if s.logs == nil {
+		return nil
+	}
+	return s.logs.done
+}
+
+// QueuedInputIDs returns the input IDs currently waiting in the session's
+// steer and follow-up queues.
+func QueuedInputIDs(s *Session) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ids := make([]string, 0, len(s.steerQueue)+len(s.followUpQueue))
+	for _, in := range s.steerQueue {
+		ids = append(ids, in.id)
+	}
+	for _, in := range s.followUpQueue {
+		ids = append(ids, in.id)
+	}
+	return ids
+}

@@ -3,10 +3,12 @@ package poo_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/pootest"
@@ -218,6 +220,27 @@ func TestTheBaselinePrecedesActivation(t *testing.T) {
 		if barrierSnap.Rev != 1 {
 			t.Fatalf("baseline rev = %d, want 1", barrierSnap.Rev)
 		}
+		if barrierSnap.Session.ID != opts.SessionID {
+			t.Errorf("baseline session.id = %q, want %q", barrierSnap.Session.ID, opts.SessionID)
+		}
+		if barrierSnap.Session.Mode != "ephemeral" {
+			t.Errorf("baseline session.mode = %q, want ephemeral", barrierSnap.Session.Mode)
+		}
+		if barrierSnap.Session.WorkingDir != opts.WorkingDir {
+			t.Errorf("baseline session.working_dir = %q, want %q", barrierSnap.Session.WorkingDir, opts.WorkingDir)
+		}
+		if barrierSnap.Session.RecordsDir != opts.SessionDir {
+			t.Errorf("baseline session.records_dir = %q, want %q", barrierSnap.Session.RecordsDir, opts.SessionDir)
+		}
+		if barrierSnap.Model.Chat != opts.Model.RoleName() || barrierSnap.Model.ContextLimit != opts.Model.ContextLimit {
+			t.Errorf("baseline model = %+v, want chat=%q context_limit=%d", barrierSnap.Model, opts.Model.RoleName(), opts.Model.ContextLimit)
+		}
+		if barrierSnap.Admission != "open" {
+			t.Errorf("baseline admission = %q, want open", barrierSnap.Admission)
+		}
+		if barrierSnap.Run != nil {
+			t.Errorf("baseline run = %+v, want nil", barrierSnap.Run)
+		}
 		if _, ok := barrierSnap.Feeds[string(poo.FeedOrigin("ticker"))]; !ok {
 			t.Fatalf("baseline feeds missing declared feed %q: %+v", poo.FeedOrigin("ticker"), barrierSnap.Feeds)
 		}
@@ -346,17 +369,27 @@ func TestRecoveryTrafficIsUnchangedForOldClients(t *testing.T) {
 				}
 			}
 		}
+		wantNames := []poo.EventName{
+			poo.EventRunStarted,
+			poo.EventInputDelivered,
+			poo.EventTurnStarted,
+			poo.EventMessageDelta,
+			poo.EventTurnEnded,
+			poo.EventInputDelivered,
+			poo.EventTurnStarted,
+			poo.EventMessageDelta,
+			poo.EventTurnEnded,
+			poo.EventRunSettling,
+			poo.EventRunSettled,
+		}
+		if !reflect.DeepEqual(names, wantNames) {
+			t.Errorf("wake event sequence = %v, want %v", names, wantNames)
+		}
 		if startedTrigger != string(poo.TriggerJob) {
 			t.Errorf("run.started trigger = %v, want %q", startedTrigger, poo.TriggerJob)
 		}
 		if !reflect.DeepEqual(deliveredIDs, []string{"s1-ji1", "s1-ji2"}) {
 			t.Errorf("delivered input_ids = %v, want [s1-ji1 s1-ji2]", deliveredIDs)
-		}
-		if obs.count(poo.EventRunStarted) != 1 || obs.count(poo.EventRunSettled) != 1 {
-			t.Errorf("expected 1 run.started and 1 run.settled, got names=%v", names)
-		}
-		if obs.count(poo.EventInputHeld) != 0 {
-			t.Errorf("unexpected input.held events under wake: %v", names)
 		}
 	})
 }
@@ -398,9 +431,6 @@ func TestAPendingContinuationSuppressesTheWake(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sess.Close() })
 
-	if got := len(tr.Requests()); got != 0 {
-		t.Fatalf("transport called %d times, want 0 while continuation is pending", got)
-	}
 	snap := sess.LiveState()
 	if snap.Admission != "open" {
 		t.Errorf("admission = %q, want open", snap.Admission)
@@ -415,85 +445,160 @@ func TestAPendingContinuationSuppressesTheWake(t *testing.T) {
 	if resRow.State != "queued" {
 		t.Errorf("result state = %q, want queued", resRow.State)
 	}
+	// Closing joins any goroutines the session started, so checking the
+	// transport afterward is race-free.
+	if err := sess.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+	if got := len(tr.Requests()); got != 0 {
+		t.Fatalf("transport called %d times, want 0 while continuation is pending", got)
+	}
 }
 
 // TestARefusedResumeStartsNoContinuationEffects checks that when the store
 // refuses run.resumed, no continuation-owned subscriptions, pending inputs, or
-// run driver start, and the run settles through the ordinary store-error path.
+// run driver start, and the run settles through the ordinary store-error path,
+// while an accepted run.resumed starts the same subscription and delivers the
+// pending input.
 func TestARefusedResumeStartsNoContinuationEffects(t *testing.T) {
-	var subFeedStarted atomic.Bool
-	tr := pootest.NewTransport(pootest.Turn{Text: "should not run"})
-	baseSink := &recordingSink{}
-	sink := &refusingSink{
-		recordingSink: baseSink,
-		refuseKind:    "run.resumed",
-		err:           errors.New("disk full"),
-	}
-	opts := restoreOptions(t, tr, sink)
-	plan := &poo.ContinuationPlan{
-		RunID: "r-cont",
-		Turn:  1,
-		Phase: poo.StateRequesting,
-		Subscriptions: []poo.PendingSubscription{
-			{Feed: "alerts"},
-		},
-		PendingInputs: []poo.PlannedInput{
-			{InputID: "in-1", Mode: poo.Steer, Text: "keep going"},
-		},
-	}
-
-	sess, _, err := poo.Restore(opts, []poo.Record{header("s1")},
-		poo.WithContinuation(plan),
-		poo.WithAutoResume(false),
-		poo.WithFeeds(poo.FeedSpec{
-			Name:     "alerts",
-			Optional: true,
-			Run: func(ctx context.Context, _ poo.FeedIO) error {
-				subFeedStarted.Store(true)
-				<-ctx.Done()
-				return ctx.Err()
+	makePlan := func() *poo.ContinuationPlan {
+		return &poo.ContinuationPlan{
+			RunID: "r-cont",
+			Turn:  1,
+			Phase: poo.StateRequesting,
+			Subscriptions: []poo.PendingSubscription{
+				{Feed: "alerts"},
 			},
-		}),
-	)
-	if err != nil {
-		t.Fatalf("Restore failed: %v", err)
+			PendingInputs: []poo.PlannedInput{
+				{InputID: "in-1", Mode: poo.Steer, Text: "keep going"},
+			},
+		}
 	}
-	t.Cleanup(func() { _ = sess.Close() })
 
-	runID, err := sess.ResumeRun(context.Background())
-	if err != nil {
-		t.Fatalf("ResumeRun returned error %v, want runID with store-error settle", err)
-	}
-	if runID != "r-cont" {
-		t.Fatalf("runID = %q, want r-cont", runID)
-	}
-	waitFor(t, "refused resume to settle", func() bool {
-		_, ok := sess.Result("r-cont")
-		return ok
+	t.Run("refused", func(t *testing.T) {
+		var subFeedStarted atomic.Bool
+		tr := pootest.NewTransport(pootest.Turn{Text: "should not run"})
+		baseSink := &recordingSink{}
+		sink := &refusingSink{
+			recordingSink: baseSink,
+			refuseKind:    "run.resumed",
+			err:           errors.New("disk full"),
+		}
+		opts := restoreOptions(t, tr, sink)
+
+		sess, _, err := poo.Restore(opts, []poo.Record{header("s1")},
+			poo.WithContinuation(makePlan()),
+			poo.WithAutoResume(false),
+			poo.WithFeeds(poo.FeedSpec{
+				Name:     "alerts",
+				Optional: true,
+				Run: func(ctx context.Context, _ poo.FeedIO) error {
+					subFeedStarted.Store(true)
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}),
+		)
+		if err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+
+		runID, err := sess.ResumeRun(context.Background())
+		if err != nil {
+			t.Fatalf("ResumeRun returned error %v, want runID with store-error settle", err)
+		}
+		if runID != "r-cont" {
+			t.Fatalf("runID = %q, want r-cont", runID)
+		}
+		waitFor(t, "refused resume to settle", func() bool {
+			_, ok := sess.Result("r-cont")
+			return ok
+		})
+		res, _ := sess.Result("r-cont")
+		if res.Reason != poo.ReasonStoreError {
+			t.Errorf("settle reason = %q, want %q", res.Reason, poo.ReasonStoreError)
+		}
+		if !sess.Broken() {
+			t.Error("session should be broken after refused run.resumed")
+		}
+		if got := poo.QueuedInputIDs(sess); len(got) != 0 {
+			t.Errorf("queued input IDs = %v, want empty (in-1 must not be requeued before run.resumed)", got)
+		}
+		if baseSink.count("input.dropped") != 0 {
+			t.Errorf("input.dropped count = %d, want 0 (in-1 must not have been requeued and dropped)", baseSink.count("input.dropped"))
+		}
+		if baseSink.count("input.delivered") != 0 {
+			t.Errorf("pending input delivered despite refused run.resumed")
+		}
+		if baseSink.count("feed.started") != 0 {
+			t.Errorf("feed.started count = %d, want 0 despite refused run.resumed", baseSink.count("feed.started"))
+		}
+		snap := sess.LiveState()
+		if snap.Admission != "broken" {
+			t.Errorf("admission = %q, want broken", snap.Admission)
+		}
+		if _, ok := snap.Feeds[string(poo.FeedOrigin("alerts"))]; ok {
+			t.Errorf("optional feed row present in live state despite refused run.resumed: %+v", snap.Feeds)
+		}
+		// Close joins any started feed or run goroutines before checking
+		// runner/transport side effects.
+		if err := sess.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+		if subFeedStarted.Load() {
+			t.Error("optional feed subscription started despite refused run.resumed")
+		}
+		if got := len(tr.Requests()); got != 0 {
+			t.Errorf("transport called %d times despite refused run.resumed", got)
+		}
 	})
-	res, _ := sess.Result("r-cont")
-	if res.Reason != poo.ReasonStoreError {
-		t.Errorf("settle reason = %q, want %q", res.Reason, poo.ReasonStoreError)
-	}
-	if !sess.Broken() {
-		t.Error("session should be broken after refused run.resumed")
-	}
-	if subFeedStarted.Load() {
-		t.Error("optional feed subscription started despite refused run.resumed")
-	}
-	if got := len(tr.Requests()); got != 0 {
-		t.Errorf("transport called %d times despite refused run.resumed", got)
-	}
-	snap := sess.LiveState()
-	if snap.Admission != "broken" {
-		t.Errorf("admission = %q, want broken", snap.Admission)
-	}
-	if _, ok := snap.Feeds[string(poo.FeedOrigin("alerts"))]; ok {
-		t.Errorf("optional feed row present in live state despite refused run.resumed: %+v", snap.Feeds)
-	}
-	if baseSink.count("input.delivered") != 0 {
-		t.Errorf("pending input delivered despite refused run.resumed")
-	}
+
+	t.Run("accepted_positive_control", func(t *testing.T) {
+		subStarted := make(chan struct{})
+		var subOnce sync.Once
+		tr := pootest.NewTransport(pootest.Turn{Text: "resumed ok"})
+		sink := &recordingSink{}
+		opts := restoreOptions(t, tr, sink)
+
+		sess, _, err := poo.Restore(opts, []poo.Record{header("s1")},
+			poo.WithContinuation(makePlan()),
+			poo.WithAutoResume(false),
+			poo.WithFeeds(poo.FeedSpec{
+				Name:     "alerts",
+				Optional: true,
+				Run: func(ctx context.Context, _ poo.FeedIO) error {
+					subOnce.Do(func() { close(subStarted) })
+					<-ctx.Done()
+					return ctx.Err()
+				},
+			}),
+		)
+		if err != nil {
+			t.Fatalf("Restore failed: %v", err)
+		}
+		t.Cleanup(func() { _ = sess.Close() })
+
+		if _, err := sess.ResumeRun(context.Background()); err != nil {
+			t.Fatalf("ResumeRun failed: %v", err)
+		}
+		select {
+		case <-subStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("optional feed subscription did not start when run.resumed succeeded")
+		}
+		waitFor(t, "accepted resume to settle", func() bool {
+			_, ok := sess.Result("r-cont")
+			return ok
+		})
+		res, _ := sess.Result("r-cont")
+		if res.Reason != poo.ReasonEndTurn {
+			t.Errorf("settle reason = %q, want %q", res.Reason, poo.ReasonEndTurn)
+		}
+		if sink.count("input.delivered") == 0 {
+			t.Errorf("expected in-1 to be delivered when run.resumed succeeded")
+		}
+	})
 }
 
 // TestAFeedThatEmitsAtOnceFollowsTheRecoveredResults checks that a declared
@@ -576,20 +681,39 @@ func TestAFeedThatEmitsAtOnceFollowsTheRecoveredResults(t *testing.T) {
 }
 
 // TestAFailedConstructionCleansUp checks that a construction failure —
-// including lease loss at the construction barrier — cleans up attached
-// resources and starts no feed producer, recovered result, or driver.
+// including an unanswered call during restore and lease loss at the
+// construction barrier — cleans up attached resources, stops the log
+// dispatcher, leaves no records or observer events, and starts no feed
+// producer, recovered result, or driver.
 func TestAFailedConstructionCleansUp(t *testing.T) {
-	t.Run("restore_compatibility_error", func(t *testing.T) {
+	t.Run("restore_unanswered_call", func(t *testing.T) {
 		var attachedClosed atomic.Bool
 		var attachCtxDone atomic.Bool
 		var feedStarted atomic.Bool
+		obs := newOpenObserver()
+		sink := &recordingSink{}
 
-		hdr := header("s1")
-		hdr.Profile = "missing-profile"
-		opts := restoreOptions(t, scripted(nil), &recordingSink{})
-		opts.Profiles = []poo.Profile{{Name: "default"}}
+		opts := restoreOptions(t, scripted(nil), sink)
+		opts.Logger = slog.New(slog.DiscardHandler)
+		records := []poo.Record{
+			header("s1"),
+			&poo.RunStartedRecord{RecordMeta: poo.NewRecordMeta("run.started"), RunID: "r1"},
+			&poo.MessageRecord{
+				RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+				RunID:      "r1",
+				Turn:       1,
+				MessageID:  "m1",
+				Role:       poo.RoleAssistant,
+				Content: []poo.ContentBlock{{
+					Kind:       poo.ContentToolCall,
+					ToolCallID: "c-unanswered",
+					Name:       "echo",
+				}},
+			},
+		}
 
-		_, _, err := poo.Restore(opts, []poo.Record{hdr},
+		_, _, err := poo.Restore(opts, records,
+			poo.WithObserver(obs),
 			poo.WithSessionAttach(func(ctx context.Context, _ *poo.Attach) (func() error, error) {
 				return func() error {
 					attachedClosed.Store(true)
@@ -610,8 +734,8 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 				},
 			}),
 		)
-		if !errors.Is(err, poo.ErrUnknownProfile) {
-			t.Fatalf("Restore error = %v, want ErrUnknownProfile", err)
+		if !errors.Is(err, poo.ErrUnansweredCall) {
+			t.Fatalf("Restore error = %v, want ErrUnansweredCall", err)
 		}
 		if !attachedClosed.Load() {
 			t.Error("attachClose was not called on failed restore")
@@ -622,17 +746,27 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 		if feedStarted.Load() {
 			t.Error("feed started on failed restore")
 		}
+		if got := len(sink.allRecords()); got != 0 {
+			t.Errorf("failed restore wrote %d records, want 0", got)
+		}
+		if got := len(obs.snapshot()); got != 0 {
+			t.Errorf("failed restore emitted %d observer events, want 0", got)
+		}
 	})
 
 	t.Run("lease_loss_at_barrier_new", func(t *testing.T) {
 		var attachedClosed atomic.Bool
 		var feedStarted atomic.Bool
+		obs := newOpenObserver()
 		lost := make(chan struct{})
 		sink := &session.Recording{Store: &leaseMemory{Memory: session.NewMemory(), lost: lost}}
 
 		opts := liveStateOptions(t)
 		opts.Sink = sink
+		opts.Logger = slog.New(slog.DiscardHandler)
+		var logDone <-chan struct{}
 		_, err := poo.New(opts,
+			poo.WithObserver(obs),
 			poo.WithSessionAttach(func(_ context.Context, _ *poo.Attach) (func() error, error) {
 				return func() error {
 					attachedClosed.Store(true)
@@ -647,7 +781,8 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 					return ctx.Err()
 				},
 			}),
-			poo.WithConstructionBarrier(func(_ *poo.Session) {
+			poo.WithConstructionBarrier(func(s *poo.Session) {
+				logDone = poo.LogDispatcherStopped(s)
 				close(lost)
 			}),
 		)
@@ -660,17 +795,33 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 		if feedStarted.Load() {
 			t.Error("feed started despite lease loss at barrier")
 		}
+		if got := len(sink.Records()); got != 0 {
+			t.Errorf("failed New wrote %d records, want 0", got)
+		}
+		if got := len(obs.snapshot()); got != 0 {
+			t.Errorf("failed New emitted %d observer events, want 0", got)
+		}
+		if logDone == nil {
+			t.Fatal("log dispatcher was not started")
+		}
+		select {
+		case <-logDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("log dispatcher did not stop on failed New")
+		}
 	})
 
 	t.Run("lease_loss_at_barrier_restore", func(t *testing.T) {
 		var attachedClosed atomic.Bool
 		var feedStarted atomic.Bool
+		obs := newOpenObserver()
 		tr := pootest.NewTransport(pootest.Turn{Text: "should not run"})
 		lost := make(chan struct{})
 		sink := &session.Recording{Store: &leaseMemory{Memory: session.NewMemory(), lost: lost}}
 
 		opts := restoreOptions(t, tr, sink)
 		opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+		opts.Logger = slog.New(slog.DiscardHandler)
 		records := []poo.Record{
 			header("s1"),
 			&poo.JobEndedRecord{
@@ -689,7 +840,9 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 			Turn:  1,
 			Phase: poo.StateRequesting,
 		}
+		var logDone <-chan struct{}
 		_, _, err := poo.Restore(opts, records,
+			poo.WithObserver(obs),
 			poo.WithContinuation(plan),
 			poo.WithAutoResume(true),
 			poo.WithSessionAttach(func(_ context.Context, _ *poo.Attach) (func() error, error) {
@@ -706,7 +859,8 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 					return ctx.Err()
 				},
 			}),
-			poo.WithConstructionBarrier(func(_ *poo.Session) {
+			poo.WithConstructionBarrier(func(s *poo.Session) {
+				logDone = poo.LogDispatcherStopped(s)
 				close(lost)
 			}),
 		)
@@ -721,6 +875,20 @@ func TestAFailedConstructionCleansUp(t *testing.T) {
 		}
 		if got := len(tr.Requests()); got != 0 {
 			t.Errorf("auto-resume called transport %d times despite lease loss at barrier", got)
+		}
+		if got := len(sink.Records()); got != 0 {
+			t.Errorf("failed Restore wrote %d records, want 0", got)
+		}
+		if got := len(obs.snapshot()); got != 0 {
+			t.Errorf("failed Restore emitted %d observer events, want 0", got)
+		}
+		if logDone == nil {
+			t.Fatal("log dispatcher was not started")
+		}
+		select {
+		case <-logDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("log dispatcher did not stop on failed Restore")
 		}
 	})
 }
