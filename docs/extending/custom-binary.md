@@ -75,7 +75,9 @@ registry.Register("local", func(exec.Options) (exec.Executor, error) {
 })
 ```
 
-Pass `registry` in `server.Options.Executors`. An executor is resolved only when a profile offers `bash` (or runs feeds or CLI registry commands). A read-only binary passes `nil` and cannot spawn commands. If settings request an executor name that is not registered, `config.Build` returns `exec.ErrUnknownExecutor` rather than falling back to another executor.
+Pass `registry` in `server.Options.Executors`. An executor is resolved only when a profile offers `bash`, runs a model feed, or runs a CLI registry command. A read-only binary passes `nil` and cannot spawn commands. If settings request an executor name that is not registered, `config.Build` returns `exec.ErrUnknownExecutor` rather than falling back to another executor.
+
+A view feed ([`kind: state`, `target: view`](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view)) does not resolve an executor at build time. An opening that does not negotiate `live_state` runs none of them. A binary with only user view feeds therefore needs no executor to build or open a session. A negotiated opening builds the executor then. Without one, that opening still succeeds, and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
 ### Overrides and manifest paths
 
