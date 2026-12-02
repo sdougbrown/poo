@@ -606,6 +606,12 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.issueCall(owner, turn, handle, call, plan.summary, plan.parent) {
 		return
 	}
+	// A job's owner is never sealed, so no finalization gives its calls a
+	// synthetic result. A call that ends without a claimed result retires its
+	// own row here, whichever return ended it.
+	if owner.jobOwned {
+		defer s.retireJobCallRow(owner, handle)
+	}
 
 	// The call is recorded before it runs, so a log shows what the
 	// model asked for even when the call never finished. The record
@@ -662,7 +668,6 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Source: "store",
 				Text:   err.Error(),
 			}))
-			s.retireJobCallRow(owner, handle)
 			return false
 		}
 		return true
@@ -882,9 +887,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		if !s.writeToolStarted(owner, turn, handle, call.CallID, call.Name) {
 			// The call was claimed started, so a turn's finalization owns its
 			// result: a refused record has already settled the run broken, and a
-			// close that fenced the write has cancelled the activity. A job's
-			// owner has no finalization, so the call retires its own row.
-			s.retireJobCallRow(owner, handle)
+			// close that fenced the write has cancelled the activity.
 			return
 		}
 	}
@@ -1592,18 +1595,22 @@ func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked boo
 	return !taken, tracked
 }
 
-// retireJobCallRow removes a call's row when its owner is a job's.
+// retireJobCallRow removes a job-owned call's row when the call ends without a
+// claimed result.
 //
-// Nothing seals a job's owner, so no finalization gives its calls a synthetic
-// result: a call whose record the store refused would leave its row in the
-// live state for good. A turn's call keeps its row here, because the
-// finalization retires it with the rest of the run.
+// A claim takes the call out of the owner's pending calls and retires its row,
+// so a call still pending here is one whose result nothing wrote. Nothing seals
+// a job's owner, so no finalization would retire that row. A turn's call keeps
+// its row, because the finalization retires it with the rest of the run.
 func (s *Session) retireJobCallRow(owner *callOwner, handle string) {
 	if !owner.jobOwned {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if _, pending := owner.pendingCalls[handle]; !pending {
+		return
+	}
 	tx := s.liveTxLocked()
 	s.retireCallLocked(tx, handle)
 	tx.commitLocked()

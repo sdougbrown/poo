@@ -2,6 +2,7 @@ package poo
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -166,11 +167,95 @@ func TestAnAnswerRetiresTheAskBeforeItsDoneCloses(t *testing.T) {
 // failingCallSink refuses every tool.call record and accepts the rest.
 type failingCallSink struct{}
 
-func (failingCallSink) Append(context.Context, Record) error {
+func (failingCallSink) Append(_ context.Context, rec Record) error {
+	if rec.Meta().Record != "tool.call" {
+		return nil
+	}
 	return errors.New("the store refused the record")
 }
 
 func (failingCallSink) Flush(context.Context) error { return nil }
+
+// failingStartSink refuses every tool.started record and accepts the rest.
+type failingStartSink struct{}
+
+func (failingStartSink) Append(_ context.Context, rec Record) error {
+	if rec.Meta().Record != "tool.started" {
+		return nil
+	}
+	return errors.New("the store refused the record")
+}
+
+func (failingStartSink) Flush(context.Context) error { return nil }
+
+// touchTool is a side-effecting tool, so its call writes a tool.started record
+// before its tool runs.
+type touchTool struct{}
+
+func (touchTool) Spec() ToolSpec {
+	return ToolSpec{Name: "touch", Description: "change something", Class: ClassSideEffecting}
+}
+
+func (touchTool) Prepare(json.RawMessage, PrepareEnv) (Prepared, error) { return touchPrepared{}, nil }
+
+func (touchTool) Call(context.Context, Prepared, ToolEnv) (ToolResult, error) {
+	return ToolResult{Text: "ran"}, nil
+}
+
+// touchPrepared is a prepared touch call.
+type touchPrepared struct{}
+
+// Summary describes the call.
+func (touchPrepared) Summary() string { return "the call" }
+
+// TestAJobOwnedCallWhoseRecordFailsLeavesNoRow covers the row of a call a
+// job's script makes: nothing seals a job's owner, so a call whose records the
+// store refused retires its own row instead of leaving it behind.
+func TestAJobOwnedCallWhoseRecordFailsLeavesNoRow(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		sink  RecordSink
+		tools map[string]Tool
+		plan  callPlan
+	}{
+		{
+			name: "the call record",
+			sink: failingCallSink{},
+			plan: callPlan{handle: "r1", call: ToolCall{CallID: "c1", Name: "no-such-tool"}, complete: true},
+		},
+		{
+			name:  "the start record",
+			sink:  failingStartSink{},
+			tools: map[string]Tool{"touch": touchTool{}},
+			plan: callPlan{
+				handle:   "r1",
+				call:     ToolCall{CallID: "c1", Name: "touch", Arguments: json.RawMessage(`{"text":"one"}`)},
+				complete: true,
+				prepared: touchPrepared{},
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, _ := askTestSession(test.sink)
+			t.Cleanup(s.events.stop)
+			s.opts.Tools = test.tools
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			owner := &callOwner{
+				id:           "run",
+				ctx:          ctx,
+				jobOwned:     true,
+				pendingCalls: map[string]*issuedCall{},
+				workDone:     make(chan struct{}, 1),
+			}
+			s.executeOne(owner, 0, test.plan)
+
+			if row, ok := s.LiveState().Calls["r1"]; ok {
+				t.Fatalf("the live state still shows the call %+v the store refused a record for", row)
+			}
+		})
+	}
+}
 
 // TestASealRetiresItsAsksAndCallsInOneRevision covers the seal's retirement
 // batch: two offered asks the seal ends and a call it issues leave the live
@@ -271,28 +356,5 @@ func TestASealRetiresItsAsksAndCallsInOneRevision(t *testing.T) {
 	s.settlePendingAsks(run)
 	if answeredWithRow {
 		t.Error("permission.answered arrived while the live state still showed the sealed asks")
-	}
-}
-
-// TestAJobOwnedCallWhoseRecordFailsLeavesNoRow covers the row of a call a
-// job's script makes: nothing seals a job's owner, so a call whose record the
-// store refused retires its own row instead of leaving it behind.
-func TestAJobOwnedCallWhoseRecordFailsLeavesNoRow(t *testing.T) {
-	s, _ := askTestSession(failingCallSink{})
-	t.Cleanup(s.events.stop)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	owner := &callOwner{
-		id:           "run",
-		ctx:          ctx,
-		jobOwned:     true,
-		pendingCalls: map[string]*issuedCall{},
-		workDone:     make(chan struct{}, 1),
-	}
-	plan := callPlan{handle: "r1", call: ToolCall{CallID: "c1", Name: "no-such-tool"}, complete: true}
-	s.executeOne(owner, 0, plan)
-
-	if row, ok := s.LiveState().Calls["r1"]; ok {
-		t.Fatalf("the live state still shows the call %+v whose record the store refused", row)
 	}
 }

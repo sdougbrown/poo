@@ -107,7 +107,10 @@ type LiveState struct {
 	// by the request itself, through a bus update taken under the request's own
 	// lock rather than the session's (D8). The offer and the retirement are
 	// therefore ordered by that lock, and each of those updates touches only its
-	// own key, so the state is never half-applied.
+	// own key, so the state is never half-applied. The one retirement staged on
+	// the session's transaction is the seal's: askRetirement.retireLocked stages
+	// the rows the seal ends, and sealLocked commits them with the calls it ends
+	// in one revision under the session's lock.
 	Asks map[string]LiveAsk `json:"asks"`
 	// Calls are the tool calls the session knows, by handle.
 	Calls map[string]LiveCall `json:"calls"`
@@ -974,11 +977,13 @@ func (s *Session) stageCompactionLocked(tx *liveTx, rec *CompactionRecord) {
 //
 // Every method on a transaction expects the session's lock to be held.
 //
-// The permission asks are the one field that is not staged here: a request
-// publishes its own row through eventBus.publishLive under its own lock, and
-// its closures touch only that request's key. The session's lock is never
-// taken on that path, which is what lets an offer and the terminal transition
-// order against each other (D8).
+// A permission ask publishes and retires its own row through
+// eventBus.publishLive under the request's lock, and its closures touch only
+// that request's key. The session's lock is not taken on that path, which is
+// what lets an offer and the terminal transition order against each other
+// (D8). The one ask change staged here is the seal's batch: sealLocked hands
+// askRetirement.retireLocked the rows the seal ends, and commits them with the
+// calls it ends under the session's lock.
 type liveTx struct {
 	// s is the session the transaction publishes to.
 	s *Session

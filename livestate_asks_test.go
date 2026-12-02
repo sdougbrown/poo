@@ -2,6 +2,7 @@ package poo_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"sync"
 	"testing"
@@ -358,20 +359,32 @@ func TestAnEligibleCallThatNeverGoesLiveRetires(t *testing.T) {
 	})
 }
 
-// gatedBeforeTool holds every prepared call until the test lets it be denied.
+// gatedBeforeTool holds a prepared call until the test lets it be denied.
+//
+// A hook that names a tool holds only that tool's calls, so a test can hold a
+// nested call while the call that made it runs.
 type gatedBeforeTool struct {
 	entered chan struct{}
 	release chan struct{}
+	// only is the tool whose calls the hook holds, or empty for every call.
+	only string
 }
 
-func (h *gatedBeforeTool) BeforeTool(poo.HookContext, poo.ToolCallInfo) (poo.ToolDecision, error) {
+func (h *gatedBeforeTool) BeforeTool(ctx poo.HookContext, info poo.ToolCallInfo) (poo.ToolDecision, error) {
+	if h.only != "" && info.Spec.Name != h.only {
+		return poo.Allow(), nil
+	}
 	select {
 	case <-h.entered:
 	default:
 		close(h.entered)
 	}
-	<-h.release
-	return poo.Deny("not this one"), nil
+	select {
+	case <-h.release:
+		return poo.Deny("not this one"), nil
+	case <-ctx.Done():
+		return poo.ToolDecision{}, ctx.Err()
+	}
 }
 
 // backgroundEcho is an echo tool whose calls may move to a job while they run.
@@ -519,5 +532,104 @@ func TestTheSealRetiresItsRowsBeforeTheAnswerEvents(t *testing.T) {
 	}
 	if state := s.LiveState(); len(state.Calls) != 0 {
 		t.Fatalf("the live state still shows %d call rows after the seal", len(state.Calls))
+	}
+}
+
+// nestedJobTool is a job tool whose call makes one nested call.
+type nestedJobTool struct{}
+
+func (*nestedJobTool) Spec() poo.ToolSpec {
+	return poo.ToolSpec{
+		Name:        "job",
+		Description: "call one tool",
+		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}`),
+		Class:       poo.ClassReadOnly,
+		Background:  poo.BackgroundAllowed,
+	}
+}
+
+func (*nestedJobTool) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+	return nestedJobPrepared{}, nil
+}
+
+func (*nestedJobTool) Call(ctx context.Context, _ poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	results, err := env.Nested.Call(ctx, []poo.NestedCall{
+		{Tool: "echo", Arguments: json.RawMessage(`{"text":"one"}`)},
+	})
+	if err != nil {
+		return poo.ToolResult{Text: err.Error(), IsError: true}, nil
+	}
+	return poo.ToolResult{Text: results[0].Text, IsError: results[0].IsError}, nil
+}
+
+// nestedJobPrepared is a prepared nested job call.
+type nestedJobPrepared struct{}
+
+// Summary describes the call.
+func (nestedJobPrepared) Summary() string { return "call one tool" }
+
+// TestACancelledJobsNestedCallLeavesNoRow covers a job's nested call that ends
+// without a result: a before-tool hook holds the call, the job is cancelled,
+// and the hook's interrupted decision ends the call. Nothing seals a job's
+// owner, so the call must retire its own row when it ends, or the row stays in
+// the live state for the rest of the session.
+func TestACancelledJobsNestedCallLeavesNoRow(t *testing.T) {
+	hook := &gatedBeforeTool{entered: make(chan struct{}), release: make(chan struct{}), only: "echo"}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("one", true)}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, poo.Options{
+		Transport:  tr,
+		Tools:      map[string]poo.Tool{"job": &nestedJobTool{}, "echo": &echoTool{result: "ran"}},
+		ToolOrder:  []string{"job", "echo"},
+		Sink:       sink,
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	}, poo.WithBeforeTool(hook))
+
+	if _, err := s.Prompt(context.Background(), "go"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	<-hook.entered
+	// The hook holds the nested call. The job's own call may still show its row
+	// until its receipt is recorded, so the held row is the one its handle does
+	// not name.
+	jobID := ""
+	jobHandle := ""
+	for _, job := range s.Jobs() {
+		if job.Tool == "job" {
+			jobID, jobHandle = job.JobID, job.Handle
+		}
+	}
+	if jobID == "" {
+		t.Fatalf("the session lists no job that runs the job tool: %+v", s.Jobs())
+	}
+	held := ""
+	for handle := range s.LiveState().Calls {
+		if handle != jobHandle {
+			held = handle
+		}
+	}
+	if held == "" {
+		t.Fatal("the live state holds no row for the nested call the hook holds")
+	}
+
+	if err := s.CancelJob(jobID); err != nil {
+		t.Fatalf("stopping the job %q: %v", jobID, err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := sink.WaitRecords(ctx, "job.ended", 1); err != nil {
+		t.Fatalf("waiting for the job to end: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+
+	if row, ok := s.LiveState().Calls[held]; ok {
+		t.Fatalf("the live state still shows the call %+v after the cancelled job ended", row)
 	}
 }
