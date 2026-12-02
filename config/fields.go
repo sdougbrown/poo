@@ -26,6 +26,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.RolesChat = text(s.Roles["chat"])
 	f.RolesDecider = text(s.Roles["decider"])
 	f.RolesCompaction = text(s.Roles["compaction"])
+	f.RolesEmbed = text(s.Roles["embed"])
 
 	f.DeciderTimeoutMs = count(s.Decider.TimeoutMS)
 
