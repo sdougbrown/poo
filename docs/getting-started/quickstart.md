@@ -54,8 +54,10 @@ The repository includes annotated starter configs under `examples/`:
 | `examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
 | `examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
 | `examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
+| `examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
 
-Copy one to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`:
+Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The two manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
 
 ```bash
 poo run --settings examples/code.settings.yaml "Run go test ./... and summarize any failures."

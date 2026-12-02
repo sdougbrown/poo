@@ -123,14 +123,16 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
   "version": 1,
   "feeds": {
     "git-feedback": {
-      "description": "Feedback on one repository's pull requests.",
-      "command": ["git-feedback", "--watch"],
+      "description": "Review-feedback events for one GitHub pull request or issue.",
+      "command": ["sh", "-c", "exec git-feedback feed \"$GIT_FEEDBACK_URL\" --include-self --debounce 2s"],
       "optional": true,
       "scope": {
-        "url": {"type": "string", "pattern": "^https://"}
+        "url": {"type": "string", "pattern": "^https://github\\.com/[^/]+/[^/]+/(pull|issues)/[0-9]+$"}
       },
       "env": {
-        "GIT_FEEDBACK_URL": "scope:url"
+        "GIT_FEEDBACK_URL": "scope:url",
+        "HOME": "env:HOME",
+        "PATH": "env:PATH"
       },
       "on_idle": "wake",
       "restart": true
@@ -139,10 +141,15 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 }
 ```
 
+The command argv passes through literally, so the feed binds the scoped
+URL as an environment reference and a shell wrapper expands it into the
+positional the CLI requires. A complete example with setup steps lives in
+`examples/git-feedback/`.
+
 How subscriptions work:
 
-- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
-- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo]`). Unscoped optional feeds use `feed:<name>`.
+- **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
+- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`.
 - **Idempotency:** subscribing to the same feed and scope reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
