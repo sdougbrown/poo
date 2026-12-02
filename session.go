@@ -289,6 +289,13 @@ type Session struct {
 	// It may change between the runs, and the prompt renders again when
 	// it does.
 	promptVariant string
+	// startRecords are the records the session-start hooks' messages
+	// become, in the hooks' order.
+	//
+	// Construction holds them, and writes them once it is sure the
+	// store's lease is still held: a construction that fails leaves the
+	// store empty.
+	startRecords []Record
 	// promptText is the prompt the session's runs carry. It is rendered
 	// when the session is built and when a later change edits the prompt,
 	// so a run never renders it.
@@ -1028,17 +1035,14 @@ func constructSession(opts Options) (*Session, error) {
 	// by the event bus's own reporter.
 	s.events.setDropReporter(s.writeObserverDropped)
 
-	// The session-start hooks' output is buffered: a construction that
-	// fails leaves nothing written.
-	buffered, err := s.runSessionStart()
+	// The session-start hooks' output is buffered on the session: their
+	// records are written once construction has finished, so a
+	// construction that fails leaves nothing written.
+	startRecords, err := s.runSessionStart()
 	if err != nil {
 		return nil, err
 	}
-	for _, rec := range buffered {
-		if err := s.write(context.Background(), rec); err != nil {
-			return nil, &ErrSessionInit{Cause: err}
-		}
-	}
+	s.startRecords = startRecords
 	// The feeds' contexts come from the session's job context, which
 	// the attach already ran under. Producers start only during activation.
 	s.buildFeeds()
@@ -1082,8 +1086,9 @@ func (s *Session) leaseAlreadyLost() bool {
 }
 
 // finishConstruction closes the construct phase: it publishes the single
-// revision-1 baseline, runs any test barrier, and verifies the lease is still
-// held before activation may begin.
+// revision-1 baseline, runs any test barrier, verifies the lease is still
+// held, and writes the records construction held. Activation may begin only
+// once it returns nil.
 func (s *Session) finishConstruction(info baselineInfo) error {
 	s.publishBaseline(info)
 	if s.opts.constructionBarrier != nil {
@@ -1091,6 +1096,22 @@ func (s *Session) finishConstruction(info baselineInfo) error {
 	}
 	if s.leaseAlreadyLost() {
 		return &ErrSessionInit{Cause: ErrLeaseLost}
+	}
+	if err := s.writeStartRecords(); err != nil {
+		return &ErrSessionInit{Cause: err}
+	}
+	return nil
+}
+
+// writeStartRecords writes the records the session-start hooks' messages
+// became, in the hooks' order, and releases them.
+func (s *Session) writeStartRecords() error {
+	records := s.startRecords
+	s.startRecords = nil
+	for _, rec := range records {
+		if err := s.write(context.Background(), rec); err != nil {
+			return err
+		}
 	}
 	return nil
 }

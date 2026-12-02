@@ -1171,3 +1171,64 @@ func TestManualAndAutoResumeReachActiveThroughResumeStart(t *testing.T) {
 		})
 	}
 }
+
+// TestTheSessionStartRecordsWaitForConstruction covers the session-start
+// hooks' records and construction's transaction: the records the hooks'
+// messages become are held on the session and written once construction
+// finishes, so a lease lost at the barrier writes none of them, and a
+// session that is built writes them in the hooks' order.
+func TestTheSessionStartRecordsWaitForConstruction(t *testing.T) {
+	appending := func(text string) poo.SessionStartHook {
+		return &recordingStartHook{decision: poo.StartDecision{
+			Append: []poo.Message{poo.NewTextMessage(poo.RoleUser, text)},
+		}}
+	}
+
+	t.Run("lease_lost_at_barrier", func(t *testing.T) {
+		lost := make(chan struct{})
+		memory := &leaseMemory{Memory: session.NewMemory(), lost: lost}
+		sink := &session.Recording{Store: memory}
+
+		opts := liveStateOptions(t)
+		opts.Sink = sink
+		opts.Logger = slog.New(slog.DiscardHandler)
+		_, err := poo.New(opts,
+			poo.WithSessionStart(appending("the session's context")),
+			poo.WithConstructionBarrier(func(*poo.Session) { close(lost) }),
+		)
+		if !errors.Is(err, poo.ErrLeaseLost) {
+			t.Fatalf("New error = %v, want ErrLeaseLost", err)
+		}
+		if got := len(memory.Records()); got != 0 {
+			t.Errorf("failed New wrote %d records, want 0", got)
+		}
+	})
+
+	t.Run("construction_finishes", func(t *testing.T) {
+		sink := &recordingSink{}
+		opts := liveStateOptions(t)
+		opts.Sink = sink
+		opts.Logger = slog.New(slog.DiscardHandler)
+		s, err := poo.New(opts,
+			poo.WithSessionStart(appending("the first hook's message")),
+			poo.WithSessionStart(appending("the second hook's message")),
+		)
+		if err != nil {
+			t.Fatalf("New failed: %v", err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+
+		var texts []string
+		for _, rec := range sink.Records() {
+			msg, ok := rec.(*poo.MessageRecord)
+			if !ok {
+				continue
+			}
+			texts = append(texts, msg.Content[0].Text)
+		}
+		want := []string{"the first hook's message", "the second hook's message"}
+		if !reflect.DeepEqual(texts, want) {
+			t.Errorf("the store's messages = %v, want %v", texts, want)
+		}
+	})
+}
