@@ -244,25 +244,27 @@ func TestTheDiffScratchIsNotInTmp(t *testing.T) {
 }
 
 func TestTheCheckRunsWhenTheRunUsedItsWholeBudget(t *testing.T) {
-	// A run that ends exactly at its deadline still gets a check.
+	// A run that ends at its deadline still gets a check: the check has
+	// a clock of its own, so the run's expired context cannot cancel it.
 	fixtureRoot := fakeFixture(t, "fix-a", "old\n")
 	taskRoot := filepath.Join(filepath.Dir(fixtureRoot), "tasks")
 	task := fakeTask(t, taskRoot, "fix-a", "fix-a", "fixed")
 	task.TimeoutS = 1
 
+	// The fake poo makes the fix and then holds, so the deadline is what
+	// ends the run: the run always spends its whole budget, and the
+	// check always starts after that deadline has passed.
 	binary := fakePoo(t, `
 dir=""
-log=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --working-dir) dir="$2"; shift 2 ;;
-    --log) log="$2"; shift 2 ;;
     *) shift ;;
   esac
 done
-sleep 0.9
 echo fixed > "$dir/a.txt"
-`+logWritingPoo)
+exec /bin/sleep 30
+`)
 
 	out := t.TempDir()
 	runner := NewRunner(RunOptions{
@@ -279,7 +281,12 @@ echo fixed > "$dir/a.txt"
 	if err != nil {
 		t.Fatalf("running the harness: %v", err)
 	}
-	if report.Results[0].CheckExit != 0 {
-		t.Errorf("the check exited %d, want 0", report.Results[0].CheckExit)
+	if got, want := report.Results[0].Error, "the run timed out after 1s"; !strings.HasPrefix(got, want) {
+		t.Fatalf("the run ended %q, want the deadline's %q", got, want)
+	}
+	// Success is the check's own verdict: an exit of 0 with no error, so a
+	// check the run's expired context kept from starting fails here.
+	if r := report.Results[0]; !r.Success {
+		t.Errorf("the check exited %d with %q, want the check to run and pass", r.CheckExit, r.CheckOutput)
 	}
 }
