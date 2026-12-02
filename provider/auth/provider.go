@@ -77,6 +77,12 @@ var Opencode = Provider{ID: ProviderOpencode, Kind: KindAPIKey, Env: "OPENCODE_A
 // a chat model.
 var Typesafe = Provider{ID: ProviderTypesafe, Kind: KindAPIKey, Env: "TYPESAFE_API_KEY"}
 
+// Subq is the SubQ provider: a key the SubQ console issues, read from the
+// environment or from the credential `poo login` stores. The one key
+// reaches both endpoints the built-in record declares, so it buys Savant's
+// chat turns and Snap's decisions.
+var Subq = Provider{ID: ProviderSubq, Kind: KindAPIKey, Env: "SUBQ_API_KEY"}
+
 // KeyProviders are the providers whose credential is a key, in the order a
 // search reads them.
 //
@@ -85,7 +91,7 @@ var Typesafe = Provider{ID: ProviderTypesafe, Kind: KindAPIKey, Env: "TYPESAFE_A
 // added later is a declaration beside these and not a second list to keep
 // in step.
 func KeyProviders() []Provider {
-	return []Provider{OllamaCloud, Deepseek, Baseten, Opencode, Typesafe}
+	return []Provider{OllamaCloud, Deepseek, Baseten, Opencode, Typesafe, Subq}
 }
 
 // validate reports what a credential is missing, or what it carries that its kind or its

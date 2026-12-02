@@ -1,0 +1,22 @@
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"content":"1,","reasoning":null},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"content":"2,3","reasoning":"rt1.0.DeGy0jKnXcx8FDHEUh92T9KaR26w4j1h9uOpwgoWSpSEAH2fOTT0bJoWC1RI+5gc75nk8He6pQ1KDFeX4QZ8zzfSczdJJPHIUKab04DJ9difR7whrF7gSvuiL40="},"finish_reason":"stop","logprobs":null}]}
+
+data: {"id":"chatcmpl-mx6jsr3c_lq536x","object":"chat.completion.chunk","created":1796241476,"model":"subq-savant-1.4","choices":[],"usage":{"prompt_tokens":118,"completion_tokens":25,"total_tokens":143,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens_details":{"reasoning_tokens":18}}}
+
+data: [DONE]
+

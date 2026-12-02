@@ -15,6 +15,7 @@ response, exactly as an endpoint sent it.
 | `vllm-mistral-tool-calls.sse` | **Shaped.** The vLLM shape with a Mistral-style `[TOOL_CALLS]` list in the text. |
 | `vllm-native-tool-calls.sse` | **Shaped.** The vLLM shape with a native tool call. |
 | `vllm-think-tags.sse` | **Shaped.** The vLLM shape with the thinking in the model's own tags. |
+| `subq-answer.sse` | **Recorded.** SubQ Savant's `POST /v1/chat/completions` at `https://api.subq.ai/v1`, on 2026-12-02: the answer, and its reasoning as the encrypted blob the server calls `reasoning`. |
 
 A **recorded** fixture is a response an endpoint really sent. A
 **shaped** one is written to the wire shape of that endpoint, from the

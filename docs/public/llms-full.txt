@@ -761,6 +761,7 @@ Shipped quirks:
 | `degenerate_stream` | Response | Detects and logs repetitive/degenerate output loops without interrupting the stream |
 | `text_tool_calls` | Response | Enables the text tool-call parser even when `tools_mode` is not `text` or `auto` |
 | `audio_url` | Request | Rewrites `input_audio` content parts to `audio_url` data URLs (needed by servers such as SGLang that mirror `image_url`) |
+| `opaque_reasoning` | Response | Drops reasoning a server streams as an encrypted blob rather than text (SubQ Savant), because a blob is not the model's thinking |
 
 Rules:
 - Quirks run in the order listed.
@@ -886,6 +887,8 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | `opencode` / `opencode-go` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `chat_completions` | Yes |
 | `opencode-anthropic` / `opencode-go-anthropic` | `poo login opencode` | Key / `OPENCODE_API_KEY` | `anthropic_messages` | Yes |
 | `typesafe` | `poo login typesafe` | Key / `TYPESAFE_API_KEY` | Decisions (`ops: [systemone]`) | No |
+| `subq` | `poo login subq` | Key / `SUBQ_API_KEY` | `chat_completions`; Decisions (`ops: [systemone]`) | Yes |
+| `subq-responses` | `poo login subq` | Key / `SUBQ_API_KEY` | `responses` | Yes |
 
 ::: tip Key input security
 Key-based `poo login <provider>` flows prompt interactively (with hidden input) or read a single line from `stdin`. There is no `--key` flag, keeping secrets out of shell history and process lists.
@@ -1039,6 +1042,33 @@ roles:
 ```
 
 The built-in endpoint sets `instructions_per_question: true` (folding framing into each question because the API rejects request-level `instructions`) and `skip_probe: true` (its model list is not OpenAI-shaped). To add a newer Jev model before a binary release, declare it under `models` on the `typesafe` endpoint with `ops: [systemone]`.
+
+### SubQ (`subq`, `subq-responses`)
+
+```sh
+poo login subq
+```
+
+Stores a SubQ Console key (`SUBQ_API_KEY`) for `https://api.subq.ai/v1`. One key reaches every SubQ model, and the provider is declared twice because it speaks two wire APIs:
+
+- **`subq`** speaks Chat Completions and serves Savant's chat models (`subq-savant-1.4`, `subq-savant-latest`) and Snap's decision models (`subq-snap-1.1`, `subq-snap-1.2`, and the `latest` and `preview` aliases).
+- **`subq-responses`** speaks the Responses API (in preview) with Savant's models. It is stateless: `poo` sends the whole history with `store: false`, so SubQ keeps no conversation on its side.
+
+```yaml
+roles:
+  chat: subq/subq-savant-1.4
+  # The same model over the Responses API:
+  # chat: subq-responses/subq-savant-1.4
+  decider: subq/subq-snap-1.2
+```
+
+Savant reasons before it answers. The model's reasoning setting maps to `reasoning_effort`, whose levels are `low`, `high`, and `max`; asking for `off` sends `low`, the quietest the API allows. The API fixes the temperature at `1`, so `poo` never sends one.
+
+SubQ streams Savant's reasoning as an encrypted blob rather than text. The `opaque_reasoning` quirk drops it: a blob is not the model's thinking, and Chat Completions has no field to send it back.
+
+Both endpoints declare `skip_probe: true`. The model list cannot say which models decide and which chat, so the record lists what SubQ serves. The catalog's family rules classify `subq-snap` as the decider and `subq-savant` as the chat model. Savant reads images on Chat Completions only, because the Responses API ignores image parts.
+
+SubQ's Conversations and Files APIs store history and documents on its side. `poo` keeps its own [session log](/operations/sessions-and-durability), so it uses neither.
 
 ## Custom Endpoints
 
@@ -1919,6 +1949,20 @@ decider:
 
 The TypeSafe endpoint rejects a request-level `instructions` field and has no OpenAI-shaped `/models` list. Its built-in definition therefore sets `instructions_per_question: true` (folding call framing into each question) and `skip_probe: true`.
 
+### Built-in SubQ provider
+
+`poo` ships a built-in `subq` endpoint serving `subq/subq-snap-1.2` and `subq/subq-snap-latest` as decision models. Snap answers typed questions with probabilities and serves no chat turns. The same endpoint also serves Savant's chat turns, so the catalog classifies the two families rather than the endpoint.
+
+Authenticate with `poo login subq` or set `SUBQ_API_KEY` in the environment (see [Providers & Auth](/configuration/providers-and-auth)), then assign the role:
+
+```yaml
+roles:
+  chat: subq/subq-savant-1.4
+  decider: subq/subq-snap-1.2
+```
+
+Snap answers what each question asks, so the endpoint sets `instructions_per_question: true`. Its model list cannot say which models decide, so the endpoint is unprobed and the record lists what SubQ serves.
+
 ### Custom decision endpoints and models
 
 To point `roles.decider` at a newer TypeSafe model or a self-hosted `systemone`-compatible endpoint, declare the endpoint and model with `ops: [systemone]`:
@@ -2374,6 +2418,27 @@ Direct-tool promotion is **all or nothing**. The entire catalog stays behind `ca
 ::: info Reserved `background` argument
 Direct tools support `background: true` by default. If a manifest's `inputSchema` already defines a property named `background`, that tool keeps its own argument and runs foreground-only rather than failing the session.
 :::
+
+### Declaring a background mode
+
+A manifest entry may declare who decides whether a call becomes a [background job](/capabilities/tools-and-jobs): the model, always, or never.
+
+```json
+"avenor_await": {
+  "command": ["avenor", "await", "--until=done", "--print-output", "--format=json", "--timeout=35m"],
+  "background": "always"
+}
+```
+
+| `background` | A call runs |
+|---|---|
+| `"allowed"` (default, and an absent field) | in the turn unless the model asks for `background: true` |
+| `"always"` | as a job, every time; the call reports that it started, and its result arrives later as an input |
+| `"never"` | in the turn, and the tool is offered no `background` argument |
+
+`"always"` suits a command that hands work to something else and returns: a watcher, a long poll, a follow-up read. It takes the choice away from the model, so a tool the model should sometimes wait on declares `"allowed"`. A value the manifest misspells fails the load rather than falling back to the default.
+
+The mode belongs to the entry, and poo applies it where the entry is offered as a tool of its own. An entry reached through `call_cli` keeps that tool's mode. The job decision is made per tool name, so `background: true` on a `call_cli` call runs the job whatever the named entry declares.
 
 ## Disabling the registry
 
@@ -4725,6 +4790,7 @@ Sign in to a provider and store the credential in `auth_file` (or poo's default 
 - `baseten` — Baseten (API key)
 - `opencode` — OpenCode (API key)
 - `typesafe` — TypeSafe (API key)
+- `subq` — SubQ (API key)
 
 A bare `poo login` presents the provider list interactively.
 
@@ -4977,6 +5043,7 @@ Map of role name to model name (either a key in `models` or `<endpoint>/<id>` fr
 | `roles.chat` | `string` | None | Primary chat model for the session. |
 | `roles.decider` | `string` | None | Decision model used by the `decide` permission asker and CLI registry filtering. See [Decision Model](/capabilities/decision-model). |
 | `roles.compaction` | `string` | Falls back to `roles.chat` | Model used for compaction requests (`summary`, `mine`, `pointer`, `handoff`). |
+| `roles.embed` | `string` | None | Embedding model used by the `codegraph` tool's `semantic` verb. The model must declare `ops: [embed]` or the catalog refuses the assignment. See [Built-in Tools](/capabilities/tools-and-jobs). |
 
 ### `auth_file`, `pi_auth_file` & `auth_readonly`
 
@@ -5416,7 +5483,7 @@ endpoints:
     models:
       qwen3:
         model_id: qwen3-32b
-        ops: [chat, systemone]
+        ops: [chat, systemone, embed]
         inputs: [text, image]
         context_limit: 131072
         input_limit: 65536
@@ -5511,6 +5578,7 @@ poo embeds `config/builtin-models.yaml` in the binary using the exact same `mode
 - `baseten` (`BASETEN_API_KEY`)
 - `opencode`, `opencode-go`, `opencode-anthropic`, `opencode-go-anthropic` (`OPENCODE_API_KEY`, `session_header: x-opencode-session`)
 - `typesafe` (`TYPESAFE_API_KEY`, `skip_probe: true`, `instructions_per_question: true`, `ops: [systemone]`)
+- `subq`, `subq-responses` (`SUBQ_API_KEY`, `skip_probe: true`, `instructions_per_question: true`; Chat Completions and Responses)
 
 ### Gating and Precedence
 
@@ -5711,6 +5779,7 @@ Top-level envelope:
 | `inputSchema` | `object` | No | JSON Schema validating model arguments before spawning a process. |
 | `bindings` | `Binding[]` | No | Maps `inputSchema` properties onto argv or stdin. Each entry names `property`, `style` (`positional`, `equals`, `stdin`, `json`, etc.), and optional `flag`. |
 | `output` | `object` | No | `mode`: `"raw"`, `"json"`, or `"json-pointer"`. Optional `success_exit_codes` (`int[]`) treats listed exit codes as non-errors. |
+| `background` | `string` | No | Who decides whether a call becomes a background job. `"allowed"` (default) lets the model ask with `background: true`; `"always"` runs every call as a job; `"never"` runs in the turn and offers no `background` argument. Any other value fails the load. See [CLI Registry & Script Tools](/capabilities/cli-registry#declaring-a-background-mode). |
 
 An optional top-level `availability` block may declare Umpire v1 rules over load-time conditions to filter which entries a session offers.
 
