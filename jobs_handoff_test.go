@@ -420,7 +420,7 @@ func TestAMovedCallSurvivesItsForegroundTimeout(t *testing.T) {
 		return false
 	})
 	if !ended.TimedOut {
-		t.Errorf("the moved call's job ended timed_out=%v; the promoted 2x bound, not the per-call timeout, owns the deadline", ended.TimedOut)
+		t.Errorf("the moved call's job ended timed_out=%v; it survived its per-call timeout and should end on the promoted timer", ended.TimedOut)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0o600); err != nil {
 		t.Fatal(err)

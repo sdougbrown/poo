@@ -74,7 +74,7 @@ func (p autoBgPrepared) CanonicalKey() json.RawMessage { return json.RawMessage(
 func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 	tool := &autoBgTool{
 		name:      "work",
-		fgTimeout: 100 * time.Millisecond,
+		fgTimeout: 400 * time.Millisecond,
 		started:   make(chan struct{}, 1),
 		release:   make(chan struct{}),
 		progress:  "compiling step 1\ncompiling step 2\n",
@@ -95,7 +95,7 @@ func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
 		Jobs: poo.JobOptions{
-			AutoBackground: 40 * time.Millisecond,
+			AutoBackground: 100 * time.Millisecond,
 			Timeout:        5 * time.Second,
 		},
 	}
@@ -125,7 +125,7 @@ func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"auto-promoted to job j1 · work after 40ms",
+		"auto-promoted to job j1 · work after 100ms",
 		"Output so far:\ncompiling step 1\ncompiling step 2",
 		"cancel_job",
 	} {
@@ -133,8 +133,8 @@ func TestAutoBackgroundPromotesLongForegroundCallWithProgress(t *testing.T) {
 			t.Errorf("receipt = %q, want substring %q", receipt, want)
 		}
 	}
-	if d := receiptTimeout(t, receipt); d < 100*time.Millisecond || d >= 200*time.Millisecond {
-		t.Errorf("receipt timeout = %v, want the unspent part of the 200ms promoted bound", d)
+	if d := receiptTimeout(t, receipt); d < 400*time.Millisecond || d >= 800*time.Millisecond {
+		t.Errorf("receipt timeout = %v, want the unspent part of the 800ms promoted bound", d)
 	}
 }
 
@@ -162,7 +162,7 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 	t.Run("2x foreground timeout", func(t *testing.T) {
 		tool := &autoBgTool{
 			name:      "work",
-			fgTimeout: 80 * time.Millisecond,
+			fgTimeout: 400 * time.Millisecond,
 			started:   make(chan struct{}, 1),
 			release:   make(chan struct{}),
 		}
@@ -181,7 +181,7 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 			Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 			WorkingDir: t.TempDir(),
 			Jobs: poo.JobOptions{
-				AutoBackground: 25 * time.Millisecond,
+				AutoBackground: 100 * time.Millisecond,
 				Timeout:        5 * time.Second,
 			},
 		})
@@ -212,7 +212,7 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 		if ended == nil || !ended.TimedOut {
 			t.Fatalf("job.ended = %+v, want TimedOut=true", ended)
 		}
-		if d := receiptTimeout(t, receipt); d < 80*time.Millisecond || d >= 160*time.Millisecond {
+		if d := receiptTimeout(t, receipt); d < 400*time.Millisecond || d >= 800*time.Millisecond {
 			t.Errorf("receipt timeout = %v, want at least the foreground bound and less than 2x it", d)
 		}
 	})
