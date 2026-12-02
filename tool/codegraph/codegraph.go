@@ -168,7 +168,7 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 	if err := ctx.Err(); err != nil {
 		return failure(err)
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths)
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots)
 	if err != nil {
 		return failure(err)
 	}
@@ -230,11 +230,55 @@ func (*Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.To
 
 // search walks the prepared root and answers the verb's question per file.
 // base is the directory row paths display against.
-func search(ctx context.Context, p prepared, base string, protected []string) ([]row, int, int, int, error) {
+func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
 	failed := 0
+	// processFile guards, counts, and answers one file. ok reports whether
+	// the file was in scope to scan at all.
+	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
+		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
+			path = resolved
+		}
+		if restrictRead && !fileio.Reachable(poo.PrepareEnv{WorkingDir: base, ReadRoots: readRoots}, protect.Resolve(path)) {
+			return nil, false, false, nil
+		}
+		ext := filepath.Ext(path)
+		if ext != ".C" {
+			ext = strings.ToLower(ext)
+		}
+		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
+			return nil, false, false, nil
+		}
+		guarded, guardErr := protect.Guarded(protected, path)
+		if guardErr != nil {
+			return nil, true, false, guardErr
+		}
+		if guarded {
+			return nil, true, true, nil
+		}
+		if ext == ".go" {
+			found, err := goSearch(path, p.symbol, p.verb, base)
+			return found, true, false, err
+		}
+		found, err := treeDefs(ctx, path, ext, p.symbol, base)
+		return found, true, false, err
+	}
+	if p.file != "" {
+		// A single-file call parses one file; walking the tree to filter
+		// every entry against it is a full-tree stat for nothing.
+		found, ok, blocked, gerr := processFile(p.file)
+		if gerr != nil {
+			failed++
+		} else if blocked {
+			protectedSkipped++
+		} else if ok {
+			scanned++
+			rows = append(rows, found...)
+		}
+		return rows, scanned, protectedSkipped, failed, nil
+	}
 	err := filepath.WalkDir(p.abs, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil // unreadable entries are not the call's failure
@@ -243,8 +287,14 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 			return err
 		}
 		if d.IsDir() {
+			// Every dot-directory is skipped, matching grep's walker: a
+			// dot-directory of source files (.venv, site-packages) is not
+			// code the session works with.
+			if strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
 			switch d.Name() {
-			case ".git", "node_modules", "vendor":
+			case "node_modules", "vendor":
 				return filepath.SkipDir
 			}
 			return nil
@@ -252,14 +302,7 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 		if p.file != "" && path != p.file {
 			return nil
 		}
-		ext := filepath.Ext(path)
-		if ext != ".C" {
-			ext = strings.ToLower(ext)
-		}
-		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
-			return nil // not a scanned language; not a skipped scan either
-		}
-		blocked, gerr := protect.Guarded(protected, path)
+		found, ok, blocked, gerr := processFile(path)
 		if gerr != nil {
 			failed++
 			return nil
@@ -268,29 +311,15 @@ func search(ctx context.Context, p prepared, base string, protected []string) ([
 			protectedSkipped++
 			return nil
 		}
-		if ext == ".go" {
-			scanned++
-			found, err := goSearch(path, p.symbol, p.verb, base)
-			if len(found) > 0 {
-				rows = append(rows, found...)
-			}
-			if err != nil {
-				failed++
-			}
+		if !ok {
 			return nil
 		}
-		if outline.DeclarationQueries[ext] != "" {
-			scanned++
-			found, err := treeDefs(ctx, path, ext, p.symbol, base)
-			if len(found) > 0 {
-				for i := range found {
-					found[i].candidate = true
-				}
-				rows = append(rows, found...)
+		scanned++
+		if len(found) > 0 {
+			for i := range found {
+				found[i].candidate = true
 			}
-			if err != nil {
-				failed++
-			}
+			rows = append(rows, found...)
 		}
 		return nil
 	})

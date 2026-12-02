@@ -235,3 +235,35 @@ func TestCodegraphCDeclaratorDefsMatch(t *testing.T) {
 		t.Fatalf("c declarator defs gap: %q", got.Text)
 	}
 }
+func TestCodegraphSymlinkToProtectedRefused(t *testing.T) {
+	dir := t.TempDir()
+	secret := t.TempDir()
+	source(t, dir, "open.go", "package app\n\nfunc Open() {}\n")
+	source(t, secret, "secret.go", "package app\n\nfunc Hidden() {}\n")
+	link := filepath.Join(dir, "link.go")
+	if err := os.Symlink(filepath.Join(secret, "secret.go"), link); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(secret, "secret.go")}, RestrictRead: true}
+	got := query(t, env, `{"verb":"defs","symbol":"Hidden"}`)
+	if strings.Contains(got.Text, "func Hidden") {
+		t.Fatalf("symlink read through the guard: %q", got.Text)
+	}
+	got = query(t, poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(secret, "secret.go")}}, `{"verb":"defs","symbol":"Hidden","path":"link.go"}`)
+	if strings.Contains(got.Text, "func Hidden") {
+		t.Fatalf("single-file symlink read through the guard: %q", got.Text)
+	}
+}
+
+func TestCodegraphSingleFileCallParsesOneFile(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "target.go", "package app\n\nfunc Target() {}\n")
+	source(t, dir, "other.go", "package app\n\nfunc Target() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Target","path":"target.go"}`)
+	if strings.Contains(got.Text, "other.go") {
+		t.Fatalf("single-file call leaked the sibling: %q", got.Text)
+	}
+	if !strings.Contains(got.Text, "1 files scanned") && !strings.Contains(got.Text, "1 file scanned") {
+		t.Fatalf("single-file scan count wrong: %q", got.Text[:160])
+	}
+}
