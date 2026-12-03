@@ -29,18 +29,6 @@ func subscribeWithEndCall(callID, feed string, scope map[string]string, end map[
 	return poo.ToolCall{CallID: callID, Name: poo.SubscribeFeedToolName, Arguments: raw}
 }
 
-// cancelCall is a cancel_job call that names the job to stop.
-func cancelCall(callID, job string) poo.ToolCall {
-	raw, _ := json.Marshal(map[string]any{"job": job})
-	return poo.ToolCall{CallID: callID, Name: poo.CancelJobToolName, Arguments: raw}
-}
-
-// echoCall is an echo call whose text the tool returns.
-func echoCall(callID, text string) poo.ToolCall {
-	raw, _ := json.Marshal(map[string]any{"text": text})
-	return poo.ToolCall{CallID: callID, Name: "echo", Arguments: raw}
-}
-
 // gitFeedbackScope is the scope the test's optional feed takes.
 func gitFeedbackScope() map[string]string {
 	return map[string]string{"url": "https://example.test/repo"}
