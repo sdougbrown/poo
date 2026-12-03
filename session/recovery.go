@@ -889,6 +889,8 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			Instance: sub.Instance,
 			Scope:    sub.Scope,
 			Prompt:   sub.Prompt,
+			Once:     sub.Once,
+			UntilJob: sub.UntilJob,
 			Origin:   sub.Meta().Origin,
 		})
 	}

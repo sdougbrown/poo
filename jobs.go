@@ -1085,6 +1085,11 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	}
 	job.ended = true
 	s.jobCompletions++
+	// The instances that subscribed to this job's end are collected in the
+	// critical section that ends the job, and stopped once the lock is
+	// released: a subscription that checks the job here or later finds it
+	// ended, and one that registered before is in this list.
+	ending := s.feedsEndingWithLocked(job.id)
 	jobOutcome := jobOutcomeOf(outcome)
 	s.inputSeq++
 	inputSeq := s.inputSeq
@@ -1094,6 +1099,9 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	tool := job.tool
 	text := out.result.Text
 	s.mu.Unlock()
+	for _, f := range ending {
+		s.stopFeedInstance(f)
+	}
 	// The completion stays outstanding until its record is written and
 	// its result is queued, so a waiter cannot slip through the gap.
 	defer func() {

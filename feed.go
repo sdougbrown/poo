@@ -494,6 +494,17 @@ type feedState struct {
 	// re-arm after a stop or a suspension runs with the same prompt, and
 	// clearing it restores the manifest's question.
 	filterPrompt FeedFilterPrompt
+	// end is when the instance stops by itself. It is part of the
+	// instance's identity: the label carries it, so a subscription that
+	// ends sooner is another instance.
+	end feedEnd
+	// letGo reports that this incarnation's unsubscribe is on the log, so
+	// stops that race each other write it once and still cancel.
+	letGo bool
+	// ending reports that the end condition has been reached and the
+	// stop is under way, so the one stop is decided once however many
+	// inputs race it.
+	ending bool
 }
 
 // listed reports that the feed is a job a list should carry.
@@ -525,7 +536,7 @@ func (s *Session) buildFeeds() {
 		if spec.Optional {
 			continue
 		}
-		f := s.newFeedState(spec, nil)
+		f := s.newFeedState(spec, nil, feedEnd{})
 		s.feeds[string(f.origin)] = f
 		s.feedOrder = append(s.feedOrder, f)
 	}
@@ -554,8 +565,8 @@ func onDemandFeed(spec FeedSpec) FeedSpec {
 //
 // The caller holds the session's lock when another goroutine may already
 // read the state.
-func (s *Session) newFeedState(spec FeedSpec, scope map[string]string) *feedState {
-	instance := feedInstanceLabel(spec.Name, scope)
+func (s *Session) newFeedState(spec FeedSpec, scope map[string]string, end feedEnd) *feedState {
+	instance := feedInstanceLabel(spec.Name, scope, end)
 	ctx, cancel := context.WithCancelCause(s.jobCtx)
 	return &feedState{
 		name:      spec.Name,
@@ -563,6 +574,7 @@ func (s *Session) newFeedState(spec FeedSpec, scope map[string]string) *feedStat
 		origin:    FeedOrigin(instance),
 		spec:      spec,
 		scope:     scope,
+		end:       end,
 		ctx:       ctx,
 		cancel:    cancel,
 		done:      make(chan struct{}),
@@ -764,7 +776,7 @@ func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, im
 	if err != nil {
 		return err
 	}
-	return s.queueFeedInput(feedInput{
+	err = s.queueFeedInput(feedInput{
 		instance:    f.instance,
 		from:        from,
 		text:        text,
@@ -775,6 +787,16 @@ func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, im
 			return f.ended < attempt
 		},
 	})
+	if err != nil {
+		return err
+	}
+	if f.end.once {
+		// The input is queued, so stopping the instance cannot take it
+		// back: it is the one input the subscription asked for, and the
+		// model still reads it.
+		s.stopFeedInstance(f)
+	}
+	return nil
 }
 
 // feedImageAttachments reads the image a feed's input names, with the
@@ -1258,6 +1280,7 @@ func (r *feedFault) remedy() string {
 func (s *Session) cancelFeed(instanceID string) error {
 	var f *feedState
 	var ok bool
+	writeIt := false
 	for {
 		s.mu.Lock()
 		f, ok = s.feeds[instanceID]
@@ -1274,14 +1297,20 @@ func (s *Session) cancelFeed(instanceID string) error {
 			s.mu.Unlock()
 			return ErrUnknownJob
 		}
+		// This incarnation's unsubscribe is on the log once: a second stop
+		// that races it still cancels, but writes nothing.
+		writeIt = !f.letGo
+		f.letGo = true
 		s.mu.Unlock()
 		break
 	}
-	if err := s.writeFeedUnsubscribed(f); err != nil {
-		// The log cannot say the instance let go, so the session does not
-		// stop it behind the record's back: a durable session would take
-		// it on again as if the unsubscribe never happened.
-		return err
+	if writeIt {
+		if err := s.writeFeedUnsubscribed(f); err != nil {
+			// The log cannot say the instance let go, so the session does not
+			// stop it behind the record's back: a durable session would take
+			// it on again as if the unsubscribe never happened.
+			return err
+		}
 	}
 	s.mu.Lock()
 	f, ok = s.feeds[instanceID]
@@ -1302,6 +1331,31 @@ func (s *Session) cancelFeed(instanceID string) error {
 	f.cancel(ErrJobCancelled)
 	s.mu.Unlock()
 	return nil
+}
+
+// stopFeedInstance stops one instance because its own end condition has
+// arrived.
+//
+// The stop is the cancel a cancellation makes: the unsubscribe is recorded
+// before the instance stops, and whatever the instance already queued is
+// still delivered. It is decided once per incarnation, so the inputs that
+// race the condition cannot write the unsubscribe twice.
+//
+// The caller holds no lock, and does not wait for the instance's supervisor:
+// a feed's own attempt may be the one that reached the condition.
+func (s *Session) stopFeedInstance(f *feedState) {
+	s.mu.Lock()
+	if f.ending {
+		s.mu.Unlock()
+		return
+	}
+	f.ending = true
+	s.mu.Unlock()
+	if err := s.cancelFeed(string(f.origin)); err != nil && !errors.Is(err, ErrUnknownJob) {
+		s.logWarn("a feed instance that reached its end condition could not be stopped",
+			slog.String("feed", f.instance),
+			slog.String("error", err.Error()))
+	}
 }
 
 // listedFeedsLocked returns the feeds the job lists show, in start
@@ -1333,23 +1387,84 @@ func (s *Session) listedFeedCountLocked() int {
 	return n
 }
 
-// subscribeFeed starts one instance of an optional feed, or reaches the
-// instance the same feed and scope already named, and applies the call's
-// filter prompt when it names one.
+// feedsEndingWithLocked returns the feed instances that stop when the job
+// does, in start order. The caller holds the session's lock and stops them
+// after it releases it. An instance whose subscription record is still in
+// flight is not here: its write's landing stops it, because a job that
+// ends that early leaves the instance stillborn.
+func (s *Session) feedsEndingWithLocked(jobID string) []*feedState {
+	var out []*feedState
+	for _, f := range s.feedOrder {
+		if f.end.untilJob == jobID && f.listed() {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// checkUntilJobLocked reports whether the end condition's job is one the
+// instance may wait for.
 //
-// The instance is keyed by its origin, which carries the feed's name and
-// the canonical form of the scope, so one feed may run twice beside a
-// session with different values and a repeated call reaches what it
-// started. An instance that is running or waiting for its next attempt is
-// left as it is; one that stopped, or one whose filter suspended it, is
-// started again with a fresh context: a subscription is the only thing that
-// starts a suspended feed again.
+// The caller holds the session's lock, and subscribes the instance in the
+// same critical section: a job that is running here cannot end before the
+// registration the stop scans for.
+func (s *Session) checkUntilJobLocked(end feedEnd) error {
+	if end.untilJob == "" {
+		return nil
+	}
+	if IsFeedOrigin(Origin(end.untilJob)) {
+		return fmt.Errorf("the until_job %q names a feed, and a subscription ends with a job", end.untilJob)
+	}
+	job, ok := s.jobs[end.untilJob]
+	if !ok {
+		return fmt.Errorf("the until_job %q names no job of this session", end.untilJob)
+	}
+	if job.ended {
+		return fmt.Errorf("the job %q has ended, so the subscription would never stop on its own", end.untilJob)
+	}
+	return nil
+}
+
+// feedSubscription is one subscribe_feed call: the values the instance it
+// reaches runs with.
+type feedSubscription struct {
+	// feed is the feed's name, as the call spells it.
+	feed string
+	// scope are the values the call supplies.
+	scope map[string]string
+	// prompt is the filter prompt the call sets, and nil when it names
+	// none.
+	prompt *FeedFilterPrompt
+	// hasMinNoProbability reports whether the call named a
+	// min_no_probability at all: the value's zero is the "named none"
+	// convention, so an explicit zero is out of range and is refused,
+	// not folded into the clear.
+	hasMinNoProbability bool
+	// end is when the instance stops by itself.
+	end feedEnd
+}
+
+// subscribeFeed starts one instance of an optional feed, or reaches the
+// instance the same feed, scope and end condition already named, and
+// applies the call's filter prompt when it names one.
+//
+// The instance is keyed by its origin, which carries the feed's name, the
+// canonical form of the scope and the end condition, so one feed may run
+// twice beside a session with different values or a different end, and a
+// repeated call reaches what it started. An instance that is running or
+// waiting for its next attempt is left as it is; one that stopped, or one
+// whose filter suspended it, is started again with a fresh context: a
+// subscription is the only thing that starts a suspended feed again.
 //
 // The scope is held to the feed's declared schema before anything starts,
 // and a refusal is the model's to correct. A prompt is held over too: it is
 // the question the decision model is asked about each record, so it replaces
 // the manifest's while it is set, and a feed that cannot be asked the
 // question refuses it.
+//
+// An instance that ends with a job is refused when the job is unknown, has
+// ended, or is a feed. The check and the registration are one critical
+// section, so a job cannot end between the two.
 //
 // The instance becomes active only once its feed.subscribed record durably
 // lands: a record the store refuses, or a close that fences the write,
@@ -1362,25 +1477,29 @@ func (s *Session) listedFeedCountLocked() int {
 //
 // The call reports the instance's origin and whether this call started
 // it.
-func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *FeedFilterPrompt, hasMinNoProbability bool) (string, bool, error) {
-	spec, ok := s.optionalFeeds[name]
+func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
+	spec, ok := s.optionalFeeds[sub.feed]
 	if !ok {
-		return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, name)
+		return "", false, InvalidArgsf("%s: the feed %q is not one this session starts on demand", SubscribeFeedToolName, sub.feed)
 	}
-	values, err := checkFeedScope(spec, scope)
+	values, err := checkFeedScope(spec, sub.scope)
 	if err != nil {
 		return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
 	}
 	var change *FeedFilterPrompt
-	if prompt != nil {
-		applied, err := checkFeedPrompt(spec, s.Decider() != nil, *prompt, hasMinNoProbability)
+	if sub.prompt != nil {
+		applied, err := checkFeedPrompt(spec, s.Decider() != nil, *sub.prompt, sub.hasMinNoProbability)
 		if err != nil {
 			return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
 		}
 		change = &applied
 	}
-	instance := feedInstanceLabel(spec.Name, values)
+	instance := feedInstanceLabel(spec.Name, values, sub.end)
 	id := string(FeedOrigin(instance))
+	// waited reports that this call has already waited for the instance's
+	// stop to land, so the loop re-arms it rather than waiting again for a
+	// signal that already came.
+	waited := false
 
 	for {
 		s.mu.Lock()
@@ -1392,6 +1511,10 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 			s.mu.Unlock()
 			return "", false, ErrSessionClosed
 		}
+		if err := s.checkUntilJobLocked(sub.end); err != nil {
+			s.mu.Unlock()
+			return "", false, InvalidArgsf("%s: %v", SubscribeFeedToolName, err)
+		}
 		f, known := s.feeds[id]
 		if known && f.starting != nil {
 			// Another subscription for this instance is writing its record.
@@ -1400,6 +1523,17 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 			starting := f.starting
 			s.mu.Unlock()
 			<-starting
+			continue
+		}
+		if known && f.ending && !waited {
+			// The instance reached its end condition: its stop is in flight,
+			// and its supervisor closes done when it exits. Waiting for that
+			// is what makes this call a re-arm and not a call that reaches an
+			// instance the pending stop is about to end.
+			done := f.done
+			s.mu.Unlock()
+			<-done
+			waited = true
 			continue
 		}
 		started := true
@@ -1416,7 +1550,7 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 				s.mu.Unlock()
 				return "", false, InvalidArgsf("%s: the session already runs %d feeds at once, which is the most it runs; stop one with cancel_job first", SubscribeFeedToolName, MaxFeedInstances)
 			}
-			f = s.newFeedState(spec, values)
+			f = s.newFeedState(spec, values, sub.end)
 			// The instance is registered but not running: its record below is
 			// what makes it active. A stopped status keeps it out of the job
 			// list and out of the close's teardown while the write is in
@@ -1474,6 +1608,8 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 
 		s.mu.Lock()
 		f.starting = nil
+		var stillbornErr error
+		writeUnsub := false
 		if started {
 			if !fresh {
 				// The instance stopped or is suspended: its supervisor is gone
@@ -1486,10 +1622,30 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 				f.cancel(ErrJobCancelled)
 				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 				f.done = make(chan struct{})
+				f.letGo = false
+				// The end condition is the instance's, but reaching it is not:
+				// the instance that stops again has not stopped yet.
+				f.ending = false
 			}
-			f.startedAt = time.Now()
-			f.status = feedRunning
-			f.started = true
+			// A job the instance watches may have ended while its record was
+			// in flight: the instance the write brings is stillborn. Its
+			// unsubscribe is on its way, its context never runs, and the
+			// call reports the instance it did not start.
+			if job, ok := s.jobs[f.end.untilJob]; f.end.untilJob != "" && ok && job.ended {
+				stillbornErr = InvalidArgsf("%s: the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", SubscribeFeedToolName, f.end.untilJob)
+				writeUnsub = !f.letGo
+				f.letGo = true
+				f.ending = true
+				f.status = feedStopped
+				f.started = false
+				f.cancel(ErrJobCancelled)
+				close(f.done)
+				started = false
+			} else {
+				f.startedAt = time.Now()
+				f.status = feedRunning
+				f.started = true
+			}
 		}
 		if change != nil {
 			f.filterPrompt = *change
@@ -1499,6 +1655,16 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 
 		if started {
 			go s.runFeed(f)
+		}
+		if stillbornErr != nil {
+			if writeUnsub {
+				if err := s.writeFeedUnsubscribed(f); err != nil {
+					s.logWarn("a feed instance that was stillborn could not be unsubscribed",
+						slog.String("feed", f.instance),
+						slog.String("error", err.Error()))
+				}
+			}
+			return "", false, stillbornErr
 		}
 		return id, started, nil
 	}
@@ -1511,7 +1677,9 @@ func (s *Session) subscribeFeed(name string, scope map[string]string, prompt *Fe
 // records name the instances that were running, and the resumed run starts
 // their supervisors before it delivers a queue. A feed this build no longer
 // offers is left out (missingFeedWarnings already told the caller the feed
-// set changed), and so is an instance the session already runs.
+// set changed), and so is an instance the session already runs. An instance
+// that ends with a job is left out too: a running job does not survive a
+// reload, so the instance would wait for an end that can never come.
 //
 // The instance is not subscribed again: its feed.subscribed record is on
 // the log, and a second one would say the same thing twice.
@@ -1540,9 +1708,17 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 				slog.String("instance", sub.Instance))
 			continue
 		}
+		end := feedEnd{once: sub.Once, untilJob: sub.UntilJob}
+		if end.untilJob != "" {
+			s.logWarn("a subscription that ends with a job is not restored, because the job does not survive a reload",
+				slog.String("feed", sub.Feed),
+				slog.String("instance", sub.Instance),
+				slog.String("job", end.untilJob))
+			continue
+		}
 		instance := sub.Instance
 		if instance == "" {
-			instance = feedInstanceLabel(spec.Name, values)
+			instance = feedInstanceLabel(spec.Name, values, end)
 		}
 		id := string(FeedOrigin(instance))
 
@@ -1566,15 +1742,17 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 			continue
 		}
 		if !known {
-			f = s.newFeedState(spec, values)
+			f = s.newFeedState(spec, values, end)
 			s.feeds[id] = f
 			s.feedOrder = append(s.feedOrder, f)
 		} else {
 			// The instance's supervisor is gone with its context, so the
-			// resumption is a fresh context and a fresh supervisor.
+			// resumption is a fresh context and a fresh supervisor, and the
+			// end condition is reached only once the resumed run reaches it.
 			f.cancel(ErrJobCancelled)
 			f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 			f.done = make(chan struct{})
+			f.ending = false
 		}
 		if sub.Prompt != "" {
 			f.filterPrompt = FeedFilterPrompt{Question: sub.Prompt}
@@ -1626,6 +1804,8 @@ func (s *Session) writeFeedSubscribed(f *feedState, scope, prompt string) error 
 		Instance:   f.instance,
 		Scope:      scope,
 		Prompt:     prompt,
+		Once:       f.end.once,
+		UntilJob:   f.end.untilJob,
 	}
 	return s.writeClaimed(context.Background(), rec, gate)
 }
@@ -1785,9 +1965,10 @@ func declaresFeedScope(spec FeedSpec, field string) bool {
 // another field or the label's own end.
 //
 // The escaping is a query value's, so a value that carries the label's
-// own "," or "=" is escaped and cannot spell a field boundary. Two
-// subscriptions of one feed are the same instance exactly when their
-// canonical scopes are equal.
+// own ",", "=" or ";" is escaped and cannot spell a field boundary or the
+// end condition that follows the scope. Two subscriptions of one feed are
+// the same instance exactly when their canonical scopes are equal and
+// their end conditions are equal.
 func feedInstanceScope(scope map[string]string) string {
 	fields := make([]string, 0, len(scope))
 	for field := range scope {
@@ -1806,19 +1987,59 @@ func feedInstanceScope(scope map[string]string) string {
 	return b.String()
 }
 
+// feedEndSeparator separates an instance's canonical scope from the end
+// condition beside it, and the end condition's own parts.
+//
+// A scope value is query-escaped, so a value can never spell the separator:
+// the brackets hold one reading of the subscription.
+const feedEndSeparator = ";"
+
+// feedEnd is when a subscription stops by itself.
+//
+// The condition is part of the instance's identity: the same feed and scope
+// subscribed with a different condition is another instance, and it counts
+// against the session's instance cap like any other.
+type feedEnd struct {
+	// once stops the instance after its first input is queued.
+	once bool
+	// untilJob stops the instance when the job with that id ends.
+	untilJob string
+}
+
+// canonical returns the condition as the label spells it beside the
+// instance's scope, and the empty string for a subscription that keeps
+// running.
+func (e feedEnd) canonical() string {
+	parts := make([]string, 0, 2)
+	if e.once {
+		parts = append(parts, "once")
+	}
+	if e.untilJob != "" {
+		parts = append(parts, "until_job="+url.QueryEscape(e.untilJob))
+	}
+	return strings.Join(parts, feedEndSeparator)
+}
+
 // feedInstanceLabel returns the label one instance's origin and inputs
 // carry: the feed's name, and beside it the canonical scope a
-// subscription named.
+// subscription named and the condition that ends it.
 //
 // The label and the instance's origin share one spelling: both take the
-// feed's name and the canonical scope through feedInstanceName, so a
-// reader of an input, of a record or of a listing knows which instance
-// it came from.
-func feedInstanceLabel(name string, scope map[string]string) string {
-	if len(scope) == 0 {
+// feed's name and the canonical scope and end condition through
+// feedInstanceName, so a reader of an input, of a record or of a listing
+// knows which instance it came from.
+func feedInstanceLabel(name string, scope map[string]string, end feedEnd) string {
+	canonical := feedInstanceScope(scope)
+	if condition := end.canonical(); condition != "" {
+		if canonical != "" {
+			canonical += feedEndSeparator
+		}
+		canonical += condition
+	}
+	if canonical == "" {
 		return name
 	}
-	return feedInstanceName(name, feedInstanceScope(scope))
+	return feedInstanceName(name, canonical)
 }
 
 // closeFeeds stops every feed and waits for the teardown.

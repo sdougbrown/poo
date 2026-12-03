@@ -573,7 +573,8 @@ short: its start has no end, and its end may say it was interrupted.
 A feed instance subscribed. The record is written before the instance
 runs, so a reader of the log sees the instances a session ran, and a
 durable session knows which to take on again and the scope and prompt to
-take them on with. A call that sets a prompt on a running instance writes
+take them on with. An instance whose `until_job` is set is not taken on
+again: a running job does not survive a reload. A call that sets a prompt on a running instance writes
 the record again, so the last one is the subscription the session would
 repeat.
 
@@ -583,6 +584,8 @@ repeat.
 | `instance` | string | The instance's identifier. |
 | `scope` | string | The instance's scope. |
 | `prompt` | string | The prompt the instance was started with. Absent when the instance was started without one. |
+| `once` | boolean | `true` when the instance stops after its first input. Absent when the instance keeps running. |
+| `until_job` | string | The job whose end stops the instance. Absent when nothing but a stop ends it. |
 
 ## `feed.unsubscribed`
 

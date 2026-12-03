@@ -48,6 +48,11 @@ var defaultPromptMinNoProbabilityText = fmt.Sprintf(
 // and runs nothing of its own — and the feed it starts is listed and
 // stopped like any other.
 //
+// A call may also say when the instance stops by itself: after its first
+// input, or when a job it names ends. The condition is part of the
+// instance's identity, so it counts against the cap and a repeated call
+// with the same condition reaches the instance already there.
+//
 // A consumer does not build one: the core registers the tool when the
 // session loads an optional feed. The type is exported so a prompt builder
 // can ask the tool for its section.
@@ -60,14 +65,16 @@ type SubscribeFeedTool struct {
 func (t *SubscribeFeedTool) Spec() ToolSpec {
 	return ToolSpec{
 		Name:        SubscribeFeedToolName,
-		Description: "Start one of the session's optional feeds, with the values it watches. It runs until cancel_job stops it. A prompt screens the feed's messages through the session's decision model.",
+		Description: "Start one of the session's optional feeds, with the values it watches. It runs until cancel_job stops it, or until the call's own end condition arrives. A prompt screens the feed's messages through the session's decision model.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
     "feed": {"type": "string", "description": "The feed's name, as the section that lists the optional feeds spells it."},
     "scope": {"type": "object", "description": "The values the feed watches, keyed by the scope fields the feed declares.", "additionalProperties": true},
     "prompt": {"type": "string", "description": "The question to ask the decision model about each message, replacing the feed's own question while it is set. Phrase it so yes means deliver. An empty string clears it, and the feed's own question applies again."},
-    "min_no_probability": {"type": "number", "exclusiveMinimum": 0.5, "maximum": 1, "description": "` + defaultPromptMinNoProbabilityText + `"}
+    "min_no_probability": {"type": "number", "exclusiveMinimum": 0.5, "maximum": 1, "description": "` + defaultPromptMinNoProbabilityText + `"},
+    "until_job": {"type": "string", "description": "The id of a running job, such as j3. The instance stops when that job ends, and the job's own result is the last wake."},
+    "once": {"type": "boolean", "description": "Stop the instance after it delivers its first input. That input still arrives."}
   },
   "required": ["feed"]
 ,"additionalProperties":false}`),
@@ -87,6 +94,11 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 		// MinNoProbability is the drop threshold the call names beside
 		// the prompt, and nil when it names none.
 		MinNoProbability *float64 `json:"min_no_probability"`
+		// UntilJob is the job whose end stops the instance, and empty when
+		// the call names none.
+		UntilJob string `json:"until_job"`
+		// Once asks the instance to stop after its first input.
+		Once bool `json:"once"`
 	}
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -108,7 +120,13 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 			hasMinNoProbability = true
 		}
 	}
-	return &subscribeFeedPrepared{feed: a.Feed, scope: a.Scope, prompt: prompt, hasMinNoProbability: hasMinNoProbability}, nil
+	return &subscribeFeedPrepared{sub: feedSubscription{
+		feed:                a.Feed,
+		scope:               a.Scope,
+		prompt:              prompt,
+		hasMinNoProbability: hasMinNoProbability,
+		end:                 feedEnd{once: a.Once, untilJob: a.UntilJob},
+	}}, nil
 }
 
 // Call starts the feed, and reports the instance the call reached.
@@ -120,7 +138,7 @@ func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) 
 	if !ok {
 		return ToolResult{}, InvalidArgsf("%s: the call was not prepared", SubscribeFeedToolName)
 	}
-	instance, started, err := t.session.subscribeFeed(p.feed, p.scope, p.prompt, p.hasMinNoProbability)
+	instance, started, err := t.session.subscribeFeed(p.sub)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -130,15 +148,21 @@ func (t *SubscribeFeedTool) Call(ctx context.Context, in Prepared, env ToolEnv) 
 	}
 	label, _ := FeedInstance(Origin(instance))
 	text := fmt.Sprintf("The feed %s %s, and the jobs tool lists it as %s. Its messages arrive as the feed emits them. If nothing else is left to do, end your turn to wait for them instead of sleeping or polling.", label, state, instance)
+	if p.sub.end.untilJob != "" {
+		text += fmt.Sprintf(" The instance stops when the job %s ends.", p.sub.end.untilJob)
+	}
+	if p.sub.end.once {
+		text += " The instance stops after it delivers its first input."
+	}
 	// The call's result says what the prompt did, so a model that set one
 	// knows the filter is the one it wrote, and not the manifest's.
-	if p.prompt != nil {
-		if p.prompt.Question == "" {
+	if p.sub.prompt != nil {
+		if p.sub.prompt.Question == "" {
 			text += " The filter prompt is cleared."
 		} else {
 			text += " The filter prompt is set, and each message is asked that question."
 		}
-		if notice := filterOverrideNotice(t.session.optionalFeeds[p.feed], p.prompt); notice != "" {
+		if notice := filterOverrideNotice(t.session.optionalFeeds[p.sub.feed], p.sub.prompt); notice != "" {
 			text += " " + notice
 		}
 	}
@@ -153,26 +177,13 @@ func (t *SubscribeFeedTool) PromptSection(env prompt.Env) string {
 
 // subscribeFeedPrepared is a prepared subscribe_feed call.
 type subscribeFeedPrepared struct {
-	// feed is the feed's name.
-	feed string
-	// scope are the values the call supplies.
-	scope map[string]string
-	// prompt is the filter prompt the call sets, and nil when it names
-	// none.
-	prompt *FeedFilterPrompt
-	// hasMinNoProbability reports whether the call named a
-	// min_no_probability at all: the value's zero is the "named none"
-	// convention, so an explicit zero is out of range and is refused,
-	// not folded into the clear.
-	hasMinNoProbability bool
+	// sub is the subscription the call asks for.
+	sub feedSubscription
 }
 
 // Summary describes the call.
 func (p *subscribeFeedPrepared) Summary() string {
-	if len(p.scope) == 0 {
-		return p.feed
-	}
-	return feedInstanceLabel(p.feed, p.scope)
+	return feedInstanceLabel(p.sub.feed, p.sub.scope, p.sub.end)
 }
 
 // registerSubscribeTool adds the tool when the session loads a feed the
