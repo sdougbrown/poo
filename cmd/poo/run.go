@@ -34,6 +34,9 @@ type runOptions struct {
 	// sends no reasoning field at all, and "off" asks the model not to
 	// think, in the words the model's own control takes.
 	reasoningEffort string
+	// reasoningEffortGiven reports that the flag was on the command line,
+	// so an absent flag leaves the launch's own level standing.
+	reasoningEffortGiven bool
 	// maxTurns is the turn limit.
 	maxTurns int
 	// maxOutput is the model's output-token limit.
@@ -97,6 +100,7 @@ func (o *runOptions) bind(inv clicontract.Invocation) {
 	o.endpointFlags.bind(inv)
 	o.permissionFallback = inv.Flags["permission-fallback"]
 	o.reasoningEffort = inv.Flags["reasoning-effort"]
+	o.reasoningEffortGiven = inv.Supplied["reasoning-effort"]
 	o.maxTurns = inv.Ints["max-turns"]
 	o.maxOutput = inv.Ints["max-output"]
 	o.truncationRetries = inv.Ints["truncation-retries"]
@@ -143,8 +147,8 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{usageExitCode}
 	}
-	if settings.Roles[string(catalog.RoleChat)] == "" && o.endpoint == "" {
-		fmt.Fprintf(stderr, "poo run: --endpoint, --model-id and --context-limit are required, or a settings file that names a chat model\n")
+	if settings.Roles[string(catalog.RoleChat)] == "" && settings.RolesFile == "" && o.rolesFile == "" && o.model == "" && o.endpoint == "" {
+		fmt.Fprintf(stderr, "poo run: --endpoint, --model-id and --context-limit are required, or --model, or a settings file that names a chat model\n")
 		return exit{usageExitCode}
 	}
 
@@ -153,6 +157,13 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{usageExitCode}
 	}
+	if o.reasoningEffortGiven {
+		overrides.Reasoning = o.reasoningEffort
+		if overrides.Reasoning == "" {
+			overrides.Reasoning = "default"
+		}
+	}
+	o.endpointFlags.applyChatOverride(&overrides)
 	overrides.ProjectPrompt = o.projectPrompt
 	overrides.PermissionFallback = o.permissionFallback
 	runtime, err := config.Build(config.BuildOptions{
@@ -209,11 +220,9 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 
 	// The header is the runtime's, with the models it names recorded
 	// without their credentials: a URL may carry a key, and the log is a
-	// file a consumer reads. The reasoning effort is this invocation's
-	// own, so the run adds it.
+	// file a consumer reads.
 	sessionID := session.NewID()
 	created := runtime.CreatedRecord(runtime.SessionMode, workDir, sessionID)
-	created.ReasoningEffort = o.reasoningEffort
 
 	sink, err := openSink(ctx, runtime, created, o.logPath, workDir)
 	if err != nil {
@@ -226,7 +235,6 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	runtime.Options.Sink = sink
 	runtime.Options.SessionDir = sink.sessionDir()
 	runtime.Options.SessionID = sessionID
-	runtime.Options.ReasoningEffort = o.reasoningEffort
 	runtime.Options.ToolsMode = string(model.Tools.Mode)
 	runtime.Options.Prompt = append(runtime.Options.Prompt, promptMutation(runtime, model))
 	runtime.Options.Observers = append(runtime.Options.Observers, warningObserver{w: stderr})
@@ -359,20 +367,13 @@ func watchInterrupts(interrupts <-chan os.Signal, cancel context.CancelFunc, clo
 
 // modelWithFlags returns the model the run talks to.
 //
-// The catalog resolves the model the settings name, and the flags
-// change what it resolved: the limit and the reasoning control are
+// The catalog resolves the model and the build applies the launch's
+// reasoning control; the flags change what it resolved: the ceiling is
 // the operator's.
-//
-// The reasoning flag names a level for a model that takes one, so a
-// named effort level forces the effort control on. See
-// ForcesEffortControl for the rule and what stays beside it.
 func modelWithFlags(runtime *config.Runtime, o *runOptions) poo.ModelInfo {
 	model := runtime.Options.Model
 	if o.maxOutput > 0 {
 		model.MaxOutput = o.maxOutput
-	}
-	if poo.ForcesEffortControl(o.reasoningEffort) {
-		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
 	}
 	return model
 }
@@ -386,6 +387,9 @@ func (o *runOptions) validate(rest []string) error {
 	case "", "allow", "deny":
 	default:
 		return errors.New("--permission-fallback must be allow or deny")
+	}
+	if err := o.checkModelFlags(o.endpointFlags); err != nil {
+		return err
 	}
 	if err := o.endpointFlags.validate(); err != nil {
 		return err

@@ -49,6 +49,38 @@ A role can reference a model declared under `models` (`coder`) or a model provid
 
 If no layer sets `ops` on a model, the catalog defaults it to `[chat]`. Assigning a model that does not declare the operation a role needs (for example, assigning a `systemone`-only decider model to `chat`) is a configuration error.
 
+### Launch-time roles file
+
+A roles file selects role models and the chat reasoning level for a launch. Name one in settings, or select one with `--roles-file`:
+
+```yaml
+roles_file: ./roles.yaml
+```
+
+The file is YAML or JSON. It holds launch defaults, an optional chat reasoning level, and entries for exact profile names:
+
+```yaml
+roles:
+  chat: local/qwen3-coder
+  decider: local/gemma-decider
+reasoning:
+  chat: medium
+profiles:
+  reviewer:
+    roles:
+      chat: local/qwen3-8b
+    reasoning:
+      chat: low
+```
+
+Roles use the same catalog names as `roles`. A relative `roles_file` resolves against the settings file's directory. A relative `--roles-file` resolves against the invocation's working directory. Both expand a leading `~/`.
+
+Later scopes override earlier ones: settings, file defaults, the file entry for the active profile, then `--model` and `--reasoning-effort`. A profile entry applies only under its exact name. Profile inheritance adds no role entries.
+
+A chat assignment at a scope without `reasoning.chat` resets the level to the model's default. A scope with only reasoning overrides the level. `--model` overrides only `chat`, and resets inherited reasoning unless `--reasoning-effort` is given.
+
+Unknown keys or roles, empty refs, an unreadable file, and a reasoning level the chat model rejects fail the build. The failure names the scope that set the level. `poo roles` shows each role's source and the effective reasoning.
+
 ## Catalog Layering
 
 Each model in the catalog is assembled from four layers merged in order. Later layers win **field by field** — setting one field in a higher layer leaves every other field from lower layers intact:
@@ -111,10 +143,12 @@ Run `poo roles` to verify role resolution before starting a session:
 
 ```bash
 poo roles
+poo roles --profile reviewer --roles-file ./roles.yaml
+poo roles --model local/qwen3-8b
 ```
 
-It prints a table of `ROLE`, `MODEL`, `PROVIDER`, and `CREDENTIAL` (`env:<VAR>`, `static`, or `none`) for `chat`, `decider`, and `compaction`:
+It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. The `reasoning` row shows the effective chat reasoning level and its source, including `default` when the launch uses the model default.
 
 - Prints no secrets and triggers no token refresh.
-- Uses the same catalog resolution as a session build.
+- Uses the same role resolution as a session build, including `--profile`, `--roles-file`, and `--model`.
 - Exits non-zero if any assigned role cannot be resolved or does not serve the required operation. In that case, it lists the catalog models that could serve that role.

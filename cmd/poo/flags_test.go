@@ -400,6 +400,7 @@ func TestTheRunFlagsReachTheOptions(t *testing.T) {
 		},
 		permissionFallback:     "deny",
 		reasoningEffort:        "low",
+		reasoningEffortGiven:   true,
 		maxTurns:               3,
 		maxOutput:              1024,
 		truncationRetries:      2,

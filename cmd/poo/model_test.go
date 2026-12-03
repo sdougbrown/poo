@@ -47,8 +47,9 @@ func TestTheContextFlagsValidateAndSizeTheStrategies(t *testing.T) {
 
 // modelFromFlags returns the model the flags describe.
 //
-// The flags are the settings the command builds when no settings file
-// is given, so the model they name is the model the catalog resolves.
+// The flags are the settings and overrides the command builds when no
+// settings file is given, so the model they name is the model the catalog
+// resolves.
 func modelFromFlags(t *testing.T, o *runOptions) poo.ModelInfo {
 	t.Helper()
 	settings := &config.Settings{Version: 1}
@@ -57,6 +58,7 @@ func modelFromFlags(t *testing.T, o *runOptions) poo.ModelInfo {
 	}
 	runtime, err := config.Build(config.BuildOptions{
 		Settings:       settings,
+		Overrides:      config.Overrides{Reasoning: o.reasoningEffort},
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: defaultProfile,
 		Tools:          linkedTools(),

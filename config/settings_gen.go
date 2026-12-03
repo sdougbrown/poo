@@ -67,6 +67,7 @@ type SettingsFields struct {
 	RolesCompaction                 *string  "json:\"roles.compaction,omitempty\""
 	RolesDecider                    *string  "json:\"roles.decider,omitempty\""
 	RolesEmbed                      *string  "json:\"roles.embed,omitempty\""
+	RolesFile                       *string  "json:\"roles_file,omitempty\""
 	SessionDir                      *string  "json:\"session.dir,omitempty\""
 	SessionDurableAutoResume        *bool    "json:\"session.durable.auto_resume,omitempty\""
 	SessionDurableLeaseTtlS         *float64 "json:\"session.durable.lease_ttl_s,omitempty\""
@@ -181,6 +182,7 @@ type SettingsAvailability struct {
 	RolesCompaction                 FieldStatus
 	RolesDecider                    FieldStatus
 	RolesEmbed                      FieldStatus
+	RolesFile                       FieldStatus
 	SessionDir                      FieldStatus
 	SessionDurableAutoResume        FieldStatus
 	SessionDurableLeaseTtlS         FieldStatus
@@ -385,6 +387,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	RolesDeciderSatisfied := func() bool { v := f.RolesDecider; return v != nil && *v != "" }()
 	RolesEmbedEnabled := true
 	RolesEmbedSatisfied := func() bool { v := f.RolesEmbed; return v != nil && *v != "" }()
+	RolesFileEnabled := true
+	RolesFileSatisfied := func() bool { v := f.RolesFile; return v != nil && *v != "" }()
 	SessionDirEnabled := true
 	SessionDirSatisfied := func() bool { v := f.SessionDir; return v != nil && *v != "" }()
 	SessionDurableAutoResumeEnabled := true
@@ -1985,6 +1989,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		RolesFile: FieldStatus{
+			Required:  RolesFileEnabled && false,
+			Enabled:   RolesFileEnabled,
+			Satisfied: RolesFileSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		SessionDir: FieldStatus{
 			Required:  SessionDirEnabled && false,
 			Enabled:   SessionDirEnabled,
@@ -3211,6 +3237,9 @@ func depSatisfied(f SettingsFields, name string) bool {
 	case "RolesEmbed":
 		v := f.RolesEmbed
 		return v != nil && *v != ""
+	case "RolesFile":
+		v := f.RolesFile
+		return v != nil && *v != ""
 	case "SessionDir":
 		v := f.SessionDir
 		return v != nil && *v != ""
@@ -3879,6 +3908,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "RolesEmbed", "roles.embed":
 		found = true
 		status = avail.RolesEmbed
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "RolesFile", "roles_file":
+		found = true
+		status = avail.RolesFile
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

@@ -39,6 +39,11 @@ type sharedFlags struct {
 	ephemeral bool
 	// profile is the profile the session is built from.
 	profile string
+	// model is the catalog model the chat role uses, when the line names
+	// one.
+	model string
+	// rolesFile is the roles file the line names, when it names one.
+	rolesFile string
 	// feedsPaths are feed manifest paths added to the settings' paths.
 	feedsPaths []string
 	// mcpPaths are mcp manifest paths added to the settings' paths.
@@ -60,6 +65,8 @@ func sharedFlagSpecs() []clicontract.Flag {
 		{Name: "user-prompt-file", Kind: clicontract.String, Usage: "The file holding the user's own instructions"},
 		{Name: "ephemeral", Kind: clicontract.Bool, Usage: "Run without writing a session"},
 		{Name: "profile", Kind: clicontract.String, Usage: "The profile to run under: base, code or search"},
+		{Name: "model", Kind: clicontract.String, Usage: "The catalog model the chat role uses"},
+		{Name: "roles-file", Kind: clicontract.String, Usage: "A YAML or JSON roles file: role models and reasoning by profile"},
 		{Name: "feeds-path", Kind: clicontract.Repeat, Usage: "Additional feed manifest path (repeatable)"},
 		{Name: "mcp-path", Kind: clicontract.Repeat, Usage: "Additional mcp manifest path (repeatable)"},
 		{Name: "cli-registry-path", Kind: clicontract.Repeat, Usage: "Additional cli registry manifest path (repeatable)"},
@@ -80,6 +87,8 @@ func (f *sharedFlags) bind(inv clicontract.Invocation) {
 	f.userPromptFile = inv.Flags["user-prompt-file"]
 	f.ephemeral = inv.Bools["ephemeral"]
 	f.profile = inv.Flags["profile"]
+	f.model = inv.Flags["model"]
+	f.rolesFile = inv.Flags["roles-file"]
 	f.feedsPaths = nonEmpty(inv.Repeated["feeds-path"])
 	f.mcpPaths = nonEmpty(inv.Repeated["mcp-path"])
 	f.cliRegistryPaths = nonEmpty(inv.Repeated["cli-registry-path"])
@@ -94,6 +103,15 @@ func nonEmpty(values []string) []string {
 		}
 	}
 	return kept
+}
+
+// modelSource names the flag a model came from, or nothing when the
+// line named none.
+func modelSource(model string) string {
+	if model == "" {
+		return ""
+	}
+	return "--model"
 }
 
 // defaultUserPromptFile points to AGENTS.md in poo's platform config directory.
@@ -161,8 +179,18 @@ func (f *sharedFlags) overrides() (config.Overrides, error) {
 			return config.Overrides{}, fmt.Errorf("resolving --system-prompt %s: %w", f.systemPrompt, err)
 		}
 	}
+	rolesFile := ""
+	if f.rolesFile != "" {
+		rolesFile, err = config.ResolveSettingPath("", f.rolesFile)
+		if err != nil {
+			return config.Overrides{}, fmt.Errorf("resolving --roles-file %s: %w", f.rolesFile, err)
+		}
+	}
 	overrides := config.Overrides{
 		Profile:             f.profile,
+		RolesFile:           rolesFile,
+		Model:               f.model,
+		ModelSource:         modelSource(f.model),
 		PermissionUnmatched: f.permissionUnmatched,
 		SessionDir:          f.sessionDir,
 		UserPromptFile:      f.userPromptFile,
@@ -205,6 +233,22 @@ func (f *sharedFlags) checkUnmatched() error {
 	default:
 		return errors.New("--permission-unmatched must be allow, ask or deny")
 	}
+}
+
+// checkModelFlags checks the model the line names against the raw
+// endpoint flags.
+//
+// --model names a catalog model, and the endpoint flags describe a new
+// one. A line that carries both is asking for two chat models, so it is
+// refused rather than resolved by precedence.
+func (f *sharedFlags) checkModelFlags(endpoint endpointFlags) error {
+	if f.model == "" {
+		return nil
+	}
+	if given := endpoint.given(); len(given) > 0 {
+		return fmt.Errorf("--model and %s are alternatives: give one", strings.Join(given, " and "))
+	}
+	return nil
 }
 
 // workingDirectory returns the directory the tools work in.
@@ -307,6 +351,17 @@ func (f *endpointFlags) apply(settings *config.Settings) {
 		ContextLimit: f.contextLimit,
 	}
 	settings.Roles[string(catalog.RoleChat)] = name
+}
+
+// applyChatOverride sets the chat override the endpoint flags make: the
+// raw endpoint's model is the chat role, and, like --model, it sits
+// above a roles file.
+func (f *endpointFlags) applyChatOverride(overrides *config.Overrides) {
+	if f.endpoint == "" {
+		return
+	}
+	overrides.Model = f.modelID
+	overrides.ModelSource = "--endpoint"
 }
 
 // given returns the flags that describe a model and were given.

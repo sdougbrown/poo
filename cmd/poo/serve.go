@@ -38,6 +38,10 @@ func (o *serveOptions) validate(name string, stderr io.Writer) bool {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return false
 	}
+	if err := o.checkModelFlags(o.endpointFlags); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return false
+	}
 	if err := o.endpointFlags.validate(); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return false
@@ -77,6 +81,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo serve: %v\n", err)
 		return exit{usageExitCode}
 	}
+	o.endpointFlags.applyChatOverride(&overrides)
 	srv, err := server.New(server.Options{
 		Settings:       settings,
 		Overrides:      overrides,

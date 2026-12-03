@@ -119,6 +119,18 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 |---|---|---|---|
 | `models_file` | `string` | Auto-discovers sibling `models.yaml` or `models.json` | Path to a models file loaded as a catalog layer below inline `endpoints` and `models` (legacy alias: `pi_models_file`). Relative paths resolve against the settings file's directory. |
 
+### `roles_file`
+
+| Key | Type | Default / Behavior | Description |
+|---|---|---|---|
+| `roles_file` | `string` | None | Path to a YAML or JSON roles file that supplies launch role defaults, an optional `reasoning.chat`, and entries for exact profile names. A relative path resolves against the settings file's directory; `~/` resolves under `$HOME`. |
+
+```yaml
+roles_file: ./roles.yaml
+```
+
+The file's scopes apply in order: settings `roles`/`reasoning.chat`, the file's defaults, the file entry for the exact active profile, then `--model`/`--reasoning-effort`. A chat assignment without reasoning resets the level to the model default. See [Models & Catalog](/configuration/models-and-catalog#launch-time-roles-file).
+
 ### `roles`
 
 Map of role name to model name (either a key in `models` or `<endpoint>/<id>` from `models_file` / built-in providers).

@@ -162,14 +162,23 @@ func TestEnvOverridesDoesNotShareCallerSlices(t *testing.T) {
 // server serves to its clients: the paths the flags name are in them, so
 // a client reads the same document the runtime was built from.
 func TestWithOverridesCarriesTheFlagPaths(t *testing.T) {
-	settings := &config.Settings{}
-	file := filepath.Join(t.TempDir(), "instructions.md")
-	effective := config.WithOverrides(settings, config.Overrides{UserPromptFile: file})
+	dir := t.TempDir()
+	defaultRoles := filepath.Join(dir, "default-roles.yaml")
+	settings := &config.Settings{RolesFile: defaultRoles}
+	file := filepath.Join(dir, "instructions.md")
+	rolesFile := filepath.Join(dir, "override-roles.yaml")
+	effective := config.WithOverrides(settings, config.Overrides{UserPromptFile: file, RolesFile: rolesFile})
 	if effective.Session.UserPromptFile == nil || *effective.Session.UserPromptFile != file {
 		t.Errorf("the effective user prompt file is %v, want %q", effective.Session.UserPromptFile, file)
 	}
 	if settings.Session.UserPromptFile != nil {
 		t.Error("the override wrote into the caller's settings")
+	}
+	if effective.RolesFile != rolesFile {
+		t.Errorf("the effective roles file is %q, want %q", effective.RolesFile, rolesFile)
+	}
+	if settings.RolesFile != defaultRoles {
+		t.Errorf("the caller's roles file is %q, want %q", settings.RolesFile, defaultRoles)
 	}
 }
 

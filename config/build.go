@@ -94,6 +94,19 @@ const (
 type Overrides struct {
 	// Profile is the name of the profile the session is built from.
 	Profile string
+	// RolesFile is the roles file the command line names, replacing the
+	// settings' own. Its path is already resolved against the invocation's
+	// working directory.
+	RolesFile string
+	// Model is the chat model the command line names. It overrides the
+	// chat role only, and it is set above the launch defaults.
+	Model string
+	// ModelSource names where Model came from. An empty source reads as "model".
+	ModelSource string
+	// Reasoning is the chat reasoning level the command line names. It is
+	// set only when the caller supplied the flag, so an absent value leaves
+	// the launch's own level standing.
+	Reasoning string
 	// PermissionUnmatched is the action for a side-effecting call no
 	// rule covers.
 	PermissionUnmatched string
@@ -329,6 +342,9 @@ type Runtime struct {
 	Store *session.FileStore
 	// Catalog is the model catalog the roles are resolved in.
 	Catalog *catalog.Catalog
+	// LaunchRoles is the role and reasoning resolution the runtime was
+	// built from. It reports the source of each value.
+	LaunchRoles *RoleResolution
 	// Registry is the cli registry the settings name, or nil when they name none.
 	// Availability narrows it to the entries the profile may call. A profile that
 	// earns no catalog leaves it as the manifests loaded it, and no tool or
@@ -477,6 +493,9 @@ func WithOverrides(settings *Settings, overrides Overrides) *Settings {
 	if overrides.Profile != "" {
 		effective.Profile = overrides.Profile
 	}
+	if overrides.RolesFile != "" {
+		effective.RolesFile = overrides.RolesFile
+	}
 	if overrides.PermissionUnmatched != "" {
 		value := overrides.PermissionUnmatched
 		effective.Permission.Unmatched = &value
@@ -594,7 +613,14 @@ func Build(opts BuildOptions) (*Runtime, error) {
 		workingDir = wd
 	}
 
-	runtime := &Runtime{Settings: settings, httpClient: opts.HTTPClient}
+	activeProfile := profileNameOf(settings, opts)
+	launchRoles, err := settings.ResolveLaunchRoles(opts.Overrides, activeProfile)
+	if err != nil {
+		return nil, err
+	}
+	settings = launchRoles.Apply(settings)
+
+	runtime := &Runtime{Settings: settings, httpClient: opts.HTTPClient, LaunchRoles: launchRoles}
 	// The build's own name is what the runtime's requests call themselves,
 	// and the catalog is the first thing built: the probes it carries name
 	// the client from the first one, not from the transports alone.
@@ -1131,11 +1157,35 @@ func (r *Runtime) chosenWords(opts BuildOptions) manifestWords {
 // linked profile's. The resolution is resolveProfile's own, so the
 // manifest resolvers read the same profile the session will run under.
 func (r *Runtime) profileName(opts BuildOptions) string {
+	return profileNameOf(r.Settings, opts)
+}
+
+// ResolveProfileName selects a profile without building a session.
+// The settings and linked profiles must be the ones supplied to Build.
+func ResolveProfileName(opts BuildOptions) (string, error) {
+	name := profileNameOf(opts.Settings, opts)
+	if _, ok := opts.Settings.Profiles[name]; ok {
+		return name, nil
+	}
+	if _, err := profile.Find(opts.Profiles, name); err != nil {
+		return "", &Error{Code: CodeUnsupported, Field: "profile", Message: err.Error(), Err: err}
+	}
+	return name, nil
+}
+
+// profileNameOf resolves the name of the profile a session runs under:
+// the command line's, the settings', the binary's default, or the first
+// linked profile's.
+//
+// The build and the roles resolution read this one answer, so the
+// profile whose roles file entry applies is the profile the session runs
+// under.
+func profileNameOf(settings *Settings, opts BuildOptions) string {
 	if opts.Overrides.Profile != "" {
 		return opts.Overrides.Profile
 	}
-	if r.Settings.Profile != "" {
-		return r.Settings.Profile
+	if settings.Profile != "" {
+		return settings.Profile
 	}
 	if opts.DefaultProfile != "" {
 		return opts.DefaultProfile
@@ -2525,12 +2575,63 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	catalogOptions.UserAgent = r.Build.UserAgent()
 	cat := catalog.New(catalogOptions)
 	if err := cat.CheckRoles(); err != nil {
-		if !opts.NoChatModel || !isChatRole(err) {
+		// A command that shows the prompt may run without a chat model,
+		// but an explicit model is a promise: a name the catalog cannot
+		// resolve is a failure whatever the command needs the model for.
+		if !opts.NoChatModel || opts.Overrides.Model != "" || !isChatRole(err) {
 			return fmt.Errorf("config: %w", err)
 		}
 	}
 	r.Catalog = cat
+	if err := CheckRoleReasoning(cat, r.LaunchRoles); err != nil {
+		return err
+	}
 	r.ReloadModels()
+	return nil
+}
+
+// launchChatReasoning returns the model with the launch's reasoning control.
+//
+// A named effort level on the command line forces the effort control on,
+// so a model that declares none still runs at the level. The other scopes
+// name a level for the model's own control, so they leave it as it is.
+func launchChatReasoning(resolution *RoleResolution, model poo.ModelInfo) poo.ModelInfo {
+	if resolution == nil {
+		return model
+	}
+	if resolution.ReasoningSource == "--reasoning-effort" && poo.ForcesEffortControl(resolution.Reasoning) {
+		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
+	}
+	return model
+}
+
+// CheckRoleReasoning validates a resolved reasoning level against the
+// chat model the catalog holds.
+//
+// The failure names the scope that set the level, so an operator can tell
+// a roles file entry from the settings' own key. A resolution with no
+// level, or a catalog with no chat model, has nothing to check.
+func CheckRoleReasoning(cat *catalog.Catalog, resolution *RoleResolution) error {
+	if resolution == nil || resolution.Reasoning == "" {
+		return nil
+	}
+	model, err := cat.Role(catalog.RoleChat)
+	if err != nil {
+		return nil
+	}
+	model = launchChatReasoning(resolution, model)
+	if err := model.CheckReasoning(resolution.Reasoning); err != nil {
+		field := resolution.ReasoningSource
+		if field == "" {
+			field = "reasoning.chat"
+		}
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   field,
+			Message: "the effective reasoning level cannot be honoured",
+			Err:     err,
+		}
+	}
 	return nil
 }
 
@@ -3123,6 +3224,11 @@ func (r *Runtime) resolveAskers(opts BuildOptions, permission Permission) ([]per
 		names = opts.Askers
 	}
 	decider, deciderErr := r.DeciderModel()
+	if deciderErr != nil && (r.Settings.RolesFile != "" || opts.Overrides.RolesFile != "") {
+		if choices := permission.Decide; choices.Allow != nil || choices.Deny != nil || choices.TimeoutMS != nil {
+			r.warn("permission.decide settings do not apply: no decider model resolves for this profile")
+		}
+	}
 	var askers []perm.Asker
 	var droppedWire bool
 	for _, name := range names {
@@ -3329,6 +3435,12 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 			return err
 		}
 		r.Options.Transport = transport
+	}
+	// The launch's reasoning level is the session's, unless the caller
+	// supplied its own. A level the build resolved is recorded with the
+	// session, so a resume sends the level it started with.
+	if settings.Reasoning.Chat != nil && *settings.Reasoning.Chat != "" {
+		r.Options.ReasoningEffort = *settings.Reasoning.Chat
 	}
 	// The compaction role gives the strategies' own requests a model of
 	// their own. A fork stays on the chat model, because it re-sends
@@ -3968,18 +4080,19 @@ func (r *Runtime) CreatedRecord(mode, workDir, sessionID string) *poo.SessionCre
 	return &poo.SessionCreatedRecord{
 		RecordMeta: poo.NewRecordMeta("session.created"),
 		SessionMetadata: poo.SessionMetadata{
-			Format:       poo.FormatVersion,
-			SessionID:    sessionID,
-			Mode:         mode,
-			CreatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
-			WorkingDir:   workDir,
-			Tools:        r.SessionTools(),
-			Profile:      r.Profile.Name,
-			Roles:        roles,
-			Build:        r.Build,
-			Model:        poo.SessionModel{ModelID: model.ModelID, Endpoint: session.LoggedEndpoint(model.Endpoint), MaxOutput: model.MaxOutput},
-			ContextLimit: model.ContextLimit,
-			ToolsMode:    poo.ToolsMode(model.Tools.Mode),
+			Format:          poo.FormatVersion,
+			SessionID:       sessionID,
+			Mode:            mode,
+			CreatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
+			WorkingDir:      workDir,
+			Tools:           r.SessionTools(),
+			Profile:         r.Profile.Name,
+			Roles:           roles,
+			Build:           r.Build,
+			Model:           poo.SessionModel{ModelID: model.ModelID, Endpoint: session.LoggedEndpoint(model.Endpoint), MaxOutput: model.MaxOutput},
+			ContextLimit:    model.ContextLimit,
+			ToolsMode:       poo.ToolsMode(model.Tools.Mode),
+			ReasoningEffort: r.Options.ReasoningEffort,
 		},
 	}
 }
@@ -4154,7 +4267,7 @@ func (r *Runtime) ChatModel() (poo.ModelInfo, error) {
 	if err != nil {
 		return poo.ModelInfo{}, fmt.Errorf("config: %w", err)
 	}
-	return model, nil
+	return launchChatReasoning(r.LaunchRoles, model), nil
 }
 
 // DeciderModel returns the model the session asks about permissions.

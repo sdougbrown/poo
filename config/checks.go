@@ -171,14 +171,13 @@ func (s *Settings) checkValues() error {
 // for the catalog answers a role it does not know with no operations.
 func (s *Settings) checkRoles() error {
 	for name := range s.Roles {
-		switch name {
-		case "chat", "decider", "compaction", "embed":
-		default:
-			return &Error{
-				Code:    CodeInvalid,
-				Field:   "roles." + name,
-				Message: "the settings do not have this role",
-			}
+		if roleKnown(name) {
+			continue
+		}
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   "roles." + name,
+			Message: "the settings do not have this role",
 		}
 	}
 	return nil
