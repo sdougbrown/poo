@@ -58,6 +58,14 @@ type resolvedProfile struct {
 	// permissionRulesField names the profile key the rules came from, so
 	// a rule the build refuses names the profile that declared it.
 	permissionRulesField string
+	// registryCommands are the commands whose output is the profile's
+	// cli-registry manifests, or nil when no profile in the chain names
+	// any. A non-nil empty list is the explicit empty list that clears
+	// the inherited commands.
+	registryCommands [][]string
+	// feedsCommands are the commands whose output is the profile's feed
+	// manifests, resolved the way registryCommands are.
+	feedsCommands [][]string
 }
 
 func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profile, map[string]resolvedProfile, error) {
@@ -95,12 +103,18 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			return nil, nil, err
 		}
 		// The settings were checked when they were loaded, but a consumer
-		// may change them between the load and the build. The same two
-		// checks run here so a profile policy is never silently ignored.
+		// may change them between the load and the build. The same checks
+		// run here so a profile policy is never silently ignored.
 		if err := checkPermissionUnmatched(field+".permission.unmatched", definition.Permission.Unmatched); err != nil {
 			return nil, nil, err
 		}
 		if err := checkPermissionRules(field+".permission.rules", definition.Permission.Rules); err != nil {
+			return nil, nil, err
+		}
+		if err := checkCommands(field+".cli_registry_commands", definition.CLIRegistryCommands); err != nil {
+			return nil, nil, err
+		}
+		if err := checkCommands(field+".feeds_commands", definition.FeedsCommands); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -170,6 +184,8 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			permissionUnmatched:  cloneAction(parent.permissionUnmatched),
 			permissionRules:      cloneRules(parent.permissionRules),
 			permissionRulesField: parent.permissionRulesField,
+			registryCommands:     cloneCommands(parent.registryCommands),
+			feedsCommands:        cloneCommands(parent.feedsCommands),
 		}
 		if definition.FeedsDefaults != nil {
 			merged.FeedsDefaults = definition.FeedsDefaults
@@ -192,6 +208,15 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		if definition.Permission.Rules != nil {
 			merged.permissionRules = cloneRules(definition.Permission.Rules)
 			merged.permissionRulesField = field + ".permission.rules"
+		}
+		// The command lists replace the inherited ones whole, the way the
+		// permission rules do: an omitted list keeps the nearest
+		// ancestor's, and an explicit empty list runs no command.
+		if definition.CLIRegistryCommands != nil {
+			merged.registryCommands = cloneCommands(definition.CLIRegistryCommands)
+		}
+		if definition.FeedsCommands != nil {
+			merged.feedsCommands = cloneCommands(definition.FeedsCommands)
 		}
 		// The selection adds to the base chain's, the way the declared feeds
 		// do: a specialization starts at least the servers its base starts.
@@ -306,6 +331,20 @@ func cloneRules(rules []Rule) []Rule {
 	for i, rule := range rules {
 		rule.CommandContains = slices.Clone(rule.CommandContains)
 		out[i] = rule
+	}
+	return out
+}
+
+// cloneCommands copies a command list, including each argv. A nil slice
+// stays nil, which is the field's "inherit" word; an empty non-nil slice
+// stays non-nil, which is the explicit clearing word.
+func cloneCommands(commands [][]string) [][]string {
+	if commands == nil {
+		return nil
+	}
+	out := make([][]string, len(commands))
+	for i, argv := range commands {
+		out[i] = slices.Clone(argv)
 	}
 	return out
 }

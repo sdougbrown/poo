@@ -142,6 +142,9 @@ func (s *Settings) checkValues() error {
 	if err := s.checkProfilePermissions(); err != nil {
 		return err
 	}
+	if err := s.checkManifestCommands(); err != nil {
+		return err
+	}
 	if err := s.checkAskers(); err != nil {
 		return err
 	}
@@ -305,6 +308,55 @@ func (s *Settings) checkProfilePermissions() error {
 		}
 		if err := checkPermissionRules(field+".rules", definition.Permission.Rules); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// checkManifestCommands checks the commands whose output is a manifest: the
+// top-level lists and the ones a named profile replaces them with.
+//
+// A command is bare argv, so a list holds a program and its arguments. An
+// empty list has no program to run, and an empty program is no program at
+// all: both are failures that name the key the operator wrote, because a
+// command that cannot run leaves the build with manifests it cannot load.
+func (s *Settings) checkManifestCommands() error {
+	if err := checkCommands("cli_registry.commands", s.CLIRegistry.Commands); err != nil {
+		return err
+	}
+	if err := checkCommands("feeds.commands", s.Feeds.Commands); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Profiles)) {
+		definition := s.Profiles[name]
+		field := "profiles." + name
+		if err := checkCommands(field+".cli_registry_commands", definition.CLIRegistryCommands); err != nil {
+			return err
+		}
+		if err := checkCommands(field+".feeds_commands", definition.FeedsCommands); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkCommands checks one command list under the field it came from.
+func checkCommands(field string, commands [][]string) error {
+	for i, argv := range commands {
+		where := fmt.Sprintf("%s[%d]", field, i)
+		if len(argv) == 0 {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   where,
+				Message: "the command has no argv, and a command with no program to run produces no manifest",
+			}
+		}
+		if strings.TrimSpace(argv[0]) == "" {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   where,
+				Message: "the command's program is empty",
+			}
 		}
 	}
 	return nil

@@ -363,6 +363,17 @@ type ProfileSettings struct {
 	// RegistryDefaults says the same of the default cli-registry
 	// directory, against the settings' cli_registry.defaults.
 	RegistryDefaults *bool `json:"cli_registry_defaults,omitempty"`
+	// CLIRegistryCommands are the commands whose standard output is this
+	// profile's cli-registry manifests. An omitted key inherits the
+	// nearest base's list, then the settings' cli_registry.commands; an
+	// explicit empty list runs none; a list replaces the inherited one
+	// whole. Commands never concatenate across a profile boundary, the
+	// way permission rules never do.
+	CLIRegistryCommands [][]string `json:"cli_registry_commands,omitzero"`
+	// FeedsCommands are the commands whose standard output is this
+	// profile's feed manifests, inherited and replaced the way
+	// cli_registry_commands are.
+	FeedsCommands [][]string `json:"feeds_commands,omitzero"`
 	// PromptAppendFile is the file whose text the profile appends to the
 	// profile section, in place of the inline prompt_append. The two are
 	// mutually exclusive, and the path answers to the same directory the
@@ -677,6 +688,13 @@ type CLIRegistry struct {
 	// directory; a path that starts with ~/ is under the home directory
 	// instead.
 	Paths []string `json:"paths,omitempty"`
+	// Commands are the commands that print a cli-registry manifest to
+	// their standard output. They run once, when the session is built, in
+	// the order they are named, beside the manifests the paths hold: a
+	// command's output is a manifest in JSON, and the same checks apply to
+	// it. A command that exits non-zero, or whose output does not load,
+	// fails the build and is named by its own argv.
+	Commands [][]string `json:"commands,omitempty"`
 	// Defaults says whether the manifests in poo's default cli-registry
 	// directory load beside the paths. They load when the key is absent
 	// or true; a false turns them off, so a binary or a test runs with
@@ -690,6 +708,9 @@ type Feeds struct {
 	// working directory; a path that starts with ~/ is under the home
 	// directory instead.
 	Paths []string `json:"paths,omitempty"`
+	// Commands are the commands that print a feed manifest to their
+	// standard output, run and checked the way cli_registry.commands are.
+	Commands [][]string `json:"commands,omitempty"`
 	// Defaults says whether the manifests in poo's default feeds
 	// directory load beside the paths. They load when the key is absent
 	// or true; a false turns them off, so a binary or a test runs with
