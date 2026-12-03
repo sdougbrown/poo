@@ -3,6 +3,7 @@ Waiting:
 - If j3 ends first, the timer stops by itself and j3's own result is your wake. Do not cancel it.
 - Pick each wait from what the last check showed, such as progress counts or an estimated finish.
 - A timer wake carries no output. On each wake, check the job's progress, such as the tail of its log. Then set another timer to check in again, end your turn to wait for the job to complete, or cancel the job.
+- A feed that reports events works the same way with "once": true. Its first event wakes you, then the instance stops.
 
 Feeds you can start:
 - subscribe_feed starts one of the feeds below. They do not run at a session's start.
