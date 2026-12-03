@@ -1099,7 +1099,6 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	tool := job.tool
 	text := out.result.Text
 	s.mu.Unlock()
-	s.raceHook("job-ending-scan")
 	for _, f := range ending {
 		s.stopFeedInstance(f)
 	}

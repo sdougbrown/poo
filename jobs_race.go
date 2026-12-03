@@ -61,11 +61,6 @@ type JobRaceHooks struct {
 	// BeforeFaultDelivery is called when a fault report is taken for
 	// delivery, before the report is re-rendered and written.
 	BeforeFaultDelivery func()
-	// AfterJobEndingScan is called after a job's end collected the feed
-	// instances that stop with it, and before they are stopped. The
-	// collection is final when the hook runs, so a test that holds a
-	// subscription record in flight knows the scan counted it.
-	AfterJobEndingScan func()
 }
 
 // WaitForResult blocks until a job result is queued, and reports that
@@ -139,10 +134,6 @@ func (s *Session) raceHook(name string) {
 	case "fault-delivery":
 		if hooks.BeforeFaultDelivery != nil {
 			hooks.BeforeFaultDelivery()
-		}
-	case "job-ending-scan":
-		if hooks.AfterJobEndingScan != nil {
-			hooks.AfterJobEndingScan()
 		}
 	}
 }
