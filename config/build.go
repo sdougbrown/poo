@@ -1256,7 +1256,7 @@ func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*fee
 	if err := checkCommands("feeds.commands", commands); err != nil {
 		return nil, nil, fromDefaultsOnly, err
 	}
-	printed, err := runManifestCommands("feeds", commands)
+	printed, err := runManifestCommands(commands)
 	if err != nil {
 		return nil, nil, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
@@ -1265,14 +1265,13 @@ func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*fee
 			Err:     err,
 		}
 	}
-	defer printed.Close()
 	// A command is a source the operator named, so the default directory is
 	// not the only one: a failure that would say "the default directory" says
 	// the settings instead.
-	if len(printed.files) > 0 {
+	if len(printed) > 0 {
 		fromDefaultsOnly = false
 	}
-	if len(paths) == 0 && len(printed.files) == 0 {
+	if len(paths) == 0 && len(printed) == 0 {
 		return nil, nil, fromDefaultsOnly, nil
 	}
 	resolved, err := againstDir(paths, workingDir)
@@ -1285,12 +1284,11 @@ func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*fee
 		}
 	}
 	userDir, _ := defaultManifestDir("feeds")
-	set, warnings, err := feed.LoadFrom(userDir, append(resolved, printed.files...)...)
+	set, warnings, err := feed.LoadFromSources(userDir, append(pathSources(resolved), printed...)...)
 	if err != nil {
-		err, fromCommand := printed.attribute(err)
 		field := "feeds.paths"
 		message := "the feeds do not load"
-		if fromCommand {
+		if errorFromCommand(err, printed) {
 			field, message = "feeds.commands", "a command's feed manifest does not load"
 		}
 		return nil, nil, fromDefaultsOnly, &Error{
@@ -1345,7 +1343,7 @@ func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool) (*
 	if err := checkCommands("cli_registry.commands", commands); err != nil {
 		return nil, fromDefaultsOnly, err
 	}
-	printed, err := runManifestCommands("cli_registry", commands)
+	printed, err := runManifestCommands(commands)
 	if err != nil {
 		return nil, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
@@ -1354,11 +1352,10 @@ func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool) (*
 			Err:     err,
 		}
 	}
-	defer printed.Close()
-	if len(printed.files) > 0 {
+	if len(printed) > 0 {
 		fromDefaultsOnly = false
 	}
-	if len(paths) == 0 && len(printed.files) == 0 {
+	if len(paths) == 0 && len(printed) == 0 {
 		return nil, fromDefaultsOnly, nil
 	}
 	resolved, err := againstDir(paths, workingDir)
@@ -1370,12 +1367,11 @@ func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool) (*
 			Err:     err,
 		}
 	}
-	catalog, err := cli.Load(append(resolved, printed.files...)...)
+	catalog, err := cli.LoadSources(append(pathSources(resolved), printed...)...)
 	if err != nil {
-		err, fromCommand := printed.attribute(err)
 		field := "cli_registry.paths"
 		message := "the cli registry does not load"
-		if fromCommand {
+		if errorFromCommand(err, printed) {
 			field, message = "cli_registry.commands", "a command's cli registry manifest does not load"
 		}
 		return nil, fromDefaultsOnly, &Error{

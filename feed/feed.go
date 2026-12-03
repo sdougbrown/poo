@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -250,9 +251,30 @@ func Load(paths ...string) (*Set, error) {
 // names nothing there trusts no file, and a user directory it never reads
 // cannot fail it.
 func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
-	files, err := manifest.Discover(paths...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("feed manifests: %w", err)
+	sources := make([]cliregistry.Source, len(paths))
+	for i, path := range paths {
+		sources[i] = cliregistry.Source{Path: path}
+	}
+	return LoadFromSources(userDir, sources...)
+}
+
+// LoadFromSources reads feed manifests from on-disk Path sources and in-memory
+// Data/Reader sources, enforcing view-feed provenance against userDir: only
+// files discovered inside userDir may declare view-targeted feeds.
+func LoadFromSources(userDir string, sources ...cliregistry.Source) (*Set, []string, error) {
+	var paths []string
+	for _, src := range sources {
+		if src.Path != "" {
+			paths = append(paths, src.Path)
+		}
+	}
+	var files []string
+	if len(paths) > 0 {
+		var err error
+		files, err = manifest.Discover(paths...)
+		if err != nil {
+			return nil, nil, fmt.Errorf("feed manifests: %w", err)
+		}
 	}
 	userSet := map[string]bool{}
 	if userDir != "" && namesUserDir(files, userDir) {
@@ -264,7 +286,54 @@ func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
 			userSet[f] = true
 		}
 	}
-	return loadFiles(files, func(file string) bool { return userSet[file] })
+	defined := map[string]string{}
+	var specs []Spec
+	var warnings []string
+	addSpecs := func(sourceName string, fileTrusted bool, sourceSpecs []Spec) error {
+		for _, spec := range sourceSpecs {
+			if !fileTrusted && spec.TargetsView() {
+				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, sourceName))
+				continue
+			}
+			if first, dup := defined[spec.Name]; dup {
+				return fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, sourceName)
+			}
+			defined[spec.Name] = sourceName
+			specs = append(specs, spec)
+		}
+		return nil
+	}
+	for _, file := range files {
+		fileSpecs, err := readFile(file)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := addSpecs(file, userSet[file], fileSpecs); err != nil {
+			return nil, nil, err
+		}
+	}
+	for _, src := range sources {
+		if src.Path != "" {
+			continue
+		}
+		data := src.Data
+		if src.Reader != nil {
+			b, err := io.ReadAll(src.Reader)
+			if err != nil {
+				return nil, nil, fmt.Errorf("feed manifest %s: %w", src.Name, err)
+			}
+			data = b
+		}
+		srcSpecs, err := readBytes(src.Name, data)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := addSpecs(src.Name, false, srcSpecs); err != nil {
+			return nil, nil, err
+		}
+	}
+	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
+	return &Set{specs: specs}, warnings, nil
 }
 
 // loadFiles reads and validates the manifests in files. A view-targeted entry
@@ -394,23 +463,28 @@ func readFile(path string) ([]Spec, error) {
 	if err != nil {
 		return nil, fmt.Errorf("feed manifest %s: %w", path, err)
 	}
+	return readBytes(path, data)
+}
+
+// readBytes decodes and validates one manifest body labelled by name.
+func readBytes(name string, data []byte) ([]Spec, error) {
 	var env envelope
 	// Decode rejects unknown fields and duplicate keys, and names the
-	// file in its failures.
-	if err := manifest.Decode(path, data, &env); err != nil {
+	// source in its failures.
+	if err := manifest.Decode(name, data, &env); err != nil {
 		return nil, fmt.Errorf("feed manifest: %w", err)
 	}
 	if env.Version != manifestVersion {
-		return nil, fmt.Errorf("feed manifest %s: unsupported version %d, want %d", path, env.Version, manifestVersion)
+		return nil, fmt.Errorf("feed manifest %s: unsupported version %d, want %d", name, env.Version, manifestVersion)
 	}
 	names := make([]string, 0, len(env.Feeds))
-	for name := range env.Feeds {
-		names = append(names, name)
+	for feedName := range env.Feeds {
+		names = append(names, feedName)
 	}
 	sort.Strings(names)
 	specs := make([]Spec, 0, len(names))
-	for _, name := range names {
-		spec, err := readFeed(path, name, env.Feeds[name])
+	for _, feedName := range names {
+		spec, err := readFeed(name, feedName, env.Feeds[feedName])
 		if err != nil {
 			return nil, err
 		}
