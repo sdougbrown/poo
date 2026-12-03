@@ -1632,7 +1632,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			// unsubscribe is on its way, its context never runs, and the
 			// call reports the instance it did not start.
 			if job, ok := s.jobs[f.end.untilJob]; f.end.untilJob != "" && ok && job.ended {
-				stillbornErr = fmt.Errorf("the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", f.end.untilJob)
+				stillbornErr = InvalidArgsf("%s: the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", SubscribeFeedToolName, f.end.untilJob)
 				writeUnsub = !f.letGo
 				f.letGo = true
 				f.ending = true
