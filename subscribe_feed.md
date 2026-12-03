@@ -1,7 +1,15 @@
+Waiting:
+- To check on a running job before it ends, subscribe the timer feed with once and until_job. For example, {"feed": "timer", "scope": {"schedule": "10m"}, "once": true, "until_job": "j3"} wakes you once in 10 minutes, unless j3 ends first.
+- If j3 ends first, the timer stops by itself and j3's own result is your wake. Do not cancel it.
+- Pick each wait from what the last check showed, such as progress counts or an estimated finish.
+- A timer wake carries no output. On each wake, check the job's progress, such as the tail of its log. Then set another timer to check in again, end your turn to wait for the job to complete, or cancel the job.
+
 Feeds you can start:
 - subscribe_feed starts one of the feeds below. They do not run at a session's start.
 - The jobs tool lists the instance you started, and cancel_job stops it.
-- Subscribing the same feed and scope again reaches the instance that is already there.
+- Subscribing the same feed, scope and end condition again reaches the instance that is already there.
+- A call sets "once": true to stop the instance after its first input, or "until_job" to stop it when that job ends.
+- The end condition belongs to the instance: the same feed and scope under another condition is another instance.
 - A session runs at most {{.MaxInstances}} feed instances at once. A new one beyond that is refused: stop one with cancel_job first.
 - A feed whose filter failed is suspended, and subscribing to it again starts it again.
 - A scope says what to watch. Each field takes one string. Where the feed gives a pattern, the whole value must match it.
