@@ -46,6 +46,53 @@ const (
 	TargetView = "view"
 )
 
+// FeedTargetsFault names what a feed declaration's kind or target list
+// breaks, if anything. The zero value is a declaration that names a known
+// kind and known targets, each once; the pairing rule that judges those
+// values together is SupportedFeedTargets.
+type FeedTargetsFault int
+
+const (
+	// FeedTargetsNone is a declaration whose kind and targets are known and
+	// distinct.
+	FeedTargetsNone FeedTargetsFault = iota
+	// FeedTargetsUnknownKind is a kind that is neither KindMessages nor
+	// KindState.
+	FeedTargetsUnknownKind
+	// FeedTargetsUnknownTarget is a target that is neither TargetModel nor
+	// TargetView.
+	FeedTargetsUnknownTarget
+	// FeedTargetsDuplicateTarget is a target the same list names twice.
+	FeedTargetsDuplicateTarget
+)
+
+// CheckFeedTargets reports the first fault in a feed declaration's kind and
+// target list, with the value that carries it, so each validator names the
+// fault in its own words: the loader speaks of manifests and wants, the
+// build of the feeds a session is given. The kind is judged first, then each
+// target in list order for being known and for being new, so a list that is
+// both unknown and repeated is reported by the value that reaches the rule
+// first.
+//
+// An empty target list has no fault here: whether a declaration may leave a
+// feed unreachable is each validator's own answer.
+func CheckFeedTargets(kind string, targets []string) (FeedTargetsFault, string) {
+	switch kind {
+	case KindMessages, KindState:
+	default:
+		return FeedTargetsUnknownKind, kind
+	}
+	for i, target := range targets {
+		if target != TargetModel && target != TargetView {
+			return FeedTargetsUnknownTarget, target
+		}
+		if slices.Contains(targets[:i], target) {
+			return FeedTargetsDuplicateTarget, target
+		}
+	}
+	return FeedTargetsNone, ""
+}
+
 // SupportedFeedTargets reports whether a feed that produces kind for the
 // resolved targets is one the session runs.
 //

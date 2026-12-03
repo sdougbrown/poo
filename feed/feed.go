@@ -439,10 +439,11 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 	if kind == "" {
 		kind = KindMessages
 	}
-	switch kind {
-	case KindMessages, KindState:
-	default:
-		return Spec{}, fmt.Errorf("feed manifest %s: feed %q has a kind %q, want %q or %q", path, name, kind, KindMessages, KindState)
+	// The kind is judged here and the targets in readTarget, so a manifest
+	// that gets both wrong is named by its kind, as it always has been. With
+	// no targets to judge, the rule can only fault the kind.
+	if fault, value := scopeschema.CheckFeedTargets(kind, nil); fault == scopeschema.FeedTargetsUnknownKind {
+		return Spec{}, fmt.Errorf("feed manifest %s: feed %q has a kind %q, want %q or %q", path, name, value, KindMessages, KindState)
 	}
 	target, err := readTarget(path, name, b.Target)
 	if err != nil {
@@ -519,38 +520,38 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 	}, nil
 }
 
-// readTarget decodes a feed's target field: a single string ("model" or "view")
-// or a non-empty list of distinct targets. When omitted, target defaults to
-// ["model"].
+// readTarget decodes a feed's target field: a single string ("model" or
+// "view") or a non-empty list of distinct targets. When omitted, target
+// defaults to ["model"].
+//
+// Which targets a manifest may name is scopeschema's rule, so the values
+// answer to it here. readFeed has already judged the kind, and passes a known
+// one, which leaves the targets alone to be faulted.
 func readTarget(path, name string, raw json.RawMessage) ([]string, error) {
 	if len(raw) == 0 {
 		return []string{TargetModel}, nil
 	}
+	var target []string
 	var single string
 	if err := json.Unmarshal(raw, &single); err == nil {
-		if single != TargetModel && single != TargetView {
-			return nil, fmt.Errorf("feed manifest %s: feed %q has a target %q, want %q or %q", path, name, single, TargetModel, TargetView)
+		target = []string{single}
+	} else {
+		var list []string
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, fmt.Errorf("feed manifest %s: feed %q has an invalid target: want %q, %q, or a list of them", path, name, TargetModel, TargetView)
 		}
-		return []string{single}, nil
-	}
-	var list []string
-	if err := json.Unmarshal(raw, &list); err == nil {
 		if len(list) == 0 {
 			return nil, fmt.Errorf("feed manifest %s: feed %q has an empty target list", path, name)
 		}
-		seen := make(map[string]bool, len(list))
-		for _, item := range list {
-			if item != TargetModel && item != TargetView {
-				return nil, fmt.Errorf("feed manifest %s: feed %q has a target %q, want %q or %q", path, name, item, TargetModel, TargetView)
-			}
-			if seen[item] {
-				return nil, fmt.Errorf("feed manifest %s: feed %q lists target %q more than once", path, name, item)
-			}
-			seen[item] = true
-		}
-		return list, nil
+		target = list
 	}
-	return nil, fmt.Errorf("feed manifest %s: feed %q has an invalid target: want %q, %q, or a list of them", path, name, TargetModel, TargetView)
+	switch fault, value := scopeschema.CheckFeedTargets(KindMessages, target); fault {
+	case scopeschema.FeedTargetsUnknownTarget:
+		return nil, fmt.Errorf("feed manifest %s: feed %q has a target %q, want %q or %q", path, name, value, TargetModel, TargetView)
+	case scopeschema.FeedTargetsDuplicateTarget:
+		return nil, fmt.Errorf("feed manifest %s: feed %q lists target %q more than once", path, name, value)
+	}
+	return target, nil
 }
 
 // formatTargets formats a target list for error messages.

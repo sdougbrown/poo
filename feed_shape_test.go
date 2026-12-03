@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/feed"
+	"github.com/sdougbrown/poo/scopeschema"
 )
 
 // A feed's shape is judged twice, on either side of a boundary neither
@@ -38,13 +40,74 @@ func TestTheFeedShapeValidatorsAgree(t *testing.T) {
 		{name: "state to both", kind: "state", targets: []string{"model", "view"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			loaded := loadFeedShape(t, tc.kind, tc.targets, nil)
-			declared := declareFeedShape(t, poo.FeedSpec{Name: "inbox", Kind: tc.kind, Target: tc.targets, Run: waitingFeed})
+			loaded := loadFeedShape(t, tc.kind, tc.targets, nil) == nil
+			declared := declareFeedShape(t, poo.FeedSpec{Name: "inbox", Kind: tc.kind, Target: tc.targets, Run: waitingFeed}) == nil
 			if loaded != tc.want {
 				t.Fatalf("the manifest loader accepted the shape: %v, want %v", loaded, tc.want)
 			}
 			if declared != loaded {
 				t.Fatalf("the session declared the shape: %v, the manifest loader: %v; the two validators must agree", declared, loaded)
+			}
+		})
+	}
+}
+
+// TestTheFeedShapeValidatorsRefuseAnInvalidKindOrTarget covers the values a
+// declaration may not name at all: a kind or target neither validator knows,
+// and a target list that names one twice. A refusal is not enough here: the
+// pairing rule refuses these shapes too, so the session would refuse a feed
+// whose values it never checked. Each validator must name the fault the shared
+// rule reported, in the words its side of the boundary uses.
+//
+// Each probe is first shown to be a fault of the shared rule, so the values
+// here stay a check of both validators rather than of what this test believes
+// the kinds and targets are.
+func TestTheFeedShapeValidatorsRefuseAnInvalidKindOrTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		kind     string
+		targets  []string
+		fault    scopeschema.FeedTargetsFault
+		manifest string
+		declared string
+	}{
+		{
+			name: "an unknown kind", kind: "events", targets: []string{"model"},
+			fault: scopeschema.FeedTargetsUnknownKind, manifest: "has a kind", declared: "unknown kind",
+		},
+		{
+			name: "an unknown target", kind: "messages", targets: []string{"stderr"},
+			fault: scopeschema.FeedTargetsUnknownTarget, manifest: "has a target", declared: "unknown target",
+		},
+		{
+			name: "a target named twice", kind: "state", targets: []string{"view", "view"},
+			fault:    scopeschema.FeedTargetsDuplicateTarget,
+			manifest: `lists target "view" more than once`, declared: `lists target "view" more than once`,
+		},
+		{
+			name: "an unknown target named twice", kind: "messages", targets: []string{"stderr", "stderr"},
+			fault: scopeschema.FeedTargetsUnknownTarget, manifest: "has a target", declared: "unknown target",
+		},
+		{
+			name: "a target named twice before an unknown one", kind: "state", targets: []string{"view", "view", "stderr"},
+			fault:    scopeschema.FeedTargetsDuplicateTarget,
+			manifest: `lists target "view" more than once`, declared: `lists target "view" more than once`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if fault, _ := scopeschema.CheckFeedTargets(tc.kind, tc.targets); fault != tc.fault {
+				t.Fatalf("the shared rule no longer faults %s, so the value no longer probes a validator", tc.name)
+			}
+			if err := loadFeedShape(t, tc.kind, tc.targets, nil); err == nil {
+				t.Fatalf("the manifest loader accepted %s", tc.name)
+			} else if !strings.Contains(err.Error(), tc.manifest) {
+				t.Fatalf("the manifest loader refused %s as %q, want it to name the fault %q", tc.name, err, tc.manifest)
+			}
+			spec := poo.FeedSpec{Name: "inbox", Kind: tc.kind, Target: tc.targets, Run: waitingFeed}
+			if err := declareFeedShape(t, spec); err == nil {
+				t.Fatalf("the session accepted %s", tc.name)
+			} else if !strings.Contains(err.Error(), tc.declared) {
+				t.Fatalf("the session refused %s as %q, want it to name the fault %q", tc.name, err, tc.declared)
 			}
 		})
 	}
@@ -98,19 +161,19 @@ func TestTheFeedShapeValidatorsRefuseTheSameModelOnlyKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := poo.FeedSpec{Name: "status", Kind: poo.FeedKindState, Target: view, Run: waitingFeed}
 			tc.spec(&spec)
-			if loadFeedShape(t, "state", view, tc.manifest) {
+			if loadFeedShape(t, "state", view, tc.manifest) == nil {
 				t.Fatalf("the manifest loader accepted a state feed targeting view with %s", tc.name)
 			}
-			if declareFeedShape(t, spec) {
+			if declareFeedShape(t, spec) == nil {
 				t.Fatalf("the session accepted a state feed targeting view with %s", tc.name)
 			}
 		})
 	}
 }
 
-// loadFeedShape reports whether the manifest loader accepts a feed that
-// declares kind and targets, with extra added to its entry.
-func loadFeedShape(t *testing.T, kind string, targets []string, extra map[string]any) bool {
+// loadFeedShape loads a feed that declares kind and targets, with extra added
+// to its entry, and returns what the manifest loader made of it.
+func loadFeedShape(t *testing.T, kind string, targets []string, extra map[string]any) error {
 	t.Helper()
 	entry := map[string]any{"command": []string{"true"}}
 	if kind != "" {
@@ -134,15 +197,15 @@ func loadFeedShape(t *testing.T, kind string, targets []string, extra map[string
 		t.Fatalf("writing the manifest: %v", err)
 	}
 	_, err = feed.Load(path)
-	return err == nil
+	return err
 }
 
-// declareFeedShape reports whether the session accepts the spec.
-func declareFeedShape(t *testing.T, spec poo.FeedSpec) bool {
+// declareFeedShape returns what the session made of the spec.
+func declareFeedShape(t *testing.T, spec poo.FeedSpec) error {
 	t.Helper()
 	s, err := poo.New(testOptions(t, scripted(nil), &echoTool{}, &recordingSink{}), poo.WithFeeds(spec))
 	if s != nil {
 		t.Cleanup(func() { _ = s.Close() })
 	}
-	return err == nil
+	return err
 }

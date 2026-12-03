@@ -450,21 +450,14 @@ func checkFeeds(specs []FeedSpec) error {
 		}
 		seen[spec.Name] = true
 		kind := spec.effectiveKind()
-		switch kind {
-		case FeedKindMessages, FeedKindState:
-		default:
-			return fmt.Errorf("poo: the feed %q has an unknown kind %q", spec.Name, kind)
-		}
 		target := spec.effectiveTarget()
-		seenTargets := make(map[string]bool, len(target))
-		for _, t := range target {
-			if t != FeedTargetModel && t != FeedTargetView {
-				return fmt.Errorf("poo: the feed %q has an unknown target %q", spec.Name, t)
-			}
-			if seenTargets[t] {
-				return fmt.Errorf("poo: the feed %q lists target %q more than once", spec.Name, t)
-			}
-			seenTargets[t] = true
+		switch fault, value := scopeschema.CheckFeedTargets(kind, target); fault {
+		case scopeschema.FeedTargetsUnknownKind:
+			return fmt.Errorf("poo: the feed %q has an unknown kind %q", spec.Name, value)
+		case scopeschema.FeedTargetsUnknownTarget:
+			return fmt.Errorf("poo: the feed %q has an unknown target %q", spec.Name, value)
+		case scopeschema.FeedTargetsDuplicateTarget:
+			return fmt.Errorf("poo: the feed %q lists target %q more than once", spec.Name, value)
 		}
 		if !scopeschema.SupportedFeedTargets(kind, target) {
 			return fmt.Errorf("poo: the feed %q: kind %q with target %v is not supported yet", spec.Name, kind, target)
