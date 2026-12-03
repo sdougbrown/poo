@@ -27,6 +27,10 @@ type Policy struct {
 	// may be the slow party there, so the budget is deeper than the other
 	// retryable kinds'. Zero means the same as Attempts.
 	NetworkAttempts int
+	// RateLimitAttempts is the attempt budget for transient rate limits
+	// (HTTP 429). A deeper budget lets concurrent bursts clear before the
+	// run gives up. Zero means the same as Attempts.
+	RateLimitAttempts int
 	// Backoff holds the wait before attempt two and the ones after it,
 	// doubling along the list. The last entry serves every later attempt.
 	Backoff []time.Duration
@@ -35,14 +39,14 @@ type Policy struct {
 	MaxRetryAfter time.Duration
 }
 
-// DefaultPolicy is the plan's policy: three attempts for the failures an
-// endpoint answered, six for the network failures it never did, a backoff
-// that starts at one second and doubles, and a wait of thirty seconds at
-// the most.
+// DefaultPolicy is the plan's policy: three attempts for server failures,
+// six for network failures and transient rate limits, a backoff that starts
+// at one second and doubles, and a Retry-After cap of MaxRetryAfter.
 func DefaultPolicy() Policy {
 	return Policy{
-		Attempts:        3,
-		NetworkAttempts: 6,
+		Attempts:          3,
+		NetworkAttempts:   6,
+		RateLimitAttempts: 6,
 		Backoff: []time.Duration{
 			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
 		},
@@ -52,15 +56,16 @@ func DefaultPolicy() Policy {
 
 // With returns the policy with the model's retry override applied. A nil
 // override keeps the plan's own. A zero field keeps the plan's value for
-// it, except that naming attempts alone pins the network budget to it
-// too: an operator who asks for one attempt per request means one, not
-// six for the failures the endpoint never answered.
+// it, except that naming attempts alone pins the network and rate-limit
+// budgets to it too: an operator who asks for one attempt per request
+// means one, not six.
 func (p Policy) With(retry *poo.Retry) Policy {
 	if retry == nil {
 		return p
 	}
 	if retry.Attempts > 0 {
 		p.Attempts = retry.Attempts
+		p.RateLimitAttempts = retry.Attempts
 	}
 	switch {
 	case retry.NetworkAttempts > 0:
@@ -87,8 +92,17 @@ func (p Policy) With(retry *poo.Retry) Policy {
 func (p Policy) Delay(attempt int, err error) (time.Duration, bool) {
 	budget := p.Attempts
 	var pe *poo.ProviderError
-	if errors.As(err, &pe) && pe.Kind == poo.ProviderKindNetwork && p.NetworkAttempts > 0 {
-		budget = p.NetworkAttempts
+	if errors.As(err, &pe) {
+		switch pe.Kind {
+		case poo.ProviderKindNetwork:
+			if p.NetworkAttempts > 0 {
+				budget = p.NetworkAttempts
+			}
+		case poo.ProviderKindRateLimited:
+			if p.RateLimitAttempts > 0 {
+				budget = p.RateLimitAttempts
+			}
+		}
 	}
 	if attempt >= budget {
 		return 0, false
@@ -97,7 +111,7 @@ func (p Policy) Delay(attempt int, err error) (time.Duration, bool) {
 		return 0, false
 	}
 	// The failure's own rule decides. A rate limit is worth another attempt
-	// only when the endpoint asked for a wait of thirty seconds or less. A
+	// only when the endpoint asked for a wait of MaxRetryAfter or less. A
 	// server failure and a network failure always are worth one, and a
 	// rejection never is.
 	if !pe.Retryable() {

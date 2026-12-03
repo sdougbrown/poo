@@ -91,7 +91,7 @@ func (e *ProviderError) Error() string {
 // Retryable reports whether the failure is worth retrying.
 //
 // The plan's rule: a rate limit is worth another attempt only when the
-// endpoint asked for a wait of thirty seconds or less, and a wait of
+// endpoint asked for a wait of MaxRetryAfter or less, and a wait of
 // none means it asked for no wait at all. A server failure and a network
 // failure always are. A rejection is not: the same request would be
 // refused again.
@@ -114,4 +114,4 @@ func (e *ProviderError) Retryable() bool {
 // A limit that asks for longer is a provider limit, not a transient
 // failure: the run settles and a later run may succeed. The transport's
 // retry budget consumes this limit.
-const MaxRetryAfter = 30 * time.Second
+const MaxRetryAfter = 60 * time.Second

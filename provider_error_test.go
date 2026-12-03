@@ -41,13 +41,13 @@ func TestTheRetryRuleFollowsThePlan(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "a rate limit with a wait of exactly thirty seconds is retryable",
-			err:  &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: 30 * time.Second},
+			name: "a rate limit with a wait of exactly MaxRetryAfter is retryable",
+			err:  &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: poo.MaxRetryAfter},
 			want: true,
 		},
 		{
 			name: "a rate limit with a long wait is not retryable",
-			err:  &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: 31 * time.Second},
+			err:  &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: poo.MaxRetryAfter + time.Second},
 			want: false,
 		},
 		{
