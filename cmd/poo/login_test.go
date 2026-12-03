@@ -998,6 +998,7 @@ func TestThePickerTakesTheNumberOfASignIn(t *testing.T) {
 		{"5\n", opencode.Provider.ID},
 		{"6\n", typesafe.Provider.ID},
 		{"7\n", subq.Provider.ID},
+		{"8\n", zai.Provider.ID},
 	} {
 		t.Run(c.want, func(t *testing.T) {
 			var o loginOptions
@@ -1020,7 +1021,7 @@ func TestThePickerRefusesWhatIsNotASignIn(t *testing.T) {
 		input string
 		want  string
 	}{
-		{"8\n", "that is not one of the sign-ins"},
+		{"9\n", "that is not one of the sign-ins"},
 		{"0\n", "that is not one of the sign-ins"},
 		{"abc\n", "that is not one of the sign-ins"},
 		{"", "nothing was chosen"},

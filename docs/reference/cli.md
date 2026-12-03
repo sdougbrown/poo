@@ -223,6 +223,7 @@ Sign in to a provider and store the credential in `auth_file` (or poo's default 
 - `opencode` — OpenCode (API key)
 - `typesafe` — TypeSafe (API key)
 - `subq` — SubQ (API key)
+- `zai` — Z.ai (API key)
 
 A bare `poo login` presents the provider list interactively.
 

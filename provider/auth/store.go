@@ -74,6 +74,11 @@ const (
 	// one and the Responses one.
 	ProviderSubq = "subq"
 
+	// ProviderZai is the provider id the Z.ai key is stored under. One
+	// key serves all three of the provider's endpoints: the coding plan's
+	// Chat Completions base, the Responses base, and the Messages base.
+	ProviderZai = "zai"
+
 	// DefaultTokenURL is the endpoint pi trades a Codex refresh token at.
 	DefaultTokenURL = "https://auth.openai.com/oauth/token"
 

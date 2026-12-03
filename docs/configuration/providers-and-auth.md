@@ -1,6 +1,6 @@
 ---
 title: Providers & Auth
-description: Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ), custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
+description: Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
 ---
 
 # Providers & Auth
@@ -80,6 +80,9 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | `typesafe` | `poo login typesafe` | Key / `TYPESAFE_API_KEY` | Decisions (`ops: [systemone]`) | No |
 | `subq` | `poo login subq` | Key / `SUBQ_API_KEY` | `chat_completions`; Decisions (`ops: [systemone]`) | No |
 | `subq-responses` | `poo login subq` | Key / `SUBQ_API_KEY` | `responses` | No |
+| `zai` | `poo login zai` | Key / `ZAI_API_KEY` | `chat_completions` | No |
+| `zai-responses` | `poo login zai` | Key / `ZAI_API_KEY` | `responses` | No |
+| `zai-anthropic` | `poo login zai` | Key / `ZAI_API_KEY` | `anthropic_messages` | No |
 
 ::: tip Key input security
 Key-based `poo login <provider>` flows prompt interactively (with hidden input) or read a single line from `stdin`. There is no `--key` flag, keeping secrets out of shell history and process lists.
@@ -262,6 +265,31 @@ Both endpoints declare `skip_probe: true`. The model list cannot say which model
 A literal `api_key` in settings resolves per endpoint name, so write it under both `subq` and `subq-responses` if you use one. `poo login subq` and `SUBQ_API_KEY` need neither.
 
 SubQ's Conversations and Files APIs store history and documents on its side. `poo` keeps its own [session log](/operations/sessions-and-durability), so it uses neither.
+
+### Z.ai (`zai`, `zai-responses`, `zai-anthropic`)
+
+```sh
+poo login zai
+```
+
+`poo login zai` stores a Z.ai API key (`ZAI_API_KEY`) for the GLM Coding Plan. One key reaches all three endpoints, which are declared three times because the plan serves each wire API at its own base:
+
+- **`zai`** speaks Chat Completions at `https://api.z.ai/api/coding/paas/v4` and serves the plan's three models: `glm-5.4`, `glm-5.3`, and `glm-5.3-flash`.
+- **`zai-responses`** speaks the Responses API at `https://api.z.ai/api/v1`. It is stateless: `poo` sends the whole history with `store: false`, so Z.ai keeps no conversation on its side.
+- **`zai-anthropic`** speaks the Messages API at `https://api.z.ai/api/anthropic/v1`, where the Messages transport completes the `/messages` join the same way it does for the OpenCode endpoints.
+
+```yaml
+roles:
+  chat: zai/glm-5.4
+  # The same model over the Messages API:
+  # chat: zai-anthropic/glm-5.4
+```
+
+The three models serve chat turns and no decision questions. GLM-5.4 and GLM-5.3-Flash read images; GLM-5.3 is text-only. All three think before they answer, and the thinking depth is the request's `reasoning_effort`, whose levels are `low`, `high`, and `max`; asking for `off` sends `low`, the quietest the API allows. The temperature is free within the API's own `[0, 1]` range, so poo sends the sampling the settings ask for, and there is no quirk and no family rule: the record carries the models whole.
+
+All three endpoints declare `skip_probe: true`: the model list answers only to a plan key, and it cannot say which API a model speaks, so the record lists what the plan serves. To reach a model Z.ai ships after this release, declare it under `models` on the `zai` endpoint with its fields.
+
+A literal `api_key` in settings resolves per endpoint name, so write it under each `zai` endpoint you use. `poo login zai` and `ZAI_API_KEY` need neither.
 
 ## Custom Endpoints
 
