@@ -231,14 +231,22 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 		s.mu.Unlock()
 		return
 	}
-	if owner.repeats == nil {
-		owner.repeats = newRepeatCounter()
+	// A nested call is the script's work, not the model's, so it never
+	// joins the doom loop's counters: a script that polls the same
+	// source is bounded by its own step and time limits, and counting
+	// its calls would refuse it for doing what it was written to do.
+	// Skipping the count leaves the model's streak and its gap untouched
+	// between two model-made calls.
+	if p.parent == "" {
+		if owner.repeats == nil {
+			owner.repeats = newRepeatCounter()
+		}
+		if s.repeatCounts == nil {
+			s.repeatCounts = map[string]repeatCounts{}
+		}
+		s.repeatCounts[p.handle] = owner.repeats.count(p.call.Name, exact, near)
+		s.repeatOrder = append(s.repeatOrder, p.handle)
 	}
-	if s.repeatCounts == nil {
-		s.repeatCounts = map[string]repeatCounts{}
-	}
-	s.repeatCounts[p.handle] = owner.repeats.count(p.call.Name, exact, near)
-	s.repeatOrder = append(s.repeatOrder, p.handle)
 	owner.permissionHandle, owner.permissionTool = p.handle, p.call.Name
 	s.mu.Unlock()
 	decision := Allow()

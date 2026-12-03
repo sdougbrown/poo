@@ -107,7 +107,7 @@ permission:
 
 ## Doom-Loop Detection
 
-The core tracks consecutive repeats of tool calls and hands the counts to the permission policy before rules are checked:
+The core tracks consecutive repeats of tool calls and hands the counts to the permission policy before rules are checked. Only the calls the model makes are counted. A call a tool makes through the nested seam is bounded by that tool's own limits, and it leaves the counters alone.
 
 ```yaml
 permission:

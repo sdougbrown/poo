@@ -150,6 +150,11 @@ func (s *Session) resetRepeats(owner *callOwner, handle string) {
 	if owner == nil || owner.run == nil || s.run != owner.run || owner.sealed || owner.committed || owner.permissionHandle != handle || owner.repeats == nil {
 		return
 	}
+	// A nested call never joined the counters, so allowing one must not
+	// clear the model's streak either.
+	if s.resultMeta[handle].parent != "" {
+		return
+	}
 	owner.repeats.reset(owner.permissionTool)
 }
 
