@@ -65,7 +65,9 @@ func theTools() map[string]config.ToolFactory {
 		"write":    func(config.ToolOptions) poo.Tool { return write.New() },
 		"codemode": func(config.ToolOptions) poo.Tool { return toolcodemode.New(stubEngine{}) },
 		"fetch":    func(config.ToolOptions) poo.Tool { return fetchtool.New() },
-		"wake":     func(opts config.ToolOptions) poo.Tool { return wake.New(wake.WithExecutor(opts.Executor)) },
+		"wake": func(opts config.ToolOptions) poo.Tool {
+			return wake.New(wake.WithExecutor(opts.Executor), wake.WithScrub(opts.Scrub))
+		},
 		"call_cli": func(opts config.ToolOptions) poo.Tool {
 			return cliregistry.NewCall(opts.Registry).WithSearch(opts.Search).WithExecutor(opts.Executor)
 		},

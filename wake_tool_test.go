@@ -55,10 +55,9 @@ func TestAJobCallSeesTheSessionsJobs(t *testing.T) {
 	}
 }
 
-// TestAWakeResultIsWrappedAsOutsideData covers the model-facing wrapper:
-// a result from the wake tool reads as outside data whose source is the
-// wake, with the job id and outcome.
-func TestAWakeResultIsWrappedAsOutsideData(t *testing.T) {
+// TestAWakeNamedToolWithoutTheInterfaceGetsTheJobWrap covers the
+// wrapper's key: a tool merely named wake does not change the markup.
+func TestAWakeNamedToolWithoutTheInterfaceGetsTheJobWrap(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{{
 			CallID:    "call_1",
@@ -95,11 +94,11 @@ func TestAWakeResultIsWrappedAsOutsideData(t *testing.T) {
 
 	var got string
 	for _, m := range sink.messages() {
-		if m.Origin == poo.OriginJob && strings.Contains(m.Content[0].Text, `source="wake"`) {
+		if m.Origin == poo.OriginJob && strings.Contains(m.Content[0].Text, `<job `) {
 			got = m.Content[0].Text
 		}
 	}
-	want := `<outside source="wake" id="j1" outcome="ok">the wake payload</outside>`
+	want := `<job id="j1" tool="wake" outcome="ok">the wake payload</job>`
 	if got != want {
 		t.Errorf("the delivered result is %q, want %q", got, want)
 	}

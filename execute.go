@@ -1620,9 +1620,9 @@ const FinishToolName = "finish"
 
 // WakeToolName is the name the opt-in one-shot wake tool is called by.
 //
-// The core does not build the tool either: a consumer links poo/tool/wake
-// and offers it through a profile. The core recognizes a wake's result by
-// this name and wraps it as outside data from a wake.
+// The core does not build the tool: a consumer links poo/tool/wake and
+// offers it through a profile. The wake's prepared value names its
+// outside source, so the result wrapper does not key on this name.
 const WakeToolName = "wake"
 
 // FinishResult is implemented by a prepared call that carries a typed

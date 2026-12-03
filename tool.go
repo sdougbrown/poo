@@ -373,6 +373,16 @@ type BackgroundReceipter interface {
 	BackgroundReceipt(jobID string) string
 }
 
+// BackgroundOutsideSource is implemented by a prepared call whose result
+// is outside data from a named source rather than a finished job.
+//
+// The core wraps the delivered result as <outside source="..."> instead
+// of <job>. An empty source leaves the job wrapper in place.
+type BackgroundOutsideSource interface {
+	// BackgroundOutsideSource names the outside source of the result.
+	BackgroundOutsideSource() string
+}
+
 // BackgroundableCaller is implemented by a tool whose running call can
 // finish under a job without restarting the process, so the core may
 // move the call into a session job while it runs.

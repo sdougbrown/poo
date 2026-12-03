@@ -148,6 +148,33 @@ func TestWakeThenRunsAndReturnsItsOutput(t *testing.T) {
 	}
 }
 
+// TestWakeThenChildIsScrubbed covers the child environment: the same
+// scrub rules bash uses remove a named variable before `then` runs.
+func TestWakeThenChildIsScrubbed(t *testing.T) {
+	executor := &fakeExecutor{output: "ok\n"}
+	tool := wake.New(
+		wake.WithExecutor(executor),
+		wake.WithScrub(exec.Scrub{Names: []string{"POO_TEST_WAKE_SECRET"}}),
+		wake.WithTimer(immediate),
+	)
+	p := prepare(t, tool, `{"after_s":1,"then":"env"}`)
+	env := poo.ToolEnv{Env: []string{
+		"POO_TEST_WAKE_SECRET=super-secret-value",
+		"KEEP=yes",
+	}}
+
+	if _, err := tool.Call(context.Background(), p, env); err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	childEnv := strings.Join(executor.command().Env, "\n")
+	if strings.Contains(childEnv, "POO_TEST_WAKE_SECRET") {
+		t.Errorf("the scrubbed variable reached the child: %q", childEnv)
+	}
+	if !strings.Contains(childEnv, "KEEP=yes") {
+		t.Errorf("the rest of the environment was dropped: %q", childEnv)
+	}
+}
+
 // TestWakeThenReportsANonZeroExit covers the failure policy: a command
 // that exits non-zero returns its output and the code, not an error.
 func TestWakeThenReportsANonZeroExit(t *testing.T) {

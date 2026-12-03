@@ -32,6 +32,10 @@ const (
 	// much before the new bytes a poll re-reads so a match that spans
 	// the boundary is not missed.
 	tailScanBytes = 64 * 1024
+	// pollWindowBytes is the most a poll reads: the overlap before the
+	// old offset plus the new bytes. A file that grew further is scanned
+	// only over its recent window.
+	pollWindowBytes = 2 * tailScanBytes
 )
 
 // The notes a watch payload starts with.
@@ -120,19 +124,29 @@ func (w *watcher) poll() (bool, []byte, error) {
 	if size <= w.offset {
 		return false, nil, nil
 	}
-	start := w.offset - tailScanBytes
+	oldOffset := w.offset
+	start := oldOffset - tailScanBytes
 	if start < 0 {
 		start = 0
+	}
+	// A file that grew past the window is scanned only over its recent
+	// tail. The skipped middle is not required; the offset advances to
+	// the size so the next poll starts from there.
+	if size-start > pollWindowBytes {
+		start = size - pollWindowBytes
 	}
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return false, nil, err
 	}
-	data, err := io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, size-start))
 	if err != nil {
 		return false, nil, err
 	}
-	newStart := int(w.offset - start)
-	w.offset = start + int64(len(data))
+	newStart := int(oldOffset - start)
+	if newStart < 0 {
+		newStart = 0
+	}
+	w.offset = size
 	if newStart >= len(data) {
 		return false, nil, nil
 	}

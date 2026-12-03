@@ -44,6 +44,8 @@ const (
 type Tool struct {
 	// Executor runs `then`. Nil means the local executor.
 	Executor exec.Executor
+	// Scrub describes the environment the `then` child gets.
+	Scrub exec.Scrub
 	// after is the timer the wait blocks on. Nil means time.After.
 	after func(time.Duration) <-chan time.Time
 	// poll is the ticker a file watch polls on. Nil means time.After.
@@ -56,6 +58,11 @@ type Option func(*Tool)
 // WithExecutor gives the tool the executor its command runs through.
 func WithExecutor(e exec.Executor) Option {
 	return func(t *Tool) { t.Executor = e }
+}
+
+// WithScrub gives the tool the rules for the child environment.
+func WithScrub(scrub exec.Scrub) Option {
+	return func(t *Tool) { t.Scrub = scrub }
 }
 
 // WithTimer replaces the tool's timer.
@@ -378,7 +385,7 @@ func (t *Tool) runThen(ctx context.Context, command string, env poo.ToolEnv) poo
 	proc, err := executor.Start(runCtx, exec.Command{
 		Argv: []string{"/bin/bash", "-c", command},
 		Dir:  env.WorkingDir,
-		Env:  env.Env,
+		Env:  exec.ScrubEnv(env.Env, t.Scrub),
 	}, buf)
 	if err != nil {
 		switch {
@@ -527,6 +534,9 @@ func (p *prepared) AskSummary() string {
 	}
 	return p.Summary()
 }
+
+// BackgroundOutsideSource names the wake as the source of its result.
+func (p *prepared) BackgroundOutsideSource() string { return "wake" }
 
 // CanonicalKey returns the call's prepared input.
 //

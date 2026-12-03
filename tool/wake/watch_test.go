@@ -131,6 +131,68 @@ func TestWatchFiresAfterAPollMatches(t *testing.T) {
 	}
 }
 
+// TestWatchPollFindsAMatchInTheRecentWindow covers the bounded poll: a
+// file that grew past the read window is scanned over its recent tail,
+// and a match there still fires.
+func TestWatchPollFindsAMatchInTheRecentWindow(t *testing.T) {
+	dir := t.TempDir()
+	logPath := writeLog(t, dir, "start\n")
+	env := poo.PrepareEnv{WorkingDir: dir}
+
+	ticks := make(chan time.Time, 1)
+	polled := make(chan struct{}, 1)
+	var once sync.Once
+	tool := wake.New(
+		wake.WithTimer(neverTimer),
+		wake.WithPoll(func(time.Duration) <-chan time.Time {
+			once.Do(func() { polled <- struct{}{} })
+			return ticks
+		}),
+	)
+	p := prepareWatch(t, tool, `{"path":"app.log","pattern":"ERROR","context":0,"tail_lines":2}`, env)
+
+	type callResult struct {
+		res poo.ToolResult
+		err error
+	}
+	done := make(chan callResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() {
+		res, err := tool.Call(ctx, p, poo.ToolEnv{PrepareEnv: env})
+		done <- callResult{res: res, err: err}
+	}()
+
+	select {
+	case <-polled:
+	case <-ctx.Done():
+		t.Fatal("the watch never polled")
+	}
+	f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatalf("opening the log: %v", err)
+	}
+	// Grow the file well past 2 * tailScanBytes before the match, so
+	// only the recent window can find it.
+	if _, err := f.WriteString(strings.Repeat("filler line\n", 20000) + "ERROR recent\n"); err != nil {
+		t.Fatalf("growing the log: %v", err)
+	}
+	f.Close()
+	ticks <- time.Now()
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("calling the wake: %v", got.err)
+		}
+		if !strings.Contains(got.res.Text, "ERROR recent") {
+			t.Errorf("the recent-window match did not fire: %q", got.res.Text)
+		}
+	case <-ctx.Done():
+		t.Fatal("the watch did not fire on the recent-window match")
+	}
+}
+
 // TestWatchDeadlineWithoutAMatchReturnsTheTail covers the timer side of
 // a wake that also watches: no match before the deadline returns the
 // tail and says there was no match.

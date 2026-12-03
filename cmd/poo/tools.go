@@ -116,7 +116,7 @@ func linkedTools() map[string]config.ToolFactory {
 			return fetch.New()
 		},
 		"wake": func(opts config.ToolOptions) poo.Tool {
-			return wake.New(wake.WithExecutor(opts.Executor))
+			return wake.New(wake.WithExecutor(opts.Executor), wake.WithScrub(opts.Scrub))
 		},
 		"call_cli": func(opts config.ToolOptions) poo.Tool {
 			return cliregistry.NewCall(opts.Registry).WithSearch(opts.Search).WithSessionTools(opts.ToolNames).WithExecutor(opts.Executor)

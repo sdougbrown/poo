@@ -336,6 +336,9 @@ type jobResult struct {
 	// tool is the name of the tool the job ran, or FeedToolName for a
 	// feed's input.
 	tool string
+	// outsideSource names the source of a result that reads as outside
+	// data rather than a finished job, and is empty for a job's result.
+	outsideSource string
 	// runID identifies the run that started the job.
 	runID string
 	// outcome is how the job ended.
@@ -1122,6 +1125,10 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	runID := job.runID
 	handle := job.handle
 	tool := job.tool
+	outsideSource := ""
+	if source, ok := job.prepared.(BackgroundOutsideSource); ok {
+		outsideSource = source.BackgroundOutsideSource()
+	}
 	text := out.result.Text
 	s.mu.Unlock()
 	// The completion stays outstanding until its record is written and
@@ -1146,16 +1153,17 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	s.events.emit(EventJobEnded, payload)
 
 	s.queueJobResult(jobResult{
-		id:          inputID,
-		job:         job.id,
-		handle:      handle,
-		tool:        tool,
-		runID:       runID,
-		outcome:     jobOutcome,
-		text:        text,
-		attachments: cloneAttachments(out.result.Attachments),
-		fatal:       fatal,
-		seq:         inputSeq,
+		id:            inputID,
+		job:           job.id,
+		handle:        handle,
+		tool:          tool,
+		outsideSource: outsideSource,
+		runID:         runID,
+		outcome:       jobOutcome,
+		text:          text,
+		attachments:   cloneAttachments(out.result.Attachments),
+		fatal:         fatal,
+		seq:           inputSeq,
 	})
 }
 
@@ -1943,12 +1951,11 @@ func jobResultText(result jobResult) string {
 	if IsFeedOrigin(result.origin) {
 		return result.text
 	}
-	if result.tool == WakeToolName {
-		// A wake's result is the payload the model asked for, not a job
-		// that finished. It reads as outside data whose source is the
-		// wake.
+	if result.outsideSource != "" {
+		// The result is outside data from a named source, not a job that
+		// finished.
 		return outsideElement("outside", [][2]string{
-			{"source", "wake"},
+			{"source", result.outsideSource},
 			{"id", result.job},
 			{"outcome", string(result.outcome)},
 		}, result.text)
