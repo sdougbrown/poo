@@ -127,6 +127,8 @@ const (
 	DataSessionNotFound = "session_not_found"
 	// DataSessionLocked means another process holds the session's lock.
 	DataSessionLocked = "session_locked"
+	// DataLeaseLost means another owner took over the session's lease.
+	DataLeaseLost = "lease_lost"
 	// DataSessionExists means the store already holds that session.
 	DataSessionExists = "session_exists"
 	// DataSessionBroken means the session's store failed.

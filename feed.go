@@ -537,11 +537,12 @@ func (s *Session) indexOptionalFeeds() {
 //
 // The contexts come from the session's job context, so they are built
 // with it, after every fallible step of the construction. An optional feed
-// gets no state here: it waits for the subscribe_feed tool.
+// gets no state here: it waits for the subscribe_feed tool. Construction
+// publishes no live-state revision; declared feed rows join the single
+// opening baseline once construction finishes.
 func (s *Session) buildFeeds() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx := s.liveTxLocked()
 	for _, spec := range s.opts.Feeds {
 		if spec.Optional {
 			continue
@@ -549,12 +550,7 @@ func (s *Session) buildFeeds() {
 		f := s.newFeedState(spec, nil, feedEnd{})
 		s.feeds[string(f.origin)] = f
 		s.feedOrder = append(s.feedOrder, f)
-		// A declared feed is the session's standing work, so its row is
-		// published before its first attempt: a reader learns the feed is
-		// there even if the runner is slow to start.
-		s.stageFeedLocked(tx, f)
 	}
-	tx.commitLocked()
 }
 
 // onDemandFeed returns the spec with the idle policy a feed it declares

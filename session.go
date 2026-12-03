@@ -289,6 +289,13 @@ type Session struct {
 	// It may change between the runs, and the prompt renders again when
 	// it does.
 	promptVariant string
+	// startRecords are the records the session-start hooks' messages
+	// become, in the hooks' order.
+	//
+	// Construction holds them, and writes them once it is sure the
+	// store's lease is still held: a construction that fails leaves the
+	// store empty.
+	startRecords []Record
 	// promptText is the prompt the session's runs carry. It is rendered
 	// when the session is built and when a later change edits the prompt,
 	// so a run never renders it.
@@ -655,8 +662,10 @@ type Options struct {
 	//
 	// Every mutation is called with the session's prompt builder, in
 	// the order they were added, after the core's own sections and the
-	// tools' sections are in it. A mutation that is nil is skipped.
+	// tools' sections are in it, and before the WithPrompt edits. A
+	// mutation that is nil is skipped.
 	Prompt     []func(*prompt.Builder)
+	withPrompt []func(*prompt.Builder)
 	loadPrompt func(dir string) ([]func(*prompt.Builder), error)
 	// SessionAttach starts the subsystems a live session owns beyond
 	// its tools and feeds: the MCP servers its profile selected, say.
@@ -797,12 +806,6 @@ type Options struct {
 	// The session starts every feed when it is built, and a restored
 	// session starts them once the results it queued are on the queue.
 	Feeds []FeedSpec
-	// feedsDeferred holds the feeds' start back until the caller starts
-	// them.
-	//
-	// A restore queues the results it recovered before a feed may add an
-	// input of its own, so it defers the start and calls it itself.
-	feedsDeferred bool
 	// continuation is the plan a durable session's restore carries out,
 	// and nil when the session has no run to continue.
 	//
@@ -812,6 +815,10 @@ type Options struct {
 	// autoResume makes a restore resume the run it found before it
 	// returns.
 	autoResume bool
+	// constructionBarrier is the seam a test installs at the end of
+	// construction, after the baseline is published and before activation
+	// begins. It is nil outside tests.
+	constructionBarrier func(*Session)
 	// Logger receives the core's diagnostic messages: observer errors
 	// and overflow, candidates that arrive after the commit point, and
 	// completions that arrive after it.
@@ -823,19 +830,41 @@ type Options struct {
 	Logger *slog.Logger
 }
 
-// New builds a session.
+// New builds a session, publishes its opening baseline once as revision 1,
+// and then activates its lease watcher and declared feed producers.
 //
 // The build is transactional: a failure at any step rolls the session
-// back, and nothing is recorded. A session without a transport or
+// back, and nothing is recorded. If the store's lease is lost before
+// activation begins, New rolls back construction and returns ErrLeaseLost
+// wrapped in ErrSessionInit. A session without a transport or
 // without a context window is a typed error, because a session that
 // cannot talk to a model, or that cannot measure its context, would
 // fail later in a way that is much harder to see.
 func New(opts Options, fns ...Option) (*Session, error) {
+	opts.Prompt = slices.Clone(opts.Prompt)
+	opts.withPrompt = slices.Clone(opts.withPrompt)
 	for _, fn := range fns {
 		if fn != nil {
 			fn(&opts)
 		}
 	}
+	s, err := constructSession(opts)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.finishConstruction(baselineInfo{}); err != nil {
+		s.rollbackConstruction()
+		return nil, err
+	}
+	s.watchLease()
+	s.startFeeds()
+	return s, nil
+}
+
+// constructSession performs rollback-owned construction without publishing
+// live state or starting any feed producer, run driver, or lease watcher.
+// Both New and Restore build through it before publishing one baseline.
+func constructSession(opts Options) (*Session, error) {
 	if opts.loadPrompt != nil {
 		edits, err := opts.loadPrompt(opts.WorkingDir)
 		if err != nil {
@@ -929,15 +958,7 @@ func New(opts Options, fns ...Option) (*Session, error) {
 		if complete {
 			return
 		}
-		if s.events != nil {
-			s.events.stop()
-		}
-		if s.jobCancel != nil {
-			s.jobCancel(nil)
-		}
-		if s.attachClose != nil {
-			_ = s.attachClose()
-		}
+		s.rollbackConstruction()
 	}()
 	// The session's job context is created here, under the rollback's
 	// watch, because the attach needs a context the session owns: a
@@ -979,28 +1000,31 @@ func New(opts Options, fns ...Option) (*Session, error) {
 
 	// The prompt is assembled from the sections the core and the
 	// consumer put in the builder. The job tools are registered by
-	// now, so their own sections are in it too. It renders here, once:
-	// every value a template reads is known, so a loaded file that
-	// cannot render fails the session and not a run.
-	s.promptBuilder = buildPrompt(&s.opts)
+	// now, so their own sections are in it too. The family start
+	// warning is read between the options' own changes and the
+	// WithPrompt edits, so every start-warning source flows through
+	// StartWarnings and a consumer's override of the family section
+	// does not silence it. The prompt renders here, once: every value a
+	// template reads is known, so a loaded file that cannot render
+	// fails the session and not a run.
 	s.promptVariant = s.opts.PromptVariant
+	s.promptBuilder = buildPrompt(&s.opts, func(b *prompt.Builder) {
+		// The family guidance is a profile's opt-in, and the section
+		// rides the variant the session starts in: the family's own
+		// warning says when it cannot follow, and the session carries
+		// it for the caller that presents the session.
+		if warning, ok := prompt.FamilyWarning(b, s.promptVariant); ok {
+			s.startWarnings = []string{warning}
+		}
+	})
 	if err := s.renderPromptLocked(); err != nil {
 		return nil, &ErrSessionInit{Cause: err}
 	}
-	// The family guidance is a profile's opt-in, and the section rides
-	// the variant the session starts in: the family's own warning says
-	// when it cannot follow, and the session carries it for the caller
-	// that presents the session.
-	if warning, ok := prompt.FamilyWarning(s.promptBuilder, s.promptVariant); ok {
-		s.startWarnings = []string{warning}
-	}
 
 	// The observers start before anything can emit an event, and the
-	// bus's reporter starts with them.
+	// bus's reporter starts with them. No live-state revision is published
+	// here: finishConstruction publishes the baseline once as revision 1.
 	s.events = newEventBus(s.logger().With(slog.String("session_id", opts.SessionID)))
-	// The live state's baseline is revision 1, published before the bus
-	// takes an observer and before anything can emit or start work.
-	s.seedLiveState()
 	// The decision model is wrapped before the session-start hooks run,
 	// so a hook may ask it a question.
 	s.decider = s.wrapDecider(opts.Decider)
@@ -1011,29 +1035,85 @@ func New(opts Options, fns ...Option) (*Session, error) {
 	// by the event bus's own reporter.
 	s.events.setDropReporter(s.writeObserverDropped)
 
-	// The session-start hooks' output is buffered: a construction that
-	// fails leaves nothing written.
-	buffered, err := s.runSessionStart()
+	// The session-start hooks' output is buffered on the session: their
+	// records are written once construction has finished, so a
+	// construction that fails leaves nothing written.
+	startRecords, err := s.runSessionStart()
 	if err != nil {
 		return nil, err
 	}
-	for _, rec := range buffered {
-		if err := s.write(context.Background(), rec); err != nil {
-			return nil, &ErrSessionInit{Cause: err}
-		}
-	}
+	s.startRecords = startRecords
 	// The feeds' contexts come from the session's job context, which
-	// the attach already ran under, and the feeds start once the
-	// session takes runs.
+	// the attach already ran under. Producers start only during activation.
 	s.buildFeeds()
-	if !opts.feedsDeferred {
-		s.startFeeds()
-	}
-	// A session that writes through a lease watches it: the lease it lost
-	// is another owner's session, and the run stops at once.
-	s.watchLease()
 	complete = true
 	return s, nil
+}
+
+// rollbackConstruction tears down everything construction started without
+// publishing live state or flushing the store.
+func (s *Session) rollbackConstruction() {
+	if s.events != nil {
+		s.events.stop()
+	}
+	if s.jobCancel != nil {
+		s.jobCancel(nil)
+	}
+	if s.attachClose != nil {
+		_ = s.attachClose()
+	}
+	if s.logs != nil {
+		s.logs.stop()
+	}
+}
+
+// leaseAlreadyLost reports whether the store's lease channel is already closed.
+func (s *Session) leaseAlreadyLost() bool {
+	watcher, ok := s.opts.Sink.(LeaseLostWatch)
+	if !ok {
+		return false
+	}
+	lost := watcher.LeaseLost()
+	if lost == nil {
+		return false
+	}
+	select {
+	case <-lost:
+		return true
+	default:
+		return false
+	}
+}
+
+// finishConstruction closes the construct phase: it publishes the single
+// revision-1 baseline, runs any test barrier, verifies the lease is still
+// held, and writes the records construction held. Activation may begin only
+// once it returns nil.
+func (s *Session) finishConstruction(info baselineInfo) error {
+	s.publishBaseline(info)
+	if s.opts.constructionBarrier != nil {
+		s.opts.constructionBarrier(s)
+	}
+	if s.leaseAlreadyLost() {
+		return &ErrSessionInit{Cause: ErrLeaseLost}
+	}
+	if err := s.writeStartRecords(); err != nil {
+		return &ErrSessionInit{Cause: err}
+	}
+	return nil
+}
+
+// writeStartRecords writes the records the session-start hooks' messages
+// became, in the hooks' order, and releases them.
+func (s *Session) writeStartRecords() error {
+	records := s.startRecords
+	s.startRecords = nil
+	for _, rec := range records {
+		if err := s.write(context.Background(), rec); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ErrSessionInit is the error a failed construction returns.
@@ -1128,12 +1208,13 @@ func pendingRunInfoLocked(plan *ContinuationPlan) *PendingRunInfo {
 	}
 }
 
-// setPendingRun stores the continuation a restore left.
+// setPendingRun stores the continuation a restore left during construction.
+// It publishes nothing: the pending continuation joins the single opening
+// baseline when construction finishes.
 func (s *Session) setPendingRun(plan *ContinuationPlan) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.pending = plan
-	s.publishRunLocked()
 }
 
 // pendingCoveredCalls returns the calls a continuation answers, by the

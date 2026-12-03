@@ -34,6 +34,8 @@ func codeOf(err error) string {
 		return protocol.DataSessionClosed
 	case errors.Is(err, poo.ErrSessionBroken):
 		return protocol.DataSessionBroken
+	case errors.Is(err, poo.ErrLeaseLost):
+		return protocol.DataLeaseLost
 	case errors.Is(err, poo.ErrUnknownProfile):
 		return protocol.DataUnknownProfile
 	case errors.Is(err, poo.ErrUnknownModel):

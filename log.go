@@ -34,6 +34,8 @@ type logDispatcher struct {
 	dropped atomic.Int64
 	// stopCh asks the worker to drain and end.
 	stopCh chan struct{}
+	// done is closed when the worker exits.
+	done chan struct{}
 	// once guards stop.
 	once sync.Once
 }
@@ -51,6 +53,7 @@ func newLogDispatcher(inner slog.Handler) *logDispatcher {
 		inner:  inner,
 		queue:  make(chan logItem, logQueueSize),
 		stopCh: make(chan struct{}),
+		done:   make(chan struct{}),
 	}
 	go d.run()
 	return d
@@ -62,6 +65,7 @@ func newLogDispatcher(inner slog.Handler) *logDispatcher {
 // what is already queued and ends; Close never waits for it, so a
 // handler that never returns cannot hold the session's teardown up.
 func (d *logDispatcher) run() {
+	defer close(d.done)
 	for {
 		select {
 		case item := <-d.queue:

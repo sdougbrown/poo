@@ -266,3 +266,51 @@ func TestThePromptChangesBetweenRuns(t *testing.T) {
 		t.Errorf("the second run's prompt is %q, want the changed base", second)
 	}
 }
+
+// TestPromptBuilderAppliesTheConsumersEdits covers the rule that the
+// builder a caller inspects is the builder the session renders: the
+// WithPrompt edits are in it, after the options' own changes, so the
+// prompt a person is shown is the prompt the model gets.
+func TestPromptBuilderAppliesTheConsumersEdits(t *testing.T) {
+	var opts Options
+	opts.SessionID = "s1"
+	opts.Model = ModelInfo{ModelID: "test-model", ContextLimit: 32768}
+	opts.WorkingDir = t.TempDir()
+	opts.Prompt = []func(*prompt.Builder){
+		func(b *prompt.Builder) { b.Set("base", "the options' base") },
+	}
+	WithPrompt(func(b *prompt.Builder) {
+		b.Append("base", "the consumer's line")
+	})(&opts)
+
+	text := PromptBuilder(opts).Render()
+	base := strings.Index(text, "the options' base")
+	line := strings.Index(text, "the consumer's line")
+	if base < 0 {
+		t.Fatalf("the builder does not hold the options' change: %q", text)
+	}
+	if line < 0 {
+		t.Fatalf("the builder does not hold the consumer's edit: %q", text)
+	}
+	if line < base {
+		t.Errorf("the consumer's edit renders before the options' change: %q", text)
+	}
+}
+
+// TestCheckPromptChecksTheConsumersEdits covers the rule that the build's
+// check sees every edit the session applies: a WithPrompt edit that
+// cannot render fails the check, so a build refuses it before a session
+// is opened.
+func TestCheckPromptChecksTheConsumersEdits(t *testing.T) {
+	var opts Options
+	opts.SessionID = "s1"
+	opts.Model = ModelInfo{ModelID: "test-model", ContextLimit: 32768}
+	opts.WorkingDir = t.TempDir()
+	WithPrompt(func(b *prompt.Builder) {
+		b.SetTemplate("broken", prompt.MustCompile("broken.md", "{{index .Tools 99}}", nil))
+	})(&opts)
+
+	if err := CheckPrompt(opts); !errors.Is(err, ErrPromptRender) {
+		t.Fatalf("CheckPrompt error = %v, want ErrPromptRender", err)
+	}
+}

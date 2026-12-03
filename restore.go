@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -186,7 +187,9 @@ type Restored struct {
 // restore accepts. With WithAutoResume the restore resumes it itself.
 //
 // The session's feeds start once those results are queued, so a feed's
-// first input joins them instead of racing the hold.
+// first input joins them instead of racing the hold. If the store's lease is
+// lost before activation begins, Restore rolls back construction and returns
+// ErrLeaseLost wrapped in ErrSessionInit.
 //
 // The session takes new runs when the restore returns.
 func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored, error) {
@@ -214,6 +217,8 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// restored session carries the same hooks and observers a new one
 	// does. The session-start hooks are still dropped below: the
 	// records hold the messages they appended.
+	opts.Prompt = slices.Clone(opts.Prompt)
+	opts.withPrompt = slices.Clone(opts.withPrompt)
 	for _, fn := range fns {
 		if fn != nil {
 			fn(&opts)
@@ -301,11 +306,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// they appended, and running them again would say it twice.
 	opts.SessionStart = nil
 
-	// The feeds start last, once the results the restore queued are on
-	// the queue: a feed's first input joins them, and does not race the
-	// hold the idle policy puts on them.
-	opts.feedsDeferred = true
-	s, err := New(opts)
+	// Construction discovers resources and rebuilds state without
+	// publishing live state or starting any producer or driver.
+	s, err := constructSession(opts)
 	if err != nil {
 		return nil, Restored{}, err
 	}
@@ -313,12 +316,13 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// job tools when the session is built.
 	warnings, err := checkCompatibility(s.opts, restored.Metadata)
 	if err != nil {
-		s.Close()
+		s.rollbackConstruction()
 		return nil, Restored{}, err
 	}
 	restored.Warnings = warnings
-	if err := s.rebuild(records, &restored); err != nil {
-		s.Close()
+	lastCompaction, err := s.rebuild(records, &restored)
+	if err != nil {
+		s.rollbackConstruction()
 		return nil, Restored{}, err
 	}
 	// The continuation is the session's to carry out, not the restore's:
@@ -328,11 +332,21 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		restored.PendingRun = s.PendingRun()
 	}
 	if callID := s.unansweredCall(); callID != "" {
-		s.Close()
+		s.rollbackConstruction()
 		return nil, Restored{}, &UnansweredCallError{CallID: callID}
 	}
-	// The results that were never delivered are queued again, in
-	// completion order, and the idle policy acts on them.
+	if err := s.finishConstruction(baselineInfo{
+		interrupted:    restored.Interrupted,
+		lastCompaction: lastCompaction,
+	}); err != nil {
+		s.rollbackConstruction()
+		return nil, Restored{}, err
+	}
+
+	// Activation begins only after the baseline is published as revision 1.
+	s.watchLease()
+	// The results that were never delivered are queued again, one at a
+	// time in completion order, so the idle policy acts on each as today.
 	for _, job := range pendingJobResults(records) {
 		s.queueJobResult(job)
 		restored.Jobs = append(restored.Jobs, publicJobResult(job))
@@ -631,12 +645,13 @@ type turnKey struct {
 	turn int
 }
 
-// rebuild rebuilds the session's state from the records.
+// rebuild rebuilds the session's state from the records and returns the last
+// installed compaction record, or nil when none was installed.
 //
 // The history comes from the records in order, and the compactions are
 // applied as they were recorded: the strategy that made one never runs
 // again.
-func (s *Session) rebuild(records []Record, out *Restored) error {
+func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, error) {
 	s.seedCounters(records)
 	runs, runTurns := scanRuns(records, out)
 	// The session's turn numbers are the ones the records were written
@@ -676,6 +691,7 @@ func (s *Session) rebuild(records []Record, out *Restored) error {
 	// out of the results the view answers with, the way the live
 	// session keeps it out.
 	nestedCalls := map[string]bool{}
+	var lastCompaction *CompactionRecord
 	for _, rec := range records {
 		switch r := rec.(type) {
 		case *MessageRecord:
@@ -706,7 +722,10 @@ func (s *Session) rebuild(records []Record, out *Restored) error {
 			s.rememberRecordedResult(r, sessionTurn)
 		case *CompactionRecord:
 			if err := s.applyRecordedCompaction(r.Compaction); err != nil {
-				return fmt.Errorf("poo: restoring the compaction of the run %s: %w", r.RunID, err)
+				return nil, fmt.Errorf("poo: restoring the compaction of the run %s: %w", r.RunID, err)
+			}
+			if r.Compaction.End == nil {
+				lastCompaction = r
 			}
 			out.Compactions++
 			// The session's own count reads the records it restored:
@@ -727,7 +746,7 @@ func (s *Session) rebuild(records []Record, out *Restored) error {
 	// compaction left.
 	s.compactedInput, s.compactedReportPending = compactedInputFrom(records)
 	out.Messages = len(s.history)
-	return nil
+	return lastCompaction, nil
 }
 
 // compactedInputFrom returns the input the first usage report after the last

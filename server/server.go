@@ -12,12 +12,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"sort"
 	"sync"
 
-	"fmt"
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/decide"
@@ -516,6 +516,22 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 			Message: fmt.Sprintf("this process does not serve the %q mode", mode),
 		}
 	}
+	// Factory configuration (prompt overrides and decider) runs before
+	// session construction finishes so no producer starts and no baseline
+	// publishes before configuration succeeds.
+	createOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	if params.PromptOverrides != nil {
+		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, edit := range edits {
+			createOpts = append(createOpts, poo.WithPrompt(edit))
+		}
+	}
+	if deciderName != "" {
+		createOpts = append(createOpts, poo.WithDecider(deciderModel, decider))
+	}
 	store, err := runtime.OpenStore(mode, params.SessionDir)
 	if err != nil {
 		return nil, nil, err
@@ -535,30 +551,10 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		logged := session.LoggedModel(*requestDecider)
 		created.Roles.Decider = &logged
 	}
-	sess, err := runtime.CreateSession(ctx, recorder, created, poo.WithObserver(env.Observer))
+	sess, err := runtime.CreateSession(ctx, recorder, created, createOpts...)
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err
-	}
-	if params.PromptOverrides != nil {
-		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
-		if err != nil {
-			_ = sess.Close()
-			_ = store.Close()
-			return nil, nil, err
-		}
-		if err := sess.SetPrompt(edits...); err != nil {
-			_ = sess.Close()
-			_ = store.Close()
-			return nil, nil, err
-		}
-	}
-	if deciderName != "" {
-		if err := sess.SetDecider(deciderModel, decider); err != nil {
-			_ = sess.Close()
-			_ = store.Close()
-			return nil, nil, err
-		}
 	}
 	info := &wire.Info{
 		Mode:   mode,
@@ -645,25 +641,15 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 			return nil, nil, err
 		}
 	}
-	recorder := &session.Recording{Store: store}
-	resumed, err := runtime.ResumeSession(ctx, recorder, params.SessionID, poo.WithObserver(env.Observer))
-	if err != nil {
-		_ = store.Close()
-		return nil, nil, err
-	}
-	loaded := resumed.Loaded
 	// The header records the decider the session ran with, which may
-	// override the settings' default. The resumed session takes the
-	// recorded one, so it does not contradict the header it came from.
-	if role := loaded.Metadata.Roles.Decider; role != nil && role.Name != "" {
-		if used, ok := resumed.Session.DeciderModel(); !ok || used.Name != role.Name {
+	// override the settings' default. Resolve it before construction so
+	// no producer or auto-resume starts if this build cannot build it.
+	resumeOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	if role := meta.Roles.Decider; role != nil && role.Name != "" {
+		if runtime.Options.Decider == nil || runtime.Options.DeciderModel.Name != role.Name {
 			deciderModel, decider, err := runtime.DeciderFor(role.Name)
 			if err != nil {
-				_ = resumed.Session.Close()
 				_ = store.Close()
-				// The settings name the recorded model, and this build
-				// cannot build a decider from it, so the session no longer
-				// fits the build.
 				return nil, nil, &poo.IncompatibleError{
 					Code: poo.CodeSessionIncompatible,
 					Message: fmt.Sprintf("poo: the session ran with the %q decider, and this build cannot build one from it",
@@ -671,13 +657,16 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 					Differences: []string{err.Error()},
 				}
 			}
-			if err := resumed.Session.SetDecider(deciderModel, decider); err != nil {
-				_ = resumed.Session.Close()
-				_ = store.Close()
-				return nil, nil, err
-			}
+			resumeOpts = append(resumeOpts, poo.WithDecider(deciderModel, decider))
 		}
 	}
+	recorder := &session.Recording{Store: store}
+	resumed, err := runtime.ResumeSession(ctx, recorder, params.SessionID, resumeOpts...)
+	if err != nil {
+		_ = store.Close()
+		return nil, nil, err
+	}
+	loaded := resumed.Loaded
 	info := &wire.Info{
 		Mode:            string(loaded.Metadata.Mode),
 		SessionDir:      session.StoreDir(store),
