@@ -158,7 +158,9 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 	if ft, ok := tool.(ForegroundTimeouter); ok {
 		fgTimeout = ft.ForegroundTimeout(plan.prepared, env.Settings)
 	}
-	jobCap := s.jobTimeout()
+	// The cap is the job's own bound, ask included: a promoted call gets
+	// the same budget a job started with background true gets.
+	jobCap := s.jobTimeoutFor(plan.call.Name, plan.prepared)
 	promotedTotal := jobCap
 	if fgTimeout > 0 && 2*fgTimeout < jobCap {
 		promotedTotal = 2 * fgTimeout

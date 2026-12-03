@@ -160,7 +160,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   "type": "object",
   "properties": {
     "command": {"type": "string", "description": "The command to run with /bin/bash -c."},
-    "timeout": {"type": "number", "description": "Optional timeout in milliseconds for a foreground call. At most 600000 (10 minutes), and never past the configured bash timeout when one is set. A background call runs under the job timeout."},
+    "timeout": {"type": "number", "description": "Optional timeout in milliseconds. A foreground call is capped at 600000 (10 minutes) and never runs past the configured bash timeout when one is set. A background call runs under the job timeout, and this value extends it, up to 4 hours."},
     "description": {"type": "string", "description": "Optional summary of what the command does. The event stream and the transcript show it; a permission ask still shows the command."}
   },
   "required": ["command"]
@@ -197,6 +197,9 @@ type prepared struct {
 	// timeout is the bound the call asked for, already clamped to
 	// MaxCallTimeout. Zero means the call asked for none.
 	timeout time.Duration
+	// jobTimeout is the bound a job of this call asked for, already
+	// clamped to poo.MaxJobTimeout. Zero means the call asked for none.
+	jobTimeout time.Duration
 }
 
 // Summary describes the call for a human reader.
@@ -241,7 +244,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
 		return nil, err
 	}
-	return &prepared{command: a.Command, description: a.Description, timeout: requestedTimeout(a.Timeout)}, nil
+	return &prepared{command: a.Command, description: a.Description, timeout: requestedTimeout(a.Timeout), jobTimeout: requestedJobTimeout(a.Timeout)}, nil
 }
 
 // requestedTimeout turns a call's `timeout`, in milliseconds, into the
@@ -254,6 +257,20 @@ func requestedTimeout(ms *float64) time.Duration {
 	}
 	if *ms >= float64(MaxCallTimeout.Milliseconds()) {
 		return MaxCallTimeout
+	}
+	return time.Duration(*ms * float64(time.Millisecond))
+}
+
+// requestedJobTimeout turns a call's `timeout`, in milliseconds, into
+// the job bound it asks for. A job may run longer than a foreground
+// call, so its ceiling is poo.MaxJobTimeout rather than MaxCallTimeout.
+// Zero, below zero, or no value means the call asked for none.
+func requestedJobTimeout(ms *float64) time.Duration {
+	if ms == nil || *ms <= 0 {
+		return 0
+	}
+	if *ms >= float64(poo.MaxJobTimeout.Milliseconds()) {
+		return poo.MaxJobTimeout
 	}
 	return time.Duration(*ms * float64(time.Millisecond))
 }
@@ -294,6 +311,20 @@ func (t *Tool) ForegroundTimeout(in poo.Prepared, settings poo.ToolSettings) tim
 		return 0
 	}
 	return resolveTimeout(p.timeout, settings.BashTimeoutS, t.Timeout)
+}
+
+// JobTimeout returns the job bound the call asked for.
+//
+// The bound is the call's own `timeout`, which the core extends the
+// job's timeout with. It is the ask, not the job's final bound: the
+// session's jobs.timeout_s stays the floor, and poo.MaxJobTimeout the
+// ceiling.
+func (t *Tool) JobTimeout(in poo.Prepared, _ poo.ToolSettings) time.Duration {
+	p, ok := in.(*prepared)
+	if !ok {
+		return 0
+	}
+	return p.jobTimeout
 }
 
 // Call runs the command.

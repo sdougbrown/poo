@@ -55,6 +55,11 @@ const (
 	DefaultMaxRunning = 64
 	// DefaultJobTimeout bounds one job.
 	DefaultJobTimeout = 1800 * time.Second
+	// MaxJobTimeout is the ceiling on the bound a call may ask for with
+	// its own timeout argument. It bounds the model's ask, not the
+	// operator's jobs.timeout_s: an operator who sets a longer timeout
+	// keeps it.
+	MaxJobTimeout = 4 * time.Hour
 	// DefaultAutoBackground is how long a foreground backgroundable call
 	// runs before being automatically promoted into a background job.
 	DefaultAutoBackground = 120 * time.Second
@@ -270,6 +275,9 @@ type jobState struct {
 	summary string
 	// startedAt is when the job started.
 	startedAt time.Time
+	// timeout is the bound the job runs under: the session's job
+	// timeout, extended by the call's ask up to MaxJobTimeout.
+	timeout time.Duration
 	// ctx is the job's context. It comes from the session, so an
 	// interrupt, a cancel and a settle never stop the job.
 	ctx context.Context
@@ -561,6 +569,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		owner:     owner,
 		summary:   summary,
 		startedAt: time.Now(),
+		timeout:   s.jobTimeoutFor(tool, prepared),
 		ctx:       ctx,
 		cancel:    cancel,
 		done:      make(chan struct{}),
@@ -646,7 +655,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		// The move has been accepted, so the job gets the call's remaining
 		// lifetime. Computing it once here keeps the receipt's timeout and
 		// the timer that enforces it the same value.
-		live.promotedTimeout = live.promotedRemaining(s.jobTimeout())
+		live.promotedTimeout = live.promotedRemaining(job.timeout)
 	}
 	go s.runJob(job, prepared, live)
 	if live != nil {
@@ -717,6 +726,40 @@ func (s *Session) jobTimeout() time.Duration {
 	return timeout
 }
 
+// jobTimeoutFor returns the bound a job of this call runs under.
+//
+// A tool that knows the call's own ask extends the session's job
+// timeout with it, up to MaxJobTimeout. The ask never shortens the
+// session's bound: the operator's timeout is the floor, and the ceiling
+// bounds the model's ask, not the operator's setting.
+func (s *Session) jobTimeoutFor(tool string, prepared Prepared) time.Duration {
+	timeout := s.jobTimeout()
+	t, ok := s.opts.Tools[tool]
+	if !ok {
+		return timeout
+	}
+	jt, ok := t.(JobTimeouter)
+	if !ok {
+		return timeout
+	}
+	return jobTimeoutAsk(timeout, jt.JobTimeout(prepared, s.opts.Settings))
+}
+
+// jobTimeoutAsk returns the bound on one job: the session's timeout,
+// extended by the call's ask up to MaxJobTimeout.
+//
+// An ask below the session's timeout changes nothing. The ceiling bounds
+// the ask, so an operator's longer jobs.timeout_s still stands.
+func jobTimeoutAsk(session, ask time.Duration) time.Duration {
+	if ask > MaxJobTimeout {
+		ask = MaxJobTimeout
+	}
+	if ask > session {
+		return ask
+	}
+	return session
+}
+
 // onIdle returns what the session does with a result that arrives while
 // it is idle.
 func (s *Session) onIdle() OnIdle {
@@ -756,7 +799,7 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 
 	ctx, cancel := context.WithCancelCause(job.ctx)
 	defer cancel(nil)
-	defer s.armJobTimeout(cancel)()
+	defer s.armTimeout(job.timeout, cancel)()
 
 	// A side-effecting job's call is on the log before the tool runs, on
 	// the job's own goroutine: the record is durable before the job's

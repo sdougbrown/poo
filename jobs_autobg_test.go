@@ -16,6 +16,7 @@ import (
 type autoBgTool struct {
 	name      string
 	fgTimeout time.Duration
+	jobAsk    time.Duration
 	started   chan struct{}
 	release   chan struct{}
 
@@ -37,6 +38,10 @@ func (a *autoBgTool) CanBackgroundRunningCall() bool { return true }
 
 func (a *autoBgTool) ForegroundTimeout(poo.Prepared, poo.ToolSettings) time.Duration {
 	return a.fgTimeout
+}
+
+func (a *autoBgTool) JobTimeout(poo.Prepared, poo.ToolSettings) time.Duration {
+	return a.jobAsk
 }
 
 func (a *autoBgTool) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
@@ -263,6 +268,53 @@ func TestAutoBackgroundTimeoutIsTwiceForegroundCappedAtJobTimeout(t *testing.T) 
 		}
 		if !strings.Contains(receipt, "Output so far: (no output yet)") {
 			t.Errorf("receipt = %q, want empty-output note", receipt)
+		}
+	})
+
+	t.Run("the call's ask extends the cap", func(t *testing.T) {
+		tool := &autoBgTool{
+			name:      "work",
+			fgTimeout: 400 * time.Millisecond,
+			jobAsk:    5 * time.Second,
+			started:   make(chan struct{}, 1),
+			release:   make(chan struct{}),
+		}
+		tr := scripted([]fakeResponse{
+			{calls: []poo.ToolCall{{CallID: "c1", Name: "work", Arguments: json.RawMessage(`{}`)}}},
+			{text: "waiting"},
+			{text: "saw the extended cap"},
+		})
+		sink := &recordingSink{}
+		s := newTestSession(t, poo.Options{
+			Transport:  tr,
+			Tools:      map[string]poo.Tool{"work": tool},
+			ToolOrder:  []string{"work"},
+			Sink:       sink,
+			SessionID:  "s-autobg-ask",
+			Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+			WorkingDir: t.TempDir(),
+			Jobs: poo.JobOptions{
+				AutoBackground: 100 * time.Millisecond,
+				Timeout:        120 * time.Millisecond,
+			},
+		})
+		if _, err := s.Prompt(context.Background(), "run"); err != nil {
+			t.Fatalf("Prompt: %v", err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if _, err := s.Wait(ctx); err != nil {
+			t.Fatalf("Wait: %v", err)
+		}
+		var receipt string
+		for _, rec := range sink.allRecords() {
+			if r, ok := rec.(*poo.ToolResultRecord); ok && r.Outcome == poo.OutcomeStarted {
+				receipt = r.Text
+				break
+			}
+		}
+		if d := receiptTimeout(t, receipt); d <= 120*time.Millisecond {
+			t.Errorf("receipt timeout = %v, want it past the session's 120ms bound", d)
 		}
 	})
 }
