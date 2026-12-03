@@ -382,6 +382,11 @@ func (t *Tool) runThen(ctx context.Context, command string, env poo.ToolEnv) poo
 	defer cancel()
 
 	buf := bash.NewCappedBuffer(OutputCap)
+	if env.SetProgress != nil {
+		// A long `then` run is a job call like any other: its output
+		// feeds the tail another wake's snapshot can show.
+		env.SetProgress(buf.String)
+	}
 	proc, err := executor.Start(runCtx, exec.Command{
 		Argv: []string{"/bin/bash", "-c", command},
 		Dir:  env.WorkingDir,

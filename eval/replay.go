@@ -355,10 +355,11 @@ func replayJobResults(log *Log) []poo.JobResult {
 			}
 		case "job.ended":
 			records = append(records, &poo.JobEndedRecord{
-				JobID:       r.JobID,
-				Handle:      r.Handle,
-				Tool:        r.Tool,
-				Outcome:     poo.Outcome(r.Outcome),
+				JobID:         r.JobID,
+				Handle:        r.Handle,
+				Tool:          r.Tool,
+				OutsideSource: r.OutsideSource,
+				Outcome:       poo.Outcome(r.Outcome),
 				InputID:     r.InputID,
 				Text:        r.Text,
 				Attachments: r.Attachments,

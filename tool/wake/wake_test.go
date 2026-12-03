@@ -278,6 +278,26 @@ func TestWakeThenCapsTheOutput(t *testing.T) {
 	}
 }
 
+// TestWakeThenRegistersProgress covers the reader the job env provides: a
+// long `then` run feeds the same tail another wake's snapshot shows.
+func TestWakeThenRegistersProgress(t *testing.T) {
+	executor := &fakeExecutor{output: "building\n"}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"build"}`)
+
+	var reader func() string
+	env := poo.ToolEnv{SetProgress: func(fn func() string) { reader = fn }}
+	if _, err := tool.Call(context.Background(), p, env); err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if reader == nil {
+		t.Fatal("the wake registered no progress reader")
+	}
+	if got := reader(); !strings.Contains(got, "building") {
+		t.Errorf("the reader is %q, want the command's output", got)
+	}
+}
+
 // TestWakeCancellationReturnsTheCancelledText covers a wake stopped
 // before its timer fired.
 func TestWakeCancellationReturnsTheCancelledText(t *testing.T) {
