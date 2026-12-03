@@ -2794,6 +2794,14 @@ func TestTheLaunchEffortForcingKeepsTheWireSpelling(t *testing.T) {
 	if toggled.Reasoning.Param != poo.ReasoningPathEffort {
 		t.Errorf("the toggle model's reasoning param is %q, want the chat wire's default", toggled.Reasoning.Param)
 	}
+
+	// A Messages model with no record of its own gets the Messages API's
+	// spelling: the fallback keys on the model's API, so the forced level
+	// rides the field the Messages wire reads.
+	messages := config.LaunchChatReasoning(resolution, poo.ModelInfo{API: poo.APIAnthropicMessages})
+	if messages.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the Messages model's reasoning param is %q, want output_config.effort", messages.Reasoning.Param)
+	}
 }
 
 // TestTheCatalogSettingsCarryTheModelFields covers the translation the

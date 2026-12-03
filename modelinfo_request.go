@@ -257,6 +257,23 @@ func ForcesEffortControl(setting string) bool {
 	}
 }
 
+// ForcedEffortControl returns the control a forced effort level rides
+// on: the model's own effort path when its control already speaks
+// effort, the Messages API's output config when the model speaks the
+// Messages wire, and the chat wire's effort field otherwise. The
+// launch's --reasoning-effort and a restore's recorded level both
+// overwrite a resolved model's control with this one, so the spelling
+// rule lives here and nowhere else.
+func (m ModelInfo) ForcedEffortControl() ReasoningControl {
+	if m.Reasoning.Mode == ReasoningEffort && m.Reasoning.Param != "" {
+		return ReasoningControl{Mode: ReasoningEffort, Param: m.Reasoning.Param}
+	}
+	if m.API == APIAnthropicMessages {
+		return ReasoningControl{Mode: ReasoningEffort, Param: ReasoningPathMessagesEffort}
+	}
+	return ReasoningControl{Mode: ReasoningEffort, Param: ReasoningPathEffort}
+}
+
 // ReasoningSetting is the settings' reasoning value.
 //
 // The setting is the default, off, an effort level or a token budget.

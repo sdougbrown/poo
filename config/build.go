@@ -2601,19 +2601,9 @@ func launchChatReasoning(resolution *RoleResolution, model poo.ModelInfo) poo.Mo
 	}
 	if resolution.ReasoningSource == "--reasoning-effort" && poo.ForcesEffortControl(resolution.Reasoning) {
 		// The level forces the effort control on, and the wire spelling
-		// follows the control the merged model already carried: an effort
-		// model keeps its path — a Messages endpoint's output_config.effort
-		// does not turn into the chat wire's reasoning_effort here — and
-		// a model with no control, or one whose control is another kind
-		// the effort mode cannot reuse, gets the chat wire's spelling.
-		param := ""
-		if model.Reasoning.Mode == poo.ReasoningEffort {
-			param = model.Reasoning.Param
-		}
-		if param == "" {
-			param = poo.ReasoningPathEffort
-		}
-		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: param}
+		// is the model's own — see ForcedEffortControl, the one place
+		// the spelling rule lives.
+		model.Reasoning = model.ForcedEffortControl()
 	}
 	return model
 }
