@@ -116,6 +116,9 @@ func TestSleepWaitGuard(t *testing.T) {
 				if !strings.Contains(msg, "j36") {
 					t.Errorf("refusal %q does not name running job j36", msg)
 				}
+				if !strings.Contains(msg, poo.EndTurnWaitsText) {
+					t.Errorf("refusal %q does not include shared EndTurnWaitsText", msg)
+				}
 				if !strings.Contains(msg, "end your turn") {
 					t.Errorf("refusal %q does not tell the model to end its turn", msg)
 				}
