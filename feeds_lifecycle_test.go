@@ -840,3 +840,83 @@ func TestAFeedSpecIsValidatedOnConstruction(t *testing.T) {
 		})
 	}
 }
+
+// TestTheSessionRefusesAFeedKindOrTargetItCannotRun covers the construction's
+// check of a feed's kind and target: the session runs a model feed of messages
+// or a view feed of state, and refuses every other pairing. The view pairing
+// takes none of the options a model feed sets, because a view feed never
+// reaches the model they describe.
+func TestTheSessionRefusesAFeedKindOrTargetItCannotRun(t *testing.T) {
+	run := func(ctx context.Context, io poo.FeedIO) error { return nil }
+	model := []string{poo.FeedTargetModel}
+	view := []string{poo.FeedTargetView}
+	for name, tc := range map[string]struct {
+		feeds []poo.FeedSpec
+		want  string
+	}{
+		"unknown kind": {
+			feeds: []poo.FeedSpec{{Name: "inbox", Kind: "stream", Run: run}},
+			want:  `unknown kind "stream"`,
+		},
+		"unknown target": {
+			feeds: []poo.FeedSpec{{Name: "inbox", Target: []string{"console"}, Run: run}},
+			want:  `unknown target "console"`,
+		},
+		"target listed twice": {
+			feeds: []poo.FeedSpec{{Name: "inbox", Target: []string{poo.FeedTargetView, poo.FeedTargetView}, Run: run}},
+			want:  `lists target "view" more than once`,
+		},
+		"state to the model": {
+			feeds: []poo.FeedSpec{{Name: "inbox", Kind: poo.FeedKindState, Target: model, Run: run}},
+			want:  `kind "state" with target [model] is not supported yet`,
+		},
+		"messages to the view": {
+			feeds: []poo.FeedSpec{{Name: "inbox", Kind: poo.FeedKindMessages, Target: view, Run: run}},
+			want:  `kind "messages" with target [view] is not supported yet`,
+		},
+		"state to both": {
+			feeds: []poo.FeedSpec{{Name: "inbox", Kind: poo.FeedKindState, Target: []string{poo.FeedTargetModel, poo.FeedTargetView}, Run: run}},
+			want:  `kind "state" with target [model view] is not supported yet`,
+		},
+		"view state feed on demand": {
+			feeds: []poo.FeedSpec{{Name: "status", Kind: poo.FeedKindState, Target: view, Optional: true, Run: run}},
+			want:  `does not accept model-only options`,
+		},
+		"view state feed with a scope": {
+			feeds: []poo.FeedSpec{{Name: "status", Kind: poo.FeedKindState, Target: view, Scope: []poo.FeedScopeField{{Name: "host", Type: "string"}}, Run: run}},
+			want:  `does not accept model-only options`,
+		},
+		"view state feed with an idle policy": {
+			feeds: []poo.FeedSpec{{Name: "status", Kind: poo.FeedKindState, Target: view, OnIdle: poo.OnIdleWake, Run: run}},
+			want:  `does not accept model-only options`,
+		},
+		"view state feed with an input cap": {
+			feeds: []poo.FeedSpec{{Name: "status", Kind: poo.FeedKindState, Target: view, MaxPending: 1, Run: run}},
+			want:  `does not accept model-only options`,
+		},
+		"view state feed with a script filter": {
+			feeds: []poo.FeedSpec{{Name: "status", Kind: poo.FeedKindState, Target: view, ScriptFilter: true, Run: run}},
+			want:  `does not accept model-only options`,
+		},
+		"view state feed with a filter question": {
+			feeds: []poo.FeedSpec{{Name: "status", Kind: poo.FeedKindState, Target: view, FilterQuestion: "is it urgent?", Run: run}},
+			want:  `does not accept model-only options`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := scripted([]fakeResponse{{text: "the answer"}})
+			sink := &recordingSink{}
+			_, err := poo.New(testOptions(t, tr, &echoTool{}, sink), poo.WithFeeds(tc.feeds...))
+			if err == nil {
+				t.Fatal("the session was built with a feed it cannot run")
+			}
+			var init *poo.ErrSessionInit
+			if !asSessionInit(err, &init) {
+				t.Fatalf("the error is %T, want an ErrSessionInit", err)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("the error %q does not say %q", err, tc.want)
+			}
+		})
+	}
+}
