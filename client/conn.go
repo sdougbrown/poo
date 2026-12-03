@@ -62,7 +62,11 @@ var (
 type Options struct {
 	// LiveState says the connection speaks the live-state contract. The
 	// handshake declares the capability, the reader wakes a puller for the
-	// hints that follow, and LiveState reads the snapshots.
+	// hints that follow, and LiveState reads the snapshots. A live
+	// connection's handshake params must decode into
+	// protocol.InitializeParams — the capability is injected by decoding
+	// and re-encoding them, so extra fields a superset struct carries
+	// would be dropped from the wire.
 	LiveState bool
 }
 
@@ -356,6 +360,11 @@ func (c *Conn) call(ctx context.Context, method string, params, result any) erro
 	}
 	c.mu.Unlock()
 
+	// The timer is stopped on every path: a live-state client pulls once per
+	// wake, so an unstopped two-minute timer would pile up over a busy run.
+	timer := time.NewTimer(CallTimeout)
+	defer timer.Stop()
+
 	select {
 	case r, ok := <-ch:
 		if !ok {
@@ -375,7 +384,7 @@ func (c *Conn) call(ctx context.Context, method string, params, result any) erro
 		delete(c.pending, id)
 		c.mu.Unlock()
 		return fmt.Errorf("client: %s: %w", method, ctx.Err())
-	case <-time.After(CallTimeout):
+	case <-timer.C:
 		c.mu.Lock()
 		delete(c.pending, id)
 		c.mu.Unlock()
