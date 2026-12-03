@@ -433,9 +433,7 @@ func TestAReSubscriptionWaitsWhileAnInstanceIsStillStopping(t *testing.T) {
 	// The subscription starts an instance whose runner waits on the emit
 	// gate, so the run's turns carry no input and it settles.
 	runSession(t, s, "tell me once")
-	if n := sink.count("feed.started"); n != 1 {
-		t.Fatalf("the session started %d instances, want the one", n)
-	}
+	waitRecords(t, sink, "feed.started", 1)
 
 	// The runner emits its one input: the end condition fires, the stop
 	// is decided, and the input wakes the run that re-subscribes while
@@ -554,6 +552,87 @@ func TestAScopeValueCannotForgeAnEndConditionInTheLabel(t *testing.T) {
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
+}
+
+// gatedSubscribedSink holds the feed.subscribed write on its gate: the
+// instance is registered, and the record that makes it active is still
+// in flight.
+//
+// The entered channel closes when the write begins, so the test knows
+// the registration is in place before it lets the job end. The release
+// channel lets the write land.
+type gatedSubscribedSink struct {
+	recordingSink
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+// Append gates the feed.subscribed write; every other record passes
+// through.
+func (s *gatedSubscribedSink) Append(ctx context.Context, rec poo.Record) error {
+	if rec.Meta().Record == "feed.subscribed" {
+		s.once.Do(func() {
+			close(s.entered)
+			<-s.release
+		})
+	}
+	return s.recordingSink.Append(ctx, rec)
+}
+
+// TestAJobEndingWhileARecordIsInFlightStillStopsItsWatcher covers the
+// registration the job's end scans: an instance whose subscription record
+// is still in flight counts, so a job that ends in that window stops the
+// instance instead of leaving it waiting for an end that already came.
+func TestAJobEndingWhileARecordIsInFlightStillStopsItsWatcher(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("one", true)}},
+		{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"until_job": "j1"})}},
+		{text: "the answer"},
+	})
+	sink := &gatedSubscribedSink{
+		recordingSink: recordingSink{},
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	jobTool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	jobTool.SetResult("the job's output")
+	s := newTestSession(t, endFeedOptions(t, tr, jobTool, sink), poo.WithFeeds(theOptionalFeedSpec(waitingFeed, "")))
+
+	// The turn starts the job, and the next one subscribes to its end.
+	// The subscription's record blocks on the sink's gate, so the
+	// instance is registered but not yet active.
+	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	<-jobTool.Started()
+	<-sink.entered
+
+	// The job ends while the record is in flight. The scan's collection
+	// is final when the hook fires, so the instance is counted; the
+	// record lands and the stop goes through.
+	jobTool.Release()
+	scanDone := make(chan struct{})
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{AfterJobEndingScan: func() { close(scanDone) }})
+	<-scanDone
+	restore()
+	close(sink.release)
+
+	// The stop lands before the supervisor starts, so no attempt runs:
+	// the log holds the unsubscribe, and the job list drops the
+	// instance.
+	waitRecords(t, &sink.recordingSink, "feed.unsubscribed", 1)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	instance := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo;until_job=j1]"
+	unsubscribed := feedUnsubscribedRecords(&sink.recordingSink)
+	if len(unsubscribed) != 1 || unsubscribed[0].Instance != instance {
+		t.Fatalf("the log holds the unsubscribes %+v, want the in-flight instance's one", unsubscribed)
+	}
+	waitFor(t, "the job list to drop the instance", func() bool {
+		return !listedJob(s, "feed:"+instance)
+	})
 }
 
 // TestEndConditionsArePartOfTheInstanceState covers the identity: the same
