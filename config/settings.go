@@ -36,6 +36,13 @@ type Settings struct {
 	Models map[string]Model `json:"models,omitempty"`
 	// Roles assign a model to each role, by role name.
 	Roles map[string]string `json:"roles,omitempty"`
+	// RolesFile names a roles file: the launch defaults each role and the
+	// chat reasoning level take, and the entries that apply to one exact
+	// profile name. A relative path resolves against the settings file's
+	// directory, and a leading ~/ is under the home directory. The
+	// settings' own roles apply first, the file's defaults next, and the
+	// file's entry for the active profile last.
+	RolesFile string `json:"roles_file,omitempty"`
 	// Decider are the decider's settings.
 	Decider Decider `json:"decider,omitempty"`
 	// Profile is the name of the profile a session is built from.

@@ -24,7 +24,6 @@ import (
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/perm"
 	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -317,20 +316,19 @@ func (f *Server) runtimeFor(profileName, model string) (*config.Runtime, error) 
 		return f.runtime, nil
 	}
 	settings := *f.settings
-	settings.Roles = map[string]string{}
-	for name, entry := range f.settings.Roles {
-		settings.Roles[name] = entry
-	}
-	if model != "" {
-		settings.Roles[string(catalog.RoleChat)] = model
-	}
 	// The build is the one New made, carried whole: the launcher the
 	// binary linked reaches this per-profile build the same way, so a
-	// session under any profile starts what that profile selects.
+	// session under any profile starts what that profile selects. The
+	// wire's model sits above the launch defaults, so it is an override
+	// rather than a change to the settings' roles.
 	opts := f.build
 	opts.Settings = &settings
 	if profileName != "" {
 		opts.Overrides.Profile = profileName
+	}
+	if model != "" {
+		opts.Overrides.Model = model
+		opts.Overrides.ModelSource = "wire"
 	}
 	runtime, err := config.Build(opts)
 	if err != nil {

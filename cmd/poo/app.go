@@ -59,7 +59,7 @@ code otherwise (the README lists them), 2 when the command refuses its
 arguments or its settings, and 1 for a failure with no code of its own.
 
 --endpoint, --model-id and --context-limit are required unless the
-settings file names a chat model.`
+settings or a roles file names a chat model, or --model names one.`
 
 // serveLong is the help body of `poo serve`.
 const serveLong = `poo serve runs the wire protocol on stdin and stdout: one JSON-RPC 2.0
@@ -120,12 +120,14 @@ An existing credential is not replaced without an explicit action: --force repla
 terminal is asked first. No token is printed.`
 
 // rolesLong is the help body of `poo roles`.
-const rolesLong = `The check an operator runs without starting a session. Each role the settings
-assign is resolved against the catalog — the settings, and the models file below
-them — and printed with the provider that serves it and where that provider's
-key comes from. A role that does not resolve says what is known: the name as it
-was written, and the models that would have served it. No key is printed and no
-credential is traded, and the command exits non-zero when a role does not
+const rolesLong = `The check an operator runs without starting a session. Each role the launch
+assigns is resolved against the catalog — the settings, the roles file and the
+active profile's entry — and printed with the provider that serves it, where
+that provider's key comes from, and the setting or flag that assigned it. A
+reasoning row shows the effective chat level and its source. A role that does
+not resolve says what is known: the name as it was written, and the models that
+would have served it. No key is printed and no credential is traded, and the
+command exits non-zero when a role or the effective reasoning does not
 resolve.`
 
 // promptLong is the help body of `poo prompt`.

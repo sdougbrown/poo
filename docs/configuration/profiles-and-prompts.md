@@ -78,6 +78,10 @@ The hooks chain grows down the inheritance line: a profile runs its base's hooks
 
 An explicit `system_prompt.replace`, or a `system_prompt` rule that sets or removes the `profile` section, takes precedence over `prompt_file`, `prompt_append`, and `prompt_append_file`. A resumed session keeps the prompt recorded in its log once it has run.
 
+### Roles by profile
+
+A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) can assign role models and chat reasoning to one exact profile name. Its `profiles.<name>` entry applies only when `<name>` is the active profile. Profile inheritance adds no roles file entries, and inline `profiles` definitions carry no roles of their own.
+
 ## Layering with `profiles_files`
 
 To keep large profile definitions out of your main settings file, move them into separate files listed under `profiles_files`:
@@ -115,6 +119,7 @@ repl_profile: reviewer
 
 - Scoped to the REPL only: `poo run` and `poo serve` continue to use `--profile` or the top-level `profile` setting.
 - Applies only when the REPL starts a new conversation; a reopened session runs under the profile recorded in its session log.
+- A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) entry for `repl_profile` applies to that new conversation, because the REPL launches its server with the profile.
 - Must name a profile known to the binary.
 
 ## System prompt sections (`system_prompt`)

@@ -150,6 +150,7 @@ func (s *Settings) resolveNamedFiles(dir string) error {
 		field string
 		path  *string
 	}{
+		{"roles_file", &s.RolesFile},
 		{"system_prompt.base_file", &s.SystemPrompt.BaseFile},
 		{"finish.schema_file", &s.Finish.SchemaFile},
 	} {

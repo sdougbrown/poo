@@ -45,6 +45,8 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 | `--user-prompt-file` | string | platform config `AGENTS.md` | File holding the user's own instructions. |
 | `--ephemeral` | bool | `false` | Run without writing a session to disk. |
 | `--profile` | string | settings / `code` | Profile to run under (for example `base`, `code`, `search`, or a custom profile). |
+| `--model` | string | settings / roles file | Catalog model for the `chat` role. Overrides only `chat`, resets inherited reasoning unless `--reasoning-effort` is given, and is mutually exclusive with the endpoint flags. |
+| `--roles-file` | string | settings | YAML or JSON roles file for launch role models, reasoning, and exact-profile entries. A relative path resolves against the invocation directory. |
 | `--feeds-path` | string (repeatable) | — | Additional feed manifest path. |
 | `--mcp-path` | string (repeatable) | — | Additional MCP manifest path. |
 | `--cli-registry-path` | string (repeatable) | — | Additional CLI registry manifest path. |
@@ -67,7 +69,7 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 
 Run a single one-shot session. The final answer is written to stdout and progress/diagnostics to stderr. Flags stop at the first non-flag argument, so everything from the first prompt word onward is prompt text. Use `poo -p` to place flags after the prompt.
 
-Unless the settings file assigns a `chat` role, `--endpoint`, `--model-id`, and `--context-limit` are required. See [Limits & Exit Codes](/operations/limits-and-exit-codes) for exit codes and signal handling.
+Unless the settings file or a roles file assigns a `chat` role, `--endpoint`, `--model-id`, and `--context-limit` are required. Use `--model` to name an existing catalog model instead. See [Limits & Exit Codes](/operations/limits-and-exit-codes) for exit codes and signal handling.
 
 **Positional arguments:** `prompt...` (required, variadic)
 
@@ -177,13 +179,15 @@ poo models --explain codex/gpt-5.4
 
 ### `poo roles`
 
-Resolve every configured role (`chat`, `decider`, `compaction`, and any additional assigned roles) against the catalog and print the model, provider, and credential source (`env:<VAR>`, `static`, or `none`). Prints no secrets, trades no credentials, and exits `1` if any assigned role fails to resolve.
+Resolve every configured role (`chat`, `decider`, `compaction`, and `embed`) against the catalog and print the model, provider, credential source (`env:<VAR>`, `static`, or `none`), and assignment source. A `reasoning` row carries the effective chat level and its source. Prints no secrets, trades no credentials, and exits non-zero if any assigned role or the effective reasoning fails to resolve.
 
-**Flags:** Accepts [Shared Flags](#shared-flags) only.
+**Flags:** Accepts [Shared Flags](#shared-flags), including `--profile`, `--roles-file`, and `--model`.
 
 ```bash
 poo roles
 poo roles --settings ./codex.settings.yaml
+poo roles --profile reviewer --roles-file ./roles.yaml
+poo roles --model local/qwen3-8b
 ```
 
 ---

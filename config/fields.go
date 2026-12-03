@@ -15,6 +15,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.Version = number(float64(s.Version))
 	f.Ui = text(s.UI)
 	f.ModelsFile = text(s.ModelsFile)
+	f.RolesFile = text(s.RolesFile)
 	f.AuthFile = text(s.AuthFile)
 	f.PiAuthFile = text(s.PiAuthFile)
 	f.AuthReadonly = flag(s.AuthReadonly)
@@ -141,7 +142,11 @@ func fieldsOf(s *Settings) SettingsFields {
 // and the build for the runtime it built.
 func conditionsOf(s *Settings) SettingsConditions {
 	return SettingsConditions{
-		HasDecider:     s.Roles["decider"] != "",
+		// A roles file may assign the decider at launch, so a settings
+		// file that names one is allowed to carry the decider-dependent
+		// keys. The build resolves the file and reports a missing decider
+		// with what the catalog found.
+		HasDecider:     s.Roles["decider"] != "" || s.RolesFile != "",
 		HasCliRegistry: len(s.CLIRegistry.Paths) > 0,
 	}
 }

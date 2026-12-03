@@ -62,6 +62,10 @@ func (o *daemonOptions) validate(name string, stderr io.Writer) bool {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return false
 	}
+	if err := o.checkModelFlags(o.endpointFlags); err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return false
+	}
 	if err := o.endpointFlags.validate(); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return false
@@ -108,6 +112,10 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 	if err != nil {
 		fmt.Fprintf(stderr, "poo daemon: %v\n", err)
 		return exit{usageExitCode}
+	}
+	if o.endpoint != "" {
+		overrides.Model = o.modelID
+		overrides.ModelSource = "--endpoint"
 	}
 	// The daemon is the resident host, so its default is the durable
 	// mode, where a run's is logged: the default lands in the override

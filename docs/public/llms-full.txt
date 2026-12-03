@@ -432,6 +432,7 @@ Relative paths resolve against different base directories depending on the key:
 These keys point to companion configuration files that travel with the settings file:
 
 - `models_file`
+- `roles_file`
 - `auth_file`
 - `pi_auth_file`
 - `profiles_files`
@@ -525,8 +526,41 @@ A role can reference a model declared under `models` (`coder`) or a model provid
 | `chat` | Primary conversation and tool-calling turns | `chat` | Yes (session fails to build if unresolved) |
 | `decider` | Fast yes/no permission and state decisions (see [Decision Model](/capabilities/decision-model)) | `systemone` or `decisions` | Optional (warning if unresolved) |
 | `compaction` | Summarizing or reconstructing history during compaction (see [Context Compaction](/capabilities/compaction)) | `chat` | Optional (warning if unresolved) |
+| `embed` | Turning text into vectors for a tool that scores candidates against a query (the codegraph tool's `semantic` verb) | `embed` | Optional (warning if unresolved) |
 
 If no layer sets `ops` on a model, the catalog defaults it to `[chat]`. Assigning a model that does not declare the operation a role needs (for example, assigning a `systemone`-only decider model to `chat`) is a configuration error.
+
+### Launch-time roles file
+
+A roles file selects role models and the chat reasoning level for a launch. Name one in settings, or select one with `--roles-file`:
+
+```yaml
+roles_file: ./roles.yaml
+```
+
+The file is YAML or JSON. It holds launch defaults, an optional chat reasoning level, and entries for exact profile names:
+
+```yaml
+roles:
+  chat: local/qwen3-coder
+  decider: local/gemma-decider
+reasoning:
+  chat: medium
+profiles:
+  reviewer:
+    roles:
+      chat: local/qwen3-8b
+    reasoning:
+      chat: low
+```
+
+Roles use the same catalog names as `roles`. A relative `roles_file` resolves against the settings file's directory. A relative `--roles-file` resolves against the invocation's working directory. Both expand a leading `~/`.
+
+Later scopes override earlier ones: settings, file defaults, the file entry for the active profile, then `--model` and `--reasoning-effort`. A profile entry applies only under its exact name. Profile inheritance adds no role entries.
+
+A chat assignment at a scope without `reasoning.chat` resets the level to the model's default. A scope with only reasoning overrides the level. `--model` overrides only `chat`, and resets inherited reasoning unless `--reasoning-effort` is given.
+
+Unknown keys or roles, empty refs, an unreadable file, and a reasoning level the chat model rejects fail the build. The failure names the scope that set the level. `poo roles` shows each role's source and the effective reasoning.
 
 ## Catalog Layering
 
@@ -590,12 +624,14 @@ Run `poo roles` to verify role resolution before starting a session:
 
 ```bash
 poo roles
+poo roles --profile reviewer --roles-file ./roles.yaml
+poo roles --model local/qwen3-8b
 ```
 
-It prints a table of `ROLE`, `MODEL`, `PROVIDER`, and `CREDENTIAL` (`env:<VAR>`, `static`, or `none`) for `chat`, `decider`, and `compaction`:
+It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. When a launch sets a reasoning level, a `reasoning` row shows the level and its source.
 
 - Prints no secrets and triggers no token refresh.
-- Uses the same catalog resolution as a session build.
+- Uses the same role resolution as a session build, including `--profile`, `--roles-file`, and `--model`.
 - Exits non-zero if any assigned role cannot be resolved or does not serve the required operation. In that case, it lists the catalog models that could serve that role.
 
 ---
@@ -1246,6 +1282,10 @@ The hooks chain grows down the inheritance line: a profile runs its base's hooks
 
 An explicit `system_prompt.replace`, or a `system_prompt` rule that sets or removes the `profile` section, takes precedence over `prompt_file`, `prompt_append`, and `prompt_append_file`. A resumed session keeps the prompt recorded in its log once it has run.
 
+### Roles by profile
+
+A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) can assign role models and chat reasoning to one exact profile name. Its `profiles.<name>` entry applies only when `<name>` is the active profile. Profile inheritance adds no roles file entries, and inline `profiles` definitions carry no roles of their own.
+
 ## Layering with `profiles_files`
 
 To keep large profile definitions out of your main settings file, move them into separate files listed under `profiles_files`:
@@ -1283,6 +1323,7 @@ repl_profile: reviewer
 
 - Scoped to the REPL only: `poo run` and `poo serve` continue to use `--profile` or the top-level `profile` setting.
 - Applies only when the REPL starts a new conversation; a reopened session runs under the profile recorded in its session log.
+- A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) entry for `repl_profile` applies to that new conversation, because the REPL launches its server with the profile.
 - Must name a profile known to the binary.
 
 ## System prompt sections (`system_prompt`)
@@ -4630,6 +4671,8 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 | `--user-prompt-file` | string | platform config `AGENTS.md` | File holding the user's own instructions. |
 | `--ephemeral` | bool | `false` | Run without writing a session to disk. |
 | `--profile` | string | settings / `code` | Profile to run under (for example `base`, `code`, `search`, or a custom profile). |
+| `--model` | string | settings / roles file | Catalog model for the `chat` role. Overrides only `chat`, resets inherited reasoning unless `--reasoning-effort` is given, and is mutually exclusive with the endpoint flags. |
+| `--roles-file` | string | settings | YAML or JSON roles file for launch role models, reasoning, and exact-profile entries. A relative path resolves against the invocation directory. |
 | `--feeds-path` | string (repeatable) | — | Additional feed manifest path. |
 | `--mcp-path` | string (repeatable) | — | Additional MCP manifest path. |
 | `--cli-registry-path` | string (repeatable) | — | Additional CLI registry manifest path. |
@@ -4652,7 +4695,7 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 
 Run a single one-shot session. The final answer is written to stdout and progress/diagnostics to stderr. Flags stop at the first non-flag argument, so everything from the first prompt word onward is prompt text. Use `poo -p` to place flags after the prompt.
 
-Unless the settings file assigns a `chat` role, `--endpoint`, `--model-id`, and `--context-limit` are required. See [Limits & Exit Codes](/operations/limits-and-exit-codes) for exit codes and signal handling.
+Unless the settings file or a roles file assigns a `chat` role, `--endpoint`, `--model-id`, and `--context-limit` are required. Use `--model` to name an existing catalog model instead. See [Limits & Exit Codes](/operations/limits-and-exit-codes) for exit codes and signal handling.
 
 **Positional arguments:** `prompt...` (required, variadic)
 
@@ -4762,13 +4805,15 @@ poo models --explain codex/gpt-5.4
 
 ### `poo roles`
 
-Resolve every configured role (`chat`, `decider`, `compaction`, and any additional assigned roles) against the catalog and print the model, provider, and credential source (`env:<VAR>`, `static`, or `none`). Prints no secrets, trades no credentials, and exits `1` if any assigned role fails to resolve.
+Resolve every configured role (`chat`, `decider`, `compaction`, and `embed`) against the catalog and print the model, provider, credential source (`env:<VAR>`, `static`, or `none`), and assignment source. A `reasoning` row carries the effective chat level and its source. Prints no secrets, trades no credentials, and exits non-zero if any assigned role or the effective reasoning fails to resolve.
 
-**Flags:** Accepts [Shared Flags](#shared-flags) only.
+**Flags:** Accepts [Shared Flags](#shared-flags), including `--profile`, `--roles-file`, and `--model`.
 
 ```bash
 poo roles
 poo roles --settings ./codex.settings.yaml
+poo roles --profile reviewer --roles-file ./roles.yaml
+poo roles --model local/qwen3-8b
 ```
 
 ---
@@ -5046,6 +5091,18 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `models_file` | `string` | Auto-discovers sibling `models.yaml` or `models.json` | Path to a models file loaded as a catalog layer below inline `endpoints` and `models` (legacy alias: `pi_models_file`). Relative paths resolve against the settings file's directory. |
+
+### `roles_file`
+
+| Key | Type | Default / Behavior | Description |
+|---|---|---|---|
+| `roles_file` | `string` | None | Path to a YAML or JSON roles file that supplies launch role defaults, an optional `reasoning.chat`, and entries for exact profile names. A relative path resolves against the settings file's directory; `~/` resolves under `$HOME`. |
+
+```yaml
+roles_file: ./roles.yaml
+```
+
+The file's scopes apply in order: settings `roles`/`reasoning.chat`, the file's defaults, the file entry for the exact active profile, then `--model`/`--reasoning-effort`. A chat assignment without reasoning resets the level to the model default. See [Models & Catalog](/configuration/models-and-catalog#launch-time-roles-file).
 
 ### `roles`
 

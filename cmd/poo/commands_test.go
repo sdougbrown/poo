@@ -525,7 +525,7 @@ roles:
 	}
 	// A role the settings do not assign is listed with no model, no provider and no
 	// credential: a session does without it.
-	if row := rowOf(out, "decider"); row != "decider - - -" {
+	if row := rowOf(out, "decider"); row != "decider - - - -" {
 		t.Errorf("the unassigned role's row is %q, want it empty", row)
 	}
 }
@@ -576,7 +576,7 @@ roles:
 	}
 	// The row says what the settings wrote, and claims no provider or credential for a
 	// model that did not resolve.
-	if row := rowOf(out, "chat"); row != "chat qwen3 - -" {
+	if row := rowOf(out, "chat"); row != "chat qwen3 - - roles.chat" {
 		t.Errorf("the failed role's row is %q, want the name as written and no provider", row)
 	}
 }
@@ -614,7 +614,7 @@ roles:
 	if !strings.Contains(stderr, "chat") || !strings.Contains(stderr, "does not serve") {
 		t.Errorf("the failure is %q, want it to name the operation the role needs", stderr)
 	}
-	if row := rowOf(out, "chat"); row != "chat home/qwen3 - -" {
+	if row := rowOf(out, "chat"); row != "chat home/qwen3 - - roles.chat" {
 		t.Errorf("the failed role's row is %q, want the name as written and no provider", row)
 	}
 }

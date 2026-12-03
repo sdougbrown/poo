@@ -78,6 +78,7 @@ Relative paths resolve against different base directories depending on the key:
 These keys point to companion configuration files that travel with the settings file:
 
 - `models_file`
+- `roles_file`
 - `auth_file`
 - `pi_auth_file`
 - `profiles_files`

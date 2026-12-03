@@ -42,6 +42,8 @@ func TestTheReplHandsItsServerTheFlagsItParsed(t *testing.T) {
 		"--feeds-path", "one.yaml",
 		"--feeds-path", "two.yaml",
 		"--profile", "code",
+		"--model", "test-model",
+		"--roles-file", "roles.yaml",
 		"--endpoint", "http://localhost:4000/v1",
 		"--model-id", "test-model",
 		"--context-limit", "8192",
