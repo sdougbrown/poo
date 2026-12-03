@@ -21,7 +21,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
-| `wake` | `side_effecting` | `then` | Yes (always) | Opt-in one-shot timer that wakes the model later |
+| `wake` | `side_effecting` | `then` | Yes (always) | Opt-in one-shot timer or file watch that wakes the model later |
 | `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
 | `cancel_job` | `read_only` | — | No | Stop a running job or feed |
 
@@ -319,14 +319,21 @@ jobs:
 
 ### Wakes
 
-The `wake` tool is a one-shot timer that wakes the model with a payload. It is opt-in: only a profile that links it offers it, and it is not one of the core's tools. A `wake` call always runs as a background job, so it returns at once with a receipt and its result arrives later as a message.
+The `wake` tool is a one-shot timer or file watch that wakes the model with a payload. It is opt-in: only a profile that links it offers it, and it is not one of the core's tools. A `wake` call always runs as a background job, so it returns at once with a receipt and its result arrives later as a message.
 
 **Arguments:**
 
-- `after_s` (number, required): Seconds to wait, at least `1`. The wait is capped one second below `jobs.timeout_s` (default `1800`), so the job that carries it is never stopped as a timeout before it fires.
-- `then` (string, optional): A shell command run once when the wake fires, in the working directory, through the session's executor. Its combined stdout and stderr are the payload, capped at 6 KB. A non-zero exit is reported beside the output and is not an error result. The command runs in the foreground: a trailing `&` is refused.
+- `after_s` (number, optional): Seconds to wait, at least `1`. Required unless `path` and `pattern` are set. The wait is capped one second below `jobs.timeout_s` (default `1800`), so the job that carries it is never stopped as a timeout before it fires.
+- `then` (string, optional): A shell command run once when the wake fires — on the timer, a match, or the watch deadline — in the working directory, through the session's executor. Its combined stdout and stderr are the payload, capped at 6 KB. A non-zero exit is reported beside the output and is not an error result. The command runs in the foreground: a trailing `&` is refused.
+- `path` (string): A file to watch. Give it with `pattern`. It is resolved against the working directory; a protected path, or one outside the working directory when reads are restricted, is refused. A file that does not exist yet is watched for its appearance.
+- `pattern` (string): A Go RE2 regular expression matched against the watched file. Give it with `path`.
+- `every_s` (number, optional): Seconds between file polls. Default `5`, minimum `1`.
+- `tail_lines` (integer, optional): Lines of the file in the default payload. Default `20`, maximum `100`.
+- `context` (integer, optional): Lines around each match in the default payload. Default `3`, minimum `0`.
 
-Without `then`, the wake returns a snapshot of the session's jobs: one line per job (`id · tool · elapsed · status`), capped at 40 lines, then `… N more`. It does not report per-job output.
+`path` and `pattern` are given together or not at all, and a wake needs `after_s` or the pair. With both, whichever fires first wins. With a watch and no timer, the watch runs until the job-timeout cap.
+
+At arm time the tool scans the last ~64 KiB of the file; a pattern that already matches fires at once and says the match was present when armed. While watching, each poll reads the new bytes (with a bounded overlap, so a match that spans the boundary is not missed), and a match fires the wake. The default match payload carries the matching lines with `context` lines around them, then the last `tail_lines` of the file. The deadline payload says no match after the wait and carries the tail. Both payloads are capped at 6 KB. With `then`, its output replaces the match or tail payload. A timer-only wake with no `then` returns the session's job snapshot instead: one line per job (`id · tool · elapsed · status`), capped at 40 lines, then `… N more`.
 
 Ending the turn is how you wait: do not sleep or poll. The result arrives as a message and starts the next run, wrapped as `<outside source="wake" id="jN" outcome="ok">…</outside>`.
 

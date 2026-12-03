@@ -11,12 +11,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/protect"
 	"github.com/sdougbrown/poo/tool/bash"
 	"mvdan.cc/sh/v3/syntax"
 )
@@ -43,6 +46,8 @@ type Tool struct {
 	Executor exec.Executor
 	// after is the timer the wait blocks on. Nil means time.After.
 	after func(time.Duration) <-chan time.Time
+	// poll is the ticker a file watch polls on. Nil means time.After.
+	poll func(time.Duration) <-chan time.Time
 }
 
 // Option configures a wake tool.
@@ -61,6 +66,14 @@ func WithTimer(after func(time.Duration) <-chan time.Time) Option {
 	return func(t *Tool) { t.after = after }
 }
 
+// WithPoll replaces the ticker a file watch polls on.
+//
+// A test uses it so it can write the file and deliver one tick without
+// sleeping. Nil restores time.After.
+func WithPoll(poll func(time.Duration) <-chan time.Time) Option {
+	return func(t *Tool) { t.poll = poll }
+}
+
 // New returns a wake tool.
 func New(opts ...Option) *Tool {
 	t := &Tool{}
@@ -74,14 +87,18 @@ func New(opts ...Option) *Tool {
 func (t *Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name:        poo.WakeToolName,
-		Description: "Schedule a one-shot wake. End your turn and this call's result arrives when the timer fires, optionally after running one shell command.",
+		Description: "Schedule a one-shot wake on a timer or a watched file. End your turn and this call's result arrives when it fires, optionally after running one shell command.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "after_s": {"type": "number", "minimum": 1, "description": "Seconds to wait before waking, at least 1 and capped below the job timeout."},
-    "then": {"type": "string", "description": "Optional shell command run once when the wake fires, in the working directory. Its combined output is the wake's payload."}
-  },
-  "required": ["after_s"]
+    "after_s": {"type": "number", "minimum": 1, "description": "Seconds to wait before waking, at least 1 and capped below the job timeout. Optional when path and pattern are set."},
+    "then": {"type": "string", "description": "Optional shell command run once when the wake fires, in the working directory. Its combined output is the wake's payload."},
+    "path": {"type": "string", "description": "A file to watch. Give it with pattern. A missing file is watched for its appearance."},
+    "pattern": {"type": "string", "description": "A Go RE2 regular expression matched against the watched file. Give it with path."},
+    "every_s": {"type": "number", "minimum": 1, "description": "Seconds between file polls. Default 5, minimum 1."},
+    "tail_lines": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Lines of the file in the default payload. Default 20, maximum 100."},
+    "context": {"type": "integer", "minimum": 0, "description": "Lines around each match in the default payload. Default 3, minimum 0."}
+  }
 ,"additionalProperties":false}`),
 		Class:      poo.ClassSideEffecting,
 		Background: poo.BackgroundAlways,
@@ -92,11 +109,24 @@ func (t *Tool) Spec() poo.ToolSpec {
 // args are the tool's arguments.
 type args struct {
 	// AfterS is the wait in seconds. It is a pointer so a missing value
-	// is told apart from zero.
+	// is told apart from zero, and it is optional when a watch is set.
 	AfterS *float64 `json:"after_s"`
 	// Then is the command run at fire time, empty when the wake only
-	// reports a status snapshot.
+	// reports a status snapshot or a match.
 	Then string `json:"then"`
+	// Path is the file to watch, empty when the wake is a timer only.
+	Path string `json:"path"`
+	// Pattern is the expression matched in the watched file, empty when
+	// the wake is a timer only.
+	Pattern string `json:"pattern"`
+	// EveryS is the poll cadence in seconds. Nil means DefaultEvery.
+	EveryS *float64 `json:"every_s"`
+	// TailLines is how many lines of the file the payload carries. Nil
+	// means DefaultTailLines.
+	TailLines *int `json:"tail_lines"`
+	// Context is how many lines around a match the payload carries. Nil
+	// means DefaultContext.
+	Context *int `json:"context"`
 }
 
 // Prepare validates the arguments.
@@ -105,27 +135,92 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, poo.InvalidArgsf("wake: %v", err)
 	}
-	if a.AfterS == nil {
-		return nil, poo.InvalidArgsf("wake: after_s is required")
+	pathArg := strings.TrimSpace(a.Path)
+	hasPath := pathArg != ""
+	hasPattern := a.Pattern != ""
+	if hasPath != hasPattern {
+		return nil, poo.InvalidArgsf("wake: path and pattern must be given together")
 	}
-	if *a.AfterS < 1 {
-		return nil, poo.InvalidArgsf("wake: after_s must be at least 1 second")
+
+	var watch *watcher
+	if hasPath {
+		pattern, err := regexp.Compile(a.Pattern)
+		if err != nil {
+			return nil, poo.InvalidArgsf("wake: pattern is not a valid regular expression: %v", err)
+		}
+		// The path is resolved once, so the file the watch opens is the
+		// file the protection check named.
+		abs := protect.Resolve(fileio.Resolve(pathArg, env.WorkingDir))
+		if env.RestrictRead && !fileio.Reachable(env, abs) {
+			return nil, poo.InvalidArgsf("wake: path is outside the working directory: %s", pathArg)
+		}
+		protected, err := protect.Guarded(env.ProtectedPaths, abs)
+		if err != nil {
+			return nil, poo.InvalidArgsf("wake: %v", err)
+		}
+		if protected {
+			return nil, poo.InvalidArgsf("wake: path is protected by configuration: %s", pathArg)
+		}
+
+		every := DefaultEvery
+		if a.EveryS != nil {
+			if *a.EveryS < 1 {
+				return nil, poo.InvalidArgsf("wake: every_s must be at least 1 second")
+			}
+			every = time.Duration(*a.EveryS * float64(time.Second))
+		}
+		tailLines := DefaultTailLines
+		if a.TailLines != nil {
+			if *a.TailLines < 0 || *a.TailLines > MaxTailLines {
+				return nil, poo.InvalidArgsf("wake: tail_lines must be between 0 and %d", MaxTailLines)
+			}
+			tailLines = *a.TailLines
+		}
+		contextLines := DefaultContext
+		if a.Context != nil {
+			if *a.Context < 0 {
+				return nil, poo.InvalidArgsf("wake: context must not be negative")
+			}
+			contextLines = *a.Context
+		}
+		watch = &watcher{
+			path:      abs,
+			label:     pathArg,
+			pattern:   pattern,
+			every:     every,
+			tailLines: tailLines,
+			context:   contextLines,
+		}
 	}
-	seconds := *a.AfterS
-	if seconds > maxAfterSeconds {
-		seconds = maxAfterSeconds
+
+	if a.AfterS == nil && watch == nil {
+		return nil, poo.InvalidArgsf("wake: after_s or a path and pattern is required")
 	}
+	var after time.Duration
+	if a.AfterS != nil {
+		if *a.AfterS < 1 {
+			return nil, poo.InvalidArgsf("wake: after_s must be at least 1 second")
+		}
+		seconds := *a.AfterS
+		if seconds > maxAfterSeconds {
+			seconds = maxAfterSeconds
+		}
+		after = time.Duration(seconds * float64(time.Second))
+	}
+
 	then := strings.TrimSpace(a.Then)
 	if then != "" && endsInBackground(then) {
 		return nil, poo.InvalidArgsf("wake: then runs in the foreground and must not end with &; drop the trailing &")
 	}
 	return &prepared{
-		after: time.Duration(seconds * float64(time.Second)),
+		after: after,
 		then:  then,
+		watch: watch,
 	}, nil
 }
 
-// Call waits for the timer, then returns the payload the call asked for.
+// Call waits for the timer or a watched file, then returns the payload
+// the call asked for.
 //
 // The call runs as the session's background job, so its context is the
 // job's: a cancel or a close ends the wait, and a session's job timeout
@@ -134,6 +229,9 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	p, ok := in.(*prepared)
 	if !ok {
 		return poo.ToolResult{}, errors.New("wake: prepared value is not a wake call")
+	}
+	if p.watch != nil {
+		return t.callWatch(ctx, p, env)
 	}
 	after := t.after
 	if after == nil {
@@ -153,15 +251,81 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	return poo.ToolResult{Text: snapshot(env.Jobs, env.JobID)}, nil
 }
 
+// callWatch waits for the timer or a match in the watched file.
+//
+// The existing tail is scanned before the wait, so a match that is
+// already there fires at arm time. With both a timer and a watch,
+// whichever fires first wins; with a watch alone, the wait is the
+// job-timeout cap.
+func (t *Tool) callWatch(ctx context.Context, p *prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	w := *p.watch
+	matched, data, err := w.scanTail()
+	if err != nil {
+		return poo.ToolResult{Text: fmt.Sprintf("wake: could not read %s: %v", w.label, err)}, nil
+	}
+	if matched {
+		return t.fireWatch(ctx, p, env, func() string { return w.matchPayload(data, alreadyArmedNote) })
+	}
+
+	after := t.after
+	if after == nil {
+		after = time.After
+	}
+	poll := t.poll
+	if poll == nil {
+		poll = time.After
+	}
+	wait := waitFor(p.after, env.Settings.JobTimeoutS)
+	timer := after(wait)
+	next := poll(w.every)
+	for {
+		select {
+		case <-ctx.Done():
+			return poo.ToolResult{Text: cancelledText}, nil
+		case <-timer:
+			return t.fireWatch(ctx, p, env, func() string { return w.deadlinePayload(wait) })
+		case <-next:
+			matched, data, err := w.poll()
+			if err != nil {
+				return poo.ToolResult{Text: fmt.Sprintf("wake: could not read %s: %v", w.label, err)}, nil
+			}
+			if matched {
+				return t.fireWatch(ctx, p, env, func() string { return w.matchPayload(data, matchNote) })
+			}
+			next = poll(w.every)
+		}
+	}
+}
+
+// fireWatch returns a watch's result: the command's output when `then`
+// is set, and the computed payload otherwise.
+func (t *Tool) fireWatch(ctx context.Context, p *prepared, env poo.ToolEnv, payload func() string) (poo.ToolResult, error) {
+	if p.then != "" {
+		return t.runThen(ctx, p.then, env), nil
+	}
+	return poo.ToolResult{Text: payload()}, nil
+}
+
 // cancelledText is the result of a wake that was stopped before it fired.
 const cancelledText = "The wake was cancelled before it fired."
 
 // waitFor caps a wait below the session's job timeout.
 //
 // A wake that outlived the job would be stopped as a timeout before it
-// could fire, so the wait stops one second short. A session with no job
-// timeout configured falls back to poo.DefaultJobTimeout.
+// could fire, so the wait stops one second short. A requested wait of
+// zero is a watch with no timer, whose deadline is the cap itself. A
+// session with no job timeout configured falls back to
+// poo.DefaultJobTimeout.
 func waitFor(requested time.Duration, timeoutS int) time.Duration {
+	limit := jobCap(timeoutS)
+	if requested <= 0 || requested > limit {
+		return limit
+	}
+	return requested
+}
+
+// jobCap is the longest wait a job can carry.
+func jobCap(timeoutS int) time.Duration {
 	timeout := poo.DefaultJobTimeout
 	if timeoutS > 0 {
 		timeout = time.Duration(timeoutS) * time.Second
@@ -170,10 +334,7 @@ func waitFor(requested time.Duration, timeoutS int) time.Duration {
 	if limit < time.Second {
 		limit = time.Second
 	}
-	if requested > limit {
-		return limit
-	}
-	return requested
+	return limit
 }
 
 // runThen runs the command once and returns its combined output.
@@ -280,32 +441,59 @@ func endsInBackground(command string) bool {
 // prepared is a validated wake call.
 type prepared struct {
 	// after is the requested wait, capped only at Call time by the
-	// session's job timeout.
+	// session's job timeout. It is zero for a watch with no timer.
 	after time.Duration
 	// then is the command run at fire time, empty when the wake returns
-	// the default snapshot.
+	// the default payload.
 	then string
+	// watch is the file watch, or nil for a timer-only wake.
+	watch *watcher
 }
 
 // Summary describes the call.
 func (p *prepared) Summary() string {
-	if p.then == "" {
-		return "wake in " + formatWait(p.after)
+	summary := ""
+	if p.after > 0 {
+		summary = "wake in " + formatWait(p.after)
 	}
-	return "wake in " + formatWait(p.after) + ": " + snippet(p.then)
+	if p.watch != nil {
+		condition := "when " + snippet(p.watch.pattern.String()) + " matches " + p.watch.label
+		if summary == "" {
+			summary = "wake " + condition
+		} else {
+			summary += " or " + condition
+		}
+	}
+	if p.then != "" {
+		summary += ": " + snippet(p.then)
+	}
+	return summary
 }
 
 // CanonicalKey returns the call's prepared input.
 //
-// Two wakes with the same wait and the same command are the same call,
-// so the core can refuse the duplicate; a different wait or command is
-// a different wake.
+// Two wakes with the same timer, watch and command are the same call, so
+// the core can refuse the duplicate; a different field is a different
+// wake.
 func (p *prepared) CanonicalKey() json.RawMessage {
-	key, _ := json.Marshal(struct {
-		AfterS float64 `json:"after_s"`
-		Then   string  `json:"then,omitempty"`
-	}{AfterS: p.after.Seconds(), Then: p.then})
-	return key
+	key := struct {
+		AfterS    float64 `json:"after_s,omitempty"`
+		Then      string  `json:"then,omitempty"`
+		Path      string  `json:"path,omitempty"`
+		Pattern   string  `json:"pattern,omitempty"`
+		EveryS    float64 `json:"every_s,omitempty"`
+		TailLines int     `json:"tail_lines,omitempty"`
+		Context   int     `json:"context,omitempty"`
+	}{AfterS: p.after.Seconds(), Then: p.then}
+	if p.watch != nil {
+		key.Path = p.watch.path
+		key.Pattern = p.watch.pattern.String()
+		key.EveryS = p.watch.every.Seconds()
+		key.TailLines = p.watch.tailLines
+		key.Context = p.watch.context
+	}
+	encoded, _ := json.Marshal(key)
+	return encoded
 }
 
 // BackgroundReceipt is the receipt a wake shows when the core accepts
@@ -314,11 +502,20 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 // It does not call the call a job: the model ends its turn, and the
 // wake's result is what starts the next one.
 func (p *prepared) BackgroundReceipt(jobID string) string {
-	wait := formatWait(p.after)
-	if p.then == "" {
-		return fmt.Sprintf("[wake %s armed · fires in at most %s · end your turn now; you are woken when it fires]", jobID, wait)
+	parts := []string{"[wake " + jobID + " armed"}
+	switch {
+	case p.after > 0 && p.watch != nil:
+		parts = append(parts, "fires in at most "+formatWait(p.after)+" or when "+snippet(p.watch.pattern.String())+" matches "+p.watch.label)
+	case p.after > 0:
+		parts = append(parts, "fires in at most "+formatWait(p.after))
+	case p.watch != nil:
+		parts = append(parts, "fires when "+snippet(p.watch.pattern.String())+" matches "+p.watch.label)
 	}
-	return fmt.Sprintf("[wake %s armed · fires in at most %s · then: %s · end your turn now; you are woken when it fires]", jobID, wait, snippet(p.then))
+	if p.then != "" {
+		parts = append(parts, "then: "+snippet(p.then))
+	}
+	parts = append(parts, "end your turn now; you are woken when it fires]")
+	return strings.Join(parts, " · ")
 }
 
 // formatWait renders a wait the way a duration reads: 4m0s, 1m30s, 45s.
