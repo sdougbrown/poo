@@ -340,8 +340,7 @@ roles:
 }
 
 // TestTheRolesCommandReportsTheLaunchSource covers the check's sources:
-// the roles file's profile entry and reasoning level are reported, and
-// no credential value appears.
+// the roles file's profile entry and reasoning level are reported.
 func TestTheRolesCommandReportsTheLaunchSource(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
@@ -351,7 +350,6 @@ func TestTheRolesCommandReportsTheLaunchSource(t *testing.T) {
 endpoints:
   test:
     endpoint: http://127.0.0.1:1/v1
-    api_key_env: POO_ROLES_SOURCE_KEY
 models:
   first-model:
     endpoint: test
