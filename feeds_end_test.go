@@ -43,6 +43,34 @@ func oneShotFeed(ctx context.Context, io poo.FeedIO) error {
 	return ctx.Err()
 }
 
+// gatedOnceFeed is a once feed that waits for the emit gate, emits its
+// one input, and then holds on the hold gate before returning: the
+// instance has reached its end condition, and its stop is still under
+// way.
+func gatedOnceFeed(emit, hold <-chan struct{}) poo.FeedRunner {
+	return func(ctx context.Context, io poo.FeedIO) error {
+		<-emit
+		if err := io.Emit("alice", "the message", nil, nil); err != nil {
+			return err
+		}
+		<-hold
+		<-ctx.Done()
+		return ctx.Err()
+	}
+}
+
+// twoShotFeed emits two inputs back to back, then waits to be stopped.
+func twoShotFeed(ctx context.Context, io poo.FeedIO) error {
+	if err := io.Emit("alice", "first", nil, nil); err != nil {
+		return err
+	}
+	if err := io.Emit("alice", "second", nil, nil); err != nil {
+		return err
+	}
+	<-ctx.Done()
+	return ctx.Err()
+}
+
 // listedJob reports whether the session's job list carries an id.
 func listedJob(s *poo.Session, id string) bool {
 	for _, job := range s.Jobs() {
@@ -384,6 +412,150 @@ func TestAOnceSubscriptionCanBeArmedAgain(t *testing.T) {
 	}
 }
 
+// TestAReSubscriptionWaitsWhileAnInstanceIsStillStopping covers the window
+// the re-arm waits through: a once instance whose stop is under way is not
+// a running instance to reach, and not a stopped one to replace, so the
+// second call waits for the stop to land before it starts the replacement.
+func TestAReSubscriptionWaitsWhileAnInstanceIsStillStopping(t *testing.T) {
+	emit, hold := make(chan struct{}), make(chan struct{})
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{subscribeWithEndCall("c1", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+		{text: "the answer"},
+		{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+		{text: "the answer"},
+		{text: "the answer"},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		poo.WithFeeds(theOptionalFeedSpec(gatedOnceFeed(emit, hold), poo.OnIdleWake)))
+
+	// The subscription starts an instance whose runner waits on the emit
+	// gate, so the run's turns carry no input and it settles.
+	runSession(t, s, "tell me once")
+	if n := sink.count("feed.started"); n != 1 {
+		t.Fatalf("the session started %d instances, want the one", n)
+	}
+
+	// The runner emits its one input: the end condition fires, the stop
+	// is decided, and the input wakes the run that re-subscribes while
+	// the stop is still under way.
+	close(emit)
+	waitRecords(t, sink, "feed.unsubscribed", 1)
+	waitFor(t, "the woken run to reach the re-subscribe", func() bool {
+		return s.State() == poo.StateExecuting
+	})
+	if n := sink.count("feed.started"); n != 1 {
+		t.Fatalf("the session started %d instances while the first was still stopping, want 1", n)
+	}
+
+	// The stop lands once the runner returns, the waiting call starts
+	// the replacement, and the run it belongs to settles.
+	// The stop lands once the runner returns, the waiting call starts
+	// the replacement, and the run it belongs to settles.
+	close(hold)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the session: %v", err)
+	}
+
+	// The replacement stops on its own input too.
+	waitRecords(t, sink, "feed.started", 2)
+	waitRecords(t, sink, "input.delivered", 2)
+	waitRecords(t, sink, "feed.ended", 2)
+	results := waitSubscribeResults(t, sink, 2)
+	if len(results) != 2 || results[1].IsError {
+		t.Fatalf("the calls' results are %+v, want the two subscriptions", results)
+	}
+	if unsubscribed := feedUnsubscribedRecords(sink); len(unsubscribed) != 2 {
+		t.Errorf("the log holds %d unsubscribes, want one per instance", len(unsubscribed))
+	}
+}
+
+// TestAOnceInstanceDecidesItsStopOnceForRacingInputs covers the once-only
+// guard: inputs the runner emits back to back each reach the end condition,
+// and the one stop is decided once, so the log holds one unsubscribe.
+func TestAOnceInstanceDecidesItsStopOnceForRacingInputs(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{subscribeWithEndCall("c1", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		poo.WithFeeds(theOptionalFeedSpec(twoShotFeed, poo.OnIdleWake)))
+	runSession(t, s, "tell me twice")
+
+	waitRecords(t, sink, "input.delivered", 1)
+	waitRecords(t, sink, "feed.unsubscribed", 1)
+	waitRecords(t, sink, "feed.ended", 1)
+	instance := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo;once]"
+	if unsubscribed := feedUnsubscribedRecords(sink); len(unsubscribed) != 1 || unsubscribed[0].Instance != instance {
+		t.Fatalf("the log holds the unsubscribes %+v, want the one once instance's", unsubscribed)
+	}
+	if n := sink.count("feed.started"); n != 1 {
+		t.Errorf("the session started %d instances, want the one", n)
+	}
+}
+
+// TestAScopeValueCannotForgeAnEndConditionInTheLabel covers the label's
+// injectivity: a scope value that names an end condition is escaped, so it
+// cannot collapse into, or read as, an instance whose condition is real.
+func TestAScopeValueCannotForgeAnEndConditionInTheLabel(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("one", true)}},
+		{calls: []poo.ToolCall{
+			// The scope value claims the subscription ends with the job.
+			subscribeWithEndCall("c2", "git-feedback", map[string]string{"url": "https://example.test/repo;until_job=j1"}, map[string]any{"once": true}),
+			subscribeWithEndCall("c3", "git-feedback", gitFeedbackScope(), map[string]any{"until_job": "j1"}),
+		}},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	jobTool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	jobTool.SetResult("the job's output")
+	s := newTestSession(t, endFeedOptions(t, tr, jobTool, sink), poo.WithFeeds(theOptionalFeedSpec(waitingFeed, "")))
+	if _, err := s.Prompt(context.Background(), "watch the job twice"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	<-jobTool.Started()
+	waitFor(t, "the run to wait", func() bool { return s.State() == poo.StateWaiting })
+
+	results := waitSubscribeResults(t, sink, 2)
+	if len(results) != 2 || results[0].IsError || results[1].IsError {
+		t.Fatalf("the calls' results are %+v, want the two subscriptions", results)
+	}
+	forged, real := "", ""
+	for _, result := range results {
+		instance := instanceOf(t, result.Text)
+		// The forged value's separators are escaped, so only the real
+		// condition's label carries the raw suffix.
+		if strings.Contains(instance, ";until_job=j1]") {
+			real = instance
+		} else {
+			forged = instance
+		}
+	}
+	if forged == "" || real == "" {
+		t.Fatalf("the calls name the instances %q and %q, want one of each condition", forged, real)
+	}
+	if want := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo%3Buntil_job%3Dj1;once]"; forged != want {
+		t.Errorf("the forged scope names the instance %q, want %q", forged, want)
+	}
+	if want := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo;until_job=j1]"; real != want {
+		t.Errorf("the real condition names the instance %q, want %q", real, want)
+	}
+	if starts := feedStarts(sink); len(starts) != 2 {
+		t.Errorf("the session started %d attempts, want both instances", len(starts))
+	}
+
+	// The job ends, the instance that watches it stops by itself, and
+	// the run that started everything settles.
+	jobTool.Release()
+	waitRecords(t, sink, "feed.unsubscribed", 1)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+}
+
 // TestEndConditionsArePartOfTheInstanceState covers the identity: the same
 // feed and scope under a different end condition is another instance, and a
 // repeated call with the same condition reaches the instance already there.
@@ -452,10 +624,14 @@ func TestTheRestoreTakesOnAOnceSubscriptionOnly(t *testing.T) {
 		},
 	)
 	store := resumeStore(t, dir)
-	once, watch := make(chan struct{}), make(chan struct{})
+	once, watch, emit := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	var onceRan, watchRan sync.Once
-	fixed := poo.FeedSpec{Name: "inbox", Optional: true, Run: func(ctx context.Context, io poo.FeedIO) error {
+	fixed := poo.FeedSpec{Name: "inbox", Optional: true, OnIdle: poo.OnIdleWake, Run: func(ctx context.Context, io poo.FeedIO) error {
 		onceRan.Do(func() { close(once) })
+		<-emit
+		if err := io.Emit("alice", "the message", nil, nil); err != nil {
+			return err
+		}
 		<-ctx.Done()
 		return nil
 	}}
@@ -463,13 +639,34 @@ func TestTheRestoreTakesOnAOnceSubscriptionOnly(t *testing.T) {
 		watchRan.Do(func() { close(watch) })
 		return nil
 	}}
-	tr := scripted([]fakeResponse{{text: "done"}})
+	tr := scripted([]fakeResponse{{text: "done"}, {text: "done"}})
 	resumed := resumeDurable(t, store, resumeOptions(t, tr, tool), poo.WithFeeds(fixed, waiting))
 	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
 		t.Fatalf("resuming the run: %v", err)
 	}
 	<-once
+	// The resumed run settles with the instance still to fire; the emit
+	// gate keeps the input out of the run's turns.
 	waitResumed(t, resumed.Session)
+
+	// The restored instance stops on its own first input: the round-trip
+	// kept the end condition, not just the subscription. A resumed
+	// session's records go to its store, so the wait reads the log.
+	close(emit)
+	var unsubscribed []poo.Record
+	waitFor(t, "the restored instance to stop on its input", func() bool {
+		recs := readResumeLog(t, dir, "s1")
+		unsubscribed = namedRecords(recs, "feed.unsubscribed")
+		return len(namedRecords(recs, "input.delivered")) >= 1 &&
+			len(unsubscribed) >= 1 &&
+			len(namedRecords(recs, "feed.ended")) >= 1
+	})
+	if len(unsubscribed) != 1 {
+		t.Fatalf("the log holds %d unsubscribes, want the restored once instance's one", len(unsubscribed))
+	}
+	if got := unsubscribed[0].(*poo.FeedUnsubscribedRecord).Instance; got != "inbox[once]" {
+		t.Errorf("the unsubscribe names %q, want the restored once instance", got)
+	}
 	select {
 	case <-watch:
 		t.Error("the restored session started an instance that waits for a job")
