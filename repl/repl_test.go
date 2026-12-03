@@ -12,6 +12,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/reeflective/readline"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -167,6 +168,52 @@ func waitTimes(t *testing.T, drawn drawnBuffer, want string, count int) {
 			t.Fatalf("the repl drew %q %d times, want %d:\n%s", want,
 				strings.Count(drawn.String(), want), count, drawn.String())
 		}
+	}
+}
+
+// serverConn is a connection over pipes a test drives as the server: feed
+// writes a line into the connection's reader and close ends the server's
+// output.
+type serverConn struct {
+	conn  *client.Conn
+	feed  func(string)
+	close func()
+}
+
+// newServerConn wires a connection to pipes the test holds. Requests go to
+// stdin, which a test that reads them passes; the rest are dropped.
+func newServerConn(t *testing.T, stdin io.Writer) *serverConn {
+	t.Helper()
+	stdoutRead, stdoutWrite := io.Pipe()
+	t.Cleanup(func() { stdoutWrite.Close() })
+	return &serverConn{
+		conn:  client.Start(stdoutRead, stdin),
+		feed:  func(line string) { stdoutWrite.Write([]byte(line + "\n")) },
+		close: func() { stdoutWrite.Close() },
+	}
+}
+
+// feedEvent writes an event as the server's notification line.
+func (s *serverConn) feedEvent(t *testing.T, evt protocol.Event) {
+	t.Helper()
+	params, err := json.Marshal(evt)
+	if err != nil {
+		t.Fatalf("the event did not encode: %v", err)
+	}
+	s.feed(fmt.Sprintf(`{"jsonrpc":"2.0","method":"event","params":%s}`, params))
+}
+
+// waitEvents waits until the demux has queued n events. A test that wants
+// deltas in the channel before the next call waits here, because the reader
+// fills the channel on its own goroutine.
+func (s *serverConn) waitEvents(t *testing.T, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for len(s.conn.Events()) < n {
+		if time.Now().After(deadline) {
+			t.Fatalf("the connection queued %d events, want %d", len(s.conn.Events()), n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -486,7 +533,7 @@ func TestAnAskSanitizesTheToolAndSummaryItShows(t *testing.T) {
 	m := &machine{r: newRenderer(out), status: newStatus("")}
 	in := &plainInput{write: func(s string) { prompt = s }}
 
-	m.openAsk(askRequest{ask: protocol.AskParams{
+	m.openAsk(client.Ask{Params: protocol.AskParams{
 		Tool:    "bash\x1b]52;c;bm90\x07\r\x00",
 		Summary: "echo first\r\x00\necho second",
 	}}, in)
@@ -592,7 +639,7 @@ func TestACancelWithNothingRunningSendsNothing(t *testing.T) {
 func TestACancelNamesTheRunItStops(t *testing.T) {
 	server := &fakeServer{t: t}
 	stdin, stdout := pipeUp(t, server)
-	conn := startConn(stdout, stdin)
+	conn := client.Start(stdout, stdin)
 	m := &machine{conn: conn, sessionID: "s1", runID: "r1", r: newRenderer(&bytes.Buffer{})}
 
 	m.cancelRun("r1")
@@ -676,12 +723,8 @@ func TestALineTypedDuringARunSteersTheRun(t *testing.T) {
 	var out bytes.Buffer
 	lw := &lineWriter{lines: make(chan string, 8)}
 	m := &machine{r: newRenderer(&out), status: newStatus(""), sessionID: "s1"}
-	m.conn = &conn{
-		w:       lw,
-		pending: map[int]chan rpcResult{},
-		events:  make(chan protocol.Event, 8),
-		asks:    make(chan askRequest, 8),
-	}
+	server := newServerConn(t, lw)
+	m.conn = server.conn
 	m.runIDMu.Lock()
 	m.runID = "r1"
 	m.runIDMu.Unlock()
@@ -712,7 +755,7 @@ func TestALineTypedDuringARunSteersTheRun(t *testing.T) {
 		if params.Text != "a second thought" || params.Mode != "steer" || params.SessionID != "s1" {
 			t.Errorf("the steer's params were %+v", params)
 		}
-		m.conn.line([]byte(fmt.Sprintf(`{"id":%d,"result":{"input_id":"i1"}}`, req.ID)))
+		server.feed(fmt.Sprintf(`{"id":%d,"result":{"input_id":"i1"}}`, req.ID))
 	}()
 
 	if code, done := m.line(lineResult{line: "a second thought"}, in); done {
@@ -808,12 +851,8 @@ func steering(t *testing.T, sent chan string) (*machine, *bytes.Buffer, input) {
 	out := &bytes.Buffer{}
 	lw := &lineWriter{lines: make(chan string, 8)}
 	m := &machine{r: newRenderer(out), status: newStatus(""), sessionID: "s1"}
-	m.conn = &conn{
-		w:       lw,
-		pending: map[int]chan rpcResult{},
-		events:  make(chan protocol.Event, 8),
-		asks:    make(chan askRequest, 8),
-	}
+	server := newServerConn(t, lw)
+	m.conn = server.conn
 	m.runIDMu.Lock()
 	m.runID = "r1"
 	m.runIDMu.Unlock()
@@ -834,7 +873,7 @@ func steering(t *testing.T, sent chan string) (*machine, *bytes.Buffer, input) {
 					return
 				}
 				sent <- raw
-				m.conn.line([]byte(fmt.Sprintf(`{"id":%d,"result":{"input_id":"i1"}}`, req.ID)))
+				server.feed(fmt.Sprintf(`{"id":%d,"result":{"input_id":"i1"}}`, req.ID))
 			case <-stop:
 				return
 			}

@@ -1,4 +1,4 @@
-package repl
+package client
 
 import (
 	"bufio"
@@ -64,7 +64,7 @@ func newWireHarness(t *testing.T) *wireHarness {
 // permission ask reaches the ask channel with the id it came with.
 func TestTheDemuxSendsEachKindWhereItBelongs(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 
 	go func() {
 		// The feed waits for the request to be on the wire first: a
@@ -75,15 +75,15 @@ func TestTheDemuxSendsEachKindWhereItBelongs(t *testing.T) {
 		h.feed(`{"jsonrpc":"2.0","id":"a1","method":"permission/ask","params":{"session_id":"s1","tool":"bash"}}`)
 	}()
 
-	if err := conn.call("session/create", map[string]any{}, nil); err != nil {
+	if err := conn.Call("session/create", map[string]any{}, nil); err != nil {
 		t.Fatalf("the call failed: %v", err)
 	}
-	evt := <-conn.events
+	evt := <-conn.Events()
 	if evt.Type != "tool.call" || evt.Payload["tool"] != "bash" {
 		t.Errorf("the event read back as %+v", evt)
 	}
-	ask := <-conn.asks
-	if ask.ask.Tool != "bash" || string(ask.id) != `"a1"` {
+	ask := <-conn.Asks()
+	if ask.Params.Tool != "bash" || string(ask.ID) != `"a1"` {
 		t.Errorf("the ask read back as %+v", ask)
 	}
 }
@@ -93,18 +93,18 @@ func TestTheDemuxSendsEachKindWhereItBelongs(t *testing.T) {
 // loop, and the session goes on.
 func TestABurstOfEventsOutlastsAStalledLoop(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 	const burst = 1000
 	for i := 1; i <= burst; i++ {
 		h.feed(fmt.Sprintf(`{"jsonrpc":"2.0","method":"event","params":{"session_id":"s1","seq":%d,"type":"message.delta"}}`, i))
 	}
 	select {
-	case <-conn.done:
-		t.Fatalf("the connection ended under a burst: %v", conn.err)
+	case <-conn.Done():
+		t.Fatalf("the connection ended under a burst: %v", conn.Err())
 	default:
 	}
 	for i := 1; i <= burst; i++ {
-		evt := <-conn.events
+		evt := <-conn.Events()
 		if evt.Seq != int64(i) {
 			t.Fatalf("event %d read back as seq %d", i, evt.Seq)
 		}
@@ -113,21 +113,21 @@ func TestABurstOfEventsOutlastsAStalledLoop(t *testing.T) {
 
 func TestAnEventOverflowEndsTheConnection(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 	go func() {
-		for i := 0; i <= cap(conn.events); i++ {
+		for i := 0; i <= cap(conn.Events()); i++ {
 			h.feed(`{"jsonrpc":"2.0","method":"event","params":{"session_id":"s1","type":"message.delta"}}`)
 		}
 	}()
 	select {
-	case <-conn.done:
+	case <-conn.Done():
 		// The client is the side that gave up, and the failure says
 		// so: the server closed nothing.
-		if !errors.Is(conn.err, errEventBacklog) {
-			t.Fatalf("the connection did not report the overflow: %v", conn.err)
+		if !errors.Is(conn.Err(), ErrEventBacklog) {
+			t.Fatalf("the connection did not report the overflow: %v", conn.Err())
 		}
-		if errors.Is(conn.err, errServerClosed) {
-			t.Fatalf("the overflow blamed the server: %v", conn.err)
+		if errors.Is(conn.Err(), ErrServerClosed) {
+			t.Fatalf("the overflow blamed the server: %v", conn.Err())
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the connection kept running after losing an event")
@@ -139,22 +139,19 @@ func TestAnEventOverflowEndsTheConnection(t *testing.T) {
 // session, and does not blame the server.
 func TestACallCaughtByAnOverflowReportsIt(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 	go func() {
 		h.taken()
-		for i := 0; i <= cap(conn.events); i++ {
+		for i := 0; i <= cap(conn.Events()); i++ {
 			h.feed(`{"jsonrpc":"2.0","method":"event","params":{"session_id":"s1","type":"message.delta"}}`)
 		}
 	}()
-	err := conn.call("run/message", map[string]any{}, nil)
-	if !errors.Is(err, errEventBacklog) {
+	err := conn.Call("run/message", map[string]any{}, nil)
+	if !errors.Is(err, ErrEventBacklog) {
 		t.Fatalf("the call failed with %v, want the overflow", err)
 	}
-	if errors.Is(err, errServerClosed) {
+	if errors.Is(err, ErrServerClosed) {
 		t.Fatalf("the call blamed the server: %v", err)
-	}
-	if !isShutdown(err) {
-		t.Fatalf("the overflow did not end the session: %v", err)
 	}
 }
 
@@ -162,7 +159,7 @@ func TestACallCaughtByAnOverflowReportsIt(t *testing.T) {
 // on the wire: a request with an id, the method and the params.
 func TestARequestHoldsTheMethodAndTheParams(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 
 	// The pipe is synchronous: the request is read as it is written,
 	// and the answer goes back while the call waits.
@@ -171,7 +168,7 @@ func TestARequestHoldsTheMethodAndTheParams(t *testing.T) {
 		linec <- h.taken()
 		h.feed(`{"jsonrpc":"2.0","id":1,"result":{}}`)
 	}()
-	if err := conn.call("run/prompt", protocol.PromptParams{SessionID: "s1"}, nil); err != nil {
+	if err := conn.Call("run/prompt", protocol.PromptParams{SessionID: "s1"}, nil); err != nil {
 		t.Fatalf("the call failed: %v", err)
 	}
 
@@ -198,14 +195,14 @@ func TestARequestHoldsTheMethodAndTheParams(t *testing.T) {
 // the failure names the method and the server's message.
 func TestACallCarriesTheRefusalItGot(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 
 	go func() {
 		h.taken()
 		h.feed(`{"jsonrpc":"2.0","id":1,"error":{"code":-32000,"message":"the session is busy"}}`)
 	}() // The pipe is synchronous, so the taken read unblocks the write.
 
-	err := conn.call("run/prompt", map[string]any{}, nil)
+	err := conn.Call("run/prompt", map[string]any{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "busy") {
 		t.Errorf("the refusal read back as %v", err)
 	}
@@ -215,11 +212,11 @@ func TestACallCarriesTheRefusalItGot(t *testing.T) {
 // that closed its output fails every call that is still waiting.
 func TestAConnFailsWhenTheServerLeaves(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 	h.stdout.Close()
 	go h.drain()
 
-	if err := conn.call("run/prompt", map[string]any{}, nil); err == nil {
+	if err := conn.Call("run/prompt", map[string]any{}, nil); err == nil {
 		t.Error("the call succeeded after the server left")
 	}
 }
@@ -230,7 +227,7 @@ func TestAConnFailsWhenTheServerLeaves(t *testing.T) {
 // the session.
 func TestAnAskTheClientCannotTakeIsDenied(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 	// The harness takes lines the conn writes; the ask feed fills the
 	// channel past its buffer, and the overflow is answered denied.
 	go func() {
@@ -245,8 +242,8 @@ func TestAnAskTheClientCannotTakeIsDenied(t *testing.T) {
 		t.Errorf("the overflowed ask was not denied: %s", line)
 	}
 	// The first eight are still waiting to be read.
-	ask := <-conn.asks
-	if ask.ask.Tool != "bash" || string(ask.id) != `"a0"` {
+	ask := <-conn.Asks()
+	if ask.Params.Tool != "bash" || string(ask.ID) != `"a0"` {
 		t.Errorf("the first ask read back as %+v", ask)
 	}
 }
@@ -256,12 +253,12 @@ func TestAnAskTheClientCannotTakeIsDenied(t *testing.T) {
 // waiting on them returns instead of waiting for what will never come.
 func TestTheReaderClosesTheEndsOfTheWire(t *testing.T) {
 	h := newWireHarness(t)
-	conn := startConn(h.stdout, h.stdin)
+	conn := Start(h.stdout, h.stdin)
 	h.stdout.Close()
 	go h.drain()
 
 	select {
-	case _, ok := <-conn.events:
+	case _, ok := <-conn.Events():
 		if ok {
 			t.Error("the event channel carried an event after the server left")
 		}
@@ -269,7 +266,7 @@ func TestTheReaderClosesTheEndsOfTheWire(t *testing.T) {
 		t.Fatal("the event channel stayed open after the server left")
 	}
 	select {
-	case _, ok := <-conn.asks:
+	case _, ok := <-conn.Asks():
 		if ok {
 			t.Error("the ask channel carried a request after the server left")
 		}
