@@ -541,6 +541,9 @@ func TestAScopeValueCannotForgeAnEndConditionInTheLabel(t *testing.T) {
 	if want := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo;until_job=j1]"; real != want {
 		t.Errorf("the real condition names the instance %q, want %q", real, want)
 	}
+	// Each supervisor writes its feed.started after the call returns, so
+	// the wait is for the records, not for the count.
+	waitRecords(t, sink, "feed.started", 2)
 	if starts := feedStarts(sink); len(starts) != 2 {
 		t.Errorf("the session started %d attempts, want both instances", len(starts))
 	}
