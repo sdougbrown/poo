@@ -640,15 +640,16 @@ func (c *Catalog) merge(e *entry) (poo.ModelInfo, map[string]string) {
 		}
 		source[fieldAPI] = LayerDefault
 	}
-	if out.API == poo.APIAnthropicMessages && out.Reasoning.Param == poo.ReasoningPathEffort {
+	if out.API == poo.APIAnthropicMessages && out.Reasoning.Param == poo.ReasoningPathEffort &&
+		(source["reasoning.param"] == LayerCurated || source["reasoning.param"] == LayerDiscovery) {
 		// The Messages API reads the effort in its output config, and the
 		// transport pairs that path with adaptive thinking: a bare
 		// reasoning_effort is the other wire's spelling, and it is what a
-		// family rule names when no record chose the path. The declared
-		// records spell the path themselves, so the default only reaches a
-		// model whose layers left the spelling to the wire.
+		// family rule names when no record chose the path. The remap fires
+		// only when the spelling came from a rule or a report — the source
+		// map says which — so an operator's own reasoning_effort in the
+		// settings or a models file stands, with its attribution.
 		out.Reasoning.Param = poo.ReasoningPathMessagesEffort
-		source["reasoning.param"] = LayerDefault
 	}
 	if out.Name == "" {
 		out.Name = e.name

@@ -50,12 +50,10 @@
 # plan, each wire API at the base the plan's own guide names for it. The
 # chat and Messages lists answer to the plan key the probe reads, so those
 # two are probed and the record names only what the lists cannot say: the
-# inputs, the limits, and the Messages endpoint's own spelling of the
-# effort parameter. The glm family rule dresses every model the lists
-# report — the ones the record names and the ones it does not — with the
-# thinking control and the tools mode they share. The Responses list
-# speaks a shape the probe does not read, so that endpoint stays unprobed
-# and its record carries the models whole.
+# inputs and the limits. The Responses list speaks a shape the probe does
+# not read, so that endpoint stays unprobed and its record names the same.
+# The glm family rule dresses every model the records and the lists name
+# with the thinking control and the tools mode they share.
 #
 # POO_BUILTIN_MODELS names a file read instead of this one, in the same
 # vocabulary. The credential the openai-codex endpoint runs on is not an api
@@ -290,29 +288,14 @@ endpoints:
         inputs: [text, image]
         context_limit: 1000000
         max_output: 128000
-        tools_mode: native
-        reasoning:
-          mode: effort
-          param: reasoning_effort
-        reasoning_levels: [low, high, max]
       glm-5.3:
         inputs: [text]
         context_limit: 1000000
         max_output: 128000
-        tools_mode: native
-        reasoning:
-          mode: effort
-          param: reasoning_effort
-        reasoning_levels: [low, high, max]
       glm-5.3-flash:
         inputs: [text, image]
         context_limit: 1000000
         max_output: 128000
-        tools_mode: native
-        reasoning:
-          mode: effort
-          param: reasoning_effort
-        reasoning_levels: [low, high, max]
   zai-anthropic:
     endpoint: https://api.z.ai/api/anthropic/v1
     api: anthropic_messages

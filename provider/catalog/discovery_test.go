@@ -566,6 +566,37 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if named2.API != poo.APIChatCompletions {
 		t.Errorf("the API is %q, want the model's own word", named2.API)
 	}
+
+	// An operator who spells the effort parameter themselves keeps their
+	// spelling: the remap answers for the spellings a rule or a report
+	// brought, not for the ones a layer the operator wrote chose. The
+	// settings' word is attributed to the settings, not to the catalog's
+	// default.
+	written := catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+		},
+		Models: map[string]catalog.ModelSettings{
+			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", Reasoning: &poo.ReasoningControl{
+				Mode:  poo.ReasoningEffort,
+				Param: poo.ReasoningPathEffort,
+			}},
+		},
+	}
+	spelled := catalog.New(catalog.Options{Settings: written, StateDir: t.TempDir()})
+	if err := spelled.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	spelledModel, err := spelled.Resolve("gateway/glm-5.3")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if spelledModel.Reasoning.Param != poo.ReasoningPathEffort {
+		t.Errorf("the reasoning param is %q, want the model file's own reasoning_effort", spelledModel.Reasoning.Param)
+	}
+	if spelledModel.Source["reasoning.param"] != catalog.LayerSettings {
+		t.Errorf("the reasoning param comes from %q, want the settings", spelledModel.Source["reasoning.param"])
+	}
 }
 
 // TestTheProbeNamesTheClient covers the agent the probes travel under: a
