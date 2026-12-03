@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -637,6 +638,53 @@ func waitForViewRow(t *testing.T, sess *poo.Session, id string) {
 	}
 }
 
+// waitForRefusedFeedRow waits until the session refuses the feed's value and
+// returns the state the refusal was published in.
+func waitForRefusedFeedRow(t *testing.T, sess *poo.Session, id string) poo.LiveState {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		state := sess.LiveState()
+		if row, exists := state.Feeds[id]; exists && row.ValueRefused != "" {
+			return state
+		}
+		rev, changed := sess.LiveStateChanged()
+		if rev != state.Rev {
+			continue
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			t.Fatalf("the session refused no value for %q: %+v", id, state.Feeds)
+		}
+	}
+}
+
+// waitForFeedRowToStayRunning watches a running feed's row for a bounded
+// moment and fails if the attempt ends: a view feed that failed stays faulted
+// with its error, so a status that leaves running, or an error that appears,
+// is the feed having given up.
+func waitForFeedRowToStayRunning(t *testing.T, sess *poo.Session, id string) {
+	t.Helper()
+	deadline := time.After(time.Second)
+	for {
+		state := sess.LiveState()
+		row := state.Feeds[id]
+		if row.Status != poo.JobRunning || row.LastError != "" {
+			t.Fatalf("the feed's row is %q with last error %q, want it still running", row.Status, row.LastError)
+		}
+		rev, changed := sess.LiveStateChanged()
+		if rev != state.Rev {
+			continue
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			return
+		}
+	}
+}
+
 // TestTheTrustBoundaryHoldsThroughTheConfigLayer verifies that the settings'
 // feeds.paths and POO_FEEDS_PATH are untrusted sources for view feeds: a
 // negotiated opening runs no view feed from either file, the model feeds in
@@ -827,4 +875,94 @@ func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestTheSeventeenthStateFeedValueIsRefusedWithoutEndingTheAttempt verifies
+// the 16-value bound through the feed runner: a session that declares 17
+// state feeds carries a value for the first 16, the 17th feed's first value
+// is refused with the reason on its own row, and the refusal does not fail
+// the feed's attempt: the feed keeps running.
+func TestTheSeventeenthStateFeedValueIsRefusedWithoutEndingTheAttempt(t *testing.T) {
+	markerPath := filepath.Join(t.TempDir(), "go")
+	feeds := map[string]any{}
+	for i := range 16 {
+		feeds[fmt.Sprintf("feed-%02d", i)] = map[string]any{
+			"description": "A state feed that takes a value slot at once.",
+			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"n":1}}\n'; exec sleep 60`},
+			"kind":        "state",
+			"target":      "view",
+		}
+	}
+	feeds["feed-16"] = map[string]any{
+		"description": "A state feed that asks for a slot after the other sixteen.",
+		"command":     []string{"/bin/sh", "-c", fmt.Sprintf(`while [ ! -f %s ]; do sleep 0.05; done; printf '{"data":{"n":1}}\n'; exec sleep 60`, markerPath)},
+		"kind":        "state",
+		"target":      "view",
+	}
+	writeUserFeedsManifest(t, "seventeen.json", feeds)
+	srv, err := server.New(server.Options{
+		Settings:       servedSettings(t, search.Name, `{"chat":"chat-model"}`),
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: search.Name,
+		Tools:          readOnlyTools(),
+		Profiles:       []profile.Profile{search.Profile()},
+		Executors:      localExecutors(),
+		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+	})
+	if err != nil {
+		t.Fatalf("server.New: %v", err)
+	}
+	sess, info, err := srv.Create(context.Background(), protocol.CreateParams{Mode: "ephemeral"},
+		wire.FactoryEnv{LiveState: true})
+	if err != nil {
+		t.Fatalf("negotiated Create: %v", err)
+	}
+	defer func() {
+		_ = sess.Close()
+		_ = info.Release()
+	}()
+
+	// The first sixteen feeds take the value slots, one after another, and
+	// feed-16 holds its value back until the marker exists: its first emit
+	// is the one that asks for a slot after the session is full. A feed
+	// that already holds a value keeps its slot, so a 17th emit from a
+	// carried feed is not the refusal this test reaches.
+	for i := range 16 {
+		waitForViewRow(t, sess, string(poo.FeedOrigin(fmt.Sprintf("feed-%02d", i))))
+	}
+	if err := os.WriteFile(markerPath, []byte("go"), 0o600); err != nil {
+		t.Fatalf("touch the marker: %v", err)
+	}
+	id := string(poo.FeedOrigin("feed-16"))
+	snapshot := waitForRefusedFeedRow(t, sess, id)
+
+	row := snapshot.Feeds[id]
+	if len(row.Value) != 0 {
+		t.Errorf("the refused feed carries %s, want no value", row.Value)
+	}
+	if row.ValueRev != 0 {
+		t.Errorf("the refused feed's value revision is %d, want 0", row.ValueRev)
+	}
+	if row.Status != poo.JobRunning {
+		t.Errorf("the refused feed's status is %q, want running", row.Status)
+	}
+	if row.LastError != "" {
+		t.Errorf("the refused value failed the attempt: last error %q", row.LastError)
+	}
+	const refusedMessage = "the session carries at most 16 state feed values"
+	if row.ValueRefused != refusedMessage {
+		t.Errorf("the refused feed's row says %q, want %q", row.ValueRefused, refusedMessage)
+	}
+	if snapshot.FeedsTruncated != 1 {
+		t.Errorf("feeds_truncated is %d after one refusal, want 1", snapshot.FeedsTruncated)
+	}
+
+	// A moment past the refusal, the row still runs: the refusal is the
+	// session's own, so the feed's attempt carries on rather than ending
+	// with the value it could not publish.
+	waitForFeedRowToStayRunning(t, sess, id)
+	row = sess.LiveState().Feeds[id]
+	if row.ValueRefused != refusedMessage {
+		t.Errorf("a moment past the refusal the feed's row says %q, want %q", row.ValueRefused, refusedMessage)
+	}
 }
