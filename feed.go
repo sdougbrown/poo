@@ -498,6 +498,9 @@ type feedState struct {
 	// instance's identity: the label carries it, so a subscription that
 	// ends sooner is another instance.
 	end feedEnd
+	// letGo reports that this incarnation's unsubscribe is on the log, so
+	// stops that race each other write it once and still cancel.
+	letGo bool
 	// ending reports that the end condition has been reached and the
 	// stop is under way, so the one stop is decided once however many
 	// inputs race it.
@@ -1277,6 +1280,7 @@ func (r *feedFault) remedy() string {
 func (s *Session) cancelFeed(instanceID string) error {
 	var f *feedState
 	var ok bool
+	writeIt := false
 	for {
 		s.mu.Lock()
 		f, ok = s.feeds[instanceID]
@@ -1293,14 +1297,20 @@ func (s *Session) cancelFeed(instanceID string) error {
 			s.mu.Unlock()
 			return ErrUnknownJob
 		}
+		// This incarnation's unsubscribe is on the log once: a second stop
+		// that races it still cancels, but writes nothing.
+		writeIt = !f.letGo
+		f.letGo = true
 		s.mu.Unlock()
 		break
 	}
-	if err := s.writeFeedUnsubscribed(f); err != nil {
-		// The log cannot say the instance let go, so the session does not
-		// stop it behind the record's back: a durable session would take
-		// it on again as if the unsubscribe never happened.
-		return err
+	if writeIt {
+		if err := s.writeFeedUnsubscribed(f); err != nil {
+			// The log cannot say the instance let go, so the session does not
+			// stop it behind the record's back: a durable session would take
+			// it on again as if the unsubscribe never happened.
+			return err
+		}
 	}
 	s.mu.Lock()
 	f, ok = s.feeds[instanceID]
@@ -1328,8 +1338,8 @@ func (s *Session) cancelFeed(instanceID string) error {
 //
 // The stop is the cancel a cancellation makes: the unsubscribe is recorded
 // before the instance stops, and whatever the instance already queued is
-// still delivered. It is decided once per instance, so the inputs that race
-// the condition cannot write the unsubscribe twice.
+// still delivered. It is decided once per incarnation, so the inputs that
+// race the condition cannot write the unsubscribe twice.
 //
 // The caller holds no lock, and does not wait for the instance's supervisor:
 // a feed's own attempt may be the one that reached the condition.
@@ -1379,16 +1389,13 @@ func (s *Session) listedFeedCountLocked() int {
 
 // feedsEndingWithLocked returns the feed instances that stop when the job
 // does, in start order. The caller holds the session's lock and stops them
-// after it releases it.
-//
-// An instance whose subscription record is still in flight counts: the job
-// may end between the registration and the record that makes the instance
-// active, and a stop that skipped it would leave it waiting for an end that
-// already came.
+// after it releases it. An instance whose subscription record is still in
+// flight is not here: its write's landing stops it, because a job that
+// ends that early leaves the instance stillborn.
 func (s *Session) feedsEndingWithLocked(jobID string) []*feedState {
 	var out []*feedState
 	for _, f := range s.feedOrder {
-		if f.end.untilJob == jobID && (f.listed() || f.starting != nil) {
+		if f.end.untilJob == jobID && f.listed() {
 			out = append(out, f)
 		}
 	}
@@ -1601,6 +1608,8 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 
 		s.mu.Lock()
 		f.starting = nil
+		var stillbornErr error
+		writeUnsub := false
 		if started {
 			if !fresh {
 				// The instance stopped or is suspended: its supervisor is gone
@@ -1613,13 +1622,30 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				f.cancel(ErrJobCancelled)
 				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 				f.done = make(chan struct{})
+				f.letGo = false
 				// The end condition is the instance's, but reaching it is not:
 				// the instance that stops again has not stopped yet.
 				f.ending = false
 			}
-			f.startedAt = time.Now()
-			f.status = feedRunning
-			f.started = true
+			// A job the instance watches may have ended while its record was
+			// in flight: the instance the write brings is stillborn. Its
+			// unsubscribe is on its way, its context never runs, and the
+			// call reports the instance it did not start.
+			if job, ok := s.jobs[f.end.untilJob]; f.end.untilJob != "" && ok && job.ended {
+				stillbornErr = fmt.Errorf("the job %q ended while the subscription was being recorded, so the instance stopped at once; subscribe again if it should watch another job", f.end.untilJob)
+				writeUnsub = !f.letGo
+				f.letGo = true
+				f.ending = true
+				f.status = feedStopped
+				f.started = false
+				f.cancel(ErrJobCancelled)
+				close(f.done)
+				started = false
+			} else {
+				f.startedAt = time.Now()
+				f.status = feedRunning
+				f.started = true
+			}
 		}
 		if change != nil {
 			f.filterPrompt = *change
@@ -1629,6 +1655,16 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 
 		if started {
 			go s.runFeed(f)
+		}
+		if stillbornErr != nil {
+			if writeUnsub {
+				if err := s.writeFeedUnsubscribed(f); err != nil {
+					s.logWarn("a feed instance that was stillborn could not be unsubscribed",
+						slog.String("feed", f.instance),
+						slog.String("error", err.Error()))
+				}
+			}
+			return "", false, stillbornErr
 		}
 		return id, started, nil
 	}

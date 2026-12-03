@@ -29,6 +29,18 @@ func subscribeWithEndCall(callID, feed string, scope map[string]string, end map[
 	return poo.ToolCall{CallID: callID, Name: poo.SubscribeFeedToolName, Arguments: raw}
 }
 
+// cancelCall is a cancel_job call that names the job to stop.
+func cancelCall(callID, job string) poo.ToolCall {
+	raw, _ := json.Marshal(map[string]any{"job": job})
+	return poo.ToolCall{CallID: callID, Name: poo.CancelJobToolName, Arguments: raw}
+}
+
+// echoCall is an echo call whose text the tool returns.
+func echoCall(callID, text string) poo.ToolCall {
+	raw, _ := json.Marshal(map[string]any{"text": text})
+	return poo.ToolCall{CallID: callID, Name: "echo", Arguments: raw}
+}
+
 // gitFeedbackScope is the scope the test's optional feed takes.
 func gitFeedbackScope() map[string]string {
 	return map[string]string{"url": "https://example.test/repo"}
@@ -554,29 +566,40 @@ func TestAScopeValueCannotForgeAnEndConditionInTheLabel(t *testing.T) {
 	}
 }
 
-// gatedSubscribedSink holds the feed.subscribed write on its gate: the
+// gatedSubscribedSink holds one feed.subscribed write on its gate: the
 // instance is registered, and the record that makes it active is still
-// in flight.
+// in flight. The after count is the number of subscription writes that
+// pass through before the gated one.
 //
-// The entered channel closes when the write begins, so the test knows
-// the registration is in place before it lets the job end. The release
-// channel lets the write land.
+// The entered channel closes when the gated write begins, so the test
+// knows the registration is in place before it lets the job end. The
+// release channel lets the write land.
 type gatedSubscribedSink struct {
 	recordingSink
+	after   int
+	mu      sync.Mutex
+	writes  int
+	gated   bool
 	entered chan struct{}
 	release chan struct{}
-	once    sync.Once
 }
 
-// Append gates the feed.subscribed write; every other record passes
-// through.
+// Append gates the after-th feed.subscribed write; every other record
+// passes through.
 func (s *gatedSubscribedSink) Append(ctx context.Context, rec poo.Record) error {
+	s.mu.Lock()
 	if rec.Meta().Record == "feed.subscribed" {
-		s.once.Do(func() {
+		s.writes++
+		if s.writes > s.after && !s.gated {
+			s.gated = true
 			close(s.entered)
-			<-s.release
-		})
+			release := s.release
+			s.mu.Unlock()
+			<-release
+			return s.recordingSink.Append(ctx, rec)
+		}
 	}
+	s.mu.Unlock()
 	return s.recordingSink.Append(ctx, rec)
 }
 
@@ -592,6 +615,7 @@ func TestAJobEndingWhileARecordIsInFlightStillStopsItsWatcher(t *testing.T) {
 	})
 	sink := &gatedSubscribedSink{
 		recordingSink: recordingSink{},
+		after:         0,
 		entered:       make(chan struct{}),
 		release:       make(chan struct{}),
 	}
@@ -629,6 +653,75 @@ func TestAJobEndingWhileARecordIsInFlightStillStopsItsWatcher(t *testing.T) {
 	unsubscribed := feedUnsubscribedRecords(&sink.recordingSink)
 	if len(unsubscribed) != 1 || unsubscribed[0].Instance != instance {
 		t.Fatalf("the log holds the unsubscribes %+v, want the in-flight instance's one", unsubscribed)
+	}
+	waitFor(t, "the job list to drop the instance", func() bool {
+		return !listedJob(s, "feed:"+instance)
+	})
+}
+
+// TestAReArmStopsWhenItsJobEndsMidRecord covers the re-arm's window: a
+// check-in instance was stopped by its once condition, and the job it
+// watches ends while the re-arm's subscription record is in flight. The
+// re-armed instance must not run on past an end that already came, and
+// the call that re-armed it must not report a running instance.
+func TestAReArmStopsWhenItsJobEndsMidRecord(t *testing.T) {
+	instance := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo;once;until_job=j1]"
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{jobCall("one", true)}},
+		{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"once": true, "until_job": "j1"})}},
+		{calls: []poo.ToolCall{subscribeWithEndCall("c3", "git-feedback", gitFeedbackScope(), map[string]any{"once": true, "until_job": "j1"})}},
+		{text: "the answer"},
+		{text: "the answer"},
+	})
+	sink := &gatedSubscribedSink{
+		recordingSink: recordingSink{},
+		after:         1,
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	jobTool := pootest.NewJobTool("job", poo.BackgroundAllowed)
+	jobTool.SetResult("the job's output")
+	s := newTestSession(t, endFeedOptions(t, tr, jobTool, sink),
+		poo.WithFeeds(theOptionalFeedSpec(oneShotFeed, poo.OnIdleWake)))
+
+	// The first instance delivers its one input and stops by its once
+	// condition; the next call re-arms it while the job still runs.
+	if _, err := s.Prompt(context.Background(), "watch the job"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	waitRecords(t, &sink.recordingSink, "feed.unsubscribed", 1)
+	waitSubscribeResults(t, &sink.recordingSink, 1)
+
+	// The re-arm's record holds on the gate: the instance is registered,
+	// and the record that makes it active is still in flight. The job
+	// ends in that window.
+	<-sink.entered
+	jobTool.Release()
+	scanDone := make(chan struct{})
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{AfterJobEndingScan: func() { close(scanDone) }})
+	<-scanDone
+	restore()
+	close(sink.release)
+
+	// The stop reaches the re-armed instance before its attempt begins,
+	// so it never delivers an input of its own, and the call that
+	// re-armed it says so instead of claiming it started.
+	waitRecords(t, &sink.recordingSink, "feed.unsubscribed", 2)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	// Two inputs reach the model: the check-in's input and the job's
+	// result. A stillborn instance delivers nothing of its own, so a
+	// third delivery would be it running on.
+	if n := sink.count("input.delivered"); n != 2 {
+		t.Errorf("the log holds %d deliveries, want the check-in's input and the job's result", n)
+	}
+	results := waitSubscribeResults(t, &sink.recordingSink, 2)
+	if len(results) != 2 || !results[1].IsError {
+		t.Fatalf("the calls' results are %+v, want the re-arm refused", results)
+	}
+	if !strings.Contains(results[1].Text, "ended while the subscription was being recorded") {
+		t.Errorf("the re-arm's result is %q, want it to say the job ended mid-record", results[1].Text)
 	}
 	waitFor(t, "the job list to drop the instance", func() bool {
 		return !listedJob(s, "feed:"+instance)
