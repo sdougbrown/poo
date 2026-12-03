@@ -37,9 +37,12 @@ func TestWakeSnapshotRendersJobTails(t *testing.T) {
 	if want := "j1 · bash · - · running\n  line one\n  line two"; !strings.Contains(res.Text, want) {
 		t.Errorf("the snapshot %q does not contain %q", res.Text, want)
 	}
-	withoutTail := "j2 · feed · - · held"
-	if !strings.HasSuffix(res.Text, withoutTail) {
-		t.Errorf("the snapshot %q does not end with the tail-less job %q", res.Text, withoutTail)
+	feedRow := "j2 · feed · held · -"
+	if !strings.Contains(res.Text, feedRow) {
+		t.Errorf("the snapshot %q does not contain the feed row %q", res.Text, feedRow)
+	}
+	if !strings.HasSuffix(res.Text, poo.RunningJobsHintText) {
+		t.Errorf("the snapshot %q does not end with the running-jobs hint", res.Text)
 	}
 }
 

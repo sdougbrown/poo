@@ -442,6 +442,7 @@ func snapshot(jobs func() []poo.JobInfo, self string) string {
 	var blocks []string
 	used := 0
 	taken := 0
+	hasRunning := false
 	for _, job := range listed {
 		block := formatJob(job)
 		lines := strings.Count(block, "\n") + 1
@@ -451,15 +452,26 @@ func snapshot(jobs func() []poo.JobInfo, self string) string {
 		blocks = append(blocks, block)
 		used += lines
 		taken++
+		if job.Tool != poo.FeedToolName && job.Status == poo.JobRunning {
+			hasRunning = true
+		}
 	}
 	if taken < len(listed) {
 		blocks = append(blocks, fmt.Sprintf("… %d more", len(listed)-taken))
 	}
-	return strings.Join(blocks, "\n")
+	text := strings.Join(blocks, "\n")
+	if hasRunning {
+		text += "\n" + poo.RunningJobsHintText
+	}
+	return text
 }
 
 // formatJob renders one job's line (id · tool · elapsed · status) and up
 // to two lines of its output underneath, indented by two spaces.
+//
+// The wake listing deliberately differs from the jobs tool's: a running
+// job's payload carries up to two tail lines, while the jobs tool stays
+// status-only. Do not merge the two renderers.
 func formatJob(job poo.JobInfo) string {
 	elapsed := "-"
 	if job.StartedAt != "" {
@@ -470,6 +482,11 @@ func formatJob(job poo.JobInfo) string {
 	status := job.Status
 	if status == "" {
 		status = "unknown"
+	}
+	if job.Tool == poo.FeedToolName {
+		// A feed has no call to describe and no tail: the jobs tool's
+		// feed shape is id · tool · status · elapsed.
+		return fmt.Sprintf("%s · %s · %s · %s", job.JobID, job.Tool, status, elapsed)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s · %s · %s · %s", job.JobID, job.Tool, elapsed, status)

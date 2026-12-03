@@ -6133,6 +6133,7 @@ A `jobs` entry holds:
 | `job` | string | The job's identifier, e.g. `"j3"`. |
 | `handle` | string | The handle of the tool call the job came from, e.g. `"r1"`. The call returned at once with a `started` outcome, and the job carries that call's handle. |
 | `tool` | string | The tool the job ran. |
+| `outside_source` | string | Names the outside source of the result (for example `wake`) when the result is outside data rather than a finished job; absent for a normal job's result. |
 | `text` | string | The job's result, as the model reads it. |
 | `outcome` | string | The job's outcome. |
 
@@ -6394,6 +6395,7 @@ reads, so a held result survives a crash and a load can deliver it.
 | `job` | string | The job's identifier, e.g. `"j3"`. |
 | `handle` | string | The handle of the tool call the job came from. |
 | `tool` | string | The name of the tool the job ran. |
+| `outside_source` | string | Names the outside source of the result (for example `wake`) when the result is outside data rather than a finished job; absent for a normal job's result. |
 | `run_id` | string | The run that started the job. |
 | `outcome` | string | How the job ended: `"ok"`, `"error"`, `"cancelled"` or `"interrupted"`. |
 | `cause` | string | Why the job ended, when something else ended it. Absent unless the cause is `"session_closed"`. |

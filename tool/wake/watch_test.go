@@ -193,6 +193,88 @@ func TestWatchPollFindsAMatchInTheRecentWindow(t *testing.T) {
 	}
 }
 
+// TestWatchWaitsForAMissingFileToAppear covers the missing-file path: a
+// watch on a path that does not exist stays pending, then fires when the
+// file appears with a match.
+func TestWatchWaitsForAMissingFileToAppear(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	env := poo.PrepareEnv{WorkingDir: dir}
+
+	ticks := make(chan time.Time, 1)
+	polled := make(chan int, 2)
+	var mu sync.Mutex
+	calls := 0
+	tool := wake.New(
+		wake.WithTimer(neverTimer),
+		wake.WithPoll(func(time.Duration) <-chan time.Time {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			select {
+			case polled <- n:
+			default:
+			}
+			return ticks
+		}),
+	)
+	p := prepareWatch(t, tool, `{"path":"app.log","pattern":"READY"}`, env)
+
+	type callResult struct {
+		res poo.ToolResult
+		err error
+	}
+	done := make(chan callResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() {
+		res, err := tool.Call(ctx, p, poo.ToolEnv{PrepareEnv: env})
+		done <- callResult{res: res, err: err}
+	}()
+
+	select {
+	case <-polled:
+	case <-ctx.Done():
+		t.Fatal("the watch never polled")
+	}
+	// A poll while the file is missing must not fire; the second poll
+	// call proves the first tick was processed and the call is pending.
+	ticks <- time.Now()
+	select {
+	case n := <-polled:
+		if n < 2 {
+			t.Fatalf("the poll count is %d, want at least 2", n)
+		}
+	case <-ctx.Done():
+		t.Fatal("the watch did not stay pending on the missing file")
+	}
+	select {
+	case got := <-done:
+		t.Fatalf("the watch fired before the file appeared: %+v", got)
+	default:
+	}
+
+	if err := os.WriteFile(path, []byte("first\nREADY now\nlast\n"), 0o644); err != nil {
+		t.Fatalf("creating the watched file: %v", err)
+	}
+	ticks <- time.Now()
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("calling the wake: %v", got.err)
+		}
+		if got.res.IsError {
+			t.Errorf("the match is marked an error: %q", got.res.Text)
+		}
+		if !strings.Contains(got.res.Text, "READY now") {
+			t.Errorf("the payload %q does not carry the file's match", got.res.Text)
+		}
+	case <-ctx.Done():
+		t.Fatal("the watch did not fire when the file appeared")
+	}
+}
+
 // TestWatchDeadlineWithoutAMatchReturnsTheTail covers the timer side of
 // a wake that also watches: no match before the deadline returns the
 // tail and says there was no match.

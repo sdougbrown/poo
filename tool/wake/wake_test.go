@@ -103,7 +103,7 @@ func TestWakeFiresAndReturnsTheJobsSnapshot(t *testing.T) {
 	for _, want := range []string{
 		"j1 · bash ·",
 		poo.JobRunning,
-		"j2 · " + poo.FeedToolName + " · - · " + poo.JobHeld,
+		"j2 · " + poo.FeedToolName + " · " + poo.JobHeld + " · -",
 	} {
 		if !strings.Contains(res.Text, want) {
 			t.Errorf("the snapshot %q does not contain %q", res.Text, want)
