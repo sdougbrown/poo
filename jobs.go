@@ -491,6 +491,9 @@ func WithJobs(o JobOptions) Option {
 // running call into the session's jobs: the move keys on the tool's
 // CanBackgroundRunningCall, not on any one tool.
 func (s *Session) startJob(run *runState, turn int, handle, callID, tool string, prepared Prepared, summary string, raw, stripped, shorthand json.RawMessage, live *liveCall) (jobID string, ok bool, winding bool, refusal string) {
+	// The job's bound is resolved before the lock: JobTimeout is a tool
+	// callback, and no tool callback runs under the session's mutex.
+	timeout := s.jobTimeoutFor(tool, prepared)
 	// The slot is reserved under the lock, and the job is registered
 	// there too, so a job that is admitted is a job the session knows
 	// about. A run that is winding down admits nothing: no new effect
@@ -569,7 +572,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		owner:     owner,
 		summary:   summary,
 		startedAt: time.Now(),
-		timeout:   s.jobTimeoutFor(tool, prepared),
+		timeout:   timeout,
 		ctx:       ctx,
 		cancel:    cancel,
 		done:      make(chan struct{}),

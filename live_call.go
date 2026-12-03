@@ -158,8 +158,10 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 	if ft, ok := tool.(ForegroundTimeouter); ok {
 		fgTimeout = ft.ForegroundTimeout(plan.prepared, env.Settings)
 	}
-	// The cap is the job's own bound, ask included: a promoted call gets
-	// the same budget a job started with background true gets.
+	// The cap is the job's own bound, ask included, so a promoted call is
+	// never capped below a job that started with background true. The
+	// promoted budget itself stays twice the foreground bound when that is
+	// smaller: the ask raises the cap, not the budget.
 	jobCap := s.jobTimeoutFor(plan.call.Name, plan.prepared)
 	promotedTotal := jobCap
 	if fgTimeout > 0 && 2*fgTimeout < jobCap {
