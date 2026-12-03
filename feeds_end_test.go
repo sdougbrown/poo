@@ -684,6 +684,15 @@ func TestAReArmStopsWhenItsJobEndsMidRecord(t *testing.T) {
 		t.Fatalf("subscribing to the job: %v", err)
 	}
 	waitRecords(t, &sink.recordingSink, "feed.started", 1)
+	// The run's second turn is served before the cancel: every run reads
+	// the one scripted list, and a cancel that lands before the turn
+	// leaves it to the re-arm's run, which then reads the answer
+	// instead of the subscribe call and never reaches the gate.
+	ctx, cancel := context.WithTimeout(context.Background(), sinkWaitCap)
+	defer cancel()
+	if err := tr.WaitRequests(ctx, 2); err != nil {
+		t.Fatalf("waiting for the run's second request: %v", err)
+	}
 	s.Cancel("cancel:test")
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run: %v", err)
