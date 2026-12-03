@@ -46,7 +46,7 @@ func TestProfilePermissionUnmatchedInheritsTheNearestWord(t *testing.T) {
 		{"nearest profile", "  unmatched: allow\n", "parent", false},
 		{"top-level setting", "  unmatched: allow\n", "plain", true},
 		{"linked default", "", "plain", true},
-		{"linked default under the code profile", "", "code", true},
+		{"top-level setting overrides the linked default", "  unmatched: deny\n", "code", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			document := theModelSettings + "permission:\n" + tt.topLevel + `
@@ -90,6 +90,10 @@ profiles:
 		if expected, ok := want[listed.Name]; ok && listed.Unmatched != expected {
 			t.Errorf("the %s profile lists unmatched %q, want %q", listed.Name, listed.Unmatched, expected)
 		}
+		delete(want, listed.Name)
+	}
+	for name := range want {
+		t.Errorf("the %s profile is missing from the listing", name)
 	}
 }
 
@@ -103,7 +107,7 @@ func TestProfilePermissionRulesReplaceTheyDoNotConcatenate(t *testing.T) {
   rules:
     - tool: bash
       command_prefix: "git status"
-      action: allow
+      action: deny
 profiles:
   parent:
     base: code
@@ -135,6 +139,7 @@ profiles:
 	}{
 		{"parent rule applies", "parent", "fetch", map[string]string{"url": "https://blocked.example.com/x"}, false},
 		{"ancestor rule inherited", "child", "fetch", map[string]string{"url": "https://blocked.example.com/x"}, false},
+		{"top-level rule applies without a profile override", "code", "bash", map[string]string{"command": "git status"}, false},
 		{"top-level rule is not a floor", "child", "bash", map[string]string{"command": "git status"}, true},
 		{"ancestor rules replaced", "override", "fetch", map[string]string{"url": "https://blocked.example.com/x"}, true},
 		{"replacement rule applies", "override", "bash", map[string]string{"command": "rm -rf /tmp/x"}, false},
