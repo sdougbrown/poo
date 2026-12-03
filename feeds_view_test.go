@@ -514,7 +514,8 @@ func TestTheViewFeedRowFollowsItsProcessExit(t *testing.T) {
 			mode = "restarting"
 		}
 		t.Run(mode, func(t *testing.T) {
-			ex := &lineStreamExecutor{lines: []string{`{"data":{"disk":"90%"}}`}}
+			ready := make(chan struct{})
+			ex := &lineStreamExecutor{lines: []string{`{"data":{"disk":"90%"}}`}, ready: ready}
 			tr := scripted(nil)
 			sink := &recordingSink{}
 			opts := testOptions(t, tr, &echoTool{}, sink)
@@ -542,6 +543,10 @@ func TestTheViewFeedRowFollowsItsProcessExit(t *testing.T) {
 				// instead of racing its next attempt.
 				return time.Hour
 			})
+			// The write above races the supervisor's unlocked read of the
+			// delay, so the process holds at its ready gate until the new
+			// delay is installed and its first attempt is ordered after it.
+			close(ready)
 
 			id := string(poo.FeedOrigin("status"))
 			state := waitForLiveFeed(t, s, "the exited view feed's row to reach "+mode, func(l poo.LiveState) bool {
