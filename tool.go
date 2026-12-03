@@ -142,6 +142,10 @@ type ToolEnv struct {
 	// order the jobs tool lists them. A tool that reports on the
 	// session's work reads it at the moment it runs.
 	Jobs func() []JobInfo
+	// JobTimeout bounds the session's background jobs. A tool that
+	// schedules work of its own caps its wait below it. Zero means
+	// DefaultJobTimeout.
+	JobTimeout time.Duration
 	// Settings holds the tool's own settings block.
 	Settings ToolSettings
 	// SetProgress registers a function the core may call to read the call's
@@ -180,10 +184,6 @@ type ToolSettings struct {
 	// FetchAllowPrivateHosts lifts the fetch tool's refusal of the
 	// loopback, link-local and private addresses.
 	FetchAllowPrivateHosts bool
-	// JobTimeoutS bounds one background job, in seconds. Zero means
-	// poo.DefaultJobTimeout. A tool that schedules work of its own caps
-	// its wait below it.
-	JobTimeoutS int
 }
 
 // NestedCall is one call a tool asks the seam to make.

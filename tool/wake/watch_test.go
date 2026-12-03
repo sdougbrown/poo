@@ -173,7 +173,7 @@ func TestWatchOnlyDeadlineIsBelowTheJobTimeout(t *testing.T) {
 
 	if _, err := tool.Call(context.Background(), p, poo.ToolEnv{
 		PrepareEnv: env,
-		Settings:   poo.ToolSettings{JobTimeoutS: 10},
+		JobTimeout: 10 * time.Second,
 	}); err != nil {
 		t.Fatalf("calling the wake: %v", err)
 	}
@@ -260,5 +260,85 @@ func TestWatchRunsThenOnAMatch(t *testing.T) {
 	wantArgv := []string{"/bin/bash", "-c", "printf watched"}
 	if got := executor.command().Argv; strings.Join(got, " ") != strings.Join(wantArgv, " ") {
 		t.Errorf("the command is %v, want %v", got, wantArgv)
+	}
+}
+
+// TestWatchRefusesAnOverflowingEveryS covers the upper bound on the poll
+// cadence: a value past the duration range is refused, not turned into a
+// negative interval.
+func TestWatchRefusesAnOverflowingEveryS(t *testing.T) {
+	dir := t.TempDir()
+	env := poo.PrepareEnv{WorkingDir: dir}
+	raw := `{"path":"app.log","pattern":"x","every_s":10000000000}`
+	if _, err := wake.New().Prepare(json.RawMessage(raw), env); err == nil {
+		t.Fatal("an overflowing every_s was accepted")
+	}
+}
+
+// TestWatchRefusesAReplacedPathOnPoll covers the identity check: a file
+// swapped for a symlink after arming is not read, and the new target's
+// bytes never reach the result.
+func TestWatchRefusesAReplacedPathOnPoll(t *testing.T) {
+	dir := t.TempDir()
+	watched := writeLog(t, dir, "original\n")
+	other := filepath.Join(dir, "other.log")
+	if err := os.WriteFile(other, []byte("SECRET\n"), 0o644); err != nil {
+		t.Fatalf("writing the other file: %v", err)
+	}
+	env := poo.PrepareEnv{WorkingDir: dir}
+
+	ticks := make(chan time.Time, 1)
+	polled := make(chan struct{}, 1)
+	var once sync.Once
+	tool := wake.New(
+		wake.WithTimer(neverTimer),
+		wake.WithPoll(func(time.Duration) <-chan time.Time {
+			once.Do(func() { polled <- struct{}{} })
+			return ticks
+		}),
+	)
+	p := prepareWatch(t, tool, `{"path":"app.log","pattern":"SECRET"}`, env)
+
+	type callResult struct {
+		res poo.ToolResult
+		err error
+	}
+	done := make(chan callResult, 1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() {
+		res, err := tool.Call(ctx, p, poo.ToolEnv{PrepareEnv: env})
+		done <- callResult{res: res, err: err}
+	}()
+
+	select {
+	case <-polled:
+	case <-ctx.Done():
+		t.Fatal("the watch never polled")
+	}
+	if err := os.Remove(watched); err != nil {
+		t.Fatalf("removing the watched file: %v", err)
+	}
+	if err := os.Symlink(other, watched); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	ticks <- time.Now()
+
+	select {
+	case got := <-done:
+		if got.err != nil {
+			t.Fatalf("calling the wake: %v", got.err)
+		}
+		if got.res.IsError {
+			t.Errorf("a changed path is an error result: %q", got.res.Text)
+		}
+		if strings.Contains(got.res.Text, "SECRET") {
+			t.Errorf("the replaced target's bytes reached the result: %q", got.res.Text)
+		}
+		if !strings.Contains(strings.ToLower(got.res.Text), "changed") {
+			t.Errorf("the result %q does not say the path changed", got.res.Text)
+		}
+	case <-ctx.Done():
+		t.Fatal("the watch did not react to the replaced path")
 	}
 }

@@ -10,8 +10,8 @@ import (
 	"github.com/sdougbrown/poo/tool/wake"
 )
 
-// The wake snapshot's job tails: two lines of a running job's output,
-// capped.
+// The wake snapshot's job tails: the core provides them capped, so the
+// wake renders them as they arrive and only bounds the whole list.
 
 // TestWakeSnapshotRendersJobTails covers a job with a tail and one
 // without.
@@ -43,8 +43,9 @@ func TestWakeSnapshotRendersJobTails(t *testing.T) {
 	}
 }
 
-// TestWakeSnapshotCapsJobTailsAtTwoLines covers the per-job line cap.
-func TestWakeSnapshotCapsJobTailsAtTwoLines(t *testing.T) {
+// TestWakeSnapshotRendersTheProvidedTail covers the split of work: the
+// core caps the tail's line count, so the wake renders what it is given.
+func TestWakeSnapshotRendersTheProvidedTail(t *testing.T) {
 	tool := wake.New(wake.WithTimer(immediate))
 	p := prepare(t, tool, `{"after_s":1}`)
 	env := poo.ToolEnv{Jobs: func() []poo.JobInfo {
@@ -60,16 +61,14 @@ func TestWakeSnapshotCapsJobTailsAtTwoLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("calling the wake: %v", err)
 	}
-	if want := "j1 · bash · - · running\n  first\n  second"; !strings.Contains(res.Text, want) {
+	if want := "j1 · bash · - · running\n  first\n  second\n  third"; !strings.Contains(res.Text, want) {
 		t.Errorf("the snapshot %q does not contain %q", res.Text, want)
-	}
-	if strings.Contains(res.Text, "third") {
-		t.Errorf("the snapshot carries a third tail line: %q", res.Text)
 	}
 }
 
-// TestWakeSnapshotCapsATailLine covers the per-line cap.
-func TestWakeSnapshotCapsATailLine(t *testing.T) {
+// TestWakeSnapshotRendersALongTailLine covers the other half: the core
+// caps each line, so the wake does not shorten it again.
+func TestWakeSnapshotRendersALongTailLine(t *testing.T) {
 	tool := wake.New(wake.WithTimer(immediate))
 	p := prepare(t, tool, `{"after_s":1}`)
 	long := strings.Repeat("x", 300)
@@ -86,16 +85,8 @@ func TestWakeSnapshotCapsATailLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("calling the wake: %v", err)
 	}
-	for _, line := range strings.Split(res.Text, "\n") {
-		if !strings.HasPrefix(line, "  ") {
-			continue
-		}
-		if got := len([]rune(strings.TrimPrefix(line, "  "))); got != 200 {
-			t.Errorf("the tail line has %d characters, want 200", got)
-		}
-		if !strings.HasSuffix(line, "…") {
-			t.Errorf("the tail line %q does not say it was cut", line)
-		}
+	if !strings.Contains(res.Text, "\n  "+long) {
+		t.Errorf("the snapshot does not carry the tail line as the core gave it: %q", res.Text)
 	}
 }
 

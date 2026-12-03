@@ -5,9 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/protect"
 )
 
 // Defaults for a file watch.
@@ -33,12 +38,32 @@ const (
 const (
 	alreadyArmedNote = "[wake: the pattern was already present when armed]"
 	matchNote        = "[wake: the pattern matched]"
+	// pathChangedText is the result of a watch whose file was replaced
+	// after it was armed. It never carries the new target's bytes.
+	pathChangedText = "The watched path changed and was not read."
+)
+
+// Errors a watch's reads can raise.
+var (
+	// errWatchMissing means the file has not appeared yet.
+	errWatchMissing = errors.New("wake: the watched file does not exist yet")
+	// errWatchPathChanged means the path no longer names the file the
+	// watch armed on.
+	errWatchPathChanged = errors.New("wake: the watched path changed")
 )
 
 // watcher is one call's file watch.
 type watcher struct {
-	// path is the resolved file to read.
+	// path is the path the call named, resolved against the working
+	// directory. It is what the watch opens, so a replacement is seen.
 	path string
+	// resolved is the arm-time symlink-resolved path.
+	resolved string
+	// identity is the arm-time file identity, or nil while the file has
+	// not appeared yet.
+	identity os.FileInfo
+	// env is the environment the containment checks rerun in.
+	env poo.PrepareEnv
 	// label is the path as the call wrote it, for messages.
 	label string
 	// pattern matches a line or the new bytes.
@@ -57,13 +82,15 @@ type watcher struct {
 // matches, with the bytes it read. The offset becomes the file's size, so
 // the first poll reads only what is appended after arming.
 func (w *watcher) scanTail() (bool, []byte, error) {
-	data, err := readTail(w.path, tailScanBytes)
+	data, size, err := w.readTail(tailScanBytes)
+	if errors.Is(err, errWatchMissing) {
+		w.offset = 0
+		return false, nil, nil
+	}
 	if err != nil {
 		return false, nil, err
 	}
-	if size, err := fileSize(w.path); err == nil {
-		w.offset = size
-	}
+	w.offset = size
 	return w.pattern.Match(data), data, nil
 }
 
@@ -75,13 +102,15 @@ func (w *watcher) scanTail() (bool, []byte, error) {
 // does fire. The data the match was found in comes back so the payload
 // can show the match even when the file grew past the tail window.
 func (w *watcher) poll() (bool, []byte, error) {
-	fi, err := os.Stat(w.path)
-	if errors.Is(err, os.ErrNotExist) {
+	f, fi, err := w.open()
+	if errors.Is(err, errWatchMissing) {
 		return false, nil, nil
 	}
 	if err != nil {
 		return false, nil, err
 	}
+	defer f.Close()
+
 	size := fi.Size()
 	if size < w.offset {
 		// The file was truncated or replaced. Start from its beginning,
@@ -95,14 +124,6 @@ func (w *watcher) poll() (bool, []byte, error) {
 	if start < 0 {
 		start = 0
 	}
-	f, err := os.Open(w.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil, nil
-	}
-	if err != nil {
-		return false, nil, err
-	}
-	defer f.Close()
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return false, nil, err
 	}
@@ -123,12 +144,123 @@ func (w *watcher) poll() (bool, []byte, error) {
 	return false, nil, nil
 }
 
+// open opens the watched path after checking that it still names the
+// file the watch armed on and is still allowed.
+//
+// A file that has not appeared yet returns errWatchMissing; a path that
+// changed returns errWatchPathChanged. The open handle is checked again,
+// so a replacement between the check and the open is caught.
+func (w *watcher) open() (*os.File, os.FileInfo, error) {
+	info, err := w.verify()
+	if err != nil {
+		return nil, nil, err
+	}
+	f, err := os.Open(w.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, errWatchPathChanged
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !os.SameFile(info, fi) {
+		f.Close()
+		return nil, nil, errWatchPathChanged
+	}
+	return f, fi, nil
+}
+
+// verify checks the path's identity and containment.
+func (w *watcher) verify() (os.FileInfo, error) {
+	info, err := os.Stat(w.path)
+	if errors.Is(err, os.ErrNotExist) {
+		if w.identity == nil {
+			return nil, errWatchMissing
+		}
+		return nil, errWatchPathChanged
+	}
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := filepath.EvalSymlinks(w.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, errWatchPathChanged
+		}
+		return nil, err
+	}
+	if w.identity == nil {
+		// The file appeared after arming. Check where it points, then
+		// record it as the identity everything later must match.
+		if err := w.checkPath(resolved); err != nil {
+			return nil, err
+		}
+		w.identity = info
+		w.resolved = resolved
+		return info, nil
+	}
+	if resolved != w.resolved || !os.SameFile(w.identity, info) {
+		return nil, errWatchPathChanged
+	}
+	if err := w.checkPath(resolved); err != nil {
+		return nil, err
+	}
+	return info, nil
+}
+
+// checkPath reruns the arm-time containment checks on the resolved
+// path.
+func (w *watcher) checkPath(resolved string) error {
+	if w.env.RestrictRead && !fileio.Reachable(w.env, resolved) {
+		return errWatchPathChanged
+	}
+	protected, err := protect.Guarded(w.env.ProtectedPaths, resolved)
+	if err != nil {
+		return err
+	}
+	if protected {
+		return errWatchPathChanged
+	}
+	return nil
+}
+
+// readTail returns up to limit bytes from the end of the watched file,
+// and the file's size. The open validates the path first.
+func (w *watcher) readTail(limit int64) ([]byte, int64, error) {
+	f, fi, err := w.open()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	size := fi.Size()
+	if size > limit {
+		if _, err := f.Seek(size-limit, io.SeekStart); err != nil {
+			return nil, 0, err
+		}
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return data, size, nil
+}
+
 // matchPayload renders the matching lines with their context, then the
 // file's tail. A caller that already has the bytes the match was found
 // in passes them; a nil slice is read from the file.
-func (w *watcher) matchPayload(data []byte, note string) string {
+func (w *watcher) matchPayload(data []byte, note string) (string, error) {
 	if data == nil {
-		data, _ = readTail(w.path, tailScanBytes)
+		var err error
+		data, _, err = w.readTail(tailScanBytes)
+		if errors.Is(err, errWatchMissing) {
+			data = nil
+		} else if err != nil {
+			return "", err
+		}
 	}
 	lines := splitLines(data)
 	var b strings.Builder
@@ -141,13 +273,18 @@ func (w *watcher) matchPayload(data []byte, note string) string {
 		b.WriteString("\ntail:\n")
 		b.WriteString(tail)
 	}
-	return capPayload(b.String())
+	return capPayload(b.String()), nil
 }
 
 // deadlinePayload says the wait ended without a match, then carries the
 // file's tail.
-func (w *watcher) deadlinePayload(wait time.Duration) string {
-	data, _ := readTail(w.path, tailScanBytes)
+func (w *watcher) deadlinePayload(wait time.Duration) (string, error) {
+	data, _, err := w.readTail(tailScanBytes)
+	if errors.Is(err, errWatchMissing) {
+		data = nil
+	} else if err != nil {
+		return "", err
+	}
 	lines := splitLines(data)
 	var b strings.Builder
 	fmt.Fprintf(&b, "[wake: no match after %s]", formatWait(wait))
@@ -155,39 +292,7 @@ func (w *watcher) deadlinePayload(wait time.Duration) string {
 		b.WriteString("\ntail:\n")
 		b.WriteString(tail)
 	}
-	return capPayload(b.String())
-}
-
-// readTail returns up to limit bytes from the end of a file. A file that
-// does not exist is empty, not an error: a watch waits for it.
-func readTail(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if fi.Size() > limit {
-		if _, err := f.Seek(fi.Size()-limit, io.SeekStart); err != nil {
-			return nil, err
-		}
-	}
-	return io.ReadAll(f)
-}
-
-// fileSize returns a file's size, or the error a missing file raises.
-func fileSize(path string) (int64, error) {
-	fi, err := os.Stat(path)
-	if err != nil {
-		return 0, err
-	}
-	return fi.Size(), nil
+	return capPayload(b.String()), nil
 }
 
 // splitLines turns a file's tail into lines.

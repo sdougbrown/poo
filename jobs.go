@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -310,34 +309,18 @@ type jobState struct {
 	// completionDone is closed when the completion chain has written the
 	// job's terminal records.
 	completionDone chan struct{}
-	// progMu guards progressFn, the reader a running tool registered for
-	// its live output.
-	progMu sync.Mutex
-	// progressFn returns the job's output so far, or nil when the tool
-	// registers no reader.
-	progressFn func() string
+	// prog is the reader a running tool registered for its live output.
+	prog progressReader
 }
 
 // setProgress records the job's live progress reader.
-func (j *jobState) setProgress(fn func() string) {
-	j.progMu.Lock()
-	j.progressFn = fn
-	j.progMu.Unlock()
-}
+func (j *jobState) setProgress(fn func() string) { j.prog.set(fn) }
 
 // progress returns the job's output so far.
 //
 // The reader runs outside the job's lock, so it may take a lock of its
 // own; the caller must not hold the session lock either.
-func (j *jobState) progress() string {
-	j.progMu.Lock()
-	fn := j.progressFn
-	j.progMu.Unlock()
-	if fn == nil {
-		return ""
-	}
-	return fn()
-}
+func (j *jobState) progress() string { return j.prog.read() }
 
 // jobResult is a job's finished result, waiting for its delivery, or a
 // feed's input waiting for the same.

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -47,8 +46,7 @@ type liveCall struct {
 	autoPromoted    bool
 	autoAfter       time.Duration
 
-	progMu     sync.Mutex
-	progressFn func() string
+	prog progressReader
 
 	// The session lock orders completion and the reservation against cancellation.
 	finished bool
@@ -57,21 +55,9 @@ type liveCall struct {
 	err      error
 }
 
-func (c *liveCall) setProgress(fn func() string) {
-	c.progMu.Lock()
-	c.progressFn = fn
-	c.progMu.Unlock()
-}
+func (c *liveCall) setProgress(fn func() string) { c.prog.set(fn) }
 
-func (c *liveCall) progress() string {
-	c.progMu.Lock()
-	fn := c.progressFn
-	c.progMu.Unlock()
-	if fn == nil {
-		return ""
-	}
-	return fn()
-}
+func (c *liveCall) progress() string { return c.prog.read() }
 
 func (c *liveCall) canMove() bool {
 	return !c.finished && !c.moving && c.activity.Err() == nil && c.ctx.Err() == nil

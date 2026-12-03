@@ -95,7 +95,7 @@ func (t *Tool) Spec() poo.ToolSpec {
     "then": {"type": "string", "description": "Optional shell command run once when the wake fires, in the working directory. Its combined output is the wake's payload."},
     "path": {"type": "string", "description": "A file to watch. Give it with pattern. A missing file is watched for its appearance."},
     "pattern": {"type": "string", "description": "A Go RE2 regular expression matched against the watched file. Give it with path."},
-    "every_s": {"type": "number", "minimum": 1, "description": "Seconds between file polls. Default 5, minimum 1."},
+    "every_s": {"type": "number", "minimum": 1, "maximum": 1000000000, "description": "Seconds between file polls. Default 5, minimum 1."},
     "tail_lines": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Lines of the file in the default payload. Default 20, maximum 100."},
     "context": {"type": "integer", "minimum": 0, "description": "Lines around each match in the default payload. Default 3, minimum 0."}
   }
@@ -148,9 +148,10 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		if err != nil {
 			return nil, poo.InvalidArgsf("wake: pattern is not a valid regular expression: %v", err)
 		}
-		// The path is resolved once, so the file the watch opens is the
-		// file the protection check named.
-		abs := protect.Resolve(fileio.Resolve(pathArg, env.WorkingDir))
+		// The path is resolved once for the checks, but the watch opens
+		// the named path so a replacement after arming is visible.
+		named := fileio.Resolve(pathArg, env.WorkingDir)
+		abs := protect.Resolve(named)
 		if env.RestrictRead && !fileio.Reachable(env, abs) {
 			return nil, poo.InvalidArgsf("wake: path is outside the working directory: %s", pathArg)
 		}
@@ -166,6 +167,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		if a.EveryS != nil {
 			if *a.EveryS < 1 {
 				return nil, poo.InvalidArgsf("wake: every_s must be at least 1 second")
+			}
+			if *a.EveryS > maxAfterSeconds {
+				return nil, poo.InvalidArgsf("wake: every_s must be at most %v seconds", maxAfterSeconds)
 			}
 			every = time.Duration(*a.EveryS * float64(time.Second))
 		}
@@ -184,7 +188,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 			contextLines = *a.Context
 		}
 		watch = &watcher{
-			path:      abs,
+			path:      named,
+			resolved:  abs,
+			env:       env,
 			label:     pathArg,
 			pattern:   pattern,
 			every:     every,
@@ -238,7 +244,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		after = time.After
 	}
 	select {
-	case <-after(waitFor(p.after, env.Settings.JobTimeoutS)):
+	case <-after(waitFor(p.after, env.JobTimeout)):
 	case <-ctx.Done():
 		return poo.ToolResult{Text: cancelledText}, nil
 	}
@@ -261,10 +267,12 @@ func (t *Tool) callWatch(ctx context.Context, p *prepared, env poo.ToolEnv) (poo
 	w := *p.watch
 	matched, data, err := w.scanTail()
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("wake: could not read %s: %v", w.label, err)}, nil
+		return watchReadResult(&w, err), nil
 	}
 	if matched {
-		return t.fireWatch(ctx, p, env, func() string { return w.matchPayload(data, alreadyArmedNote) })
+		return t.fireWatch(ctx, p, env, &w, func() (string, error) {
+			return w.matchPayload(data, alreadyArmedNote)
+		})
 	}
 
 	after := t.after
@@ -275,7 +283,7 @@ func (t *Tool) callWatch(ctx context.Context, p *prepared, env poo.ToolEnv) (poo
 	if poll == nil {
 		poll = time.After
 	}
-	wait := waitFor(p.after, env.Settings.JobTimeoutS)
+	wait := waitFor(p.after, env.JobTimeout)
 	timer := after(wait)
 	next := poll(w.every)
 	for {
@@ -283,14 +291,18 @@ func (t *Tool) callWatch(ctx context.Context, p *prepared, env poo.ToolEnv) (poo
 		case <-ctx.Done():
 			return poo.ToolResult{Text: cancelledText}, nil
 		case <-timer:
-			return t.fireWatch(ctx, p, env, func() string { return w.deadlinePayload(wait) })
+			return t.fireWatch(ctx, p, env, &w, func() (string, error) {
+				return w.deadlinePayload(wait)
+			})
 		case <-next:
 			matched, data, err := w.poll()
 			if err != nil {
-				return poo.ToolResult{Text: fmt.Sprintf("wake: could not read %s: %v", w.label, err)}, nil
+				return watchReadResult(&w, err), nil
 			}
 			if matched {
-				return t.fireWatch(ctx, p, env, func() string { return w.matchPayload(data, matchNote) })
+				return t.fireWatch(ctx, p, env, &w, func() (string, error) {
+					return w.matchPayload(data, matchNote)
+				})
 			}
 			next = poll(w.every)
 		}
@@ -299,11 +311,25 @@ func (t *Tool) callWatch(ctx context.Context, p *prepared, env poo.ToolEnv) (poo
 
 // fireWatch returns a watch's result: the command's output when `then`
 // is set, and the computed payload otherwise.
-func (t *Tool) fireWatch(ctx context.Context, p *prepared, env poo.ToolEnv, payload func() string) (poo.ToolResult, error) {
+func (t *Tool) fireWatch(ctx context.Context, p *prepared, env poo.ToolEnv, w *watcher, payload func() (string, error)) (poo.ToolResult, error) {
 	if p.then != "" {
 		return t.runThen(ctx, p.then, env), nil
 	}
-	return poo.ToolResult{Text: payload()}, nil
+	text, err := payload()
+	if err != nil {
+		return watchReadResult(w, err), nil
+	}
+	return poo.ToolResult{Text: text}, nil
+}
+
+// watchReadResult is the model-facing result of a watch read that could
+// not finish. A changed path is a plain explanation, never the new
+// target's bytes.
+func watchReadResult(w *watcher, err error) poo.ToolResult {
+	if errors.Is(err, errWatchPathChanged) {
+		return poo.ToolResult{Text: pathChangedText}
+	}
+	return poo.ToolResult{Text: fmt.Sprintf("wake: could not read %s: %v", w.label, err)}
 }
 
 // cancelledText is the result of a wake that was stopped before it fired.
@@ -316,8 +342,8 @@ const cancelledText = "The wake was cancelled before it fired."
 // zero is a watch with no timer, whose deadline is the cap itself. A
 // session with no job timeout configured falls back to
 // poo.DefaultJobTimeout.
-func waitFor(requested time.Duration, timeoutS int) time.Duration {
-	limit := jobCap(timeoutS)
+func waitFor(requested, jobTimeout time.Duration) time.Duration {
+	limit := jobCap(jobTimeout)
 	if requested <= 0 || requested > limit {
 		return limit
 	}
@@ -325,12 +351,11 @@ func waitFor(requested time.Duration, timeoutS int) time.Duration {
 }
 
 // jobCap is the longest wait a job can carry.
-func jobCap(timeoutS int) time.Duration {
-	timeout := poo.DefaultJobTimeout
-	if timeoutS > 0 {
-		timeout = time.Duration(timeoutS) * time.Second
+func jobCap(jobTimeout time.Duration) time.Duration {
+	if jobTimeout <= 0 {
+		jobTimeout = poo.DefaultJobTimeout
 	}
-	limit := timeout - time.Second
+	limit := jobTimeout - time.Second
 	if limit < time.Second {
 		limit = time.Second
 	}
@@ -441,32 +466,11 @@ func formatJob(job poo.JobInfo) string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s · %s · %s · %s", job.JobID, job.Tool, elapsed, status)
-	for i, line := range job.Tail {
-		if i >= snapshotTailLines {
-			break
-		}
+	for _, line := range job.Tail {
 		b.WriteString("\n  ")
-		b.WriteString(capSnapshotLine(line))
+		b.WriteString(line)
 	}
 	return b.String()
-}
-
-// The shape of a job's output in the snapshot.
-const (
-	// snapshotTailLines is how many lines of each job's output the
-	// snapshot shows.
-	snapshotTailLines = 2
-	// snapshotLineChars is the longest output line the snapshot shows.
-	snapshotLineChars = 200
-)
-
-// capSnapshotLine shortens one output line to its character cap.
-func capSnapshotLine(line string) string {
-	runes := []rune(line)
-	if len(runes) <= snapshotLineChars {
-		return line
-	}
-	return string(runes[:snapshotLineChars-1]) + "…"
 }
 
 // endsInBackground reports whether the command's last list runs in the
@@ -510,6 +514,18 @@ func (p *prepared) Summary() string {
 		summary += ": " + snippet(p.then)
 	}
 	return summary
+}
+
+// AskSummary describes the call for a permission ask.
+//
+// The summary is model-authored, and a permission decision must see the
+// command that will run, not a shortened form of it. A wake with no
+// command has no command to show, so its condition is the ask.
+func (p *prepared) AskSummary() string {
+	if p.then != "" {
+		return p.then
+	}
+	return p.Summary()
 }
 
 // CanonicalKey returns the call's prepared input.

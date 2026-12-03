@@ -193,7 +193,7 @@ func TestWakeCapsTheWaitBelowTheJobTimeout(t *testing.T) {
 		return immediate(d)
 	}))
 	p := prepare(t, tool, `{"after_s":100}`)
-	env := poo.ToolEnv{Settings: poo.ToolSettings{JobTimeoutS: 10}}
+	env := poo.ToolEnv{JobTimeout: 10 * time.Second}
 
 	if _, err := tool.Call(context.Background(), p, env); err != nil {
 		t.Fatalf("calling the wake: %v", err)
@@ -242,5 +242,35 @@ func TestWakeReceiptIsNotAJobReceipt(t *testing.T) {
 	}
 	if strings.Contains(text, "started job") {
 		t.Errorf("the receipt calls the wake a job: %q", text)
+	}
+}
+
+// TestWakeAskSummaryReturnsTheWholeCommand covers the permission ask: it
+// shows the command that runs, not the receipt's shortened form.
+func TestWakeAskSummaryReturnsTheWholeCommand(t *testing.T) {
+	tool := wake.New()
+	command := "printf '%s' " + strings.Repeat("x", 200)
+	raw, err := json.Marshal(map[string]any{"after_s": 1, "then": command})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := tool.Prepare(raw, poo.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("preparing the call: %v", err)
+	}
+	asker, ok := p.(poo.AskSummaryer)
+	if !ok {
+		t.Fatal("the prepared wake does not implement AskSummaryer")
+	}
+	if got := asker.AskSummary(); got != command {
+		t.Errorf("the ask summary is %q, want the whole command %q", got, command)
+	}
+
+	// A wake with no command has no command to show, but it still has
+	// an ask worth reading.
+	timerOnly := prepare(t, tool, `{"after_s":240}`)
+	asker = timerOnly.(poo.AskSummaryer)
+	if got := asker.AskSummary(); !strings.Contains(got, "wake in 4m0s") {
+		t.Errorf("the ask summary %q does not describe the wake", got)
 	}
 }
