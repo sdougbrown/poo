@@ -50,3 +50,7 @@ func RegisterStoreBackendForTest(name string, fn StoreOpener) func() {
 		}
 	}
 }
+
+// LaunchChatReasoning is the launch's reasoning forcing, for the tests
+// that pin which wire spelling the forcing keeps.
+var LaunchChatReasoning = launchChatReasoning

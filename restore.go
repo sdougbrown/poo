@@ -295,7 +295,16 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// level named at the flag does. See ForcesEffortControl for the rule
 	// and what stays beside the forcing.
 	if ForcesEffortControl(created.ReasoningEffort) {
-		opts.Model.Reasoning = ReasoningControl{Mode: ReasoningEffort, Param: ReasoningPathEffort}
+		// The recorded effort level forces the effort control on, the way
+		// a level named at the flag does, and the wire spelling stays the
+		// model's own — see launchChatReasoning for the same rule at
+		// launch. A model with no control of its own gets the chat wire's
+		// spelling.
+		param := opts.Model.Reasoning.Param
+		if param == "" {
+			param = ReasoningPathEffort
+		}
+		opts.Model.Reasoning = ReasoningControl{Mode: ReasoningEffort, Param: param}
 	}
 	// The session-start hooks do not run: the records hold the messages
 	// they appended, and running them again would say it twice.

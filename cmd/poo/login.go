@@ -215,9 +215,8 @@ func (o *loginOptions) signInAndStore(ctx context.Context, flow auth.Flow, setti
 // because the offering is decided when they load, and the key that wakes an endpoint was
 // not there when the caller loaded them.
 //
-// A provider whose endpoints declare their models — Codex, TypeSafe, SubQ,
-// Z.ai — has
-// nothing to ask, and a probe that fails leaves the catalog as it was: a
+// A provider whose endpoints declare their models — Codex, TypeSafe, SubQ —
+// has nothing to ask, and a probe that fails leaves the catalog as it was: a
 // sign-in that stored the credential is a success whatever the endpoint
 // answers.
 func (o *loginOptions) probeSignedIn(ctx context.Context, flow auth.Flow, settingsPath string, stdout io.Writer) {

@@ -1653,6 +1653,8 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 	var (
 		paths []string
 		keys  []string
+		props []string
+		shows []string
 	)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v4/models", func(w http.ResponseWriter, r *http.Request) {
@@ -1666,6 +1668,14 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 				{"id": "glm-9.9-future"},
 			},
 		})
+	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {
+		props = append(props, r.URL.Path)
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		shows = append(shows, r.URL.Path)
+		http.NotFound(w, r)
 	})
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
@@ -1687,6 +1697,20 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 	}
 	if len(keys) != 1 || keys[0] != "Bearer sk-plan" {
 		t.Errorf("the probe sent %q, want the endpoint's credential", keys)
+	}
+	// The version is the list's own segment: the shape probes ask the root
+	// it hangs from, so a server that serves them under a versioned prefix
+	// is still read.
+	if len(props) == 0 || props[0] != "/props" {
+		t.Errorf("the llama.cpp probe asked %v, want the versioned root's props", props)
+	}
+	for _, path := range shows {
+		if path != "/api/show" {
+			t.Errorf("the ollama probe asked %q, want the versioned root's show", path)
+		}
+	}
+	if len(shows) == 0 {
+		t.Error("the ollama probe asked nothing, want the versioned root's show")
 	}
 
 	flagship, err := c.Resolve("zai/glm-5.4")

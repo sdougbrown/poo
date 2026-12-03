@@ -927,9 +927,9 @@ Built-in provider definitions ship in `builtin-models.yaml` (override the embedd
 | `typesafe` | `poo login typesafe` | Key / `TYPESAFE_API_KEY` | Decisions (`ops: [systemone]`) | No |
 | `subq` | `poo login subq` | Key / `SUBQ_API_KEY` | `chat_completions`; Decisions (`ops: [systemone]`) | No |
 | `subq-responses` | `poo login subq` | Key / `SUBQ_API_KEY` | `responses` | No |
-| `zai` | `poo login zai` | Key / `ZAI_API_KEY` | `chat_completions` | No |
+| `zai` | `poo login zai` | Key / `ZAI_API_KEY` | `chat_completions` | Yes |
 | `zai-responses` | `poo login zai` | Key / `ZAI_API_KEY` | `responses` | No |
-| `zai-anthropic` | `poo login zai` | Key / `ZAI_API_KEY` | `anthropic_messages` | No |
+| `zai-anthropic` | `poo login zai` | Key / `ZAI_API_KEY` | `anthropic_messages` | Yes |
 
 ::: tip Key input security
 Key-based `poo login <provider>` flows prompt interactively (with hidden input) or read a single line from `stdin`. There is no `--key` flag, keeping secrets out of shell history and process lists.

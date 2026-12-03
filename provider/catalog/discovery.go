@@ -959,10 +959,17 @@ func isVersionSegment(segment string) bool {
 
 // serverRoot returns the root of an endpoint, without its OpenAI-
 // compatible path.
+//
+// The versioned-segment rule is the one openAIBase reads: a base whose
+// path ends in /v1 or /v4 loses that segment, so the shape probes aim at
+// the root the version hangs from.
 func serverRoot(baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
-	if strings.HasSuffix(trimmed, "/v1") {
-		return strings.TrimSuffix(trimmed, "/v1")
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
+		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
+		if isVersionSegment(segment) {
+			return trimmed[:len(trimmed)-len(segment)-1]
+		}
 	}
 	return trimmed
 }

@@ -14,9 +14,9 @@ import (
 
 // TestTheBuiltinZaiModelsAreOfferedOnTheirKey covers the offering: one key
 // wakes the provider's three endpoints, the coding endpoint serves the chat
-// turns, and the record is the word on what the plan's fixed model list
-// cannot say. The models need nothing the vocabulary cannot say, so no
-// curated rule carries a field for them.
+// turns, and the record names only what the plan's fixed model list cannot
+// say. The glm family rule carries the thinking control and the tools mode
+// the models share; the record names the rest.
 func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	// The variable is pinned empty so the environment a test runs in cannot
 	// decide whether the built-in endpoints are offered or which key answers.
