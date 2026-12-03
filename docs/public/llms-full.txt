@@ -1553,11 +1553,26 @@ positional the CLI requires. A complete example with setup steps lives in
 How subscriptions work:
 
 - **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
-- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`.
-- **Idempotency:** subscribing to the same feed and scope reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
+- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`. An instance with an end condition carries it after the scope, separated by `;` (see [End conditions](#end-conditions)).
+- **Idempotency:** subscribing to the same feed, scope and end condition reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
-- **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again).
+- **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again). A restored instance with `once` starts over with its first input still to come. An instance with `until_job` is not restored, because a running job does not survive a reload.
+
+### End conditions
+
+`subscribe_feed` takes two optional arguments that make an instance stop by itself:
+
+```json
+{"feed": "timer", "scope": {"schedule": "5m"}, "until_job": "j3"}
+```
+
+- **`until_job`** names a running job, such as `j3`. The instance stops when that job ends, and the job's own result is the last wake. The id must name a job the session is running: an unknown id, a job that already ended, and a feed's origin (`feed:…`) are refused.
+- **`once`** stops the instance after its first input is queued for delivery. That input still arrives; a record the filter drops is not an input, so it does not count.
+
+A call may set both, and the instance then stops on whichever comes first. The end condition is part of the instance's identity, spelled in the label's brackets after the scope, separated by `;`: `timer[schedule=5m;once;until_job=j3]`, `feed:inbox[once]`. The same feed, scope and end condition reaches the existing instance; a different end condition is a different instance and counts toward the instance cap.
+
+Stopping an instance this way is the cancel it would get from `cancel_job`: `feed.unsubscribed` is recorded before the instance stops, and nothing already queued is withdrawn. A tick that arrived before the job ended is delivered beside the job's result.
 
 ### Timer feed (`timer`)
 
@@ -1580,7 +1595,15 @@ Each tick delivers one input:
 <feed name="timer[schedule=5m]">timer fired at 2026-12-01T12:05:00Z (schedule: 5m)</feed>
 ```
 
-The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores it.
+A check-in timer adds an end condition, so it stops when the work it watches is done instead of firing forever:
+
+```json
+{"feed": "timer", "scope": {"schedule": "10m"}, "once": true, "until_job": "j3"}
+```
+
+That instance wakes the model once in ten minutes, unless `j3` ends first. If the job ends first, the timer stops by itself and the job's own result is the wake. A recurring schedule without `once` or `until_job` stays for recurring work.
+
+The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores an instance that has no `until_job`.
 
 The name `timer` is reserved. A feed manifest or MCP resource feed that uses it is refused when the session is built.
 
@@ -3205,7 +3228,7 @@ Automatically registered by the core whenever a session has backgroundable tools
 - `jobs` (no arguments): Lists all running background jobs, held job results, and session feeds (`feed:<name>` or `feed:<name>[scope]`) with status and elapsed time.
 - `cancel_job` (`{"job": "j3"}` or `{"job": "feed:inbox"}`): Stops a running job (delivering its partial output as its result) or stops a running/suspended feed.
 
-The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds.
+The core's built-in [timer feed](/capabilities/feeds-and-daemon#timer-feed-timer) makes `jobs`, `cancel_job`, and `subscribe_feed` available in every session, even one with no manifest feeds. `subscribe_feed` takes the optional `until_job` and `once` arguments that end the instance by itself.
 
 ---
 
@@ -3236,6 +3259,7 @@ A `bash` command that ends in a bare `&` is the same request. For example, `go t
 - The call returns immediately with a job handle (for example `j1`).
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
 - A job runs under `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A `bash` call's own `timeout` extends it, up to 4 hours; it never shortens the session's bound. A watcher or listener that needs longer still belongs in a feed rather than a job.
+- To check on a job before it exits, the model subscribes the timer feed to it. `subscribe_feed` takes `until_job`, which stops the instance when that job ends, and `once`, which stops it after its first input; a check-in timer sets both. See [Feeds & the Daemon](/capabilities/feeds-and-daemon#end-conditions).
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
 - While one or more of the run's background jobs are running, a `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused, whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`); the refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
@@ -6539,7 +6563,8 @@ short: its start has no end, and its end may say it was interrupted.
 A feed instance subscribed. The record is written before the instance
 runs, so a reader of the log sees the instances a session ran, and a
 durable session knows which to take on again and the scope and prompt to
-take them on with. A call that sets a prompt on a running instance writes
+take them on with. An instance whose `until_job` is set is not taken on
+again: a running job does not survive a reload. A call that sets a prompt on a running instance writes
 the record again, so the last one is the subscription the session would
 repeat.
 
@@ -6549,6 +6574,8 @@ repeat.
 | `instance` | string | The instance's identifier. |
 | `scope` | string | The instance's scope. |
 | `prompt` | string | The prompt the instance was started with. Absent when the instance was started without one. |
+| `once` | boolean | `true` when the instance stops after its first input. Absent when the instance keeps running. |
+| `until_job` | string | The job whose end stops the instance. Absent when nothing but a stop ends it. |
 
 ## `feed.unsubscribed`
 

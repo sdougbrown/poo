@@ -149,11 +149,26 @@ positional the CLI requires. A complete example with setup steps lives in
 How subscriptions work:
 
 - **Starting an instance:** the model calls `subscribe_feed` with `{"feed": "git-feedback", "scope": {"url": "https://github.com/org/repo/pull/7"}}`. Scope values are validated against the manifest schema; missing fields, unknown fields, or pattern mismatches are returned as tool refusals.
-- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`.
-- **Idempotency:** subscribing to the same feed and scope reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
+- **Origin and job ID:** scoped instances are identified as `feed:<name>[<field>=<value>]` with fields sorted by name and values query-escaped (e.g., `feed:git-feedback[url=https%3A%2F%2Fgithub.com%2Forg%2Frepo%2Fpull%2F7]`). Unscoped optional feeds use `feed:<name>`. An instance with an end condition carries it after the scope, separated by `;` (see [End conditions](#end-conditions)).
+- **Idempotency:** subscribing to the same feed, scope and end condition reaches the existing instance instead of starting a duplicate. If the instance was stopped or suspended, `subscribe_feed` starts it again.
 - **Instance cap:** a session runs at most **8** feed instances at once (counting running, restarting, and suspended instances). A ninth distinct subscription is refused until one is stopped with `cancel_job`.
 - **Inspecting and stopping:** `jobs` lists all running and suspended feeds with tool type `feed`. `cancel_job` accepts the feed's job ID (`feed:<name>` or `feed:<name>[...]`) and stops it. See [Built-in Tools & Jobs](/capabilities/tools-and-jobs).
-- **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again).
+- **Reload behavior:** when a session reloads, always-on feeds start automatically. **Durable** sessions also restore active optional subscriptions from the session log; **logged** sessions do not (the model must call `subscribe_feed` again). A restored instance with `once` starts over with its first input still to come. An instance with `until_job` is not restored, because a running job does not survive a reload.
+
+### End conditions
+
+`subscribe_feed` takes two optional arguments that make an instance stop by itself:
+
+```json
+{"feed": "timer", "scope": {"schedule": "5m"}, "until_job": "j3"}
+```
+
+- **`until_job`** names a running job, such as `j3`. The instance stops when that job ends, and the job's own result is the last wake. The id must name a job the session is running: an unknown id, a job that already ended, and a feed's origin (`feed:…`) are refused.
+- **`once`** stops the instance after its first input is queued for delivery. That input still arrives; a record the filter drops is not an input, so it does not count.
+
+A call may set both, and the instance then stops on whichever comes first. The end condition is part of the instance's identity, spelled in the label's brackets after the scope, separated by `;`: `timer[schedule=5m;once;until_job=j3]`, `feed:inbox[once]`. The same feed, scope and end condition reaches the existing instance; a different end condition is a different instance and counts toward the instance cap.
+
+Stopping an instance this way is the cancel it would get from `cancel_job`: `feed.unsubscribed` is recorded before the instance stops, and nothing already queued is withdrawn. A tick that arrived before the job ended is delivered beside the job's result.
 
 ### Timer feed (`timer`)
 
@@ -176,7 +191,15 @@ Each tick delivers one input:
 <feed name="timer[schedule=5m]">timer fired at 2026-12-01T12:05:00Z (schedule: 5m)</feed>
 ```
 
-The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores it.
+A check-in timer adds an end condition, so it stops when the work it watches is done instead of firing forever:
+
+```json
+{"feed": "timer", "scope": {"schedule": "10m"}, "once": true, "until_job": "j3"}
+```
+
+That instance wakes the model once in ten minutes, unless `j3` ends first. If the job ends first, the timer stops by itself and the job's own result is the wake. A recurring schedule without `once` or `until_job` stays for recurring work.
+
+The timer uses `on_idle: wake`, which starts a run when the session is idle. It keeps at most one pending tick. If the session is busy, it wakes once when the session becomes free rather than once for every missed tick. It does not restart after an error; `cancel_job` stops the instance, and a durable session restores an instance that has no `until_job`.
 
 The name `timer` is reserved. A feed manifest or MCP resource feed that uses it is refused when the session is built.
 
