@@ -682,7 +682,7 @@ reasoning:
 
 You can also set Part 2 per run or interactively:
 
-- **CLI (`poo run`)**: `--reasoning-effort medium`. When you pass a named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`) on `--reasoning-effort`, `poo run` forces `reasoning: { mode: effort, param: reasoning_effort }` even if the model did not declare one. Passing `default` or `off` preserves the model's own reasoning control.
+- **CLI (`poo run`)**: `--reasoning-effort medium`. When you pass a named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`) on `--reasoning-effort`, `poo run` forces `reasoning: { mode: effort, ... }` even if the model did not declare one, and the parameter follows the model's own wire: a model that already declares an effort path keeps it, a model on a Messages-API endpoint gets `output_config.effort`, and everything else gets `reasoning_effort`. Passing `default` or `off` preserves the model's own reasoning control.
 - **REPL**: press `Shift+Tab` or run `/thinking` to cycle levels, or run `/thinking medium` (or `/thinking <tokens>` for budget models). See [Interactive REPL](/getting-started/repl).
 
 Verify the merged control on any model with `poo models --explain <model>`.

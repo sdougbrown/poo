@@ -77,6 +77,12 @@ func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	if catalogEndpoint(t, settings, "zai").SkipProbe {
 		t.Error("the zai endpoint is not probed, want the plan key to read the plan's list")
 	}
+	if catalogEndpoint(t, settings, "zai-anthropic").SkipProbe {
+		t.Error("the zai-anthropic endpoint is not probed, want the Messages list read the same way")
+	}
+	if !catalogEndpoint(t, settings, "zai-responses").SkipProbe {
+		t.Error("the zai-responses endpoint is probed, want it unprobed: its list speaks a shape the probe does not read")
+	}
 }
 
 // TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols covers the pair:

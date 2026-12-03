@@ -447,6 +447,48 @@ func TestAKeyLoginProbesTheRecordedEndpoint(t *testing.T) {
 	}
 }
 
+// TestAZaiLoginProbesThePlanList covers the sign-in's own probe on Z.ai: the
+// chat and Messages endpoints are probed now, so a sign-in asks the recorded
+// versioned base what it serves, with the key the sign-in stores, and the
+// models the list reports join the catalog. The probe reaches a transport
+// standing in for the plan, as the Ollama Cloud one does.
+func TestAZaiLoginProbesThePlanList(t *testing.T) {
+	isolatedConfigHome(t)
+	t.Setenv("ZAI_API_KEY", "")
+	dir := t.TempDir()
+	authPath := filepath.Join(dir, "auth.json")
+	if err := os.WriteFile(authPath, []byte("version: 1\ncredentials: {}\n"), 0o600); err != nil {
+		t.Fatalf("writing the credential file: %v", err)
+	}
+	settings := filepath.Join(dir, "settings.yaml")
+	body := "version: 1\nauth_file: " + authPath + "\nsession:\n  mode: ephemeral\n"
+	if err := os.WriteFile(settings, []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the settings: %v", err)
+	}
+
+	zai := &providerTransport{list: []string{"glm-5.4", "glm-9.9-future"}, version: "/v4"}
+	probesThrough(t, &http.Client{Transport: zai})
+	withoutATerminal(t)
+	withStdin(t, "the-zai-key\n")
+	if code := run([]string{"login", "zai", "--settings", settings}); code != 0 {
+		t.Fatalf("poo login exited with %d", code)
+	}
+	asked, key, _ := zai.requests()
+	if asked == 0 {
+		t.Fatal("the sign-in never asked the plan what it serves")
+	}
+	if key != "the-zai-key" {
+		t.Errorf("the probe carried the key %q, want the one the sign-in stored", key)
+	}
+
+	runtime := loginRuntime(t, settings)
+	for _, name := range []string{"zai/glm-5.4", "zai/glm-9.9-future"} {
+		if _, err := runtime.Catalog.Resolve(name); err != nil {
+			t.Errorf("the model %q the plan's list reports is not in the catalog: %v", name, err)
+		}
+	}
+}
+
 // providerTransport answers a probe the way a hosted Ollama Cloud does: a model list, and
 // a show for each model in it. The probe's shows run in parallel, so every field is
 // guarded.
@@ -461,6 +503,9 @@ type providerTransport struct {
 	agent string
 	// list are the ids the model list answers with.
 	list []string
+	// version is the path segment the transport serves the list under:
+	// /v1, unless a test names the recorded base's own version.
+	version string
 }
 
 // requests returns the count, the key and the user agent the probe carried.
@@ -478,10 +523,16 @@ func (p *providerTransport) RoundTrip(req *http.Request) (*http.Response, error)
 	}
 	p.agent = req.Header.Get("User-Agent")
 	list := append([]string(nil), p.list...)
+	version := p.version
+	if version == "" {
+		version = "/v1"
+	}
 	p.mu.Unlock()
 	body := `{"object":"list","data":[`
 	if strings.HasSuffix(req.URL.Path, "/api/show") {
 		body = `{"model_info":{"arch.context_length":65536},"capabilities":["completion","tools"]}`
+	} else if !strings.Contains(req.URL.Path, version+"/models") {
+		body = `{"code":500,"msg":"404 NOT_FOUND","success":false}`
 	} else {
 		for i, id := range list {
 			if i > 0 {
