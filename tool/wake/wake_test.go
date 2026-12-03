@@ -3,6 +3,7 @@ package wake_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"sync"
@@ -39,6 +40,8 @@ type fakeExecutor struct {
 	cmd    exec.Command
 	output string
 	code   int
+	// err is the error Start returns, nil for a command that starts.
+	err error
 }
 
 func (e *fakeExecutor) Name() string { return "fake" }
@@ -48,7 +51,11 @@ func (e *fakeExecutor) Start(ctx context.Context, c exec.Command, out io.Writer)
 	e.cmd = c
 	output := e.output
 	code := e.code
+	startErr := e.err
 	e.mu.Unlock()
+	if startErr != nil {
+		return nil, startErr
+	}
 	if output != "" {
 		if _, err := io.WriteString(out, output); err != nil {
 			return nil, err
@@ -160,6 +167,87 @@ func TestWakeThenReportsANonZeroExit(t *testing.T) {
 	}
 	if res.IsError {
 		t.Error("a non-zero exit is marked an error; it should be reported beside the output")
+	}
+}
+
+// TestWakeThenReportsAStartFailure covers a command that cannot start:
+// the failure is reported as a text note beside where the output would
+// have been, not as an error result.
+func TestWakeThenReportsAStartFailure(t *testing.T) {
+	executor := &fakeExecutor{err: errors.New("no such binary")}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"missing"}`)
+
+	res, err := tool.Call(context.Background(), p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.HasPrefix(res.Text, "wake: the command did not start:") {
+		t.Errorf("the result is %q, want it to start with the start-failure note", res.Text)
+	}
+	if res.IsError {
+		t.Error("a start failure is marked an error; it should be a text note")
+	}
+}
+
+// TestWakeThenReportsCancellationWhenStartFails covers a cancelled
+// context with a start failure: the cancellation wins, and the result
+// is the existing cancelled text, not the start-failure note.
+func TestWakeThenReportsCancellationWhenStartFails(t *testing.T) {
+	executor := &fakeExecutor{err: errors.New("no such binary")}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"missing"}`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := tool.Call(ctx, p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if res.Text != "The wake was cancelled before it fired." {
+		t.Errorf("the result is %q, want the cancelled text", res.Text)
+	}
+	if res.IsError {
+		t.Error("a cancelled wake is marked an error")
+	}
+}
+
+// TestWakeThenReportsAKilledCommand covers a command that was killed:
+// Wait returns a negative code, and the result carries the killed note,
+// not an error.
+func TestWakeThenReportsAKilledCommand(t *testing.T) {
+	executor := &fakeExecutor{output: "killed work\n", code: -1}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"sleep 100"}`)
+
+	res, err := tool.Call(context.Background(), p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.Contains(res.Text, "[wake: the command was killed]") {
+		t.Errorf("the result is %q, want the killed note", res.Text)
+	}
+	if res.IsError {
+		t.Error("a killed command is marked an error; it should be reported beside the output")
+	}
+}
+
+// TestWakeThenCapsTheOutput covers the cap: a command whose output is
+// longer than the cap is kept at the cap, with a note that it was.
+func TestWakeThenCapsTheOutput(t *testing.T) {
+	executor := &fakeExecutor{output: strings.Repeat("x", 7*1024)}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"yes | head"}`)
+
+	res, err := tool.Call(context.Background(), p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.Contains(res.Text, "[wake: output capped at 6 KB]") {
+		t.Errorf("the result is %q, want the cap note", res.Text)
+	}
+	if res.IsError {
+		t.Error("capped output is marked an error")
 	}
 }
 
