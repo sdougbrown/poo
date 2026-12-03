@@ -79,11 +79,14 @@ const (
 
 // The texts the plan fixes.
 const (
+	// EndTurnWaitsText is the shared reassurance that ending a turn while
+	// jobs are running waits for their results instead of ending the run.
+	EndTurnWaitsText = "Ending your turn with no tool calls does not finish the run"
 	// StartedText is the model-facing text of a call that became a job.
-	StartedText = "[started job %s · %s; it keeps running after this turn ends. Its result arrives as a message and starts your next turn. If nothing else is left to do, end your turn now instead of sleeping or polling]"
+	StartedText = "[started job %s · %s; it keeps running after this turn ends. " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If nothing else is left to do, end your turn now instead of sleeping, polling, or running no-ops]"
 	// AutoPromotedText is the model-facing text of a foreground call that
 	// was automatically promoted to a background job.
-	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). Its result arrives as a message and starts your next turn. If it looks stuck, cancel it with cancel_job; otherwise continue independent work or end your turn now instead of sleeping or polling]"
+	AutoPromotedText = "[auto-promoted to job %s · %s after %s; it keeps running after this turn ends (timeout %s). " + EndTurnWaitsText + ": its result arrives as a message and starts your next turn. If it looks stuck, cancel it with cancel_job; otherwise continue independent work or end your turn now instead of sleeping, polling, or running no-ops]"
 	// TooManyJobsText is the model-facing text of a call that found no
 	// free job slot.
 	TooManyJobsText = "too many jobs running; cancel one or end your turn: a job's result arrives as a message"
@@ -91,7 +94,7 @@ const (
 	// arguments match a job that is already running.
 	DuplicateJobText = "the same %s call is already running as job %s; end your turn to wait for its result, or cancel it"
 	// RunningJobsHintText reminds the model not to poll when jobs are running.
-	RunningJobsHintText = "Do not poll jobs; end your turn with no tool calls to wait for each job's result."
+	RunningJobsHintText = "Do not poll or run no-ops. " + EndTurnWaitsText + "; it waits for each job's result."
 )
 
 // BackgroundArgName is the reserved argument that asks for a background

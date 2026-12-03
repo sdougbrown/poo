@@ -68,7 +68,7 @@ func TestSleepWaitGuard(t *testing.T) {
 		{name: "for loop", command: "for i in 1 2; do sleep 30; done", env: withJobs, refuse: false},
 		{name: "while loop", command: "while true; do sleep 30; break; done", env: withJobs, refuse: false},
 		{name: "heredoc script", command: "cat <<'EOF' > run.sh\nsleep 60\nEOF", env: withJobs, refuse: false},
-		{name: "echo sleep", command: `echo "sleep 60"`, env: withJobs, refuse: false},
+		{name: "echo sleep redirected", command: `echo "sleep 60" > run.sh`, env: withJobs, refuse: false},
 		{name: "python sleep", command: `python3 -c "import time; time.sleep(60)"`, env: withJobs, refuse: false},
 
 		// Running jobs: dynamic, invalid, or non-numeric sleep args are allowed.
@@ -80,6 +80,24 @@ func TestSleepWaitGuard(t *testing.T) {
 		{name: "underscore", command: "sleep 1_000", env: withJobs, refuse: false},
 		{name: "no args", command: "sleep", env: withJobs, refuse: false},
 		{name: "syntax error", command: "sleep 30; (", env: withJobs, refuse: false},
+
+		// No-op stall commands: refused only when jobs are running.
+		{name: "no jobs true", command: "true", env: noJobs, refuse: false},
+		{name: "no jobs echo waiting", command: `echo "waiting..."`, env: noJobs, refuse: false},
+		{name: "noop true", command: "true", env: withJobs, refuse: true},
+		{name: "noop bin true", command: "/bin/true", env: withJobs, refuse: true},
+		{name: "noop colon", command: ":", env: withJobs, refuse: true},
+		{name: "noop bare echo", command: "echo", env: withJobs, refuse: true},
+		{name: "noop echo waiting", command: `echo "waiting..........."`, env: withJobs, refuse: true},
+		{name: "noop printf waiting", command: `printf "waiting\n"`, env: withJobs, refuse: true},
+
+		// Non-noop echo/true shapes: allowed even when jobs are running.
+		{name: "echo var", command: "echo $PATH", env: withJobs, refuse: false},
+		{name: "echo cmd subst", command: "echo $(pwd)", env: withJobs, refuse: false},
+		{name: "echo glob", command: "echo *.py", env: withJobs, refuse: false},
+		{name: "echo pipeline", command: `echo "hi" | wc -c`, env: withJobs, refuse: false},
+		{name: "echo chained", command: `echo "start"; ls`, env: withJobs, refuse: false},
+		{name: "true chained", command: "true && ls", env: withJobs, refuse: false},
 	}
 
 	for _, tt := range tests {
@@ -98,8 +116,14 @@ func TestSleepWaitGuard(t *testing.T) {
 				if !strings.Contains(msg, "j36") {
 					t.Errorf("refusal %q does not name running job j36", msg)
 				}
+				if !strings.Contains(msg, poo.EndTurnWaitsText) {
+					t.Errorf("refusal %q does not include shared EndTurnWaitsText", msg)
+				}
 				if !strings.Contains(msg, "end your turn") {
 					t.Errorf("refusal %q does not tell the model to end its turn", msg)
+				}
+				if !strings.Contains(msg, `until_job: "j36"`) {
+					t.Errorf("refusal %q does not point to subscribe_feed timer check-in", msg)
 				}
 				return
 			}
