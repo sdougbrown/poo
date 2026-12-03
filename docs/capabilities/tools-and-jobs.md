@@ -161,7 +161,7 @@ Make outlines show rules, targets and prerequisites as written, and recipe line 
 
 A `.h` file needs a dialect, because its extension names neither language. The tool picks one and prints the choice in the header. It reads the caller's `dialect` first, then `compile_commands.json`, then the header's own syntax, then the sources beside it. Only a header with no evidence falls back to C++.
 
-The tool reads the current file on each call, at the same reach as [`read`](#read): the working directory, plus any read root the session offers, unless `tools.read.restrict_to_working_dir` confines reads. It honors `tools.protected_paths` and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
+The tool reads the current file on each call, at the same reach as [`read`](#read): the working directory plus any read root the session offers. `tools.read.restrict_to_working_dir` confines those reads. It honors `tools.protected_paths` and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
 
 ## `codegraph`
 
@@ -175,7 +175,7 @@ Answer one symbol's questions across files: where it is declared, where it is re
 {"verb": "callers", "symbol": "Start", "path": "server"}
 ```
 
-Rows match by name. Go answers are resolved with the parser; the other languages' rows come from parse-tree walks, and the result header states how far a row is resolved. Verify a surprising row with [`read`](#read) before building on it.
+Rows match by name. Go answers are resolved with the parser. The other languages' rows come from parse-tree walks, and the result header states how far a row is resolved. Verify a surprising row with [`read`](#read) before building on it.
 
 The search skips `.git`, `node_modules` and `vendor`, and reads source files of at most 1 MiB. Rows beyond the display cap are cut, and the header reports the cut.
 
@@ -288,7 +288,7 @@ A `bash` command that ends in a bare `&` is the same request. For example, `go t
 - There is no `wait_job` tool: the model ends its turn and receives the job's result later as an incoming message.
 - A job runs under `jobs.timeout_s` (default 30 minutes), not the foreground `bash` timeout. A watcher or listener that needs longer belongs in a feed rather than a job.
 - Starting a duplicate background job with the same tool and canonical arguments as an already-running job is refused.
-- While one or more of the run's background jobs are running, a `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused, whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`); the refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
+- A `bash` call whose first executed statement is a bare `sleep` of 15 seconds or more is refused while the run has background jobs. This applies whatever the shape (`sleep 60`, `sleep 60; tail …`, `sleep 60 && …`, `sleep 60 &`). The refusal names the running jobs and says to end the turn instead. A sleep inside a script, a loop, or a pipeline is left alone, and no check applies when the run has no jobs running.
 - A job belongs to the **session**, not the run: it keeps running after the turn ends and survives run cancellation or interrupts. Only `cancel_job`, the job timeout, or closing the session stops it.
 
 ### Promoting a running call (`/bg` and auto-background)
@@ -330,10 +330,13 @@ The `wake` tool is a one-shot timer or file watch that wakes the model with a pa
 - `every_s` (number, optional): Seconds between file polls. Default `5`, minimum `1`.
 - `tail_lines` (integer, optional): Lines of the file in the default payload. Default `20`, maximum `100`; `0` omits the tail.
 - `context` (integer, optional): Lines around each match in the default payload. Default `3`, minimum `0`.
+- `on_job` (string, optional): The id of a running job to pair with. The wake retires if that job ends first, and the job's result is the wake. A wake still needs `after_s` or `path` and `pattern`.
 
 A wake is side-effecting because `then` can change the world. A profile that asks about side-effecting calls asks when the wake is armed, with the command visible. The command does not ask again when it runs.
 
 `path` and `pattern` are given together or not at all, and a wake needs `after_s` or the pair. With both, whichever fires first wins. With a watch and no timer, the watch runs until the job-timeout cap.
+
+`on_job` pairs the wake with a running job. If the job ends first, the wake is cancelled with the `superseded` cause. Its `job.ended` record stays in the log for the trace, but its result is not delivered: the job's result is the wake. If the wake fires first, its result arrives as usual and the pairing is dropped. The core refuses an `on_job` that names an unknown or ended job, or the wake itself.
 
 At arm time the tool scans the last ~64 KiB of the file. A pattern that already matches fires at once and says the match was present when armed. While watching, each poll reads the new bytes. A bounded overlap catches a match that spans the boundary, and a match fires the wake. The default match payload carries the matching lines with `context` lines around them, then the last `tail_lines` of the file. The deadline payload says no match after the wait and carries the tail. Both payloads are capped at 6 KB. With `then`, its output replaces the match or tail payload.
 

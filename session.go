@@ -165,6 +165,10 @@ type Session struct {
 	// jobOrder is the job ids in start order, so a list of jobs is
 	// stable.
 	jobOrder []string
+	// watchers maps a watched job id to the ids of the jobs watching
+	// it, in arm order. startJob is the only writer that adds, and
+	// finishJob and removeJob are the only removers.
+	watchers map[string][]string
 	// jobSeq numbers the session's jobs.
 	jobSeq int
 	// jobCompletions counts the job completions whose terminal record
@@ -901,6 +905,7 @@ func New(opts Options, fns ...Option) (*Session, error) {
 		recorded:            map[string]Message{},
 		messageIDs:          ids,
 		jobs:                map[string]*jobState{},
+		watchers:            map[string][]string{},
 		feeds:               map[string]*feedState{},
 		pendingFaultReports: map[Origin]pendingFaultReport{},
 		optionalFeeds:       map[string]FeedSpec{},

@@ -103,7 +103,8 @@ func (t *Tool) Spec() poo.ToolSpec {
     "pattern": {"type": "string", "description": "A Go RE2 regular expression matched against the watched file. Give it with path."},
     "every_s": {"type": "number", "minimum": 1, "maximum": 1000000000, "description": "Seconds between file polls. Default 5, minimum 1."},
     "tail_lines": {"type": "integer", "minimum": 0, "maximum": 100, "description": "Lines of the file in the default payload. Default 20, maximum 100."},
-    "context": {"type": "integer", "minimum": 0, "description": "Lines around each match in the default payload. Default 3, minimum 0."}
+    "context": {"type": "integer", "minimum": 0, "description": "Lines around each match in the default payload. Default 3, minimum 0."},
+    "on_job": {"type": "string", "description": "Optional id of a running job to pair with. If that job ends first, the wake is cancelled and that job's result is the wake."}
   }
 ,"additionalProperties":false}`),
 		Class:      poo.ClassSideEffecting,
@@ -133,6 +134,9 @@ type args struct {
 	// Context is how many lines around a match the payload carries. Nil
 	// means DefaultContext.
 	Context *int `json:"context"`
+	// OnJob names a running job to pair with. If that job ends first,
+	// the wake is cancelled and its result is the wake.
+	OnJob string `json:"on_job"`
 }
 
 // Prepare validates the arguments.
@@ -228,6 +232,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		after: after,
 		then:  then,
 		watch: watch,
+		onJob: strings.TrimSpace(a.OnJob),
 	}, nil
 }
 
@@ -252,10 +257,10 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	select {
 	case <-after(waitFor(p.after, env.JobTimeout)):
 	case <-ctx.Done():
-		return poo.ToolResult{Text: cancelledText}, nil
+		return poo.ToolResult{Text: stopText(ctx)}, nil
 	}
 	if ctx.Err() != nil {
-		return poo.ToolResult{Text: cancelledText}, nil
+		return poo.ToolResult{Text: stopText(ctx)}, nil
 	}
 	if p.then != "" {
 		return t.runThen(ctx, p.then, env), nil
@@ -295,7 +300,7 @@ func (t *Tool) callWatch(ctx context.Context, p *prepared, env poo.ToolEnv) (poo
 	for {
 		select {
 		case <-ctx.Done():
-			return poo.ToolResult{Text: cancelledText}, nil
+			return poo.ToolResult{Text: stopText(ctx)}, nil
 		case <-timer:
 			return t.fireWatch(ctx, p, env, &w, func() (string, error) {
 				return w.deadlinePayload(wait)
@@ -340,6 +345,20 @@ func watchReadResult(w *watcher, err error) poo.ToolResult {
 
 // cancelledText is the result of a wake that was stopped before it fired.
 const cancelledText = "The wake was cancelled before it fired."
+
+// supersededText is the record-only result of a wake retired because the
+// job it watched ended first.
+const supersededText = "The wake was superseded: the job it watched ended, and that job's result is the wake."
+
+// stopText is the result of a wake stopped by its context. A superseded
+// stop is recorded but never delivered: the watched job's result is the
+// wake.
+func stopText(ctx context.Context) string {
+	if errors.Is(context.Cause(ctx), poo.ErrJobSuperseded) {
+		return supersededText
+	}
+	return cancelledText
+}
 
 // waitFor caps a wait below the session's job timeout.
 //
@@ -394,7 +413,7 @@ func (t *Tool) runThen(ctx context.Context, command string, env poo.ToolEnv) poo
 	if err != nil {
 		switch {
 		case ctx.Err() != nil:
-			return poo.ToolResult{Text: cancelledText}
+			return poo.ToolResult{Text: stopText(ctx)}
 		case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 			return poo.ToolResult{Text: fmt.Sprintf("[wake: the command timed out after %s]", ThenTimeout)}
 		}
@@ -402,7 +421,7 @@ func (t *Tool) runThen(ctx context.Context, command string, env poo.ToolEnv) poo
 	}
 	code, _ := proc.Wait()
 	if ctx.Err() != nil {
-		return poo.ToolResult{Text: cancelledText}
+		return poo.ToolResult{Text: stopText(ctx)}
 	}
 
 	text := buf.String()
@@ -511,7 +530,16 @@ type prepared struct {
 	then string
 	// watch is the file watch, or nil for a timer-only wake.
 	watch *watcher
+	// onJob is the running job this wake retires with, or "" when it
+	// watches none.
+	onJob string
 }
+
+// WatchedJob returns the job this wake retires with.
+//
+// The core records the dependency when the wake arms. If the job ends
+// first, the core cancels the wake and delivers only the job's result.
+func (p *prepared) WatchedJob() string { return p.onJob }
 
 // Summary describes the call.
 func (p *prepared) Summary() string {
@@ -529,6 +557,12 @@ func (p *prepared) Summary() string {
 	}
 	if p.then != "" {
 		summary += ": " + snippet(p.then)
+	}
+	if p.onJob != "" {
+		if summary != "" {
+			summary += "; "
+		}
+		summary += "stops if " + p.onJob + " ends first"
 	}
 	return summary
 }
@@ -550,9 +584,9 @@ func (p *prepared) BackgroundOutsideSource() string { return "wake" }
 
 // CanonicalKey returns the call's prepared input.
 //
-// Two wakes with the same timer, watch and command are the same call, so
-// the core can refuse the duplicate; a different field is a different
-// wake.
+// Two wakes with the same timer, watch, command and watched job are the
+// same call, so the core can refuse the duplicate; a different field is a
+// different wake.
 func (p *prepared) CanonicalKey() json.RawMessage {
 	key := struct {
 		AfterS    float64 `json:"after_s,omitempty"`
@@ -562,7 +596,8 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 		EveryS    float64 `json:"every_s,omitempty"`
 		TailLines int     `json:"tail_lines,omitempty"`
 		Context   int     `json:"context,omitempty"`
-	}{AfterS: p.after.Seconds(), Then: p.then}
+		OnJob     string  `json:"on_job,omitempty"`
+	}{AfterS: p.after.Seconds(), Then: p.then, OnJob: p.onJob}
 	if p.watch != nil {
 		key.Path = p.watch.path
 		key.Pattern = p.watch.pattern.String()
@@ -591,6 +626,9 @@ func (p *prepared) BackgroundReceipt(jobID string) string {
 	}
 	if p.then != "" {
 		parts = append(parts, "then: "+snippet(p.then))
+	}
+	if p.onJob != "" {
+		parts = append(parts, "stops if "+p.onJob+" ends first")
 	}
 	parts = append(parts, "end your turn now; you are woken when it fires]")
 	return strings.Join(parts, " · ")

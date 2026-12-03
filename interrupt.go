@@ -12,6 +12,9 @@ const (
 	CauseProviderError Cause = "provider_error"
 	// CauseSessionClosed means the session closed while the work ran.
 	CauseSessionClosed Cause = "session_closed"
+	// CauseSuperseded means a job ended because a job it watched ended
+	// first. Its result is recorded but never delivered.
+	CauseSuperseded Cause = "superseded"
 )
 
 // interruptedActivityTurn finishes a turn that an interrupt cut short.

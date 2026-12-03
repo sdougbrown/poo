@@ -150,7 +150,9 @@ type JobEndedRecord struct {
 	RunID string `json:"run_id"`
 	// Outcome is how the job ended.
 	Outcome Outcome `json:"outcome"`
-	// Cause says why the job ended, when something else ended it.
+	// Cause says why the job ended, when something else ended it. A
+	// superseded cause means a job it watched ended first, so the
+	// result is recorded for the trace but never delivered.
 	Cause Cause `json:"cause,omitempty"`
 	// TimedOut reports that the job hit the jobs timeout.
 	TimedOut bool `json:"timed_out,omitempty"`
@@ -283,6 +285,15 @@ type jobState struct {
 	done chan struct{}
 	// ended reports that the job has a job.ended record.
 	ended bool
+	// returned reports that the job's tool returned, so its result is
+	// fixed. A watched job that ends after this point does not supersede
+	// it.
+	returned bool
+	// superseded reports that the job ended because a job it watched
+	// ended first. The end is recorded, but its result is not delivered.
+	superseded bool
+	// watchedID is the job this job watches, or "" when it watches none.
+	watchedID string
 	// partialText is what the job's tool had produced when it stopped.
 	// The close keeps it in the job.ended record it writes.
 	partialText string
@@ -546,9 +557,10 @@ func WithJobs(o JobOptions) Option {
 // log shows the job was accepted even when it never ran.
 //
 // The refusal result carries the model-facing text of a call the
-// admission refuses as a duplicate of a running job. An empty refusal
-// with a false ok is the slot exhaustion, or a session that is closed
-// or broken; the caller renders its own text for that.
+// admission refuses as a duplicate of a running job or as a watcher of a
+// job that is not running. An empty refusal with a false ok is the slot
+// exhaustion, or a session that is closed or broken; the caller renders
+// its own text for that.
 //
 // The raw and stripped arguments both ride in: the job keeps the raw
 // call for its records and its completion hooks, the duplicate key
@@ -596,6 +608,16 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		s.jobSeq++
 		jobID = fmt.Sprintf("j%d", s.jobSeq)
 	}
+	watchedID := ""
+	if watcher, ok := prepared.(JobWatcher); ok {
+		watchedID = watcher.WatchedJob()
+	}
+	if watchedID != "" {
+		if refusal := s.watcherRefusalLocked(watchedID, jobID); refusal != "" {
+			s.mu.Unlock()
+			return "", false, false, refusal
+		}
+	}
 	var ctx context.Context
 	var cancel context.CancelCauseFunc
 	var acceptanceCtx context.Context
@@ -639,6 +661,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		ctx:       ctx,
 		cancel:    cancel,
 		done:      make(chan struct{}),
+		watchedID: watchedID,
 		prepared:  prepared,
 		arguments: cloneArguments(raw),
 		shorthand: shorthand,
@@ -651,6 +674,12 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 	}
 	s.jobs[jobID] = job
 	s.jobOrder = append(s.jobOrder, jobID)
+	if watchedID != "" {
+		// The dependency is session state, recorded under the same lock
+		// that decided the watched job was still running, so the watched
+		// job's end cannot slip between the check and the record.
+		s.watchers[watchedID] = append(s.watchers[watchedID], jobID)
+	}
 	// The acceptance record is tracked work: the finalization waits for
 	// it, because a job that is accepted must have its record before
 	// the run settles.
@@ -735,6 +764,22 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 	return jobID, true, false, ""
 }
 
+// watcherRefusalLocked reports why a job may not watch the named job, or
+// "" when it may. The caller holds the session's lock.
+func (s *Session) watcherRefusalLocked(watchedID, jobID string) string {
+	if watchedID == jobID {
+		return "a job cannot watch itself"
+	}
+	watched, ok := s.jobs[watchedID]
+	if !ok {
+		return fmt.Sprintf("there is no job %s to watch", watchedID)
+	}
+	if watched.ended {
+		return fmt.Sprintf("the job %s has already ended and cannot be watched", watchedID)
+	}
+	return ""
+}
+
 // duplicateJobLocked names the running job whose duplicate key matches
 // the call's, or "" when no running job does. The key is the tool
 // plus the call's canonical data, so the same data in a different key
@@ -757,6 +802,9 @@ func (s *Session) duplicateJobLocked(dupKey string) string {
 func (s *Session) removeJob(jobID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if job, ok := s.jobs[jobID]; ok {
+		s.removeWatcherLocked(job)
+	}
 	delete(s.jobs, jobID)
 	for i, id := range s.jobOrder {
 		if id == jobID {
@@ -764,6 +812,49 @@ func (s *Session) removeJob(jobID string) {
 			return
 		}
 	}
+}
+
+// supersedeWatchersLocked retires the jobs that watch jobID and returns
+// the cancels that stop them.
+//
+// A watcher whose tool has already returned keeps its result: it fired
+// before the watched job ended, so it is not superseded. The caller holds
+// the session's lock, and cancels the returned functions after releasing
+// it.
+func (s *Session) supersedeWatchersLocked(jobID string) []context.CancelCauseFunc {
+	ids := s.watchers[jobID]
+	delete(s.watchers, jobID)
+	var cancels []context.CancelCauseFunc
+	for _, id := range ids {
+		watcher, ok := s.jobs[id]
+		if !ok || watcher.ended || watcher.returned {
+			continue
+		}
+		watcher.superseded = true
+		cancels = append(cancels, watcher.cancel)
+	}
+	return cancels
+}
+
+// removeWatcherLocked removes a job's entry from the dependency of the
+// job it watched. The caller holds the session's lock.
+func (s *Session) removeWatcherLocked(job *jobState) {
+	watchedID := job.watchedID
+	if watchedID == "" {
+		return
+	}
+	ids := s.watchers[watchedID]
+	for i, id := range ids {
+		if id == job.id {
+			ids = append(ids[:i], ids[i+1:]...)
+			break
+		}
+	}
+	if len(ids) == 0 {
+		delete(s.watchers, watchedID)
+		return
+	}
+	s.watchers[watchedID] = ids
 }
 
 // runningJobCountLocked returns how many jobs are running.
@@ -860,9 +951,13 @@ func (s *Session) runJob(job *jobState, prepared Prepared, live *liveCall) {
 func (s *Session) completeJobCall(job *jobState, ctx context.Context, result ToolResult, err error) {
 	// The partial output is kept even when the close writes the record:
 	// the close stopped the job, but what it produced is still its
-	// result.
+	// result. The tool has returned, so a watched job that ends after
+	// this point does not supersede it; the supersede mark and this
+	// decision share the lock.
 	s.mu.Lock()
 	job.partialText = result.Text
+	job.returned = true
+	superseded := job.superseded
 	s.mu.Unlock()
 	timedOut := errors.Is(context.Cause(ctx), context.DeadlineExceeded)
 	// A fatal error means the environment is unusable. The failure
@@ -890,10 +985,15 @@ func (s *Session) completeJobCall(job *jobState, ctx context.Context, result Too
 		// timeout flag, and the partial output is the result.
 		outcome = OutcomeError
 		text = stoppedText(result.Text, err, "the job ran out of time")
-	case errors.Is(ctx.Err(), context.Canceled):
-		// The job was stopped on purpose, or the session is closing.
+	case superseded || errors.Is(ctx.Err(), context.Canceled):
+		// The job was stopped on purpose, the session is closing, or a
+		// job it watched ended first.
 		outcome = OutcomeCancelled
-		text = stoppedText(result.Text, err, "the job was cancelled")
+		if superseded {
+			text = stoppedText(result.Text, err, "the job it watched ended")
+		} else {
+			text = stoppedText(result.Text, err, "the job was cancelled")
+		}
 	case err == nil && failed && failure != ReasonToolFatal:
 		// A call the script made failed in a way a turn would settle the
 		// run for. The tool returned no error, so the job reports it
@@ -919,7 +1019,11 @@ func (s *Session) completeJobCall(job *jobState, ctx context.Context, result Too
 	// and the chain still sees the partial output before it is held.
 	// The attachments the tool produced ride with the text, so a result that was
 	// an attachment is still one after the job's own stop or rewrite.
-	s.completeJob(job, ToolResult{Text: text, Attachments: result.Attachments, IsError: outcome == OutcomeError}, outcome, timedOut, fatal, "")
+	cause := Cause("")
+	if superseded {
+		cause = CauseSuperseded
+	}
+	s.completeJob(job, ToolResult{Text: text, Attachments: result.Attachments, IsError: outcome == OutcomeError}, outcome, timedOut, fatal, cause)
 }
 
 // completeJob runs a job's after-tool chain once and records its end.
@@ -1106,6 +1210,9 @@ func (s *Session) jobEnded(job *jobState, inputID string, outcome Outcome, cause
 // The result is queued on the session's job queue, and the queue is
 // acted on by the delivery rules: a run that is open takes it at the
 // next turn end, and an idle session wakes or holds it.
+//
+// A job that was superseded by a job it watched records its end but
+// queues no result: the watched job's result is the wake.
 func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome, timedOut, fatal bool, cause Cause) {
 	s.mu.Lock()
 	if job.ended {
@@ -1122,6 +1229,15 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 		return
 	}
 	job.ended = true
+	superseded := job.superseded
+	if superseded {
+		cause = CauseSuperseded
+	}
+	// A job that ends retires the jobs that watch it, and stops
+	// watching the job it watched. Both are session state, changed in
+	// the same critical section that marks this job ended.
+	cancels := s.supersedeWatchersLocked(job.id)
+	s.removeWatcherLocked(job)
 	s.jobCompletions++
 	jobOutcome := jobOutcomeOf(outcome)
 	s.inputSeq++
@@ -1136,6 +1252,9 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	}
 	text := out.result.Text
 	s.mu.Unlock()
+	for _, cancel := range cancels {
+		cancel(ErrJobSuperseded)
+	}
 	// The completion stays outstanding until its record is written and
 	// its result is queued, so a waiter cannot slip through the gap.
 	defer func() {
@@ -1157,6 +1276,11 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	}
 	s.events.emit(EventJobEnded, payload)
 
+	if superseded {
+		// The end is on the log for the trace, and it is never
+		// delivered: the watched job's result is the wake.
+		return
+	}
 	s.queueJobResult(jobResult{
 		id:            inputID,
 		job:           job.id,
@@ -2333,6 +2457,10 @@ var ErrUnknownJob = errors.New("poo: there is no such job")
 
 // ErrJobCancelled is the cancellation cause a cancelled job carries.
 var ErrJobCancelled = errors.New("poo: the job was cancelled")
+
+// ErrJobSuperseded is the cancellation cause a job carries when a job it
+// watched ended first.
+var ErrJobSuperseded = errors.New("poo: the job it watched ended")
 
 // closeJobs stops every running job and waits for the teardown.
 //

@@ -361,6 +361,19 @@ type BackgroundShorthander interface {
 	BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error)
 }
 
+// JobWatcher is implemented by a prepared call that is armed alongside a
+// running job and retires when that job ends.
+//
+// The core records the dependency when the call becomes a job. When the
+// watched job ends first, the core cancels the watching job with
+// ErrJobSuperseded. The watching job's end is recorded for the trace, but
+// its result is not delivered: the watched job's result is the wake.
+type JobWatcher interface {
+	// WatchedJob returns the id of the running job the call watches, or
+	// "" when it watches no job.
+	WatchedJob() string
+}
+
 // BackgroundReceipter is implemented by a prepared call whose receipt
 // replaces the core's generic "started job" text.
 //

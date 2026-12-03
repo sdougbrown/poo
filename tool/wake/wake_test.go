@@ -380,6 +380,84 @@ func TestWakeReceiptIsNotAJobReceipt(t *testing.T) {
 	}
 }
 
+// TestWakeOnJobReachesWatchedJob covers the pairing: the argument parses
+// into the value the core reads.
+func TestWakeOnJobReachesWatchedJob(t *testing.T) {
+	p := prepare(t, wake.New(), `{"after_s":1,"on_job":"j1"}`)
+	watcher, ok := p.(poo.JobWatcher)
+	if !ok {
+		t.Fatal("the prepared wake does not implement JobWatcher")
+	}
+	if got := watcher.WatchedJob(); got != "j1" {
+		t.Errorf("the watched job is %q, want j1", got)
+	}
+}
+
+// TestWakeOnJobAppearsInTheSummaryAndReceipt covers the model-facing
+// words: the summary and the receipt name the job the wake retires with.
+func TestWakeOnJobAppearsInTheSummaryAndReceipt(t *testing.T) {
+	p := prepare(t, wake.New(), `{"after_s":240,"on_job":"j1"}`)
+	if got := p.Summary(); !strings.Contains(got, "stops if j1 ends first") {
+		t.Errorf("the summary %q does not name the watched job", got)
+	}
+	receipter, ok := p.(poo.BackgroundReceipter)
+	if !ok {
+		t.Fatal("the prepared wake does not implement BackgroundReceipter")
+	}
+	if got := receipter.BackgroundReceipt("j2"); !strings.Contains(got, "stops if j1 ends first") {
+		t.Errorf("the receipt %q does not name the watched job", got)
+	}
+}
+
+// TestWakeOnJobIsPartOfTheCanonicalKey covers the duplicate rule: two
+// wakes that watch different jobs are different calls.
+func TestWakeOnJobIsPartOfTheCanonicalKey(t *testing.T) {
+	tool := wake.New()
+	first := prepare(t, tool, `{"after_s":1,"on_job":"j1"}`)
+	second := prepare(t, tool, `{"after_s":1,"on_job":"j2"}`)
+	none := prepare(t, tool, `{"after_s":1}`)
+	key := func(p poo.Prepared) string {
+		return string(p.(poo.CanonicalKeyer).CanonicalKey())
+	}
+	if key(first) == key(second) {
+		t.Error("wakes watching different jobs have the same canonical key")
+	}
+	if key(first) == key(none) {
+		t.Error("a wake that watches a job has the same canonical key as one that does not")
+	}
+	if !strings.Contains(key(first), `"on_job":"j1"`) {
+		t.Errorf("the canonical key %q does not carry the watched job", key(first))
+	}
+}
+
+// TestWakeOnJobAloneIsRefused covers the trigger rule: a wake with no
+// fire path would only ever be cancelled.
+func TestWakeOnJobAloneIsRefused(t *testing.T) {
+	if _, err := wake.New().Prepare(json.RawMessage(`{"on_job":"j1"}`), poo.PrepareEnv{}); err == nil {
+		t.Fatal("a wake with on_job and no trigger was accepted")
+	}
+}
+
+// TestWakeSupersededReturnsTheSupersededText covers the record-only
+// stop: a wake retired by its watched job says so, without an error.
+func TestWakeSupersededReturnsTheSupersededText(t *testing.T) {
+	tool := wake.New(wake.WithTimer(func(time.Duration) <-chan time.Time { return make(chan time.Time) }))
+	p := prepare(t, tool, `{"after_s":1}`)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(poo.ErrJobSuperseded)
+
+	res, err := tool.Call(ctx, p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(res.Text), "superseded") {
+		t.Errorf("the result is %q, want a superseded stop", res.Text)
+	}
+	if res.IsError {
+		t.Error("a superseded wake is marked an error")
+	}
+}
+
 // TestWakeAskSummaryReturnsTheWholeCommand covers the permission ask: it
 // shows the command that runs, not the receipt's shortened form.
 func TestWakeAskSummaryReturnsTheWholeCommand(t *testing.T) {

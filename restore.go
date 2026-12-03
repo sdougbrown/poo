@@ -553,7 +553,8 @@ func PendingJobResults(records []Record) []JobResult {
 // A result is either a job's end or a feed's accepted input: a feed's
 // input has no terminal record of its own, because the input.queued
 // record is its acceptance and the delivered or dropped record is its
-// fate.
+// fate. A superseded end is never a result: the watched job's result is
+// the wake.
 func pendingJobResults(records []Record) []jobResult {
 	delivered := map[string]bool{}
 	fated := map[string]bool{}
@@ -575,6 +576,12 @@ func pendingJobResults(records []Record) []jobResult {
 	for _, rec := range records {
 		switch r := rec.(type) {
 		case *JobEndedRecord:
+			if r.Cause == CauseSuperseded {
+				// A superseded end is the trace of a wake that a watched
+				// job retired. It was never delivered: the watched job's
+				// result is the wake.
+				continue
+			}
 			if delivered[r.InputID] {
 				continue
 			}
