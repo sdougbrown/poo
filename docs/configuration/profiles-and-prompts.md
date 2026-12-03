@@ -52,6 +52,12 @@ profiles:
     mcp_defaults: false
     mcp_servers: [github]
     hooks: [pre-push-gofmt]
+    permission:
+      unmatched: ask
+      rules:
+        - tool: fetch
+          command_prefix: "docs.example.com"
+          action: allow
     tools:
       disabled: [edit, write, bash, codemode]
 ```
@@ -72,9 +78,34 @@ profiles:
 | `mcp_servers` | list of strings | [MCP servers](/capabilities/mcp-servers) this profile's sessions start, by server name; adds to the base's selection (deduplicated, first-appearance order). `mcp.paths` still controls which manifests load; a selected server that is not loaded is skipped with a warning, and no server starts without a selection. |
 | `hooks` | list of strings | [Decision hooks](/capabilities/decision-hooks) this profile runs, by name; adds to the base's chain (deduplicated, first-appearance order). A name the settings do not declare fails the build. |
 | `hooks_disabled` | list of strings | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
+| `permission.unmatched` | string | Action for a side-effecting call that no rule matches: `allow`, `ask`, or `deny`. Uses the nearest defining profile, then the top-level setting, then the linked profile's default. |
+| `permission.rules` | list of objects | [Permission rules](/operations/permissions-and-safety) for this profile. The list replaces the inherited one whole. An explicit `[]` clears it; rules never concatenate. |
 | `tools.disabled` | list of strings | Tool exclusions added on top of global `tools.disabled`. Exclusions do not alter [permission rules](/operations/permissions-and-safety) or sandbox the remaining tools. |
 
 The hooks chain grows down the inheritance line: a profile runs its base's hooks, then its own, and `hooks_disabled` removes names at any depth. Any profile with active hooks requires `roles.decider`, because every hook queries the decision model.
+
+### Profile permissions
+
+`permission.unmatched` and `permission.rules` inherit independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
+
+```yaml
+permission:
+  rules:
+    - class: read_only
+      action: allow
+
+profiles:
+  reviewer:
+    base: code
+    permission:
+      unmatched: ask
+      rules:
+        - tool: fetch
+          command_prefix: "docs.example.com"
+          action: allow
+```
+
+In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, doom loop, executor, and protected paths stay global; only the unmatched action and rules are profile-scoped. `--permission-unmatched` still overrides the profile's action.
 
 An explicit `system_prompt.replace`, or a `system_prompt` rule that sets or removes the `profile` section, takes precedence over `prompt_file`, `prompt_append`, and `prompt_append_file`. A resumed session keeps the prompt recorded in its log once it has run.
 

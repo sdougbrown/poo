@@ -380,12 +380,27 @@ type ProfileSettings struct {
 	// HooksDisabled are the hooks the profile turns off, by name: a hook
 	// the base chain runs is dropped from this profile's chain. A name
 	// the profile both runs and turns off is a failure.
-	HooksDisabled []string     `json:"hooks_disabled,omitempty"`
-	Tools         ProfileTools `json:"tools,omitempty"`
+	HooksDisabled []string          `json:"hooks_disabled,omitempty"`
+	Tools         ProfileTools      `json:"tools,omitempty"`
+	Permission    ProfilePermission `json:"permission,omitzero"`
 }
 
 type ProfileTools struct {
 	Disabled []string `json:"disabled,omitempty"`
+}
+
+// ProfilePermission holds the permission settings a named profile may override.
+type ProfilePermission struct {
+	// Unmatched is the action for a side-effecting call no rule matches.
+	// Nil inherits the nearest defining ancestor, then the top-level
+	// permission.unmatched, then the linked profile's default.
+	Unmatched *string `json:"unmatched,omitempty"`
+	// Rules are the profile's permission rules, in order. The first match
+	// wins. Nil inherits the nearest defining ancestor, then the top-level
+	// permission.rules. An explicit
+	// empty list replaces the inherited rules with none; rules never
+	// concatenate across a profile boundary.
+	Rules []Rule `json:"rules,omitzero"`
 }
 
 // SystemPrompt are the system prompt's settings.

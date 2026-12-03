@@ -525,6 +525,7 @@ A role can reference a model declared under `models` (`coder`) or a model provid
 | `chat` | Primary conversation and tool-calling turns | `chat` | Yes (session fails to build if unresolved) |
 | `decider` | Fast yes/no permission and state decisions (see [Decision Model](/capabilities/decision-model)) | `systemone` or `decisions` | Optional (warning if unresolved) |
 | `compaction` | Summarizing or reconstructing history during compaction (see [Context Compaction](/capabilities/compaction)) | `chat` | Optional (warning if unresolved) |
+| `embed` | Turning text into vectors for a tool that scores candidates against a query (the codegraph tool's `semantic` verb) | `embed` | Optional (warning if unresolved) |
 
 If no layer sets `ops` on a model, the catalog defaults it to `[chat]`. Assigning a model that does not declare the operation a role needs (for example, assigning a `systemone`-only decider model to `chat`) is a configuration error.
 
@@ -1220,6 +1221,12 @@ profiles:
     mcp_defaults: false
     mcp_servers: [github]
     hooks: [pre-push-gofmt]
+    permission:
+      unmatched: ask
+      rules:
+        - tool: fetch
+          command_prefix: "docs.example.com"
+          action: allow
     tools:
       disabled: [edit, write, bash, codemode]
 ```
@@ -1240,9 +1247,34 @@ profiles:
 | `mcp_servers` | list of strings | [MCP servers](/capabilities/mcp-servers) this profile's sessions start, by server name; adds to the base's selection (deduplicated, first-appearance order). `mcp.paths` still controls which manifests load; a selected server that is not loaded is skipped with a warning, and no server starts without a selection. |
 | `hooks` | list of strings | [Decision hooks](/capabilities/decision-hooks) this profile runs, by name; adds to the base's chain (deduplicated, first-appearance order). A name the settings do not declare fails the build. |
 | `hooks_disabled` | list of strings | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
+| `permission.unmatched` | string | Action for a side-effecting call that no rule matches: `allow`, `ask`, or `deny`. Uses the nearest defining profile, then the top-level setting, then the linked profile's default. |
+| `permission.rules` | list of objects | [Permission rules](/operations/permissions-and-safety) for this profile. The list replaces the inherited one whole. An explicit `[]` clears it; rules never concatenate. |
 | `tools.disabled` | list of strings | Tool exclusions added on top of global `tools.disabled`. Exclusions do not alter [permission rules](/operations/permissions-and-safety) or sandbox the remaining tools. |
 
 The hooks chain grows down the inheritance line: a profile runs its base's hooks, then its own, and `hooks_disabled` removes names at any depth. Any profile with active hooks requires `roles.decider`, because every hook queries the decision model.
+
+### Profile permissions
+
+`permission.unmatched` and `permission.rules` inherit independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
+
+```yaml
+permission:
+  rules:
+    - class: read_only
+      action: allow
+
+profiles:
+  reviewer:
+    base: code
+    permission:
+      unmatched: ask
+      rules:
+        - tool: fetch
+          command_prefix: "docs.example.com"
+          action: allow
+```
+
+In the example, `reviewer` starts with its own two-field policy. It does not inherit the top-level read-only rule. The asker chain, fallback, doom loop, executor, and protected paths stay global; only the unmatched action and rules are profile-scoped. `--permission-unmatched` still overrides the profile's action.
 
 An explicit `system_prompt.replace`, or a `system_prompt` rule that sets or removes the `profile` section, takes precedence over `prompt_file`, `prompt_append`, and `prompt_append_file`. A resumed session keeps the prompt recorded in its log once it has run.
 
@@ -3313,6 +3345,30 @@ For tools whose primary argument is an absolute `http` or `https` URL (such as `
 `command_contains` is plain text matching. A command spelled around a substring — using extra spaces, split flags, quoting, or shell variables — will not match. Use `command_contains` as a tripwire to prompt on risky patterns, and pair it with a [bubblewrap sandbox](/operations/sandbox) when hard isolation is required.
 :::
 
+## Profile-Scoped Permissions
+
+A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default.
+
+```yaml
+profiles:
+  reviewer:
+    base: code
+    permission:
+      unmatched: ask
+      rules:
+        - tool: fetch
+          command_prefix: "docs.example.com"
+          action: allow
+        - tool: bash
+          action: deny
+```
+
+A profile's rules replace the entire inherited list. Set `rules: []` to clear the list, or omit `rules` to inherit it.
+
+Top-level `permission.rules` are defaults. They do not apply when a profile lists its own rules, even if the list is empty (`[]`). The top-level `permission.unmatched` applies when no profile sets it. `--permission-unmatched` takes precedence over both settings.
+
+Only the unmatched action and the rules are profile-scoped. The asker chain, fallback, doom loop, executor, and protected paths stay global, so every profile in one settings file asks and executes the same way.
+
 ## Hook Probes
 
 A hook's read-only probe is not a call the model made: it runs the session's `read`, `grep` or `history` directly. No rule is evaluated, no ask is raised, and no doom-loop counter moves. `permission.rules`, `permission.unmatched` and `ask_outside_working_dir` therefore bound the model's calls and not a probe; what a probe reaches is what the tool's own restrictions allow, such as `restrict_to_working_dir` and `tools.protected_paths`. A probe's command runs on the session's executor, so confining a probe means choosing the executor, not writing a rule.
@@ -4986,6 +5042,8 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.hooks` | `string[]` | Inherits base | [Decision hook](/capabilities/decision-hooks) names this profile runs. Adds to the base's chain (deduplicated, first-appearance order); a name the settings do not declare fails the build. |
 | `profiles.<name>.hooks_disabled` | `string[]` | Empty | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
 | `profiles.<name>.model_family` | `bool` | `false` | When `true`, includes model-family guidance keyed by the active model's `prompt_variant`. |
+| `profiles.<name>.permission.unmatched` | `string` | Inherits | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. Inherits from the nearest defining profile, then `permission.unmatched`, then the linked profile's default. |
+| `profiles.<name>.permission.rules` | `object[]` | Inherits | Ordered permission rules for this profile. Replaces the inherited list whole; an explicit empty list `[]` clears it. Rules never concatenate. |
 | `profiles.<name>.tools.disabled` | `string[]` | Empty | Tool names disabled for sessions running under this profile. |
 
 ```yaml
@@ -5297,7 +5355,7 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `permission.unmatched` | `string` | Profile default | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. |
+| `permission.unmatched` | `string` | Linked profile default | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. A named profile may override it; `--permission-unmatched` wins. |
 | `permission.fallback` | `string` | `deny` | Decision when the asker chain is exhausted or times out: `allow` or `deny`. |
 | `permission.askers` | `string[]` | Binary's default chain | Ordered list of askers (`decide`, `wire`). An explicit empty list `[]` skips all askers and goes straight to `fallback`. `decide` requires `roles.decider`. |
 | `permission.chain_timeout_s` | `int` | `120` | Overall timeout for the asker chain, in seconds. Minimum `1`. |
@@ -5307,7 +5365,9 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 | `permission.decide.allow` | `float` | `0.85` | Probability threshold (`0`–`1`) at which the decider allows a call. Requires `roles.decider`. |
 | `permission.decide.deny` | `float` | `0.99` | Probability threshold (`0`–`1`) at which the decider denies a call. Requires `roles.decider`. |
 | `permission.decide.timeout_ms` | `int` | `1500` | Per-call timeout for the `decide` asker, in milliseconds. Minimum `1`. Requires `roles.decider`. |
-| `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. |
+| `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. A named profile may replace the list with its own. |
+
+Named profiles may override `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, doom loop, executor, and protected paths stay global.
 
 ### `permission.rules[]`
 

@@ -56,6 +56,8 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.hooks` | `string[]` | Inherits base | [Decision hook](/capabilities/decision-hooks) names this profile runs. Adds to the base's chain (deduplicated, first-appearance order); a name the settings do not declare fails the build. |
 | `profiles.<name>.hooks_disabled` | `string[]` | Empty | Hook names dropped from this profile's chain, including ones the base runs. A name the profile both runs and turns off fails the build. |
 | `profiles.<name>.model_family` | `bool` | `false` | When `true`, includes model-family guidance keyed by the active model's `prompt_variant`. |
+| `profiles.<name>.permission.unmatched` | `string` | Inherits | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. Inherits from the nearest defining profile, then `permission.unmatched`, then the linked profile's default. |
+| `profiles.<name>.permission.rules` | `object[]` | Inherits | Ordered permission rules for this profile. Replaces the inherited list whole; an explicit empty list `[]` clears it. Rules never concatenate. |
 | `profiles.<name>.tools.disabled` | `string[]` | Empty | Tool names disabled for sessions running under this profile. |
 
 ```yaml
@@ -367,7 +369,7 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `permission.unmatched` | `string` | Profile default | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. |
+| `permission.unmatched` | `string` | Linked profile default | Action for a side-effecting call that matches no rule: `allow`, `ask`, or `deny`. A named profile may override it; `--permission-unmatched` wins. |
 | `permission.fallback` | `string` | `deny` | Decision when the asker chain is exhausted or times out: `allow` or `deny`. |
 | `permission.askers` | `string[]` | Binary's default chain | Ordered list of askers (`decide`, `wire`). An explicit empty list `[]` skips all askers and goes straight to `fallback`. `decide` requires `roles.decider`. |
 | `permission.chain_timeout_s` | `int` | `120` | Overall timeout for the asker chain, in seconds. Minimum `1`. |
@@ -377,7 +379,9 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 | `permission.decide.allow` | `float` | `0.85` | Probability threshold (`0`–`1`) at which the decider allows a call. Requires `roles.decider`. |
 | `permission.decide.deny` | `float` | `0.99` | Probability threshold (`0`–`1`) at which the decider denies a call. Requires `roles.decider`. |
 | `permission.decide.timeout_ms` | `int` | `1500` | Per-call timeout for the `decide` asker, in milliseconds. Minimum `1`. Requires `roles.decider`. |
-| `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. |
+| `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. A named profile may replace the list with its own. |
+
+Named profiles may override `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, doom loop, executor, and protected paths stay global.
 
 ### `permission.rules[]`
 

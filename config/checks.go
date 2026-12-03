@@ -139,6 +139,9 @@ func (s *Settings) checkValues() error {
 	if err := s.checkRules(); err != nil {
 		return err
 	}
+	if err := s.checkProfilePermissions(); err != nil {
+		return err
+	}
 	if err := s.checkAskers(); err != nil {
 		return err
 	}
@@ -208,8 +211,18 @@ func (s *Settings) checkHooks() error {
 // rule that matches nothing is a rule the operator thinks is doing
 // something.
 func (s *Settings) checkRules() error {
-	for i, rule := range s.Permission.Rules {
-		where := fmt.Sprintf("permission.rules[%d]", i)
+	return checkPermissionRules("permission.rules", s.Permission.Rules)
+}
+
+// checkPermissionRules checks rules under the named field prefix.
+//
+// The prefix is the settings key the rules came from: permission.rules
+// for the top-level policy, or profiles.<name>.permission.rules for a
+// named profile. A rule that matches nothing, or that cannot be
+// evaluated, is a failure that names the key the operator wrote.
+func checkPermissionRules(field string, rules []Rule) error {
+	for i, rule := range rules {
+		where := fmt.Sprintf("%s[%d]", field, i)
 		switch {
 		case rule.Tool == "" && rule.Class == "":
 			return &Error{
@@ -276,6 +289,42 @@ func (s *Settings) checkRules() error {
 		}
 	}
 	return nil
+}
+
+// checkProfilePermissions checks the permission fields a named profile
+// may carry.
+//
+// The fields are checked under the profile's own key, so a malformed
+// policy in a profiles file names the profile and not the top-level
+// permission block.
+func (s *Settings) checkProfilePermissions() error {
+	for _, name := range slices.Sorted(maps.Keys(s.Profiles)) {
+		definition := s.Profiles[name]
+		field := "profiles." + name + ".permission"
+		if err := checkPermissionUnmatched(field+".unmatched", definition.Permission.Unmatched); err != nil {
+			return err
+		}
+		if err := checkPermissionRules(field+".rules", definition.Permission.Rules); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkPermissionUnmatched checks an unmatched action, when one is set.
+func checkPermissionUnmatched(field string, action *string) error {
+	if action == nil {
+		return nil
+	}
+	switch *action {
+	case "allow", "ask", "deny":
+		return nil
+	}
+	return &Error{
+		Code:    CodeInvalid,
+		Field:   field,
+		Message: fmt.Sprintf("the action %q is not one of allow, ask, deny", *action),
+	}
 }
 
 // checkAskers checks the asker chain.
