@@ -698,7 +698,11 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 			Err:     err,
 		}
 	}
-	r.Profile = poo.Profile{Name: chosen.Name, Unmatched: chosen.Unmatched, Feeds: slices.Clone(chosen.Feeds)}
+	unmatched := r.profileUnmatched(chosen)
+	if opts.Overrides.PermissionUnmatched != "" {
+		unmatched = opts.Overrides.PermissionUnmatched
+	}
+	r.Profile = poo.Profile{Name: chosen.Name, Unmatched: unmatched, Feeds: slices.Clone(chosen.Feeds)}
 	// The declared feeds are a presence assertion, not a switch: the
 	// operator's feeds.paths still control which feeds run. A
 	// declared feed the settings do not load is skipped with a
@@ -2367,7 +2371,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			}
 		}
 		disabled := r.disabledTools(definition.Name)
-		resolved := poo.Profile{Name: definition.Name, Unmatched: definition.Unmatched, Feeds: slices.Clone(definition.Feeds)}
+		resolved := poo.Profile{Name: definition.Name, Unmatched: r.profileUnmatched(definition), Feeds: slices.Clone(definition.Feeds)}
 		for _, tool := range definition.Tools {
 			if !linksTool(opts, tool) {
 				continue
@@ -2970,28 +2974,37 @@ func onIdleOf(value string) (poo.OnIdle, error) {
 
 // resolvePolicy builds the permission policy and its asker chain.
 //
-// The unmatched action comes from the command line, then the settings,
-// then the profile. The asker chain is the one the settings name, or
-// the one the binary asks by default. The decide asker needs a decider
-// model, so a chain that names it without one is a failure.
+// The rules and the unmatched action come from the profile chain, then
+// the top-level settings, then the linked profile's default. The
+// command line's unmatched action has the last word. The asker chain is
+// the one the settings name, or the one the binary asks by default. The
+// decide asker needs a decider model, so a chain that names it without
+// one is a failure.
 func (r *Runtime) resolvePolicy(opts BuildOptions, workingDir string) error {
 	settings := r.Settings
+	profile := r.chosenProfile(opts)
+	// The top-level rules are the default. A profile that states rules
+	// replaces them whole, even with an empty list; rules never
+	// concatenate across a profile boundary.
+	sourceRules := settings.Permission.Rules
+	rulesField := "permission.rules"
+	if profile.permissionRules != nil {
+		sourceRules = profile.permissionRules
+		rulesField = profile.permissionRulesField
+	}
 	var rules []perm.Rule
-	for _, rule := range settings.Permission.Rules {
+	for i, rule := range sourceRules {
+		where := fmt.Sprintf("%s[%d]", rulesField, i)
 		// A settings file cannot enable a tool the binary lacks: a
 		// rule for a tool that is not there matches nothing, and the
 		// operator thinks it does something.
 		if rule.Tool != "" && !linkedTool(opts, rule.Tool) {
 			return &Error{
 				Code:    CodeUnsupported,
-				Field:   "permission.rules",
+				Field:   where,
 				Message: fmt.Sprintf("the rule matches the tool %q, and this binary does not link it", rule.Tool),
 			}
 		}
-		// A prefix matches the tool's primary argument, and a tool
-		// without one matches nothing: a deny the operator meant would
-		// never fire. The policy validates that beside its matcher, from
-		// the primary arguments resolved below.
 		rules = append(rules, perm.Rule{
 			Tool:            rule.Tool,
 			Class:           poo.ToolKind(rule.Class),
@@ -2999,13 +3012,6 @@ func (r *Runtime) resolvePolicy(opts BuildOptions, workingDir string) error {
 			CommandContains: rule.CommandContains,
 			Action:          perm.Action(rule.Action),
 		})
-	}
-	unmatched := perm.Action(r.Profile.Unmatched)
-	if settings.Permission.Unmatched != nil {
-		unmatched = perm.Action(*settings.Permission.Unmatched)
-	}
-	if opts.Overrides.PermissionUnmatched != "" {
-		unmatched = perm.Action(opts.Overrides.PermissionUnmatched)
 	}
 	fallback := perm.DefaultFallback
 	if settings.Permission.Fallback != nil {
@@ -3029,12 +3035,29 @@ func (r *Runtime) resolvePolicy(opts BuildOptions, workingDir string) error {
 		chainTimeout = time.Duration(*settings.Permission.ChainTimeoutS) * time.Second
 	}
 
-	// The primary arguments the command rules need are resolved once,
-	// so the policy validates a rule beside the matcher that reads it.
+	// Resolve primary arguments for command rules and report failures at
+	// the key that declared the rule.
 	primaryArgs := map[string]string{}
-	for _, rule := range settings.Permission.Rules {
-		if (rule.CommandPrefix != "" || len(rule.CommandContains) > 0) && rule.Tool != "" {
-			primaryArgs[rule.Tool] = primaryArgOf(opts, r.Options.Tools, rule.Tool)
+	for i, rule := range sourceRules {
+		if (rule.CommandPrefix == "" && len(rule.CommandContains) == 0) || rule.Tool == "" {
+			continue
+		}
+		primaryArgs[rule.Tool] = primaryArgOf(opts, r.Options.Tools, rule.Tool)
+		if primaryArgs[rule.Tool] != "" {
+			continue
+		}
+		where := fmt.Sprintf("%s[%d]", rulesField, i)
+		if rule.CommandPrefix != "" {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   where + ".command_prefix",
+				Message: fmt.Sprintf("rule %d matches %q by prefix, and the tool has no primary argument a prefix could match", i, rule.Tool),
+			}
+		}
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   where + ".command_contains",
+			Message: fmt.Sprintf("rule %d matches %q by substrings, and the tool has no primary argument a substring could match", i, rule.Tool),
 		}
 	}
 
@@ -3067,7 +3090,7 @@ func (r *Runtime) resolvePolicy(opts BuildOptions, workingDir string) error {
 		Rules:        rules,
 		PrimaryArgs:  primaryArgs,
 		AskOutside:   askOutside,
-		Unmatched:    unmatched,
+		Unmatched:    perm.Action(r.Profile.Unmatched),
 		Fallback:     fallback,
 		DoomLoop:     doomLoop,
 		Askers:       askers,

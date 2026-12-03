@@ -70,6 +70,30 @@ For tools whose primary argument is an absolute `http` or `https` URL (such as `
 `command_contains` is plain text matching. A command spelled around a substring — using extra spaces, split flags, quoting, or shell variables — will not match. Use `command_contains` as a tripwire to prompt on risky patterns, and pair it with a [bubblewrap sandbox](/operations/sandbox) when hard isolation is required.
 :::
 
+## Profile-Scoped Permissions
+
+A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched` and `permission.rules`. Each field inherits separately from the nearest defining profile, then from the top-level `permission` setting, then from the linked profile's default.
+
+```yaml
+profiles:
+  reviewer:
+    base: code
+    permission:
+      unmatched: ask
+      rules:
+        - tool: fetch
+          command_prefix: "docs.example.com"
+          action: allow
+        - tool: bash
+          action: deny
+```
+
+A profile's rules replace the entire inherited list. Set `rules: []` to clear the list, or omit `rules` to inherit it.
+
+Top-level `permission.rules` are defaults. They do not apply when a profile lists its own rules, even if the list is empty (`[]`). The top-level `permission.unmatched` applies when no profile sets it. `--permission-unmatched` takes precedence over both settings.
+
+Only the unmatched action and the rules are profile-scoped. The asker chain, fallback, doom loop, executor, and protected paths stay global, so every profile in one settings file asks and executes the same way.
+
 ## Hook Probes
 
 A hook's read-only probe is not a call the model made: it runs the session's `read`, `grep` or `history` directly. No rule is evaluated, no ask is raised, and no doom-loop counter moves. `permission.rules`, `permission.unmatched` and `ask_outside_working_dir` therefore bound the model's calls and not a probe; what a probe reaches is what the tool's own restrictions allow, such as `restrict_to_working_dir` and `tools.protected_paths`. A probe's command runs on the session's executor, so confining a probe means choosing the executor, not writing a rule.

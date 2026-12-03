@@ -45,6 +45,19 @@ type resolvedProfile struct {
 	// appearance, with the names the profile turned off removed.
 	hooks       []string
 	promptSteps []profilePromptStep
+	// permissionUnmatched is the profile chain's unmatched action, or
+	// nil when no profile in it sets one. A nil value inherits the
+	// top-level permission.unmatched, then the linked profile's default.
+	permissionUnmatched *string
+	// permissionRules are the profile chain's rules, or nil when no
+	// profile in it sets rules. A non-nil empty slice is the explicit
+	// empty list that clears the inherited rules. Rules replace, never
+	// concatenate, so the nearest profile that sets them owns the whole
+	// list.
+	permissionRules []Rule
+	// permissionRulesField names the profile key the rules came from, so
+	// a rule the build refuses names the profile that declared it.
+	permissionRulesField string
 }
 
 func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profile, map[string]resolvedProfile, error) {
@@ -79,6 +92,15 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			}
 		}
 		if err := r.checkProfileHooks(field, definition); err != nil {
+			return nil, nil, err
+		}
+		// The settings were checked when they were loaded, but a consumer
+		// may change them between the load and the build. The same two
+		// checks run here so a profile policy is never silently ignored.
+		if err := checkPermissionUnmatched(field+".permission.unmatched", definition.Permission.Unmatched); err != nil {
+			return nil, nil, err
+		}
+		if err := checkPermissionRules(field+".permission.rules", definition.Permission.Rules); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -138,13 +160,16 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 
 		merged := resolvedProfile{
-			FeedsDefaults:    parent.FeedsDefaults,
-			RegistryDefaults: parent.RegistryDefaults,
-			ModelFamily:      parent.ModelFamily,
-			DisabledTools:    slices.Clone(parent.DisabledTools),
-			mcpServers:       slices.Clone(parent.mcpServers),
-			mcpDefaults:      parent.mcpDefaults,
-			hooks:            slices.Clone(parent.hooks),
+			FeedsDefaults:        parent.FeedsDefaults,
+			RegistryDefaults:     parent.RegistryDefaults,
+			ModelFamily:          parent.ModelFamily,
+			DisabledTools:        slices.Clone(parent.DisabledTools),
+			mcpServers:           slices.Clone(parent.mcpServers),
+			mcpDefaults:          parent.mcpDefaults,
+			hooks:                slices.Clone(parent.hooks),
+			permissionUnmatched:  cloneAction(parent.permissionUnmatched),
+			permissionRules:      cloneRules(parent.permissionRules),
+			permissionRulesField: parent.permissionRulesField,
 		}
 		if definition.FeedsDefaults != nil {
 			merged.FeedsDefaults = definition.FeedsDefaults
@@ -157,6 +182,16 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 		if definition.ModelFamily != nil {
 			merged.ModelFamily = definition.ModelFamily
+		}
+		// Permission fields replace the inherited value whole. An omitted
+		// field keeps the nearest ancestor's word; an explicit empty rule
+		// list is a word of its own and clears the inherited rules.
+		if definition.Permission.Unmatched != nil {
+			merged.permissionUnmatched = cloneAction(definition.Permission.Unmatched)
+		}
+		if definition.Permission.Rules != nil {
+			merged.permissionRules = cloneRules(definition.Permission.Rules)
+			merged.permissionRulesField = field + ".permission.rules"
 		}
 		// The selection adds to the base chain's, the way the declared feeds
 		// do: a specialization starts at least the servers its base starts.
@@ -247,6 +282,42 @@ func (r *Runtime) checkProfileHooks(field string, definition ProfileSettings) er
 		}
 	}
 	return nil
+}
+
+// cloneAction copies an action pointer, so a resolved profile never
+// shares the settings' storage. A nil pointer stays nil, which is the
+// field's "inherit" word.
+func cloneAction(value *string) *string {
+	if value == nil {
+		return nil
+	}
+	action := *value
+	return &action
+}
+
+// cloneRules copies rules, including their command substrings. A nil
+// slice stays nil, which is the field's "inherit" word; an empty
+// non-nil slice stays non-nil, which is the explicit clearing word.
+func cloneRules(rules []Rule) []Rule {
+	if rules == nil {
+		return nil
+	}
+	out := make([]Rule, len(rules))
+	for i, rule := range rules {
+		rule.CommandContains = slices.Clone(rule.CommandContains)
+		out[i] = rule
+	}
+	return out
+}
+
+func (r *Runtime) profileUnmatched(definition profile.Profile) string {
+	if action := r.resolvedProfiles[definition.Name].permissionUnmatched; action != nil {
+		return *action
+	}
+	if action := r.Settings.Permission.Unmatched; action != nil {
+		return *action
+	}
+	return definition.Unmatched
 }
 
 func (r *Runtime) disabledTools(name string) []string {
