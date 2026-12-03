@@ -1,8 +1,10 @@
 package poo
 
 import (
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // ModelInfo describes one model the harness can use.
@@ -367,4 +369,28 @@ func IsVersionSegment(segment string) bool {
 		}
 	}
 	return true
+}
+
+// SplitEndpointBase splits an endpoint's base URL into the root the
+// request paths hang from and the version segment they spell: a base
+// whose path ends in a versioned segment loses the segment to the
+// version, and a base that names no version keeps itself as the root
+// while the version defaults to /v1.
+//
+// The probes' list, the shape probes' root, and the embed client's
+// request path all read this one split, so chat and embeddings spell a
+// base the same way and a change to the rule lands everywhere at once.
+func SplitEndpointBase(baseURL string) (root, version string) {
+	root = strings.TrimRight(baseURL, "/")
+	version = "/v1"
+	// The version is a path segment's word, never the host's: a bare URL
+	// whose host reads like a version is appended to, as it always was.
+	if parsed, err := url.Parse(root); err == nil && parsed.Path != "" {
+		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
+		if IsVersionSegment(segment) {
+			version = "/" + segment
+			root = strings.TrimSuffix(strings.TrimSuffix(root, segment), "/")
+		}
+	}
+	return root, version
 }

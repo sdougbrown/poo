@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -928,36 +927,24 @@ func isNotFound(err error) bool {
 
 // openAIBase returns the OpenAI-compatible base of an endpoint.
 //
-// A base whose path ends in a versioned segment keeps it: the version is
-// the endpoint's own word, and appending another would name a path the
-// endpoint does not serve. A base whose last segment is the host itself —
-// a bare URL with no path — is appended to, as it always was.
+// The split is poo's own: a base whose path ends in a versioned segment
+// keeps it — the version is the endpoint's own word, and appending
+// another would name a path the endpoint does not serve — and a base
+// that names no version gets /v1 beside it.
 func openAIBase(baseURL string) string {
-	trimmed := strings.TrimRight(baseURL, "/")
-	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
-		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
-		if poo.IsVersionSegment(segment) {
-			return trimmed
-		}
-	}
-	return trimmed + "/v1"
+	root, version := poo.SplitEndpointBase(baseURL)
+	return root + version
 }
 
 // serverRoot returns the root of an endpoint, without its OpenAI-
 // compatible path.
 //
-// The versioned-segment rule is the one openAIBase reads: a base whose
-// path ends in /v1 or /v4 loses that segment, so the shape probes aim at
-// the root the version hangs from.
+// The split is poo's own: the shape probes ask the root a base's own
+// version hangs from, so a versioned base loses the segment and a bare
+// base keeps itself.
 func serverRoot(baseURL string) string {
-	trimmed := strings.TrimRight(baseURL, "/")
-	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
-		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
-		if poo.IsVersionSegment(segment) {
-			return trimmed[:len(trimmed)-len(segment)-1]
-		}
-	}
-	return trimmed
+	root, _ := poo.SplitEndpointBase(baseURL)
+	return root
 }
 
 // sortedKeys returns the sorted keys of a map.

@@ -11,8 +11,6 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
-	"strings"
 	"time"
 
 	"github.com/sdougbrown/poo"
@@ -39,20 +37,10 @@ type OpenAI struct {
 
 // New returns a client for one model's endpoint.
 func New(model poo.ModelInfo, apiKey string) *OpenAI {
-	// The settings hold the endpoint's base URL; the version is the base's
-	// own word when its path ends in one, and the request names the
-	// version itself when it does not — the same rule the catalog's
-	// probes read, so chat and embeddings spell the base the same way.
-	root := strings.TrimRight(model.Endpoint, "/")
-	version := "/v1"
-	if parsed, err := url.Parse(root); err == nil && parsed.Path != "" {
-		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
-		if poo.IsVersionSegment(segment) {
-			version = "/" + segment
-			root = strings.TrimSuffix(root, segment)
-			root = strings.TrimSuffix(root, "/")
-		}
-	}
+	// The base splits once, the way the catalog's probes split theirs:
+	// the version is the base's own word when it named one, /v1 when it
+	// did not, so chat and embeddings spell the base the same way.
+	root, version := poo.SplitEndpointBase(model.Endpoint)
 	return &OpenAI{
 		endpoint: root,
 		version:  version,
