@@ -387,32 +387,47 @@ func (t *Tool) runThen(ctx context.Context, command string, env poo.ToolEnv) poo
 	return poo.ToolResult{Text: text}
 }
 
-// snapshot renders one line per job, then a count of the lines left out.
+// snapshot renders one line per job, two lines of a running job's
+// output, then a count of the jobs left out.
 //
 // The wake's own job is not listed: it is the call that fired, not
-// something the snapshot reports.
+// something the snapshot reports. The cap counts rendered lines, so a
+// session with many chatty jobs cannot flood the model.
 func snapshot(jobs func() []poo.JobInfo, self string) string {
 	if jobs == nil {
 		return "There are no background jobs."
 	}
-	var lines []string
+	var listed []poo.JobInfo
 	for _, job := range jobs() {
 		if job.JobID == self {
 			continue
 		}
-		lines = append(lines, formatJob(job))
+		listed = append(listed, job)
 	}
-	if len(lines) == 0 {
+	if len(listed) == 0 {
 		return "There are no background jobs."
 	}
-	if len(lines) > SnapshotMaxLines {
-		more := len(lines) - SnapshotMaxLines
-		lines = append(lines[:SnapshotMaxLines], fmt.Sprintf("… %d more", more))
+	var blocks []string
+	used := 0
+	taken := 0
+	for _, job := range listed {
+		block := formatJob(job)
+		lines := strings.Count(block, "\n") + 1
+		if taken > 0 && used+lines > SnapshotMaxLines {
+			break
+		}
+		blocks = append(blocks, block)
+		used += lines
+		taken++
 	}
-	return strings.Join(lines, "\n")
+	if taken < len(listed) {
+		blocks = append(blocks, fmt.Sprintf("… %d more", len(listed)-taken))
+	}
+	return strings.Join(blocks, "\n")
 }
 
-// formatJob renders one job's line: id · tool · elapsed · status.
+// formatJob renders one job's line (id · tool · elapsed · status) and up
+// to two lines of its output underneath, indented by two spaces.
 func formatJob(job poo.JobInfo) string {
 	elapsed := "-"
 	if job.StartedAt != "" {
@@ -424,7 +439,34 @@ func formatJob(job poo.JobInfo) string {
 	if status == "" {
 		status = "unknown"
 	}
-	return fmt.Sprintf("%s · %s · %s · %s", job.JobID, job.Tool, elapsed, status)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s · %s · %s · %s", job.JobID, job.Tool, elapsed, status)
+	for i, line := range job.Tail {
+		if i >= snapshotTailLines {
+			break
+		}
+		b.WriteString("\n  ")
+		b.WriteString(capSnapshotLine(line))
+	}
+	return b.String()
+}
+
+// The shape of a job's output in the snapshot.
+const (
+	// snapshotTailLines is how many lines of each job's output the
+	// snapshot shows.
+	snapshotTailLines = 2
+	// snapshotLineChars is the longest output line the snapshot shows.
+	snapshotLineChars = 200
+)
+
+// capSnapshotLine shortens one output line to its character cap.
+func capSnapshotLine(line string) string {
+	runes := []rune(line)
+	if len(runes) <= snapshotLineChars {
+		return line
+	}
+	return string(runes[:snapshotLineChars-1]) + "…"
 }
 
 // endsInBackground reports whether the command's last list runs in the

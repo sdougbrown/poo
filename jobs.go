@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -309,6 +310,33 @@ type jobState struct {
 	// completionDone is closed when the completion chain has written the
 	// job's terminal records.
 	completionDone chan struct{}
+	// progMu guards progressFn, the reader a running tool registered for
+	// its live output.
+	progMu sync.Mutex
+	// progressFn returns the job's output so far, or nil when the tool
+	// registers no reader.
+	progressFn func() string
+}
+
+// setProgress records the job's live progress reader.
+func (j *jobState) setProgress(fn func() string) {
+	j.progMu.Lock()
+	j.progressFn = fn
+	j.progMu.Unlock()
+}
+
+// progress returns the job's output so far.
+//
+// The reader runs outside the job's lock, so it may take a lock of its
+// own; the caller must not hold the session lock either.
+func (j *jobState) progress() string {
+	j.progMu.Lock()
+	fn := j.progressFn
+	j.progMu.Unlock()
+	if fn == nil {
+		return ""
+	}
+	return fn()
 }
 
 // jobResult is a job's finished result, waiting for its delivery, or a
@@ -387,7 +415,21 @@ type JobInfo struct {
 	// for the next attempt, and "suspended" while its filter has it
 	// stopped; a live feed's row replaces the held row of an input of it.
 	Status string
+	// Tail is up to two non-empty lines of a running job's output, each
+	// capped at about 200 characters. It is nil for a job with no
+	// reader, a held result, or a feed.
+	Tail []string
 }
+
+// The shape of a job's tail in JobInfo.
+const (
+	// jobTailMaxLines is how many of a job's output lines the tail
+	// carries.
+	jobTailMaxLines = 2
+	// jobTailLineChars is the longest line the tail carries, in
+	// characters.
+	jobTailLineChars = 200
+)
 
 // The statuses a job is reported with.
 const (
@@ -407,18 +449,25 @@ const (
 // The running jobs come first, in start order, the feeds follow them, in
 // the order their instances started, and the held results come last. An id is listed
 // once: a live feed is listed as itself, and a held input of that feed is
-// not listed again.
+// not listed again. A running job carries its progress tail; the reader
+// runs after the session lock is released, so a tool's own buffer lock
+// never waits behind it.
 func (s *Session) Jobs() []JobInfo {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	out := make([]JobInfo, 0, len(s.jobOrder)+len(s.jobQueue))
 	listed := map[string]bool{}
+	type tailReader struct {
+		index int
+		read  func() string
+	}
+	var readers []tailReader
 	for _, id := range s.jobOrder {
 		job, ok := s.jobs[id]
 		if !ok || job.ended {
 			continue
 		}
 		listed[job.id] = true
+		index := len(out)
 		out = append(out, JobInfo{
 			JobID:     job.id,
 			Handle:    job.handle,
@@ -427,6 +476,7 @@ func (s *Session) Jobs() []JobInfo {
 			StartedAt: job.startedAt.UTC().Format(time.RFC3339Nano),
 			Status:    JobRunning,
 		})
+		readers = append(readers, tailReader{index: index, read: job.progress})
 	}
 	for _, f := range s.listedFeedsLocked() {
 		listed[string(f.origin)] = true
@@ -450,7 +500,42 @@ func (s *Session) Jobs() []JobInfo {
 			Status: JobHeld,
 		})
 	}
+	s.mu.Unlock()
+
+	for _, reader := range readers {
+		out[reader.index].Tail = jobTail(reader.read())
+	}
 	return out
+}
+
+// jobTail returns the last two non-empty lines of a job's output, each
+// capped at jobTailLineChars characters.
+func jobTail(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	lines := strings.Split(raw, "\n")
+	tail := make([]string, 0, jobTailMaxLines)
+	for i := len(lines) - 1; i >= 0 && len(tail) < jobTailMaxLines; i-- {
+		line := strings.TrimRight(lines[i], "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		tail = append(tail, capJobTailLine(line))
+	}
+	for i, j := 0, len(tail)-1; i < j; i, j = i+1, j-1 {
+		tail[i], tail[j] = tail[j], tail[i]
+	}
+	return tail
+}
+
+// capJobTailLine shortens a tail line to its character cap.
+func capJobTailLine(line string) string {
+	runes := []rune(line)
+	if len(runes) <= jobTailLineChars {
+		return line
+	}
+	return string(runes[:jobTailLineChars-1]) + "…"
 }
 
 // WithJobs sets the session's job configuration.
@@ -568,6 +653,11 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		arguments: cloneArguments(raw),
 		shorthand: shorthand,
 		dupKey:    dupKey,
+	}
+	if live != nil {
+		// The tool is already running and registered its reader on the
+		// live call; the job reads through the same reader.
+		job.setProgress(live.progress)
 	}
 	s.jobs[jobID] = job
 	s.jobOrder = append(s.jobOrder, jobID)
@@ -922,6 +1012,9 @@ func stoppedText(partial string, err error, reason string) string {
 func (s *Session) jobToolEnv(job *jobState) ToolEnv {
 	env := s.toolEnvFor(job.runID, job.handle)
 	env.JobID = job.id
+	// The job's tool registers a reader for the output it has produced,
+	// so a wake's snapshot can show a line or two of it.
+	env.SetProgress = job.setProgress
 	// A tool that orchestrates others gets a seam of its own, owned by
 	// the job: the calls it makes are recorded against the job's handle,
 	// and they keep running after the run that started the job settled.
