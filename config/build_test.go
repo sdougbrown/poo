@@ -41,6 +41,7 @@ import (
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
 	"github.com/sdougbrown/poo/tool/read"
+	"github.com/sdougbrown/poo/tool/wake"
 	"github.com/sdougbrown/poo/tool/write"
 )
 
@@ -64,6 +65,7 @@ func theTools() map[string]config.ToolFactory {
 		"write":    func(config.ToolOptions) poo.Tool { return write.New() },
 		"codemode": func(config.ToolOptions) poo.Tool { return toolcodemode.New(stubEngine{}) },
 		"fetch":    func(config.ToolOptions) poo.Tool { return fetchtool.New() },
+		"wake":     func(opts config.ToolOptions) poo.Tool { return wake.New(wake.WithExecutor(opts.Executor)) },
 		"call_cli": func(opts config.ToolOptions) poo.Tool {
 			return cliregistry.NewCall(opts.Registry).WithSearch(opts.Search).WithExecutor(opts.Executor)
 		},
@@ -195,7 +197,7 @@ func TestTheBuildPicksTheProfileAndItsTools(t *testing.T) {
 	if runtime.Profile.Name != "code" {
 		t.Errorf("the profile is %q, want code", runtime.Profile.Name)
 	}
-	want := []string{"bash", "read", "grep", "history", "edit", "write", "fetch", "codemode"}
+	want := []string{"bash", "read", "grep", "history", "edit", "write", "fetch", "codemode", "wake"}
 	if len(runtime.Options.ToolOrder) != len(want) {
 		t.Fatalf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
@@ -2345,11 +2347,11 @@ func TestTheSettingsDisableAProfileTool(t *testing.T) {
 // TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled covers the
 // tools the core adds for its own feeds: with every tool that may run in
 // the background disabled, the job tools and the subscribe tool stay for
-// the timer feed. bash and codemode are the two the code profile can run
-// in the background.
+// the timer feed. bash, codemode and wake are the three the code profile
+// can run in the background.
 func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	settings, err := config.Parse([]byte(theModelSettings+`tools:
-  disabled: [bash, codemode]
+  disabled: [bash, codemode, wake]
 `), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -2369,8 +2371,8 @@ func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 
 // TestOneBackgroundToolLeftKeepsTheJobTools covers the boundary the
 // drop rule turns on: the job tools go only when no tool that may run in
-// the background remains. The code profile has two, so disabling one
-// keeps the job tools for the other.
+// the background remains. The code profile has several, so disabling one
+// keeps the job tools for the others.
 func TestOneBackgroundToolLeftKeepsTheJobTools(t *testing.T) {
 	for _, test := range []struct{ disabled, gone string }{
 		{"bash", "bash"},

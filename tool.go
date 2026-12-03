@@ -138,6 +138,10 @@ type ToolEnv struct {
 	// Tools are the session's tools, in offer order, so a tool that
 	// scripts its siblings can name them for the model.
 	Tools []ToolInfo
+	// Jobs returns the session's running jobs and held results, in the
+	// order the jobs tool lists them. A tool that reports on the
+	// session's work reads it at the moment it runs.
+	Jobs func() []JobInfo
 	// Settings holds the tool's own settings block.
 	Settings ToolSettings
 	// SetProgress registers a function the core may call to read the call's
@@ -176,6 +180,10 @@ type ToolSettings struct {
 	// FetchAllowPrivateHosts lifts the fetch tool's refusal of the
 	// loopback, link-local and private addresses.
 	FetchAllowPrivateHosts bool
+	// JobTimeoutS bounds one background job, in seconds. Zero means
+	// poo.DefaultJobTimeout. A tool that schedules work of its own caps
+	// its wait below it.
+	JobTimeoutS int
 }
 
 // NestedCall is one call a tool asks the seam to make.
@@ -351,6 +359,18 @@ type BackgroundShorthander interface {
 	// BackgroundShorthand returns the call's effective arguments, or
 	// nil when the call does not end with a shorthand request.
 	BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error)
+}
+
+// BackgroundReceipter is implemented by a prepared call whose receipt
+// replaces the core's generic "started job" text.
+//
+// The core writes the receipt when it accepts the job, before the tool
+// runs. A tool that schedules work rather than running it uses the
+// receipt to say what ending the turn will wait for.
+type BackgroundReceipter interface {
+	// BackgroundReceipt returns the model-facing text of the receipt.
+	// jobID is the job the call became.
+	BackgroundReceipt(jobID string) string
 }
 
 // BackgroundableCaller is implemented by a tool whose running call can

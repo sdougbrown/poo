@@ -143,7 +143,7 @@ type callArgs struct {
 // size. cmd/poo's test pins the list to the tools the binary builds.
 var builtinToolNames = []string{
 	"bash", "read", "grep", "outline", "codegraph", "history", "edit", "write", "fetch", "codemode",
-	"jobs", "cancel_job", "find_tool", cli.CallMCPToolName, "subscribe_feed", "finish",
+	"jobs", "cancel_job", "find_tool", cli.CallMCPToolName, "subscribe_feed", "finish", "wake",
 }
 
 // preparedCall is a validated call_cli call.

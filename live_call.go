@@ -259,7 +259,7 @@ resolve:
 			}
 			s.recordJobReceiptText(owner, turn, plan.handle, plan.call, job.id, text)
 		} else {
-			s.recordJobReceipt(owner, turn, plan.handle, plan.call, job.id, plan.shorthand)
+			s.recordJobReceipt(owner, turn, plan.handle, plan.call, job.id, plan)
 		}
 		close(c.receipt)
 		return ToolResult{}, nil, true

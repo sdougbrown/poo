@@ -21,6 +21,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
+| `wake` | `side_effecting` | `then` | Yes (always) | Opt-in one-shot timer that wakes the model later |
 | `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
 | `cancel_job` | `read_only` | — | No | Stop a running job or feed |
 
@@ -315,6 +316,19 @@ jobs:
 | `jobs.auto_background_s` | `120` | Seconds before a running foreground backgroundable call is auto-promoted to a background job (`0` disables). Promoted `bash` and `call_cli` calls include a tail of partial output. A promoted `bash` call extends its timeout to 2× the foreground bound, or one foreground bound more if that has already elapsed, capped at `jobs.timeout_s`. |
 | `jobs.on_idle` | `wake` | What happens when a job result arrives while the session is idle. `wake` starts a new run with the result; `hold` queues it until the next run starts. |
 | `jobs.max_unattended_wakes` | `0` | Maximum consecutive woken runs with no client input in between (`0` = no limit). Once reached, subsequent results are held (`wake_limit`) until the user sends input. |
+
+### Wakes
+
+The `wake` tool is a one-shot timer that wakes the model with a payload. It is opt-in: only a profile that links it offers it, and it is not one of the core's tools. A `wake` call always runs as a background job, so it returns at once with a receipt and its result arrives later as a message.
+
+**Arguments:**
+
+- `after_s` (number, required): Seconds to wait, at least `1`. The wait is capped one second below `jobs.timeout_s` (default `1800`), so the job that carries it is never stopped as a timeout before it fires.
+- `then` (string, optional): A shell command run once when the wake fires, in the working directory, through the session's executor. Its combined stdout and stderr are the payload, capped at 6 KB. A non-zero exit is reported beside the output and is not an error result. The command runs in the foreground: a trailing `&` is refused.
+
+Without `then`, the wake returns a snapshot of the session's jobs: one line per job (`id · tool · elapsed · status`), capped at 40 lines, then `… N more`. It does not report per-job output.
+
+Ending the turn is how you wait: do not sleep or poll. The result arrives as a message and starts the next run, wrapped as `<outside source="wake" id="jN" outcome="ok">…</outside>`.
 
 ## Related
 

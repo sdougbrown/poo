@@ -3370,6 +3370,10 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 		AutoBackground:     autoBackground,
 		MaxUnattendedWakes: settings.Jobs.MaxUnattendedWakes,
 	}
+	// A tool that schedules its own background work caps its wait below
+	// the session's job timeout, so the job is not stopped before the
+	// wait ends.
+	r.Options.Settings.JobTimeoutS = settings.Jobs.TimeoutS
 	if settings.Jobs.OnIdle != nil {
 		r.Options.Jobs.OnIdle = poo.OnIdle(*settings.Jobs.OnIdle)
 	}

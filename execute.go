@@ -1003,12 +1003,26 @@ func (s *Session) startJobCall(owner *callOwner, turn int, handle string, call T
 		return
 	}
 
-	s.recordJobReceipt(owner, turn, handle, call, jobID, plan.shorthand)
+	s.recordJobReceipt(owner, turn, handle, call, jobID, plan)
 }
 
-func (s *Session) recordJobReceipt(owner *callOwner, turn int, handle string, call ToolCall, jobID string, shorthand json.RawMessage) {
+// recordJobReceipt records the "started" result of a call that became a
+// job.
+//
+// A prepared call that implements BackgroundReceipter writes its own
+// receipt: a tool that schedules work rather than running it says what
+// ending the turn waits for.
+func (s *Session) recordJobReceipt(owner *callOwner, turn int, handle string, call ToolCall, jobID string, plan callPlan) {
+	if receipter, ok := plan.prepared.(BackgroundReceipter); ok {
+		text := receipter.BackgroundReceipt(jobID)
+		if plan.shorthand != nil {
+			text += " The trailing & requested this job."
+		}
+		s.recordJobReceiptText(owner, turn, handle, call, jobID, text)
+		return
+	}
 	text := fmt.Sprintf(StartedText, jobID, call.Name)
-	if shorthand != nil {
+	if plan.shorthand != nil {
 		text += " The trailing & requested this job."
 	}
 	s.recordJobReceiptText(owner, turn, handle, call, jobID, text)
@@ -1094,6 +1108,7 @@ func (s *Session) toolEnvFor(runID, handle string) ToolEnv {
 		Handle:     handle,
 		Env:        s.opts.Env,
 		Tools:      s.toolInfos(),
+		Jobs:       s.Jobs,
 		Settings:   s.opts.Settings,
 		Decider:    s.Decider(),
 	}
@@ -1601,6 +1616,13 @@ func (s *Session) addCandidate(owner *callOwner, c candidate) {
 // adds it to the session's tools. The core recognizes a finished call by
 // this name and by the prepared call carrying a result.
 const FinishToolName = "finish"
+
+// WakeToolName is the name the opt-in one-shot wake tool is called by.
+//
+// The core does not build the tool either: a consumer links poo/tool/wake
+// and offers it through a profile. The core recognizes a wake's result by
+// this name and wraps it as outside data from a wake.
+const WakeToolName = "wake"
 
 // FinishResult is implemented by a prepared call that carries a typed
 // result.

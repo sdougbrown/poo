@@ -1,0 +1,246 @@
+package wake_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/tool/wake"
+)
+
+// The wake tool: a timer, an optional command, and a default snapshot.
+
+// immediate is a timer that has already fired.
+func immediate(time.Duration) <-chan time.Time {
+	fired := make(chan time.Time, 1)
+	fired <- time.Now()
+	return fired
+}
+
+// prepare validates one call.
+func prepare(t *testing.T, tool *wake.Tool, raw string) poo.Prepared {
+	t.Helper()
+	p, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("preparing %s: %v", raw, err)
+	}
+	return p
+}
+
+// fakeExecutor is an executor that records the command and answers.
+type fakeExecutor struct {
+	mu     sync.Mutex
+	cmd    exec.Command
+	output string
+	code   int
+}
+
+func (e *fakeExecutor) Name() string { return "fake" }
+
+func (e *fakeExecutor) Start(ctx context.Context, c exec.Command, out io.Writer) (exec.Process, error) {
+	e.mu.Lock()
+	e.cmd = c
+	output := e.output
+	code := e.code
+	e.mu.Unlock()
+	if output != "" {
+		if _, err := io.WriteString(out, output); err != nil {
+			return nil, err
+		}
+	}
+	return fakeProcess{code: code}, nil
+}
+
+func (e *fakeExecutor) command() exec.Command {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.cmd
+}
+
+// fakeProcess is a command that already exited.
+type fakeProcess struct{ code int }
+
+func (p fakeProcess) Wait() (int, error) { return p.code, nil }
+func (fakeProcess) Kill()                {}
+func (fakeProcess) Stopped() bool        { return false }
+
+// TestWakeFiresAndReturnsTheJobsSnapshot covers the default payload: a
+// wake with no command returns one line per job.
+func TestWakeFiresAndReturnsTheJobsSnapshot(t *testing.T) {
+	tool := wake.New(wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1}`)
+	env := poo.ToolEnv{
+		JobID: "j9",
+		Jobs: func() []poo.JobInfo {
+			return []poo.JobInfo{
+				{
+					JobID:     "j1",
+					Tool:      "bash",
+					Status:    poo.JobRunning,
+					StartedAt: time.Now().Add(-90 * time.Second).UTC().Format(time.RFC3339Nano),
+				},
+				{JobID: "j2", Tool: poo.FeedToolName, Status: poo.JobHeld},
+			}
+		},
+	}
+	res, err := tool.Call(context.Background(), p, env)
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	for _, want := range []string{
+		"j1 · bash ·",
+		poo.JobRunning,
+		"j2 · " + poo.FeedToolName + " · - · " + poo.JobHeld,
+	} {
+		if !strings.Contains(res.Text, want) {
+			t.Errorf("the snapshot %q does not contain %q", res.Text, want)
+		}
+	}
+	if strings.Contains(res.Text, "j9") {
+		t.Errorf("the snapshot lists the wake's own job: %q", res.Text)
+	}
+	if res.IsError {
+		t.Error("the snapshot is marked an error")
+	}
+}
+
+// TestWakeThenRunsAndReturnsItsOutput covers the command payload: the
+// command runs once through the executor in the call's directory.
+func TestWakeThenRunsAndReturnsItsOutput(t *testing.T) {
+	executor := &fakeExecutor{output: "hello from then\n"}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"printf hello"}`)
+	env := poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: "/work"}, Env: []string{"A=B"}}
+
+	res, err := tool.Call(context.Background(), p, env)
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.Contains(res.Text, "hello from then") {
+		t.Errorf("the result is %q, want the command's output", res.Text)
+	}
+	if res.IsError {
+		t.Error("a successful command is marked an error")
+	}
+	cmd := executor.command()
+	wantArgv := []string{"/bin/bash", "-c", "printf hello"}
+	if strings.Join(cmd.Argv, " ") != strings.Join(wantArgv, " ") {
+		t.Errorf("the command is %v, want %v", cmd.Argv, wantArgv)
+	}
+	if cmd.Dir != "/work" {
+		t.Errorf("the command ran in %q, want /work", cmd.Dir)
+	}
+	if strings.Join(cmd.Env, ",") != "A=B" {
+		t.Errorf("the command's environment is %v, want [A=B]", cmd.Env)
+	}
+}
+
+// TestWakeThenReportsANonZeroExit covers the failure policy: a command
+// that exits non-zero returns its output and the code, not an error.
+func TestWakeThenReportsANonZeroExit(t *testing.T) {
+	executor := &fakeExecutor{output: "bad thing\n", code: 3}
+	tool := wake.New(wake.WithExecutor(executor), wake.WithTimer(immediate))
+	p := prepare(t, tool, `{"after_s":1,"then":"false"}`)
+
+	res, err := tool.Call(context.Background(), p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.Contains(res.Text, "bad thing") {
+		t.Errorf("the result is %q, want the command's output", res.Text)
+	}
+	if !strings.Contains(res.Text, "status 3") {
+		t.Errorf("the result is %q, want the exit status", res.Text)
+	}
+	if res.IsError {
+		t.Error("a non-zero exit is marked an error; it should be reported beside the output")
+	}
+}
+
+// TestWakeCancellationReturnsTheCancelledText covers a wake stopped
+// before its timer fired.
+func TestWakeCancellationReturnsTheCancelledText(t *testing.T) {
+	never := make(chan time.Time)
+	tool := wake.New(wake.WithTimer(func(time.Duration) <-chan time.Time { return never }))
+	p := prepare(t, tool, `{"after_s":1}`)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := tool.Call(ctx, p, poo.ToolEnv{})
+	if err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(res.Text), "cancelled") {
+		t.Errorf("the result is %q, want a cancellation", res.Text)
+	}
+	if res.IsError {
+		t.Error("a cancelled wake is marked an error")
+	}
+}
+
+// TestWakeCapsTheWaitBelowTheJobTimeout covers the cap: a wake never
+// outlives the job that carries it.
+func TestWakeCapsTheWaitBelowTheJobTimeout(t *testing.T) {
+	var waited time.Duration
+	tool := wake.New(wake.WithTimer(func(d time.Duration) <-chan time.Time {
+		waited = d
+		return immediate(d)
+	}))
+	p := prepare(t, tool, `{"after_s":100}`)
+	env := poo.ToolEnv{Settings: poo.ToolSettings{JobTimeoutS: 10}}
+
+	if _, err := tool.Call(context.Background(), p, env); err != nil {
+		t.Fatalf("calling the wake: %v", err)
+	}
+	if waited != 9*time.Second {
+		t.Errorf("the wait is %s, want 9s", waited)
+	}
+}
+
+// TestWakeRefusesAWaitBelowOneSecond covers the argument's floor.
+func TestWakeRefusesAWaitBelowOneSecond(t *testing.T) {
+	tool := wake.New()
+	for _, raw := range []string{`{"after_s":0}`, `{"after_s":0.5}`, `{}`} {
+		if _, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{}); err == nil {
+			t.Errorf("preparing %s succeeded, want a refusal", raw)
+		}
+	}
+}
+
+// TestWakeRefusesATrailingBackgroundOperator covers the foreground rule:
+// a trailing & would return before the work finished.
+func TestWakeRefusesATrailingBackgroundOperator(t *testing.T) {
+	tool := wake.New()
+	for _, command := range []string{`echo hi &`, `echo hi & # ready`} {
+		raw, _ := json.Marshal(map[string]any{"after_s": 1, "then": command})
+		if _, err := tool.Prepare(raw, poo.PrepareEnv{}); err == nil {
+			t.Errorf("preparing %q succeeded, want a refusal", command)
+		}
+	}
+}
+
+// TestWakeReceiptIsNotAJobReceipt covers the receipt the core writes: it
+// names the wake and the wait, and never calls the call a job.
+func TestWakeReceiptIsNotAJobReceipt(t *testing.T) {
+	tool := wake.New()
+	p := prepare(t, tool, `{"after_s":240,"then":"grep -n TODO file | tail -6"}`)
+	receipter, ok := p.(poo.BackgroundReceipter)
+	if !ok {
+		t.Fatal("the prepared wake does not implement BackgroundReceipter")
+	}
+	text := receipter.BackgroundReceipt("j1")
+	for _, want := range []string{"[wake j1 armed", "fires in at most 4m0s", "then: grep -n TODO file | tail -6", "end your turn now"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the receipt %q does not contain %q", text, want)
+		}
+	}
+	if strings.Contains(text, "started job") {
+		t.Errorf("the receipt calls the wake a job: %q", text)
+	}
+}

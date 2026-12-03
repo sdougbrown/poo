@@ -28,6 +28,7 @@ import (
 	"github.com/sdougbrown/poo/tool/history"
 	"github.com/sdougbrown/poo/tool/outline"
 	"github.com/sdougbrown/poo/tool/read"
+	"github.com/sdougbrown/poo/tool/wake"
 	"github.com/sdougbrown/poo/tool/write"
 )
 
@@ -113,6 +114,9 @@ func linkedTools() map[string]config.ToolFactory {
 		},
 		"fetch": func(config.ToolOptions) poo.Tool {
 			return fetch.New()
+		},
+		"wake": func(opts config.ToolOptions) poo.Tool {
+			return wake.New(wake.WithExecutor(opts.Executor))
 		},
 		"call_cli": func(opts config.ToolOptions) poo.Tool {
 			return cliregistry.NewCall(opts.Registry).WithSearch(opts.Search).WithSessionTools(opts.ToolNames).WithExecutor(opts.Executor)

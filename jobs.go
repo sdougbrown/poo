@@ -1867,6 +1867,16 @@ func jobResultText(result jobResult) string {
 	if IsFeedOrigin(result.origin) {
 		return result.text
 	}
+	if result.tool == WakeToolName {
+		// A wake's result is the payload the model asked for, not a job
+		// that finished. It reads as outside data whose source is the
+		// wake.
+		return outsideElement("outside", [][2]string{
+			{"source", "wake"},
+			{"id", result.job},
+			{"outcome", string(result.outcome)},
+		}, result.text)
+	}
 	return outsideElement("job", [][2]string{
 		{"id", result.job},
 		{"tool", result.tool},
