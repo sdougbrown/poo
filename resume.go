@@ -157,6 +157,12 @@ type PendingSubscription struct {
 	Scope string `json:"scope,omitempty"`
 	// Prompt is the prompt the instance was started with, when it has one.
 	Prompt string `json:"prompt,omitempty"`
+	// Once reports that the instance stops after its first input.
+	Once bool `json:"once,omitempty"`
+	// UntilJob is the job whose end stops the instance. An instance that
+	// ends with a job is not taken on again, because a running job does
+	// not survive a reload.
+	UntilJob string `json:"until_job,omitempty"`
 	// Origin is the origin the instance's records carry.
 	Origin Origin `json:"origin,omitempty"`
 }

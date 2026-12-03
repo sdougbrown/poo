@@ -461,6 +461,12 @@ type FeedSubscribedRecord struct {
 	// Prompt is the prompt the instance was started with. It is
 	// absent when the instance was started without one.
 	Prompt string `json:"prompt,omitempty"`
+	// Once reports that the instance stops after its first input is
+	// delivered. It is absent when the instance keeps running.
+	Once bool `json:"once,omitempty"`
+	// UntilJob is the job whose end stops the instance. It is absent when
+	// nothing but a stop ends the instance.
+	UntilJob string `json:"until_job,omitempty"`
 }
 
 // FeedUnsubscribedRecord records that a feed instance unsubscribed.
