@@ -2586,6 +2586,21 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	return nil
 }
 
+// launchChatReasoning returns the model with the launch's reasoning control.
+//
+// A named effort level on the command line forces the effort control on,
+// so a model that declares none still runs at the level. The other scopes
+// name a level for the model's own control, so they leave it as it is.
+func launchChatReasoning(resolution *RoleResolution, model poo.ModelInfo) poo.ModelInfo {
+	if resolution == nil {
+		return model
+	}
+	if resolution.ReasoningSource == "--reasoning-effort" && poo.ForcesEffortControl(resolution.Reasoning) {
+		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
+	}
+	return model
+}
+
 // CheckRoleReasoning validates a resolved reasoning level against the
 // chat model the catalog holds.
 //
@@ -2600,13 +2615,7 @@ func CheckRoleReasoning(cat *catalog.Catalog, resolution *RoleResolution) error 
 	if err != nil {
 		return nil
 	}
-	// A named effort level on the command line forces the effort control
-	// on, so a model that declares none still runs at the level. The other
-	// scopes name a level for the model's own control, so they are checked
-	// against it as it is.
-	if resolution.ReasoningSource == "--reasoning-effort" && poo.ForcesEffortControl(resolution.Reasoning) {
-		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
-	}
+	model = launchChatReasoning(resolution, model)
 	if err := model.CheckReasoning(resolution.Reasoning); err != nil {
 		field := resolution.ReasoningSource
 		if field == "" {
@@ -4236,7 +4245,7 @@ func (r *Runtime) ChatModel() (poo.ModelInfo, error) {
 	if err != nil {
 		return poo.ModelInfo{}, fmt.Errorf("config: %w", err)
 	}
-	return model, nil
+	return launchChatReasoning(r.LaunchRoles, model), nil
 }
 
 // DeciderModel returns the model the session asks about permissions.

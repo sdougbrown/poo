@@ -367,20 +367,13 @@ func watchInterrupts(interrupts <-chan os.Signal, cancel context.CancelFunc, clo
 
 // modelWithFlags returns the model the run talks to.
 //
-// The catalog resolves the model the settings name, and the flags
-// change what it resolved: the limit and the reasoning control are
+// The catalog resolves the model and the build applies the launch's
+// reasoning control; the flags change what it resolved: the ceiling is
 // the operator's.
-//
-// The reasoning flag names a level for a model that takes one, so a
-// named effort level forces the effort control on. See
-// ForcesEffortControl for the rule and what stays beside it.
 func modelWithFlags(runtime *config.Runtime, o *runOptions) poo.ModelInfo {
 	model := runtime.Options.Model
 	if o.maxOutput > 0 {
 		model.MaxOutput = o.maxOutput
-	}
-	if poo.ForcesEffortControl(o.reasoningEffort) {
-		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
 	}
 	return model
 }
