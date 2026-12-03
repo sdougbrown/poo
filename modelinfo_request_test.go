@@ -395,3 +395,32 @@ func TestCheckReasoningRefusesWhatTheModelCannotTake(t *testing.T) {
 		t.Error("a model that declares levels took a level outside them")
 	}
 }
+
+// TestTheForcedEffortControlSpeaksTheModelWire pins the one spelling rule
+// the launch's --reasoning-effort and a restore's recorded level share:
+// a control that already speaks effort keeps its path, a Messages model
+// gets the Messages API's output config, and everything else gets the
+// chat wire's effort field. The launch and restore paths read this one
+// method, so a drift in either is a failure here.
+func TestTheForcedEffortControlSpeaksTheModelWire(t *testing.T) {
+	cases := []struct {
+		name  string
+		model poo.ModelInfo
+		want  string
+	}{
+		{"no control, chat wire", poo.ModelInfo{}, poo.ReasoningPathEffort},
+		{"no control, Messages wire", poo.ModelInfo{API: poo.APIAnthropicMessages}, poo.ReasoningPathMessagesEffort},
+		{"toggle control", poo.ModelInfo{Reasoning: poo.ReasoningControl{Mode: poo.ReasoningToggle, Param: poo.ReasoningPathToggle}}, poo.ReasoningPathEffort},
+		{"effort control, chat path", poo.ModelInfo{Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}}, poo.ReasoningPathEffort},
+		{"effort control, Messages path", poo.ModelInfo{Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathMessagesEffort}}, poo.ReasoningPathMessagesEffort},
+		{"effort mode, empty path, Messages wire", poo.ModelInfo{API: poo.APIAnthropicMessages, Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort}}, poo.ReasoningPathMessagesEffort},
+	}
+	for _, c := range cases {
+		if got := c.model.ForcedEffortControl().Param; got != c.want {
+			t.Errorf("%s: the forced param is %q, want %q", c.name, got, c.want)
+		}
+		if got := c.model.ForcedEffortControl().Mode; got != poo.ReasoningEffort {
+			t.Errorf("%s: the forced mode is %q, want effort", c.name, got)
+		}
+	}
+}

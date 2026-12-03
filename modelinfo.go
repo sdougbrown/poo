@@ -1,8 +1,10 @@
 package poo
 
 import (
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // ModelInfo describes one model the harness can use.
@@ -350,3 +352,45 @@ func modelLabel(m ModelInfo) string {
 // The wire's roles and the live state both name a model through it, so a
 // client comparing the two never reads two different names for one model.
 func (m ModelInfo) RoleName() string { return m.Name }
+
+// IsVersionSegment reports whether a path segment names an API version,
+// the way /v1 and /v4 do.
+//
+// The probes, the transports and the embed client read one rule when
+// they spell an endpoint's base: a version the base names is the base's
+// own word, and a request adds no version beside it.
+func IsVersionSegment(segment string) bool {
+	if len(segment) < 2 || segment[0] != 'v' {
+		return false
+	}
+	for _, digit := range segment[1:] {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// SplitEndpointBase splits an endpoint's base URL into the root the
+// request paths hang from and the version segment they spell: a base
+// whose path ends in a versioned segment loses the segment to the
+// version, and a base that names no version keeps itself as the root
+// while the version defaults to /v1.
+//
+// The probes' list, the shape probes' root, and the embed client's
+// request path all read this one split, so chat and embeddings spell a
+// base the same way and a change to the rule lands everywhere at once.
+func SplitEndpointBase(baseURL string) (root, version string) {
+	root = strings.TrimRight(baseURL, "/")
+	version = "/v1"
+	// The version is a path segment's word, never the host's: a bare URL
+	// whose host reads like a version is appended to, as it always was.
+	if parsed, err := url.Parse(root); err == nil && parsed.Path != "" {
+		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
+		if IsVersionSegment(segment) {
+			version = "/" + segment
+			root = strings.TrimSuffix(strings.TrimSuffix(root, segment), "/")
+		}
+	}
+	return root, version
+}

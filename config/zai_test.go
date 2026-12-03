@@ -14,9 +14,9 @@ import (
 
 // TestTheBuiltinZaiModelsAreOfferedOnTheirKey covers the offering: one key
 // wakes the provider's three endpoints, the coding endpoint serves the chat
-// turns, and the record is the word on what the plan's fixed model list
-// cannot say. The models need nothing the vocabulary cannot say, so no
-// curated rule carries a field for them.
+// turns, and the record names only what the plan's fixed model list cannot
+// say. The glm family rule carries the thinking control and the tools mode
+// the models share; the record names the rest.
 func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	// The variable is pinned empty so the environment a test runs in cannot
 	// decide whether the built-in endpoints are offered or which key answers.
@@ -74,8 +74,14 @@ func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	if got := runtime.EndpointKey(chat); got != "zai_sk_test" {
 		t.Errorf("the chat key is %q, want the stored credential", got)
 	}
-	if !catalogEndpoint(t, settings, "zai").SkipProbe {
-		t.Error("the zai endpoint is probed, want the record to be the word on what the plan serves")
+	if catalogEndpoint(t, settings, "zai").SkipProbe {
+		t.Error("the zai endpoint is not probed, want the plan key to read the plan's list")
+	}
+	if catalogEndpoint(t, settings, "zai-anthropic").SkipProbe {
+		t.Error("the zai-anthropic endpoint is not probed, want the Messages list read the same way")
+	}
+	if !catalogEndpoint(t, settings, "zai-responses").SkipProbe {
+		t.Error("the zai-responses endpoint is probed, want it unprobed: its list speaks a shape the probe does not read")
 	}
 }
 
@@ -143,9 +149,6 @@ func TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols(t *testing.T) {
 	}
 }
 
-// TestTheBuiltinZaiModelsServeChatTurnsOnly covers the role the models
-// cannot serve: they answer chat turns and no decision questions, so a
-// decider role naming one is a settings failure that names the operation.
 func TestTheBuiltinZaiModelsServeChatTurnsOnly(t *testing.T) {
 	t.Setenv("ZAI_API_KEY", "")
 

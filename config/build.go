@@ -2626,7 +2626,10 @@ func launchChatReasoning(resolution *RoleResolution, model poo.ModelInfo) poo.Mo
 		return model
 	}
 	if resolution.ReasoningSource == "--reasoning-effort" && poo.ForcesEffortControl(resolution.Reasoning) {
-		model.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
+		// The level forces the effort control on, and the wire spelling
+		// is the model's own — see ForcedEffortControl, the one place
+		// the spelling rule lives.
+		model.Reasoning = model.ForcedEffortControl()
 	}
 	return model
 }

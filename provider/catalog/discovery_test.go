@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -522,6 +524,14 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if model.API != poo.APIAnthropicMessages {
 		t.Errorf("the API is %q, want the endpoint's", model.API)
 	}
+	// The Messages API reads the effort in its output config, and the
+	// transport pairs that path with adaptive thinking: a bare
+	// reasoning_effort is the other wire's spelling, which is what the
+	// glm family rule names when no record chose the path. The merge
+	// spells it the endpoint's way.
+	if model.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the reasoning param is %q, want the Messages API's %s", model.Reasoning.Param, poo.ReasoningPathMessagesEffort)
+	}
 
 	plain := catalog.New(catalog.Options{Settings: settings(""), StateDir: t.TempDir()})
 	if err := plain.Refresh(context.Background()); err != nil {
@@ -556,6 +566,104 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	}
 	if named2.API != poo.APIChatCompletions {
 		t.Errorf("the API is %q, want the model's own word", named2.API)
+	}
+
+	// The remap answers for the rule's spelling too: a model whose effort
+	// control comes from the glm family rule has the chat wire's spelling
+	// as its curated word, and the Messages API's own spelling replaces
+	// it. The attribution stays with the layer that supplied the
+	// spelling — the remap translates, it does not re-source.
+	reported := catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+		},
+		Models: map[string]catalog.ModelSettings{
+			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", ReasoningLevels: []string{"low", "high", "max"}},
+		},
+	}
+	discovered := catalog.New(catalog.Options{Settings: reported, StateDir: t.TempDir()})
+	if err := discovered.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	discoveredModel, err := discovered.Resolve("gateway/glm-5.3")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if discoveredModel.Reasoning.Mode != poo.ReasoningEffort || discoveredModel.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the discovered model's reasoning is %+v, want effort at the Messages spelling", discoveredModel.Reasoning)
+	}
+	if discoveredModel.Source["reasoning.param"] != catalog.LayerCurated {
+		t.Errorf("the reasoning param comes from %q, want the curated layer", discoveredModel.Source["reasoning.param"])
+	}
+
+	// The probe's own word is re-spelled the same way: a list that
+	// reports effort levels leaves the spelling to the wire, and the
+	// discovery layer is what the remap re-spells for the Messages API.
+	reporting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{{
+				"id": "glm-5.3",
+				"capabilities": map[string]any{
+					"tools":     map[string]any{"supported": true},
+					"reasoning": map[string]any{"effort": []string{"low", "high", "max"}},
+				},
+			}},
+		})
+	}))
+	t.Cleanup(reporting.Close)
+	listed := catalog.New(catalog.Options{Settings: catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"gateway": {Endpoint: reporting.URL + "/v1", API: poo.APIAnthropicMessages},
+		},
+	}, StateDir: t.TempDir()})
+	if err := listed.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	listedModel, err := listed.Resolve("gateway/glm-5.3")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if listedModel.Reasoning.Mode != poo.ReasoningEffort || listedModel.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the listed model's reasoning is %+v, want effort at the Messages spelling", listedModel.Reasoning)
+	}
+	if listedModel.Source["reasoning.param"] != catalog.LayerDiscovery {
+		t.Errorf("the reasoning param comes from %q, want the discovery layer", listedModel.Source["reasoning.param"])
+	}
+	if !slices.Equal(listedModel.ReasoningLevels, []string{"low", "high", "max"}) {
+		t.Errorf("the reasoning levels are %v, want the reported ones", listedModel.ReasoningLevels)
+	}
+
+	// An operator who spells the effort parameter themselves keeps their
+	// spelling: the remap answers for the spellings a rule or a report
+	// brought, not for the ones a layer the operator wrote chose. The
+	// settings' word is attributed to the settings, not to the catalog's
+	// default.
+	written := catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+		},
+		Models: map[string]catalog.ModelSettings{
+			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", Reasoning: &poo.ReasoningControl{
+				Mode:  poo.ReasoningEffort,
+				Param: poo.ReasoningPathEffort,
+			}},
+		},
+	}
+	spelled := catalog.New(catalog.Options{Settings: written, StateDir: t.TempDir()})
+	if err := spelled.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	spelledModel, err := spelled.Resolve("gateway/glm-5.3")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if spelledModel.Reasoning.Param != poo.ReasoningPathEffort {
+		t.Errorf("the reasoning param is %q, want the model file's own reasoning_effort", spelledModel.Reasoning.Param)
+	}
+	if spelledModel.Source["reasoning.param"] != catalog.LayerSettings {
+		t.Errorf("the reasoning param comes from %q, want the settings", spelledModel.Source["reasoning.param"])
 	}
 }
 
@@ -1600,6 +1708,115 @@ func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
 	// A level the model declares passes the reasoning check.
 	if err := flash.CheckReasoning("max"); err != nil {
 		t.Errorf("the level max was refused: %v", err)
+	}
+}
+
+// TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule covers a base that
+// names its own version, the way Z.ai's coding plan names v4: the probe
+// asks that version itself rather than appending v1 to it, and it carries
+// the endpoint's credential, because the plan's list answers only to a
+// key. The GLM ids the list reports come back dressed in the family
+// rule — a model the record never named is usable all the same.
+func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		paths []string
+		keys  []string
+		props []string
+		shows []string
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v4/models", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		keys = append(keys, r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": "glm-5.4", "context_length": 1000000, "max_completion_tokens": 128000},
+				{"id": "glm-9.9-future"},
+			},
+		})
+	})
+	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		props = append(props, r.URL.Path)
+		mu.Unlock()
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		shows = append(shows, r.URL.Path)
+		mu.Unlock()
+		http.NotFound(w, r)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"zai": {Endpoint: server.URL + "/v4"},
+			},
+		},
+		EndpointKey: func(name string, credential catalog.Credential) string { return "sk-plan" },
+		StateDir:    t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/v4/models" {
+		t.Errorf("the probe asked %v, want the base's own version", paths)
+	}
+	if len(keys) != 1 || keys[0] != "Bearer sk-plan" {
+		t.Errorf("the probe sent %q, want the endpoint's credential", keys)
+	}
+	// The version is the list's own segment: the shape probes ask the root
+	// it hangs from, so a server that serves them under a versioned prefix
+	// is still read.
+	if len(props) == 0 || props[0] != "/props" {
+		t.Errorf("the llama.cpp probe asked %v, want the versioned root's props", props)
+	}
+	for _, path := range shows {
+		if path != "/api/show" {
+			t.Errorf("the ollama probe asked %q, want the versioned root's show", path)
+		}
+	}
+	if len(shows) == 0 {
+		t.Error("the ollama probe asked nothing, want the versioned root's show")
+	}
+
+	flagship, err := c.Resolve("zai/glm-5.4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if flagship.ContextLimit != 1000000 || flagship.MaxOutput != 128000 {
+		t.Errorf("the limits are %d/%d, want the reported 1000000/128000", flagship.ContextLimit, flagship.MaxOutput)
+	}
+	if flagship.Reasoning.Mode != poo.ReasoningEffort || !slices.Equal(flagship.ReasoningLevels, []string{"low", "high", "max"}) {
+		t.Errorf("the reasoning is %+v at %v, want the effort parameter at low, high and max", flagship.Reasoning, flagship.ReasoningLevels)
+	}
+	if flagship.Tools.Mode != poo.ToolsNative {
+		t.Errorf("the tools mode is %q, want native", flagship.Tools.Mode)
+	}
+
+	// A GLM the record never named is dressed by the family rule alone:
+	// it resolves, it serves chat, and it thinks at the levels the
+	// family knows.
+	future, err := c.Resolve("zai/glm-9.9-future")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if !future.HasOp(poo.OpChat) {
+		t.Errorf("the model serves %v, want the chat op", future.Ops)
+	}
+	if future.Reasoning.Mode != poo.ReasoningEffort || !slices.Equal(future.ReasoningLevels, []string{"low", "high", "max"}) {
+		t.Errorf("the reasoning is %+v at %v, want the family's effort levels", future.Reasoning, future.ReasoningLevels)
+	}
+	if future.Source["reasoning.mode"] != catalog.LayerCurated {
+		t.Errorf("the reasoning mode comes from %q, want the curated family rule", future.Source["reasoning.mode"])
 	}
 }
 

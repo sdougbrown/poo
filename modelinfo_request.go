@@ -16,6 +16,9 @@ const (
 	// ReasoningPathEffort is the effort field of the OpenAI-compatible
 	// chat completions API.
 	ReasoningPathEffort = "reasoning_effort"
+	// ReasoningPathMessagesEffort is the effort field of the Anthropic
+	// messages API's output config.
+	ReasoningPathMessagesEffort = "output_config.effort"
 	// ReasoningPathBudget is the thinking budget field of the Anthropic
 	// messages API.
 	ReasoningPathBudget = "thinking.budget_tokens"
@@ -252,6 +255,23 @@ func ForcesEffortControl(setting string) bool {
 	default:
 		return slices.Contains(ReasoningLevelNames, level)
 	}
+}
+
+// ForcedEffortControl returns the control a forced effort level rides
+// on: the model's own effort path when its control already speaks
+// effort, the Messages API's output config when the model speaks the
+// Messages wire, and the chat wire's effort field otherwise. The
+// launch's --reasoning-effort and a restore's recorded level both
+// overwrite a resolved model's control with this one, so the spelling
+// rule lives here and nowhere else.
+func (m ModelInfo) ForcedEffortControl() ReasoningControl {
+	if m.Reasoning.Mode == ReasoningEffort && m.Reasoning.Param != "" {
+		return ReasoningControl{Mode: ReasoningEffort, Param: m.Reasoning.Param}
+	}
+	if m.API == APIAnthropicMessages {
+		return ReasoningControl{Mode: ReasoningEffort, Param: ReasoningPathMessagesEffort}
+	}
+	return ReasoningControl{Mode: ReasoningEffort, Param: ReasoningPathEffort}
 }
 
 // ReasoningSetting is the settings' reasoning value.

@@ -2753,6 +2753,57 @@ func TestTheFileToolsTakeTheirPathInThePathArgument(t *testing.T) {
 	}
 }
 
+// TestTheLaunchEffortForcingKeepsTheWireSpelling covers the forcing at
+// launch: a --reasoning-effort level turns the effort control on, and the
+// wire spelling stays the merged model's own — a Messages endpoint's
+// output_config.effort does not turn into the chat wire's
+// reasoning_effort, which the Messages transport would send as a field
+// the API does not take.
+func TestTheLaunchEffortForcingKeepsTheWireSpelling(t *testing.T) {
+	model := poo.ModelInfo{
+		Reasoning: poo.ReasoningControl{
+			Mode:  poo.ReasoningEffort,
+			Param: poo.ReasoningPathMessagesEffort,
+		},
+	}
+	resolution := &config.RoleResolution{
+		Reasoning:       "max",
+		ReasoningSource: "--reasoning-effort",
+	}
+	forced := config.LaunchChatReasoning(resolution, model)
+	if forced.Reasoning.Mode != poo.ReasoningEffort {
+		t.Errorf("the reasoning mode is %q, want the forced effort control", forced.Reasoning.Mode)
+	}
+	if forced.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the reasoning param is %q, want the model's own Messages spelling", forced.Reasoning.Param)
+	}
+
+	// A model with no control of its own still gets the chat wire's
+	// default spelling: there is nothing to keep.
+	bare := config.LaunchChatReasoning(resolution, poo.ModelInfo{})
+	if bare.Reasoning.Param != poo.ReasoningPathEffort {
+		t.Errorf("the bare model's reasoning param is %q, want the chat wire's default", bare.Reasoning.Param)
+	}
+
+	// A toggle-family model keeps nothing of its own switch either: the
+	// effort mode cannot reuse chat_template_kwargs.enable_thinking, so
+	// the forcing spells the chat wire's default.
+	toggled := config.LaunchChatReasoning(resolution, poo.ModelInfo{
+		Reasoning: poo.ReasoningControl{Mode: poo.ReasoningToggle, Param: poo.ReasoningPathToggle},
+	})
+	if toggled.Reasoning.Param != poo.ReasoningPathEffort {
+		t.Errorf("the toggle model's reasoning param is %q, want the chat wire's default", toggled.Reasoning.Param)
+	}
+
+	// A Messages model with no record of its own gets the Messages API's
+	// spelling: the fallback keys on the model's API, so the forced level
+	// rides the field the Messages wire reads.
+	messages := config.LaunchChatReasoning(resolution, poo.ModelInfo{API: poo.APIAnthropicMessages})
+	if messages.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the Messages model's reasoning param is %q, want output_config.effort", messages.Reasoning.Param)
+	}
+}
+
 // TestTheCatalogSettingsCarryTheModelFields covers the translation the
 // catalog builds from: a settings model's endpoint, id, api, window,
 // output limit and reasoning control arrive in the catalog's settings

@@ -300,7 +300,11 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// level named at the flag does. See ForcesEffortControl for the rule
 	// and what stays beside the forcing.
 	if ForcesEffortControl(created.ReasoningEffort) {
-		opts.Model.Reasoning = ReasoningControl{Mode: ReasoningEffort, Param: ReasoningPathEffort}
+		// The recorded effort level forces the effort control on, the way
+		// a level named at the flag does, and the wire spelling is the
+		// model's own — see ForcedEffortControl, the one place the
+		// spelling rule lives.
+		opts.Model.Reasoning = opts.Model.ForcedEffortControl()
 	}
 	// The session-start hooks do not run: the records hold the messages
 	// they appended, and running them again would say it twice.

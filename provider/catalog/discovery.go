@@ -215,6 +215,10 @@ func (c *Catalog) applyDiscovery(found *discovery) {
 					endpoint: endpoint,
 					modelID:  id,
 				}
+				// A discovered model is dressed by the family rule its id
+				// matches, the way a declared one is: the list says which
+				// models exist, and the curated layer says what they are.
+				e.curated, e.notes = c.curated.forModel(id)
 				c.entries[name] = e
 				c.modelIndex[modelRef{endpoint: endpoint, modelID: id}] = e
 			}
@@ -922,22 +926,25 @@ func isNotFound(err error) bool {
 }
 
 // openAIBase returns the OpenAI-compatible base of an endpoint.
+//
+// The split is poo's own: a base whose path ends in a versioned segment
+// keeps it — the version is the endpoint's own word, and appending
+// another would name a path the endpoint does not serve — and a base
+// that names no version gets /v1 beside it.
 func openAIBase(baseURL string) string {
-	trimmed := strings.TrimRight(baseURL, "/")
-	if strings.HasSuffix(trimmed, "/v1") {
-		return trimmed
-	}
-	return trimmed + "/v1"
+	root, version := poo.SplitEndpointBase(baseURL)
+	return root + version
 }
 
 // serverRoot returns the root of an endpoint, without its OpenAI-
 // compatible path.
+//
+// The split is poo's own: the shape probes ask the root a base's own
+// version hangs from, so a versioned base loses the segment and a bare
+// base keeps itself.
 func serverRoot(baseURL string) string {
-	trimmed := strings.TrimRight(baseURL, "/")
-	if strings.HasSuffix(trimmed, "/v1") {
-		return strings.TrimSuffix(trimmed, "/v1")
-	}
-	return trimmed
+	root, _ := poo.SplitEndpointBase(baseURL)
+	return root
 }
 
 // sortedKeys returns the sorted keys of a map.

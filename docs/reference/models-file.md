@@ -132,7 +132,7 @@ poo embeds `config/builtin-models.yaml` in the binary using the exact same `mode
 - `opencode`, `opencode-go`, `opencode-anthropic`, `opencode-go-anthropic` (`OPENCODE_API_KEY`, `session_header: x-opencode-session`)
 - `typesafe` (`TYPESAFE_API_KEY`, `skip_probe: true`, `instructions_per_question: true`, `ops: [systemone]`)
 - `subq` (`SUBQ_API_KEY`, `skip_probe: true`, `instructions_per_question: true`) and `subq-responses` (`SUBQ_API_KEY`, `skip_probe: true`; the Responses API)
-- `zai` (`ZAI_API_KEY`, `skip_probe: true`), `zai-responses` (`ZAI_API_KEY`, `skip_probe: true`; the Responses API), and `zai-anthropic` (`ZAI_API_KEY`, `skip_probe: true`; the Messages API)
+- `zai` (`ZAI_API_KEY`; probed), `zai-responses` (`ZAI_API_KEY`, `skip_probe: true`; the Responses API), and `zai-anthropic` (`ZAI_API_KEY`; probed; the Messages API)
 
 ### Gating and Precedence
 

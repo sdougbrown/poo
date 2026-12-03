@@ -101,3 +101,25 @@ func TestTheEndpointMayCarryTheVersionAndASlash(t *testing.T) {
 		t.Errorf("the request went to %v, want /v1/embeddings once", got)
 	}
 }
+
+// TestTheEndpointMayCarryItsOwnVersion covers a base whose path ends in
+// a version beside /v1, the way Z.ai's coding plan ends in /v4: the
+// base's own word is the request's version, and the embeddings path
+// hangs from the root it names — a /v1 beside it would name a path the
+// endpoint does not serve.
+func TestTheEndpointMayCarryItsOwnVersion(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[{"embedding":[0.1,0.2]}]}`))
+	}))
+	defer srv.Close()
+	c := embed.New(poo.ModelInfo{Endpoint: srv.URL + "/v4", ModelID: "nomic-embed"}, "k")
+	if _, err := c.Embed(context.Background(), []string{"x"}); err != nil {
+		t.Fatalf("the embed call failed: %v", err)
+	}
+	if len(got) != 1 || got[0] != "/v4/embeddings" {
+		t.Errorf("the request went to %v, want /v4/embeddings once", got)
+	}
+}
