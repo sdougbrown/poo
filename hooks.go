@@ -670,6 +670,9 @@ type JobResult struct {
 	Handle string `json:"handle"`
 	// Tool is the name of the tool the job ran, or "feed".
 	Tool string `json:"tool"`
+	// OutsideSource names the source of a result that reads as outside
+	// data rather than a job, and is empty for a job's result.
+	OutsideSource string `json:"outside_source,omitempty"`
 	// Text is the result, as the model reads it.
 	Text string `json:"text"`
 	// Attachments are the files the result carries, delivered beside the

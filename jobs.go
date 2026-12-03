@@ -142,6 +142,10 @@ type JobEndedRecord struct {
 	Handle string `json:"handle"`
 	// Tool is the name of the tool the job ran.
 	Tool string `json:"tool"`
+	// OutsideSource names the source of a result that reads as outside
+	// data rather than a finished job. It is empty for a normal job, so
+	// an old record without it keeps the job wrapper.
+	OutsideSource string `json:"outside_source,omitempty"`
 	// RunID identifies the run that started the job.
 	RunID string `json:"run_id"`
 	// Outcome is how the job ended.
@@ -1056,25 +1060,26 @@ func (s *Session) ownerFailure(owner *callOwner) (Reason, SettleDetail, bool) {
 //
 // The record carries the hook-processed result, so a held result never
 // leaks what a hook would have redacted.
-func (s *Session) jobEnded(job *jobState, inputID string, outcome Outcome, cause Cause, timedOut, fatal bool, text string, out afterToolOutcome) (*JobEndedRecord, map[string]any) {
+func (s *Session) jobEnded(job *jobState, inputID string, outcome Outcome, cause Cause, timedOut, fatal bool, text, outsideSource string, out afterToolOutcome) (*JobEndedRecord, map[string]any) {
 	rec := &JobEndedRecord{
-		RecordMeta:  NewRecordMeta("job.ended"),
-		SessionID:   s.opts.SessionID,
-		JobID:       job.id,
-		Handle:      job.handle,
-		Tool:        job.tool,
-		RunID:       job.runID,
-		Outcome:     outcome,
-		Cause:       cause,
-		TimedOut:    timedOut,
-		Fatal:       fatal,
-		InputID:     inputID,
-		Text:        text,
-		Attachments: out.result.Attachments,
-		Redacted:    out.redacted,
-		RedactedBy:  out.redactedBy,
-		Hooks:       out.decisions,
-		EndedAt:     nowRFC3339(),
+		RecordMeta:    NewRecordMeta("job.ended"),
+		SessionID:     s.opts.SessionID,
+		JobID:         job.id,
+		Handle:        job.handle,
+		Tool:          job.tool,
+		OutsideSource: outsideSource,
+		RunID:         job.runID,
+		Outcome:       outcome,
+		Cause:         cause,
+		TimedOut:      timedOut,
+		Fatal:         fatal,
+		InputID:       inputID,
+		Text:          text,
+		Attachments:   out.result.Attachments,
+		Redacted:      out.redacted,
+		RedactedBy:    out.redactedBy,
+		Hooks:         out.decisions,
+		EndedAt:       nowRFC3339(),
 	}
 	if out.original != nil {
 		rec.Original = &ToolResultData{
@@ -1141,7 +1146,7 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 
 	// The hook-processed result is what gets recorded and emitted, so a
 	// held result never leaks what a hook would have redacted.
-	rec, payload := s.jobEnded(job, inputID, jobOutcome, cause, timedOut, fatal, text, out)
+	rec, payload := s.jobEnded(job, inputID, jobOutcome, cause, timedOut, fatal, text, outsideSource, out)
 	if err := s.writeClaimed(hookCompletionContext(job.ctx), rec, gate); err != nil {
 		// The store refused the job's end. The session is broken at
 		// once: the wakes stop, and the run that is still open gets
@@ -1218,15 +1223,16 @@ func (s *Session) QueueJobResult(result JobResult) {
 		id = result.InputID
 	}
 	s.queueJobResult(jobResult{
-		id:          id,
-		job:         result.JobID,
-		handle:      result.Handle,
-		tool:        result.Tool,
-		outcome:     jobOutcomeOf(result.Outcome),
-		text:        result.Text,
-		attachments: cloneAttachments(result.Attachments),
-		fatal:       result.Fatal,
-		origin:      result.Origin,
+		id:            id,
+		job:           result.JobID,
+		handle:        result.Handle,
+		tool:          result.Tool,
+		outsideSource: result.OutsideSource,
+		outcome:       jobOutcomeOf(result.Outcome),
+		text:          result.Text,
+		attachments:   cloneAttachments(result.Attachments),
+		fatal:         result.Fatal,
+		origin:        result.Origin,
 	})
 }
 
@@ -2036,13 +2042,14 @@ func publicJobResults(results []jobResult) []JobResult {
 			continue
 		}
 		out = append(out, JobResult{
-			JobID:       r.job,
-			Handle:      r.handle,
-			Tool:        r.tool,
-			Text:        r.text,
-			Attachments: r.attachments,
-			Outcome:     jobOutcomeToCallOutcome(r.outcome),
-			Fatal:       r.fatal,
+			JobID:         r.job,
+			Handle:        r.handle,
+			Tool:          r.tool,
+			OutsideSource: r.outsideSource,
+			Text:          r.text,
+			Attachments:   r.attachments,
+			Outcome:       jobOutcomeToCallOutcome(r.outcome),
+			Fatal:         r.fatal,
 		})
 	}
 	if len(out) == 0 {

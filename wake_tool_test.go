@@ -183,3 +183,164 @@ func TestAWakeReceiptAndWakeStartARun(t *testing.T) {
 		t.Fatal("the wake's result did not reach the woken run")
 	}
 }
+
+// TestAHeldWakeResultKeepsItsOutsideSourceAcrossRestore covers the
+// persistence boundary: a wake result the close held keeps its outside
+// source when a durable restore delivers it.
+func TestAHeldWakeResultKeepsItsOutsideSourceAcrossRestore(t *testing.T) {
+	fire := make(chan time.Time, 1)
+	requested := make(chan time.Duration, 1)
+	wakeTool := wake.New(wake.WithTimer(func(d time.Duration) <-chan time.Time {
+		requested <- d
+		return fire
+	}))
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{{
+			CallID:    "call_1",
+			Name:      poo.WakeToolName,
+			Arguments: json.RawMessage(`{"after_s":1}`),
+		}}},
+		{text: "the woken answer"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, poo.Options{
+		Transport:  tr,
+		Tools:      map[string]poo.Tool{poo.WakeToolName: wakeTool},
+		ToolOrder:  []string{poo.WakeToolName},
+		Sink:       sink,
+		SessionID:  "s1",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+		Jobs:       poo.JobOptions{OnIdle: poo.OnIdleHold},
+	})
+	if _, err := s.Prompt(context.Background(), "wake me"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	select {
+	case <-requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the wake did not arm")
+	}
+	waitFor(t, "the run to wait", func() bool { return s.State() == poo.StateWaiting })
+	s.Cancel("test")
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	fire <- time.Now()
+	waitRecords(t, sink, "input.held", 1)
+
+	var records []poo.Record
+	var ended *poo.JobEndedRecord
+	for _, rec := range sink.allRecords() {
+		switch r := rec.(type) {
+		case *poo.JobStartedRecord:
+			if r.JobID == "j1" {
+				records = append(records, r)
+			}
+		case *poo.JobEndedRecord:
+			if r.Tool == poo.WakeToolName {
+				ended = r
+				records = append(records, r)
+			}
+		}
+	}
+	if ended == nil {
+		t.Fatal("the log holds no wake job end")
+	}
+	if ended.OutsideSource != "wake" {
+		t.Errorf("the recorded outside source is %q, want wake", ended.OutsideSource)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatalf("closing the original session: %v", err)
+	}
+
+	restoreTransport := scripted([]fakeResponse{{text: "the restored answer"}})
+	opts := restoreOptions(t, restoreTransport, &recordingSink{})
+	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	restored, restoredState, err := poo.Restore(opts, append([]poo.Record{header("s1")}, records...))
+	if err != nil {
+		t.Fatalf("restoring the session: %v", err)
+	}
+	t.Cleanup(func() { restored.Close() })
+	if len(restoredState.Jobs) != 1 {
+		t.Fatalf("the restore queued %d results, want 1", len(restoredState.Jobs))
+	}
+	if restoredState.Jobs[0].OutsideSource != "wake" {
+		t.Errorf("the restored result names the source %q, want wake", restoredState.Jobs[0].OutsideSource)
+	}
+
+	if _, err := restored.Prompt(context.Background(), "more"); err != nil {
+		t.Fatalf("starting the restored run: %v", err)
+	}
+	if _, err := restored.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the restored run: %v", err)
+	}
+	requests := restoreTransport.Requests()
+	if len(requests) == 0 {
+		t.Fatal("the restored session made no request")
+	}
+	found := false
+	for _, m := range requests[0].Messages {
+		if strings.Contains(m.Text(), `<outside source="wake" id="j1" outcome="ok">`) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("the restored wake result did not render as outside data")
+	}
+}
+
+// TestARestoredJobWithoutOutsideSourceKeepsTheJobWrap covers backward
+// compatibility: a job.ended record written before the field existed
+// still renders the normal job wrapper.
+func TestARestoredJobWithoutOutsideSourceKeepsTheJobWrap(t *testing.T) {
+	records := []poo.Record{
+		header("s1"),
+		&poo.JobEndedRecord{
+			RecordMeta: poo.NewRecordMeta("job.ended"),
+			SessionID:  "s1",
+			JobID:      "j1",
+			Handle:     "r1",
+			Tool:       poo.WakeToolName,
+			RunID:      "run-1",
+			Outcome:    poo.OutcomeOK,
+			InputID:    "s1-ji1",
+			Text:       "legacy payload",
+		},
+	}
+	tr := scripted([]fakeResponse{{text: "the restored answer"}})
+	opts := restoreOptions(t, tr, &recordingSink{})
+	opts.Jobs = poo.JobOptions{OnIdle: poo.OnIdleHold}
+	restored, restoredState, err := poo.Restore(opts, records)
+	if err != nil {
+		t.Fatalf("restoring the session: %v", err)
+	}
+	t.Cleanup(func() { restored.Close() })
+	if len(restoredState.Jobs) != 1 {
+		t.Fatalf("the restore queued %d results, want 1", len(restoredState.Jobs))
+	}
+	if restoredState.Jobs[0].OutsideSource != "" {
+		t.Errorf("the restored result names the source %q, want none", restoredState.Jobs[0].OutsideSource)
+	}
+
+	if _, err := restored.Prompt(context.Background(), "more"); err != nil {
+		t.Fatalf("starting the restored run: %v", err)
+	}
+	if _, err := restored.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the restored run: %v", err)
+	}
+	requests := tr.Requests()
+	if len(requests) == 0 {
+		t.Fatal("the restored session made no request")
+	}
+	want := `<job id="j1" tool="wake" outcome="ok">legacy payload</job>`
+	found := false
+	for _, m := range requests[0].Messages {
+		if strings.Contains(m.Text(), want) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the restored record did not render as a job: %v", requests[0].Messages)
+	}
+}
