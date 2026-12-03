@@ -56,6 +56,16 @@ func TestARunningJobReportsItsTailAndTheJobsToolStaysStatusOnly(t *testing.T) {
 	}
 
 	// The jobs tool is status-only: the progress lines never reach it.
+	// Its call shares the batch with the job start, so wait for its
+	// result instead of reading the sink at the job's first sign of life.
+	waitFor(t, "the jobs tool result", func() bool {
+		for _, rec := range sink.allRecords() {
+			if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == poo.JobsToolName {
+				return true
+			}
+		}
+		return false
+	})
 	var listed string
 	for _, rec := range sink.allRecords() {
 		r, ok := rec.(*poo.ToolResultRecord)
