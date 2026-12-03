@@ -314,7 +314,17 @@ type lineStreamExecutor struct {
 	attempts int
 	lines    []string
 	hold     bool
+	// exitCode is the status the process reports when it is reaped. Zero is
+	// a clean exit, so a test that sets no status keeps the old behavior.
+	exitCode int
 	ready    <-chan struct{}
+}
+
+// attemptCount returns how many processes the executor started.
+func (e *lineStreamExecutor) attemptCount() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.attempts
 }
 
 func (e *lineStreamExecutor) Name() string { return "line-stream" }
@@ -324,6 +334,7 @@ func (e *lineStreamExecutor) Start(ctx context.Context, _ exec.Command, out io.W
 	e.attempts++
 	lines := slices.Clone(e.lines)
 	hold := e.hold
+	exitCode := e.exitCode
 	ready := e.ready
 	e.mu.Unlock()
 	done := make(chan struct{})
@@ -343,16 +354,17 @@ func (e *lineStreamExecutor) Start(ctx context.Context, _ exec.Command, out io.W
 			<-ctx.Done()
 		}
 	}()
-	return &lineStreamProcess{done: done}, nil
+	return &lineStreamProcess{done: done, exitCode: exitCode}, nil
 }
 
 type lineStreamProcess struct {
-	done chan struct{}
+	done     chan struct{}
+	exitCode int
 }
 
 func (p *lineStreamProcess) Wait() (int, error) {
 	<-p.done
-	return 0, nil
+	return p.exitCode, nil
 }
 
 func (p *lineStreamProcess) Kill()         {}
@@ -487,4 +499,140 @@ func TestInvalidStateDataRestartsOrFaults(t *testing.T) {
 			t.Errorf("row.Status = %q, want \"running\"", row.Status)
 		}
 	})
+}
+
+// TestTheViewFeedRowFollowsItsProcessExit covers what a view feed's row says
+// once its process ends on its own. A clean exit leaves the row stopped; the
+// same exit on a feed that restarts leaves it restarting with the wait it
+// waits out. Neither ends an attempt in the session record log: a view feed
+// lives in live state, so the log holds no feed.started and no feed.ended for
+// it.
+func TestTheViewFeedRowFollowsItsProcessExit(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		mode := "stopped"
+		if restart {
+			mode = "restarting"
+		}
+		t.Run(mode, func(t *testing.T) {
+			ex := &lineStreamExecutor{lines: []string{`{"data":{"disk":"90%"}}`}}
+			tr := scripted(nil)
+			sink := &recordingSink{}
+			opts := testOptions(t, tr, &echoTool{}, sink)
+			stateRun := feed.StateRunner(feed.Spec{
+				Name:    "status",
+				Command: []string{"status-feed"},
+				Kind:    feed.KindState,
+				Target:  []string{feed.TargetView},
+				Restart: restart,
+			}, ex, func(string) (string, bool) { return "", false })
+
+			s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{
+				Name:    "status",
+				Kind:    poo.FeedKindState,
+				Target:  []string{poo.FeedTargetView},
+				Restart: restart,
+				Run: func(ctx context.Context, io poo.FeedIO) error {
+					return stateRun(ctx, io.Dir, nil, func(data json.RawMessage) error {
+						return io.Emit("", "", nil, data)
+					}, io.Log)
+				},
+			}))
+			poo.SetFeedRestartDelay(s, func(time.Duration, time.Duration) time.Duration {
+				// Long enough that a row waiting to restart stays observable
+				// instead of racing its next attempt.
+				return time.Hour
+			})
+
+			id := string(poo.FeedOrigin("status"))
+			state := waitForLiveFeed(t, s, "the exited view feed's row to reach "+mode, func(l poo.LiveState) bool {
+				row, ok := l.Feeds[id]
+				return ok && row.Status == mode
+			})
+			row := state.Feeds[id]
+			if row.ValueRev < 1 {
+				t.Errorf("row.ValueRev = %d, want the value the process wrote before it exited", row.ValueRev)
+			}
+			if row.LastError != "" {
+				t.Errorf("row.LastError = %q, want empty: a clean exit is not a fault", row.LastError)
+			}
+			if restart && row.RestartAt == "" {
+				t.Errorf("restarting row has empty RestartAt")
+			}
+			if !restart && row.RestartAt != "" {
+				t.Errorf("stopped row has non-empty RestartAt %q", row.RestartAt)
+			}
+			if n := ex.attemptCount(); n != 1 {
+				t.Errorf("the feed ran %d attempts, want 1", n)
+			}
+			// The close waits for every supervisor, so the log below is the
+			// whole of what the feed wrote.
+			if err := s.Close(); err != nil {
+				t.Fatalf("closing session: %v", err)
+			}
+			for _, name := range []string{"feed.started", "feed.ended"} {
+				if n := sink.count(name); n != 0 {
+					t.Errorf("the log holds %d %s records for a view feed, want 0", n, name)
+				}
+			}
+		})
+	}
+}
+
+// TestTheFailedViewFeedAttemptFaultsItsRow covers a view feed whose process
+// exits non-zero after writing a value: the value already reached live state,
+// and the attempt still faults the row with the runner's error. The failure is
+// the operator's to read, so it wakes nothing and writes no model input.
+func TestTheFailedViewFeedAttemptFaultsItsRow(t *testing.T) {
+	ex := &lineStreamExecutor{lines: []string{`{"data":{"disk":"90%"}}`}, exitCode: 3}
+	logger, logs := newCaptureLogger()
+	tr := scripted(nil)
+	sink := &recordingSink{}
+	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.Logger = logger
+	stateRun := feed.StateRunner(feed.Spec{
+		Name:    "status",
+		Command: []string{"status-feed"},
+		Kind:    feed.KindState,
+		Target:  []string{feed.TargetView},
+	}, ex, func(string) (string, bool) { return "", false })
+
+	s := newTestSession(t, opts, poo.WithFeeds(poo.FeedSpec{
+		Name:   "status",
+		Kind:   poo.FeedKindState,
+		Target: []string{poo.FeedTargetView},
+		Run: func(ctx context.Context, io poo.FeedIO) error {
+			return stateRun(ctx, io.Dir, nil, func(data json.RawMessage) error {
+				return io.Emit("", "", nil, data)
+			}, io.Log)
+		},
+	}))
+
+	id := string(poo.FeedOrigin("status"))
+	state := waitForLiveFeed(t, s, "the failed view feed's row to fault", func(l poo.LiveState) bool {
+		row, ok := l.Feeds[id]
+		return ok && row.Status == "faulted" && row.LastError != ""
+	})
+	row := state.Feeds[id]
+	if !strings.Contains(row.LastError, "status 3") {
+		t.Errorf("row.LastError = %q, want the exit status the runner reports", row.LastError)
+	}
+	if row.ValueRev < 1 {
+		t.Errorf("row.ValueRev = %d, want the value the process wrote before it failed", row.ValueRev)
+	}
+	// The runner's error is the operator's to read, in the attempt's log.
+	waitFor(t, "view feed attempt failure log", func() bool {
+		return len(logs.find("state feed attempt failed")) >= 1
+	})
+	if err := s.Close(); err != nil {
+		t.Fatalf("closing session: %v", err)
+	}
+	if len(tr.Requests()) != 0 {
+		t.Errorf("the failed attempt woke the model (%d requests)", len(tr.Requests()))
+	}
+	if n := sink.count("input.queued"); n != 0 {
+		t.Errorf("the failed attempt queued %d model inputs, want 0", n)
+	}
+	if n := sink.count("feed.ended"); n != 0 {
+		t.Errorf("the log holds %d feed.ended records for a view feed, want 0", n)
+	}
 }
