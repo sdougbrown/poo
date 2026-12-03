@@ -773,7 +773,7 @@ Rules:
 
 ## Retry Budget (`retry`)
 
-The plan bounds two budgets. Failures the endpoint answered get three attempts. Network failures get six: a request that hung before it was answered says nothing about the next attempt's odds, and there the transport itself may be the slow party. The backoff starts at one second and doubles. A `Retry-After` overrides the backoff, capped at thirty seconds; a limit that asks for longer settles the run.
+The plan bounds three budgets. Server failures get three attempts. Network failures get six, because the transport may be the slow party. Transient rate limits (`429`) also get six attempts so concurrent bursts can clear. The backoff starts at one second and doubles. A `Retry-After` overrides the backoff, capped at 60 seconds; a limit that asks for longer settles the run.
 
 A model that sits behind a provider with slow patches overrides the budget:
 
@@ -790,7 +790,7 @@ models:
       backoff_ms: [500, 1000, 2000, 4000, 8000]
 ```
 
-Naming `attempts` alone pins both budgets to it: an operator who asks for one attempt per request means one, not six for the failures the endpoint never answered.
+Naming `attempts` alone pins the network and rate-limit budgets to it: asking for one attempt per request means one, not six.
 
 ## Stream Watchdog
 
@@ -5096,7 +5096,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.reasoning` | `object` | Model default | How reasoning is controlled on the wire. Contains `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (wire parameter path, e.g., `reasoning_effort` or `chat_template_kwargs.enable_thinking`). |
 | `models.<name>.reasoning_levels` | `string[]` | Model default | Accepted reasoning levels from lowest to highest (e.g., `[off, minimal, low, medium, high, xhigh, max]`). Sent verbatim as spelled. |
 | `models.<name>.quirks` | `string[]` | Empty | Named transport adaptations applied in order (e.g., `audio_url`). Unknown names warn and are skipped. |
-| `models.<name>.retry` | `object` | Plan default | Overrides the transport's retry budget. `attempts` caps the requests the endpoint answered; the plan gives three. `network_attempts` caps the requests that failed before the endpoint answered; the plan gives six. `backoff_ms` holds the waits between attempts in milliseconds, doubling along the list; the last entry covers all later attempts, and the plan starts at 1000. Naming `attempts` alone pins the network budget to it. A negative value is refused. |
+| `models.<name>.retry` | `object` | Plan default | Overrides the transport's retry budget. `attempts` caps server failures (plan default: 3); transient rate limits get 6 attempts with `Retry-After` capped at 60s. `network_attempts` caps requests that failed before the endpoint answered (plan default: 6). `backoff_ms` holds waits between attempts in milliseconds, starting at 1000 and doubling. Naming `attempts` alone pins the network and rate-limit budgets to it. Negative values are refused. |
 | `models.<name>.prompt_variant` | `string` | Empty | Variant key used to select model-family prompt sections. |
 
 ### `models_file`

@@ -2458,10 +2458,10 @@ func (s *Session) settleForError(err error) (Reason, SettleDetail, error) {
 		kind := string(pe.Kind)
 		// The wait the endpoint asked for travels with the failure:
 		// the plan's provider_limit row settles on a Retry-After over
-		// thirty seconds, so the record has to carry the number it
-		// settles on. It is rounded up, so a wait just over thirty
-		// seconds is not recorded as thirty, which the rule reads as
-		// retryable.
+		// MaxRetryAfter, so the record has to carry the number it
+		// settles on. It is rounded up, so a wait just over
+		// MaxRetryAfter is not recorded as MaxRetryAfter, which the
+		// rule reads as retryable.
 		retryAfter := int((pe.RetryAfter + time.Second - 1) / time.Second)
 		provider := &ProviderDetail{Kind: kind, Status: pe.Status, Code: pe.Code, RetryAfterS: retryAfter}
 		// The time the endpoint says its limit resets travels with the
@@ -2484,7 +2484,7 @@ func (s *Session) settleForError(err error) (Reason, SettleDetail, error) {
 				Provider: provider,
 			}, nil
 		case ProviderKindRateLimited:
-			// A rate limit with a wait over thirty seconds is a
+			// A rate limit with a wait over MaxRetryAfter is a
 			// provider limit: the run settles, and a later run may
 			// succeed.
 			if pe.RetryAfter > MaxRetryAfter {

@@ -260,10 +260,10 @@ func TestTheHistoryTheModelSeesHoldsTheProseOnce(t *testing.T) {
 // TestARateLimitCarriesTheWaitItAskedFor covers a rate limit: the
 // endpoint asks the client to wait, and the settle record has to carry
 // the number, because the provider_limit row settles on a
-// Retry-After over thirty seconds.
+// Retry-After over MaxRetryAfter.
 func TestARateLimitCarriesTheWaitItAskedFor(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Retry-After", "60")
+		w.Header().Set("Retry-After", "120")
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"error":{"message":"slow down","code":"rate_limit_exceeded"}}`)
 	}))
@@ -289,17 +289,18 @@ func TestARateLimitCarriesTheWaitItAskedFor(t *testing.T) {
 	if settle.Detail.Provider.Status != http.StatusTooManyRequests {
 		t.Errorf("the provider's status is %d, want 429", settle.Detail.Provider.Status)
 	}
-	if settle.Detail.Provider.RetryAfterS != 60 {
-		t.Errorf("the provider's retry-after is %d, want 60", settle.Detail.Provider.RetryAfterS)
+	if settle.Detail.Provider.RetryAfterS != 120 {
+		t.Errorf("the provider's retry-after is %d, want 120", settle.Detail.Provider.RetryAfterS)
 	}
 }
 
-// TestARetryAfterDateOverThirtySecondsIsNotRecordedAsThirty covers a
+// TestARetryAfterDateOverMaxRetryAfterIsNotRecordedAsMax covers a
 // Retry-After sent as a date: the wait is fractional, and a wait just
-// over thirty seconds must not be recorded as thirty, which the rule reads as retryable.
-func TestARetryAfterDateOverThirtySecondsIsNotRecordedAsThirty(t *testing.T) {
+// over MaxRetryAfter must not be rounded down to MaxRetryAfter, which the rule reads as retryable.
+func TestARetryAfterDateOverMaxRetryAfterIsNotRecordedAsMax(t *testing.T) {
+	wait := poo.MaxRetryAfter + 15*time.Second
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Retry-After", time.Now().Add(45*time.Second).UTC().Format(http.TimeFormat))
+		w.Header().Set("Retry-After", time.Now().Add(wait).UTC().Format(http.TimeFormat))
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"error":{"message":"slow down"}}`)
 	}))
@@ -312,8 +313,10 @@ func TestARetryAfterDateOverThirtySecondsIsNotRecordedAsThirty(t *testing.T) {
 	s := newTestSession(t, testOptions(t, tr, tool, sink))
 	runSession(t, s, "do the thing")
 	settle := settleOf(t, sink)
-	if settle.Detail.Provider == nil || settle.Detail.Provider.RetryAfterS <= 30 || settle.Detail.Provider.RetryAfterS > 45 {
-		t.Errorf("the recorded retry-after is %+v, want more than 30 and at most 45 seconds", settle.Detail.Provider)
+	maxS := int(poo.MaxRetryAfter / time.Second)
+	upperS := int(wait / time.Second)
+	if settle.Detail.Provider == nil || settle.Detail.Provider.RetryAfterS <= maxS || settle.Detail.Provider.RetryAfterS > upperS {
+		t.Errorf("the recorded retry-after is %+v, want more than %d and at most %d seconds", settle.Detail.Provider, maxS, upperS)
 	}
 }
 

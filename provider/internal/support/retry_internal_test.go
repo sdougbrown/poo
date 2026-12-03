@@ -73,7 +73,8 @@ func TestOnlyTheWorthwhileFailuresAreRetried(t *testing.T) {
 		{"a server failure", &poo.ProviderError{Kind: poo.ProviderKindServer}, true},
 		{"a network failure", &poo.ProviderError{Kind: poo.ProviderKindNetwork}, true},
 		{"a rate limit", &poo.ProviderError{Kind: poo.ProviderKindRateLimited}, true},
-		{"a rate limit with a long wait", &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: 31 * time.Second}, false},
+		{"a rate limit at MaxRetryAfter", &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: poo.MaxRetryAfter}, true},
+		{"a rate limit with a long wait", &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: poo.MaxRetryAfter + time.Second}, false},
 		{"a rejected request", &poo.ProviderError{Kind: poo.ProviderKindInvalidRequest}, false},
 		{"a rejected credential", &poo.ProviderError{Kind: poo.ProviderKindAuthFailed}, false},
 		{"an exhausted quota", &poo.ProviderError{Kind: poo.ProviderKindUsageLimit}, false},
@@ -140,6 +141,43 @@ func TestNetworkFailuresGetADeeperBudget(t *testing.T) {
 	}
 	if _, ok := policy.Delay(6, network); ok {
 		t.Error("the sixth network attempt is retried, want the budget to be spent")
+	}
+}
+
+// TestRateLimitFailuresGetADeeperBudget covers transient rate limits: a
+// burst of 429s gets the same six-attempt exponential backoff budget as
+// network failures, and explicit Attempts overrides pin it too.
+func TestRateLimitFailuresGetADeeperBudget(t *testing.T) {
+	policy := DefaultPolicy()
+	if policy.RateLimitAttempts != 6 {
+		t.Errorf("the rate-limit budget is %d attempts, want 6", policy.RateLimitAttempts)
+	}
+	rl := &poo.ProviderError{Kind: poo.ProviderKindRateLimited, Message: "too many concurrent requests"}
+	for _, c := range []struct {
+		attempt int
+		want    time.Duration
+	}{
+		{1, time.Second},
+		{2, 2 * time.Second},
+		{3, 4 * time.Second},
+		{4, 8 * time.Second},
+		{5, 16 * time.Second},
+	} {
+		wait, ok := policy.Delay(c.attempt, rl)
+		if !ok {
+			t.Errorf("rate-limit attempt %d is not retried, want a wait", c.attempt)
+			continue
+		}
+		if wait != c.want {
+			t.Errorf("wait after rate-limit attempt %d is %v, want %v", c.attempt, wait, c.want)
+		}
+	}
+	if _, ok := policy.Delay(6, rl); ok {
+		t.Error("the sixth rate-limit attempt is retried, want the budget to be spent")
+	}
+	pinned := policy.With(&poo.Retry{Attempts: 1})
+	if _, ok := pinned.Delay(1, rl); ok {
+		t.Error("Attempts=1 override still retried a rate limit")
 	}
 }
 
