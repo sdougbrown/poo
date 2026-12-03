@@ -606,6 +606,12 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.issueCall(owner, turn, handle, call, plan.summary, plan.parent) {
 		return
 	}
+	// A job's owner is never sealed, so no finalization gives its calls a
+	// synthetic result. A call that ends without a claimed result retires its
+	// own row here, whichever return ended it.
+	if owner.jobOwned {
+		defer s.retireJobCallRow(owner, handle)
+	}
 
 	// The call is recorded before it runs, so a log shows what the
 	// model asked for even when the call never finished. The record
@@ -678,9 +684,14 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		// The parent's presence is what says the call is nested.
 		payload["parent"] = plan.parent
 	}
-	if s.backgroundableCall(call.Name, plan.parent) {
+	eligible := s.backgroundableCall(call.Name, plan.parent)
+	if eligible {
 		payload["backgroundable"] = true
 	}
+	// The call is published before its event is emitted: a client that pulls
+	// the live state when it sees tool.call already sees the row, and the row's
+	// live flag follows the handle the call installs when it can move to a job.
+	s.publishCall(owner, handle, call.Name, eligible)
 	s.events.emit(EventToolCall, payload)
 
 	// An incomplete call in a truncated response is skipped: the model
@@ -874,9 +885,9 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	// may have happened.
 	if tool.Spec().Class == ClassSideEffecting {
 		if !s.writeToolStarted(owner, turn, handle, call.CallID, call.Name) {
-			// The call was claimed started, so the finalization owns its
-			// result: a refused record has already settled the run broken,
-			// and a close that fenced the write has cancelled the activity.
+			// The call was claimed started, so a turn's finalization owns its
+			// result: a refused record has already settled the run broken, and a
+			// close that fenced the write has cancelled the activity.
 			return
 		}
 	}
@@ -1557,6 +1568,11 @@ func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked boo
 	}
 	_, pending := owner.pendingCalls[handle]
 	delete(owner.pendingCalls, handle)
+	// The call's row leaves when its result is claimed: the result is what a
+	// client was waiting for.
+	tx := s.liveTxLocked()
+	s.retireCallLocked(tx, handle)
+	tx.commitLocked()
 	if owner.settledCalls == nil {
 		owner.settledCalls = map[string]bool{}
 	}
@@ -1577,6 +1593,27 @@ func (s *Session) claimResult(owner *callOwner, handle string) (won, tracked boo
 		}
 	}
 	return !taken, tracked
+}
+
+// retireJobCallRow removes a job-owned call's row when the call ends without a
+// claimed result.
+//
+// A claim takes the call out of the owner's pending calls and retires its row,
+// so a call still pending here is one whose result nothing wrote. Nothing seals
+// a job's owner, so no finalization would retire that row. A turn's call keeps
+// its row, because the finalization retires it with the rest of the run.
+func (s *Session) retireJobCallRow(owner *callOwner, handle string) {
+	if !owner.jobOwned {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, pending := owner.pendingCalls[handle]; !pending {
+		return
+	}
+	tx := s.liveTxLocked()
+	s.retireCallLocked(tx, handle)
+	tx.commitLocked()
 }
 
 // addCandidate adds a settle candidate to the run.

@@ -102,6 +102,15 @@ type LiveState struct {
 	// InterruptedRuns are the runs a restore found interrupted.
 	InterruptedRuns []string `json:"interrupted_runs"`
 	// Asks are the permission asks waiting for an answer, by ask id.
+	//
+	// An ask's row is the one field a request owns: it is published and retired
+	// by the request itself, through a bus update taken under the request's own
+	// lock rather than the session's (D8). The offer and the retirement are
+	// therefore ordered by that lock, and each of those updates touches only its
+	// own key, so the state is never half-applied. The one retirement staged on
+	// the session's transaction is the seal's: askRetirement.retireLocked stages
+	// the rows the seal ends, and sealLocked commits them with the calls it ends
+	// in one revision under the session's lock.
 	Asks map[string]LiveAsk `json:"asks"`
 	// Calls are the tool calls the session knows, by handle.
 	Calls map[string]LiveCall `json:"calls"`
@@ -967,6 +976,14 @@ func (s *Session) stageCompactionLocked(tx *liveTx, rec *CompactionRecord) {
 // runs and about the bytes it is handed.
 //
 // Every method on a transaction expects the session's lock to be held.
+//
+// A permission ask publishes and retires its own row through
+// eventBus.publishLive under the request's lock, and its closures touch only
+// that request's key. The session's lock is not taken on that path, which is
+// what lets an offer and the terminal transition order against each other
+// (D8). The one ask change staged here is the seal's batch: sealLocked hands
+// askRetirement.retireLocked the rows the seal ends, and commits them with the
+// calls it ends under the session's lock.
 type liveTx struct {
 	// s is the session the transaction publishes to.
 	s *Session
@@ -1049,6 +1066,75 @@ func (tx *liveTx) modelState() (LiveModel, int) {
 	}
 	staged := tx.projection()
 	return staged.Model, staged.Context.Limit
+}
+
+// callState returns the call row the transaction sees so far.
+func (tx *liveTx) callState(handle string) (LiveCall, bool) {
+	if len(tx.staged) == 0 {
+		b := tx.s.events
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		row, ok := b.live.Calls[handle]
+		return row, ok
+	}
+	staged := tx.projection()
+	row, ok := staged.Calls[handle]
+	return row, ok
+}
+
+// stageCallLocked stages a call's row at its tool.call admission. The caller
+// holds s.mu.
+func (s *Session) stageCallLocked(tx *liveTx, handle, tool string, eligible bool) {
+	row := LiveCall{Tool: tool, Eligible: eligible}
+	tx.stage(func(state *LiveState) {
+		if state.Calls == nil {
+			state.Calls = map[string]LiveCall{}
+		}
+		state.Calls[handle] = row
+	})
+}
+
+// stageCallLiveLocked stages the call's row as live, when the state holds one.
+// The caller holds s.mu.
+func (s *Session) stageCallLiveLocked(tx *liveTx, handle string) {
+	row, ok := tx.callState(handle)
+	if !ok {
+		return
+	}
+	row.Live = true
+	tx.stage(func(state *LiveState) {
+		state.Calls[handle] = row
+	})
+}
+
+// retireCallLocked stages the call's row's removal, when the state holds one.
+// The caller holds s.mu.
+func (s *Session) retireCallLocked(tx *liveTx, handle string) {
+	if _, ok := tx.callState(handle); !ok {
+		return
+	}
+	tx.stage(func(state *LiveState) {
+		delete(state.Calls, handle)
+	})
+}
+
+// publishCall publishes a call's row at its tool.call admission.
+func (s *Session) publishCall(owner *callOwner, handle, tool string, eligible bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if owner.sealed {
+		// The finalization owns the call, and its row left with the seal.
+		return
+	}
+	tx := s.liveTxLocked()
+	s.stageCallLocked(tx, handle, tool, eligible)
+	tx.commitLocked()
+}
+
+// publishLive applies one change as a revision and wakes the waiters, for an
+// owner whose change is one row and whose operation is that change alone.
+func (b *eventBus) publishLive(mut func(*LiveState)) {
+	b.commitLive([]func(*LiveState){mut})
 }
 
 // valueSlot returns what a value staged now would land in: the feed's row,
@@ -1172,6 +1258,9 @@ func (b *eventBus) commitLive(staged []func(*LiveState)) {
 	}
 	b.live.bound()
 	b.live.Rev++
+	if hook := b.afterLiveCommit; hook != nil {
+		hook(&b.live)
+	}
 	changed := b.liveChanged
 	b.liveChanged = make(chan struct{})
 	b.mu.Unlock()
@@ -1225,6 +1314,20 @@ func (b *eventBus) setReadHook(fn func()) func() {
 	return func() {
 		b.mu.Lock()
 		b.afterLiveRead = previous
+		b.mu.Unlock()
+	}
+}
+
+// setCommitHook installs the seam the commit calls with the committed revision
+// before it wakes the waiters, and returns a function that removes it.
+func (b *eventBus) setCommitHook(fn func(*LiveState)) func() {
+	b.mu.Lock()
+	previous := b.afterLiveCommit
+	b.afterLiveCommit = fn
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		b.afterLiveCommit = previous
 		b.mu.Unlock()
 	}
 }

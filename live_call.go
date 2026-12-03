@@ -190,6 +190,11 @@ func (s *Session) runLiveCall(owner *callOwner, turn int, plan callPlan, tool To
 	})
 	if issued := owner.pendingCalls[plan.handle]; issued != nil {
 		issued.live = c
+		// The call's live handle is installed: the row says so, and a caller
+		// that can move the call now has a handle to move.
+		tx := s.liveTxLocked()
+		s.stageCallLiveLocked(tx, plan.handle)
+		tx.commitLocked()
 	}
 	s.mu.Unlock()
 	// The call runs as the job's own from the start: the env names the

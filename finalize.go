@@ -595,6 +595,9 @@ func (s *Session) inFlightLocked(run *runState) int {
 // sealLocked seals the run and takes ownership of every claim that was
 // made but not finished.
 //
+// The asks and calls the seal ended leave the live state in one revision of
+// their own, committed here before the settlement announces their answers.
+//
 // A stalled seal leaves run.delivering with its writers: a delivery write
 // that outlived the wait may still land, so its input is not added to the
 // returned undelivered list. The writer resolves it after the seal without
@@ -603,12 +606,19 @@ func (s *Session) inFlightLocked(run *runState) int {
 // The caller holds the session's lock, and the caller releases it.
 func (s *Session) sealLocked(run *runState, stalled bool) ([]*issuedCall, []UndeliveredInput) {
 	run.sealed = true
-	// A request that already resolved keeps its answer: the seal only
-	// ends the ones still pending.
+	// A request that already resolved keeps its answer: the seal only ends the
+	// ones still pending. The offers the seal ends join one retirement batch,
+	// which is published in one revision below, before the settlement announces
+	// the answers.
+	retirement := &askRetirement{}
 	for _, ask := range run.asks {
-		select {
-		case <-ask.Done():
-		default:
+		ask.mu.Lock()
+		pending := ask.answer == nil
+		if pending {
+			ask.seal = retirement
+		}
+		ask.mu.Unlock()
+		if pending {
 			ask.Send(PermissionTransition{Kind: PermissionSeal})
 		}
 	}
@@ -652,6 +662,20 @@ func (s *Session) sealLocked(run *runState, stalled bool) ([]*issuedCall, []Unde
 	undelivered := make([]UndeliveredInput, 0, len(pending))
 	for _, input := range pending {
 		undelivered = append(undelivered, UndeliveredInput{InputID: input.id, Mode: string(input.mode)})
+	}
+	// The asks and calls the seal ended leave the live state now, in one
+	// revision of their own: the settlement's permission.answered and
+	// tool.result are published after this hold, and each ask's Done closes
+	// after this revision, so neither a client that pulls the state at an event
+	// nor one that observes a resolved ask ever sees a retired row.
+	tx := s.liveTxLocked()
+	ended := retirement.retireLocked(tx)
+	for _, call := range issued {
+		s.retireCallLocked(tx, call.handle)
+	}
+	tx.commitLocked()
+	for _, p := range ended {
+		close(p.done)
 	}
 	return issued, undelivered
 }
