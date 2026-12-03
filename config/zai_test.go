@@ -110,6 +110,9 @@ func TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols(t *testing.T) {
 	if anthropic.Reasoning.Mode != poo.ReasoningEffort || anthropic.Reasoning.Param != "output_config.effort" {
 		t.Errorf("the reasoning control is %+v, want the effort parameter the Messages API reads", anthropic.Reasoning)
 	}
+	if want := []string{"low", "high", "max"}; !slices.Equal(anthropic.ReasoningLevels, want) {
+		t.Errorf("the reasoning levels are %v, want the API's own %v", anthropic.ReasoningLevels, want)
+	}
 	if !slices.Contains(anthropic.Inputs, poo.ModalityImage) {
 		t.Error("the model reads no images, want the record's image input")
 	}
