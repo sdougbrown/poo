@@ -178,15 +178,9 @@ type rolesDocument struct {
 	// Roles are the file's default assignments, by role name.
 	Roles map[string]string `json:"roles,omitempty"`
 	// Reasoning is the file's default chat reasoning level.
-	Reasoning rolesReasoning `json:"reasoning,omitempty"`
+	Reasoning Reasoning `json:"reasoning,omitempty"`
 	// Profiles are the entries that apply to one exact profile name.
 	Profiles map[string]rolesProfile `json:"profiles,omitempty"`
-}
-
-// rolesReasoning is a scope's reasoning setting.
-type rolesReasoning struct {
-	// Chat is the chat model's reasoning level.
-	Chat *string `json:"chat,omitempty"`
 }
 
 // rolesProfile is one profile's entry in a roles file.
@@ -194,7 +188,7 @@ type rolesProfile struct {
 	// Roles are the entry's assignments, by role name.
 	Roles map[string]string `json:"roles,omitempty"`
 	// Reasoning is the entry's chat reasoning level.
-	Reasoning rolesReasoning `json:"reasoning,omitempty"`
+	Reasoning Reasoning `json:"reasoning,omitempty"`
 }
 
 // readRolesDocument reads and validates a roles file.
@@ -291,7 +285,7 @@ func validateRoleAssignments(roles map[string]string, field string) error {
 }
 
 // validateReasoning checks a scope's reasoning key.
-func validateReasoning(reasoning rolesReasoning, field string) error {
+func validateReasoning(reasoning Reasoning, field string) error {
 	if reasoning.Chat != nil && strings.TrimSpace(*reasoning.Chat) == "" {
 		return &Error{
 			Code:    CodeInvalid,
