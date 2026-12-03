@@ -1652,6 +1652,9 @@ func (s *Session) learnOutputLimit(run *runState, turn int, perr *ProviderError,
 	learn := model.MaxOutput <= 0 && limit < sent && limit >= MinOutputTokens
 	if learn {
 		s.opts.Model.MaxOutput = limit
+		tx := s.liveTxLocked()
+		s.stageModelLocked(tx)
+		tx.commitLocked()
 	}
 	s.mu.Unlock()
 	if !learn {
@@ -2192,6 +2195,13 @@ func (s *Session) toolSpecs() []ToolSpec {
 func (s *Session) writeUsage(run *runState, turn int, usage *UsageReport, requestChars int) bool {
 	s.mu.Lock()
 	s.chargeUsageLocked(run, usage)
+	if hasReportedUsage(usage) {
+		tx := s.liveTxLocked()
+		s.stageReportedUsageLocked(tx, usage)
+		s.stageLastRequestLocked(tx, usage)
+		s.stageContextInputLocked(tx, usage.InputTokens, false)
+		tx.commitLocked()
+	}
 	s.mu.Unlock()
 	return s.recordUsage(run, NewRecordMeta("usage"), turn, run.requests, usage, requestChars)
 }
@@ -2216,6 +2226,11 @@ func (s *Session) writeCompactionUsage(run *runState, turn int, usage *UsageRepo
 	s.mu.Lock()
 	if !run.committed && !run.sealed {
 		s.chargeUsageLocked(run, usage)
+	}
+	if hasReportedUsage(usage) {
+		tx := s.liveTxLocked()
+		s.stageReportedUsageLocked(tx, usage)
+		tx.commitLocked()
 	}
 	s.mu.Unlock()
 	return s.recordUsage(run, NewRecordMetaFrom("usage", OriginCompaction), turn, 0, usage, requestChars)

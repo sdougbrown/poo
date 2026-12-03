@@ -138,6 +138,12 @@ type Session struct {
 	leaseStop chan struct{}
 	// closed reports that the session is closing or closed.
 	closed bool
+	// configureMu serializes competing Configure and SetModel calls across
+	// their lock holds and models_changed record writes. It is a one-slot
+	// channel rather than a sync.Mutex because a goroutine blocked on a
+	// channel counts as durably blocked under testing/synctest. Lock order:
+	// configureMu -> mu -> events.mu.
+	configureMu chan struct{}
 	// fenced reports that the close has begun: a record write that has
 	// not registered yet is refused, and the close waits for the ones
 	// that have before it flushes.
@@ -257,6 +263,8 @@ type Session struct {
 	// compactedReportPending reports that a compaction was applied and no
 	// usage report has landed since.
 	compactedReportPending bool
+	// usage is the cumulative reported token spend since this session opened.
+	usage LiveUsage
 	// decider is the session's decision model, or nil when it has none.
 	//
 	// The handle is the recording wrapper: every call writes a record
@@ -907,6 +915,7 @@ func New(opts Options, fns ...Option) (*Session, error) {
 		feedDelay:           feedRestartDelay,
 		jobQueued:           make(chan struct{}, 1),
 		jobCompletionsDone:  make(chan struct{}, 1),
+		configureMu:         make(chan struct{}, 1),
 		gatesDone:           make(chan struct{}, 1),
 		deciderModel:        opts.DeciderModel,
 	}

@@ -327,6 +327,11 @@ func (s *Session) StartWarnings() []string {
 func (s *Session) SetPrompt(edits ...func(*prompt.Builder)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.setPromptLocked(edits...)
+}
+
+// setPromptLocked applies prompt edits while the caller holds s.mu.
+func (s *Session) setPromptLocked(edits ...func(*prompt.Builder)) error {
 	b := s.promptBuilder.Copy()
 	for _, edit := range edits {
 		if edit != nil {

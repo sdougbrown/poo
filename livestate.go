@@ -835,6 +835,124 @@ func (s *Session) stageRunLocked(tx *liveTx) {
 	})
 }
 
+// liveModelOf builds the live-state model row from a model info and the
+// session's reasoning level.
+func liveModelOf(model ModelInfo, reasoning string) LiveModel {
+	return LiveModel{
+		Chat:            model.RoleName(),
+		Reasoning:       reasoning,
+		ReasoningMode:   model.Reasoning.Mode.WireName(),
+		ReasoningLevels: liveList(slices.Clone(model.ReasoningLevels)),
+		ContextLimit:    model.ContextLimit,
+		InputLimit:      model.InputLimit,
+		MaxOutput:       model.MaxOutput,
+	}
+}
+
+// sameLiveModel reports whether two model rows carry the same values.
+func sameLiveModel(a, b LiveModel) bool {
+	return a.Chat == b.Chat &&
+		a.Reasoning == b.Reasoning &&
+		a.ReasoningMode == b.ReasoningMode &&
+		a.ContextLimit == b.ContextLimit &&
+		a.InputLimit == b.InputLimit &&
+		a.MaxOutput == b.MaxOutput &&
+		slices.Equal(a.ReasoningLevels, b.ReasoningLevels)
+}
+
+// stageModelLocked stages the session's model and context limit into tx when
+// either differs from what tx sees so far. The caller holds s.mu.
+func (s *Session) stageModelLocked(tx *liveTx) {
+	row := liveModelOf(s.opts.Model, s.opts.ReasoningEffort)
+	limit := PromptLimitOf(s.opts.Model.ContextLimit, s.opts.Model.InputLimit)
+	curModel, curLimit := tx.modelState()
+	if curLimit == limit && sameLiveModel(curModel, row) {
+		return
+	}
+	tx.stage(func(state *LiveState) {
+		state.Model = row
+		state.Context.Limit = limit
+	})
+}
+
+// hasReportedUsage reports whether a usage report carries a measured request.
+//
+// A report with zero input and zero output tokens is treated as missing so the
+// session's totals, last-request snapshot, and context gauge stay untouched.
+func hasReportedUsage(usage *UsageReport) bool {
+	return usage != nil && (usage.InputTokens > 0 || usage.OutputTokens > 0)
+}
+
+// stageReportedUsageLocked adds a reported request's tokens to the session's
+// process-local totals and stages them into tx. The caller holds s.mu.
+func (s *Session) stageReportedUsageLocked(tx *liveTx, usage *UsageReport) {
+	if !hasReportedUsage(usage) {
+		return
+	}
+	s.usage.Input += usage.InputTokens
+	s.usage.Output += usage.OutputTokens
+	if usage.CacheReadTokens != nil {
+		s.usage.CacheRead += *usage.CacheReadTokens
+	}
+	total := s.usage
+	tx.stage(func(state *LiveState) {
+		state.Usage = total
+	})
+}
+
+// stageLastRequestLocked stages the last main-run request's report into tx.
+// The caller holds s.mu.
+func (s *Session) stageLastRequestLocked(tx *liveTx, usage *UsageReport) {
+	if !hasReportedUsage(usage) {
+		return
+	}
+	last := LiveLastRequest{CacheRead: cloneInt(usage.CacheReadTokens)}
+	if usage.InputTokens > 0 {
+		last.Input = cloneInt(&usage.InputTokens)
+	}
+	tx.stage(func(state *LiveState) {
+		copied := last
+		copied.Input = cloneInt(last.Input)
+		copied.CacheRead = cloneInt(last.CacheRead)
+		state.LastRequest = &copied
+	})
+}
+
+// stageContextInputLocked stages the context gauge's input token count and
+// whether it is a compaction estimate. A non-positive count leaves the gauge
+// unchanged: a main request that reports output tokens with input 0 means input
+// is unknown, so any existing compaction estimate stays in place. The caller
+// holds s.mu.
+func (s *Session) stageContextInputLocked(tx *liveTx, tokens int, estimated bool) {
+	if tokens <= 0 {
+		return
+	}
+	value := tokens
+	tx.stage(func(state *LiveState) {
+		copied := value
+		state.Context.InputTokens = &copied
+		state.Context.Estimated = estimated
+	})
+}
+
+// stageCompactionLocked stages the last installed compaction into tx. The
+// caller holds s.mu.
+func (s *Session) stageCompactionLocked(tx *liveTx, rec *CompactionRecord) {
+	if rec == nil {
+		return
+	}
+	row := LiveCompaction{
+		At:           nowRFC3339(),
+		Strategy:     rec.Strategy,
+		TokensBefore: rec.TokensBefore,
+		TokensAfter:  rec.TokensAfter,
+	}
+	tx.stage(func(state *LiveState) {
+		copied := row
+		state.Compaction = &copied
+	})
+}
+
 // liveTx collects the live-state changes one operation makes under the
 // session's lock.
 //
@@ -916,6 +1034,21 @@ func (tx *liveTx) runState() (string, *LiveRun) {
 	}
 	staged := tx.projection()
 	return staged.Admission, staged.Run
+}
+
+// modelState returns the model row and context limit the transaction sees so
+// far.
+func (tx *liveTx) modelState() (LiveModel, int) {
+	if len(tx.staged) == 0 {
+		b := tx.s.events
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		model := b.live.Model
+		model.ReasoningLevels = liveList(slices.Clone(model.ReasoningLevels))
+		return model, b.live.Context.Limit
+	}
+	staged := tx.projection()
+	return staged.Model, staged.Context.Limit
 }
 
 // valueSlot returns what a value staged now would land in: the feed's row,
@@ -1115,15 +1248,7 @@ func (s *Session) seedLiveState() {
 			RecordsDir: s.opts.SessionDir,
 		},
 		Admission: liveAdmissionOpen,
-		Model: LiveModel{
-			Chat:            model.RoleName(),
-			Reasoning:       s.opts.ReasoningEffort,
-			ReasoningMode:   model.Reasoning.Mode.WireName(),
-			ReasoningLevels: slices.Clone(model.ReasoningLevels),
-			ContextLimit:    model.ContextLimit,
-			InputLimit:      model.InputLimit,
-			MaxOutput:       model.MaxOutput,
-		},
+		Model:     liveModelOf(model, s.opts.ReasoningEffort),
 		// The context's limit is the model's, so a reader measures the
 		// session against the window it was opened with before the first
 		// request reports anything.

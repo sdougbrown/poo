@@ -233,7 +233,11 @@ func (s *Session) buildCompactionView(c Compaction) (compactionView, error) {
 // claim, so the finalization cannot seal the run between the record and
 // this commit. A run the seal took in the meantime keeps the view it
 // had: a refused or abandoned compaction applies nothing.
-func (s *Session) commitCompactionView(run *runState, view compactionView) bool {
+//
+// Installing the view publishes the compaction row and the estimated context
+// gauge in one transaction until the next main-run request reports measured
+// input tokens.
+func (s *Session) commitCompactionView(run *runState, view compactionView, rec *CompactionRecord) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if run.sealed {
@@ -249,6 +253,12 @@ func (s *Session) commitCompactionView(run *runState, view compactionView) bool 
 	// reports what the new view cost the endpoint.
 	s.compactedInput = 0
 	s.compactedReportPending = true
+	tx := s.liveTxLocked()
+	s.stageCompactionLocked(tx, rec)
+	if rec != nil {
+		s.stageContextInputLocked(tx, rec.TokensAfter, true)
+	}
+	tx.commitLocked()
 	return true
 }
 
