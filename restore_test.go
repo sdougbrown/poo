@@ -804,6 +804,40 @@ func TestTheRestoreSendsTheRecordedToolsModeAndReasoning(t *testing.T) {
 	if got := requests[0].ModelInfo.Reasoning.Mode; got != poo.ReasoningEffort {
 		t.Errorf("the restored request's reasoning mode is %q, want %q", got, poo.ReasoningEffort)
 	}
+
+	// The wire spelling is the merged model's own: a Messages endpoint's
+	// effort reads at output_config.effort, and the recorded level
+	// forcing keeps that path — a reasoning_effort here would be a field
+	// the Messages API does not take. The forcing reads the recorded
+	// role, so the session restored here is one that ran with the
+	// Messages endpoint's control.
+	tr2 := scripted([]fakeResponse{{text: "done"}})
+	messages := restoreOptions(t, tr2, &recordingSink{})
+	messages.Model = poo.ModelInfo{
+		Name: "fast", ModelID: "test-model", ContextLimit: 32768,
+		Ops:       []poo.Op{poo.OpChat, poo.OpCompact},
+		Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathMessagesEffort},
+	}
+	createdMessages := header("s2")
+	createdMessages.Roles.Chat = &poo.ModelInfo{
+		Name: "fast", ModelID: "test-model", ContextLimit: 32768,
+		Ops:       []poo.Op{poo.OpChat, poo.OpCompact},
+		Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathMessagesEffort},
+	}
+	createdMessages.ReasoningEffort = "low"
+	sess2, _, err := poo.Restore(messages, []poo.Record{createdMessages})
+	if err != nil {
+		t.Fatalf("restoring the Messages session: %v", err)
+	}
+	t.Cleanup(func() { sess2.Close() })
+	runSession(t, sess2, "again")
+	requests = tr2.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("the restored Messages session made %d requests, want 1", len(requests))
+	}
+	if got := requests[0].ModelInfo.Reasoning.Param; got != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the restored Messages request's reasoning param is %q, want %q", got, poo.ReasoningPathMessagesEffort)
+	}
 }
 
 // TestTheRestoreKeepsTheResolvedControlWhenTheRecordedLevelIsBesideTheList

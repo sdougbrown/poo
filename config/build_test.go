@@ -2784,6 +2784,16 @@ func TestTheLaunchEffortForcingKeepsTheWireSpelling(t *testing.T) {
 	if bare.Reasoning.Param != poo.ReasoningPathEffort {
 		t.Errorf("the bare model's reasoning param is %q, want the chat wire's default", bare.Reasoning.Param)
 	}
+
+	// A toggle-family model keeps nothing of its own switch either: the
+	// effort mode cannot reuse chat_template_kwargs.enable_thinking, so
+	// the forcing spells the chat wire's default.
+	toggled := config.LaunchChatReasoning(resolution, poo.ModelInfo{
+		Reasoning: poo.ReasoningControl{Mode: poo.ReasoningToggle, Param: poo.ReasoningPathToggle},
+	})
+	if toggled.Reasoning.Param != poo.ReasoningPathEffort {
+		t.Errorf("the toggle model's reasoning param is %q, want the chat wire's default", toggled.Reasoning.Param)
+	}
 }
 
 // TestTheCatalogSettingsCarryTheModelFields covers the translation the

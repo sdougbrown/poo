@@ -296,11 +296,15 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// and what stays beside the forcing.
 	if ForcesEffortControl(created.ReasoningEffort) {
 		// The recorded effort level forces the effort control on, the way
-		// a level named at the flag does, and the wire spelling stays the
-		// model's own — see launchChatReasoning for the same rule at
-		// launch. A model with no control of its own gets the chat wire's
-		// spelling.
-		param := opts.Model.Reasoning.Param
+		// a level named at the flag does, and the wire spelling follows
+		// the control the model already carried — see launchChatReasoning
+		// for the same rule at launch: an effort model keeps its path, and
+		// a model with none, or with a control the effort mode cannot
+		// reuse, gets the chat wire's spelling.
+		param := ""
+		if opts.Model.Reasoning.Mode == ReasoningEffort {
+			param = opts.Model.Reasoning.Param
+		}
 		if param == "" {
 			param = ReasoningPathEffort
 		}

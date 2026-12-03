@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -565,6 +566,73 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	}
 	if named2.API != poo.APIChatCompletions {
 		t.Errorf("the API is %q, want the model's own word", named2.API)
+	}
+
+	// The remap answers for the rule's spelling too: a model whose effort
+	// control comes from the glm family rule has the chat wire's spelling
+	// as its curated word, and the Messages API's own spelling replaces
+	// it. The attribution stays with the layer that supplied the
+	// spelling — the remap translates, it does not re-source.
+	reported := catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+		},
+		Models: map[string]catalog.ModelSettings{
+			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", ReasoningLevels: []string{"low", "high", "max"}},
+		},
+	}
+	discovered := catalog.New(catalog.Options{Settings: reported, StateDir: t.TempDir()})
+	if err := discovered.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	discoveredModel, err := discovered.Resolve("gateway/glm-5.3")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if discoveredModel.Reasoning.Mode != poo.ReasoningEffort || discoveredModel.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the discovered model's reasoning is %+v, want effort at the Messages spelling", discoveredModel.Reasoning)
+	}
+	if discoveredModel.Source["reasoning.param"] != catalog.LayerCurated {
+		t.Errorf("the reasoning param comes from %q, want the curated layer", discoveredModel.Source["reasoning.param"])
+	}
+
+	// The probe's own word is re-spelled the same way: a list that
+	// reports effort levels leaves the spelling to the wire, and the
+	// discovery layer is what the remap re-spells for the Messages API.
+	reporting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{{
+				"id": "glm-5.3",
+				"capabilities": map[string]any{
+					"tools":     map[string]any{"supported": true},
+					"reasoning": map[string]any{"effort": []string{"low", "high", "max"}},
+				},
+			}},
+		})
+	}))
+	t.Cleanup(reporting.Close)
+	listed := catalog.New(catalog.Options{Settings: catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"gateway": {Endpoint: reporting.URL + "/v1", API: poo.APIAnthropicMessages},
+		},
+	}, StateDir: t.TempDir()})
+	if err := listed.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	listedModel, err := listed.Resolve("gateway/glm-5.3")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if listedModel.Reasoning.Mode != poo.ReasoningEffort || listedModel.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the listed model's reasoning is %+v, want effort at the Messages spelling", listedModel.Reasoning)
+	}
+	if listedModel.Source["reasoning.param"] != catalog.LayerDiscovery {
+		t.Errorf("the reasoning param comes from %q, want the discovery layer", listedModel.Source["reasoning.param"])
+	}
+	if !slices.Equal(listedModel.ReasoningLevels, []string{"low", "high", "max"}) {
+		t.Errorf("the reasoning levels are %v, want the reported ones", listedModel.ReasoningLevels)
 	}
 
 	// An operator who spells the effort parameter themselves keeps their
@@ -1651,6 +1719,7 @@ func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
 // rule — a model the record never named is usable all the same.
 func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 	var (
+		mu    sync.Mutex
 		paths []string
 		keys  []string
 		props []string
@@ -1658,8 +1727,10 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 	)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v4/models", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		paths = append(paths, r.URL.Path)
 		keys = append(keys, r.Header.Get("Authorization"))
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"object": "list",
@@ -1670,11 +1741,15 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 		})
 	})
 	mux.HandleFunc("/props", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		props = append(props, r.URL.Path)
+		mu.Unlock()
 		http.NotFound(w, r)
 	})
 	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		shows = append(shows, r.URL.Path)
+		mu.Unlock()
 		http.NotFound(w, r)
 	})
 	server := httptest.NewServer(mux)
