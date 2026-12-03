@@ -2,9 +2,11 @@ package poo_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/perm"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -42,6 +44,45 @@ func TestTheExactKeyIsTheCanonicalCall(t *testing.T) {
 	third := s.RepeatCountsFor("r3")
 	if third.Exact != 1 {
 		t.Errorf("the third call's exact count is %d, want 1: other arguments are another key", third.Exact)
+	}
+}
+
+// TestTheModelsRepeatedCallIsStillRefused covers the counter the change
+// must leave alone: three identical model-made calls in a row are still
+// the doom loop's, and the third is refused by the default ask's
+// fallback.
+func TestTheModelsRepeatedCallIsStillRefused(t *testing.T) {
+	policy, err := perm.New(perm.Options{})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	tool := &echoTool{result: "the effect"}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{
+			{CallID: "c1", Name: "echo", Arguments: []byte(`{}`)},
+			{CallID: "c2", Name: "echo", Arguments: []byte(`{}`)},
+			{CallID: "c3", Name: "echo", Arguments: []byte(`{}`)},
+		}},
+		{text: "done"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, tool, sink), poo.WithPolicy(policy))
+	runSession(t, s, "start")
+
+	if got := len(tool.Calls()); got != 2 {
+		t.Errorf("the tool ran %d times, want 2: the third identical call is refused", got)
+	}
+	denied := 0
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Outcome == poo.OutcomeDenied {
+			denied++
+			if !strings.Contains(r.Text, "repeated 3 times") {
+				t.Errorf("the refusal is %q, want the doom loop's count", r.Text)
+			}
+		}
+	}
+	if denied != 1 {
+		t.Errorf("the log holds %d denied results, want 1 (the third call)", denied)
 	}
 }
 

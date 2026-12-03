@@ -7,6 +7,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/codemode/quickjs"
+	"github.com/sdougbrown/poo/perm"
 	toolcodemode "github.com/sdougbrown/poo/tool/codemode"
 )
 
@@ -57,6 +58,46 @@ func codemodeResult(t *testing.T, sink *recordingSink) *poo.ToolResultRecord {
 	}
 	t.Fatal("the log holds no result for the model's codemode call")
 	return nil
+}
+
+// TestACodemodeScriptIsNotStoppedByTheDoomLoop covers the reason nested
+// calls skip the counter: a script that polls the same source ten times
+// runs to completion under the default doom loop, which would otherwise
+// refuse it for doing its job. The model's own codemode call still goes
+// through the policy.
+func TestACodemodeScriptIsNotStoppedByTheDoomLoop(t *testing.T) {
+	policy, err := perm.New(perm.Options{
+		Rules: []perm.Rule{{Tool: "codemode", Action: perm.ActionAllow}},
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	script := `
+const rs = [];
+for (let i = 0; i < 10; i++) {
+  rs.push((await tools.read({path: "/tmp/the-same-path"})).outcome);
+}
+return rs;
+`
+	read := &namedTool{
+		echoTool: echoTool{result: "the file's text", primaryArg: "path"},
+		name:     "read",
+		schema:   json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`),
+	}
+	sink := &recordingSink{}
+	s := quickjsSession(t, script, map[string]poo.Tool{"read": read}, sink, poo.WithPolicy(policy))
+	runSession(t, s, "hello")
+
+	if got := len(read.Calls()); got != 10 {
+		t.Errorf("the read tool ran %d times, want 10 (the doom loop refused the script's polls)", got)
+	}
+	rec := codemodeResult(t, sink)
+	if rec.IsError || rec.Outcome != poo.OutcomeOK {
+		t.Fatalf("the script failed: %s", rec.Text)
+	}
+	if got := strings.Count(rec.Text, `"ok"`); got != 10 {
+		t.Errorf("the script's calls returned %d ok outcomes, want 10: %s", got, rec.Text)
+	}
 }
 
 // TestSubmittedReadsMeetAtARendezvous covers the synchronous submissions

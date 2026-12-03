@@ -299,10 +299,11 @@ func TestNestedCallsShareThePermissionEngine(t *testing.T) {
 	}
 }
 
-// TestNestedCallsCountTowardTheDoomLoop covers the counting: with the
-// threshold at three, the third and fourth of four identical nested
-// calls are refused inside one script, and none of it reaches the model.
-func TestNestedCallsCountTowardTheDoomLoop(t *testing.T) {
+// TestNestedCallsDoNotCountTowardTheDoomLoop covers the exception: a
+// script's calls are bounded by the engine's own limits, so they never
+// join the model's doom-loop counters. Four identical nested calls all
+// run under a policy whose threshold is three.
+func TestNestedCallsDoNotCountTowardTheDoomLoop(t *testing.T) {
 	nest := &nestedTool{script: []string{
 		`reader {"text":"one"}`,
 		`reader {"text":"one"}`,
@@ -315,14 +316,49 @@ func TestNestedCallsCountTowardTheDoomLoop(t *testing.T) {
 		poo.WithPolicy(&nestPolicy{doomAt: 3}))
 	runSession(t, s, "hello")
 
+	if got := len(reader.Calls()); got != 4 {
+		t.Errorf("the reader ran %d times, want 4 (a nested call is not counted)", got)
+	}
 	denied := 0
 	for _, rec := range sink.allRecords() {
 		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Outcome == poo.OutcomeDenied {
 			denied++
 		}
 	}
-	if denied != 2 {
-		t.Errorf("the log holds %d denied results, want 2 (the third and fourth calls)", denied)
+	if denied != 0 {
+		t.Errorf("the log holds %d denied results, want 0 (a nested call is not counted)", denied)
+	}
+}
+
+// TestANestedCallDoesNotSkewTheModelsStreak covers the model's own
+// counting: a nested call between two model-made calls neither joins
+// the streak nor resets it. The nested calls repeat the model's exact
+// call, which would inflate the count, and then make another call of
+// the same tool, which would reset it.
+func TestANestedCallDoesNotSkewTheModelsStreak(t *testing.T) {
+	nest := &nestedTool{script: []string{
+		`echo {"text":"a"}`,
+		`echo {"text":"a"}`,
+		`echo {"text":"a"}`,
+		`echo {"text":"b"}`,
+	}}
+	echo := &echoTool{result: "the effect", primaryArg: "text"}
+	policy := &recordingBeforeTool{name: "policy", decision: poo.Allow()}
+	calls := []poo.ToolCall{
+		{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"a"}`)},
+		{CallID: "c2", Name: "nest", Arguments: []byte(`{}`)},
+		{CallID: "c3", Name: "echo", Arguments: []byte(`{"text":"a"}`)},
+	}
+	opts := testOptions(t, oneCallTurns(calls...), echo, &recordingSink{})
+	opts.Tools["nest"] = nest
+	opts.ToolOrder = []string{"echo", "nest"}
+	s := newTestSession(t, opts, poo.WithPolicy(policy))
+
+	runSession(t, s, "start")
+
+	got := policy.lastCounts()
+	if got.Exact != 2 || got.Near != 2 {
+		t.Errorf("the model's second call has counts %+v, want exact 2 and near 2: the nested calls left the streak alone", got)
 	}
 }
 

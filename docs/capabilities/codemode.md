@@ -1,13 +1,13 @@
 ---
 title: Codemode
-description: Execute model-written QuickJS or Starlark scripts through poo's nested-call seam with full permission, doom-loop, and session-log enforcement.
+description: Execute model-written QuickJS or Starlark scripts through poo's nested-call seam with full permission and session-log enforcement.
 ---
 
 # Codemode
 
 Codemode lets the model write a short script to orchestrate tool calls instead of issuing them one turn at a time. Intermediate tool outputs stay inside the script, and only what the script prints and returns enters the conversation context.
 
-In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s nested-call seam (`poo.NestedCaller`). Every tool call a script makes passes through the same permission engine, doom-loop detector, and session log as a direct call from the model.
+In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s nested-call seam (`poo.NestedCaller`). Every tool call a script makes passes through the same permission engine and session log as a direct call from the model. The doom loop counts only the calls the model makes.
 
 ## How it works
 
@@ -15,7 +15,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 2. `poo` runs the script inside a sandboxed engine (`poo/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
 3. Each tool call the script makes is dispatched through `poo.NestedCaller`:
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`) rather than crashing the run.
-   - **Doom-loop detection:** Repeated identical or near-identical calls inside a script count toward the session's doom-loop thresholds.
+   - **Doom-loop detection:** A script's calls do not count toward the session's doom-loop thresholds; a runaway script is bounded by its own `exec_steps` and timeout instead.
    - **Session logging:** Each nested call is recorded in the [session log](/reference/session-log-v0) with mode `"nested"` and the parent `codemode` call's handle.
    - **Single-level nesting:** A script cannot invoke `codemode` itself.
 4. Nested tool calls keep up to 1,000,000 characters of output internally so the script can filter or summarize large results. Only the script's printed lines and final return value are sent back to the model, bounded by `output_cap_chars` and the session's observation cap.
