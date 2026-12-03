@@ -328,8 +328,10 @@ The `wake` tool is a one-shot timer or file watch that wakes the model with a pa
 - `path` (string): A file to watch. Give it with `pattern`. It is resolved against the working directory; a protected path, or one outside the working directory when reads are restricted, is refused. A file that does not exist yet is watched for its appearance.
 - `pattern` (string): A Go RE2 regular expression matched against the watched file. Give it with `path`.
 - `every_s` (number, optional): Seconds between file polls. Default `5`, minimum `1`.
-- `tail_lines` (integer, optional): Lines of the file in the default payload. Default `20`, maximum `100`.
+- `tail_lines` (integer, optional): Lines of the file in the default payload. Default `20`, maximum `100`; `0` omits the tail.
 - `context` (integer, optional): Lines around each match in the default payload. Default `3`, minimum `0`.
+
+A wake is side-effecting because `then` can change the world. A profile that asks about side-effecting calls asks when the wake is armed, with the command visible; the command does not ask again when it runs.
 
 `path` and `pattern` are given together or not at all, and a wake needs `after_s` or the pair. With both, whichever fires first wins. With a watch and no timer, the watch runs until the job-timeout cap.
 
