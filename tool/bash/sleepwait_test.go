@@ -119,6 +119,9 @@ func TestSleepWaitGuard(t *testing.T) {
 				if !strings.Contains(msg, "end your turn") {
 					t.Errorf("refusal %q does not tell the model to end its turn", msg)
 				}
+				if !strings.Contains(msg, `until_job: "j36"`) {
+					t.Errorf("refusal %q does not point to subscribe_feed timer check-in", msg)
+				}
 				return
 			}
 			if err != nil {

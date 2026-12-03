@@ -29,24 +29,24 @@ func checkSleepWait(command string, runningJobs []string) error {
 		shown := dur.Round(100 * time.Millisecond)
 		if len(runningJobs) == 1 {
 			return poo.InvalidArgsf(
-				"bash: refused leading sleep (%s) while background job %s is running; do not sleep or poll for it. Ending your turn with no tool calls does not finish the session: continue independent work, or end your turn and the job's result will arrive automatically and start your next turn",
-				shown, runningJobs[0],
+				"bash: refused leading sleep (%s) while background job %s is running; do not sleep or poll for it. Ending your turn with no tool calls does not finish the session: continue independent work, or end your turn and the job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+				shown, runningJobs[0], runningJobs[0], runningJobs[0],
 			)
 		}
 		return poo.InvalidArgsf(
-			"bash: refused leading sleep (%s) while background jobs %s are running; do not sleep or poll for them. Ending your turn with no tool calls does not finish the session: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn",
+			"bash: refused leading sleep (%s) while background jobs %s are running; do not sleep or poll for them. Ending your turn with no tool calls does not finish the session: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
 			shown, strings.Join(runningJobs, ", "),
 		)
 	}
 	if isStandaloneNoop(file) {
 		if len(runningJobs) == 1 {
 			return poo.InvalidArgsf(
-				"bash: refused no-op command while background job %s is running; do not stall or poll for it. Ending your turn with no tool calls does not finish or exit the session: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn",
-				runningJobs[0], runningJobs[0],
+				"bash: refused no-op command while background job %s is running; do not stall or poll for it. Ending your turn with no tool calls does not finish or exit the session: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+				runningJobs[0], runningJobs[0], runningJobs[0], runningJobs[0],
 			)
 		}
 		return poo.InvalidArgsf(
-			"bash: refused no-op command while background jobs %s are running; do not stall or poll for them. Ending your turn with no tool calls does not finish or exit the session: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn",
+			"bash: refused no-op command while background jobs %s are running; do not stall or poll for them. Ending your turn with no tool calls does not finish or exit the session: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
 			strings.Join(runningJobs, ", "),
 		)
 	}
