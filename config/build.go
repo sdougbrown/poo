@@ -1841,8 +1841,7 @@ func feedFilterQuestion(filter *feed.Filter) string {
 }
 
 func (r *Runtime) feedFilterStage(ctx context.Context, io poo.FeedIO, spec feed.Spec) (func(scope, name string) (string, error), func(string, string, *poo.FeedImage, json.RawMessage) error) {
-	session := exec.ScopedResolver(io.SessionID, io.Scope)
-	return session, filterEmitter(ctx, io, spec, r.executor, exec.Lookup(r.Env), session)
+	return newFeedWiring(r).stage(ctx, io, spec)
 }
 
 // missingMCPServerWarning is what the build says when a profile selects a
@@ -3016,6 +3015,79 @@ func (r *Runtime) addElevatedTools(opts BuildOptions, toolOptions ToolOptions, t
 	return tools, order
 }
 
+// feedWiring is the session's half of a manifest feed's runner.
+//
+// A manifest's feed runs the way the session's other commands do: through
+// the executor the settings name, with the session's scrubbed environment
+// behind the manifest's own entries, and beside the session whose values
+// its `session:` and `scope:` references resolve to. The model target and
+// the view target run the same manifest process, so both take this half
+// from one place: a change to how the session supplies it reaches a view
+// feed and a model feed alike, and the two cannot resolve a reference
+// differently.
+type feedWiring struct {
+	// executor is the executor the feed's command runs through.
+	executor exec.Executor
+	// lookup resolves a manifest's `env:NAME` reference against the
+	// session's scrubbed environment.
+	lookup func(string) (string, bool)
+}
+
+// newFeedWiring returns the wiring the session's executor and environment
+// make.
+//
+// The wiring holds the executor as given, possibly nil, and each caller
+// accounts for that itself: the model-feed build fails earlier when the
+// session has no executor, the pre-faulted view feeds name the missing
+// executor and run no process, and a resource feed defers the missing
+// executor to its attempt.
+func newFeedWiring(r *Runtime) feedWiring {
+	return feedWiring{executor: r.executor, lookup: exec.Lookup(r.Env)}
+}
+
+// feedSpec maps the manifest entry's fields onto the core's spec.
+//
+// The name, the description and the restart policy are the manifest's own,
+// whatever the feed targets. A target adds the rest, because what a feed
+// produces and who reads it are the target's to fix.
+func (w feedWiring) feedSpec(spec feed.Spec) poo.FeedSpec {
+	return poo.FeedSpec{
+		Name:        spec.Name,
+		Description: spec.Description,
+		Restart:     spec.Restart,
+	}
+}
+
+// run returns the runner for one attempt of a message feed's command.
+func (w feedWiring) run(spec feed.Spec) feed.Run {
+	return feed.Runner(spec, w.executor, w.lookup)
+}
+
+// stateRun returns the runner for one attempt of a state feed's command.
+func (w feedWiring) stateRun(spec feed.Spec) feed.StateRun {
+	return feed.StateRunner(spec, w.executor, w.lookup)
+}
+
+// resolver returns the resolver for one attempt's scoped references.
+//
+// It carries the session's own values and the ones the subscription named,
+// so a manifest's `session:id` and `scope:NAME` references both resolve
+// beside the session the instance runs beside.
+func (w feedWiring) resolver(io poo.FeedIO) func(scope, name string) (string, error) {
+	return exec.ScopedResolver(io.SessionID, io.Scope)
+}
+
+// stage returns one attempt's resolver and the delivery wrapper its
+// manifest asks for.
+//
+// The wrapper is built over the resolver, so a filter resolves the feed's
+// own entries through the same resolver the feed's command does, and the
+// filter reaches what the feed reaches.
+func (w feedWiring) stage(ctx context.Context, io poo.FeedIO, spec feed.Spec) (func(scope, name string) (string, error), func(string, string, *poo.FeedImage, json.RawMessage) error) {
+	session := w.resolver(io)
+	return session, filterEmitter(ctx, io, spec, w.executor, w.lookup, session)
+}
+
 // resolveFeedRuns builds the feeds the session runs.
 //
 // A feed is a command of the session's own, so it runs the way the
@@ -3031,7 +3103,7 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 	// session resolves above is the one the feed's command runs through:
 	// the binary that reaches here with no executor has already failed
 	// there.
-	lookup := exec.Lookup(r.Env)
+	wiring := newFeedWiring(r)
 	core := r.coreFeedSpecs()
 	specs := make([]poo.FeedSpec, 0, r.Feeds.Len()+len(core))
 	for _, spec := range r.Feeds.Specs() {
@@ -3047,54 +3119,44 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 				Err:     err,
 			}
 		}
-		run := feed.Runner(spec, r.executor, lookup)
+		run := wiring.run(spec)
 		filterQuestion := ""
 		if spec.Filter != nil {
 			filterQuestion = spec.Filter.Question
 		}
-		specs = append(specs, poo.FeedSpec{
-			Name:        spec.Name,
-			Description: spec.Description,
-			Kind:        spec.Kind,
-			Target:      slices.Clone(spec.Target),
-			Restart:     spec.Restart,
-			OnIdle:      onIdle,
-			MaxPending:  spec.MaxPending,
-			Optional:    spec.Optional,
-			Scope:       scopeFields(spec.Scope),
-			// A feed's filter is one of the two kinds, and the core
-			// refuses a filter prompt on a feed whose manifest runs the
-			// script kind. The question is carried beside it, so a
-			// subscription that replaces the operator's question is
-			// reported as one.
-			ScriptFilter:   spec.Filter.Script(),
-			FilterQuestion: filterQuestion,
-			// The session hands its own working directory to the run
-			// it calls, so a session created in another directory
-			// than the build's runs its feed there.
-			Run: func(ctx context.Context, io poo.FeedIO) error {
-				// The scoped resolver carries the session's own values and
-				// the ones the subscription named, so a manifest's
-				// `session:id` and `scope:NAME` references both resolve
-				// beside the session the instance runs beside. A filter
-				// resolves the feed's own entries through it, so the
-				// filter reaches what the feed reaches.
-				session := exec.ScopedResolver(io.SessionID, io.Scope)
-				emit := filterEmitter(ctx, io, spec, r.executor, lookup, session)
-				// The feed package's image is the envelope's own shape;
-				// the session's is the seam's. The two differ in the
-				// JSON tags alone: a field added to one is added to the
-				// other, and copied here. A nil image is a text-only
-				// message — the conversion would name an image with no
-				// path — so it passes through as nil.
-				return run(ctx, io.Dir, session, func(from, text string, image *feed.Image) error {
-					if image == nil {
-						return emit(from, text, nil, nil)
-					}
-					return emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, nil)
-				}, io.Log)
-			},
-		})
+		out := wiring.feedSpec(spec)
+		out.Kind = spec.Kind
+		out.Target = slices.Clone(spec.Target)
+		out.OnIdle = onIdle
+		out.MaxPending = spec.MaxPending
+		out.Optional = spec.Optional
+		out.Scope = scopeFields(spec.Scope)
+		// A feed's filter is one of the two kinds, and the core
+		// refuses a filter prompt on a feed whose manifest runs the
+		// script kind. The question is carried beside it, so a
+		// subscription that replaces the operator's question is
+		// reported as one.
+		out.ScriptFilter = spec.Filter.Script()
+		out.FilterQuestion = filterQuestion
+		// The session hands its own working directory to the run
+		// it calls, so a session created in another directory
+		// than the build's runs its feed there.
+		out.Run = func(ctx context.Context, io poo.FeedIO) error {
+			session, emit := wiring.stage(ctx, io, spec)
+			// The feed package's image is the envelope's own shape;
+			// the session's is the seam's. The two differ in the
+			// JSON tags alone: a field added to one is added to the
+			// other, and copied here. A nil image is a text-only
+			// message — the conversion would name an image with no
+			// path — so it passes through as nil.
+			return run(ctx, io.Dir, session, func(from, text string, image *feed.Image) error {
+				if image == nil {
+					return emit(from, text, nil, nil)
+				}
+				return emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, nil)
+			}, io.Log)
+		}
+		specs = append(specs, out)
 	}
 	// The core's own feeds carry their own runners, so they need neither
 	// the executor nor a manifest path.
@@ -3114,41 +3176,31 @@ func (r *Runtime) ViewFeedsOption(liveState bool) poo.Option {
 	if !liveState || r.Feeds == nil {
 		return func(*poo.Options) {}
 	}
+	wiring := newFeedWiring(r)
 	var specs []poo.FeedSpec
-	lookup := exec.Lookup(r.Env)
 	for _, spec := range r.Feeds.Specs() {
 		if !spec.IsStateView() {
 			continue
 		}
+		out := wiring.feedSpec(spec)
+		out.Kind = poo.FeedKindState
+		out.Target = []string{poo.FeedTargetView}
 		if r.executor == nil {
 			errMsg := r.viewExecutorErr
 			if errMsg == "" {
 				errMsg = "this binary links no executor"
 			}
-			specs = append(specs, poo.FeedSpec{
-				Name:        spec.Name,
-				Description: spec.Description,
-				Kind:        poo.FeedKindState,
-				Target:      []string{poo.FeedTargetView},
-				Restart:     spec.Restart,
-				FaultError:  errMsg,
-			})
+			out.FaultError = errMsg
+			specs = append(specs, out)
 			continue
 		}
-		run := feed.StateRunner(spec, r.executor, lookup)
-		specs = append(specs, poo.FeedSpec{
-			Name:        spec.Name,
-			Description: spec.Description,
-			Kind:        poo.FeedKindState,
-			Target:      []string{poo.FeedTargetView},
-			Restart:     spec.Restart,
-			Run: func(ctx context.Context, io poo.FeedIO) error {
-				session := exec.ScopedResolver(io.SessionID, io.Scope)
-				return run(ctx, io.Dir, session, func(data json.RawMessage) error {
-					return io.Emit("", "", nil, data)
-				}, io.Log)
-			},
-		})
+		run := wiring.stateRun(spec)
+		out.Run = func(ctx context.Context, io poo.FeedIO) error {
+			return run(ctx, io.Dir, wiring.resolver(io), func(data json.RawMessage) error {
+				return io.Emit("", "", nil, data)
+			}, io.Log)
+		}
+		specs = append(specs, out)
 	}
 	if len(specs) == 0 {
 		return func(*poo.Options) {}
