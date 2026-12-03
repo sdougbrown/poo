@@ -74,8 +74,8 @@ func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	if got := runtime.EndpointKey(chat); got != "zai_sk_test" {
 		t.Errorf("the chat key is %q, want the stored credential", got)
 	}
-	if !catalogEndpoint(t, settings, "zai").SkipProbe {
-		t.Error("the zai endpoint is probed, want the record to be the word on what the plan serves")
+	if catalogEndpoint(t, settings, "zai").SkipProbe {
+		t.Error("the zai endpoint is not probed, want the plan key to read the plan's list")
 	}
 }
 
@@ -140,6 +140,9 @@ func TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols(t *testing.T) {
 	}
 	if got := responsesRuntime.EndpointKey(responses); got != "zai_sk_test" {
 		t.Errorf("the key is %q, want the one credential all three endpoints read", got)
+	}
+	if !catalogEndpoint(t, responsesSettings, "zai-responses").SkipProbe {
+		t.Error("the zai-responses endpoint is probed, want it unprobed: its list speaks a shape the probe does not read")
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1600,6 +1601,84 @@ func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
 	// A level the model declares passes the reasoning check.
 	if err := flash.CheckReasoning("max"); err != nil {
 		t.Errorf("the level max was refused: %v", err)
+	}
+}
+
+// TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule covers a base that
+// names its own version, the way Z.ai's coding plan names v4: the probe
+// asks that version itself rather than appending v1 to it, and it carries
+// the endpoint's credential, because the plan's list answers only to a
+// key. The GLM ids the list reports come back dressed in the family
+// rule — a model the record never named is usable all the same.
+func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
+	var (
+		paths []string
+		keys  []string
+	)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v4/models", func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		keys = append(keys, r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"object": "list",
+			"data": []map[string]any{
+				{"id": "glm-5.4", "context_length": 1000000, "max_completion_tokens": 128000},
+				{"id": "glm-9.9-future"},
+			},
+		})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"zai": {Endpoint: server.URL + "/v4"},
+			},
+		},
+		EndpointKey: func(name string, credential catalog.Credential) string { return "sk-plan" },
+		StateDir:    t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/v4/models" {
+		t.Errorf("the probe asked %v, want the base's own version", paths)
+	}
+	if len(keys) != 1 || keys[0] != "Bearer sk-plan" {
+		t.Errorf("the probe sent %q, want the endpoint's credential", keys)
+	}
+
+	flagship, err := c.Resolve("zai/glm-5.4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if flagship.ContextLimit != 1000000 || flagship.MaxOutput != 128000 {
+		t.Errorf("the limits are %d/%d, want the reported 1000000/128000", flagship.ContextLimit, flagship.MaxOutput)
+	}
+	if flagship.Reasoning.Mode != poo.ReasoningEffort || !slices.Equal(flagship.ReasoningLevels, []string{"low", "high", "max"}) {
+		t.Errorf("the reasoning is %+v at %v, want the effort parameter at low, high and max", flagship.Reasoning, flagship.ReasoningLevels)
+	}
+	if flagship.Tools.Mode != poo.ToolsNative {
+		t.Errorf("the tools mode is %q, want native", flagship.Tools.Mode)
+	}
+
+	// A GLM the record never named is dressed by the family rule alone:
+	// it resolves, it serves chat, and it thinks at the levels the
+	// family knows.
+	future, err := c.Resolve("zai/glm-9.9-future")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if !future.HasOp(poo.OpChat) {
+		t.Errorf("the model serves %v, want the chat op", future.Ops)
+	}
+	if future.Reasoning.Mode != poo.ReasoningEffort || !slices.Equal(future.ReasoningLevels, []string{"low", "high", "max"}) {
+		t.Errorf("the reasoning is %+v at %v, want the family's effort levels", future.Reasoning, future.ReasoningLevels)
+	}
+	if future.Source["reasoning.mode"] != catalog.LayerCurated {
+		t.Errorf("the reasoning mode comes from %q, want the curated family rule", future.Source["reasoning.mode"])
 	}
 }
 

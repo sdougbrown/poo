@@ -215,6 +215,10 @@ func (c *Catalog) applyDiscovery(found *discovery) {
 					endpoint: endpoint,
 					modelID:  id,
 				}
+				// A discovered model is dressed by the family rule its id
+				// matches, the way a declared one is: the list says which
+				// models exist, and the curated layer says what they are.
+				e.curated, e.notes = c.curated.forModel(id)
 				c.entries[name] = e
 				c.modelIndex[modelRef{endpoint: endpoint, modelID: id}] = e
 			}
@@ -922,12 +926,31 @@ func isNotFound(err error) bool {
 }
 
 // openAIBase returns the OpenAI-compatible base of an endpoint.
+//
+// A base that ends in a versioned segment keeps it: the version is the
+// endpoint's own word, and appending another would name a path the
+// endpoint does not serve.
 func openAIBase(baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
-	if strings.HasSuffix(trimmed, "/v1") {
+	segment := trimmed[strings.LastIndexByte(trimmed, '/')+1:]
+	if isVersionSegment(segment) {
 		return trimmed
 	}
 	return trimmed + "/v1"
+}
+
+// isVersionSegment reports whether a path segment names an API version,
+// the way /v1 and /v4 do.
+func isVersionSegment(segment string) bool {
+	if len(segment) < 2 || segment[0] != 'v' {
+		return false
+	}
+	for _, digit := range segment[1:] {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // serverRoot returns the root of an endpoint, without its OpenAI-

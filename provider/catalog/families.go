@@ -105,6 +105,24 @@ var families = []family{
 			"transport never sends one, and the effort levels are the only way to ask " +
 			"for less reasoning.",
 	},
+	{
+		name:  "glm",
+		match: hasPrefix("glm"),
+		describe: func(info *poo.ModelInfo) {
+			info.Ops = []poo.Op{poo.OpChat}
+			info.Tools = poo.ToolCalling{Mode: poo.ToolsNative, TextFormat: "auto"}
+			info.Reasoning = poo.ReasoningControl{
+				Mode:  poo.ReasoningEffort,
+				Param: poo.ReasoningPathEffort,
+			}
+			info.ReasoningLevels = []string{"low", "high", "max"}
+			info.Temperature = poo.TempFree
+		},
+		note: "glm streams its reasoning as text the transport keeps apart " +
+			"from the answer, and the thinking depth is the effort parameter " +
+			"whose levels are low, high and max; the temperature is free " +
+			"within the API's own range.",
+	},
 }
 
 // hasPrefix returns a matcher for the model ids that start with a
