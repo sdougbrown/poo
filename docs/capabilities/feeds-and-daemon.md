@@ -80,6 +80,8 @@ View-feed rules:
 
 Feed manifests are JSON, YAML (`.yaml`/`.yml`), or TOML (`.toml`) files loaded from `feeds.paths`, `$XDG_CONFIG_HOME/poo/feeds/` (unless disabled), `POO_FEEDS_PATH`, and `--feeds-path`.
 
+A feed manifest may also come from a command. `feeds.commands` names one bare argv per entry. Each command prints a feed manifest in JSON when the session is built. The manifest is checked exactly as a file's is, and a failure names the command. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
+
 ```json
 {
   "version": 1,
@@ -275,7 +277,8 @@ A command filter runs an external command once per source record, transforming o
 ## Profile feed declarations and `feeds.defaults`
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
-- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths` and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+- **`profiles.<name>.feeds_commands`**: the commands whose output is this profile's feed manifests. An omitted key inherits the base chain's list, then `feeds.commands`; `[]` runs none; a list replaces the inherited one whole. Commands decide what loads, the way `feeds.paths` does.
+- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths`, `feeds.commands`, and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 ## `poo daemon`
 

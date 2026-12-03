@@ -1306,6 +1306,8 @@ profiles:
 | `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning rather than failing the session; a loaded state/view feed does not answer it. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
+| `cli_registry_commands` | list of argv lists | Commands whose stdout is this profile's registry manifests. Omitting it inherits the base chain's list, then `cli_registry.commands`. An explicit `[]` runs none; a list replaces the inherited one whole. |
+| `feeds_commands` | list of argv lists | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
 | `mcp_defaults` | bool | Overrides `mcp.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `mcp_servers` | list of strings | [MCP servers](/capabilities/mcp-servers) this profile's sessions start, by server name; adds to the base's selection (deduplicated, first-appearance order). `mcp.paths` still controls which manifests load; a selected server that is not loaded is skipped with a warning, and no server starts without a selection. |
 | `hooks` | list of strings | [Decision hooks](/capabilities/decision-hooks) this profile runs, by name; adds to the base's chain (deduplicated, first-appearance order). A name the settings do not declare fails the build. |
@@ -1552,6 +1554,8 @@ View-feed rules:
 
 Feed manifests are JSON, YAML (`.yaml`/`.yml`), or TOML (`.toml`) files loaded from `feeds.paths`, `$XDG_CONFIG_HOME/poo/feeds/` (unless disabled), `POO_FEEDS_PATH`, and `--feeds-path`.
 
+A feed manifest may also come from a command. `feeds.commands` names one bare argv per entry. Each command prints a feed manifest in JSON when the session is built. The manifest is checked exactly as a file's is, and a failure names the command. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
+
 ```json
 {
   "version": 1,
@@ -1747,7 +1751,8 @@ A command filter runs an external command once per source record, transforming o
 ## Profile feed declarations and `feeds.defaults`
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
-- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths` and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+- **`profiles.<name>.feeds_commands`**: the commands whose output is this profile's feed manifests. An omitted key inherits the base chain's list, then `feeds.commands`; `[]` runs none; a list replaces the inherited one whole. Commands decide what loads, the way `feeds.paths` does.
+- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths`, `feeds.commands`, and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 ## `poo daemon`
 
@@ -2516,10 +2521,11 @@ Separate-value flag bindings (`style: "space"`) reject values that start with `-
 
 ## Manifest discovery and `cli_registry.defaults`
 
-`poo` loads manifests from two sources, in order:
+`poo` loads manifests from three sources, in order:
 
 1. **Default user directory**: `$XDG_CONFIG_HOME/poo/cli-registry/` (typically `~/.config/poo/cli-registry/`). A missing directory is ignored.
 2. **Configured paths**: `cli_registry.paths` in settings, plus any paths added by `POO_CLI_REGISTRY_PATH` (OS path-list separated) or repeatable `--cli-registry-path` flags on `poo run`, `poo serve`, and `poo prompt`.
+3. **Commands**: `cli_registry.commands`, one bare argv per entry. Each command prints a registry manifest in JSON when the session is built. A non-zero exit, or a manifest that does not load, fails the build and names the command.
 
 Relative paths in `cli_registry.paths` resolve against the working directory; paths starting with `~/` resolve under the home directory. Duplicate tool names across two manifests fail the load and name both files.
 
@@ -2528,8 +2534,12 @@ cli_registry:
   paths:
     - ./tools/registry
     - ~/shared-manifests/git.json
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
   defaults: true   # default; set false to ignore ~/.config/poo/cli-registry/
 ```
+
+A profile's own `cli_registry_commands` replaces the list. An omitted key inherits the base chain's list, then `cli_registry.commands`; `[]` runs none. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
 
 To isolate a project, binary, or test from ambient user manifests, set `cli_registry.defaults: false`. A profile can override that setting with `cli_registry_defaults`:
 
@@ -5184,6 +5194,8 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.feeds` | `string[]` | Inherits base | Feed manifest names this profile requires. Appends to the base profile's list (deduplicated). Unloaded feeds warn and are skipped. |
 | `profiles.<name>.feeds_defaults` | `bool` | Inherits `feeds.defaults` | Overrides whether poo's default `feeds` directory loads for sessions under this profile. |
 | `profiles.<name>.cli_registry_defaults` | `bool` | Inherits `cli_registry.defaults` | Overrides whether poo's default `cli-registry` directory loads for sessions under this profile. |
+| `profiles.<name>.cli_registry_commands` | `string[][]` | Inherits base, then `cli_registry.commands` | Commands whose stdout is this profile's registry manifests. Omitted inherits the nearest base's list, then the top-level one. An explicit `[]` runs none; a list replaces the inherited one whole. |
+| `profiles.<name>.feeds_commands` | `string[][]` | Inherits base, then `feeds.commands` | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
 | `profiles.<name>.prompt_file` | `string` | Empty | File whose text replaces the profile's prompt section. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append_file` | `string` | Empty | File whose text appends to the profile's prompt section. Mutually exclusive with `prompt_append`. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append` | `string` | Empty | Inline text appended to the profile's prompt section. Mutually exclusive with `prompt_append_file`. |
@@ -5619,13 +5631,21 @@ Legacy alias: `cliregistry`.
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `cli_registry.paths` | `string[]` | Empty | Registry directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
+| `cli_registry.commands` | `string[][]` | Empty | Commands whose stdout is a registry manifest in JSON, one bare argv per entry, run in order when the session is built. A non-zero exit or an unloadable manifest fails the build and names the command. |
 | `cli_registry.defaults` | `bool` | `true` | Load manifests from poo's default `cli-registry` directory under the user config directory. Set `false` to isolate. |
+
+```yaml
+cli_registry:
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
+```
 
 ### `feeds`
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
+| `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
 
 ### `mcp`
@@ -5850,8 +5870,8 @@ When `POO_BUILTIN_MODELS` is set, poo always reads and validates that file even 
 | **Duplicate keys** | Rejected | Rejected | Rejected everywhere in file |
 | **Duplicate names across files** | Load error (names both files) | Load error (names both files) | Load error for duplicate server names or resource feed names |
 | **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` |
-| **Settings keys** | `feeds.paths`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` |
-| **Profile override** | `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults` |
+| **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` |
+| **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults` |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` |
 | **Activation** | Always-on feeds start automatically; `optional: true` starts via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Declared only; started only when named in `profiles.<name>.mcp_servers` |
@@ -5867,6 +5887,7 @@ For each manifest kind, `poo` discovers files from:
 2. Paths listed in `<kind>.paths` in settings.
 3. Paths from `POO_FEEDS_PATH`, `POO_CLI_REGISTRY_PATH`, or `POO_MCP_PATH` (OS path-list separated; scrubbed from child processes).
 4. Repeatable CLI flags: `--feeds-path`, `--cli-registry-path`, `--mcp-path`.
+5. Commands listed in `<kind>.commands` in settings. Only feeds and `cli_registry` take commands.
 
 Discovery rules:
 
@@ -5874,6 +5895,37 @@ Discovery rules:
 - Paths starting with `~/` resolve under the user's home directory. Relative paths resolve against the binary's working directory (where the process starts), not a per-session working directory.
 - Every path may be a file or a directory. Discovered files are deduplicated and sorted deterministically.
 - Loading is all-or-nothing: a schema error, duplicate name, or missing explicit path fails the build and names the offending file.
+
+## Commands as manifest sources
+
+A feed or registry manifest may also come from a command's standard output. The settings name one bare argv per entry under `<kind>.commands`.
+
+```yaml
+cli_registry:
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
+feeds:
+  commands:
+    - [teamctl, feeds, print, --format=json]
+```
+
+A command runs once, when the session is built, in the order the settings name it. It runs beside the manifests the paths hold. Its output is a manifest in JSON, checked exactly as a file is. The same schema, reference rules and duplicate-name rule apply to every source. Standard input is not connected and the host environment is inherited. There is no timeout: a source that stalls stalls the build.
+
+A failure names the command by its own argv, as `command: <argv>`:
+
+- A non-zero exit fails the build with the command's stderr.
+- Output that is not a manifest fails the build.
+- A name another source already defines fails the build and names both sources.
+
+A command's manifest is only loaded. Nothing starts a feed early, and its `session:id`, `env:` and `scope:` references resolve when the session runs, as a file's do. See [Feed manifests](#feed-manifests).
+
+A profile's list replaces the top-level one whole, the way permission rules do:
+
+| Profile key | Effect |
+|---|---|
+| *(omitted)* | Inherits the nearest `base` that names one, then `<kind>.commands`. |
+| `[]` | Runs no command. |
+| A list | Replaces the inherited commands whole. |
 
 ## `*.defaults` and profile interaction
 

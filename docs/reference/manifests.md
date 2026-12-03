@@ -18,8 +18,8 @@ description: Side-by-side schema reference for feeds, cli_registry, and mcp.json
 | **Duplicate keys** | Rejected | Rejected | Rejected everywhere in file |
 | **Duplicate names across files** | Load error (names both files) | Load error (names both files) | Load error for duplicate server names or resource feed names |
 | **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` |
-| **Settings keys** | `feeds.paths`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` |
-| **Profile override** | `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults` |
+| **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` |
+| **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults` |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` |
 | **Activation** | Always-on feeds start automatically; `optional: true` starts via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Declared only; started only when named in `profiles.<name>.mcp_servers` |
@@ -35,6 +35,7 @@ For each manifest kind, `poo` discovers files from:
 2. Paths listed in `<kind>.paths` in settings.
 3. Paths from `POO_FEEDS_PATH`, `POO_CLI_REGISTRY_PATH`, or `POO_MCP_PATH` (OS path-list separated; scrubbed from child processes).
 4. Repeatable CLI flags: `--feeds-path`, `--cli-registry-path`, `--mcp-path`.
+5. Commands listed in `<kind>.commands` in settings. Only feeds and `cli_registry` take commands.
 
 Discovery rules:
 
@@ -42,6 +43,37 @@ Discovery rules:
 - Paths starting with `~/` resolve under the user's home directory. Relative paths resolve against the binary's working directory (where the process starts), not a per-session working directory.
 - Every path may be a file or a directory. Discovered files are deduplicated and sorted deterministically.
 - Loading is all-or-nothing: a schema error, duplicate name, or missing explicit path fails the build and names the offending file.
+
+## Commands as manifest sources
+
+A feed or registry manifest may also come from a command's standard output. The settings name one bare argv per entry under `<kind>.commands`.
+
+```yaml
+cli_registry:
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
+feeds:
+  commands:
+    - [teamctl, feeds, print, --format=json]
+```
+
+A command runs once, when the session is built, in the order the settings name it. It runs beside the manifests the paths hold. Its output is a manifest in JSON, checked exactly as a file is. The same schema, reference rules and duplicate-name rule apply to every source. Standard input is not connected and the host environment is inherited. There is no timeout: a source that stalls stalls the build.
+
+A failure names the command by its own argv, as `command: <argv>`:
+
+- A non-zero exit fails the build with the command's stderr.
+- Output that is not a manifest fails the build.
+- A name another source already defines fails the build and names both sources.
+
+A command's manifest is only loaded. Nothing starts a feed early, and its `session:id`, `env:` and `scope:` references resolve when the session runs, as a file's do. See [Feed manifests](#feed-manifests).
+
+A profile's list replaces the top-level one whole, the way permission rules do:
+
+| Profile key | Effect |
+|---|---|
+| *(omitted)* | Inherits the nearest `base` that names one, then `<kind>.commands`. |
+| `[]` | Runs no command. |
+| A list | Replaces the inherited commands whole. |
 
 ## `*.defaults` and profile interaction
 
