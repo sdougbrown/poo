@@ -397,7 +397,7 @@ type ProfilePermission struct {
 	Unmatched *string `json:"unmatched,omitempty"`
 	// Rules are the profile's permission rules, in order. The first match
 	// wins. Nil inherits the nearest defining ancestor, then the top-level
-	// permission.rules, then the linked profile's default. An explicit
+	// permission.rules. An explicit
 	// empty list replaces the inherited rules with none; rules never
 	// concatenate across a profile boundary.
 	Rules []Rule `json:"rules,omitzero"`

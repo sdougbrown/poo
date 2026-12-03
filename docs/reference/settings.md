@@ -381,7 +381,7 @@ See [Permissions & Safety](/operations/permissions-and-safety).
 | `permission.decide.timeout_ms` | `int` | `1500` | Per-call timeout for the `decide` asker, in milliseconds. Minimum `1`. Requires `roles.decider`. |
 | `permission.rules` | `object[]` | Empty | Ordered permission rules; first match wins. See table below. A named profile may replace the list with its own. |
 
-Named profiles may override `permission.unmatched` and `permission.rules`. Each field inherits separately from the nearest defining profile, then from the top-level setting, then from the linked profile's default. A profile's rules replace the inherited list whole. The top-level rules are defaults, not a policy floor: they do not apply under a profile that states its own rules, even `[]`. Askers, fallback, doom loop, executor, and protected paths stay global.
+Named profiles may override `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level settings. If neither sets `unmatched`, the linked profile supplies its default. Top-level rules do not apply if a profile lists its own rules, even `[]`. Askers, fallback, doom loop, executor, and protected paths stay global.
 
 ### `permission.rules[]`
 

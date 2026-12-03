@@ -2974,9 +2974,8 @@ func onIdleOf(value string) (poo.OnIdle, error) {
 
 // resolvePolicy builds the permission policy and its asker chain.
 //
-// The rules and the unmatched action come from the profile chain, then
-// the top-level settings, then the linked profile's default. The
-// command line's unmatched action has the last word. The asker chain is
+// Rules come from the profile chain or the top-level settings. The
+// profile already carries the resolved unmatched action. The asker chain is
 // the one the settings name, or the one the binary asks by default. The
 // decide asker needs a decider model, so a chain that names it without
 // one is a failure.

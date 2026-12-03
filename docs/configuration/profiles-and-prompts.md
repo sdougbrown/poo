@@ -86,7 +86,7 @@ The hooks chain grows down the inheritance line: a profile runs its base's hooks
 
 ### Profile permissions
 
-`permission.unmatched` and `permission.rules` may be set on a named profile. Each field inherits separately: the nearest defining profile wins, then the top-level `permission` setting, then the linked profile's default. A profile's rules replace the inherited list whole. The top-level rules are defaults, not a policy floor. They do not apply under a profile that states its own rules, even `[]`. Rules never concatenate.
+`permission.unmatched` and `permission.rules` inherit independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default. A profile's rules replace the entire inherited list. Top-level rules do not apply if a profile lists its own rules, even `[]`.
 
 ```yaml
 permission:

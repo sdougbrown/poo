@@ -72,7 +72,7 @@ For tools whose primary argument is an absolute `http` or `https` URL (such as `
 
 ## Profile-Scoped Permissions
 
-A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched` and `permission.rules`. Each field inherits separately from the nearest defining profile, then from the top-level `permission` setting, then from the linked profile's default.
+A named [profile](/configuration/profiles-and-prompts) may set `permission.unmatched` and `permission.rules`. Each field inherits independently from the nearest defining profile, then from the top-level `permission` settings. If neither sets `unmatched`, the linked profile supplies its default.
 
 ```yaml
 profiles:
