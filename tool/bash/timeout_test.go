@@ -1,8 +1,11 @@
 package bash
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
+
+	"github.com/sdougbrown/poo"
 )
 
 // TestResolveTimeout covers the bound a call runs under: a call's own
@@ -56,5 +59,54 @@ func TestRequestedTimeout(t *testing.T) {
 	}
 	if got := requestedTimeout(nil); got != 0 {
 		t.Errorf("no timeout requested = %v, want 0", got)
+	}
+}
+
+// TestRequestedJobTimeout covers the job ask: the same argument, with
+// the job ceiling instead of the foreground one, so a call that asks
+// for hours keeps them up to poo.MaxJobTimeout.
+func TestRequestedJobTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ms   float64
+		want time.Duration
+	}{
+		{"two hours", float64((2 * time.Hour).Milliseconds()), 2 * time.Hour},
+		{"past the foreground ceiling", 900000, 15 * time.Minute},
+		{"past the job ceiling", float64((poo.MaxJobTimeout + time.Hour).Milliseconds()), poo.MaxJobTimeout},
+		{"huge", 1e100, poo.MaxJobTimeout},
+		{"zero", 0, 0},
+		{"negative", -1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := tc.ms
+			if got := requestedJobTimeout(&v); got != tc.want {
+				t.Errorf("requested = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if got := requestedJobTimeout(nil); got != 0 {
+		t.Errorf("no timeout requested = %v, want 0", got)
+	}
+}
+
+// TestJobTimeoutIsTheCallsAsk covers the interface the core reads: a
+// prepared call reports its job ask, and a call that asked for none
+// reports zero.
+func TestJobTimeoutIsTheCallsAsk(t *testing.T) {
+	tool := New()
+	asked, err := tool.Prepare(json.RawMessage(`{"command": "true", "timeout": 7200000}`), poo.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if got := tool.JobTimeout(asked, poo.ToolSettings{}); got != 2*time.Hour {
+		t.Errorf("job timeout = %v, want 2h", got)
+	}
+	plain, err := tool.Prepare(json.RawMessage(`{"command": "true"}`), poo.PrepareEnv{})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if got := tool.JobTimeout(plain, poo.ToolSettings{}); got != 0 {
+		t.Errorf("job timeout = %v, want 0", got)
 	}
 }

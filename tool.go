@@ -377,6 +377,16 @@ type ForegroundTimeouter interface {
 	ForegroundTimeout(prepared Prepared, settings ToolSettings) time.Duration
 }
 
+// JobTimeouter is optionally implemented by a backgroundable tool that
+// knows the job timeout a call asked for. A job's bound is the longer of
+// the session's job timeout and the call's ask, capped at MaxJobTimeout:
+// an ask extends a job, and never shortens the operator's bound.
+type JobTimeouter interface {
+	// JobTimeout returns the bound the call asked for, or zero when it
+	// asked for none.
+	JobTimeout(prepared Prepared, settings ToolSettings) time.Duration
+}
+
 // ErrInvalidArgs marks a validation failure. It is recoverable: the model
 // sees the message and may correct the call.
 type ErrInvalidArgs struct {
