@@ -287,6 +287,10 @@ type jobState struct {
 	done chan struct{}
 	// ended reports that the job has a job.ended record.
 	ended bool
+	// status is what the job's live row says: running while the job runs,
+	// and the outcome it ended with. The job list reports an ended job not
+	// at all, so the row is where a client reads how one ended.
+	status string
 	// partialText is what the job's tool had produced when it stopped.
 	// The close keeps it in the job.ended record it writes.
 	partialText string
@@ -573,6 +577,7 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 		summary:   summary,
 		startedAt: time.Now(),
 		timeout:   timeout,
+		status:    JobRunning,
 		ctx:       ctx,
 		cancel:    cancel,
 		done:      make(chan struct{}),
@@ -651,6 +656,12 @@ func (s *Session) startJob(run *runState, turn int, handle, callID, tool string,
 	}
 	s.mu.Lock()
 	run.jobStarts--
+	// The job is published once its acceptance is durable: a job the store
+	// refused is a job the session never took, and the winding paths above
+	// have already said how those ended.
+	tx := s.liveTxLocked()
+	s.stageJobLocked(tx, job)
+	tx.commitLocked()
 	s.mu.Unlock()
 	s.signalWorkLocked(&run.callOwner)
 
@@ -1084,13 +1095,14 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 		return
 	}
 	job.ended = true
-	s.jobCompletions++
 	// The instances that subscribed to this job's end are collected in the
 	// critical section that ends the job, and stopped once the lock is
 	// released: a subscription that checks the job here or later finds it
 	// ended, and one that registered before is in this list.
 	ending := s.feedsEndingWithLocked(job.id)
 	jobOutcome := jobOutcomeOf(outcome)
+	job.status = string(jobOutcome)
+	s.jobCompletions++
 	s.inputSeq++
 	inputSeq := s.inputSeq
 	inputID := jobInputID(s.opts.SessionID, inputSeq)
@@ -1098,6 +1110,14 @@ func (s *Session) finishJob(job *jobState, outcome Outcome, out afterToolOutcome
 	handle := job.handle
 	tool := job.tool
 	text := out.result.Text
+	// The ended row is published with the decision, before the record is
+	// written: a run that installs while the write is in flight retires the
+	// row and does not have it added back after the retirement, and a write
+	// the store refuses leaves the row saying how the job ended rather than
+	// running for the session's life.
+	tx := s.liveTxLocked()
+	s.stageJobLocked(tx, job)
+	tx.commitLocked()
 	s.mu.Unlock()
 	for _, f := range ending {
 		s.stopFeedInstance(f)
@@ -1494,6 +1514,9 @@ func (s *Session) dropOldestFeedInputLocked(origin Origin) string {
 	}
 	item := s.jobQueue[oldest]
 	s.jobQueue = append(s.jobQueue[:oldest], s.jobQueue[oldest+1:]...)
+	// The drop is published where it is decided: the input is gone from the
+	// queue, and its row says the session let it go.
+	s.publishResultLocked(item.result, liveResultDropped)
 	return item.result.id
 }
 
@@ -1509,6 +1532,7 @@ func (s *Session) queueJobResult(result jobResult) {
 	// the delivery table. A run that is open or waiting takes the
 	// result; only the idle decision (or the close) holds it.
 	s.jobQueue = append(s.jobQueue, jobQueueItem{result: result})
+	s.publishResultLocked(result, liveResultQueued)
 	queued := s.jobQueued
 	s.mu.Unlock()
 
@@ -1620,6 +1644,13 @@ func (s *Session) handleIdleJobResults() {
 		s.mu.Unlock()
 		return
 	}
+	// The batch is the woken run's, so it is claimed here: the run that
+	// installs next delivers it, and nothing else takes it first.
+	tx := s.liveTxLocked()
+	for _, result := range results {
+		s.stageResultLocked(tx, result, liveResultDelivering)
+	}
+	tx.commitLocked()
 	s.unattendedWakes++
 	s.mu.Unlock()
 
@@ -1629,9 +1660,14 @@ func (s *Session) handleIdleJobResults() {
 	// on the queue, where the close's held-record pass covers them.
 	if _, err := s.start(context.Background(), runID, "", triggerFor(results), nil, results...); err != nil {
 		s.mu.Lock()
+		// The run never took the batch, so it goes back on the queue for the
+		// run something else starts.
+		tx := s.liveTxLocked()
 		for _, result := range results {
 			s.jobQueue = append(s.jobQueue, jobQueueItem{result: result, held: true})
+			s.stageResultLocked(tx, result, liveResultHeld)
 		}
+		tx.commitLocked()
 		s.releaseReservationLocked()
 		s.mu.Unlock()
 		return
@@ -1684,10 +1720,15 @@ func (s *Session) holdJobResultsLocked(reason Cause) {
 		return
 	}
 	jobs := make([]string, 0, len(s.jobQueue))
+	tx := s.liveTxLocked()
 	for i := range s.jobQueue {
 		s.jobQueue[i].held = true
+		s.stageResultLocked(tx, s.jobQueue[i].result, liveResultHeld)
 		jobs = append(jobs, s.jobQueue[i].result.job)
 	}
+	// The hold stands however the record below fares: a close that has
+	// fenced the session still holds what it did not deliver.
+	tx.commitLocked()
 	runID := ""
 	if s.run != nil {
 		runID = s.run.id
@@ -1740,16 +1781,19 @@ func (s *Session) writePendingHeld() {
 	})
 }
 
-// takeHeldResultsLocked takes the results that were held for the next
-// run.
+// takeHeldResultsLocked takes the results that were held for the next run
+// and stages their claim into tx.
 //
-// The caller holds the session's lock.
-func (s *Session) takeHeldResultsLocked() []jobResult {
+// The claim belongs to the run the caller is installing, so it is staged in
+// the caller's transaction: the run's phase and its held results are one
+// revision. The caller holds the session's lock.
+func (s *Session) takeHeldResultsLocked(tx *liveTx) []jobResult {
 	var out []jobResult
 	kept := s.jobQueue[:0]
 	for _, item := range s.jobQueue {
 		if item.held {
 			out = append(out, item.result)
+			s.stageResultLocked(tx, item.result, liveResultDelivering)
 			continue
 		}
 		kept = append(kept, item)
@@ -1879,6 +1923,10 @@ func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Messag
 	defer s.mu.Unlock()
 	if runSettledLocked(run) {
 		s.removeJobDeliveryLocked(run, item)
+		// The message landed durably after the run was sealed, so the
+		// session recorded it and the model never read it: a load delivers
+		// it, and the row says so rather than claiming a delivery.
+		s.publishResultLocked(item.result, liveResultRecorded)
 		return
 	}
 	if !s.removeJobDeliveryLocked(run, item) {
@@ -1886,6 +1934,7 @@ func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Messag
 	}
 	s.appendMessagesLocked(msg)
 	s.emitDeliveredLocked(run, msg, item.result.id, mode)
+	s.publishResultLocked(item.result, liveResultDelivered)
 	s.signalWorkLocked(&run.callOwner)
 }
 
@@ -1896,6 +1945,9 @@ func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Messag
 func (s *Session) abandonJobDeliveryLocked(run *runState, item jobQueueItem) {
 	s.removeJobDeliveryLocked(run, item)
 	s.jobQueue = append([]jobQueueItem{item}, s.jobQueue...)
+	// The result is the queue's again, in the state the idle decision gives
+	// it next.
+	s.publishResultLocked(item.result, liveResultQueued)
 	s.signalWorkLocked(&run.callOwner)
 }
 
@@ -2050,6 +2102,7 @@ func (s *Session) takeJobResultLocked(run *runState) (jobQueueItem, bool) {
 		}
 		s.jobQueue = append(s.jobQueue[:i], s.jobQueue[i+1:]...)
 		run.deliveringJobs = append(run.deliveringJobs, item)
+		s.publishResultLocked(item.result, liveResultDelivering)
 		return item, true
 	}
 	return jobQueueItem{}, false

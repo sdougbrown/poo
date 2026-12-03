@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"time"
 	"unicode/utf8"
 )
 
@@ -26,6 +27,9 @@ const (
 	// liveResultsKept is how many finished result rows the results
 	// collection keeps. A row that is still in flight is always kept.
 	liveResultsKept = 32
+	// liveJobsKept is how many ended job rows the jobs collection keeps. A
+	// job that is still running is always kept.
+	liveJobsKept = 32
 	// liveFeedValuesKept is how many state feeds the session carries a value
 	// for. A value beyond them is refused where it is staged.
 	liveFeedValuesKept = 16
@@ -46,6 +50,14 @@ const (
 	liveAdmissionBroken = "broken"
 	// liveAdmissionClosing is the admission once Close begins.
 	liveAdmissionClosing = "closing"
+	// liveResultQueued is the state of a result the session's queue holds for
+	// the run that takes it next.
+	liveResultQueued = "queued"
+	// liveResultHeld is the state of a result that waits for the next run.
+	liveResultHeld = "held"
+	// liveResultDelivering is the state of a result a run has claimed and is
+	// delivering.
+	liveResultDelivering = "delivering"
 	// liveResultDelivered is the state of a result the model has seen.
 	liveResultDelivered = "delivered"
 	// liveResultRecorded is the state of a result whose delivery completed
@@ -55,6 +67,19 @@ const (
 	// liveResultDropped is the state of a result the session let go.
 	liveResultDropped = "dropped"
 )
+
+// The origin kinds a result row names.
+const (
+	// liveOriginJob is a result a background job produced.
+	liveOriginJob = "job"
+	// liveOriginFeed is a result a feed's input produced.
+	liveOriginFeed = "feed"
+)
+
+// liveResultFinished reports that a result has left the session's hands.
+func liveResultFinished(state string) bool {
+	return state == liveResultDelivered || state == liveResultRecorded || state == liveResultDropped
+}
 
 // errLiveValueTooLarge reports a state feed's value over the bound.
 //
@@ -121,6 +146,8 @@ type LiveState struct {
 	Results map[string]LiveResult `json:"results"`
 	// ResultsTruncated is how many finished result rows the bound dropped.
 	ResultsTruncated int `json:"results_truncated,omitempty"`
+	// JobsTruncated is how many ended job rows the bound dropped.
+	JobsTruncated int `json:"jobs_truncated,omitempty"`
 	// Feeds are the feed instances, by instance id.
 	Feeds map[string]LiveFeed `json:"feeds"`
 	// FeedsTruncated is how many state feeds are refused a value now: the
@@ -158,6 +185,9 @@ type LiveState struct {
 	// resultOrder lists the finished result rows in the order they arrived,
 	// so the bound drops the oldest and never a row that just arrived.
 	resultOrder []string
+	// endedJobOrder lists the ended job rows in the order they ended, so the
+	// bound drops the oldest and never the row a client just watched end.
+	endedJobOrder []string
 }
 
 // liveForm is the form a fitted state is in.
@@ -233,8 +263,10 @@ type LiveJob struct {
 	RunID string `json:"run_id"`
 	// StartedAt is when the job started.
 	StartedAt string `json:"started_at"`
-	// Status is what the job is doing, one of JobInfo's statuses: running,
-	// restarting, suspended or held.
+	// Status is what the job is doing: running while it runs, and the outcome
+	// it ended with, which is "ok", "error" or "cancelled". A job's row stays
+	// until the next run retires it, so the row is where a client reads how
+	// the last job ended.
 	Status string `json:"status"`
 }
 
@@ -549,6 +581,7 @@ func (l LiveState) cloneSharingValues() LiveState { return l.copy(false) }
 func (l LiveState) copy(values bool) LiveState {
 	out := l
 	out.resultOrder = nil
+	out.endedJobOrder = nil
 	if l.Run != nil {
 		run := *l.Run
 		out.Run = &run
@@ -659,12 +692,40 @@ func (l *LiveState) bound() {
 		l.Feeds[id] = feed
 	}
 
+	// The ended job rows are the ones the bound limits: a job that is still
+	// running is the work the session has to do, so its row stays however
+	// many jobs end. The rows go in the order they ended, and the ones the
+	// session never ordered, staged by a seam rather than by a job's own
+	// finish, follow in id order so the order is the same on every run.
+	ended := make([]string, 0, len(l.Jobs))
+	seenEnded := make(map[string]bool, len(l.endedJobOrder))
+	for _, id := range l.endedJobOrder {
+		if job, ok := l.Jobs[id]; ok && job.Status != JobRunning && !seenEnded[id] {
+			seenEnded[id] = true
+			ended = append(ended, id)
+		}
+	}
+	unstaged := make([]string, 0, len(l.Jobs))
+	for id, job := range l.Jobs {
+		if job.Status != JobRunning && !seenEnded[id] {
+			unstaged = append(unstaged, id)
+		}
+	}
+	sort.Strings(unstaged)
+	ended = append(ended, unstaged...)
+	dropJobs, orderJobs := retainOldest(l.endedJobOrder, ended, liveJobsKept)
+	for _, id := range dropJobs {
+		delete(l.Jobs, id)
+	}
+	l.JobsTruncated += len(dropJobs)
+	l.endedJobOrder = orderJobs
+
 	// The finished result rows are the ones the bound limits: a row that is
 	// still in flight is the work the session has to do, so it is kept
 	// however many rows arrive.
 	finished := make([]string, 0, len(l.Results))
 	for id, row := range l.Results {
-		if row.State == liveResultDelivered || row.State == liveResultRecorded || row.State == liveResultDropped {
+		if liveResultFinished(row.State) {
 			finished = append(finished, id)
 		}
 	}
@@ -881,6 +942,149 @@ func (s *Session) stageModelLocked(tx *liveTx) {
 	tx.stage(func(state *LiveState) {
 		state.Model = row
 		state.Context.Limit = limit
+	})
+}
+
+// stageJobLocked stages one job's row. The caller holds s.mu.
+func (s *Session) stageJobLocked(tx *liveTx, job *jobState) {
+	if job == nil {
+		return
+	}
+	id := job.id
+	row := LiveJob{
+		Tool:      job.tool,
+		Handle:    job.handle,
+		RunID:     job.runID,
+		StartedAt: job.startedAt.UTC().Format(time.RFC3339Nano),
+		Status:    job.status,
+	}
+	tx.stage(func(state *LiveState) {
+		state.Jobs[id] = row
+		// An ended row joins the order the bound keeps, so the oldest ended
+		// row is the one that goes first. Staging the same row again keeps
+		// one place in the order.
+		if row.Status == JobRunning || slices.Contains(state.endedJobOrder, id) {
+			return
+		}
+		state.endedJobOrder = append(state.endedJobOrder, id)
+	})
+}
+
+// stageResultLocked stages one result's row in the state the session has it
+// in. The caller holds s.mu.
+func (s *Session) stageResultLocked(tx *liveTx, result jobResult, state string) {
+	id := result.id
+	row := LiveResult{OriginKind: liveOriginJob, Origin: result.job, State: state}
+	if IsFeedOrigin(result.origin) {
+		// A feed's input names the instance it came from, which is the
+		// label its records and its messages carry.
+		row.OriginKind = liveOriginFeed
+		row.Origin = string(result.origin)
+	}
+	tx.stage(func(l *LiveState) {
+		l.Results[id] = row
+	})
+}
+
+// publishResultLocked publishes one result's row in a transaction of its own,
+// for a claim transfer that shares nothing else with its operation. The
+// caller holds s.mu.
+func (s *Session) publishResultLocked(result jobResult, state string) {
+	tx := s.liveTxLocked()
+	s.stageResultLocked(tx, result, state)
+	tx.commitLocked()
+}
+
+// stageFeedLocked stages one feed's row. The caller holds s.mu.
+//
+// The value fields are left to the value staging that owns them, so a row
+// written here keeps the value the feed already carries.
+func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
+	if f == nil {
+		return
+	}
+	id := string(f.origin)
+	row := LiveFeed{
+		Name:      f.name,
+		Scope:     liveScope(f.scope),
+		Status:    f.status,
+		Attempt:   f.attempt,
+		LastError: f.lastError,
+	}
+	if !f.restartAt.IsZero() {
+		row.RestartAt = f.restartAt.UTC().Format(time.RFC3339Nano)
+	}
+	tx.stage(func(state *LiveState) {
+		existing := state.Feeds[id]
+		existing.Name = row.Name
+		existing.Scope = row.Scope
+		existing.Status = row.Status
+		existing.Attempt = row.Attempt
+		existing.RestartAt = row.RestartAt
+		existing.LastError = row.LastError
+		state.Feeds[id] = existing
+	})
+}
+
+// publishFeedLocked publishes one feed's row in a transaction of its own, for
+// a change nothing else shares. The caller holds s.mu.
+func (s *Session) publishFeedLocked(f *feedState) {
+	tx := s.liveTxLocked()
+	s.stageFeedLocked(tx, f)
+	tx.commitLocked()
+}
+
+// liveScope copies the values a subscription supplied into a row.
+func liveScope(scope map[string]string) map[string]string {
+	if scope == nil {
+		return nil
+	}
+	out := make(map[string]string, len(scope))
+	for key, value := range scope {
+		out[key] = value
+	}
+	return out
+}
+
+// stageRetirementsLocked stages the rows a new run retires: the job that has
+// ended, the result that has finished, and the optional feed instance that
+// has stopped.
+//
+// A row retires at the next run because the session then has new work to
+// show. The bound keeps the ended job and finished result rows within their
+// limit between runs, so the retire here gives the state a clean slate rather
+// than holding a second bound: it takes every finished row, not the oldest
+// ones. The caller holds s.mu.
+func (s *Session) stageRetirementsLocked(tx *liveTx) {
+	running := make(map[string]bool, len(s.jobOrder))
+	for _, id := range s.jobOrder {
+		if job, ok := s.jobs[id]; ok && !job.ended {
+			running[id] = true
+		}
+	}
+	var retiredFeeds []string
+	for _, f := range s.feedOrder {
+		// A declared feed is the session's standing work, so its row stays
+		// after it stops. An optional instance is one a call started, and
+		// its row is the call's to see while it lasts.
+		if f.spec.Optional && f.status == feedStopped {
+			retiredFeeds = append(retiredFeeds, string(f.origin))
+		}
+	}
+	tx.stage(func(state *LiveState) {
+		for id := range state.Jobs {
+			if !running[id] {
+				delete(state.Jobs, id)
+			}
+		}
+		for id, row := range state.Results {
+			if liveResultFinished(row.State) {
+				delete(state.Results, id)
+			}
+		}
+		for _, id := range retiredFeeds {
+			delete(state.Feeds, id)
+		}
 	})
 }
 

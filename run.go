@@ -61,6 +61,30 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	return runID, nil
 }
 
+// disposeStartupBatch retires the results a run claimed at install when its
+// first record is refused.
+//
+// The claims have an owner from the install on, and this is the owner giving
+// them up: the model never read them, and the next run does not owe them. The
+// rows retire as if the install had never claimed them, and the records the
+// acceptance wrote are untouched, so a load recovers the inputs it always
+// did. Dropped is the backlog drop's state, where an input is gone for good
+// and input.dropped says so; a claim whose run never started is not that.
+func (s *Session) disposeStartupBatch(batches ...[]jobResult) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx := s.liveTxLocked()
+	for _, batch := range batches {
+		for _, result := range batch {
+			id := result.id
+			tx.stage(func(state *LiveState) {
+				delete(state.Results, id)
+			})
+		}
+	}
+	tx.commitLocked()
+}
+
 // start begins a run with the identifier minted at reservation and returns it.
 //
 // The caller has checked the session's state. A run that was woken by job
@@ -106,12 +130,21 @@ func (s *Session) start(ctx context.Context, runID, text string, trigger Trigger
 	// the run: a turn keeps its number across the runs, and a handle
 	// names a call for the life of the session.
 	tx := s.liveTxLocked()
+	// The rows of the work the last run finished retire here, so the run
+	// that installs is the one that gives the state its new subject.
+	s.stageRetirementsLocked(tx)
 	s.transitionLocked(tx, StateRequesting)
 	s.stageRunLocked(tx)
 	// The results that were held are delivered at the start of the run,
 	// before the prompt text. They are the session's own work coming
-	// back, and the client asked for them.
-	held := s.takeHeldResultsLocked()
+	// back, and the client asked for them, so their claim is part of the
+	// install: the run's phase and its results are one revision.
+	held := s.takeHeldResultsLocked(tx)
+	// A woken run's batch was claimed when the wake took it. The rows are
+	// staged again here, so an install always publishes what it delivers.
+	for _, result := range jobs {
+		s.stageResultLocked(tx, result, liveResultDelivering)
+	}
 	tx.commitLocked()
 	s.mu.Unlock()
 
@@ -137,7 +170,9 @@ func (s *Session) start(ctx context.Context, runID, text string, trigger Trigger
 		// continue, so it goes through the normal finalization: it
 		// emits run.settled and takes the store_error code, rather
 		// than leaving the caller with a result the table cannot
-		// explain.
+		// explain. The batch the install claimed never reached the
+		// model, and no later run owes it, so it is let go here.
+		s.disposeStartupBatch(held, jobs)
 		s.finalize(run, storeErrorCandidate(err))
 		return runID, nil
 	}
