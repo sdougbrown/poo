@@ -68,23 +68,25 @@ func reasoningOf(request map[string]any) (string, bool) {
 	return text, true
 }
 
-// TestTheModelFlagChoosesTheChatModel covers the flag: a catalog model
-// named on the line replaces the chat role the settings assigned, and
-// the request reaches that model.
+// A catalog model named on the command line can supply the chat role.
 func TestTheModelFlagChoosesTheChatModel(t *testing.T) {
 	body := "data: " + `{"choices":[{"index":0,"delta":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}` + "\n\n" +
 		"data: [DONE]\n\n"
 	endpoint := newFakeEndpoint(t, body)
 	dir := t.TempDir()
 	settingsPath := chatModelSettings(t, dir, endpoint.URL)
+	bodySettings, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeRolesTestFile(t, dir, "settings.yaml", strings.TrimSuffix(string(bodySettings), "roles:\n  chat: first-model\n"))
 
 	code, stderr := runCLI(t,
-		"run",
+		"-p", "say hello",
 		"--settings", settingsPath,
 		"--model", "second-model",
 		"--working-dir", dir,
 		"--log", filepath.Join(dir, "run.jsonl"),
-		"say hello",
 	)
 	if code != 0 {
 		t.Fatalf("the run exited with %d: %s", code, stderr)
@@ -103,21 +105,25 @@ func TestTheModelFlagChoosesTheChatModel(t *testing.T) {
 func TestTheModelFlagAndEndpointFlagsAreAlternatives(t *testing.T) {
 	dir := t.TempDir()
 	settingsPath := chatModelSettings(t, dir, "http://127.0.0.1:1")
-	code, stderr := runCLI(t,
-		"run",
+	flags := []string{
 		"--settings", settingsPath,
 		"--model", "second-model",
 		"--endpoint", "http://127.0.0.1:2/v1",
 		"--model-id", "raw",
 		"--context-limit", "1024",
 		"--working-dir", dir,
-		"say hello",
-	)
-	if code != 2 {
-		t.Fatalf("the exit code is %d, want 2; stderr: %s", code, stderr)
 	}
-	if !strings.Contains(stderr, "--model and --endpoint") {
-		t.Errorf("the failure is %q, want it to name the alternatives", stderr)
+	for _, command := range []string{"run", "serve", "daemon", "repl"} {
+		t.Run(command, func(t *testing.T) {
+			line := append([]string{command}, flags...)
+			if command == "run" {
+				line = append(line, "say hello")
+			}
+			code, stderr := runCLI(t, line...)
+			if code != 2 || !strings.Contains(stderr, "--model and --endpoint") {
+				t.Errorf("exit %d with %q, want exit 2 and an error naming the alternatives", code, stderr)
+			}
+		})
 	}
 }
 
