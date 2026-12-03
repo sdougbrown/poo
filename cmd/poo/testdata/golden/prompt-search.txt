@@ -34,24 +34,20 @@ History:
 - The turn numbers are the session's own: the number a compaction marker names is the number the tool reads.
 
 Outline:
-- The outline lists the declarations a file holds, with the line range of each one, and never the body.
-- Read the range an entry names instead of the whole file, and use grep to find where a declaration is used.
-- Pass a line or a range to see only the declarations that overlap it, which is how a changed hunk finds its enclosing function.
+- Use outline before reading a large source file. It lists every declaration with its line range and omits the bodies.
+- Read only the line range an entry names instead of the whole file. Use codegraph to trace where a declaration is used across files.
+- Pass a line or a range to see only overlapping declarations, so a changed hunk finds its enclosing function.
 - A row is indented under the declaration that contains it, so a method sits under its type.
-- "partial" means the file did not parse cleanly or the analysis hit its limits, so the rows can be incomplete.
-- The supported languages are Go, Python, TypeScript, JavaScript, Rust, C, C++, and Make. A .h file reports the C or C++ dialect it chose.
+- "partial" means the file did not parse cleanly or analysis hit its limits, so rows can be incomplete.
+- Supported languages: Go, Python, TypeScript, JavaScript, Rust, C, C++, and Make. A .h file reports the C or C++ dialect it chose.
 
 Codegraph:
-<<<<<<< HEAD
-- The codegraph traces one symbol across the source tree. `defs` lists its declarations. `refs` lists its uses. `callers` lists call sites, each naming the function that contains it.
-- Rows give path:line for a direct read follow-up. A use row names the function it sits in, or "-" at package level. A use seen inside a string literal is a mention, and its row says so.
-- It reads Go, Python, TypeScript and TSX, JavaScript and JSX, Rust, C, and C++. Go rows are resolved by the parser; the other languages' rows are name-based candidates, and the header says which.
-=======
-- The codegraph traces one symbol across the source tree: `defs` lists its declarations, `refs` lists its uses, and `callers` lists the functions that call it. Rows give path:line for a direct read follow-up, and a use row names the function it sits in, or "-" at package level.
-- It reads Go, Python, TypeScript and TSX, JavaScript and JSX, Rust, C, and C++. Rows match by name; the header states how far each row is resolved, so read a surprising row before building on it.
->>>>>>> d5fd5e6 (🔬 Add C and C++ to the codegraph and restate the guidance)
-- outline reads one file's shape. Use outline to see what a file declares, and codegraph to find where a name lives.
-- The search skips .git, node_modules and vendor, and reads source files of at most 1 MiB. A path argument narrows the search to one file or directory; the header reports files that failed to parse.
+- Use codegraph instead of grep to trace a symbol across files. `defs` lists declarations, `refs` lists uses, and `callers` lists functions that call it.
+- Rows give path:line for a direct read follow-up. Each use row names its enclosing function, or "-" at package level.
+- A use inside a string literal is marked as a mention.
+- It reads Go, Python, TypeScript and TSX, JavaScript and JSX, Rust, C, and C++. The header states how far rows are resolved, so read surprising rows before building on them.
+- Use outline to see what one file declares, and codegraph to find where a symbol lives across the tree.
+- The search skips .git, node_modules, and vendor, and reads source files up to 1 MiB. Pass path to narrow to one file or directory; the header reports files that failed to parse.
 </tools>
 
 <environment>
