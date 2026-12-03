@@ -113,10 +113,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 		fmt.Fprintf(stderr, "poo daemon: %v\n", err)
 		return exit{usageExitCode}
 	}
-	if o.endpoint != "" {
-		overrides.Model = o.modelID
-		overrides.ModelSource = "--endpoint"
-	}
+	o.endpointFlags.applyChatOverride(&overrides)
 	// The daemon is the resident host, so its default is the durable
 	// mode, where a run's is logged: the default lands in the override
 	// only when neither the flag nor the settings name a mode, so the

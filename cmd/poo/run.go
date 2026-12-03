@@ -163,13 +163,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 			overrides.Reasoning = "default"
 		}
 	}
-	if o.endpoint != "" {
-		// The endpoint flags name a chat model the line built. It is the
-		// operator's word for this launch, so it sits above a roles file
-		// the way --model does.
-		overrides.Model = o.modelID
-		overrides.ModelSource = "--endpoint"
-	}
+	o.endpointFlags.applyChatOverride(&overrides)
 	overrides.ProjectPrompt = o.projectPrompt
 	overrides.PermissionFallback = o.permissionFallback
 	runtime, err := config.Build(config.BuildOptions{

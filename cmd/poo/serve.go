@@ -81,10 +81,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo serve: %v\n", err)
 		return exit{usageExitCode}
 	}
-	if o.endpoint != "" {
-		overrides.Model = o.modelID
-		overrides.ModelSource = "--endpoint"
-	}
+	o.endpointFlags.applyChatOverride(&overrides)
 	srv, err := server.New(server.Options{
 		Settings:       settings,
 		Overrides:      overrides,

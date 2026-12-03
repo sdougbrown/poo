@@ -353,6 +353,17 @@ func (f *endpointFlags) apply(settings *config.Settings) {
 	settings.Roles[string(catalog.RoleChat)] = name
 }
 
+// applyChatOverride sets the chat override the endpoint flags make: the
+// raw endpoint's model is the chat role, and, like --model, it sits
+// above a roles file.
+func (f *endpointFlags) applyChatOverride(overrides *config.Overrides) {
+	if f.endpoint == "" {
+		return
+	}
+	overrides.Model = f.modelID
+	overrides.ModelSource = "--endpoint"
+}
+
 // given returns the flags that describe a model and were given.
 //
 // The context limit counts when it is positive: a zero is the flag's
