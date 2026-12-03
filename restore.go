@@ -490,7 +490,7 @@ func missingFeedWarnings(opts Options, name string) []string {
 // membership check answers over them.
 func hasFeed(feeds []FeedSpec, name string) bool {
 	for _, spec := range feeds {
-		if spec.Name == name {
+		if spec.Name == name && spec.targetsModel() {
 			return true
 		}
 	}

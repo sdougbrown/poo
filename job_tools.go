@@ -80,7 +80,7 @@ func (s *Session) registerJobTools() error {
 			hasBackground = true
 		}
 	}
-	if !hasBackground && len(s.opts.Feeds) == 0 {
+	if !hasBackground && !s.hasModelFeeds() {
 		return s.compileToolSchemas()
 	}
 	if _, taken := s.opts.Tools[JobsToolName]; taken {

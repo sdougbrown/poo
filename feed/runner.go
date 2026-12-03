@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/scopeschema"
 )
 
 // The limits one attempt reads under.
@@ -24,6 +26,10 @@ const (
 	// logs. A feed that floods its diagnostics loses the rest: the log
 	// is not the feed's output.
 	maxStderrBytes = 64 << 10
+	// MaxStateValueBytes is the maximum encoded byte size of a state
+	// feed's "data" JSON value, derived from the shared live-state limit.
+	// A larger value fails the attempt.
+	MaxStateValueBytes = scopeschema.MaxStateValueBytes
 )
 
 // silentLogger drops what a runner that was given no logger says.
@@ -54,6 +60,9 @@ type Image struct {
 	// read must agree with it when it is not.
 	MediaType string `json:"media,omitempty"`
 }
+
+// StateRun is one attempt of a state feed's process.
+type StateRun func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(data json.RawMessage) error, log *slog.Logger) error
 
 // Runner returns the run that runs one attempt of a feed's command.
 //
@@ -97,53 +106,75 @@ type Image struct {
 // the attempt, and the command does not start.
 func Runner(spec Spec, ex exec.Executor, env func(string) (string, bool)) Run {
 	return func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(from, text string, image *Image) error, log *slog.Logger) error {
-		resolved, err := spec.ResolveEnvScoped(env, session)
-		if err != nil {
-			return fmt.Errorf("feed %q: %w", spec.Name, err)
-		}
-		if resolved == nil {
-			// A nil environment means "the executor's own" to the
-			// executors, and a feed is the session's command, not the
-			// host's: an empty one says the manifest declared nothing.
-			resolved = []string{}
-		}
-		// The runner cancels its own context as well as the session's:
-		// a protocol failure has to stop the command, and the executor
-		// stops it when the context ends.
-		runCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		stdout := &lineReader{emit: emit, cancel: cancel}
-		stderr := newStderrLog(log, maxStderrBytes)
-		proc, err := ex.Start(runCtx, exec.Command{
-			Argv:   spec.Command,
-			Dir:    dir,
-			Env:    resolved,
-			Stderr: stderr,
-		}, stdout)
-		if err != nil {
-			return fmt.Errorf("feed %q: %w", spec.Name, err)
-		}
-		// The output is read to its end before Wait returns, so every
-		// line is in by now and the last one is decoded here.
-		code, _ := proc.Wait()
-		stderr.finish()
-		if ctx.Err() != nil {
-			// The attempt was stopped, so a line the command left
-			// unterminated is not a message: the session is not taking
-			// input for the attempt any more.
-			if err := stdout.failure(); err != nil {
-				return err
-			}
-			return ctx.Err()
-		}
-		if err := stdout.finish(); err != nil {
+		return runAttempt(ctx, spec, ex, env, dir, session, log, func(cancel context.CancelFunc) *lineReader {
+			return &lineReader{emit: emit, cancel: cancel}
+		})
+	}
+}
+
+// StateRunner returns the run that runs one attempt of a state feed's command.
+//
+// Each non-blank line on stdout is one JSON object of the form {"data": <JSON>}.
+// Missing "data", the presence of "text" or "image", invalid JSON, invalid
+// UTF-8, or a value over MaxStateValueBytes fails the attempt and stops the
+// command. data: null is valid.
+func StateRunner(spec Spec, ex exec.Executor, env func(string) (string, bool)) StateRun {
+	return func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(data json.RawMessage) error, log *slog.Logger) error {
+		return runAttempt(ctx, spec, ex, env, dir, session, log, func(cancel context.CancelFunc) *lineReader {
+			return &lineReader{emitState: emit, stateMode: true, cancel: cancel}
+		})
+	}
+}
+
+// runAttempt starts the spec's command, streams stdout through the configured
+// lineReader, logs stderr, and reaps the child before returning.
+func runAttempt(ctx context.Context, spec Spec, ex exec.Executor, env func(string) (string, bool), dir string, session func(scope, name string) (string, error), log *slog.Logger, newReader func(context.CancelFunc) *lineReader) error {
+	resolved, err := spec.ResolveEnvScoped(env, session)
+	if err != nil {
+		return fmt.Errorf("feed %q: %w", spec.Name, err)
+	}
+	if resolved == nil {
+		// A nil environment means "the executor's own" to the
+		// executors, and a feed is the session's command, not the
+		// host's: an empty one says the manifest declared nothing.
+		resolved = []string{}
+	}
+	// The runner cancels its own context as well as the session's:
+	// a protocol failure has to stop the command, and the executor
+	// stops it when the context ends.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stdout := newReader(cancel)
+	stderr := newStderrLog(log, maxStderrBytes)
+	proc, err := ex.Start(runCtx, exec.Command{
+		Argv:   spec.Command,
+		Dir:    dir,
+		Env:    resolved,
+		Stderr: stderr,
+	}, stdout)
+	if err != nil {
+		return fmt.Errorf("feed %q: %w", spec.Name, err)
+	}
+	// The output is read to its end before Wait returns, so every
+	// line is in by now and the last one is decoded here.
+	code, _ := proc.Wait()
+	stderr.finish()
+	if ctx.Err() != nil {
+		// The attempt was stopped, so a line the command left
+		// unterminated is not a message: the session is not taking
+		// input for the attempt any more.
+		if err := stdout.failure(); err != nil {
 			return err
 		}
-		if code != 0 {
-			return fmt.Errorf("feed %q: the command exited with status %d", spec.Name, code)
-		}
-		return nil
+		return ctx.Err()
 	}
+	if err := stdout.finish(); err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("feed %q: the command exited with status %d", spec.Name, code)
+	}
+	return nil
 }
 
 // message is one line of a feed's stdout: the input the feed emits.
@@ -167,9 +198,13 @@ type message struct {
 // the executor keeps writing to, and the command behind a full pipe
 // would never end.
 type lineReader struct {
-	// emit queues one input. It is the session's, and its refusal ends
+	// emit queues one message input. It is the session's, and its refusal ends
 	// the attempt.
 	emit func(from, text string, image *Image) error
+	// emitState delivers one state value when stateMode is true.
+	emitState func(data json.RawMessage) error
+	// stateMode switches the line grammar from messages to {"data": <JSON>}.
+	stateMode bool
 	// cancel stops the command.
 	cancel context.CancelFunc
 	// pending holds the bytes of the line that has not ended yet.
@@ -240,6 +275,9 @@ func (r *lineReader) accept(line string) error {
 	if strings.TrimSpace(line) == "" {
 		return nil
 	}
+	if r.stateMode {
+		return r.acceptState(line)
+	}
 	var msg message
 	// A line holds one object and nothing else: a second value, or
 	// anything after the first, is a feed whose output the session
@@ -255,6 +293,38 @@ func (r *lineReader) accept(line string) error {
 		return r.fail(fmt.Errorf("a feed message names an image with no path"))
 	}
 	if err := r.emit(msg.From, msg.Text, msg.Image); err != nil {
+		return r.fail(err)
+	}
+	return nil
+}
+
+// acceptState decodes one state feed line {"data": <JSON>} and delivers the
+// raw JSON value.
+func (r *lineReader) acceptState(line string) error {
+	if !utf8.ValidString(line) {
+		return r.fail(fmt.Errorf("a state feed line is not valid UTF-8"))
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &obj); err != nil || obj == nil {
+		if err != nil {
+			return r.fail(fmt.Errorf("a line is not a state feed object: %w", err))
+		}
+		return r.fail(fmt.Errorf("a line is not a state feed object"))
+	}
+	if _, hasText := obj["text"]; hasText {
+		return r.fail(fmt.Errorf("a state feed line must not carry \"text\""))
+	}
+	if _, hasImage := obj["image"]; hasImage {
+		return r.fail(fmt.Errorf("a state feed line must not carry \"image\""))
+	}
+	data, ok := obj["data"]
+	if !ok {
+		return r.fail(fmt.Errorf("a state feed line has no \"data\""))
+	}
+	if len(data) > MaxStateValueBytes {
+		return r.fail(fmt.Errorf("a state feed value is %d bytes, over the %d byte limit", len(data), MaxStateValueBytes))
+	}
+	if err := r.emitState(data); err != nil {
 		return r.fail(err)
 	}
 	return nil

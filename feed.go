@@ -189,6 +189,18 @@ type FeedSpec struct {
 	// Description is what the feed is for. The prompt names it, so the
 	// model knows what may arrive beside the user's turn.
 	Description string
+	// Kind is what the feed produces: FeedKindMessages (default) or
+	// FeedKindState.
+	Kind string
+	// Target is who the feed's output is for: FeedTargetModel (default) or
+	// FeedTargetView. scopeschema.SupportedFeedTargets is the rule it
+	// answers to.
+	Target []string
+	// FaultError, when non-empty, marks a state feed targeting the view as
+	// faulted from the start (such as a view feed on a binary with no linked
+	// executor): the session runs no supervisor for it and publishes its row
+	// as faulted with this error. No other feed starts faulted.
+	FaultError string
 	// Run runs one attempt.
 	Run FeedRunner
 	// Restart reports that the session starts the next attempt after an
@@ -245,6 +257,45 @@ type FeedScopeField struct {
 	Description string
 }
 
+// The kinds and targets a feed may declare, spelled by the scopeschema rule
+// the manifest loader reads too.
+const (
+	// FeedKindMessages is a feed that emits discrete messages. It is the default.
+	FeedKindMessages = scopeschema.KindMessages
+	// FeedKindState is a feed that publishes a current JSON value.
+	FeedKindState = scopeschema.KindState
+	// FeedTargetModel directs a feed's output to the model. It is the default.
+	FeedTargetModel = scopeschema.TargetModel
+	// FeedTargetView directs a feed's output to the view's live state.
+	FeedTargetView = scopeschema.TargetView
+)
+
+// effectiveKind returns the feed's normalized kind, defaulting to messages.
+func (spec FeedSpec) effectiveKind() string {
+	if spec.Kind == "" {
+		return FeedKindMessages
+	}
+	return spec.Kind
+}
+
+// effectiveTarget returns the feed's normalized targets, defaulting to [model].
+func (spec FeedSpec) effectiveTarget() []string {
+	if len(spec.Target) == 0 {
+		return []string{FeedTargetModel}
+	}
+	return spec.Target
+}
+
+// targetsModel reports whether the feed exposes anything to the model.
+func (spec FeedSpec) targetsModel() bool {
+	return slices.Contains(spec.effectiveTarget(), FeedTargetModel)
+}
+
+// isStateView reports whether the feed is a view-only state feed.
+func (spec FeedSpec) isStateView() bool {
+	return scopeschema.IsStateView(spec.effectiveKind(), spec.effectiveTarget())
+}
+
 // WithFeeds gives the session the feeds it runs.
 //
 // The session starts the feeds that are not optional when it is built, or,
@@ -253,7 +304,7 @@ type FeedScopeField struct {
 // until cancel_job stops it, the session closes, or the store breaks.
 func WithFeeds(specs ...FeedSpec) Option {
 	return func(opts *Options) {
-		opts.Feeds = append(opts.Feeds, specs...)
+		opts.Feeds = append(slices.Clone(opts.Feeds), specs...)
 	}
 }
 
@@ -331,6 +382,9 @@ const (
 	// runs no attempt and no restart: it stays down until something
 	// starts it again.
 	feedSuspended = JobSuspended
+	// feedFaulted means a view feed failed without restart (or could not
+	// start because the binary links no executor).
+	feedFaulted = "faulted"
 	// feedStopped means the feed has no attempt and no restart.
 	feedStopped = "stopped"
 )
@@ -376,12 +430,12 @@ var feedNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 var scopeNamePattern = regexp.MustCompile(scopeschema.ScopeNamePattern)
 
 // MissingFeedWarning is what the build and the restore say when a
-// profile declares a feed the settings do not load.
+// profile declares a feed the settings have no model feed for.
 //
 // The profile declares a need; the operator's feeds.paths still control
 // which feeds load, so the loss is a warning, never a failure.
 func MissingFeedWarning(profile, feed string) string {
-	return fmt.Sprintf("the profile %q declares the feed %q, and the settings load no feed by that name", profile, feed)
+	return fmt.Sprintf("the profile %q declares the feed %q, and the settings load no model feed by that name", profile, feed)
 }
 
 // checkFeeds validates the feeds a session is built with.
@@ -395,7 +449,32 @@ func checkFeeds(specs []FeedSpec) error {
 			return fmt.Errorf("poo: the feed %q is defined twice", spec.Name)
 		}
 		seen[spec.Name] = true
-		if spec.Run == nil {
+		kind := spec.effectiveKind()
+		target := spec.effectiveTarget()
+		switch fault, value := scopeschema.CheckFeedTargets(kind, target); fault {
+		case scopeschema.FeedTargetsUnknownKind:
+			return fmt.Errorf("poo: the feed %q has an unknown kind %q", spec.Name, value)
+		case scopeschema.FeedTargetsUnknownTarget:
+			return fmt.Errorf("poo: the feed %q has an unknown target %q", spec.Name, value)
+		case scopeschema.FeedTargetsDuplicateTarget:
+			return fmt.Errorf("poo: the feed %q lists target %q more than once", spec.Name, value)
+		}
+		if !scopeschema.SupportedFeedTargets(kind, target) {
+			return fmt.Errorf("poo: the feed %q: kind %q with target %v is not supported yet", spec.Name, kind, target)
+		}
+		isStateView := scopeschema.IsStateView(kind, target)
+		if isStateView {
+			present := modelOnlyOptions(spec)
+			for _, key := range scopeschema.ModelOnlyKeys {
+				if present[key] {
+					return fmt.Errorf("poo: the state feed %q targeting view does not accept model-only options", spec.Name)
+				}
+			}
+		}
+		if spec.FaultError != "" && !isStateView {
+			return fmt.Errorf("poo: the feed %q carries a FaultError, and a feed that starts faulted is a state feed targeting view", spec.Name)
+		}
+		if spec.Run == nil && spec.FaultError == "" {
 			return fmt.Errorf("poo: the feed %q has no runner", spec.Name)
 		}
 		switch spec.OnIdle {
@@ -414,6 +493,35 @@ func checkFeeds(specs []FeedSpec) error {
 		}
 	}
 	return nil
+}
+
+// modelOnlyOptions reports which of scopeschema.ModelOnlyKeys the spec sets.
+//
+// The build reads a spec rather than a manifest, so it answers each shared
+// key from the field the loader's key becomes. The set is checked against
+// the shared rule in both directions, so a key the shared rule gains or
+// loses fails loudly here instead of silently diverging from the loader's
+// refusal: a state feed targeting view reaches this function on every
+// build that declares one, so the panic fires in the rule's own test.
+func modelOnlyOptions(spec FeedSpec) map[string]bool {
+	set := map[string]bool{
+		"optional":    spec.Optional,
+		"scope":       len(spec.Scope) > 0,
+		"filter":      spec.ScriptFilter || spec.FilterQuestion != "",
+		"on_idle":     spec.OnIdle != "",
+		"max_pending": spec.MaxPending != 0,
+	}
+	for _, key := range scopeschema.ModelOnlyKeys {
+		if _, ok := set[key]; !ok {
+			panic(fmt.Sprintf("poo: the shared model-only key %q has no FeedSpec field in modelOnlyOptions", key))
+		}
+	}
+	for key := range set {
+		if !slices.Contains(scopeschema.ModelOnlyKeys, key) {
+			panic(fmt.Sprintf("poo: modelOnlyOptions answers the key %q, which scopeschema.ModelOnlyKeys does not name", key))
+		}
+	}
+	return set
 }
 
 // checkFeedScopeFields validates a feed's scope schema.
@@ -512,11 +620,25 @@ type feedState struct {
 	// stop is under way, so the one stop is decided once however many
 	// inputs race it.
 	ending bool
+	// valueRev counts the state values this instance has published to live
+	// state, from 1.
+	valueRev int64
 }
 
 // listed reports that the feed is a job a list should carry.
 func (f *feedState) listed() bool {
 	return f.status == feedRunning || f.status == feedRestarting || f.status == feedSuspended
+}
+
+// hasModelFeeds reports whether the session declares at least one feed
+// directed to the model.
+func (s *Session) hasModelFeeds() bool {
+	for _, spec := range s.opts.Feeds {
+		if spec.targetsModel() {
+			return true
+		}
+	}
+	return false
 }
 
 // indexOptionalFeeds records the feeds a subscription may start, by name.
@@ -525,6 +647,9 @@ func (f *feedState) listed() bool {
 // subscribe_feed tool exactly when it loads a feed the tool can start.
 func (s *Session) indexOptionalFeeds() {
 	for _, spec := range s.opts.Feeds {
+		if !spec.targetsModel() {
+			continue
+		}
 		spec = onDemandFeed(spec)
 		if spec.Optional {
 			s.optionalFeeds[spec.Name] = spec
@@ -579,6 +704,14 @@ func onDemandFeed(spec FeedSpec) FeedSpec {
 func (s *Session) newFeedState(spec FeedSpec, scope map[string]string, end feedEnd) *feedState {
 	instance := feedInstanceLabel(spec.Name, scope, end)
 	ctx, cancel := context.WithCancelCause(s.jobCtx)
+	status := feedRunning
+	started := false
+	if spec.FaultError != "" {
+		// A pre-faulted feed (for example, a view feed on a binary with no
+		// linked executor) never runs a supervisor; its row starts faulted.
+		status = feedFaulted
+		started = true
+	}
 	return &feedState{
 		name:      spec.Name,
 		instance:  instance,
@@ -589,7 +722,9 @@ func (s *Session) newFeedState(spec FeedSpec, scope map[string]string, end feedE
 		ctx:       ctx,
 		cancel:    cancel,
 		done:      make(chan struct{}),
-		status:    feedRunning,
+		started:   started,
+		status:    status,
+		lastError: spec.FaultError,
 		startedAt: time.Now(),
 	}
 }
@@ -637,7 +772,7 @@ func (s *Session) runFeed(f *feedState) {
 			delay = s.feedDelay(time.Since(runAt), wait)
 		}
 		fault := feedFaultOf(err)
-		if fault != nil && outcome == FeedFailed {
+		if fault != nil && outcome == FeedFailed && f.spec.targetsModel() {
 			// A filter that failed closed suspends the feed: the attempt
 			// ended, and no restart follows it, whatever the restart policy
 			// says. The report is the one thing that follows, and it wakes
@@ -697,6 +832,12 @@ func (s *Session) beginFeedAttempt(f *feedState) (time.Time, int, bool) {
 	// The attempt and the row are one step, so a reader never sees a
 	// restart it has no attempt for.
 	s.publishFeedLocked(f)
+	if !f.spec.targetsModel() {
+		// View-only feeds live solely in live state and never write to the
+		// session record log or emit transcript events.
+		s.mu.Unlock()
+		return startedAt, attempt, true
+	}
 	gate, ok := s.beginWriteLocked("feed.started")
 	rec := &FeedStartedRecord{
 		RecordMeta: NewRecordMetaFrom("feed.started", f.origin),
@@ -787,6 +928,9 @@ func (s *Session) feedLogger(instance string) *slog.Logger {
 // An input that names an image is admitted by feedImageAttachments, and
 // the image's own failures end the attempt here.
 func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, image *FeedImage, data json.RawMessage) error {
+	if f.spec.isStateView() {
+		return s.emitFeedValue(f, attempt, data)
+	}
 	attachments, err := s.feedImageAttachments(f.name, image)
 	if err != nil {
 		return err
@@ -812,6 +956,35 @@ func (s *Session) emitFeedInput(f *feedState, attempt int, from, text string, im
 		s.stopFeedInstance(f)
 	}
 	return nil
+}
+
+// emitFeedValue publishes one state value directly to live state inside the
+// attempt fence, bypassing filters, image reads, input admission, and all
+// transcript/record logs.
+func (s *Session) emitFeedValue(f *feedState, attempt int, value json.RawMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrSessionClosed
+	}
+	if s.broken {
+		return ErrSessionBroken
+	}
+	if f.ended >= attempt {
+		return ErrSessionClosed
+	}
+	tx := s.liveTxLocked()
+	err := tx.stageFeedValue(string(f.origin), value, f.valueRev+1, nowRFC3339())
+	if err == nil {
+		f.valueRev++
+	}
+	tx.commitLocked()
+	if errors.Is(err, errLiveFeedValuesFull) {
+		// The 16-value limit is the session's own refusal, recorded on the
+		// row by stageFeedValue; it does not fail the feed's attempt.
+		return nil
+	}
+	return err
 }
 
 // feedImageAttachments reads the image a feed's input names, with the
@@ -934,6 +1107,11 @@ func (s *Session) endFeedAttempt(f *feedState, outcome FeedOutcome, err error, d
 	case restart:
 		f.status = feedRestarting
 		f.restartAt = time.Now().Add(delay)
+	case !f.spec.targetsModel() && outcome == FeedFailed && !s.closed && !s.broken && f.ctx.Err() == nil:
+		// A view feed that failed without restart stays faulted with its error.
+		f.status = feedFaulted
+		f.restartAt = time.Time{}
+		delay = 0
 	default:
 		f.status = feedStopped
 		f.restartAt = time.Time{}
@@ -946,6 +1124,16 @@ func (s *Session) endFeedAttempt(f *feedState, outcome FeedOutcome, err error, d
 	// The status, the wait and the error are the end's decision, so they
 	// are published together, before the record that says the same.
 	s.publishFeedLocked(f)
+	if !f.spec.targetsModel() {
+		s.mu.Unlock()
+		if outcome == FeedFailed && err != nil {
+			s.feedLogger(f.instance).Warn("state feed attempt failed",
+				slog.Int("attempt", attempt),
+				slog.String("error", err.Error()),
+				slog.Bool("restart", restart))
+		}
+		return restart
+	}
 	rec := &FeedEndedRecord{
 		RecordMeta: NewRecordMetaFrom("feed.ended", f.origin),
 		SessionID:  s.opts.SessionID,
@@ -997,7 +1185,7 @@ func (s *Session) endFeedAttempt(f *feedState, outcome FeedOutcome, err error, d
 func (s *Session) setFeedStatus(f *feedState, status string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if f.status == feedStopped {
+	if f.status == feedStopped || f.status == feedFaulted {
 		return
 	}
 	f.status = status
@@ -1323,7 +1511,7 @@ func (s *Session) cancelFeed(instanceID string) error {
 			<-starting
 			continue
 		}
-		if !ok || f.status == feedStopped {
+		if !ok || !f.spec.targetsModel() || f.status == feedStopped {
 			s.mu.Unlock()
 			return ErrUnknownJob
 		}
@@ -1397,7 +1585,7 @@ func (s *Session) stopFeedInstance(f *feedState) {
 func (s *Session) listedFeedsLocked() []*feedState {
 	var out []*feedState
 	for _, f := range s.feedOrder {
-		if f.listed() {
+		if f.spec.targetsModel() && f.listed() {
 			out = append(out, f)
 		}
 	}
@@ -1411,8 +1599,9 @@ func (s *Session) listedFeedCountLocked() int {
 	n := 0
 	for _, f := range s.feedOrder {
 		// An instance whose subscription record is in flight is one the
-		// session is about to run, so the cap counts it.
-		if f.listed() || f.starting != nil {
+		// session is about to run, so the cap counts it. View-only feeds
+		// never count against model subscription capacity.
+		if f.spec.targetsModel() && (f.listed() || f.starting != nil) {
 			n++
 		}
 	}
@@ -2091,17 +2280,20 @@ func (s *Session) closeFeeds() {
 	feeds := make([]*feedState, 0, len(s.feedOrder))
 	dones := make([]<-chan struct{}, 0, len(s.feedOrder))
 	for _, f := range s.feedOrder {
-		if !f.started || f.status == feedStopped {
+		if !f.started || f.spec.FaultError != "" {
+			continue
+		}
+		// Wait for every started supervisor to exit (including one that just
+		// transitioned to feedFaulted or feedStopped and is still finishing
+		// its post-lock logging), so no supervisor goroutine outlives Close.
+		dones = append(dones, f.done)
+		if f.status == feedStopped || f.status == feedFaulted {
 			continue
 		}
 		feeds = append(feeds, f)
-		// The done channel is the supervisor's of this attempt: a
-		// subscription may hand a stopped instance a new one, and the
-		// close waits for the supervisor it saw.
-		dones = append(dones, f.done)
 	}
 	s.mu.Unlock()
-	if len(feeds) == 0 {
+	if len(dones) == 0 {
 		return
 	}
 	for _, f := range feeds {
@@ -2130,7 +2322,7 @@ func (s *Session) closeFeeds() {
 func (s *Session) feedCancelsLocked() []context.CancelCauseFunc {
 	var out []context.CancelCauseFunc
 	for _, f := range s.feedOrder {
-		if f.status == feedStopped {
+		if f.status == feedStopped || f.status == feedFaulted {
 			continue
 		}
 		out = append(out, f.cancel)

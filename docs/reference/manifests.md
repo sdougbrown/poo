@@ -67,7 +67,7 @@ profiles:
 Two profile lists interact with manifests differently:
 
 - **`profiles.<name>.mcp_servers`** is a **selection**: loading `mcp.json` only declares servers; a session starts only the servers named in its profile's `mcp_servers` (merged with `base`). An unknown server name emits a warning.
-- **`profiles.<name>.feeds`** is a **presence assertion**, not a filter. It declares feeds the profile expects to exist, satisfied by either a feed manifest or an active MCP server's resource feed. Missing names emit a warning; loaded feeds still run regardless of this list.
+- **`profiles.<name>.feeds`** is a **presence assertion** over **model** feeds, not a filter. It declares feeds the profile expects to exist as model feeds, satisfied by a model-targeted feed manifest or an active MCP server's resource feed. A loaded state/view feed does not answer it. Missing names emit a warning; loaded feeds still run regardless of this list.
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for full profile inheritance rules.
 
@@ -111,19 +111,24 @@ Top-level envelope:
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `command` | `string[]` | Yes | Non-empty argv executed by the session's executor. |
-| `description` | `string` | No | Description rendered in the jobs prompt. |
+| `description` | `string` | No | Description rendered in the jobs prompt (for model feeds). |
+| `kind` | `"messages" \| "state"` | No | Default `"messages"`. Whether the feed emits messages or a current JSON state value. |
+| `target` | `"model" \| "view" \| string[]` | No | Default `"model"`. Where output goes. v1 supports `messages` to `model` and `state` to `view`; other combinations are refused. |
 | `env` | `map<string, string>` | No | Added on top of benign env vars. Values: literal, `env:NAME` (required, scrubbed host env), `env?:NAME` (optional, forwarded when present in scrubbed host env and omitted when absent), `session:id`, or `scope:NAME` (must match a declared `scope` field). |
 | `restart` | `bool` | No | Default `false`. Restart with exponential backoff (`1s` to `60s`, reset after `60s` uptime). Ignored when suspended by a command filter fault. |
-| `on_idle` | `"wake" \| "hold"` | No | Whether inputs wake an idle session. Defaults to `jobs.on_idle` (always-on) or `"hold"` (`optional: true`). |
-| `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. |
-| `optional` | `bool` | No | Default `false`. When `true`, starts only via `subscribe_feed`. |
-| `scope` | `map<string, ScopeField>` | No | Allowed only when `optional: true`. Keys match `^[a-z][a-z0-9_]*$`. Each value has `type: "string"` (required) and optional Go regex `pattern`. |
-| `filter` | `Filter` | No | Either `{"question": "...", "min_no_probability": 0.5 < p <= 1}` or `{"command": [...]}`. Never both. |
+| `on_idle` | `"wake" \| "hold"` | No | Whether inputs wake an idle session. Defaults to `jobs.on_idle` (always-on) or `"hold"` (`optional: true`). Refused on `state` to `view` feeds. |
+| `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. Refused on `state` to `view` feeds. |
+| `optional` | `bool` | No | Default `false`. When `true`, starts only via `subscribe_feed`. Refused on `state` to `view` feeds. |
+| `scope` | `map<string, ScopeField>` | No | Allowed only when `optional: true`. Keys match `^[a-z][a-z0-9_]*$`. Each value has `type: "string"` (required) and optional Go regex `pattern`. Refused on `state` to `view` feeds. |
+| `filter` | `Filter` | No | Either `{"question": "...", "min_no_probability": 0.5 < p <= 1}` or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
 
 Validation rules:
 
 - `version` must be `1`.
 - Feed names must match `^[a-z0-9][a-z0-9_-]*$` and cannot collide with another feed manifest or an MCP resource feed.
+- Only `kind: "messages"` with `target: "model"` and `kind: "state"` with `target: "view"` are supported in v1; other combinations fail load with `"not supported yet"`.
+- A `state` to `view` entry accepts only `command`, `env`, `description`, `restart`, `kind`, and `target`. Setting `optional`, `scope`, `filter`, `on_idle`, or `max_pending` fails load.
+- View-targeted feeds load only from `$XDG_CONFIG_HOME/poo/feeds/`. View entries from other paths are skipped with a warning naming the file; model feeds in the same file still load.
 - A `scope` block on a non-optional feed fails load.
 - A `scope:NAME` reference in `env` must name a declared field in `scope`.
 

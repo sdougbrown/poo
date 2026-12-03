@@ -32,9 +32,12 @@ package feed
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +56,19 @@ const (
 	// OnIdleHold queues a feed input and leaves it held until a run is
 	// already going.
 	OnIdleHold = "hold"
+)
+
+// The kinds and targets a feed's manifest may name, spelled by the
+// scopeschema rule the session's declaration check reads too.
+const (
+	// KindMessages is a feed that emits discrete messages. It is the default.
+	KindMessages = scopeschema.KindMessages
+	// KindState is a feed that publishes a current JSON value.
+	KindState = scopeschema.KindState
+	// TargetModel directs a feed's output to the model. It is the default.
+	TargetModel = scopeschema.TargetModel
+	// TargetView directs a feed's output to the view's live state.
+	TargetView = scopeschema.TargetView
 )
 
 // manifestVersion is the feed manifest version this package loads.
@@ -116,6 +132,28 @@ type Spec struct {
 	// Filter is the manifest's optional delivery screen. The config
 	// layer applies it to each emitted record; the runner ignores it.
 	Filter *Filter
+	// Kind is what the feed produces: KindMessages (default) or KindState.
+	Kind string
+	// Target is who the feed's output is for: TargetModel (default) or
+	// TargetView. scopeschema.SupportedFeedTargets is the rule it answers
+	// to.
+	Target []string
+}
+
+// TargetsModel reports whether the feed's output is directed to the model.
+// A spec with no target defaults to TargetModel.
+func (s Spec) TargetsModel() bool {
+	return len(s.Target) == 0 || slices.Contains(s.Target, TargetModel)
+}
+
+// TargetsView reports whether the feed's output is directed to the view.
+func (s Spec) TargetsView() bool {
+	return slices.Contains(s.Target, TargetView)
+}
+
+// IsStateView reports whether the feed is a view-only state feed.
+func (s Spec) IsStateView() bool {
+	return scopeschema.IsStateView(s.Kind, s.Target)
 }
 
 // Filter is a feed's delivery screen: the one place a feed's records are
@@ -196,23 +234,83 @@ func Load(paths ...string) (*Set, error) {
 	if err != nil {
 		return nil, fmt.Errorf("feed manifests: %w", err)
 	}
+	set, _, err := loadFiles(files, func(string) bool { return true })
+	return set, err
+}
+
+// LoadFrom reads feed manifests from paths, enforcing view-feed provenance
+// against userDir: view-targeted feeds load only from files discovered inside
+// userDir, and any view-targeted entry from another file is skipped with a
+// warning naming the file while model-targeted entries in the same file still
+// load. Discovery runs once over paths so repeated paths deduplicate and file
+// order matches Load.
+//
+// userDir is read only when paths name it or something under it, which the
+// default directory does whenever a load takes its defaults. A load that
+// names nothing there trusts no file, and a user directory it never reads
+// cannot fail it.
+func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
+	files, err := manifest.Discover(paths...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("feed manifests: %w", err)
+	}
+	userSet := map[string]bool{}
+	if userDir != "" && namesUserDir(files, userDir) {
+		userFiles, err := manifest.Discover(userDir)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, fmt.Errorf("feed manifests: %w", err)
+		}
+		for _, f := range userFiles {
+			userSet[f] = true
+		}
+	}
+	return loadFiles(files, func(file string) bool { return userSet[file] })
+}
+
+// loadFiles reads and validates the manifests in files. A view-targeted entry
+// in a file that is not trusted is skipped with a warning naming the file;
+// Load trusts every file, and LoadFrom trusts only the user feeds directory's.
+func loadFiles(files []string, trusted func(string) bool) (*Set, []string, error) {
 	defined := map[string]string{}
 	var specs []Spec
+	var warnings []string
 	for _, file := range files {
 		fileSpecs, err := readFile(file)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		fileTrusted := trusted(file)
 		for _, spec := range fileSpecs {
+			if !fileTrusted && spec.TargetsView() {
+				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, file))
+				continue
+			}
 			if first, dup := defined[spec.Name]; dup {
-				return nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
+				return nil, nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
 			}
 			defined[spec.Name] = file
 			specs = append(specs, spec)
 		}
 	}
 	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
-	return &Set{specs: specs}, nil
+	return &Set{specs: specs}, warnings, nil
+}
+
+// namesUserDir reports whether a discovered file is the user feeds directory
+// or lies under it. Both sides are compared as cleaned absolute paths, the
+// form Discover returns.
+func namesUserDir(files []string, userDir string) bool {
+	root, err := filepath.Abs(userDir)
+	if err != nil {
+		return false
+	}
+	root = filepath.Clean(root)
+	for _, file := range files {
+		if file == root || strings.HasPrefix(file, root+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Len is the number of loaded feeds.
@@ -248,6 +346,7 @@ func (s *Set) Specs() []Spec {
 		spec.Command = append([]string(nil), spec.Command...)
 		spec.Env = append([]cliregistry.EnvBinding(nil), spec.Env...)
 		spec.Scope = append([]ScopeField(nil), spec.Scope...)
+		spec.Target = append([]string(nil), spec.Target...)
 		if spec.Filter != nil {
 			filter := *spec.Filter
 			filter.Command = append([]string(nil), spec.Filter.Command...)
@@ -277,6 +376,8 @@ type body struct {
 	Filter      *Filter                    `json:"filter"`
 	Optional    bool                       `json:"optional"`
 	Scope       map[string]scopeFieldEntry `json:"scope"`
+	Kind        string                     `json:"kind"`
+	Target      json.RawMessage            `json:"target"`
 }
 
 // scopeFieldEntry is one field of a feed's scope schema, as the manifest
@@ -333,6 +434,29 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 	}
 	if len(b.Command) == 0 {
 		return Spec{}, fmt.Errorf("feed manifest %s: feed %q has an empty command", path, name)
+	}
+	kind := b.Kind
+	if kind == "" {
+		kind = KindMessages
+	}
+	// The kind is judged here and the targets in readTarget, so a manifest
+	// that gets both wrong is named by its kind, as it always has been. With
+	// no targets to judge, the rule can only fault the kind.
+	if fault, value := scopeschema.CheckFeedTargets(kind, nil); fault == scopeschema.FeedTargetsUnknownKind {
+		return Spec{}, fmt.Errorf("feed manifest %s: feed %q has a kind %q, want %q or %q", path, name, value, KindMessages, KindState)
+	}
+	target, err := readTarget(path, name, b.Target)
+	if err != nil {
+		return Spec{}, err
+	}
+	if !scopeschema.SupportedFeedTargets(kind, target) {
+		return Spec{}, fmt.Errorf("feed manifest %s: feed %q: kind %q with target %s is not supported yet", path, name, kind, formatTargets(target))
+	}
+	isStateView := scopeschema.IsStateView(kind, target)
+	if isStateView {
+		if err := checkStateViewKeys(path, name, raw); err != nil {
+			return Spec{}, err
+		}
 	}
 	switch b.OnIdle {
 	case "", OnIdleWake, OnIdleHold:
@@ -391,7 +515,70 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 		Optional:    b.Optional,
 		Scope:       scope,
 		Filter:      b.Filter,
+		Kind:        kind,
+		Target:      target,
 	}, nil
+}
+
+// readTarget decodes a feed's target field: a single string ("model" or
+// "view") or a non-empty list of distinct targets. When omitted, target
+// defaults to ["model"].
+//
+// Which targets a manifest may name is scopeschema's rule, so the values
+// answer to it here. readFeed has already judged the kind, and passes a known
+// one, which leaves the targets alone to be faulted.
+func readTarget(path, name string, raw json.RawMessage) ([]string, error) {
+	if len(raw) == 0 {
+		return []string{TargetModel}, nil
+	}
+	var target []string
+	var single string
+	if err := json.Unmarshal(raw, &single); err == nil {
+		target = []string{single}
+	} else {
+		var list []string
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return nil, fmt.Errorf("feed manifest %s: feed %q has an invalid target: want %q, %q, or a list of them", path, name, TargetModel, TargetView)
+		}
+		if len(list) == 0 {
+			return nil, fmt.Errorf("feed manifest %s: feed %q has an empty target list", path, name)
+		}
+		target = list
+	}
+	switch fault, value := scopeschema.CheckFeedTargets(KindMessages, target); fault {
+	case scopeschema.FeedTargetsUnknownTarget:
+		return nil, fmt.Errorf("feed manifest %s: feed %q has a target %q, want %q or %q", path, name, value, TargetModel, TargetView)
+	case scopeschema.FeedTargetsDuplicateTarget:
+		return nil, fmt.Errorf("feed manifest %s: feed %q lists target %q more than once", path, name, value)
+	}
+	return target, nil
+}
+
+// formatTargets formats a target list for error messages.
+func formatTargets(targets []string) string {
+	if len(targets) == 1 {
+		return fmt.Sprintf("%q", targets[0])
+	}
+	return fmt.Sprintf("[%s]", strings.Join(targets, ", "))
+}
+
+// checkStateViewKeys refuses model-only keys on a state->view manifest
+// entry. The keys are scopeschema's, which the session's declaration check
+// reads too: a manifest this refuses is one the build refuses as well.
+func checkStateViewKeys(path, name string, raw json.RawMessage) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return fmt.Errorf("feed manifest %s: feed %q: %w", path, name, err)
+	}
+	present := make([]string, 0, len(fields))
+	for field := range fields {
+		present = append(present, field)
+	}
+	sort.Strings(present)
+	if field, refused := scopeschema.FirstModelOnlyKey(present); refused {
+		return fmt.Errorf("feed manifest %s: feed %q: state feed targeting view does not accept %q", path, name, field)
+	}
+	return nil
 }
 
 // ValidateFilter validates a feed's filter.

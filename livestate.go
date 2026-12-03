@@ -8,6 +8,8 @@ import (
 	"sort"
 	"time"
 	"unicode/utf8"
+
+	"github.com/sdougbrown/poo/scopeschema"
 )
 
 // The live state's bounds.
@@ -23,7 +25,7 @@ const (
 	liveNameMax = 256
 	// liveValueMax is how many bytes a state feed's value may occupy. A
 	// value over it is a feed's fault, not something the state may cut.
-	liveValueMax = 64 << 10
+	liveValueMax = scopeschema.MaxStateValueBytes
 	// liveResultsKept is how many finished result rows the results
 	// collection keeps. A row that is still in flight is always kept.
 	liveResultsKept = 32
@@ -297,10 +299,11 @@ type LiveFeed struct {
 	Scope map[string]string `json:"scope"`
 	// Kind is what the feed produces: messages or state.
 	Kind string `json:"kind"`
-	// Target is who the feed's output is for: the model, the view, or both.
+	// Target is who the feed's output is for: the model or the view. Both
+	// together is not supported yet.
 	Target []string `json:"target"`
 	// Status is what the feed is doing, one of the statuses a feed is
-	// listed with: running, restarting, suspended or stopped.
+	// listed with: running, restarting, suspended, faulted or stopped.
 	Status string `json:"status"`
 	// Attempt is the number of the latest attempt, from 1.
 	Attempt int `json:"attempt"`
@@ -1000,6 +1003,8 @@ func liveFeedOf(f *feedState) LiveFeed {
 	row := LiveFeed{
 		Name:      f.name,
 		Scope:     liveScope(f.scope),
+		Kind:      f.spec.effectiveKind(),
+		Target:    slices.Clone(f.spec.effectiveTarget()),
 		Status:    f.status,
 		Attempt:   f.attempt,
 		LastError: f.lastError,
@@ -1027,6 +1032,8 @@ func (s *Session) stageFeedLocked(tx *liveTx, f *feedState) {
 		existing := state.Feeds[id]
 		existing.Name = row.Name
 		existing.Scope = row.Scope
+		existing.Kind = row.Kind
+		existing.Target = row.Target
 		existing.Status = row.Status
 		existing.Attempt = row.Attempt
 		existing.RestartAt = row.RestartAt
