@@ -342,6 +342,31 @@ reasoning:
 	return settings
 }
 
+func TestRolesFileWarnsWhenDecideSettingsHaveNoDecider(t *testing.T) {
+	settings := roleSettings(t, "version: 1\nroles_file: roles.yaml\npermission:\n  decide:\n    timeout_ms: 500\n")
+	models := effortSettings(t)
+	settings.Endpoints = models.Endpoints
+	settings.Models = models.Models
+	decider := settings.Models["second-model"]
+	decider.Ops = []string{"decisions"}
+	settings.Models["second-model"] = decider
+	for _, tt := range []struct {
+		name, assignment string
+		wantWarning      bool
+	}{
+		{"no decider", "", true},
+		{"file decider", "  decider: second-model\n", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			settings.RolesFile = writeRolesFile(t, t.TempDir(), "roles.yaml", "roles:\n  chat: first-model\n"+tt.assignment)
+			runtime := build(t, settings, config.Overrides{})
+			if got := strings.Contains(runtime.Warning, "permission.decide"); got != tt.wantWarning {
+				t.Errorf("build warning: %q; want permission.decide warning: %v", runtime.Warning, tt.wantWarning)
+			}
+		})
+	}
+}
+
 // TestTheBuildRejectsInvalidEffectiveReasoningWithOrigin covers the
 // check a session build makes: the effective level is validated against
 // the model it resolved, and the failure names the scope that set it.

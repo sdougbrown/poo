@@ -142,10 +142,7 @@ func fieldsOf(s *Settings) SettingsFields {
 // and the build for the runtime it built.
 func conditionsOf(s *Settings) SettingsConditions {
 	return SettingsConditions{
-		// A roles file may assign the decider at launch, so a settings
-		// file that names one is allowed to carry the decider-dependent
-		// keys. The build resolves the file and reports a missing decider
-		// with what the catalog found.
+		// A roles file can supply a decider for the active profile at build time.
 		HasDecider:     s.Roles["decider"] != "" || s.RolesFile != "",
 		HasCliRegistry: len(s.CLIRegistry.Paths) > 0,
 	}
