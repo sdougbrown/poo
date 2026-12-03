@@ -11,12 +11,12 @@ import (
 
 // The retry policy.
 //
-// The plan: three attempts per request for the failures an endpoint
-// answered, six for the network failures it never did. A Retry-After
-// overrides the backoff, capped at thirty seconds. A rate limit that asks
-// for longer than that is not retried at all: it settles the run. The
-// wait is cancellable, and a request is only retried while the attempt
-// has carried no delta.
+// The plan: three attempts per request for server failures, six for
+// network failures and transient rate limits (HTTP 429). A Retry-After
+// overrides the backoff, capped at poo.MaxRetryAfter (60s). A rate limit
+// that asks for longer than that is not retried at all: it settles the
+// run. The wait is cancellable, and a request is only retried while the
+// attempt has carried no delta.
 
 // Policy is the plan's retry policy.
 type Policy struct {
