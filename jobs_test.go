@@ -94,8 +94,9 @@ func TestABackgroundCallReturnsStarted(t *testing.T) {
 			found = true
 			if !strings.Contains(r.Text, "[started job j1 · job;") ||
 				!strings.Contains(r.Text, "it keeps running after this turn ends") ||
+				!strings.Contains(r.Text, "Ending your turn does not finish the run") ||
 				!strings.Contains(r.Text, "starts your next turn") ||
-				!strings.Contains(r.Text, "instead of sleeping or polling") {
+				!strings.Contains(r.Text, "instead of sleeping, polling, or running no-ops") {
 				t.Errorf("the started result is %q, want the started text with the job's lifetime and end-turn guidance", r.Text)
 			}
 		}
