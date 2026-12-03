@@ -36,6 +36,12 @@ type session struct {
 	sess *poo.Session
 	// info is what the factory said about the session.
 	info *Info
+	// opening numbers this registration of the session on the wire. A
+	// reload of the same session id is an opening of its own, so a hint
+	// and a close name the registration they belong to.
+	opening int64
+	// live is the opening's live-state invalidation pump.
+	live livePump
 
 	// closeOnce runs the session's close work once. The caller that finds
 	// the work not yet started runs it, and every other caller waits for
@@ -70,6 +76,11 @@ func newSession(sess *poo.Session, info *Info) *session {
 		info:    info,
 		settled: map[string]protocol.Settled{},
 		changed: make(chan struct{}),
+		live: livePump{
+			retiring: make(chan struct{}),
+			pumped:   make(chan struct{}),
+			dirty:    make(chan struct{}, 1),
+		},
 	}
 }
 
@@ -149,12 +160,14 @@ func sizeOfEvent(evt protocol.Event) int {
 // markClosing marks the session closing.
 //
 // New requests fail with session_closed from here on, and the waiters
-// are woken when the close ends.
-func (s *session) markClosing() {
-	s.mu.Lock()
-	s.closing = true
-	s.mu.Unlock()
-	s.signal()
+// are woken when the close ends. The opening's invalidation pump ends with
+// it, and the hint it still had queued is withdrawn.
+func (s *server) markClosing(entry *session) {
+	entry.mu.Lock()
+	entry.closing = true
+	entry.mu.Unlock()
+	entry.signal()
+	s.retireLivePump(entry)
 }
 
 // markClosed marks the session closed and wakes the waiters.
@@ -389,18 +402,26 @@ func detailOf(detail poo.SettleDetail) protocol.SettleDetail {
 	return out
 }
 
-// register adds a session to the server.
+// register adds a session to the server and numbers its opening.
 func (s *server) register(entry *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.nextOpening++
+	entry.opening = s.nextOpening
 	s.sessions[entry.id] = entry
 }
 
 // removeSession takes a session out of the server.
-func (s *server) removeSession(id string) {
+//
+// Only the opening the server still holds is removed: a reload of the same
+// session id registers a new opening, and the close of the old one leaves it
+// alone.
+func (s *server) removeSession(entry *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.sessions, id)
+	if s.sessions[entry.id] == entry {
+		delete(s.sessions, entry.id)
+	}
 }
 
 // lookup finds a session the client named.
@@ -456,8 +477,9 @@ func (s *server) closeSession(entry *session, source string) error {
 // released at the end.
 func (s *server) closeWork(entry *session, source string) error {
 	// Step 1: the session is closing, so new requests fail with
-	// session_closed and no job starts or wakes.
-	entry.markClosing()
+	// session_closed and no job starts or wakes. The opening's
+	// invalidation pump stops here, and its queued hint goes with it.
+	s.markClosing(entry)
 	// The run the session was in: the waiters for it get its outcome.
 	runID := entry.sess.ActiveRunID()
 	// Step 2: the run is finalized and waited for. A transport that
@@ -487,6 +509,6 @@ func (s *server) closeWork(entry *session, source string) error {
 	if entry.info != nil && entry.info.Release != nil {
 		_ = entry.info.Release()
 	}
-	s.removeSession(entry.id)
+	s.removeSession(entry)
 	return closeErr
 }

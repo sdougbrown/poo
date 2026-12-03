@@ -117,15 +117,8 @@ func (s *session) lastSeq() int64 {
 // capability.
 func (s *server) initializeResult(version int) any {
 	return extendedResult{
-		Result: protocol.InitializeResult{
-			ProtocolVersion: version,
-			Build:           s.opts.Build,
-			Profiles:        s.factory.Profiles(),
-			DefaultProfile:  s.factory.DefaultProfile(),
-			Models:          s.factory.Roles(),
-			Capabilities:    s.factory.Capabilities(),
-		},
-		Note: ExtensionNote,
+		Result: s.baseInitializeResult(version),
+		Note:   ExtensionNote,
 	}
 }
 

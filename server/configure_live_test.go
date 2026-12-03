@@ -129,3 +129,73 @@ func TestServerConfigurePartialFailurePublishesAppliedPrefix(t *testing.T) {
 		t.Errorf("models_changed payload = %+v, want from=chat-model to=sharp-model", changedEvents[0].Payload)
 	}
 }
+
+// TestServerLoadSetsHistoryBeforeSeq verifies that Server.Load captures
+// Info.HistoryBeforeSeq as one past the highest recorded sequence number.
+func TestServerLoadSetsHistoryBeforeSeq(t *testing.T) {
+	ctx := context.Background()
+	srv := newServer(t, reasonedSettings(t))
+	if !srv.Capabilities().LiveState {
+		t.Fatal("Server.Capabilities().LiveState = false, want true")
+	}
+
+	dir := t.TempDir()
+	sess, info, err := srv.Create(ctx, protocol.CreateParams{
+		Mode:       "logged",
+		SessionDir: dir,
+	}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating session: %v", err)
+	}
+	sessionID := sess.ID()
+
+	// Write a record beyond session.created so loaded.Records has multiple
+	// sequence numbers.
+	if _, err := srv.Configure(ctx, sess, protocol.ConfigureParams{
+		Models: &protocol.ModelRoles{Chat: "sharp-model"},
+	}); err != nil {
+		t.Fatalf("configuring chat model: %v", err)
+	}
+	if err := sess.Close(); err != nil {
+		t.Fatalf("closing session: %v", err)
+	}
+	var firstMax int64
+	for _, rec := range info.Records() {
+		if seq := rec.Meta().Seq; seq > firstMax {
+			firstMax = seq
+		}
+	}
+	if firstMax < 2 {
+		t.Fatalf("first opening max seq = %d, want >= 2", firstMax)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing store: %v", err)
+	}
+	loadedSess, loadInfo, err := srv.Load(ctx, protocol.LoadParams{
+		SessionID:  sessionID,
+		SessionDir: dir,
+	}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("loading session: %v", err)
+	}
+	defer func() {
+		if err := loadedSess.Close(); err != nil {
+			t.Errorf("closing loaded session: %v", err)
+		}
+		if err := loadInfo.Release(); err != nil {
+			t.Errorf("releasing loaded store: %v", err)
+		}
+	}()
+
+	// Append a record in the new opening: HistoryBeforeSeq is the boundary of
+	// the opening before it, not one past the records the loaded session holds
+	// now.
+	if _, err := srv.Configure(ctx, loadedSess, protocol.ConfigureParams{
+		Models: &protocol.ModelRoles{Chat: "chat-model"},
+	}); err != nil {
+		t.Fatalf("configuring loaded session: %v", err)
+	}
+	if loadInfo.HistoryBeforeSeq != firstMax+1 {
+		t.Fatalf("load Info.HistoryBeforeSeq = %d, want %d (firstMax + 1)", loadInfo.HistoryBeforeSeq, firstMax+1)
+	}
+}

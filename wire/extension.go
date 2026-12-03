@@ -12,14 +12,7 @@ import (
 
 // initializeResult returns the handshake's result.
 func (s *server) initializeResult(version int) any {
-	return protocol.InitializeResult{
-		ProtocolVersion: version,
-		Build:           s.opts.Build,
-		Profiles:        s.factory.Profiles(),
-		DefaultProfile:  s.factory.DefaultProfile(),
-		Models:          s.factory.Roles(),
-		Capabilities:    s.factory.Capabilities(),
-	}
+	return s.baseInitializeResult(version)
 }
 
 // getResult returns the session's state.

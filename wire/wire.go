@@ -160,7 +160,9 @@ type Factory interface {
 	// DefaultProfile returns the profile a session runs under when
 	// its params name none.
 	DefaultProfile() string
-	// Capabilities returns what this binary can do.
+	// Capabilities returns what this binary can do. A factory that sets
+	// Capabilities().LiveState must also populate Info.HistoryBeforeSeq
+	// on Load so negotiated clients page history below the recovered boundary.
 	Capabilities() protocol.Capabilities
 	// Roles returns the models this binary talks to.
 	Roles() protocol.ModelRoles
@@ -195,6 +197,11 @@ type Info struct {
 	InterruptedRuns []string
 	// Warnings are the things the client should know about.
 	Warnings []string
+	// HistoryBeforeSeq is one past the last record recovered on load.
+	// A factory that enables Capabilities().LiveState must set this on Load
+	// so live_state clients page history below it without reading records
+	// appended by the new opening.
+	HistoryBeforeSeq int64
 	// Records returns the session's records, oldest first.
 	//
 	// The server projects them into the session's history, so a
@@ -247,10 +254,15 @@ type server struct {
 	mu sync.Mutex
 	// sessions are the sessions the server serves, by id.
 	sessions map[string]*session
+	// nextOpening assigns each session registration its own opening number.
+	nextOpening int64
 	// pending are the outstanding permission asks, by ask id.
 	pending map[string]chan *protocol.Response
 	// initialized reports that the handshake is done.
 	initialized bool
+	// liveState is the negotiated live_state capability, frozen at the first
+	// successful initialize.
+	liveState bool
 	// clientInfo is what the handshake said about the client.
 	clientInfo protocol.Client
 
@@ -281,8 +293,14 @@ func newServer(opts Options) *server {
 	return s
 }
 
-// pageBudget returns a page's byte budget, clamped to half the
-// output queue's line budget.
+// halfQueueBudget returns the byte budget a single large response line may
+// claim from the output queue: half the queue's bytes, leaving the other half
+// for the envelope and concurrent traffic.
+func halfQueueBudget(queueBytes int) int {
+	return queueBytes / 2
+}
+
+// pageBudget returns a page's byte budget, clamped to halfQueueBudget.
 //
 // A deployment that lowers QueueBytes lowers the page budgets with it:
 // a page is one line the queue takes, and a budget above the queue's
@@ -290,7 +308,7 @@ func newServer(opts Options) *server {
 // The other half covers the response's envelope and whatever a
 // re-encoding of the page adds.
 func pageBudget(bound, queueBytes int) int {
-	half := queueBytes / 2
+	half := halfQueueBudget(queueBytes)
 	if bound > half {
 		return half
 	}
@@ -482,7 +500,7 @@ func (s *server) handleLine(line []byte) {
 			"the client must call %s first", protocol.MethodInitialize))
 		return
 	}
-	if !knownMethod(req.Method) {
+	if !knownMethod(req.Method) || (req.Method == protocol.MethodSessionLiveState && !s.liveStateEnabled()) {
 		s.respondError(req.ID, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
 			"there is no method %q", req.Method))
 		return
@@ -546,18 +564,29 @@ func (s *server) respondError(id json.RawMessage, rerr *protocol.Error) {
 	_ = s.send(protocol.Response{JSONRPC: "2.0", ID: id, Error: rerr})
 }
 
-// send queues a message for the client.
+// encodeNotificationLine returns the JSON-RPC notification line for a method
+// and its parameters, newline included.
+func encodeNotificationLine(method string, params any) ([]byte, error) {
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	line, err := json.Marshal(protocol.Notification{
+		JSONRPC: "2.0",
+		Method:  method,
+		Params:  encoded,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(line, '\n'), nil
+}
+
+// sendLine queues an already-encoded line for the client.
 //
 // A queue that is full is a transport failure: the client stopped
 // reading, and the server waits for it no longer.
-func (s *server) send(msg any) error {
-	line, err := json.Marshal(msg)
-	if err != nil {
-		err = fmt.Errorf("wire: encoding a message: %w", err)
-		s.fail(err)
-		return err
-	}
-	line = append(line, '\n')
+func (s *server) sendLine(line []byte) error {
 	if err := s.out.push(line); err != nil {
 		s.fail(err)
 		return err
@@ -565,15 +594,26 @@ func (s *server) send(msg any) error {
 	return nil
 }
 
+// send queues a message for the client.
+func (s *server) send(msg any) error {
+	line, err := json.Marshal(msg)
+	if err != nil {
+		err = fmt.Errorf("wire: encoding a message: %w", err)
+		s.fail(err)
+		return err
+	}
+	return s.sendLine(append(line, '\n'))
+}
+
 // sendNotification queues a notification for the client.
 func (s *server) sendNotification(method string, params any) error {
-	encoded, err := json.Marshal(params)
+	line, err := encodeNotificationLine(method, params)
 	if err != nil {
 		err = fmt.Errorf("wire: encoding a notification: %w", err)
 		s.fail(err)
 		return err
 	}
-	return s.send(protocol.Notification{JSONRPC: "2.0", Method: method, Params: encoded})
+	return s.sendLine(line)
 }
 
 // deliverResponse hands a client's answer to the ask that is waiting
@@ -604,6 +644,29 @@ func (s *server) isInitialized() bool {
 	return s.initialized
 }
 
+// liveStateEnabled reports whether both the factory and the connected client
+// negotiated the live_state capability at the first handshake.
+func (s *server) liveStateEnabled() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveState
+}
+
+// baseInitializeResult builds the handshake result shared by both stock
+// and extension builds.
+func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
+	caps := s.factory.Capabilities()
+	caps.LiveState = s.liveStateEnabled()
+	return protocol.InitializeResult{
+		ProtocolVersion: version,
+		Build:           s.opts.Build,
+		Profiles:        s.factory.Profiles(),
+		DefaultProfile:  s.factory.DefaultProfile(),
+		Models:          s.factory.Roles(),
+		Capabilities:    caps,
+	}
+}
+
 // knownMethod reports that the server has the method.
 //
 // The server answers a method it does not have with a method_not_found
@@ -618,6 +681,7 @@ func knownMethod(method string) bool {
 		protocol.MethodSessionConfigure,
 		protocol.MethodSessionClose,
 		protocol.MethodSessionHistory,
+		protocol.MethodSessionLiveState,
 		protocol.MethodModelsList,
 		protocol.MethodRunPrompt,
 		protocol.MethodRunMessage,

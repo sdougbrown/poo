@@ -35,6 +35,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionClose(req.Params)
 	case protocol.MethodSessionHistory:
 		return s.sessionHistory(req.Params)
+	case protocol.MethodSessionLiveState:
+		return s.sessionLiveState(req)
 	case protocol.MethodModelsList:
 		return s.modelsList(req.Params)
 	case protocol.MethodRunPrompt:
@@ -70,8 +72,16 @@ func (s *server) initialize(raw json.RawMessage) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeVersionUnsupported, protocol.DataProtocolVersionUnsupported,
 			"the client speaks %v and this server speaks %d", params.ProtocolVersions, protocol.Version)
 	}
+	factoryCapabilities := s.factory.Capabilities()
 	s.mu.Lock()
-	s.initialized = true
+	if !s.initialized {
+		// Freeze only the negotiated live_state capability at the first
+		// successful handshake so a later initialize cannot change live-state
+		// negotiation for already-open sessions, while clientInfo still
+		// updates on every successful initialize.
+		s.initialized = true
+		s.liveState = params.Client.Capabilities.LiveState && factoryCapabilities.LiveState
+	}
 	s.clientInfo = params.Client
 	s.mu.Unlock()
 	return s.initializeResult(version), nil
@@ -107,11 +117,12 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 	// are dispatched concurrently, so a client that names the session the
 	// moment it reads the response must find it.
 	s.register(entry)
-	if rerr := s.respondResult(req, sessionInfoOf(entry)); rerr != nil {
+	if rerr := s.respondResult(req, s.sessionInfoOf(entry)); rerr != nil {
 		// The session stays registered, so closing the server still
 		// closes it and releases its store.
 		return nil, rerr
 	}
+	s.startLivePump(entry)
 	obs.attach(entry)
 	return responseQueued{}, nil
 }
@@ -179,12 +190,20 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 }
 
 // sessionInfoOf returns what the client learns about a session.
-func sessionInfoOf(entry *session) protocol.SessionInfo {
+//
+// The opening and the history boundary are part of the live-state contract,
+// so a client that did not declare the capability reads the result it read
+// before the contract existed.
+func (s *server) sessionInfoOf(entry *session) protocol.SessionInfo {
 	info := protocol.SessionInfo{
 		SessionID: entry.id,
 		Mode:      entry.info.Mode,
 		Tools:     entry.info.Tools,
 		Models:    entry.info.Models,
+	}
+	if s.liveStateEnabled() {
+		info.Opening = entry.opening
+		info.HistoryBeforeSeq = entry.info.HistoryBeforeSeq
 	}
 	if entry.info.SessionDir != "" {
 		info.SessionDir = entry.info.SessionDir
@@ -326,10 +345,22 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 	if entry.info != nil && entry.info.Records != nil {
 		records = entry.info.Records()
 	}
-	page := poo.ProjectHistoryBudget(records, params.BeforeSeq, params.Limit, pageBudget(s.bounds.HistoryPageBytes, s.bounds.QueueBytes))
+	// The ask id is how a client reconciles a re-ask with the ask it already
+	// saw, so it is part of the live-state contract rather than the history
+	// every client reads. Size each item as this client receives it so page
+	// boundaries for non-negotiated clients match pre-live-state sizing.
+	negotiated := s.liveStateEnabled()
+	sizer := func(item poo.HistoryItem) int {
+		if !negotiated {
+			item.AskID = ""
+		}
+		encoded, _ := json.Marshal(item)
+		return len(encoded)
+	}
+	page := poo.ProjectHistoryBudgetSized(records, params.BeforeSeq, params.Limit, pageBudget(s.bounds.HistoryPageBytes, s.bounds.QueueBytes), sizer)
 	items := make([]protocol.HistoryItem, 0, len(page.Items))
 	for _, item := range page.Items {
-		items = append(items, protocol.HistoryItem{
+		entryItem := protocol.HistoryItem{
 			Seq:      item.Seq,
 			Type:     item.Type,
 			RunID:    item.RunID,
@@ -344,9 +375,38 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 			Decision: item.Decision,
 			Reason:   string(item.Reason),
 			At:       item.At,
-		})
+		}
+		if negotiated {
+			entryItem.AskID = item.AskID
+		}
+		items = append(items, entryItem)
 	}
 	return protocol.HistoryResult{Items: items, HasMore: page.HasMore}, nil
+}
+
+// sessionLiveState returns a session's live state snapshot.
+//
+// The snapshot is fitted to the response line's byte budget, so a client reads
+// a state it can take, or hears that even the smallest form does not fit. The
+// answer names the opening it came from, so a client that reloaded the session
+// discards an answer that belongs to the registration it replaced.
+func (s *server) sessionLiveState(req protocol.Request) (any, *protocol.Error) {
+	var params protocol.LiveStateParams
+	if err := protocol.DecodeParams(req.Params, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	entry, rerr := s.lookup(params.SessionID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	state, ok := liveStateOf(entry.sess.LiveState()).Fit(s.liveStateBudget(req.ID, entry.opening))
+	if !ok {
+		// The refusal does not name the session: an identifier is never cut,
+		// and an error that echoed it would not fit the line either.
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataLiveStateTooLarge,
+			"the live state does not fit one response line")
+	}
+	return protocol.LiveStateResult{Opening: entry.opening, State: state}, nil
 }
 
 // modelsList returns the effective model catalog.

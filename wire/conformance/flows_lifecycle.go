@@ -513,6 +513,97 @@ func (s *suite) attachAndHistory() {
 	}
 }
 
+// liveStateHistoryBoundary covers a live_state client loading a session with
+// records: session/load reports history_before_seq, and paging history below
+// it returns only records from prior openings even after the new opening
+// appends records of its own.
+func (s *suite) liveStateHistoryBoundary() {
+	s.t.Helper()
+	endpoint := newEndpoint(s.t, s.turns)
+	settings := s.settings(endpoint, s.contextLimit, nil)
+	c := s.start(settings, endpoint)
+	init, ok := s.handshakeWithLiveState(c)
+	if !ok {
+		return
+	}
+	if !init.Capabilities.LiveState {
+		s.skip("the binary does not announce live_state")
+		return
+	}
+
+	sessionID := s.create(c)
+	run1 := s.prompt(c, sessionID, "first opening")
+	s.settled(c, sessionID, run1)
+
+	// The boundary the load reports is one past the last record this opening
+	// wrote, so the unbounded history names it before the close.
+	prior := s.history(c, sessionID, 0, 500)
+	priorMax := int64(0)
+	for _, item := range prior.Items {
+		if item.Seq > priorMax {
+			priorMax = item.Seq
+		}
+	}
+	if priorMax < 1 {
+		s.t.Fatalf("the first opening's history holds no sequenced item: %+v", prior.Items)
+	}
+
+	c.call(protocol.MethodSessionClose, map[string]any{
+		"session_id": sessionID,
+	}, &struct{}{})
+
+	raw := c.call(protocol.MethodSessionLoad, map[string]any{
+		"session_id": sessionID,
+	}, &protocol.SessionInfo{})
+	var loaded protocol.SessionInfo
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		s.t.Fatalf("decoding the load: %v", err)
+	}
+	if loaded.Opening <= 0 {
+		s.t.Errorf("the load opening is %d, want > 0", loaded.Opening)
+	}
+	if loaded.HistoryBeforeSeq != priorMax+1 {
+		s.t.Fatalf("the load history_before_seq is %d, want %d (one past the first opening's last seq)", loaded.HistoryBeforeSeq, priorMax+1)
+	}
+
+	// Append records in the new opening so unbounded history advances past
+	// history_before_seq while bounded history stays strictly below it.
+	run2 := s.prompt(c, sessionID, "second opening")
+	s.settled(c, sessionID, run2)
+
+	bounded := s.history(c, sessionID, loaded.HistoryBeforeSeq, 500)
+	if len(bounded.Items) == 0 {
+		s.t.Fatal("the bounded history is empty, want prior opening records")
+	}
+	sawRun1 := false
+	for _, item := range bounded.Items {
+		if item.Seq >= loaded.HistoryBeforeSeq {
+			s.t.Errorf("bounded history returned seq %d >= history_before_seq %d", item.Seq, loaded.HistoryBeforeSeq)
+		}
+		if item.RunID == run2 {
+			s.t.Errorf("bounded history returned new-opening run %q item at seq %d below history_before_seq %d", run2, item.Seq, loaded.HistoryBeforeSeq)
+		}
+		if item.RunID == run1 {
+			sawRun1 = true
+		}
+	}
+	if !sawRun1 {
+		s.t.Errorf("bounded history did not include prior-opening run %q", run1)
+	}
+
+	all := s.history(c, sessionID, 0, 500)
+	sawNewOpening := false
+	for _, item := range all.Items {
+		if item.Seq >= loaded.HistoryBeforeSeq && item.RunID == run2 {
+			sawNewOpening = true
+			break
+		}
+	}
+	if !sawNewOpening {
+		s.t.Errorf("unbounded history did not include new-opening run %q at seq >= %d", run2, loaded.HistoryBeforeSeq)
+	}
+}
+
 // historyHas reports whether the page holds the item.
 //
 // The item is the same when it has the same type, the same text and

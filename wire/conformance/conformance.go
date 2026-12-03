@@ -262,6 +262,7 @@ func Run(t *testing.T, target Target) Report {
 	s.flow("jobs", s.jobs)
 	s.flow("feeds", s.feeds)
 	s.flow("attach and scrollback", s.attachAndHistory)
+	s.flow("live state history boundary", s.liveStateHistoryBoundary)
 	s.flow("resume", s.resume)
 	s.flow("answer before events", s.answerBeforeEvents)
 	s.flow("provider limit", s.providerLimit)

@@ -29,16 +29,63 @@ func (s *suite) open(turns []ScriptedAnswer, extra map[string]any) (*client, str
 // handshake does the handshake and records what the binary announced.
 func (s *suite) handshake(c *client) protocol.InitializeResult {
 	s.t.Helper()
-	raw := c.call(protocol.MethodInitialize, map[string]any{
+	return s.handshakeWithCaps(c, map[string]any{
+		"permission_answers": true,
+	})
+}
+
+// handshakeWithLiveState does the handshake declaring the live_state capability.
+//
+// It reports false when the binary refuses the capability field, as a binary
+// built before live_state existed does: a flow about live state has nothing
+// to check there.
+func (s *suite) handshakeWithLiveState(c *client) (protocol.InitializeResult, bool) {
+	s.t.Helper()
+	raw, failure := c.tryCall(protocol.MethodInitialize, map[string]any{
 		"protocol_versions": []int{protocol.Version},
 		"client": map[string]any{
 			"name":    "conformance",
 			"version": "1",
 			"capabilities": map[string]any{
 				"permission_answers": true,
+				"live_state":         true,
 			},
 		},
-	}, &protocol.InitializeResult{})
+	})
+	if failure != nil {
+		// A binary built before live_state existed refuses the capability field
+		// it does not know: unknown_field when it decodes the params strictly,
+		// and invalid_params when it decodes them loosely.
+		code := dataCode(failure)
+		if failure.Code != protocol.CodeInvalidParams || (code != protocol.DataUnknownField && code != protocol.DataInvalidParams) {
+			s.t.Fatalf("the handshake was refused: %s (%s)", failure.Message, code)
+		}
+		s.skip("the binary refuses the live_state capability")
+		return protocol.InitializeResult{}, false
+	}
+	return s.recordHandshake(c, raw), true
+}
+
+// handshakeWithCaps does the handshake with the given capabilities.
+func (s *suite) handshakeWithCaps(c *client, caps map[string]any) protocol.InitializeResult {
+	s.t.Helper()
+	raw := c.call(protocol.MethodInitialize, map[string]any{
+		"protocol_versions": []int{protocol.Version},
+		"client": map[string]any{
+			"name":         "conformance",
+			"version":      "1",
+			"capabilities": caps,
+		},
+	}, nil)
+	return s.recordHandshake(c, raw)
+}
+
+// recordHandshake reads the handshake's result under the forward-compatibility
+// rule, checks what it announces, and records it.
+func (s *suite) recordHandshake(c *client, raw json.RawMessage) protocol.InitializeResult {
+	s.t.Helper()
+	c.announce(raw)
+	c.decode(raw, &protocol.InitializeResult{})
 
 	var result protocol.InitializeResult
 	if err := json.Unmarshal(raw, &result); err != nil {

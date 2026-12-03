@@ -400,6 +400,9 @@ func (f *Server) Capabilities() protocol.Capabilities {
 		// The history is this core's projection, so every item it
 		// answers with carries its record's origin.
 		HistoryOrigin: true,
+		// The wire layer serves session/live_state snapshots and
+		// invalidation hints for negotiated clients.
+		LiveState: true,
 	}
 }
 
@@ -667,16 +670,23 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		return nil, nil, err
 	}
 	loaded := resumed.Loaded
+	var lastSeq int64
+	for _, rec := range loaded.Records {
+		if seq := rec.Meta().Seq; seq > lastSeq {
+			lastSeq = seq
+		}
+	}
 	info := &wire.Info{
-		Mode:            string(loaded.Metadata.Mode),
-		SessionDir:      session.StoreDir(store),
-		Tools:           toolInfos(runtime.Profile.Tools),
-		Models:          rolesOf(resumed.Session, runtime),
-		RecoveredTail:   loaded.RecoveredTail,
-		InterruptedRuns: resumed.Restored.Interrupted,
-		Warnings:        resumed.Restored.Warnings,
-		Records:         func() []poo.Record { return recorder.RecordsWith(loaded.Records) },
-		Release:         store.Close,
+		Mode:             string(loaded.Metadata.Mode),
+		SessionDir:       session.StoreDir(store),
+		Tools:            toolInfos(runtime.Profile.Tools),
+		Models:           rolesOf(resumed.Session, runtime),
+		RecoveredTail:    loaded.RecoveredTail,
+		InterruptedRuns:  resumed.Restored.Interrupted,
+		Warnings:         resumed.Restored.Warnings,
+		HistoryBeforeSeq: lastSeq + 1,
+		Records:          func() []poo.Record { return recorder.RecordsWith(loaded.Records) },
+		Release:          store.Close,
 	}
 	// The client reads the warning with the session it opened: a client
 	// that cannot answer is told why every ask falls back.

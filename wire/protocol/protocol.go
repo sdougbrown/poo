@@ -39,6 +39,11 @@ const (
 	MethodSessionClose = "session/close"
 	// MethodSessionHistory pages a session's history.
 	MethodSessionHistory = "session/history"
+	// MethodSessionLiveState returns a session's live state snapshot.
+	MethodSessionLiveState = "session/live_state"
+	// MethodSessionLiveStateChanged is the server's invalidation hint
+	// telling a live_state client that a newer revision exists.
+	MethodSessionLiveStateChanged = "session/live_state_changed"
 	// MethodModelsList returns the effective model catalog.
 	MethodModelsList = "models/list"
 	// MethodRunPrompt starts a run.
@@ -168,6 +173,9 @@ const (
 	// DataStoreError means the store could not read or write a
 	// session.
 	DataStoreError = "store_error"
+	// DataLiveStateTooLarge means even the minimal live-state form does
+	// not fit the response frame budget.
+	DataLiveStateTooLarge = "live_state_too_large"
 	// DataInternalError means the server failed in a way the client
 	// cannot act on.
 	DataInternalError = "internal_error"

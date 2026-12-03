@@ -33,6 +33,8 @@ type harness struct {
 	reader *bufio.Reader
 	// events are the notifications the server sent.
 	events chan event
+	// hints are the live_state_changed notifications the server sent.
+	hints chan protocol.LiveStateChangedParams
 	// asks are the requests the server sent to the client.
 	asks chan *protocol.Request
 	// finished is closed when the server returns.
@@ -101,6 +103,7 @@ func newHarness(t *testing.T, factory *testFactory, bounds wire.Bounds) *harness
 		writer:   toServerWriter,
 		reader:   bufio.NewReader(toClientReader),
 		events:   make(chan event, 1024),
+		hints:    make(chan protocol.LiveStateChangedParams, 1024),
 		asks:     make(chan *protocol.Request, 16),
 		finished: make(chan struct{}),
 		pending:  map[string]chan *protocol.Response{},
@@ -190,6 +193,13 @@ func (h *harness) dispatch(line []byte) {
 		// The server asks the client something.
 		select {
 		case h.asks <- &protocol.Request{ID: msg.ID, Method: msg.Method, Params: msg.Params}:
+		default:
+		}
+	case msg.Method == protocol.MethodSessionLiveStateChanged:
+		var hint protocol.LiveStateChangedParams
+		_ = json.Unmarshal(msg.Params, &hint)
+		select {
+		case h.hints <- hint:
 		default:
 		}
 	case msg.Method != "":
@@ -366,14 +376,20 @@ func (h *harness) writeRaw(line string) {
 // initialize performs the handshake.
 func (h *harness) initialize() protocol.InitializeResult {
 	h.t.Helper()
+	return h.initializeWithCaps(protocol.ClientCapabilities{
+		PermissionAnswers: true,
+	})
+}
+
+// initializeWithCaps performs the handshake with the given client capabilities.
+func (h *harness) initializeWithCaps(caps protocol.ClientCapabilities) protocol.InitializeResult {
+	h.t.Helper()
 	result, rerr := h.call(protocol.MethodInitialize, protocol.InitializeParams{
 		ProtocolVersions: []int{protocol.Version},
 		Client: protocol.Client{
-			Name:    "test",
-			Version: "test",
-			Capabilities: protocol.ClientCapabilities{
-				PermissionAnswers: true,
-			},
+			Name:         "test",
+			Version:      "test",
+			Capabilities: caps,
 		},
 	})
 	if rerr != nil {
@@ -384,6 +400,13 @@ func (h *harness) initialize() protocol.InitializeResult {
 		h.t.Fatalf("decoding the handshake result: %v", err)
 	}
 	return out
+}
+
+// allEvents returns a snapshot of every event notification read so far.
+func (h *harness) allEvents() []event {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]event(nil), h.all...)
 }
 
 // awaitState waits until the session reports a state.
@@ -528,11 +551,27 @@ type testFactory struct {
 	// onCreate fires an event while a session is created, when it is
 	// set.
 	onCreate func(poo.Observer)
+	// onCreateSession runs against the newly built session before Create returns.
+	onCreateSession func(*poo.Session)
 	// onLoad fires an event while a session is loaded, when it is set.
 	onLoad func(poo.Observer)
 	// wrapLoadStore wraps the opened store and adds extra options on Load,
 	// when it is set.
 	wrapLoadStore func(session.Store) (session.Store, []poo.Option)
+	// onRelease runs after store.Close inside Release, when it is set.
+	onRelease func()
+	// autoResume enables WithAutoResume(true) on Load when set.
+	autoResume bool
+	// nextSessionID overrides the next generated session id when non-empty.
+	nextSessionID string
+	// onCall runs inside every test tool call, when it is set.
+	onCall func()
+	// toolClass overrides testTool's class when non-empty (defaults to side_effecting).
+	toolClass poo.ToolKind
+	// disableLiveState turns off Capabilities().LiveState when set.
+	disableLiveState bool
+	// reasoningLevels overrides the test model's reasoning levels when non-empty.
+	reasoningLevels []string
 	// settings returns the settings the factory reports, when it is
 	// set.
 	settings func() (map[string]any, error)
@@ -586,6 +625,7 @@ func (f *testFactory) Capabilities() protocol.Capabilities {
 		Jobs:        false,
 		// The history items carry their records' origins.
 		HistoryOrigin: true,
+		LiveState:     !f.disableLiveState,
 	}
 }
 
@@ -608,6 +648,10 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	f.mu.Lock()
 	f.ids++
 	id := "sess-" + strconv.Itoa(f.ids)
+	if f.nextSessionID != "" {
+		id = f.nextSessionID
+		f.nextSessionID = ""
+	}
 	f.mu.Unlock()
 	model := f.model()
 	if _, err := store.Create(ctx, &poo.SessionCreatedRecord{
@@ -637,9 +681,13 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	if f.flushErr != nil {
 		sink = &flushErrorSink{RecordSink: recorder, err: f.flushErr}
 	}
+	workDir := params.WorkingDir
+	if workDir == "" {
+		workDir = f.dir
+	}
 	sess, err := poo.New(poo.Options{
 		Transport:  f.transport(),
-		Tools:      map[string]poo.Tool{"test": testTool{}},
+		Tools:      map[string]poo.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
 		ToolOrder:  []string{"test"},
 		Sink:       sink,
 		SessionID:  id,
@@ -647,7 +695,7 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 		Profile:    "code",
 		Profiles:   []poo.Profile{{Name: "code", Tools: f.pooTools()}},
 		Build:      poo.BuildInfo{Name: "poo-test", Version: "test"},
-		WorkingDir: f.dir,
+		WorkingDir: workDir,
 		ToolsMode:  "native",
 		Prompt:     f.prompt,
 	}, poo.WithObserver(env.Observer), poo.WithPolicy(policy))
@@ -659,6 +707,9 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	f.sessions = append(f.sessions, sess)
 	f.crashStore = store
 	f.mu.Unlock()
+	if f.onCreateSession != nil {
+		f.onCreateSession(sess)
+	}
 	if f.onCreate != nil {
 		f.onCreate(env.Observer)
 	}
@@ -668,10 +719,14 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 		Models:  f.Roles(),
 		Records: recorder.Records,
 		Release: func() error {
+			err := store.Close()
+			if f.onRelease != nil {
+				f.onRelease()
+			}
 			f.mu.Lock()
 			f.released++
 			f.mu.Unlock()
-			return store.Close()
+			return err
 		},
 	}
 	// The client reads the warning with the session it built, as a
@@ -709,9 +764,12 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		return nil, nil, err
 	}
 	loadOpts = append(loadOpts, poo.WithPolicy(policy))
+	if f.autoResume {
+		loadOpts = append(loadOpts, poo.WithAutoResume(true))
+	}
 	resumed, err := session.Resume(ctx, recorder, params.SessionID, poo.Options{
 		Transport:  f.transport(),
-		Tools:      map[string]poo.Tool{"test": testTool{}},
+		Tools:      map[string]poo.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
 		ToolOrder:  []string{"test"},
 		Model:      f.model(),
 		Profiles:   []poo.Profile{{Name: "code", Tools: f.pooTools()}},
@@ -730,21 +788,31 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		f.onLoad(env.Observer)
 	}
 	loaded := resumed.Loaded
-	records := recorder.RecordsWith(loaded.Records)
+	var lastSeq int64
+	for _, rec := range loaded.Records {
+		if seq := rec.Meta().Seq; seq > lastSeq {
+			lastSeq = seq
+		}
+	}
 	info := &wire.Info{
-		Mode:            string(loaded.Metadata.Mode),
-		SessionDir:      f.dir,
-		Tools:           f.toolInfos(),
-		Models:          f.Roles(),
-		RecoveredTail:   loaded.RecoveredTail,
-		InterruptedRuns: resumed.Restored.Interrupted,
-		Warnings:        resumed.Restored.Warnings,
-		Records:         func() []poo.Record { return records },
+		Mode:             string(loaded.Metadata.Mode),
+		SessionDir:       f.dir,
+		Tools:            f.toolInfos(),
+		Models:           f.Roles(),
+		RecoveredTail:    loaded.RecoveredTail,
+		InterruptedRuns:  resumed.Restored.Interrupted,
+		Warnings:         resumed.Restored.Warnings,
+		HistoryBeforeSeq: lastSeq + 1,
+		Records:          func() []poo.Record { return recorder.RecordsWith(loaded.Records) },
 		Release: func() error {
+			err := store.Close()
+			if f.onRelease != nil {
+				f.onRelease()
+			}
 			f.mu.Lock()
 			f.released++
 			f.mu.Unlock()
-			return store.Close()
+			return err
 		},
 	}
 	if warning := perm.WireClientWarning(policy, policy.Askers(), env.Client); warning != "" {
@@ -827,6 +895,10 @@ func (f *testFactory) policy(env wire.FactoryEnv) (*perm.Policy, error) {
 
 // model returns the descriptor of the chat model.
 func (f *testFactory) model() poo.ModelInfo {
+	levels := f.reasoningLevels
+	if len(levels) == 0 {
+		levels = []string{"off", "low", "high"}
+	}
 	return poo.ModelInfo{
 		ModelID:      "test-model",
 		API:          poo.APIChatCompletions,
@@ -836,15 +908,23 @@ func (f *testFactory) model() poo.ModelInfo {
 		// The model thinks when it is asked to, at the levels its endpoint
 		// knows: a wire test cycles them the way a client does.
 		Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
-		ReasoningLevels: []string{"off", "low", "high"},
+		ReasoningLevels: levels,
 	}
+}
+
+// effectiveToolClass returns the class of the test tool.
+func (f *testFactory) effectiveToolClass() poo.ToolKind {
+	if f.toolClass != "" {
+		return f.toolClass
+	}
+	return poo.ClassSideEffecting
 }
 
 // toolInfos returns the tools the sessions offer.
 func (f *testFactory) toolInfos() []protocol.ToolInfo {
 	return []protocol.ToolInfo{{
 		Name:       "test",
-		Class:      string(poo.ClassSideEffecting),
+		Class:      string(f.effectiveToolClass()),
 		Background: string(poo.BackgroundNever),
 	}}
 }
@@ -853,7 +933,7 @@ func (f *testFactory) toolInfos() []protocol.ToolInfo {
 func (f *testFactory) pooTools() []poo.ToolInfo {
 	return []poo.ToolInfo{{
 		Name:       "test",
-		Class:      poo.ClassSideEffecting,
+		Class:      f.effectiveToolClass(),
 		Background: poo.BackgroundNever,
 	}}
 }
@@ -885,15 +965,24 @@ type flushErrorSink struct {
 func (s *flushErrorSink) Flush(ctx context.Context) error { return s.err }
 
 // testTool is a side-effecting tool the scripted model calls.
-type testTool struct{}
+type testTool struct {
+	// onCall runs inside the call, when it is set.
+	onCall func()
+	// class is the tool's class; defaults to side_effecting when empty.
+	class poo.ToolKind
+}
 
 // Spec describes the tool.
-func (testTool) Spec() poo.ToolSpec {
+func (t testTool) Spec() poo.ToolSpec {
+	class := t.class
+	if class == "" {
+		class = poo.ClassSideEffecting
+	}
 	return poo.ToolSpec{
 		Name:        "test",
 		Description: "a tool the tests call",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		Class:       poo.ClassSideEffecting,
+		Class:       class,
 	}
 }
 
@@ -903,7 +992,10 @@ func (testTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, 
 }
 
 // Call runs the tool.
-func (testTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t testTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	if t.onCall != nil {
+		t.onCall()
+	}
 	return poo.ToolResult{Text: "the tool ran"}, nil
 }
 
