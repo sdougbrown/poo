@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/internal/fileio"
@@ -406,5 +407,15 @@ func capPayload(text string) string {
 	}
 	head := room * 3 / 4
 	tail := room - head
-	return text[:head] + marker + text[len(text)-tail:]
+	// Cut on rune boundaries: a payload that ends in half a multi-byte
+	// rune is not text the model can read.
+	headCut := head
+	for headCut > 0 && !utf8.RuneStart(text[headCut]) {
+		headCut--
+	}
+	tailStart := len(text) - tail
+	for tailStart < len(text) && !utf8.RuneStart(text[tailStart]) {
+		tailStart++
+	}
+	return text[:headCut] + marker + text[tailStart:]
 }

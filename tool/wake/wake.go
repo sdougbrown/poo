@@ -21,7 +21,6 @@ import (
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/protect"
 	"github.com/sdougbrown/poo/tool/bash"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 // Defaults for the wake tool.
@@ -222,7 +221,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	}
 
 	then := strings.TrimSpace(a.Then)
-	if then != "" && endsInBackground(then) {
+	if then != "" && bash.EndsInBackground(then) {
 		return nil, poo.InvalidArgsf("wake: then runs in the foreground and must not end with &; drop the trailing &")
 	}
 	return &prepared{
@@ -500,17 +499,6 @@ func formatJob(job poo.JobInfo) string {
 		b.WriteString(line)
 	}
 	return b.String()
-}
-
-// endsInBackground reports whether the command's last list runs in the
-// background. A trailing & would return before the work finished, which
-// is not what ending the turn waits for.
-func endsInBackground(command string) bool {
-	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
-	if err != nil || len(file.Stmts) == 0 {
-		return false
-	}
-	return file.Stmts[len(file.Stmts)-1].Background
 }
 
 // prepared is a validated wake call.

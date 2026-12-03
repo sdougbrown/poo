@@ -8,6 +8,19 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+// EndsInBackground reports whether the command's last statement runs in
+// the background.
+func EndsInBackground(command string) bool {
+	if !strings.Contains(command, "&") {
+		return false
+	}
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).Parse(strings.NewReader(command), "")
+	if err != nil || len(file.Stmts) == 0 {
+		return false
+	}
+	return file.Stmts[len(file.Stmts)-1].Background
+}
+
 // BackgroundShorthand translates a single asynchronous list into a job request.
 func (t *Tool) BackgroundShorthand(raw json.RawMessage) (json.RawMessage, error) {
 	var args map[string]json.RawMessage
