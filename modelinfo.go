@@ -350,3 +350,21 @@ func modelLabel(m ModelInfo) string {
 // The wire's roles and the live state both name a model through it, so a
 // client comparing the two never reads two different names for one model.
 func (m ModelInfo) RoleName() string { return m.Name }
+
+// IsVersionSegment reports whether a path segment names an API version,
+// the way /v1 and /v4 do.
+//
+// The probes, the transports and the embed client read one rule when
+// they spell an endpoint's base: a version the base names is the base's
+// own word, and a request adds no version beside it.
+func IsVersionSegment(segment string) bool {
+	if len(segment) < 2 || segment[0] != 'v' {
+		return false
+	}
+	for _, digit := range segment[1:] {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}

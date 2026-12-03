@@ -85,10 +85,10 @@ func (m Model) ModelInfo() poo.ModelInfo {
 		Tools:        poo.ToolCalling{Mode: poo.ToolsMode(m.EffectiveToolsMode())},
 	}
 	// The catalog names an effort level, and the effort level is what
-	// the model takes. See ForcesEffortControl for the rule and what
-	// stays beside the forcing.
+	// the model takes. The wire spelling is ForcedEffortControl's — the
+	// one rule the launch, the restore and the eval read.
 	if poo.ForcesEffortControl(m.ReasoningEffort) {
-		info.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort}
+		info.Reasoning = info.ForcedEffortControl()
 	}
 	return info
 }

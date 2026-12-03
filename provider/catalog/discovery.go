@@ -936,25 +936,11 @@ func openAIBase(baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
 	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
 		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
-		if isVersionSegment(segment) {
+		if poo.IsVersionSegment(segment) {
 			return trimmed
 		}
 	}
 	return trimmed + "/v1"
-}
-
-// isVersionSegment reports whether a path segment names an API version,
-// the way /v1 and /v4 do.
-func isVersionSegment(segment string) bool {
-	if len(segment) < 2 || segment[0] != 'v' {
-		return false
-	}
-	for _, digit := range segment[1:] {
-		if digit < '0' || digit > '9' {
-			return false
-		}
-	}
-	return true
 }
 
 // serverRoot returns the root of an endpoint, without its OpenAI-
@@ -967,7 +953,7 @@ func serverRoot(baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
 	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
 		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
-		if isVersionSegment(segment) {
+		if poo.IsVersionSegment(segment) {
 			return trimmed[:len(trimmed)-len(segment)-1]
 		}
 	}

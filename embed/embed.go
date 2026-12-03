@@ -11,6 +11,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -25,20 +26,36 @@ type Client interface {
 
 // OpenAI is the OpenAI-compatible /v1/embeddings client.
 type OpenAI struct {
+	// endpoint is the request path's root: the base with its version
+	// segment gone, when the base named one.
 	endpoint string
-	model    string
-	apiKey   string
-	http     *http.Client
+	// version is the segment the request spells after the root — the
+	// base's own word when it carried one, /v1 otherwise.
+	version string
+	model   string
+	apiKey  string
+	http    *http.Client
 }
 
 // New returns a client for one model's endpoint.
 func New(model poo.ModelInfo, apiKey string) *OpenAI {
-	// The settings hold the endpoint's base URL, versioned or not; the
-	// request names the version itself, so a base that carries /v1 does
-	// not say it twice, and a trailing slash is not doubled either.
-	endpoint := strings.TrimSuffix(strings.TrimRight(model.Endpoint, "/"), "/v1")
+	// The settings hold the endpoint's base URL; the version is the base's
+	// own word when its path ends in one, and the request names the
+	// version itself when it does not — the same rule the catalog's
+	// probes read, so chat and embeddings spell the base the same way.
+	root := strings.TrimRight(model.Endpoint, "/")
+	version := "/v1"
+	if parsed, err := url.Parse(root); err == nil && parsed.Path != "" {
+		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
+		if poo.IsVersionSegment(segment) {
+			version = "/" + segment
+			root = strings.TrimSuffix(root, segment)
+			root = strings.TrimSuffix(root, "/")
+		}
+	}
 	return &OpenAI{
-		endpoint: endpoint,
+		endpoint: root,
+		version:  version,
 		model:    model.ModelID,
 		apiKey:   apiKey,
 		http:     &http.Client{Timeout: 60 * time.Second},
@@ -54,7 +71,7 @@ func (c *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+"/v1/embeddings", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint+c.version+"/embeddings", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
