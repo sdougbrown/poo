@@ -304,11 +304,13 @@ func (h *failingScriptHook) judged() []string {
 	return append([]string(nil), h.seen...)
 }
 
-// TestABackgroundScriptWritesNoPermissionRecordForADoomLoop covers the
-// other permission writer: a policy whose doom loop answers
-// deterministically reports an answer without an ask id, and a job's
-// owner must write neither record.
-func TestABackgroundScriptWritesNoPermissionRecordForADoomLoop(t *testing.T) {
+// TestABackgroundScriptWritesNoPermissionRecords covers the counter's
+// job rule: a background script's nested calls are not counted by the
+// doom loop, so the policy never asks about them, and the job's owner
+// writes no permission records. The script's work runs to completion:
+// the reader the script calls runs every time it is asked, and the job
+// ends ok.
+func TestABackgroundScriptWritesNoPermissionRecords(t *testing.T) {
 	policy, err := perm.New(perm.Options{
 		Rules:    []perm.Rule{{Tool: "codemode", Action: perm.ActionAllow}},
 		DoomLoop: perm.DoomLoop{Threshold: 2, NearThreshold: 2, Action: perm.ActionDeny},
@@ -316,7 +318,7 @@ func TestABackgroundScriptWritesNoPermissionRecordForADoomLoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the policy: %v", err)
 	}
-	reader := &namedTool{echoTool: echoTool{result: "the reader's text", class: poo.ClassSideEffecting}, name: "reader"}
+	reader := &namedTool{echoTool: echoTool{result: "the reader's text"}, name: "reader"}
 	sink := &recordingSink{}
 	s := codemodeJobSession(t, `
 const rs = [];
@@ -326,9 +328,21 @@ return rs;
 	runSession(t, s, "start")
 
 	waitJobEnd(t, sink)
+	// The doom loop would have refused the third call if the script's
+	// calls were counted; they are not, so all three run and return ok.
+	if got := len(reader.Calls()); got != 3 {
+		t.Errorf("the reader tool ran %d times, want 3 (the doom loop stopped the script's calls)", got)
+	}
 	for _, kind := range []string{"permission.asked", "permission.answered"} {
 		if got := sink.count(kind); got != 0 {
 			t.Errorf("the log holds %d %s records for a background script, want 0", got, kind)
 		}
+	}
+	ended := jobEndedRecord(t, sink)
+	if ended.Outcome != poo.OutcomeOK {
+		t.Fatalf("the job ended %q: %s", ended.Outcome, ended.Text)
+	}
+	if !strings.Contains(ended.Text, `["ok","ok","ok"]`) {
+		t.Errorf("the script's calls returned %s, want all three ok", ended.Text)
 	}
 }
