@@ -348,18 +348,20 @@ func TestRolesFileWarnsWhenDecideSettingsHaveNoDecider(t *testing.T) {
 	settings.Endpoints = models.Endpoints
 	settings.Models = models.Models
 	decider := settings.Models["second-model"]
-	decider.Ops = []string{"decisions"}
+	decider.Ops = []string{"systemone"}
 	settings.Models["second-model"] = decider
 	for _, tt := range []struct {
 		name, assignment string
+		askers           []string
 		wantWarning      bool
 	}{
-		{"no decider", "", true},
-		{"file decider", "  decider: second-model\n", false},
+		{"no decider", "", []string{"decide"}, true},
+		{"file decider", "  decider: second-model\n", []string{"decide"}, false},
+		{"a chain without decide", "", []string{"wire"}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			settings.RolesFile = writeRolesFile(t, t.TempDir(), "roles.yaml", "roles:\n  chat: first-model\n"+tt.assignment)
-			runtime := build(t, settings, config.Overrides{})
+			runtime := buildWith(t, config.BuildOptions{Settings: settings, Askers: tt.askers})
 			if got := strings.Contains(runtime.Warning, "permission.decide"); got != tt.wantWarning {
 				t.Errorf("build warning: %q; want permission.decide warning: %v", runtime.Warning, tt.wantWarning)
 			}

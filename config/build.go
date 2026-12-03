@@ -3224,7 +3224,8 @@ func (r *Runtime) resolveAskers(opts BuildOptions, permission Permission) ([]per
 		names = opts.Askers
 	}
 	decider, deciderErr := r.DeciderModel()
-	if deciderErr != nil && (r.Settings.RolesFile != "" || opts.Overrides.RolesFile != "") {
+	if deciderErr != nil && slices.Contains(names, "decide") &&
+		(r.Settings.RolesFile != "" || opts.Overrides.RolesFile != "") {
 		if choices := permission.Decide; choices.Allow != nil || choices.Deny != nil || choices.TimeoutMS != nil {
 			r.warn("permission.decide settings do not apply: no decider model resolves for this profile")
 		}
