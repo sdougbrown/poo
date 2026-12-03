@@ -147,7 +147,7 @@ poo roles --profile reviewer --roles-file ./roles.yaml
 poo roles --model local/qwen3-8b
 ```
 
-It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. When a launch sets a reasoning level, a `reasoning` row shows the level and its source.
+It prints a table of `ROLE`, `MODEL`, `PROVIDER`, `CREDENTIAL` (`env:<VAR>`, `static`, or `none`), and `SOURCE` for `chat`, `decider`, `compaction`, and `embed`. `SOURCE` names the setting or flag that assigned the role, such as `roles.chat`, `roles_file.profiles.reviewer.roles.chat`, or `--model`. The `reasoning` row shows the effective chat reasoning level and its source, including `default` when the launch uses the model default.
 
 - Prints no secrets and triggers no token refresh.
 - Uses the same role resolution as a session build, including `--profile`, `--roles-file`, and `--model`.

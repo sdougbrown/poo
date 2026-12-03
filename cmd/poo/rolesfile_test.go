@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -308,6 +310,27 @@ roles:
 			t.Errorf("the request's reasoning is %q (present %v), want low", got, ok)
 		}
 	})
+
+	t.Run("the empty CLI level clears the request and log", func(t *testing.T) {
+		workDir := t.TempDir()
+		request := newRun(t, invocationDir, settingsPath, workDir, "--reasoning-effort=")
+		if got, ok := reasoningOf(request); ok {
+			t.Errorf("the request carried reasoning %q, want no field", got)
+		}
+		records, err := os.ReadFile(filepath.Join(workDir, "run.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var created struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		if err := json.Unmarshal(bytes.SplitN(records, []byte("\n"), 2)[0], &created); err != nil {
+			t.Fatal(err)
+		}
+		if created.ReasoningEffort != "" && created.ReasoningEffort != "default" {
+			t.Errorf("the log recorded reasoning %q, want no field on resume", created.ReasoningEffort)
+		}
+	})
 }
 
 // TestTheRolesCommandReportsTheLaunchSource covers the check's sources:
@@ -342,6 +365,9 @@ models:
     reasoning_levels: [low, high]
 roles:
   chat: first-model
+profiles:
+  reviewer:
+    base: code
 `)
 	rolesPath := writeRolesTestFile(t, dir, "roles.yaml", `profiles:
   reviewer:
@@ -370,6 +396,10 @@ roles:
 		if !strings.Contains(out, want) {
 			t.Errorf("the report is %q, want it to name %q", out, want)
 		}
+	}
+	code, stderr := runCLI(t, "roles", "--settings", settingsPath, "--roles-file", rolesPath, "--profile", "reveiwer")
+	if code == 0 || !strings.Contains(stderr, "reveiwer") {
+		t.Errorf("unknown profile exited %d with %q, want an error naming the profile", code, stderr)
 	}
 }
 

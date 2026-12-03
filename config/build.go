@@ -101,8 +101,7 @@ type Overrides struct {
 	// Model is the chat model the command line names. It overrides the
 	// chat role only, and it is set above the launch defaults.
 	Model string
-	// ModelSource names where Model came from, for a report. The command
-	// line leaves it empty, which reads as "model"; the wire names its own.
+	// ModelSource names where Model came from. An empty source reads as "model".
 	ModelSource string
 	// Reasoning is the chat reasoning level the command line names. It is
 	// set only when the caller supplied the flag, so an absent value leaves
@@ -1155,6 +1154,19 @@ func (r *Runtime) chosenWords(opts BuildOptions) manifestWords {
 // manifest resolvers read the same profile the session will run under.
 func (r *Runtime) profileName(opts BuildOptions) string {
 	return profileNameOf(r.Settings, opts)
+}
+
+// ResolveProfileName selects a profile without building a session.
+// The settings and linked profiles must be the ones supplied to Build.
+func ResolveProfileName(opts BuildOptions) (string, error) {
+	name := profileNameOf(opts.Settings, opts)
+	if _, ok := opts.Settings.Profiles[name]; ok {
+		return name, nil
+	}
+	if _, err := profile.Find(opts.Profiles, name); err != nil {
+		return "", &Error{Code: CodeUnsupported, Field: "profile", Message: err.Error(), Err: err}
+	}
+	return name, nil
 }
 
 // profileNameOf resolves the name of the profile a session runs under:

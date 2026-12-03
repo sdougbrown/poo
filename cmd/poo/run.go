@@ -159,6 +159,9 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	}
 	if o.reasoningEffortGiven {
 		overrides.Reasoning = o.reasoningEffort
+		if overrides.Reasoning == "" {
+			overrides.Reasoning = "default"
+		}
 	}
 	if o.endpoint != "" {
 		// The endpoint flags name a chat model the line built. It is the
@@ -223,8 +226,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 
 	// The header is the runtime's, with the models it names recorded
 	// without their credentials: a URL may carry a key, and the log is a
-	// file a consumer reads. The reasoning effort is this invocation's
-	// own, so the run adds it.
+	// file a consumer reads.
 	sessionID := session.NewID()
 	created := runtime.CreatedRecord(runtime.SessionMode, workDir, sessionID)
 
@@ -239,9 +241,6 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	runtime.Options.Sink = sink
 	runtime.Options.SessionDir = sink.sessionDir()
 	runtime.Options.SessionID = sessionID
-	if o.reasoningEffortGiven {
-		runtime.Options.ReasoningEffort = o.reasoningEffort
-	}
 	runtime.Options.ToolsMode = string(model.Tools.Mode)
 	runtime.Options.Prompt = append(runtime.Options.Prompt, promptMutation(runtime, model))
 	runtime.Options.Observers = append(runtime.Options.Observers, warningObserver{w: stderr})
