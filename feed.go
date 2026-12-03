@@ -1489,6 +1489,10 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 	}
 	instance := feedInstanceLabel(spec.Name, values, sub.end)
 	id := string(FeedOrigin(instance))
+	// waited reports that this call has already waited for the instance's
+	// stop to land, so the loop re-arms it rather than waiting again for a
+	// signal that already came.
+	waited := false
 
 	for {
 		s.mu.Lock()
@@ -1512,6 +1516,17 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			starting := f.starting
 			s.mu.Unlock()
 			<-starting
+			continue
+		}
+		if known && f.ending && !waited {
+			// The instance reached its end condition: its stop is in flight,
+			// and its supervisor closes done when it exits. Waiting for that
+			// is what makes this call a re-arm and not a call that reaches an
+			// instance the pending stop is about to end.
+			done := f.done
+			s.mu.Unlock()
+			<-done
+			waited = true
 			continue
 		}
 		started := true
@@ -1598,6 +1613,9 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 				f.cancel(ErrJobCancelled)
 				f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 				f.done = make(chan struct{})
+				// The end condition is the instance's, but reaching it is not:
+				// the instance that stops again has not stopped yet.
+				f.ending = false
 			}
 			f.startedAt = time.Now()
 			f.status = feedRunning
@@ -1693,10 +1711,12 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 			s.feedOrder = append(s.feedOrder, f)
 		} else {
 			// The instance's supervisor is gone with its context, so the
-			// resumption is a fresh context and a fresh supervisor.
+			// resumption is a fresh context and a fresh supervisor, and the
+			// end condition is reached only once the resumed run reaches it.
 			f.cancel(ErrJobCancelled)
 			f.ctx, f.cancel = context.WithCancelCause(s.jobCtx)
 			f.done = make(chan struct{})
+			f.ending = false
 		}
 		if sub.Prompt != "" {
 			f.filterPrompt = FeedFilterPrompt{Question: sub.Prompt}

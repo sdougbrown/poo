@@ -331,6 +331,59 @@ func TestAOnceSubscriptionStopsAfterItsFirstInput(t *testing.T) {
 	}
 }
 
+// TestAOnceSubscriptionCanBeArmedAgain covers the check-in the prompt
+// teaches: a once instance that delivered its input is subscribed again with
+// the same arguments, and the second instance stops on its own input too.
+func TestAOnceSubscriptionCanBeArmedAgain(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{subscribeWithEndCall("c1", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+		{text: "the answer"},
+		{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		poo.WithFeeds(theOptionalFeedSpec(oneShotFeed, poo.OnIdleWake)))
+
+	// The first subscription delivers its one input and stops for good.
+	runSession(t, s, "tell me once")
+	waitRecords(t, sink, "input.delivered", 1)
+	waitRecords(t, sink, "feed.ended", 1)
+	// The input may have woken a run of its own, so the session settles
+	// again before the second call.
+	waitFor(t, "the session to settle", func() bool { return s.State() == poo.StateSettled })
+
+	// The second call repeats the subscription, and reaches a stopped
+	// instance rather than one that is still stopping.
+	runSession(t, s, "check in again")
+	waitRecords(t, sink, "feed.started", 2)
+	results := waitSubscribeResults(t, sink, 2)
+	if len(results) != 2 || results[1].IsError {
+		t.Fatalf("the calls' results are %+v, want the two subscriptions", results)
+	}
+	if strings.Contains(results[1].Text, "already running") || !strings.Contains(results[1].Text, "is running") {
+		t.Errorf("the repeated call says %q, want it to report that it started the instance", results[1].Text)
+	}
+
+	// The second instance stops after its own first input, so the input
+	// arrives and the stop is recorded again.
+	waitRecords(t, sink, "input.delivered", 2)
+	waitRecords(t, sink, "feed.ended", 2)
+	instance := "git-feedback[url=https%3A%2F%2Fexample.test%2Frepo;once]"
+	unsubscribed := feedUnsubscribedRecords(sink)
+	if len(unsubscribed) != 2 {
+		t.Fatalf("the log holds %d unsubscribes, want one per instance's first input", len(unsubscribed))
+	}
+	for _, record := range unsubscribed {
+		if record.Instance != instance {
+			t.Errorf("the unsubscribe names %q, want %q", record.Instance, instance)
+		}
+	}
+	if listedJob(s, "feed:"+instance) {
+		t.Errorf("the session still lists %q after its second instance stopped", instance)
+	}
+}
+
 // TestEndConditionsArePartOfTheInstanceState covers the identity: the same
 // feed and scope under a different end condition is another instance, and a
 // repeated call with the same condition reaches the instance already there.
