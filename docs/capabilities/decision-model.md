@@ -44,12 +44,6 @@ roles:
 
 Snap answers what each question asks, so the endpoint sets `instructions_per_question: true`. Its model list cannot say which models decide, so the endpoint is unprobed and the record lists what SubQ serves.
 
-### Built-in Z.ai provider
-
-`poo` ships built-in `zai` endpoints serving the GLM Coding Plan's models (`zai/glm-5.4`, `zai/glm-5.3`, `zai/glm-5.3-flash`, among the ones the plan's list reports). The models serve chat turns only and declare no `systemone` op, so they answer no decision questions and a `decider` role naming one is refused.
-
-Authenticate with `poo login zai` or set `ZAI_API_KEY` in the environment (see [Providers & Auth](/configuration/providers-and-auth)). The `zai` and `zai-anthropic` endpoints are probed — the plan key reads the model list — and the `zai-responses` endpoint is not, because its list speaks a shape the probe does not read.
-
 ### Custom decision endpoints and models
 
 To point `roles.decider` at a newer TypeSafe model or a self-hosted `systemone`-compatible endpoint, declare the endpoint and model with `ops: [systemone]`:
