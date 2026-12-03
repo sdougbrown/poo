@@ -16,6 +16,9 @@ const (
 	// ReasoningPathEffort is the effort field of the OpenAI-compatible
 	// chat completions API.
 	ReasoningPathEffort = "reasoning_effort"
+	// ReasoningPathMessagesEffort is the effort field of the Anthropic
+	// messages API's output config.
+	ReasoningPathMessagesEffort = "output_config.effort"
 	// ReasoningPathBudget is the thinking budget field of the Anthropic
 	// messages API.
 	ReasoningPathBudget = "thinking.budget_tokens"

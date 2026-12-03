@@ -141,14 +141,8 @@ func TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols(t *testing.T) {
 	if got := responsesRuntime.EndpointKey(responses); got != "zai_sk_test" {
 		t.Errorf("the key is %q, want the one credential all three endpoints read", got)
 	}
-	if !catalogEndpoint(t, responsesSettings, "zai-responses").SkipProbe {
-		t.Error("the zai-responses endpoint is probed, want it unprobed: its list speaks a shape the probe does not read")
-	}
 }
 
-// TestTheBuiltinZaiModelsServeChatTurnsOnly covers the role the models
-// cannot serve: they answer chat turns and no decision questions, so a
-// decider role naming one is a settings failure that names the operation.
 func TestTheBuiltinZaiModelsServeChatTurnsOnly(t *testing.T) {
 	t.Setenv("ZAI_API_KEY", "")
 

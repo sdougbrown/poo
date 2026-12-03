@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -927,14 +928,17 @@ func isNotFound(err error) bool {
 
 // openAIBase returns the OpenAI-compatible base of an endpoint.
 //
-// A base that ends in a versioned segment keeps it: the version is the
-// endpoint's own word, and appending another would name a path the
-// endpoint does not serve.
+// A base whose path ends in a versioned segment keeps it: the version is
+// the endpoint's own word, and appending another would name a path the
+// endpoint does not serve. A base whose last segment is the host itself —
+// a bare URL with no path — is appended to, as it always was.
 func openAIBase(baseURL string) string {
 	trimmed := strings.TrimRight(baseURL, "/")
-	segment := trimmed[strings.LastIndexByte(trimmed, '/')+1:]
-	if isVersionSegment(segment) {
-		return trimmed
+	if parsed, err := url.Parse(trimmed); err == nil && parsed.Path != "" {
+		segment := parsed.Path[strings.LastIndexByte(parsed.Path, '/')+1:]
+		if isVersionSegment(segment) {
+			return trimmed
+		}
 	}
 	return trimmed + "/v1"
 }

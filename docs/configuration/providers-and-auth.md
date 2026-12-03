@@ -287,7 +287,7 @@ roles:
 
 The models serve chat turns and no decision questions. GLM-5.4 and GLM-5.3-Flash read images; GLM-5.3 is text-only. Every model the plan serves thinks before it answers, and the thinking depth is the request's effort parameter, whose levels are `low`, `high`, and `max`; asking for `off` sends `low`, the quietest the API allows. The temperature is free within the API's own `[0, 1]` range, so poo sends the sampling the settings ask for. The `glm` family rule carries what the lists cannot say, and it dresses every GLM the probes report — the models the record names and the ones it does not.
 
-The `zai` and `zai-anthropic` endpoints are probed: the plan key reads the model list, so the list is the word on what the plan serves. To reach a model Z.ai retires or ships, poo follows the list — no settings change is needed. The `zai-responses` endpoint stays unprobed, because its list speaks a shape the probe does not read; its record carries the models.
+The `zai` and `zai-anthropic` endpoints are probed: the plan key reads the model list, so the list is the word on what the plan serves. A model the list reports joins the catalog even when no record names it; a model the record names but the list omits keeps its record. Discovery adds models and updates what the list reports about them; it does not remove one the plan retires — an operator's settings can point elsewhere, and a retired id stays until then. The `zai-responses` endpoint stays unprobed, because its list speaks a shape the probe does not read; its record carries the models.
 
 A literal `api_key` in settings resolves per endpoint name, so write it under each `zai` endpoint you use. `poo login zai` and `ZAI_API_KEY` need neither.
 

@@ -523,6 +523,14 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if model.API != poo.APIAnthropicMessages {
 		t.Errorf("the API is %q, want the endpoint's", model.API)
 	}
+	// The Messages API reads the effort in its output config, and the
+	// transport pairs that path with adaptive thinking: a bare
+	// reasoning_effort is the other wire's spelling, which is what the
+	// glm family rule names when no record chose the path. The merge
+	// spells it the endpoint's way.
+	if model.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+		t.Errorf("the reasoning param is %q, want the Messages API's %s", model.Reasoning.Param, poo.ReasoningPathMessagesEffort)
+	}
 
 	plain := catalog.New(catalog.Options{Settings: settings(""), StateDir: t.TempDir()})
 	if err := plain.Refresh(context.Background()); err != nil {
