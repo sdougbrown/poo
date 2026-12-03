@@ -46,6 +46,17 @@
 # endpoint declares instructions_per_question and the decider folds the call's
 # framing into each question.
 #
+# The zai endpoints are a trio, one key and three bases for Z.ai's coding
+# plan: the same three GLM models through three wire APIs, each at the base
+# the plan's own guide names for it. The model list needs a key the probe
+# does not have to read, and it cannot say which API a model speaks, so the
+# record is the word on what the plan serves. The Responses and Messages
+# endpoints read images like the Chat Completions one does, text alone
+# excepted for glm-5.3, whose record is the same on all three. The models
+# need nothing the vocabulary cannot say: the thinking depth is the effort
+# parameter whose levels the record lists, and the temperature is free
+# within the API's own range.
+#
 # POO_BUILTIN_MODELS names a file read instead of this one, in the same
 # vocabulary. The credential the openai-codex endpoint runs on is not an api
 # key, so none is declared here, and poo sends its credential only to the
@@ -253,6 +264,104 @@ endpoints:
         inputs: [text]
       subq-savant-latest:
         inputs: [text]
+  zai:
+    endpoint: https://api.z.ai/api/coding/paas/v4
+    api_key_env: ZAI_API_KEY
+    skip_probe: true
+    models:
+      glm-5.4:
+        inputs: [text, image]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, high, max]
+      glm-5.3:
+        inputs: [text]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, high, max]
+      glm-5.3-flash:
+        inputs: [text, image]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, high, max]
+  zai-responses:
+    endpoint: https://api.z.ai/api/v1
+    api: responses
+    api_key_env: ZAI_API_KEY
+    skip_probe: true
+    models:
+      glm-5.4:
+        inputs: [text, image]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, high, max]
+      glm-5.3:
+        inputs: [text]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, high, max]
+      glm-5.3-flash:
+        inputs: [text, image]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, high, max]
+  zai-anthropic:
+    endpoint: https://api.z.ai/api/anthropic/v1
+    api: anthropic_messages
+    api_key_env: ZAI_API_KEY
+    skip_probe: true
+    models:
+      glm-5.4:
+        inputs: [text, image]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: output_config.effort
+        reasoning_levels: [low, high, max]
+      glm-5.3:
+        inputs: [text]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: output_config.effort
+        reasoning_levels: [low, high, max]
+      glm-5.3-flash:
+        inputs: [text, image]
+        context_limit: 1000000
+        max_output: 128000
+        tools_mode: native
+        reasoning:
+          mode: effort
+          param: output_config.effort
+        reasoning_levels: [low, high, max]
   deepseek:
     endpoint: https://api.deepseek.com/v1
     api_key_env: DEEPSEEK_API_KEY

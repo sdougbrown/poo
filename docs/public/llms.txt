@@ -16,7 +16,7 @@ Full concatenated documentation: https://poo.douggo.com/llms-full.txt
 - [Settings Discovery](https://poo.douggo.com/configuration/settings-discovery): How poo locates settings files, selects parsers, validates keys, and resolves relative paths.
 - [Models & Catalog](https://poo.douggo.com/configuration/models-and-catalog): Configure endpoints, models, roles, context limits, and understand how poo layers and inspects its model catalog.
 - [Reasoning & Sampling](https://poo.douggo.com/configuration/reasoning-and-sampling): Configure reasoning controls, effort levels, token budgets, per-model sampling, transport quirks, and tool-calling modes.
-- [Providers & Auth](https://poo.douggo.com/configuration/providers-and-auth): Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ), custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
+- [Providers & Auth](https://poo.douggo.com/configuration/providers-and-auth): Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
 - [Profiles & Prompts](https://poo.douggo.com/configuration/profiles-and-prompts): Configure built-in and named profiles, profile layering, system prompt sections, user and project instructions, and prompt inspection.
 
 ## Capabilities

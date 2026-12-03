@@ -83,6 +83,13 @@ var Typesafe = Provider{ID: ProviderTypesafe, Kind: KindAPIKey, Env: "TYPESAFE_A
 // chat turns and Snap's decisions.
 var Subq = Provider{ID: ProviderSubq, Kind: KindAPIKey, Env: "SUBQ_API_KEY"}
 
+// Zai is the Z.ai provider: a key the Z.ai console issues, read from the
+// environment or from the credential `poo login` stores. The one key
+// reaches all three endpoints the built-in record declares, so it buys the
+// coding plan's GLM chat turns over Chat Completions, Responses, and
+// Messages alike.
+var Zai = Provider{ID: ProviderZai, Kind: KindAPIKey, Env: "ZAI_API_KEY"}
+
 // KeyProviders are the providers whose credential is a key, in the order a
 // search reads them.
 //
@@ -91,7 +98,7 @@ var Subq = Provider{ID: ProviderSubq, Kind: KindAPIKey, Env: "SUBQ_API_KEY"}
 // added later is a declaration beside these and not a second list to keep
 // in step.
 func KeyProviders() []Provider {
-	return []Provider{OllamaCloud, Deepseek, Baseten, Opencode, Typesafe, Subq}
+	return []Provider{OllamaCloud, Deepseek, Baseten, Opencode, Typesafe, Subq, Zai}
 }
 
 // validate reports what a credential is missing, or what it carries that its kind or its

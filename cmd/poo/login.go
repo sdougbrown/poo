@@ -72,6 +72,14 @@ var subq = auth.Flow{
 	Method:   auth.MethodKey,
 }
 
+// zai is the sixth way in: a Z.ai key, which reaches the coding plan's GLM
+// models through all three of the wire APIs the record declares.
+var zai = auth.Flow{
+	Name:     "Z.ai",
+	Provider: auth.Zai,
+	Method:   auth.MethodKey,
+}
+
 // probeClient is the client a sign-in's probe uses. The binary leaves it nil, and
 // the catalog makes its own; a test stands a fixture in its place, the way listenOn
 // stands in for a listener, because a probe reaches a provider and no test does.
@@ -79,7 +87,7 @@ var probeClient *http.Client
 
 // logins are the sign-ins this command offers, in the order the picker shows them.
 func logins() []auth.Flow {
-	return []auth.Flow{auth.CodexLogin, ollamaCloud, deepseek, baseten, opencode, typesafe, subq}
+	return []auth.Flow{auth.CodexLogin, ollamaCloud, deepseek, baseten, opencode, typesafe, subq, zai}
 }
 
 // loginOptions are the flags of `poo login`.
@@ -207,7 +215,8 @@ func (o *loginOptions) signInAndStore(ctx context.Context, flow auth.Flow, setti
 // because the offering is decided when they load, and the key that wakes an endpoint was
 // not there when the caller loaded them.
 //
-// A provider whose endpoints declare their models — Codex, TypeSafe, SubQ — has
+// A provider whose endpoints declare their models — Codex, TypeSafe, SubQ,
+// Z.ai — has
 // nothing to ask, and a probe that fails leaves the catalog as it was: a
 // sign-in that stored the credential is a success whatever the endpoint
 // answers.
