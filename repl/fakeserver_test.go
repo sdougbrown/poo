@@ -35,6 +35,8 @@ type fakeServer struct {
 	beforeClose func()
 	// methods are the request methods the client sent, in order.
 	methods []string
+	// handshake is the params the client's poo/initialize carried.
+	handshake protocol.InitializeParams
 	// history is what session/history pages, oldest first.
 	history []protocol.HistoryItem
 	// historyPageSize is the page size session/history answers with,
@@ -166,6 +168,9 @@ func (s *fakeServer) line(line []byte) {
 	s.mu.Unlock()
 	switch req.Method {
 	case protocol.MethodInitialize:
+		s.mu.Lock()
+		_ = json.Unmarshal(req.Params, &s.handshake)
+		s.mu.Unlock()
 		s.reply(req.ID, map[string]any{
 			"protocol_version": 1,
 			"build":            map[string]any{"name": "poo-test"},

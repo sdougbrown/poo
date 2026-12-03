@@ -1,10 +1,10 @@
 // Package client holds the client's end of poo's wire.
 //
 // A connection is a JSON-RPC 2.0 peer over the server's pipes: it writes
-// requests, demuxes the server's answers, events and permission asks, and
-// reports what the reader saw. Every Go client of a poo server talks through
-// this package, so a client speaks one connection implementation rather than
-// one of its own.
+// requests, demuxes the server's answers, events and permission asks, and —
+// when the caller asks for it — reads the live-state contract. Every Go client
+// of a poo server talks through this package, so a client speaks one
+// connection implementation rather than one of its own.
 //
 // The package imports the standard library and the wire contract, and nothing
 // else, so a client can depend on it without pulling the serving side of poo
@@ -13,6 +13,7 @@ package client
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -47,14 +48,45 @@ var (
 	// ErrEventBacklog means the client stopped reading the server's
 	// events and dropped the connection itself.
 	ErrEventBacklog = errors.New("the session fell behind the server's events")
+	// ErrNoNewState says a live-state pull found nothing newer than the
+	// revision the connection already applied. A caller pulls on every
+	// wake, so the wake that covered a revision the caller has seen ends
+	// here instead of rendering the same state twice.
+	ErrNoNewState = errors.New("the live state is not newer than the one applied")
+	// errLiveStateOff says the connection never declared the live-state
+	// contract, so there is nothing to pull.
+	errLiveStateOff = errors.New("the connection did not declare live_state")
 )
+
+// Options are the contracts a connection declares when it starts.
+type Options struct {
+	// LiveState says the connection speaks the live-state contract. The
+	// handshake declares the capability, the reader wakes a puller for the
+	// hints that follow, and LiveState reads the snapshots.
+	LiveState bool
+}
+
+// Option changes a connection's options when it starts.
+type Option func(*Options)
+
+// WithLiveState declares the live_state capability on the handshake.
+//
+// The capability is not the caller's to declare: a session answers hints and
+// opening numbers only to a client that asked for them, and a live-state
+// connection is what makes the pull side consistent with the wake side.
+func WithLiveState() Option {
+	return func(opts *Options) {
+		opts.LiveState = true
+	}
+}
 
 // Conn is the client's end of the wire: a JSON-RPC 2.0 peer over the
 // server's pipes.
 //
 // The reader goroutine reads one object per line and demuxes it: an
 // answer goes to the call that waits for it, an event notification to
-// the event channel, and a permission ask to the ask channel.
+// the event channel, a permission ask to the ask channel, and a
+// live-state hint to the session it wakes.
 type Conn struct {
 	// mu guards the writer, the pending map and the reader's failure.
 	mu sync.Mutex
@@ -62,9 +94,9 @@ type Conn struct {
 	w io.Writer
 	// next is the id of the client's next request.
 	next int
-	// pending holds the channel each in-flight request waits on, by
+	// pending holds the call each in-flight request waits on, by
 	// its id.
-	pending map[int]chan rpcResult
+	pending map[int]*pendingCall
 	// err is the reader's failure, nil while the connection is whole.
 	err error
 
@@ -75,6 +107,9 @@ type Conn struct {
 	asks chan Ask
 	// done is closed when the reader returns.
 	done chan struct{}
+	// live is the live-state bookkeeping, nil when the connection did not
+	// declare the contract.
+	live *live
 }
 
 // Ask is one permission ask from the server.
@@ -94,15 +129,30 @@ type rpcResult struct {
 	err *protocol.Error
 }
 
+// pendingCall is one request the client is waiting on.
+type pendingCall struct {
+	// method is the request's method, which the answer does not repeat.
+	method string
+	// ch carries the answer to the call that waits on it.
+	ch chan rpcResult
+}
+
 // Start runs the reader over the server's output and returns the connection
 // the caller writes requests through.
-func Start(stdout io.Reader, stdin io.Writer) *Conn {
+func Start(stdout io.Reader, stdin io.Writer, opts ...Option) *Conn {
+	var options Options
+	for _, opt := range opts {
+		opt(&options)
+	}
 	c := &Conn{
 		w:       stdin,
-		pending: map[int]chan rpcResult{},
+		pending: map[int]*pendingCall{},
 		events:  make(chan protocol.Event, EventBacklog),
 		asks:    make(chan Ask, 8),
 		done:    make(chan struct{}),
+	}
+	if options.LiveState {
+		c.live = newLive()
 	}
 	go c.read(stdout)
 	return c
@@ -169,18 +219,21 @@ func (c *Conn) read(r io.Reader) {
 		c.setErr(fmt.Errorf("client: reading the server: %w", err))
 	}
 	c.mu.Lock()
-	for _, ch := range c.pending {
-		close(ch)
+	for _, call := range c.pending {
+		close(call.ch)
 	}
-	c.pending = map[int]chan rpcResult{}
+	c.pending = map[int]*pendingCall{}
 	c.mu.Unlock()
 	// The ends close with the server that held them: the run waiting
-	// on events, and the ask the client was about to answer, read a
-	// closed channel instead of waiting for what will never come.
-	// Nothing writes them from here on — the demux above is their only
-	// writer, and it has returned.
+	// on events, the ask the client was about to answer, and the pull
+	// waiting on a wake read a closed channel instead of waiting for
+	// what will never come. Nothing writes them from here on — the
+	// demux above is their only writer, and it has returned.
 	close(c.events)
 	close(c.asks)
+	if c.live != nil {
+		c.live.close()
+	}
 	close(c.done)
 }
 
@@ -210,6 +263,16 @@ func (c *Conn) line(line []byte) bool {
 		default:
 			return false
 		}
+	case msg.Method == protocol.MethodSessionLiveStateChanged && !hasID:
+		var hint protocol.LiveStateChangedParams
+		if err := json.Unmarshal(msg.Params, &hint); err != nil {
+			return true
+		}
+		// A hint is an invalidation, never a failure: one for a session
+		// or an opening this connection does not hold says nothing.
+		if c.live != nil {
+			c.live.hint(hint.SessionID, hint.Opening)
+		}
 	case msg.Method == protocol.MethodPermissionAsk && hasID:
 		var ask protocol.AskParams
 		if err := json.Unmarshal(msg.Params, &ask); err != nil {
@@ -222,7 +285,7 @@ func (c *Conn) line(line []byte) bool {
 			// the answer: a dropped ask is a session that hangs. The
 			// refusal frees it — the call the ask was about runs
 			// denied, and the tool result says so.
-			c.Answer(msg.ID, protocol.AskResult{
+			c.answer(msg.ID, protocol.AskResult{
 				Decision: protocol.DecisionDeny,
 			})
 		}
@@ -232,11 +295,19 @@ func (c *Conn) line(line []byte) bool {
 			return true
 		}
 		c.mu.Lock()
-		ch := c.pending[id]
+		call := c.pending[id]
 		delete(c.pending, id)
 		c.mu.Unlock()
-		if ch != nil {
-			ch <- rpcResult{raw: msg.Result, err: msg.Error}
+		if call != nil {
+			// The opening is learned here, in the reader's own order,
+			// rather than by the goroutine the answer wakes: the
+			// server queues the first hint right behind this answer,
+			// and a hint judged against an opening nobody recorded yet
+			// would be dropped.
+			if msg.Error == nil {
+				c.opened(call.method, msg.Result)
+			}
+			call.ch <- rpcResult{raw: msg.Result, err: msg.Error}
 		}
 	}
 	return true
@@ -246,15 +317,26 @@ func (c *Conn) line(line []byte) bool {
 //
 // The result, when the caller gave one, is decoded from the answer.
 func (c *Conn) Call(method string, params, result any) error {
+	return c.call(context.Background(), method, params, result)
+}
+
+// call sends a request and waits for its answer, or for ctx to end.
+func (c *Conn) call(ctx context.Context, method string, params, result any) error {
 	rawParams, err := json.Marshal(params)
 	if err != nil {
 		return fmt.Errorf("client: encoding %s: %w", method, err)
+	}
+	if c.live != nil && method == protocol.MethodInitialize {
+		rawParams, err = declareLiveState(rawParams)
+		if err != nil {
+			return fmt.Errorf("client: encoding %s: %w", method, err)
+		}
 	}
 	c.mu.Lock()
 	c.next++
 	id := c.next
 	ch := make(chan rpcResult, 1)
-	c.pending[id] = ch
+	c.pending[id] = &pendingCall{method: method, ch: ch}
 	rawID, _ := json.Marshal(id)
 	payload, err := json.Marshal(protocol.Request{
 		JSONRPC: "2.0",
@@ -288,6 +370,11 @@ func (c *Conn) Call(method string, params, result any) error {
 			}
 		}
 		return nil
+	case <-ctx.Done():
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+		return fmt.Errorf("client: %s: %w", method, ctx.Err())
 	case <-time.After(CallTimeout):
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -312,6 +399,11 @@ func (c *Conn) closedFailure(method string) error {
 
 // Answer sends the decision for one ask.
 func (c *Conn) Answer(id json.RawMessage, decision protocol.AskResult) error {
+	return c.answer(id, decision)
+}
+
+// answer writes the decision for the ask that carries id.
+func (c *Conn) answer(id json.RawMessage, decision protocol.AskResult) error {
 	payload, err := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      id,
@@ -324,4 +416,211 @@ func (c *Conn) Answer(id json.RawMessage, decision protocol.AskResult) error {
 	defer c.mu.Unlock()
 	_, err = c.w.Write(append(payload, '\n'))
 	return err
+}
+
+// declareLiveState adds the live_state capability to a handshake's params.
+//
+// The capability is the connection's, not its caller's: the hints, opening
+// numbers and ask ids a live-state client reads arrive only for a client that
+// declared it, so the option that turns the contract on declares it here
+// rather than trusting every caller's handshake to say so.
+func declareLiveState(raw json.RawMessage) (json.RawMessage, error) {
+	var params protocol.InitializeParams
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return nil, err
+	}
+	params.Client.Capabilities.LiveState = true
+	return json.Marshal(params)
+}
+
+// opened learns the opening a create or a load registered.
+//
+// The hint and the snapshot both name the opening, and the connection holds one
+// of them per session: only the current opening's revisions are comparable with
+// the one last applied, so a reload starts the count over. The reader calls
+// this in its own order, before it hands the answer on: the server queues the
+// opening's first hint right behind the answer, and a hint judged against an
+// opening nobody had recorded yet would be dropped.
+func (c *Conn) opened(method string, raw json.RawMessage) {
+	if c.live == nil || (method != protocol.MethodSessionCreate && method != protocol.MethodSessionLoad) {
+		return
+	}
+	var info protocol.SessionInfo
+	if err := json.Unmarshal(raw, &info); err != nil || info.SessionID == "" || info.Opening <= 0 {
+		return
+	}
+	c.live.opened(info.SessionID, info.Opening)
+}
+
+// LiveState pulls a session's live state.
+//
+// The snapshot comes back only when its revision is newer than the one the
+// connection last applied, so a caller can pull on every wake and render only
+// what changed. ErrNoNewState is the answer when there is nothing newer: the
+// wake covered a revision the caller already had.
+//
+// A failed pull leaves the applied revision alone, so the retry after the next
+// wake still sees what the failure hid.
+func (c *Conn) LiveState(ctx context.Context, session string) (protocol.LiveState, error) {
+	if c.live == nil {
+		return protocol.LiveState{}, fmt.Errorf("client: %s: %w", session, errLiveStateOff)
+	}
+	// The wake the caller pulls on is spent whether or not the pull
+	// succeeds: a pending session left behind would wake for a revision
+	// this pull already asked for.
+	if !c.live.consumed(session) {
+		return protocol.LiveState{}, fmt.Errorf("client: %s: %w", session, errNoOpening)
+	}
+	var result protocol.LiveStateResult
+	if err := c.call(ctx, protocol.MethodSessionLiveState, protocol.LiveStateParams{SessionID: session}, &result); err != nil {
+		return protocol.LiveState{}, err
+	}
+	if !c.live.pulled(session, result.Opening, result.State.Rev) {
+		return protocol.LiveState{}, fmt.Errorf("client: %s: %w", session, ErrNoNewState)
+	}
+	return result.State, nil
+}
+
+// LiveReady returns the channel that wakes a puller, carrying the id of the
+// session whose live state changed.
+//
+// A connection started without WithLiveState has no wake to offer: the channel
+// is nil, so a select on it never fires. The channel closes when the connection
+// does.
+func (c *Conn) LiveReady() <-chan string {
+	if c.live == nil {
+		return nil
+	}
+	return c.live.ready
+}
+
+// errNoOpening says the connection never opened the session it was asked
+// about, so it holds no opening to judge a revision against.
+var errNoOpening = errors.New("the connection did not open this session")
+
+// live is the connection's live-state bookkeeping.
+//
+// The reader records what a hint names and a pull records what it applied, and
+// both hold the lock, so a hint a pull has already answered waits for nothing.
+type live struct {
+	mu sync.Mutex
+	// sessions holds the opening the connection last registered for each
+	// session, and the revision it last applied.
+	sessions map[string]*liveSession
+	// pending holds the sessions a hint has marked since the last pull.
+	pending map[string]struct{}
+	// ready carries one pending session id at a time.
+	ready chan string
+	// closed says the reader has ended, so ready is closed.
+	closed bool
+}
+
+// liveSession is what the connection holds for one session.
+type liveSession struct {
+	// opening identifies the registration of the session the connection is
+	// reading.
+	opening int64
+	// applied is the revision whose state the puller has.
+	applied int64
+}
+
+// newLive gives a connection the live-state bookkeeping it declares.
+func newLive() *live {
+	return &live{
+		sessions: map[string]*liveSession{},
+		pending:  map[string]struct{}{},
+		ready:    make(chan string, 1),
+	}
+}
+
+// opened records the opening a create or a load registered, and drops what the
+// retired opening left behind.
+func (l *live) opened(session string, opening int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	l.sessions[session] = &liveSession{opening: opening}
+	delete(l.pending, session)
+}
+
+// hint marks a session for a pull when the hint names the opening the
+// connection holds.
+//
+// A hint from an opening the connection has left behind names a state that is
+// not the session's any more: a reload counts its revisions again from the
+// start, so waking for the retired one would pull what the client already
+// discarded.
+func (l *live) hint(session string, opening int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.sessions[session]
+	if l.closed || s == nil || s.opening != opening {
+		return
+	}
+	l.pending[session] = struct{}{}
+	l.notify()
+}
+
+// consumed clears the session's pending wake and reports whether the
+// connection opened the session at all.
+func (l *live) consumed(session string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.pending, session)
+	if l.sessions[session] == nil {
+		return false
+	}
+	// Whatever the pull finds, the other sessions a hint marked are still
+	// waiting for a wake, and this is the moment to offer the next one.
+	l.notify()
+	return true
+}
+
+// pulled records the revision a pull returned and reports whether it is newer
+// than the one already applied.
+//
+// A snapshot from another opening is never newer: the opening it names is not
+// the session's any more, and the connection judges revisions only within the
+// registration it holds.
+func (l *live) pulled(session string, opening, rev int64) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.sessions[session]
+	if s == nil || s.opening != opening || rev <= s.applied {
+		return false
+	}
+	s.applied = rev
+	return true
+}
+
+// notify offers one pending session on the wake channel.
+//
+// The channel is one id deep, and the pending set is the wake's source of
+// truth: a hint that arrives while a wake is queued waits in the set, and
+// consumed offers the next one after a pull. That is what keeps a hint from
+// being lost without holding a channel per session.
+func (l *live) notify() {
+	if l.closed {
+		return
+	}
+	for session := range l.pending {
+		select {
+		case l.ready <- session:
+		default:
+		}
+		return
+	}
+}
+
+// close ends the wake, after the reader that owns it has returned.
+func (l *live) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
+	l.closed = true
+	close(l.ready)
 }

@@ -1421,3 +1421,25 @@ func TestAnOutOfRangeNumberThatNamesAModelSwitches(t *testing.T) {
 		t.Errorf("the server got the switches %v, want the last to be \"3\"", got)
 	}
 }
+
+// TestTheReplHandshakeAsksForNoLiveState covers the repl's traffic: its
+// connection declares permission_answers and nothing else, so the session sends
+// the events and asks the repl has always read, and no live-state hint the repl
+// never pulls.
+func TestTheReplHandshakeAsksForNoLiveState(t *testing.T) {
+	_, server := startRepl(t, "/quit\n")
+
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if server.handshake.Client.Capabilities.LiveState {
+		t.Error("the handshake declared live_state")
+	}
+	if !server.handshake.Client.Capabilities.PermissionAnswers {
+		t.Error("the handshake lost permission_answers")
+	}
+	for _, method := range server.methods {
+		if method == protocol.MethodSessionLiveState {
+			t.Error("the repl pulled a live state")
+		}
+	}
+}
