@@ -193,7 +193,8 @@ type FeedSpec struct {
 	// FeedKindState.
 	Kind string
 	// Target is who the feed's output is for: FeedTargetModel (default) or
-	// FeedTargetView. Both together is not supported yet.
+	// FeedTargetView. scopeschema.SupportedFeedTargets is the rule it
+	// answers to.
 	Target []string
 	// FaultError, when non-empty, marks a state feed targeting the view as
 	// faulted from the start (such as a view feed on a binary with no linked
@@ -256,16 +257,17 @@ type FeedScopeField struct {
 	Description string
 }
 
-// The kinds and targets a feed may declare.
+// The kinds and targets a feed may declare, spelled by the scopeschema rule
+// the manifest loader reads too.
 const (
 	// FeedKindMessages is a feed that emits discrete messages. It is the default.
-	FeedKindMessages = "messages"
+	FeedKindMessages = scopeschema.KindMessages
 	// FeedKindState is a feed that publishes a current JSON value.
-	FeedKindState = "state"
+	FeedKindState = scopeschema.KindState
 	// FeedTargetModel directs a feed's output to the model. It is the default.
-	FeedTargetModel = "model"
+	FeedTargetModel = scopeschema.TargetModel
 	// FeedTargetView directs a feed's output to the view's live state.
-	FeedTargetView = "view"
+	FeedTargetView = scopeschema.TargetView
 )
 
 // effectiveKind returns the feed's normalized kind, defaulting to messages.
@@ -464,14 +466,16 @@ func checkFeeds(specs []FeedSpec) error {
 			}
 			seenTargets[t] = true
 		}
-		isMessagesModel := kind == FeedKindMessages && slices.Equal(target, []string{FeedTargetModel})
-		isStateView := kind == FeedKindState && slices.Equal(target, []string{FeedTargetView})
-		if !isMessagesModel && !isStateView {
+		if !scopeschema.SupportedFeedTargets(kind, target) {
 			return fmt.Errorf("poo: the feed %q: kind %q with target %v is not supported yet", spec.Name, kind, target)
 		}
+		isStateView := scopeschema.IsStateView(kind, target)
 		if isStateView {
-			if spec.Optional || len(spec.Scope) > 0 || spec.OnIdle != "" || spec.MaxPending != 0 || spec.ScriptFilter || spec.FilterQuestion != "" {
-				return fmt.Errorf("poo: the state feed %q targeting view does not accept model-only options", spec.Name)
+			present := modelOnlyOptions(spec)
+			for _, key := range scopeschema.ModelOnlyKeys {
+				if present[key] {
+					return fmt.Errorf("poo: the state feed %q targeting view does not accept model-only options", spec.Name)
+				}
 			}
 		}
 		if spec.FaultError != "" && !isStateView {
@@ -496,6 +500,22 @@ func checkFeeds(specs []FeedSpec) error {
 		}
 	}
 	return nil
+}
+
+// modelOnlyOptions reports which of scopeschema.ModelOnlyKeys the spec sets.
+//
+// The build reads a spec rather than a manifest, so it answers each shared
+// key from the field the loader's key becomes. A key the shared rule gains
+// needs its entry here, and the build then refuses it on a state feed
+// targeting view exactly as the loader does.
+func modelOnlyOptions(spec FeedSpec) map[string]bool {
+	return map[string]bool{
+		"optional":    spec.Optional,
+		"scope":       len(spec.Scope) > 0,
+		"filter":      spec.ScriptFilter || spec.FilterQuestion != "",
+		"on_idle":     spec.OnIdle != "",
+		"max_pending": spec.MaxPending != 0,
+	}
 }
 
 // checkFeedScopeFields validates a feed's scope schema.

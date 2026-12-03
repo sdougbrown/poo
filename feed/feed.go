@@ -58,16 +58,17 @@ const (
 	OnIdleHold = "hold"
 )
 
-// The kinds and targets a feed's manifest may name.
+// The kinds and targets a feed's manifest may name, spelled by the
+// scopeschema rule the session's declaration check reads too.
 const (
 	// KindMessages is a feed that emits discrete messages. It is the default.
-	KindMessages = "messages"
+	KindMessages = scopeschema.KindMessages
 	// KindState is a feed that publishes a current JSON value.
-	KindState = "state"
+	KindState = scopeschema.KindState
 	// TargetModel directs a feed's output to the model. It is the default.
-	TargetModel = "model"
+	TargetModel = scopeschema.TargetModel
 	// TargetView directs a feed's output to the view's live state.
-	TargetView = "view"
+	TargetView = scopeschema.TargetView
 )
 
 // manifestVersion is the feed manifest version this package loads.
@@ -134,7 +135,8 @@ type Spec struct {
 	// Kind is what the feed produces: KindMessages (default) or KindState.
 	Kind string
 	// Target is who the feed's output is for: TargetModel (default) or
-	// TargetView. Both together is not supported yet.
+	// TargetView. scopeschema.SupportedFeedTargets is the rule it answers
+	// to.
 	Target []string
 }
 
@@ -446,11 +448,10 @@ func readFeed(path, name string, raw json.RawMessage) (Spec, error) {
 	if err != nil {
 		return Spec{}, err
 	}
-	isMessagesModel := kind == KindMessages && slices.Equal(target, []string{TargetModel})
-	isStateView := kind == KindState && slices.Equal(target, []string{TargetView})
-	if !isMessagesModel && !isStateView {
+	if !scopeschema.SupportedFeedTargets(kind, target) {
 		return Spec{}, fmt.Errorf("feed manifest %s: feed %q: kind %q with target %s is not supported yet", path, name, kind, formatTargets(target))
 	}
+	isStateView := scopeschema.IsStateView(kind, target)
 	if isStateView {
 		if err := checkStateViewKeys(path, name, raw); err != nil {
 			return Spec{}, err
@@ -560,11 +561,9 @@ func formatTargets(targets []string) string {
 	return fmt.Sprintf("[%s]", strings.Join(targets, ", "))
 }
 
-// stateViewRefusedKeys are the model-only manifest keys refused on a
-// state->view feed even when set to a zero value.
-var stateViewRefusedKeys = []string{"optional", "scope", "filter", "on_idle", "max_pending"}
-
-// checkStateViewKeys refuses model-only keys on a state->view manifest entry.
+// checkStateViewKeys refuses model-only keys on a state->view manifest
+// entry. The keys are scopeschema's, which the session's declaration check
+// reads too: a manifest this refuses is one the build refuses as well.
 func checkStateViewKeys(path, name string, raw json.RawMessage) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -575,12 +574,8 @@ func checkStateViewKeys(path, name string, raw json.RawMessage) error {
 		present = append(present, field)
 	}
 	sort.Strings(present)
-	for _, key := range stateViewRefusedKeys {
-		for _, field := range present {
-			if strings.EqualFold(field, key) {
-				return fmt.Errorf("feed manifest %s: feed %q: state feed targeting view does not accept %q", path, name, field)
-			}
-		}
+	if field, refused := scopeschema.FirstModelOnlyKey(present); refused {
+		return fmt.Errorf("feed manifest %s: feed %q: state feed targeting view does not accept %q", path, name, field)
 	}
 	return nil
 }
