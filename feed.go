@@ -293,7 +293,7 @@ func (spec FeedSpec) targetsModel() bool {
 
 // isStateView reports whether the feed is a view-only state feed.
 func (spec FeedSpec) isStateView() bool {
-	return spec.effectiveKind() == FeedKindState && !spec.targetsModel() && slices.Contains(spec.effectiveTarget(), FeedTargetView)
+	return scopeschema.IsStateView(spec.effectiveKind(), spec.effectiveTarget())
 }
 
 // WithFeeds gives the session the feeds it runs.
@@ -498,17 +498,30 @@ func checkFeeds(specs []FeedSpec) error {
 // modelOnlyOptions reports which of scopeschema.ModelOnlyKeys the spec sets.
 //
 // The build reads a spec rather than a manifest, so it answers each shared
-// key from the field the loader's key becomes. A key the shared rule gains
-// needs its entry here, and the build then refuses it on a state feed
-// targeting view exactly as the loader does.
+// key from the field the loader's key becomes. The set is checked against
+// the shared rule in both directions, so a key the shared rule gains or
+// loses fails loudly here instead of silently diverging from the loader's
+// refusal: a state feed targeting view reaches this function on every
+// build that declares one, so the panic fires in the rule's own test.
 func modelOnlyOptions(spec FeedSpec) map[string]bool {
-	return map[string]bool{
+	set := map[string]bool{
 		"optional":    spec.Optional,
 		"scope":       len(spec.Scope) > 0,
 		"filter":      spec.ScriptFilter || spec.FilterQuestion != "",
 		"on_idle":     spec.OnIdle != "",
 		"max_pending": spec.MaxPending != 0,
 	}
+	for _, key := range scopeschema.ModelOnlyKeys {
+		if _, ok := set[key]; !ok {
+			panic(fmt.Sprintf("poo: the shared model-only key %q has no FeedSpec field in modelOnlyOptions", key))
+		}
+	}
+	for key := range set {
+		if !slices.Contains(scopeschema.ModelOnlyKeys, key) {
+			panic(fmt.Sprintf("poo: modelOnlyOptions answers the key %q, which scopeschema.ModelOnlyKeys does not name", key))
+		}
+	}
+	return set
 }
 
 // checkFeedScopeFields validates a feed's scope schema.

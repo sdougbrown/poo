@@ -153,7 +153,7 @@ func (s Spec) TargetsView() bool {
 
 // IsStateView reports whether the feed is a view-only state feed.
 func (s Spec) IsStateView() bool {
-	return s.Kind == KindState && s.TargetsView() && !s.TargetsModel()
+	return scopeschema.IsStateView(s.Kind, s.Target)
 }
 
 // Filter is a feed's delivery screen: the one place a feed's records are
