@@ -184,9 +184,6 @@ type systemOneResponse struct {
 	Created int64 `json:"created"`
 	// Answers are the answers, keyed by the question's id.
 	Answers map[string]systemOneAnswer `json:"answers"`
-	// Diagnostics are the per-question diagnostics, keyed by the
-	// question's id.
-	Diagnostics map[string]systemOneDiagnostic `json:"diagnostics"`
 	// Usage is the token accounting.
 	Usage *systemOneUsage `json:"usage"`
 }
@@ -203,22 +200,6 @@ type systemOneAnswer struct {
 	Noul *float64 `json:"noul"`
 	// Score is the weighted mean of the levels, for a score question.
 	Score *float64 `json:"score"`
-	// Legend names the levels, for a score question.
-	Legend map[string]string `json:"legend"`
-	// LabelMass is how much of the distribution sat on the labels.
-	//
-	// The endpoint reports it in the diagnostics, and an endpoint that
-	// reports it in the answer is read too.
-	LabelMass *float64 `json:"label_mass"`
-}
-
-// systemOneDiagnostic is the wire shape of one question's diagnostics.
-type systemOneDiagnostic struct {
-	// LabelMass is how much of the distribution sat on the labels.
-	LabelMass *float64 `json:"label_mass"`
-	// ArgmaxIsLabel reports whether the model's most likely token was
-	// one of the labels.
-	ArgmaxIsLabel *bool `json:"argmax_is_label"`
 }
 
 // systemOneUsage is the wire shape of the token accounting.
