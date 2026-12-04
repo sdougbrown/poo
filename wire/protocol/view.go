@@ -498,8 +498,10 @@ type FormParams struct {
 type FormSnapshot struct {
 	// Form names the form.
 	Form string `json:"form"`
-	// Schema is the form's umpire schema.
-	Schema json.RawMessage `json:"schema"`
+	// Schema is the form's umpire schema, or absent for a form the client
+	// does not evaluate locally: a read-only display form has nothing to
+	// submit, so it carries no rules.
+	Schema json.RawMessage `json:"schema,omitempty"`
 	// Values are the form's current values, by field.
 	Values map[string]any `json:"values"`
 	// Fields are the form's fields, in render order.

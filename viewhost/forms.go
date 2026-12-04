@@ -312,9 +312,12 @@ func (h *Host) settingsForm() (protocol.FormSnapshot, *protocol.Error) {
 		conditions = map[string]any{}
 	}
 	conditions["has_wire_client"] = h.conn.PermissionAnswers()
+	// The settings form carries no umpire schema: its schema's rules speak a
+	// contains op the client's evaluator does not, and a read-only form has
+	// nothing to submit or evaluate — the display projection below is the
+	// whole contract.
 	return protocol.FormSnapshot{
 		Form:       formSettings,
-		Schema:     schema.Settings,
 		Values:     values,
 		Fields:     slices.Clone(settingsFields),
 		Conditions: conditions,

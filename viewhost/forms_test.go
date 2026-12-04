@@ -283,6 +283,16 @@ func TestTheSettingsFormNeverCarriesFreeText(t *testing.T) {
 	if got, _ := json.Marshal(snapshot.Values["tools.env.passthrough"]); string(got) != `["HOME","PATH"]` {
 		t.Errorf("tools.env.passthrough reads %s, want the list", got)
 	}
+	// The display form carries no umpire schema: the settings rules speak a
+	// contains op the client's evaluator does not, and there is nothing to
+	// submit. The schema is absent on the wire, not an unparsable null.
+	encoded, err = json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), `"schema"`) {
+		t.Errorf("the settings form carries a schema: %s", encoded)
+	}
 }
 
 // TestTheWireAskerRuleFollowsTheClientsCapability covers the runtime
