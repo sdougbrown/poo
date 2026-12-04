@@ -33,6 +33,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -475,7 +476,7 @@ func (m *machine) paintStatusline() {
 
 // askPrompt is the line a permission decision is typed behind.
 func askPrompt(ask protocol.AskParams) string {
-	return ansiYellow + "  allow " + sanitizeLine(ask.Tool) + "? [y/N] " + ansiReset
+	return ansiYellow + "  allow " + sanitize.Line(ask.Tool) + "? [y/N] " + ansiReset
 }
 
 // gone is the exit code a lost server carries.
@@ -601,35 +602,12 @@ const (
 // The history stays the server's: nothing here goes back to the model.
 // The pages are read backwards from the newest item, and a session with
 // more items than the cap says that older history is not shown instead
-// of paging through all of it.
+// of paging through all of it. A page that fails keeps what arrived and
+// warns, and the session still opens.
 func (m *machine) replay() {
-	var items []protocol.HistoryItem
-	truncated := false
-	for {
-		params := protocol.HistoryParams{SessionID: m.sessionID, Limit: historyPage}
-		if len(items) > 0 {
-			params.BeforeSeq = items[0].Seq
-		}
-		var page protocol.HistoryResult
-		if err := m.conn.Call(protocol.MethodSessionHistory, params, &page); err != nil {
-			m.r.warning("the session's history could not be read: " + err.Error())
-			return
-		}
-		if len(page.Items) == 0 {
-			break
-		}
-		items = append(page.Items, items...)
-		if !page.HasMore {
-			break
-		}
-		if len(items) >= historyItems {
-			truncated = true
-			break
-		}
-	}
-	if len(items) > historyItems {
-		items = items[len(items)-historyItems:]
-		truncated = true
+	items, truncated, err := client.PageHistory(m.conn, m.sessionID, 0, historyPage, historyItems)
+	if err != nil {
+		m.r.warning("the session's history could not be read: " + err.Error())
 	}
 	if truncated {
 		m.r.notice("older history is not shown")
@@ -665,7 +643,7 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 	case "tool_result":
 		m.r.toolResult(item.Tool, item.Outcome, item.Text, 0)
 	case "compaction":
-		m.r.notice("the view was compacted: %s", sanitizeText(item.Text))
+		m.r.notice("the view was compacted: %s", sanitize.Text(item.Text))
 	}
 }
 
@@ -684,9 +662,9 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 func (m *machine) replayUser(item protocol.HistoryItem) {
 	switch item.Origin {
 	case "", "user":
-		m.r.userPrompt(sanitizeText(item.Text))
+		m.r.userPrompt(sanitize.Text(item.Text))
 	case "steer", "interrupt", "follow_up":
-		m.r.steerPrompt(sanitizeText(item.Text))
+		m.r.steerPrompt(sanitize.Text(item.Text))
 	}
 }
 
@@ -1406,8 +1384,8 @@ func (m *machine) openAsk(req client.Ask, input input) {
 	m.askMu.Lock()
 	m.ask = &req
 	m.askMu.Unlock()
-	m.r.write(ansiYellow + "⚙ permission · " + sanitizeLine(req.Params.Tool) + ansiReset + "\n")
-	if summary := sanitizeText(req.Params.Summary); summary != "" {
+	m.r.write(ansiYellow + "⚙ permission · " + sanitize.Line(req.Params.Tool) + ansiReset + "\n")
+	if summary := sanitize.Text(req.Params.Summary); summary != "" {
 		m.r.write(ansiDim + summary + ansiReset + "\n")
 	}
 	if m.eof {

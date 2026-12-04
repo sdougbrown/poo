@@ -23,10 +23,12 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -84,6 +86,7 @@ func Run(opts Options) int {
 
 	m := newModel(ctx, sess)
 	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx))
+	sess.diags.setProgram(program)
 	if _, err := program.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintf(out, "poo tui: %v\n", err)
 		return 1
@@ -112,12 +115,18 @@ type session struct {
 	// its history is paged in before the editor takes a line.
 	resumed bool
 	// resumeItems is the history a resumed session pages in, and resumeMore
-	// says older items were left out.
+	// says older items were left out. resumeErr is the failure the paging
+	// stopped on, if any: the transcript says it, and the session opens.
 	resumeItems []protocol.HistoryItem
 	resumeMore  bool
+	resumeErr   error
 	// stdin and wait own the server process.
 	stdin io.WriteCloser
 	wait  func() error
+	// diags is the writer the server's stderr lands in: the running
+	// interface draws it, so a diagnostic reads as a row and not as raw
+	// bytes inside the frame.
+	diags *diagnostics
 }
 
 // open starts the server and opens the session on it.
@@ -127,13 +136,14 @@ type session struct {
 // server to upgrade, not a server to work around: every state the interface
 // renders exists only in the live-state contract.
 func open(ctx context.Context, opts Options) (*session, error) {
-	stdin, stdout, wait, err := spawn(opts)
+	diags := &diagnostics{}
+	stdin, stdout, wait, err := spawn(opts, diags)
 	if err != nil {
 		return nil, err
 	}
 	capability := protocol.ViewCapability{Version: protocol.ViewVersion, Slots: declaredSlots()}
 	conn := client.Start(stdout, stdin, client.WithView(capability))
-	sess := &session{conn: conn, stdin: stdin, wait: wait}
+	sess := &session{conn: conn, stdin: stdin, wait: wait, diags: diags}
 
 	var info protocol.InitializeResult
 	err = conn.Call(protocol.MethodInitialize, protocol.InitializeParams{
@@ -187,10 +197,7 @@ func open(ctx context.Context, opts Options) (*session, error) {
 		}
 		sess.assemble(state)
 	}
-	if err := sess.resume(); err != nil {
-		sess.close()
-		return nil, err
-	}
+	sess.resume()
 	return sess, nil
 }
 
@@ -204,17 +211,18 @@ func (s *session) assemble(state protocol.LiveState) {
 	s.state = assembled
 }
 
-// resume pages a resumed session's history before the editor takes a line.
-func (s *session) resume() error {
+// resume pages a resumed session's history for the transcript to replay.
+//
+// A page that fails is operational, the repl's contract for the same
+// store hiccup: what arrived stays, and the interface says what did not
+// load — the session itself opens.
+func (s *session) resume() {
 	if !s.resumed {
-		return nil
+		return
 	}
-	items, more, err := pageHistory(s.conn, s.info.SessionID, s.info.HistoryBeforeSeq)
-	if err != nil {
-		return err
-	}
+	items, more, err := client.PageHistory(s.conn, s.info.SessionID, s.info.HistoryBeforeSeq, historyPage, historyCap)
 	s.resumeItems, s.resumeMore = items, more
-	return nil
+	s.resumeErr = err
 }
 
 // close ends the session and the server it runs on.
@@ -250,9 +258,10 @@ func handshakeFailure(err error) error {
 // spawn starts the server.
 //
 // The default runs this binary with the options' argv, so the interface and its
-// server are the same build. The server's own errors reach the terminal as they
-// happen, because they are the operator's to read.
-func spawn(opts Options) (io.WriteCloser, io.ReadCloser, func() error, error) {
+// server are the same build. The server's own errors go through the
+// diagnostics writer, which the running interface draws; a writer straight to
+// the terminal would land inside the frame the run loop paints.
+func spawn(opts Options, diags *diagnostics) (io.WriteCloser, io.ReadCloser, func() error, error) {
 	if opts.StartServer != nil {
 		return opts.StartServer(opts.ServerArgs)
 	}
@@ -266,7 +275,7 @@ func spawn(opts Options) (io.WriteCloser, io.ReadCloser, func() error, error) {
 	}
 	cmd := exec.Command(exe, args...)
 	ownProcessGroup(cmd)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = diags
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, nil, err
@@ -278,5 +287,86 @@ func spawn(opts Options) (io.WriteCloser, io.ReadCloser, func() error, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, nil, nil, fmt.Errorf("tui: starting %s: %w", exe, err)
 	}
-	return stdin, stdout, cmd.Wait, nil
+	wait := cmd.Wait
+	// The copy into the writer is done once Wait returns, so the line it
+	// held is final here, newline or not.
+	return stdin, stdout, func() error {
+		err := wait()
+		diags.flush()
+		return err
+	}, nil
+}
+
+// diagnostics writes the server's stderr into the running interface: a
+// writer outside the run loop, holding a pipe's partial line until its
+// newline lands, so one diagnostic reads as one row above the frame
+// instead of raw bytes inside it. Lines that land before the interface
+// runs wait in a backlog and go up with the rest.
+type diagnostics struct {
+	mu      sync.Mutex
+	held    string
+	backlog []string
+	program *tea.Program
+}
+
+// setProgram hands the writer the running interface, and delivers what
+// arrived before it did.
+func (d *diagnostics) setProgram(program *tea.Program) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.program = program
+	for _, line := range d.backlog {
+		program.Send(tea.Println(line))
+	}
+	d.backlog = nil
+}
+
+func (d *diagnostics) Write(p []byte) (int, error) {
+	d.mu.Lock()
+	d.held += string(p)
+	var lines []string
+	for {
+		i := strings.IndexByte(d.held, '\n')
+		if i < 0 {
+			break
+		}
+		lines = append(lines, d.held[:i+1])
+		d.held = d.held[i+1:]
+	}
+	d.mu.Unlock()
+	for _, line := range lines {
+		// The server's stderr is as untrusted as its wire text.
+		line = sanitize.Line(line)
+		d.mu.Lock()
+		program := d.program
+		d.mu.Unlock()
+		if program == nil {
+			d.mu.Lock()
+			d.backlog = append(d.backlog, line)
+			d.mu.Unlock()
+			continue
+		}
+		program.Send(tea.Println(line))
+	}
+	return len(p), nil
+}
+
+// flush writes the line the pipe ended without: the server's last
+// diagnostic may carry no newline. The waiter calls it, after the copy
+// goroutine is done, so no write races the hold.
+func (d *diagnostics) flush() {
+	d.mu.Lock()
+	program, held := d.program, d.held
+	d.held = ""
+	d.mu.Unlock()
+	if held == "" {
+		return
+	}
+	if program == nil {
+		d.mu.Lock()
+		d.backlog = append(d.backlog, held)
+		d.mu.Unlock()
+		return
+	}
+	program.Send(tea.Println(sanitize.Line(held)))
 }

@@ -34,6 +34,9 @@ type fakeServer struct {
 	history []protocol.HistoryItem
 	// historyBeforeSeq is the bound a load reports.
 	historyBeforeSeq int64
+	// historyFails makes every session/history call refuse, the way a
+	// store hiccup does.
+	historyFails bool
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
 	// state is the live state the server holds, and rev its revision.
@@ -208,6 +211,11 @@ func (s *fakeServer) line(line string) {
 		_ = json.Unmarshal(request.Params, &params)
 		s.mu.Lock()
 		s.historyAsks = append(s.historyAsks, params)
+		if s.historyFails {
+			s.mu.Unlock()
+			s.fail(request.ID, "store_unavailable", "the store is not answering")
+			return
+		}
 		s.mu.Unlock()
 		var page []protocol.HistoryItem
 		for _, item := range s.history {

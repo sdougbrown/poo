@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // The kinds of block a transcript holds.
@@ -158,7 +160,7 @@ func (t *transcript) styled() []string {
 func blockPlain(block block) []string {
 	switch block.kind {
 	case blockUser:
-		text := sanitizeText(block.text)
+		text := sanitize.Text(block.text)
 		if text == "" {
 			return nil
 		}
@@ -168,18 +170,18 @@ func blockPlain(block block) []string {
 		}
 		return out
 	case blockAssistant:
-		text := sanitizeText(block.text)
+		text := sanitize.Text(block.text)
 		if text == "" {
 			return nil
 		}
 		return strings.Split(text, "\n")
 	case blockTool:
-		tool := sanitizeLine(block.tool)
+		tool := sanitize.Line(block.tool)
 		if block.outcome == "" {
-			return []string{strings.TrimRight("  ⏺ "+tool+" "+sanitizeLine(block.summary), " ")}
+			return []string{strings.TrimRight("  ⏺ "+tool+" "+sanitize.Line(block.summary), " ")}
 		}
-		head := strings.TrimRight("  ⚑ "+tool+" "+sanitizeLine(block.outcome), " ")
-		text := sanitizeText(block.text)
+		head := strings.TrimRight("  ⚑ "+tool+" "+sanitize.Line(block.outcome), " ")
+		text := sanitize.Text(block.text)
 		if text == "" {
 			return []string{head}
 		}
@@ -189,7 +191,7 @@ func blockPlain(block block) []string {
 		}
 		return out
 	case blockNotice:
-		text := sanitizeText(block.text)
+		text := sanitize.Text(block.text)
 		if text == "" {
 			return nil
 		}

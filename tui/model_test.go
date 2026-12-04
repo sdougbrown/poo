@@ -517,6 +517,89 @@ func TestAHostUpdatePatchesTheChrome(t *testing.T) {
 	}
 }
 
+// TestAHistoryHiccupOpensTheSessionWithANotice covers the paging failure a
+// store hiccup gives a resumed session: what arrived stays, the transcript
+// says what did not load, and the session still opens — a store hiccup is no
+// reason a session is unreachable.
+func TestAHistoryHiccupOpensTheSessionWithANotice(t *testing.T) {
+	server := &fakeServer{t: t, historyBeforeSeq: 3, historyFails: true}
+	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
+	size(t, m, 80, 24)
+
+	frame := screenText(m)
+	if !strings.Contains(frame, "the session's history could not be read") {
+		t.Errorf("the transcript does not say the history did not load:\n%s", frame)
+	}
+	typeText(t, m, "still here")
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); len(got) != 1 || got[0] != "still here" {
+		t.Fatalf("the prompts sent are %q, want [still here]", got)
+	}
+}
+
+// TestTheReasoningCycleOnAModelWithNoLevels covers the cycle a model with no
+// declared levels takes: a toggle-mode model climbs the named levels poo
+// knows, and a model that takes a budget, or that does not control its
+// reasoning, answers the key with what is wrong instead of eating it.
+func TestTheReasoningCycleOnAModelWithNoLevels(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+
+	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeToggle, Reasoning: "low"}
+	level, ok, _ := m.nextLevel()
+	if !ok || level != "medium" {
+		t.Fatalf("a toggle-mode model's cycle gave %q (ok=%v), want medium", level, ok)
+	}
+
+	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeBudget}
+	m.intent("reasoning.cycle")
+	if frame := screenText(m); !strings.Contains(frame, "token budget") {
+		t.Errorf("a budget model's cycle drew no notice:\n%s", frame)
+	}
+
+	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeNone}
+	m.intent("reasoning.cycle")
+	if frame := screenText(m); !strings.Contains(frame, "does not control its reasoning") {
+		t.Errorf("a reasoning-less model's cycle drew no notice:\n%s", frame)
+	}
+}
+
+// TestThePaletteKeySaysItIsNotBuiltYet covers ctrl+p before the palette's
+// overlay exists: the binding is honest about why nothing opens instead of
+// being consumed in silence.
+func TestThePaletteKeySaysItIsNotBuiltYet(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+
+	m.local("local.open_palette")
+	if frame := screenText(m); !strings.Contains(frame, "palette is not built yet") {
+		t.Errorf("the palette key drew no notice:\n%s", frame)
+	}
+}
+
+// TestAServersDiagnosticDrawsAsARow covers the writer the server's stderr
+// lands in: a partial line waits for its newline, a line that lands before
+// the interface runs waits for it, and the text the server wrote is
+// sanitized the same as its wire text.
+func TestAServersDiagnosticDrawsAsARow(t *testing.T) {
+	var d diagnostics
+	d.Write([]byte("provider failed: \x1b]52;c;x\x07pasted"))
+	if d.held == "" || len(d.backlog) != 0 {
+		t.Fatalf("a line without its newline was not held: backlog=%q held=%q", d.backlog, d.held)
+	}
+	d.Write([]byte("\nand again\n"))
+	if len(d.backlog) != 2 {
+		t.Fatalf("the backlog holds %d lines, want 2", len(d.backlog))
+	}
+	if strings.Contains(d.backlog[0], "\x1b]") {
+		t.Errorf("the diagnostic kept an escape sequence: %q", d.backlog[0])
+	}
+	d.flush()
+	if d.held != "" {
+		t.Errorf("the flush left %q behind", d.held)
+	}
+}
+
 // TestTheFrameFitsTheTerminal covers the layout: the chrome the host renders
 // sits where the interface draws it, and the frame is exactly the terminal's,
 // so a narrow terminal never wraps a row into the next one.

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -66,10 +67,10 @@ func rows(state client.State, now time.Time) []jobRow {
 		out = append(out, jobRow{
 			ID:     id,
 			Kind:   rowJob,
-			Label:  sanitizeLine(job.Tool),
+			Label:  sanitize.Line(job.Tool),
 			Status: job.Status,
 			Age:    age(job.StartedAt, now),
-			Cancel: jobActive(job.Status),
+			Cancel: client.JobAlive(job),
 		})
 	}
 	names := make([]string, 0, len(state.Feeds))
@@ -87,21 +88,11 @@ func rows(state client.State, now time.Time) []jobRow {
 		feed := state.Feeds[id]
 		out = append(out, jobRow{
 			Kind:   rowFeed,
-			Label:  sanitizeLine(feed.Name),
+			Label:  sanitize.Line(feed.Name),
 			Status: feedStatus(feed),
 		})
 	}
 	return out
-}
-
-// jobActive reports a job a cancel would stop: the work is alive, whether it
-// runs, waits for a restart, or waits for its filter to release it.
-func jobActive(status string) bool {
-	switch status {
-	case "running", "restarting", "suspended":
-		return true
-	}
-	return false
 }
 
 // feedStatus is what a feed's row says: its status, and the target it feeds.
@@ -161,7 +152,7 @@ func (p *jobsPanel) lines(rows []jobRow, width, height int) []string {
 		if row.Age != "" {
 			line += "  " + row.Age
 		}
-		out = append(out, sanitizeLine(line))
+		out = append(out, sanitize.Line(line))
 	}
 	return out
 }

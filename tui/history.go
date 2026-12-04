@@ -3,7 +3,6 @@ package tui
 import (
 	"fmt"
 
-	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -14,44 +13,6 @@ const (
 	historyPage = protocol.DefaultHistoryLimit
 	historyCap  = protocol.MaxHistoryLimit
 )
-
-// pageHistory pages a resumed session's history, oldest first, below the
-// sequence the load stopped at.
-//
-// The bound is the load's: a live-state client pages below history_before_seq,
-// so no record the new opening writes is replayed twice. A server that does not
-// send the bound pages from the newest item, which is what a client that did
-// not declare live_state has always done.
-func pageHistory(conn *client.Conn, sessionID string, beforeSeq int64) ([]protocol.HistoryItem, bool, error) {
-	var items []protocol.HistoryItem
-	truncated := false
-	for {
-		params := protocol.HistoryParams{SessionID: sessionID, Limit: historyPage, BeforeSeq: beforeSeq}
-		if len(items) > 0 {
-			params.BeforeSeq = items[0].Seq
-		}
-		var page protocol.HistoryResult
-		if err := conn.Call(protocol.MethodSessionHistory, params, &page); err != nil {
-			return nil, false, fmt.Errorf("reading the session's history: %w", err)
-		}
-		if len(page.Items) == 0 {
-			break
-		}
-		items = append(page.Items, items...)
-		if !page.HasMore {
-			break
-		}
-		if len(items) >= historyCap {
-			truncated = true
-			break
-		}
-	}
-	if len(items) > historyCap {
-		items = items[len(items)-historyCap:]
-		truncated = true
-	}
-	return items, truncated, nil
-}
 
 // replay renders a resumed session's history into the transcript.
 //

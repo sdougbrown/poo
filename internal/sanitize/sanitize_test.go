@@ -1,4 +1,4 @@
-package tui
+package sanitize
 
 import (
 	"strings"
@@ -6,10 +6,10 @@ import (
 	"unicode"
 )
 
-// TestSanitizeRemovesEscapesThenControls covers the order the client strips in:
+// TestLineRemovesEscapesThenControls covers the order the filter strips in:
 // the sequences go before the controls, so a control taken out of a sequence
 // does not leave the rest of it to paint as text.
-func TestSanitizeRemovesEscapesThenControls(t *testing.T) {
+func TestLineRemovesEscapesThenControls(t *testing.T) {
 	cases := []struct {
 		name string
 		in   string
@@ -19,27 +19,29 @@ func TestSanitizeRemovesEscapesThenControls(t *testing.T) {
 		{name: "an OSC payload", in: "\x1b]52;c;ZWNobyBoaQ==\x07clipboard", want: "clipboard"},
 		{name: "a bare control", in: "bell\x07", want: "bell"},
 		{name: "a C1 control", in: "a\x9b2Jb", want: "ab"},
-		{name: "a tab expands", in: "a\tb", want: "a   b"},
+		{name: "a tab expands to the next stop", in: "a\tb", want: "a       b"},
+		{name: "a wide rune counts its width", in: "汉\tb", want: "汉      b"},
 		{name: "a split sequence still strips", in: "\x1b]0;title\x1b\\done", want: "done"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := sanitizeLine(c.in)
+			got := Line(c.in)
 			if got != c.want {
-				t.Errorf("sanitizeLine(%q) is %q, want %q", c.in, got, c.want)
+				t.Errorf("sanitize.Line(%q) is %q, want %q", c.in, got, c.want)
 			}
 			if strings.ContainsFunc(got, unicode.IsControl) {
-				t.Errorf("sanitizeLine(%q) kept a control: %q", c.in, got)
+				t.Errorf("sanitize.Line(%q) kept a control: %q", c.in, got)
 			}
 		})
 	}
 }
 
-// TestSanitizeTextKeepsTheLines covers a block: every line is cleaned and the
-// breaks stay, so a result keeps the rows it came with.
-func TestSanitizeTextKeepsTheLines(t *testing.T) {
-	got := sanitizeText("one\x1b[31m\n\x1b]0;t\x07two\n\n")
+// TestTextKeepsTheLines covers a block: every line is cleaned and the
+// breaks stay, so a result keeps the rows it came with, and the
+// newlines it ends with go.
+func TestTextKeepsTheLines(t *testing.T) {
+	got := Text("one\x1b[31m\n\x1b]0;t\x07two\n\n")
 	if got != "one\ntwo" {
-		t.Errorf("sanitizeText is %q, want %q", got, "one\ntwo")
+		t.Errorf("sanitize.Text is %q, want %q", got, "one\ntwo")
 	}
 }

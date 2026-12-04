@@ -15,6 +15,7 @@ import (
 	"github.com/chubin/vt10x"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -32,8 +33,8 @@ func TestExpandTabsPutsTheTerminalStopsIn(t *testing.T) {
 		{"the count restarts at a newline", "ab\ncd\tx", "ab\ncd      x"},
 	}
 	for _, c := range cases {
-		if got := expandTabs(c.in); got != c.want {
-			t.Errorf("%s: expandTabs(%q) = %q, want %q", c.name, c.in, got, c.want)
+		if got := sanitize.ExpandTabs(c.in); got != c.want {
+			t.Errorf("%s: sanitize.ExpandTabs(%q) = %q, want %q", c.name, c.in, got, c.want)
 		}
 	}
 }

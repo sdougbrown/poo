@@ -113,6 +113,9 @@ func newModel(ctx context.Context, sess *session) *model {
 		height:       24,
 	}
 	m.transcript.replay(sess.resumeItems)
+	if sess.resumeErr != nil {
+		m.transcript.notice("the session's history could not be read: %s", sess.resumeErr)
+	}
 	if sess.resumeMore {
 		m.transcript.notice("older history is not shown")
 	}
@@ -291,6 +294,10 @@ func (m *model) local(action string) {
 		m.viewport.SetYOffset(0)
 	case "local.scroll_bottom":
 		m.viewport.GotoBottom()
+	case "local.open_palette":
+		// The palette is an overlay still to come; until it exists the
+		// binding says so instead of vanishing.
+		m.fail("the command palette is not built yet")
 	}
 }
 
@@ -365,8 +372,9 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 	case "run.cancel", "run.background":
 		return map[string]any{}, true, nil
 	case "reasoning.cycle":
-		level, ok := m.nextLevel()
+		level, ok, notice := m.nextLevel()
 		if !ok {
+			m.fail(notice)
 			return nil, false, nil
 		}
 		return map[string]any{"level": level}, true, nil
@@ -377,18 +385,32 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 }
 
 // nextLevel is the level a reasoning.cycle moves to.
-func (m *model) nextLevel() (string, bool) {
-	levels := m.model().ReasoningLevels
+//
+// A model with declared levels climbs its own list; a toggle-mode model
+// climbs the named levels poo knows, the same climb the repl offers. A
+// model that takes a token budget, or that does not control its
+// reasoning, has nothing to cycle, and the notice says what is wrong
+// instead of the key vanishing.
+func (m *model) nextLevel() (level string, ok bool, notice string) {
+	info := m.model()
+	levels := info.ReasoningLevels
 	if len(levels) == 0 {
-		return "", false
-	}
-	current := m.model().Reasoning
-	for i, level := range levels {
-		if level == current {
-			return levels[(i+1)%len(levels)], true
+		switch info.ReasoningMode {
+		case protocol.ReasoningModeBudget:
+			return "", false, "the model takes a token budget: a cycle has nothing to climb"
+		case protocol.ReasoningModeNone:
+			return "", false, "the model does not control its reasoning"
+		default:
+			levels = protocol.ReasoningLevelNames
 		}
 	}
-	return levels[0], true
+	current := info.Reasoning
+	for i, level := range levels {
+		if level == current {
+			return levels[(i+1)%len(levels)], true, ""
+		}
+	}
+	return levels[0], true, ""
 }
 
 // model is the chat model the session runs.
@@ -794,7 +816,7 @@ func builtinFooterRight(state client.State) protocol.Slot {
 func jobChip(state client.State) string {
 	running := 0
 	for _, job := range state.Jobs {
-		if jobActive(job.Status) {
+		if client.JobAlive(job) {
 			running++
 		}
 	}

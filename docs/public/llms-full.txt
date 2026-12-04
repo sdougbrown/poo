@@ -385,7 +385,7 @@ The transcript is the client's own. It streams the run's assistant text as it ar
 | `j` / `k` | Move the jobs panel's selection when it is open. |
 | `x` | Cancel the selected job in the jobs panel. |
 | `Ctrl-C` | Clear a non-empty draft, and quit when the draft is empty. |
-| `PgUp` / `PgDn`, `↑` / `↓` | Scroll the transcript when the focus is not the editor. |
+| `PgUp` / `PgDn`, `↑` / `↓` | Scroll the transcript while the jobs panel is open; the editor keeps them for its own editing until a transcript focus exists. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
 

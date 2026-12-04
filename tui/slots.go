@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -162,7 +163,7 @@ func plainSegments(segments []protocol.Segment) string {
 // segmentText is a segment's text as the line shows it: sanitized, then cut to
 // its own max_width with a mark.
 func segmentText(segment protocol.Segment) string {
-	text := sanitizeLine(segment.Text)
+	text := sanitize.Line(segment.Text)
 	if segment.MaxWidth > 0 && ansi.StringWidth(text) > segment.MaxWidth {
 		text = ansi.Truncate(text, segment.MaxWidth, ellipsis)
 	}
