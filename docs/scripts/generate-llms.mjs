@@ -19,6 +19,7 @@ const sections = [
       'getting-started/install.md',
       'getting-started/quickstart.md',
       'getting-started/repl.md',
+      'getting-started/tui.md',
     ],
   },
   {

@@ -27,6 +27,7 @@ const defaultUI = "repl"
 // app.go takes its commands from this map.
 var frontDoors = map[string]func(io.Writer) *clicontract.Command{
 	"repl": replCommand,
+	"tui":  tuiCommand,
 }
 
 // runUI executes a bare `poo`.
@@ -67,37 +68,43 @@ func runUI() int {
 
 // runUIWith executes the front door with the words the invocation added
 // to it: `poo -c` and `poo --resume <id>` are `poo repl --continue` and
-// `poo repl --resume <id>`, and the rest of the line goes with them.
+// `poo repl --resume <id>`, `poo tui --continue` and `poo tui --resume <id>`
+// when the settings name the fullscreen interface, and the rest of the line
+// goes with them.
 //
 // The words are also where the settings come from: a line that names the
 // settings file or the working directory launches the interface with it,
 // so `poo -c --working-dir <dir>` reads the settings of the directory it
-// continues the session in.
+// continues the session in. The settings then choose the door the way a bare
+// invocation does, so a settings file that names `tui` makes `poo -c` reopen
+// the session there.
 func runUIWith(extra []string) int {
 	o, parsed := frontDoorOptions(extra)
 	if !parsed {
-		// A line the repl refuses, help included, goes to the repl as it
-		// stands and resolves nothing first, so the person reads the
-		// repl's own refusal rather than a settings error from here.
+		// A line the interface refuses, help included, goes to the
+		// binary's default door as it stands and resolves nothing first,
+		// so the person reads the door's own refusal rather than a
+		// settings error from here.
 		return run(append([]string{defaultUI}, extra...))
 	}
 	// The conflict is the front door's to refuse, before the settings
-	// resolve: the repl refuses the same line for the same reason,
+	// resolve: the doors refuse the same line for the same reason,
 	// and a settings error would hide it.
 	if o.cont && o.resume != "" {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", errContinueResume)
 		return usageExitCode
 	}
-	path, _, err := frontDoorSettings(o.settingsFile, o.workingDir)
+	path, settings, err := frontDoorSettings(o.settingsFile, o.workingDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
 		return usageExitCode
 	}
-	// The alias means `poo repl <words>`, so the settings' UI choice
-	// does not apply to it: a line that names a ui the binary does not
-	// link still launches the repl door, and a refused line and a
-	// parsed line reach the same door.
-	return run(frontDoorLine(defaultUI, path, o.settingsFile != "", extra))
+	name, err := pickUI(settings, defaultUI, frontDoors)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "poo: %v\n", err)
+		return usageExitCode
+	}
+	return run(frontDoorLine(name, path, o.settingsFile != "", extra))
 }
 
 // frontDoorSettings resolves the settings a front-door invocation runs

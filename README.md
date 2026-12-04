@@ -56,7 +56,7 @@ All documentation lives in [`docs/`](docs/) and publishes to [poo.douggo.com](ht
 | If you want to… | Read |
 |---|---|
 | Understand the design philosophy & extensibility ladder | [Why `poo`?](docs/getting-started/why-poo.md) · [Prior Art](docs/extending/prior-art.md) |
-| Install, configure starter settings, or learn the REPL | [Install](docs/getting-started/install.md) · [Quickstart](docs/getting-started/quickstart.md) · [Interactive REPL](docs/getting-started/repl.md) |
+| Install, configure starter settings, or learn an interface | [Install](docs/getting-started/install.md) · [Quickstart](docs/getting-started/quickstart.md) · [Interactive REPL](docs/getting-started/repl.md) · [Fullscreen TUI](docs/getting-started/tui.md) |
 | Configure models, endpoints, or `models.yaml` | [Models & Catalog](docs/configuration/models-and-catalog.md) · [Models File Reference](docs/reference/models-file.md) |
 | Set reasoning effort, budgets, sampling, or transport quirks | [Reasoning & Sampling](docs/configuration/reasoning-and-sampling.md) |
 | Sign in to Codex, OpenCode, Ollama Cloud, or TypeSafe | [Providers & Auth](docs/configuration/providers-and-auth.md) |

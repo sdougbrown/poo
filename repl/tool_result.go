@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // The repl reads a bash result's observation off the wire by the
@@ -68,10 +69,10 @@ func previewResult(text string, elided, width, rows int) resultPreview {
 		return textPreview(text, elided, width, rows)
 	}
 	p := resultPreview{
-		handle:      clipLine(sanitizeLine(handle), width),
+		handle:      clipLine(sanitize.Line(handle), width),
 		body:        obs.body(width),
 		elidedChars: elided,
-		hint:        clipLine(sanitizeLine(obs.hintText()), width),
+		hint:        clipLine(sanitize.Line(obs.hintText()), width),
 		status:      obs.status(),
 	}
 	if obs.Elided != nil {
@@ -95,7 +96,7 @@ func previewResult(text string, elided, width, rows int) resultPreview {
 func textPreview(text string, elided, width, rows int) resultPreview {
 	p := resultPreview{elidedChars: elided}
 	for _, line := range resultLines(text) {
-		p.body = append(p.body, clipLine(sanitizeLine(line), width))
+		p.body = append(p.body, clipLine(sanitize.Line(line), width))
 	}
 	if len(p.body) > rows {
 		p.moreLines = len(p.body) - rows
@@ -188,7 +189,7 @@ func (o bashObservation) body(width int) []string {
 		lines = append(lines, stderr...)
 	}
 	for i, line := range lines {
-		lines[i] = clipLine(sanitizeLine(line), width)
+		lines[i] = clipLine(sanitize.Line(line), width)
 	}
 	return lines
 }
@@ -231,33 +232,6 @@ func resultLines(text string) []string {
 		return nil
 	}
 	return strings.Split(text, "\n")
-}
-
-// sanitizeLine makes one line of a tool result safe to print: tabs
-// expand, escape sequences strip, and cursor controls go. Source
-// indentation stays, because it is spaces.
-func sanitizeLine(line string) string {
-	if line == "" {
-		return ""
-	}
-	line = expandTabs(ansi.Strip(line))
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return -1
-		}
-		return r
-	}, line)
-}
-
-// sanitizeText makes text the session recorded safe to print, line by
-// line: every line goes through sanitizeLine, and the line breaks stay,
-// so a block keeps the rows it had.
-func sanitizeText(text string) string {
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = sanitizeLine(line)
-	}
-	return strings.Join(lines, "\n")
 }
 
 // clipLine ends a line at the terminal's width, marking the cut.

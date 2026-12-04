@@ -420,10 +420,13 @@ func TestTheFooterRendersTheRepositoryItRead(t *testing.T) {
 		<-release
 		return []byte(status), nil
 	}}, idleState())
+	p := th.projection()
+	applied := make(chan int64, 2)
+	_ = p.call(func() { p.afterGit = func(gen int64) { applied <- gen } })
 	th.open()
 	<-started
 	close(release)
-	th.sync()
+	awaitValue(t, applied, "the footer's repository read")
 	th.flush()
 
 	var left string

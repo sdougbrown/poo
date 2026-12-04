@@ -407,7 +407,10 @@ func (c *Conn) call(ctx context.Context, method string, params, result any) erro
 			return c.closedFailure(method)
 		}
 		if r.err != nil {
-			return fmt.Errorf("client: %s: %s", method, r.err.Message)
+			// The refusal keeps its structured self: a caller that needs
+			// the machine-readable code finds it with errors.As, instead
+			// of matching the prose.
+			return fmt.Errorf("client: %s: %w", method, r.err)
 		}
 		if result != nil && len(r.raw) > 0 {
 			if err := json.Unmarshal(r.raw, result); err != nil {

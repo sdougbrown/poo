@@ -18,6 +18,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -284,31 +285,6 @@ func (r *renderer) paintPreviewBody(body string) {
 		return
 	}
 	r.layout.paintPreview(rows)
-}
-
-// expandTabs puts the spaces a terminal's tab stops would, counting from
-// the start of the tab's own line.
-func expandTabs(text string) string {
-	if !strings.ContainsRune(text, '\t') {
-		return text
-	}
-	var b strings.Builder
-	col := 0
-	for _, r := range text {
-		switch r {
-		case '\n':
-			b.WriteRune(r)
-			col = 0
-		case '\t':
-			n := 8 - col%8
-			b.WriteString(strings.Repeat(" ", n))
-			col += n
-		default:
-			b.WriteRune(r)
-			col += ansi.StringWidth(string(r))
-		}
-	}
-	return b.String()
 }
 
 // streams reports whether text goes to the terminal as it arrives.
@@ -929,14 +905,14 @@ func isSGR(seq string) bool {
 
 // toolCall renders one tool call.
 func (r *renderer) toolCall(tool, summary string) {
-	tool = clipLine(sanitizeLine(tool), max(1, r.previewContentWidth()-4))
+	tool = clipLine(sanitize.Line(tool), max(1, r.previewContentWidth()-4))
 	line := ansiCyan + "⚙ " + tool + ansiReset
 	if summary != "" {
 		// The summary is one line of the model's own text: it reads
 		// to the terminal's edge, and no further.
 		budget := r.previewContentWidth() - ansi.StringWidth(tool) - 3
 		if budget > 0 {
-			line += " " + ansiDim + clipLine(sanitizeLine(firstLine(summary)), budget) + ansiReset
+			line += " " + ansiDim + clipLine(sanitize.Line(firstLine(summary)), budget) + ansiReset
 		}
 	}
 	r.write(line + "\n")
@@ -965,8 +941,8 @@ func (r *renderer) toolResult(tool, outcome, text string, elided int) {
 		b.WriteString(resultIndent + ansiYellow + p.status + ansiReset + "\n")
 	}
 	if outcome != "ok" && outcome != "" {
-		outcome = sanitizeLine(outcome)
-		name := clipLine(sanitizeLine(tool), max(1, r.previewContentWidth()-ansi.StringWidth(outcome)-3))
+		outcome = sanitize.Line(outcome)
+		name := clipLine(sanitize.Line(tool), max(1, r.previewContentWidth()-ansi.StringWidth(outcome)-3))
 		b.WriteString(fmt.Sprintf("%s%s%s: %s%s\n", resultIndent, ansiRed, name, outcome, ansiReset))
 	}
 	r.write(b.String())
@@ -1010,7 +986,7 @@ func (r *renderer) paintSpinner() {
 	if elapsed < streamWriteDelay {
 		return
 	}
-	tool := clipLine(sanitizeLine(s.tool), max(1, r.previewContentWidth()-4))
+	tool := clipLine(sanitize.Line(s.tool), max(1, r.previewContentWidth()-4))
 	row := tool
 	suffix := ""
 	if seconds := int(elapsed.Seconds()); seconds >= 1 {
@@ -1019,7 +995,7 @@ func (r *renderer) paintSpinner() {
 	if text := firstLine(s.summary); text != "" {
 		budget := r.previewContentWidth() - ansi.StringWidth(tool) - 3 - ansi.StringWidth(suffix)
 		if budget > 0 {
-			row += " · " + clipLine(sanitizeLine(text), budget)
+			row += " · " + clipLine(sanitize.Line(text), budget)
 		}
 	}
 	row += suffix
@@ -1059,7 +1035,7 @@ func (r *renderer) notice(format string, args ...any) {
 //
 // The text may carry names an endpoint chose, so it is made safe to print.
 func (r *renderer) warning(text string) {
-	r.write(ansiYellow + "⚠ " + sanitizeText(text) + ansiReset + "\n")
+	r.write(ansiYellow + "⚠ " + sanitize.Text(text) + ansiReset + "\n")
 }
 
 // failure writes a failure the repl could not get past.

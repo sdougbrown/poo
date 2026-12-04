@@ -9,6 +9,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -35,7 +36,10 @@ func TestAvailabilityFollowsTheStateFixturesConditions(t *testing.T) {
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("listing the client's state fixtures: %v (%d found)", err, len(paths))
 	}
-	table := newIntentTable()
+	evaluator, err := client.NewIntentEvaluator()
+	if err != nil {
+		t.Fatalf("the base table does not build: %v", err)
+	}
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			raw, err := os.ReadFile(path)
@@ -49,7 +53,7 @@ func TestAvailabilityFollowsTheStateFixturesConditions(t *testing.T) {
 			if err := json.Unmarshal(raw, &fixture); err != nil {
 				t.Fatalf("decoding: %v", err)
 			}
-			availability := table.availability(fixture.State)
+			availability := availabilityOf(evaluator, fixture.State)
 			for intent, conditions := range gates {
 				want := true
 				for _, condition := range conditions {
@@ -64,13 +68,31 @@ func TestAvailabilityFollowsTheStateFixturesConditions(t *testing.T) {
 					t.Errorf("%s is unavailable without a reason", intent)
 				}
 			}
-			for _, intent := range protectedIntents {
+			for _, intent := range base.ProtectedIntents {
 				if _, ok := availability[intent]; ok {
 					t.Errorf("the host judged the protected intent %s", intent)
 				}
 			}
 		})
 	}
+}
+
+// availabilityOf judges a fixture state the way the host does: the base
+// table's own evaluator, with the ask the client answers held false, and
+// the protected intents left out.
+func availabilityOf(evaluator *client.IntentEvaluator, state client.State) map[string]protocol.Availability {
+	judged, err := evaluator.Availability(state, false)
+	if err != nil {
+		panic(err)
+	}
+	out := make(map[string]protocol.Availability, len(judged))
+	for intent, entry := range judged {
+		if slices.Contains(base.ProtectedIntents, intent) {
+			continue
+		}
+		out[intent] = entry
+	}
+	return out
 }
 
 // TestIntentRefusalsRouteNothing covers the narrowing the view surface makes

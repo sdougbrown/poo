@@ -815,6 +815,9 @@ func TestEveryCommandWithItsOwnFlagsHasABindingTest(t *testing.T) {
 		// The repl binds serveOptions, so the serve subtest covers its
 		// binding; this test covers the second spelling it hands the child.
 		"repl": "TestTheReplHandsItsServerTheFlagsItParsed",
+		// The fullscreen door takes the repl's flags, so the same handoff
+		// test covers its binding.
+		"tui": "TestTheTUIBindsTheReplsFlags",
 	}
 	app := pooApp(io.Discard)
 	var walk func(prefix string, commands []*clicontract.Command)

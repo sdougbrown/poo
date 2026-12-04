@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -18,16 +19,19 @@ func baseTheme() []base.ThemeToken {
 // staticView is what every view of a connection shares and nothing in a
 // session changes: the theme, the keymap, the intents and the palette.
 type staticView struct {
-	table   *intentTable
-	theme   protocol.Theme
-	keymap  []protocol.KeyBinding
-	intents map[string]protocol.IntentInfo
-	palette []protocol.PaletteEntry
+	evaluator *client.IntentEvaluator
+	theme     protocol.Theme
+	keymap    []protocol.KeyBinding
+	intents   map[string]protocol.IntentInfo
+	palette   []protocol.PaletteEntry
 }
 
 // newStaticView builds the shared parts from the base data.
 func newStaticView() staticView {
-	table := newIntentTable()
+	evaluator, err := client.NewIntentEvaluator()
+	if err != nil {
+		panic(fmt.Sprintf("viewhost: %v", err))
+	}
 	theme := protocol.Theme{Tokens: make(map[string]protocol.ThemeToken, len(baseTheme()))}
 	for _, token := range baseTheme() {
 		index := token.Index
@@ -41,7 +45,7 @@ func newStaticView() staticView {
 	}
 	infos := make(map[string]protocol.IntentInfo, len(intents))
 	var palette []protocol.PaletteEntry
-	for _, id := range table.order {
+	for _, id := range evaluator.Order() {
 		spec, ok := intents[id]
 		if !ok {
 			continue
@@ -54,10 +58,10 @@ func newStaticView() staticView {
 		}
 	}
 	return staticView{
-		table:   table,
-		theme:   theme,
-		keymap:  keymap.Bindings,
-		intents: infos,
-		palette: palette,
+		evaluator: evaluator,
+		theme:     theme,
+		keymap:    keymap.Bindings,
+		intents:   infos,
+		palette:   palette,
 	}
 }

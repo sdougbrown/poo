@@ -1,0 +1,715 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// openTestModel opens a session against a fake server and returns the model the
+// interface drives.
+func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*model, *session) {
+	t.Helper()
+	stdin, stdout := server.pipeUp()
+	opts := Options{
+		WorkingDir: t.TempDir(),
+		StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	}
+	if mutate != nil {
+		mutate(&opts)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	sess, err := open(ctx, opts)
+	if err != nil {
+		t.Fatalf("opening the session: %v", err)
+	}
+	t.Cleanup(sess.close)
+	return newModel(ctx, sess), sess
+}
+
+// size feeds the model a terminal size and runs the command it returns.
+func size(t *testing.T, m *model, width, height int) {
+	t.Helper()
+	if cmd := feed(m, tea.WindowSizeMsg{Width: width, Height: height}); cmd != nil {
+		runCmd(t, m, cmd)
+	}
+}
+
+// feed hands the model one message and returns the command it asked for.
+func feed(m *model, msg tea.Msg) tea.Cmd {
+	_, cmd := m.Update(msg)
+	return cmd
+}
+
+// runCmd runs one command and hands its message back to the model.
+func runCmd(t *testing.T, m *model, cmd tea.Cmd) {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("the interface returned no command")
+	}
+	if msg := cmd(); msg != nil {
+		m.Update(msg)
+	}
+}
+
+// typeText types a draft into the editor, one key at a time.
+func typeText(t *testing.T, m *model, text string) {
+	t.Helper()
+	for _, r := range text {
+		feed(m, tea.KeyPressMsg{Code: r, Text: string(r)})
+	}
+}
+
+// press sends one key by the name the keymap uses.
+func press(t *testing.T, m *model, name string) tea.Cmd {
+	t.Helper()
+	switch name {
+	case "enter":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	case "esc":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	// The raw control bytes a terminal delivers: ctrl+j is 0x0a, ctrl+a
+	// is 0x01, no modifier flag riding along.
+	case "ctrl+j":
+		return feed(m, tea.KeyPressMsg{Code: 0x0a})
+	case "ctrl+a":
+		return feed(m, tea.KeyPressMsg{Code: 0x01})
+	case "x":
+		return feed(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	case "j":
+		return feed(m, tea.KeyPressMsg{Code: 'j', Text: "j"})
+	}
+	t.Fatalf("the test has no key %q", name)
+	return nil
+}
+
+// screen is the frame the model draws, as lines.
+func screen(m *model) []string {
+	return strings.Split(m.render(), "\n")
+}
+
+// screenText is the frame with the styles stripped.
+func screenText(m *model) string {
+	return strings.Join(screen(m), "\n")
+}
+
+// baseState is a live state with the collections a rendering state carries.
+func baseState(sessionID string) protocol.LiveState {
+	return protocol.LiveState{
+		Session:   protocol.LiveSession{ID: sessionID, WorkingDir: "/work"},
+		Admission: "open",
+		Asks:      map[string]protocol.LiveAsk{},
+		Calls:     map[string]protocol.LiveCall{},
+		Jobs:      map[string]protocol.LiveJob{},
+		Results:   map[string]protocol.LiveResult{},
+		Feeds:     map[string]protocol.LiveFeed{},
+		Model:     protocol.LiveModel{Chat: "gemma4", Reasoning: "low", ReasoningMode: "toggle"},
+		Context:   protocol.LiveContext{Limit: 1000},
+		Rev:       1,
+	}
+}
+
+// hostSnapshot is a view/open answer whose chrome the interface draws.
+func hostSnapshot(state protocol.LiveState, availability map[string]protocol.Availability) protocol.ViewSnapshot {
+	raw, _ := json.Marshal(client.State{LiveState: state})
+	theme := baseTheme()
+	return protocol.ViewSnapshot{
+		View:         1,
+		Rev:          1,
+		Theme:        theme,
+		Keymap:       []protocol.KeyBinding{},
+		Palette:      []protocol.PaletteEntry{},
+		Intents:      map[string]protocol.IntentInfo{},
+		Availability: availability,
+		Slots: map[string]protocol.Slot{
+			slotFooterLeft: {Lines: []protocol.Line{{Style: "powerline", Segments: []protocol.Segment{
+				{Text: " host ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green")},
+			}}}},
+		},
+		State:       raw,
+		Diagnostics: []protocol.Diagnostic{},
+	}
+}
+
+// TestTheHandshakeDeclaresTheContracts covers what the interface asks a server
+// for: the live-state contract and the view surface with the slots it renders.
+// Permission answers stay undeclared until the ask overlay exists — a client
+// that declares them and holds no UI stalls every ask on the server's budget —
+// so the handshake must not declare it yet. Without live state there is no
+// state to draw, and without the view surface nothing renders host-side.
+func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
+	server := &fakeServer{t: t}
+	_, _ = openTestModel(t, server, nil)
+
+	handshake := server.handshakeSent()
+	capabilities := handshake.Client.Capabilities
+	if capabilities.PermissionAnswers {
+		t.Error("the handshake declares permission answers before the ask overlay exists")
+	}
+	if capabilities.View == nil {
+		t.Fatal("the handshake does not declare the view surface")
+	}
+	if capabilities.View.Version != protocol.ViewVersion {
+		t.Errorf("the view version is %d, want %d", capabilities.View.Version, protocol.ViewVersion)
+	}
+	if got, want := strings.Join(capabilities.View.Slots, ","), declaredSlotNames; got != want {
+		t.Errorf("the declared slots are %q, want %q", got, want)
+	}
+	// The view capability is sent beside live_state, which it requires: the
+	// connection injects it when it declares the view.
+	if !capabilities.LiveState {
+		t.Error("the view is declared without live_state")
+	}
+}
+
+// TestAnOlderServerIsRefusedWithAnUpgrade covers a server that refuses the
+// declared capabilities: the interface stops with what the person can do about
+// it, rather than retrying a handshake without them.
+func TestAnOlderServerIsRefusedWithAnUpgrade(t *testing.T) {
+	server := &fakeServer{t: t, refuse: `json: unknown field "live_state"`}
+	stdin, stdout := server.pipeUp()
+	opts := Options{StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+		return stdin, stdout, func() error { return nil }, nil
+	}}
+	_, err := open(context.Background(), opts)
+	if err == nil {
+		t.Fatal("the refusal was accepted")
+	}
+	if !strings.Contains(err.Error(), "upgrade poo") {
+		t.Errorf("the refusal does not say what to do: %v", err)
+	}
+	if !strings.Contains(err.Error(), "live_state") {
+		t.Errorf("the refusal does not name the contract: %v", err)
+	}
+}
+
+// TestEnterSubmitsWhenIdle covers the hostless mode's first key: an idle
+// session takes the draft as a prompt, through the wire method the base intent
+// table's prompt.submit names.
+func TestEnterSubmitsWhenIdle(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "hello")
+	runCmd(t, m, press(t, m, "enter"))
+
+	if got := server.promptsSent(); len(got) != 1 || got[0] != "hello" {
+		t.Fatalf("the prompts sent are %q, want [hello]", got)
+	}
+	if sent := strings.Join(server.methodsSent(), " "); strings.Contains(sent, protocol.MethodRunMessage) {
+		t.Errorf("an idle enter steered: %s", sent)
+	}
+	if !strings.Contains(screenText(m), "hello") {
+		t.Error("the transcript does not show the line that was sent")
+	}
+}
+
+// TestEnterSteersWhenRunning covers the same key against a run: the base
+// table's steer is the available action, and the line goes as a steer.
+func TestEnterSteersWhenRunning(t *testing.T) {
+	state := baseState("s1")
+	state.Run = &protocol.LiveRun{ID: "r1", Phase: "active"}
+	server := &fakeServer{t: t, state: state}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "hold on")
+	runCmd(t, m, press(t, m, "enter"))
+
+	if got := server.steersSent(); len(got) != 1 || got[0] != "hold on" {
+		t.Fatalf("the steers sent are %q, want [hold on]", got)
+	}
+	if got := server.promptsSent(); len(got) != 0 {
+		t.Errorf("an active run took a prompt: %q", got)
+	}
+}
+
+// TestEnterSubmitsThroughTheHost covers the same key with a host: the intent
+// goes to the host, which routes it, and the client sends no method of its own.
+func TestEnterSubmitsThroughTheHost(t *testing.T) {
+	state := baseState("s1")
+	server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, map[string]protocol.Availability{
+		"prompt.submit": {Enabled: true},
+		"run.steer":     {Enabled: false, Reason: "no run is under way"},
+	})}
+	m, sess := openTestModel(t, server, nil)
+	if !sess.host {
+		t.Fatal("the host's capability was not negotiated")
+	}
+	size(t, m, 80, 24)
+
+	typeText(t, m, "hello host")
+	runCmd(t, m, press(t, m, "enter"))
+
+	sent := server.intentsSent()
+	if len(sent) != 1 || sent[0].intent != "prompt.submit" {
+		t.Fatalf("the intents sent are %+v, want one prompt.submit", sent)
+	}
+	var args struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(sent[0].args, &args); err != nil || args.Text != "hello host" {
+		t.Errorf("the intent's args are %s (%v), want the draft", sent[0].args, err)
+	}
+	if prompts := server.promptsSent(); len(prompts) != 0 {
+		t.Errorf("the client sent run/prompt itself: %q", prompts)
+	}
+}
+
+// TestEnterSteersThroughTheHost covers the running half with a host: the
+// available action is the steer, and that is the intent the host receives.
+func TestEnterSteersThroughTheHost(t *testing.T) {
+	state := baseState("s1")
+	state.Run = &protocol.LiveRun{ID: "r1", Phase: "active"}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, map[string]protocol.Availability{
+		"prompt.submit": {Enabled: false, Reason: "a run is under way"},
+		"run.steer":     {Enabled: true},
+	})}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "steer this")
+	runCmd(t, m, press(t, m, "enter"))
+
+	sent := server.intentsSent()
+	if len(sent) != 1 || sent[0].intent != "run.steer" {
+		t.Fatalf("the intents sent are %+v, want one run.steer", sent)
+	}
+}
+
+// TestAProtectedIntentDoesNothingOutsideTheAskOverlay covers the consent
+// boundary: a keymap that names a protected intent outside the ask overlay
+// resolves to nothing, so a plugin or a host cannot approve a call by binding
+// it to a key.
+func TestAProtectedIntentDoesNothingOutsideTheAskOverlay(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, map[string]protocol.Availability{"ask.allow": {Enabled: true}})
+	snapshot.Keymap = []protocol.KeyBinding{{Scope: scopeEditor, Key: "ctrl+a", Do: []string{"ask.allow"}}}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	if cmd := press(t, m, "ctrl+a"); cmd != nil {
+		t.Fatal("a protected intent outside the ask overlay sent something")
+	}
+	if sent := server.intentsSent(); len(sent) != 0 {
+		t.Errorf("the protected intent was sent: %+v", sent)
+	}
+}
+
+// TestTheViewResizeFollowsTheTerminal covers the size the host is told: the
+// first size opens the view, and a later one resizes it once.
+func TestTheViewResizeFollowsTheTerminal(t *testing.T) {
+	state := baseState("s1")
+	server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, nil)}
+	m, _ := openTestModel(t, server, nil)
+
+	size(t, m, 80, 24)
+	size(t, m, 100, 30)
+	size(t, m, 100, 30)
+
+	server.waitFor("the resize", func() bool {
+		server.mu.Lock()
+		defer server.mu.Unlock()
+		return len(server.resizes) > 0
+	})
+	// The count is taken once the reader has gone quiet: a duplicate the
+	// regression would send has this window to land in before it is read.
+	time.Sleep(100 * time.Millisecond)
+	server.mu.Lock()
+	resizes := append([]protocol.ViewResizeParams(nil), server.resizes...)
+	server.mu.Unlock()
+	if len(resizes) != 1 {
+		t.Fatalf("the host was resized %d times, want 1: %+v", len(resizes), resizes)
+	}
+	if resizes[0].Width != 100 || resizes[0].Height != 30 {
+		t.Errorf("the resize is %dx%d, want 100x30", resizes[0].Width, resizes[0].Height)
+	}
+}
+
+// TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob covers the panel: its
+// rows come from the live state, and x cancels the job the selection points at.
+func TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob(t *testing.T) {
+	state := baseState("s1")
+	started := time.Now().Add(-90 * time.Second).Format(time.RFC3339)
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash", Status: "running", StartedAt: started},
+		"j2": {Tool: "grep", Status: "ended", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	state.Feeds = map[string]protocol.LiveFeed{
+		"f1": {Name: "avenor-status", Target: []string{"view"}, Status: "running"},
+	}
+	server := &fakeServer{t: t, state: state}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	if cmd := press(t, m, "ctrl+j"); cmd != nil {
+		t.Fatalf("opening the panel asked for a command")
+	}
+	frame := screenText(m)
+	for _, want := range []string{"bash", "running", "grep", "ended", "avenor-status"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the panel does not show %q:\n%s", want, frame)
+		}
+	}
+	if !strings.Contains(frame, "1m") {
+		t.Errorf("the panel does not show the running job's age:\n%s", frame)
+	}
+
+	runCmd(t, m, press(t, m, "x"))
+	if got := server.jobsSent(); len(got) != 1 || got[0] != "j1" {
+		t.Fatalf("the jobs cancelled are %q, want [j1]", got)
+	}
+
+	// The row under the selection now is j2, whose work has ended: the
+	// panel offers no cancel for it, and the key sends nothing.
+	press(t, m, "j")
+	press(t, m, "x")
+	if got := server.jobsSent(); len(got) != 1 {
+		t.Errorf("the ended job's cancel left the client: %q", got)
+	}
+}
+
+// TestAMaliciousJobNameRendersAsText covers the output boundary: a job whose
+// name carries a terminal escape sequence paints as the text it is, so a tool
+// cannot set the clipboard or retitle the window by finishing.
+func TestAMaliciousJobNameRendersAsText(t *testing.T) {
+	state := baseState("s1")
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash\x1b]52;c;ZWNobyBoaQ==\x07", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	server := &fakeServer{t: t, state: state}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	press(t, m, "ctrl+j")
+
+	frame := m.render()
+	if strings.Contains(frame, "ZWNobyBoaQ") || strings.Contains(frame, "\x1b]52") || strings.Contains(frame, "\x07") {
+		t.Errorf("the frame carries the payload the job put there: %q", frame)
+	}
+	if !strings.Contains(frame, "bash") {
+		t.Errorf("the job's own text is gone:\n%s", frame)
+	}
+}
+
+// TestTheLiveStateWakePullsANewSnapshot covers the hostless mode's updates: the
+// wake asks for a pull, and the pull's state is what the interface renders
+// from.
+func TestTheLiveStateWakePullsANewSnapshot(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	if cmd := feed(m, liveWakeMsg{}); cmd == nil {
+		t.Fatal("a wake asked for no pull")
+	}
+	server.publish(func(state *protocol.LiveState) { state.Model.Reasoning = "high" })
+	msg := m.pullCmd()()
+	m.Update(msg)
+	if m.state.Model.Reasoning != "high" {
+		t.Errorf("the pulled state says the level is %q, want high", m.state.Model.Reasoning)
+	}
+}
+
+// TestResumeReplaysThePriorMessageAndContinuesTheSameSession covers a reopened
+// session: the history below the load's bound is paged in before the editor
+// takes a line, the items a conversation is made of draw in their own shapes,
+// and the next line goes to the same session.
+func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
+	server := &fakeServer{t: t, historyBeforeSeq: 9, history: []protocol.HistoryItem{
+		{Seq: 1, Type: "message", Role: "user", Origin: "user", Text: "earlier question"},
+		{Seq: 2, Type: "message", Role: "assistant", Text: "earlier answer"},
+		{Seq: 3, Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "list the files"},
+		{Seq: 4, Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "file one\nfile two"},
+		{Seq: 5, Type: "compaction", Text: "the session was summarized"},
+		{Seq: 6, Type: "message", Role: "user", Origin: "feed:ticker", Text: "a feed line no prompt is"},
+		{Seq: 7, Type: "message", Role: "user", Origin: "job", Text: "a job line no prompt is"},
+		{Seq: 8, Type: "message", Role: "user", Origin: "hook:lint", Text: "a hook line no prompt is"},
+		{Seq: 10, Type: "message", Role: "user", Text: "a record of the new opening"},
+	}}
+	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
+	size(t, m, 80, 24)
+
+	frame := screenText(m)
+	if !strings.Contains(frame, "earlier question") || !strings.Contains(frame, "earlier answer") {
+		t.Fatalf("the replayed transcript is missing the prior conversation:\n%s", frame)
+	}
+	if !strings.Contains(frame, "list the files") || !strings.Contains(frame, "file one") {
+		t.Errorf("the replayed transcript is missing the tool call and its result:\n%s", frame)
+	}
+	if !strings.Contains(frame, "the view was compacted: the session was summarized") {
+		t.Errorf("the replayed transcript is missing the compaction line:\n%s", frame)
+	}
+	if strings.Contains(frame, "a feed line no prompt is") || strings.Contains(frame, "a job line no prompt is") || strings.Contains(frame, "a hook line no prompt is") {
+		t.Errorf("the transcript drew a user-role record a job, feed or hook wrote:\n%s", frame)
+	}
+	if strings.Contains(frame, "a record of the new opening") {
+		t.Errorf("the transcript replayed a record the load's bound excludes:\n%s", frame)
+	}
+	pages := server.historyPagesSent()
+	if len(pages) == 0 {
+		t.Fatal("the history was never paged")
+	}
+	if pages[0].BeforeSeq != 9 {
+		t.Errorf("the first page starts before %d, want the load's bound 9", pages[0].BeforeSeq)
+	}
+
+	typeText(t, m, "next question")
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); len(got) != 1 || got[0] != "next question" {
+		t.Fatalf("the prompts sent are %q, want [next question]", got)
+	}
+	sent := strings.Join(server.methodsSent(), " ")
+	if strings.Contains(sent, protocol.MethodSessionCreate) {
+		t.Errorf("the resumed session was started again: %s", sent)
+	}
+	if m.sessionID != "s9" {
+		t.Errorf("the interface drives session %q, want s9", m.sessionID)
+	}
+}
+
+// TestAStreamedReplyReachesTheTranscript covers the transcript's live path: a
+// delta the connection demuxes is rendered as the model writes it.
+func TestAStreamedReplyReachesTheTranscript(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	server.pushEvent(protocol.Event{
+		SessionID: sess.info.SessionID,
+		Type:      "message.delta",
+		Payload:   map[string]any{"message_id": "m0", "kind": "thinking", "text": "the model is reasoning"},
+	})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the thinking delta never reached the connection")
+	}
+	server.pushEvent(protocol.Event{
+		SessionID: sess.info.SessionID,
+		Type:      "message.delta",
+		Payload:   map[string]any{"message_id": "m1", "kind": "text", "text": "streamed reply"},
+	})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the delta never reached the connection")
+	}
+	frame := screenText(m)
+	if !strings.Contains(frame, "streamed reply") {
+		t.Errorf("the transcript does not show the reply:\n%s", frame)
+	}
+	if strings.Contains(frame, "the model is reasoning") {
+		t.Errorf("the transcript drew a non-text delta:\n%s", frame)
+	}
+}
+
+// TestAHostUpdatePatchesTheChrome covers the host's pushed updates: a newer
+// revision patches the slot and the availability it carries, and a revision the
+// client already applied changes nothing.
+func TestAHostUpdatePatchesTheChrome(t *testing.T) {
+	state := baseState("s1")
+	server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, map[string]protocol.Availability{
+		"prompt.submit": {Enabled: false, Reason: "the session is not taking prompts"},
+	})}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	footer := protocol.Slot{Lines: []protocol.Line{{Segments: []protocol.Segment{{Text: " patched "}}}}}
+	server.pushView(protocol.ViewUpdate{
+		SessionID:    sess.info.SessionID,
+		View:         1,
+		Rev:          2,
+		Slots:        map[string]protocol.Slot{slotFooterRight: footer},
+		Availability: map[string]protocol.Availability{"prompt.submit": {Enabled: true}},
+	})
+	select {
+	case <-sess.conn.ViewReady():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the update never reached the connection")
+	}
+	m.takeView()
+
+	if !strings.Contains(screenText(m), "patched") {
+		t.Errorf("the patched slot is not drawn:\n%s", screenText(m))
+	}
+	if enabled, _ := m.enabled("prompt.submit"); !enabled {
+		t.Error("the patched availability was not applied")
+	}
+
+	// An older revision is one the client has already applied.
+	m.applyView(protocol.ViewUpdate{
+		SessionID: sess.info.SessionID,
+		View:      1,
+		Rev:       1,
+		Slots:     map[string]protocol.Slot{slotFooterRight: {Lines: []protocol.Line{{Segments: []protocol.Segment{{Text: " stale "}}}}}},
+	})
+	if strings.Contains(screenText(m), "stale") {
+		t.Errorf("an old revision replaced the newer one:\n%s", screenText(m))
+	}
+}
+
+// TestAHistoryHiccupOpensTheSessionWithANotice covers the paging failure a
+// store hiccup gives a resumed session: what arrived stays, the transcript
+// says what did not load, and the session still opens — a store hiccup is no
+// reason a session is unreachable.
+func TestAHistoryHiccupOpensTheSessionWithANotice(t *testing.T) {
+	server := &fakeServer{t: t, historyBeforeSeq: 3, historyFails: true}
+	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
+	size(t, m, 80, 24)
+
+	frame := screenText(m)
+	if !strings.Contains(frame, "the session's history could not be read") {
+		t.Errorf("the transcript does not say the history did not load:\n%s", frame)
+	}
+	typeText(t, m, "still here")
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); len(got) != 1 || got[0] != "still here" {
+		t.Fatalf("the prompts sent are %q, want [still here]", got)
+	}
+}
+
+// TestTheReasoningCycleOnAModelWithNoLevels covers the cycle a model with no
+// declared levels takes: a toggle-mode model climbs the named levels poo
+// knows and cycles, while a model that takes a budget, or that does not
+// control its reasoning, answers the key with what is wrong instead of
+// eating it.
+func TestTheReasoningCycleOnAModelWithNoLevels(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+
+	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeToggle, Reasoning: "low"}
+	runCmd(t, m, m.intent("reasoning.cycle"))
+	if got := strings.Join(server.configuresSent(), " "); !strings.Contains(got, "medium") {
+		t.Fatalf("a toggle-mode model's cycle configured %q, want a medium level", got)
+	}
+
+	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeBudget}
+	m.intent("reasoning.cycle")
+	if frame := screenText(m); !strings.Contains(frame, "no levels to climb") {
+		t.Errorf("a budget model's cycle drew no notice:\n%s", frame)
+	}
+
+	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeNone}
+	m.intent("reasoning.cycle")
+	if frame := screenText(m); !strings.Contains(frame, "no levels to climb") {
+		t.Errorf("a reasoning-less model's cycle drew no notice:\n%s", frame)
+	}
+}
+
+// TestThePaletteKeySaysItIsNotBuiltYet covers ctrl+p before the palette's
+// overlay exists: the binding is honest about why nothing opens instead of
+// being consumed in silence.
+func TestThePaletteKeySaysItIsNotBuiltYet(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+
+	m.local("local.open_palette")
+	if frame := screenText(m); !strings.Contains(frame, "palette is not built yet") {
+		t.Errorf("the palette key drew no notice:\n%s", frame)
+	}
+}
+
+// TestAServersDiagnosticDrawsAsARow covers the writer the server's stderr
+// lands in: a partial line waits for its newline, a line that lands before
+// the interface runs waits for it, and the text the server wrote is
+// sanitized the same as its wire text.
+func TestAServersDiagnosticDrawsAsARow(t *testing.T) {
+	var d diagnostics
+	d.Write([]byte("provider failed: \x1b]52;c;x\x07pasted"))
+	if d.held == "" || len(d.backlog) != 0 {
+		t.Fatalf("a line without its newline was not held: backlog=%q held=%q", d.backlog, d.held)
+	}
+	d.Write([]byte("\nand again\n"))
+	if len(d.backlog) != 2 {
+		t.Fatalf("the backlog holds %d lines, want 2", len(d.backlog))
+	}
+	if strings.Contains(d.backlog[0], "\x1b]") {
+		t.Errorf("the diagnostic kept an escape sequence: %q", d.backlog[0])
+	}
+	d.Flush()
+	if d.held != "" {
+		t.Errorf("the flush left %q behind", d.held)
+	}
+}
+
+// TestTheFrameFitsTheTerminal covers the layout: the chrome the host renders
+// sits where the interface draws it, and the frame is exactly the terminal's,
+// so a narrow terminal never wraps a row into the next one.
+func TestTheFrameFitsTheTerminal(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Slots[slotHeader] = protocol.Slot{Lines: []protocol.Line{{Segments: []protocol.Segment{{Text: " the header "}}}}}
+	snapshot.Slots[slotWidgetsAbove] = protocol.Slot{Lines: []protocol.Line{
+		{Segments: []protocol.Segment{{Text: "above one"}}},
+		{Segments: []protocol.Segment{{Text: "above two"}}},
+	}}
+	snapshot.Slots[slotFooterRight] = protocol.Slot{Lines: []protocol.Line{{Segments: []protocol.Segment{
+		{Text: " a footer segment far wider than the terminal "},
+	}}}}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 40, 12)
+
+	lines := screen(m)
+	if len(lines) != 12 {
+		t.Fatalf("the frame is %d rows, want 12:\n%s", len(lines), strings.Join(lines, "\n|"))
+	}
+	for i, line := range lines {
+		if width(line) > 40 {
+			t.Errorf("row %d is %d cells wide, want at most 40: %q", i, width(line), line)
+		}
+	}
+	joined := strings.Join(lines, "\n")
+	header, above, footer := strings.Index(joined, "the header"), strings.Index(joined, "above one"), strings.Index(joined, "footer segment")
+	if header < 0 || above < 0 || footer < 0 {
+		t.Fatalf("the frame lost a slot:\n%s", joined)
+	}
+	if !(header < above && above < footer) {
+		t.Errorf("the slots are out of order: header %d, above %d, footer %d", header, above, footer)
+	}
+	if !strings.Contains(lines[len(lines)-1], "footer segm") {
+		t.Errorf("the footer is not on the last row:\n%s", joined)
+	}
+}
+
+// TestAHostIgnoresTheLiveStateHints covers the state's one answer in host
+// mode: the connection's live-state hints pull nothing, because the state
+// the frame draws arrives through the view's updates — the pulls would be
+// a second, competing answer to what the session is doing. A regressed
+// batch would pull the moment it runs, and the fake answers immediately;
+// the window is that round-trip's, and no ask lands in it.
+func TestAHostIgnoresTheLiveStateHints(t *testing.T) {
+	state := baseState("s1")
+	server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, nil)}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	cmd := feed(m, liveWakeMsg{})
+	if cmd == nil {
+		t.Fatal("the wake asked for no wait")
+	}
+	go func() { _ = cmd() }()
+
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for server.liveAsksSent() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if asks := server.liveAsksSent(); asks != 0 {
+		t.Errorf("the host-mode wake pulled the live state %d time(s)", asks)
+	}
+}

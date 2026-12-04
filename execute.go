@@ -302,26 +302,15 @@ func hasCallSummary(calls []ToolCallSummary, handle string) bool {
 // nextHandle returns the next tool-result handle, r<n>.
 //
 // The number is session-monotonic, so a handle names one call for the
-// life of the session, whatever run and turn the call was made in.
+// life of the session, whatever run and turn the call was made in. The
+// readers that pick the newest of a session's calls order by the same
+// rule the client holds (client.NewestHandle): length first, then the
+// name, which for this format is the call order itself.
 func (s *Session) nextHandle() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.handleSeq++
 	return fmt.Sprintf("r%d", s.handleSeq)
-}
-
-// NewestHandle is the newest of the tool-call handles: handles number in
-// call order, so the newest is the longest and, among equals, the greatest
-// — one order, held here beside the format that gives it meaning, for the
-// readers of the live state's calls that pick a call as the latest.
-func NewestHandle(handles []string) string {
-	newest := ""
-	for _, handle := range handles {
-		if len(handle) > len(newest) || (len(handle) == len(newest) && handle > newest) {
-			newest = handle
-		}
-	}
-	return newest
 }
 
 // planCalls turns a turn's calls into the plan the core runs.

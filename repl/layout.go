@@ -10,6 +10,8 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
+
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // The cursor and screen controls the layout emits. They are standard
@@ -245,7 +247,7 @@ func wrapRows(text string, width int) []string {
 	if width <= 0 {
 		return []string{text}
 	}
-	words := ansi.Wordwrap(expandTabs(text), width, "")
+	words := ansi.Wordwrap(sanitize.ExpandTabs(text), width, "")
 	return strings.Split(ansi.Hardwrap(words, width, true), "\n")
 }
 

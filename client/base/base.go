@@ -51,6 +51,12 @@ var Intents []byte
 //go:embed keymap.json
 var Keymap []byte
 
+// ProtectedIntents are the intents that answer a permission ask: consent is
+// the person's at the client's own ask UI, so no route, key binding or
+// palette entry outside that UI reaches one. The list is the base table's
+// own contract, held beside the table it guards.
+var ProtectedIntents = []string{"ask.allow", "ask.deny"}
+
 // ThemeToken is one color of the base theme, named for the role it paints,
 // in both forms a terminal can take: a 256-color index and an RGB value. A
 // client renders the RGB on a truecolor terminal and the index otherwise.

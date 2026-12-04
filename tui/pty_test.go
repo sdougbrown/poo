@@ -1,0 +1,180 @@
+//go:build linux
+
+package tui
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// The pty ioctls a terminal pair needs. Linux's syscall package names neither,
+// so they are here.
+const (
+	ioctlPtyUnlock = 0x40045431 // TIOCSPTLCK: 0 unlocks the slave
+	ioctlWinsize   = 0x5414     // TIOCSWINSZ: 0 sets the pty's size
+	ioctlPtyNumber = 0x80045430 // TIOCGPTN: the slave's number
+)
+
+// terminal is a real pty the interface runs on: the interface holds the slave
+// the way a program holds its terminal, and the test holds the master.
+type terminal struct {
+	// master is the test's end: it types the keys and reads what is drawn.
+	master *os.File
+	// slave is the interface's end.
+	slave *os.File
+	// mu guards drawn.
+	mu sync.Mutex
+	// drawn is everything the interface wrote.
+	drawn strings.Builder
+}
+
+// openTerminal opens a terminal pair at a size the frames fit in.
+func openTerminal(t *testing.T) *terminal {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Fatalf("opening a pty: %v", err)
+	}
+	unlock := int32(0)
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlPtyUnlock, uintptr(unsafe.Pointer(&unlock))); errno != 0 {
+		master.Close()
+		t.Fatalf("unlocking the pty: %v", errno)
+	}
+	var number uint32
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlPtyNumber, uintptr(unsafe.Pointer(&number))); errno != 0 {
+		master.Close()
+		t.Fatalf("naming the pty: %v", errno)
+	}
+	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		master.Close()
+		t.Fatalf("opening the pty's slave: %v", err)
+	}
+	term := &terminal{master: master, slave: slave}
+	ws := struct {
+		Row, Col, Xpixel, Ypixel uint16
+	}{Row: 30, Col: 100}
+	if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, master.Fd(), ioctlWinsize, uintptr(unsafe.Pointer(&ws))); errno != 0 {
+		t.Fatalf("sizing the pty: %v", errno)
+	}
+	t.Cleanup(func() {
+		master.Close()
+		slave.Close()
+	})
+	go term.drain()
+	return term
+}
+
+// drain holds what the interface drew, so a frame that fills the terminal's
+// buffer never blocks the interface.
+func (term *terminal) drain() {
+	buf := make([]byte, 4096)
+	for {
+		n, err := term.master.Read(buf)
+		if n > 0 {
+			term.mu.Lock()
+			term.drawn.Write(buf[:n])
+			term.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// drawn returns everything the interface has written.
+func (term *terminal) drawnText() string {
+	term.mu.Lock()
+	defer term.mu.Unlock()
+	return term.drawn.String()
+}
+
+// press types keys the way a keyboard sends them.
+func (term *terminal) press(t *testing.T, keys string) {
+	t.Helper()
+	if _, err := term.master.WriteString(keys); err != nil {
+		t.Fatalf("typing %q: %v", keys, err)
+	}
+}
+
+// waitDrawn waits until the interface has drawn a text, so a key is typed at a
+// program that is reading: the terminal answers keys that arrive before it is
+// in raw mode by echoing them into a buffer the raw mode discards.
+func (term *terminal) waitDrawn(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for !strings.Contains(term.drawnText(), want) {
+		select {
+		case <-deadline:
+			t.Fatalf("the interface never drew %q:\n%q", want, term.drawnText())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// TestAPromptCycleOnATerminal covers the interface on a real terminal: it draws
+// a frame, takes a line typed at the editor, sends it as a prompt, and leaves on
+// Ctrl-C.
+func TestAPromptCycleOnATerminal(t *testing.T) {
+	server := &fakeServer{t: t}
+	stdin, stdout := server.pipeUp()
+	term := openTerminal(t)
+
+	codes := make(chan int, 1)
+	go func() {
+		codes <- Run(Options{
+			WorkingDir: t.TempDir(),
+			In:         term.slave,
+			Out:        term.slave,
+			StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+				return stdin, stdout, func() error { return nil }, nil
+			},
+		})
+	}()
+
+	server.waitFor("the session", func() bool {
+		for _, method := range server.methodsSent() {
+			if method == protocol.MethodSessionCreate {
+				return true
+			}
+		}
+		return false
+	})
+
+	// The editor's mark is the interface reading keys: before it is drawn the
+	// program has not entered raw mode, and a key typed now is the terminal's
+	// to echo and the mode change's to discard.
+	term.waitDrawn(t, promptMark)
+
+	term.press(t, "hello from the terminal\r")
+	server.waitFor("the prompt", func() bool { return len(server.promptsSent()) == 1 })
+	if got := server.promptsSent()[0]; got != "hello from the terminal" {
+		t.Errorf("the prompt is %q, want the typed line", got)
+	}
+
+	// The frame shows the line that was sent, not only the request that
+	// carried it.
+	term.waitDrawn(t, "hello from the terminal")
+
+	for i := 0; i < 5; i++ {
+		term.press(t, "\x03")
+		select {
+		case code := <-codes:
+			if code != 0 {
+				t.Errorf("the interface exited %d, want 0", code)
+			}
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	t.Fatal("the interface did not leave on Ctrl-C")
+}

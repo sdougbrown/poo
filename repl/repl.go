@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"os/signal"
 	"sort"
 	"strconv"
@@ -33,6 +32,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -41,7 +41,7 @@ const promptMark = "💩❯ "
 
 // ServeSubcommand is the subcommand the repl re-execs itself as to
 // run the server.
-const ServeSubcommand = "serve"
+const ServeSubcommand = client.ServeSubcommand
 
 // Options are the repl's settings.
 type Options struct {
@@ -475,7 +475,7 @@ func (m *machine) paintStatusline() {
 
 // askPrompt is the line a permission decision is typed behind.
 func askPrompt(ask protocol.AskParams) string {
-	return ansiYellow + "  allow " + sanitizeLine(ask.Tool) + "? [y/N] " + ansiReset
+	return ansiYellow + "  allow " + sanitize.Line(ask.Tool) + "? [y/N] " + ansiReset
 }
 
 // gone is the exit code a lost server carries.
@@ -601,35 +601,12 @@ const (
 // The history stays the server's: nothing here goes back to the model.
 // The pages are read backwards from the newest item, and a session with
 // more items than the cap says that older history is not shown instead
-// of paging through all of it.
+// of paging through all of it. A page that fails keeps what arrived and
+// warns, and the session still opens.
 func (m *machine) replay() {
-	var items []protocol.HistoryItem
-	truncated := false
-	for {
-		params := protocol.HistoryParams{SessionID: m.sessionID, Limit: historyPage}
-		if len(items) > 0 {
-			params.BeforeSeq = items[0].Seq
-		}
-		var page protocol.HistoryResult
-		if err := m.conn.Call(protocol.MethodSessionHistory, params, &page); err != nil {
-			m.r.warning("the session's history could not be read: " + err.Error())
-			return
-		}
-		if len(page.Items) == 0 {
-			break
-		}
-		items = append(page.Items, items...)
-		if !page.HasMore {
-			break
-		}
-		if len(items) >= historyItems {
-			truncated = true
-			break
-		}
-	}
-	if len(items) > historyItems {
-		items = items[len(items)-historyItems:]
-		truncated = true
+	items, truncated, err := client.PageHistory(m.conn, m.sessionID, 0, historyPage, historyItems)
+	if err != nil {
+		m.r.warning("the session's history could not be read: " + err.Error())
 	}
 	if truncated {
 		m.r.notice("older history is not shown")
@@ -665,7 +642,7 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 	case "tool_result":
 		m.r.toolResult(item.Tool, item.Outcome, item.Text, 0)
 	case "compaction":
-		m.r.notice("the view was compacted: %s", sanitizeText(item.Text))
+		m.r.notice("the view was compacted: %s", sanitize.Text(item.Text))
 	}
 }
 
@@ -683,10 +660,12 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 // did.
 func (m *machine) replayUser(item protocol.HistoryItem) {
 	switch item.Origin {
-	case "", "user":
-		m.r.userPrompt(sanitizeText(item.Text))
-	case "steer", "interrupt", "follow_up":
-		m.r.steerPrompt(sanitizeText(item.Text))
+	case "":
+		m.r.userPrompt(sanitize.Text(item.Text))
+	case client.OriginUser:
+		m.r.userPrompt(sanitize.Text(item.Text))
+	case client.OriginSteer, client.OriginInterrupt, client.OriginFollowUp:
+		m.r.steerPrompt(sanitize.Text(item.Text))
 	}
 }
 
@@ -694,53 +673,18 @@ func (m *machine) replayUser(item protocol.HistoryItem) {
 //
 // The default runs this binary with the options' argv, so a repl and
 // its server are the same build. The server's own errors reach the
-// terminal as they happen, because they are the operator's to read.
+// terminal as they happen, because they are the operator's to read: a
+// layout receives them through a writer that holds partial lines, and
+// the plain path keeps the process's stderr.
 func (m *machine) server() (io.WriteCloser, io.ReadCloser, func() error, error) {
 	if m.opts.StartServer != nil {
 		return m.opts.StartServer(m.opts.ServerArgs)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("repl: finding the server: %w", err)
-	}
-	args := m.opts.ServerArgs
-	if len(args) == 0 {
-		args = []string{ServeSubcommand}
-	}
-	cmd := exec.Command(exe, args...)
-	ownProcessGroup(cmd)
-	// A layout receives the server's diagnostics through a writer that
-	// holds partial lines; the plain path keeps the process's stderr.
-	var diagnostics *layoutStderr
+	var stderr io.Writer = os.Stderr
 	if m.r != nil && m.r.layout != nil {
-		diagnostics = &layoutStderr{l: m.r.layout}
-		cmd.Stderr = diagnostics
-	} else {
-		cmd.Stderr = os.Stderr
+		stderr = &layoutStderr{l: m.r.layout}
 	}
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, fmt.Errorf("repl: starting %s: %w", exe, err)
-	}
-	wait := cmd.Wait
-	if diagnostics != nil {
-		procWait := wait
-		wait = func() error {
-			// The copy goroutine is done once Wait returns, so the line
-			// it held is final here, newline or not.
-			err := procWait()
-			diagnostics.flush()
-			return err
-		}
-	}
-	return stdin, stdout, wait, nil
+	return client.StartServer(m.opts.ServerArgs, stderr)
 }
 
 // layoutStderr writes through a layout, so a writer outside the run
@@ -766,10 +710,10 @@ func (w *layoutStderr) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flush writes the line the pipe ended without: a server's last
+// Flush writes the line the pipe ended without: a server's last
 // diagnostic may carry no newline. The waiter calls it, after the copy
 // goroutine is done, so no write races the hold.
-func (w *layoutStderr) flush() {
+func (w *layoutStderr) Flush() {
 	if w.held == "" {
 		return
 	}
@@ -1406,8 +1350,8 @@ func (m *machine) openAsk(req client.Ask, input input) {
 	m.askMu.Lock()
 	m.ask = &req
 	m.askMu.Unlock()
-	m.r.write(ansiYellow + "⚙ permission · " + sanitizeLine(req.Params.Tool) + ansiReset + "\n")
-	if summary := sanitizeText(req.Params.Summary); summary != "" {
+	m.r.write(ansiYellow + "⚙ permission · " + sanitize.Line(req.Params.Tool) + ansiReset + "\n")
+	if summary := sanitize.Text(req.Params.Summary); summary != "" {
 		m.r.write(ansiDim + summary + ansiReset + "\n")
 	}
 	if m.eof {

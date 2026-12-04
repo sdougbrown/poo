@@ -72,7 +72,7 @@ func TestResizeKeepsServerDiagnosticsInTranscriptOrder(t *testing.T) {
 	r.streamDelta("m1", "text", "pending reply")
 	stderr := &layoutStderr{l: scr.layout}
 	_, _ = stderr.Write([]byte("server diagnostic"))
-	stderr.flush()
+	stderr.Flush()
 	r.finish()
 	r.notice("after the reply")
 
