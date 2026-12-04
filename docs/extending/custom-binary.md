@@ -56,6 +56,10 @@ return wire.Serve(wire.Options{
 
 `server.New` implements `wire.Factory` on top of `config.Build`, caching runtimes per profile/model combination while keeping each session's store, prompt overrides, and permission asks isolated.
 
+## The client package
+
+A binary embeds the server side; its clients need the client side, and the [`client` package](/extending/client-contract) is the one connection every Go client talks through: it demuxes answers, events, permission asks and live-state hints over the same pipes, and its option turns the live-state contract on. The intent table and keymap the view surface evaluates are data files that package embeds, and [their contract](/extending/client-contract) is what a client in another language ports.
+
 ## Profiles, executors, and session options
 
 ### Profiles and tools

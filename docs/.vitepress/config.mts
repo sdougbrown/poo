@@ -97,6 +97,7 @@ export default defineConfig({
           { text: 'Build Your Own Binary', link: '/extending/custom-binary' },
           { text: 'Go Client', link: '/extending/go-client' },
           { text: 'Custom Tools & Prompts', link: '/extending/custom-tools-and-prompts' },
+          { text: 'Client Intent Table', link: '/extending/client-contract' },
           { text: 'Wire Protocol', link: '/extending/wire-protocol' },
           { text: 'Conformance & Testing', link: '/extending/conformance-and-testing' },
           { text: 'Prior Art', link: '/extending/prior-art' },

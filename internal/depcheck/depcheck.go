@@ -13,6 +13,8 @@
 //   - the client package may import the standard library and the
 //     wire/protocol package, and nothing else of the module, for it is the
 //     one connection every Go client talks through
+//   - the client/base package may import the standard library only, for it
+//     holds the intent table and the keymap every client reads as data
 //   - the provider/catalog package may import the standard library and the
 //     core package, and no transport
 //   - the perm package may import the standard library, the core package
@@ -147,6 +149,10 @@ func (c Checker) rules() []rule {
 		// contract and the standard library, so a client links the
 		// connection without the serving side of poo.
 		{path: m + "/client", allowed: []string{m + "/wire/protocol"}},
+		// The intent table and the keymap, embedded as data: a client in any
+		// language reads the same bytes, so nothing of the module comes with
+		// them.
+		{path: m + "/client/base"},
 		{path: m + "/provider/catalog", allowed: []string{m}},
 		{path: m + "/provider/internal/support", allowed: []string{m}},
 		// The request-shape half the wire APIs share: the stable key

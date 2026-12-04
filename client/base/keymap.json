@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "bindings": [
+    { "scope": "global", "key": "esc", "do": ["run.cancel", "local.close_overlay"] },
+    { "scope": "global", "key": "ctrl+p", "do": ["local.open_palette"] },
+    { "scope": "global", "key": "ctrl+j", "do": ["local.open_jobs"] },
+    { "scope": "editor", "key": "enter", "do": ["run.steer", "prompt.submit"] },
+    { "scope": "transcript", "key": "j", "do": ["local.scroll_down"] },
+    { "scope": "transcript", "key": "k", "do": ["local.scroll_up"] },
+    { "scope": "transcript", "key": "g", "do": ["local.scroll_top"] },
+    { "scope": "transcript", "key": "G", "do": ["local.scroll_bottom"] },
+    { "scope": "jobs", "key": "x", "do": ["job.cancel"] },
+    { "scope": "jobs", "key": "j", "do": ["local.scroll_down"] },
+    { "scope": "jobs", "key": "k", "do": ["local.scroll_up"] },
+    { "scope": "jobs", "key": "esc", "do": ["local.close_overlay"] },
+    { "scope": "overlay.ask", "key": "y", "do": ["ask.allow"] },
+    { "scope": "overlay.ask", "key": "n", "do": ["ask.deny"] },
+    { "scope": "overlay.ask", "key": "esc", "do": ["ask.deny"] },
+    { "scope": "overlay.palette", "key": "esc", "do": ["local.close_overlay"] },
+    { "scope": "overlay.form", "key": "esc", "do": ["local.close_overlay"] }
+  ]
+}
