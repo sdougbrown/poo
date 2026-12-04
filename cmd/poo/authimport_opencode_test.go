@@ -143,6 +143,48 @@ func TestTheAuthImportPrefersPiOverOpencode(t *testing.T) {
 	}
 }
 
+// TestTheAuthImportPrefersPiBesideARelocatedDatabase covers the order the
+// relocated store joins: with OPENCODE_DB set and pi's file on the machine,
+// pi's credential is the one copied, even though the relocated database is
+// opencode's newest candidate.
+func TestTheAuthImportPrefersPiBesideARelocatedDatabase(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
+	t.Setenv("HOME", home)
+	t.Setenv("APPDATA", home)
+	t.Setenv("OPENCODE_DB", "channels/stable.db")
+	piDir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(piDir, 0o700); err != nil {
+		t.Fatalf("creating pi's directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(piDir, "auth.json"), []byte(
+		`{"openai-codex": {"type": "oauth", "access": "an-access-token-from-pi", "refresh": "pi-refresh", "expires": 4102444800000, "accountId": "acct-from-pi"}}`), 0o600); err != nil {
+		t.Fatalf("writing pi's credential: %v", err)
+	}
+	relocated := filepath.Join(home, "data", "opencode", "channels", "stable.db")
+	anOpencodeStore(t, relocated)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "auth.json")
+	settings := authSettings(t, dir, target)
+
+	out := captureStdout(t, func() {
+		if code := run([]string{"auth", "import", "pi", "--settings", settings}); code != 0 {
+			t.Errorf("poo auth import pi exited with %d", code)
+		}
+	})
+	if strings.Contains(out, relocated) {
+		t.Errorf("the report is %q, want it to name pi's file and not the relocated store", out)
+	}
+	stored, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("reading poo's credential file: %v", err)
+	}
+	if !strings.Contains(string(stored), "pi-refresh") {
+		t.Errorf("poo's file is\n%s\nwant it to hold pi's credential", stored)
+	}
+}
+
 // TestTheAuthImportFallsBackToOpencodeAuthJSON covers the last fallback:
 // opencode 1.x's auth.json, holding the ChatGPT-plan grant under the
 // integration id pi spells differently.
@@ -212,6 +254,7 @@ func TestTheAuthImportFallsBackToOpencode(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", home)
 	t.Setenv("HOME", home)
 	t.Setenv("APPDATA", home)
+	t.Setenv("OPENCODE_DB", "")
 	data := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", data)
 	db := filepath.Join(data, "opencode", "opencode.db")

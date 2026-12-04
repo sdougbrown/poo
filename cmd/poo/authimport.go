@@ -49,7 +49,7 @@ func handleAuthImportPi(ctx context.Context, inv clicontract.Invocation, stdout,
 		fmt.Fprintf(stderr, "poo auth import: %v\n", err)
 		return exit{usageExitCode}
 	}
-	source, owner, err := sourceCredentialFile(settingsPath, settings, o.from)
+	source, err := sourceCredentialFile(settingsPath, settings, o.from)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo auth import: %v\n", err)
 		return exit{usageExitCode}
@@ -62,7 +62,7 @@ func handleAuthImportPi(ctx context.Context, inv clicontract.Invocation, stdout,
 		fmt.Fprintf(stderr, "poo auth import: %s is the file poo reads: there is nothing to copy\n", source)
 		return exit{usageExitCode}
 	}
-	entry, err := readSourceCredential(source)
+	entry, owner, err := readSourceCredential(source)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo auth import: %v\n", err)
 		return exit{operationalExitCode}
@@ -125,10 +125,8 @@ func pooCredentialFile(settingsPath string, settings *config.Settings) (string, 
 
 // sourceCredentialFile is the file the credential is read from: the one --from
 // names, then the one pi_auth_file names, and otherwise the first of the
-// other harnesses' own default locations that is there. The second return
-// names the harness the file belongs to, which the report does: the refresh
-// lifecycle the copy orphans is that harness's.
-func sourceCredentialFile(settingsPath string, settings *config.Settings, from string) (string, string, error) {
+// other harnesses' own default locations that is there.
+func sourceCredentialFile(settingsPath string, settings *config.Settings, from string) (string, error) {
 	named := from
 	if named == "" {
 		named = settings.PiAuthFile
@@ -136,30 +134,28 @@ func sourceCredentialFile(settingsPath string, settings *config.Settings, from s
 	if named != "" {
 		path, err := config.ResolveSettingPath(settingsPath, named)
 		if err != nil {
-			return "", "", err
+			return "", err
 		}
 		if _, err := os.Stat(path); err != nil {
-			return "", "", fmt.Errorf("%s is not there: %w", path, err)
+			return "", fmt.Errorf("%s is not there: %w", path, err)
 		}
-		return path, "pi", nil
+		return path, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", "", fmt.Errorf("the home directory cannot be resolved: %w", err)
+		return "", fmt.Errorf("the home directory cannot be resolved: %w", err)
 	}
 	for _, source := range defaultCredentialSources(home) {
 		if _, err := os.Stat(source.path); err == nil {
-			return source.path, source.owner, nil
+			return source.path, nil
 		}
 	}
-	return "", "", nil
+	return "", nil
 }
 
-// aCredentialSource is one default location a credential may sit in, and the
-// harness it belongs to.
+// aCredentialSource is one default location a credential may sit in.
 type credentialSource struct {
-	path  string
-	owner string
+	path string
 }
 
 // defaultCredentialSources are the credential files the other harnesses keep
@@ -178,16 +174,18 @@ func defaultCredentialSources(home string) []credentialSource {
 	}
 	opencode := filepath.Join(data, "opencode")
 	sources := []credentialSource{
-		{filepath.Join(home, ".pi", "agent", "auth.json"), "pi"},
-		{filepath.Join(opencode, "opencode.db"), "opencode"},
-		{filepath.Join(opencode, "auth.json"), "opencode"},
+		{filepath.Join(home, ".pi", "agent", "auth.json")},
+		{filepath.Join(opencode, "opencode.db")},
+		{filepath.Join(opencode, "auth.json")},
 	}
 	if relocated := os.Getenv("OPENCODE_DB"); relocated != "" {
 		path := relocated
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(opencode, path)
 		}
-		sources = append([]credentialSource{{path, "opencode"}}, sources[1:]...)
+		// Pi stays first: the relocated database joins opencode's own two
+		// candidates, and does not displace the harness before them.
+		sources = append(sources[:1], append([]credentialSource{{path}}, sources[1:]...)...)
 	}
 	return sources
 }
@@ -198,8 +196,31 @@ func defaultCredentialSources(home string) []credentialSource {
 // The package that keeps a credential reads it: the entry's fields and its oauth rule are
 // one thing, and a second decoder here would be a copy that a field added to the format
 // would not reach.
-func readSourceCredential(path string) (auth.Credential, error) {
-	return auth.Credentials{Path: path}.Read(auth.Codex)
+//
+// The second return names the harness the file belongs to, which the report
+// does: the refresh lifecycle the copy orphans is that harness's. The shape
+// the file was read as names it, so a file named with --from reports the
+// harness that wrote it, and not the flag that named it.
+func readSourceCredential(path string) (auth.Credential, string, error) {
+	status, err := (auth.Credentials{Path: path}).Status(auth.Codex)
+	if err != nil {
+		return auth.Credential{}, "", err
+	}
+	entry, err := (auth.Credentials{Path: path}).Read(auth.Codex)
+	if err != nil {
+		return auth.Credential{}, "", err
+	}
+	return entry, credentialOwner[status.Format], nil
+}
+
+// credentialOwner is the harness a credential file's shape belongs to, as the
+// report names it.
+var credentialOwner = map[string]string{
+	auth.FormatPoo:        "poo",
+	auth.FormatPi:         "pi",
+	auth.FormatCodex:      "the Codex CLI",
+	auth.FormatOpencode:   "opencode",
+	auth.FormatOpencodeDB: "opencode",
 }
 
 // sameFile reports whether two paths name one file.

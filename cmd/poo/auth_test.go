@@ -528,6 +528,7 @@ func TestTheAuthImportSaysWhenPisFileIsNotThere(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	t.Setenv("HOME", home)
 	t.Setenv("APPDATA", home)
+	t.Setenv("OPENCODE_DB", "")
 	dir := t.TempDir()
 	target := filepath.Join(dir, "auth.json")
 	settings := authSettings(t, dir, target)
