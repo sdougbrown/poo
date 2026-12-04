@@ -198,7 +198,11 @@ func publishBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 	if err != nil {
 		return nil, fmt.Errorf("publish %q: %w", key, err)
 	}
-	c.session.store(c.session.published, c.instance.plugin.name+"."+key, copied)
+	full := c.instance.plugin.name + "." + key
+	if !c.session.mayPublish(c.instance.plugin.name, key) {
+		return nil, fmt.Errorf("publish %q: the plugin holds its quota of %d published keys", key, publishQuota)
+	}
+	c.session.store(c.session.published, full, copied)
 	return starlark.None, nil
 }
 

@@ -141,6 +141,49 @@ func TestATimerRunsWhileItsConditionHolds(t *testing.T) {
 	}
 }
 
+// TestAPublishBeyondItsQuotaFaultsThePlugin covers the published keys'
+// quota: a plugin that publishes a fresh key on every handler call runs
+// until it holds the quota, then faults — its intent turns unavailable, its
+// slot goes empty, and a diagnostic names the publish.
+func TestAPublishBeyondItsQuotaFaultsThePlugin(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{
+		"10-flood.star": `
+plugin(name = "flood", state = {"n": 0})
+
+def hit(self, ui, args):
+    publish("k" + str(self.n), self.n)
+    self.n = self.n + 1
+
+intent("hit", hit, title = "Hit")
+slot("footer.left", lambda self, ui: line([seg(" n " + str(self.n) + " ")]))
+`,
+	})
+	s := set.Session()
+	view := plugin.View{State: footerState(), Width: 120}
+
+	// The quota is an internal bound; run until the fault and hold the loop
+	// to twice the quota before calling it a runaway.
+	for i := 0; ; i++ {
+		if i > 2*1024 {
+			t.Fatal("the flood plugin never hit the published keys' quota")
+		}
+		if _, rerr := s.Intent("plugin.flood.hit", json.RawMessage(`{}`), view); rerr != nil {
+			t.Fatalf("the intent refused before the plugin ran: %v", rerr)
+		}
+		if av, ok := s.Availability()["plugin.flood.hit"]; ok && !av.Enabled {
+			break
+		}
+	}
+	diags := s.Diagnostics()
+	if len(diags) != 1 || !strings.Contains(diags[0].Message, "quota") {
+		t.Errorf("the diagnostics are %+v, want one naming the publish quota", diags)
+	}
+	slots, _ := s.Render(view)
+	if got := text(slots["footer.left"]); got != "" {
+		t.Errorf("footer.left is %q, want the faulted plugin's empty slot", got)
+	}
+}
+
 // TestAPluginIntentTakesExactlyItsArguments covers a plugin intent: its
 // handler runs with the arguments it declared and changes its self, and
 // arguments it did not declare, or of the wrong type, are refused before it

@@ -182,6 +182,28 @@ func (s *Session) fault(inst *instance, err error) {
 	s.changed = true
 }
 
+// publishQuota is the distinct keys one plugin may hold in the published
+// values: a timer that publishes a fresh key every tick would otherwise grow
+// the pub dict without bound, and the owner that rebuilds it on every call
+// would slow with the session's age.
+const publishQuota = 1024
+
+// mayPublish says whether the plugin name may add key to the published
+// values: a key the plugin already publishes always fits, and a new one does
+// only while the plugin holds fewer than its quota.
+func (s *Session) mayPublish(name, key string) bool {
+	if _, ok := s.published[name+"."+key]; ok {
+		return true
+	}
+	n := 0
+	for k := range s.published {
+		if strings.HasPrefix(k, name+".") {
+			n++
+		}
+	}
+	return n < publishQuota
+}
+
 // store writes a value into a plugin's self or the published values, and
 // notes a change when the value differs from what was there.
 func (s *Session) store(m map[string]starlark.Value, key string, value starlark.Value) {
