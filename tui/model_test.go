@@ -175,7 +175,7 @@ func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
 // declared capabilities: the interface stops with what the person can do about
 // it, rather than retrying a handshake without them.
 func TestAnOlderServerIsRefusedWithAnUpgrade(t *testing.T) {
-	server := &fakeServer{t: t, refuse: "unknown field live_state"}
+	server := &fakeServer{t: t, refuse: `json: unknown field "live_state"`}
 	stdin, stdout := server.pipeUp()
 	opts := Options{StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
 		return stdin, stdout, func() error { return nil }, nil

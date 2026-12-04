@@ -279,6 +279,10 @@ type Error struct {
 	Data *ErrorData `json:"data,omitempty"`
 }
 
+// Error reads as the refusal's own message, so a wrapped refusal keeps its
+// structured self reachable with errors.As.
+func (e *Error) Error() string { return e.Message }
+
 // ErrorData is what an error's data carries.
 type ErrorData struct {
 	// Code is the machine-readable code, e.g. "session_not_found".

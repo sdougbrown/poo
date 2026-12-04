@@ -241,16 +241,20 @@ func (s *session) close() {
 // handshakeFailure turns a refused handshake into what the person can act on.
 //
 // An older server decodes the handshake strictly and refuses a capability it
-// does not know. There is no second handshake: the state the interface renders
-// is the live state's, and a server that does not speak it has nothing to
-// render.
+// does not know: the refusal's own machine code (unknown_field) says so, and
+// the field it names says which capability. There is no second handshake: the
+// state the interface renders is the live state's, and a server that does not
+// speak it has nothing to render.
 func handshakeFailure(err error) error {
-	text := err.Error()
+	var refused *protocol.Error
+	if !errors.As(err, &refused) || refused.Data == nil || refused.Data.Code != protocol.DataUnknownField {
+		return err
+	}
 	switch {
-	case strings.Contains(text, "live_state"), strings.Contains(text, "unknown_field"):
-		return fmt.Errorf("this server does not support live_state, which the fullscreen interface needs: upgrade poo (%v)", err)
-	case strings.Contains(text, "view"):
+	case strings.Contains(refused.Data.Detail, `"view"`):
 		return fmt.Errorf("this server does not support the view surface, which the fullscreen interface needs: upgrade poo (%v)", err)
+	case strings.Contains(refused.Data.Detail, `"live_state"`):
+		return fmt.Errorf("this server does not support live_state, which the fullscreen interface needs: upgrade poo (%v)", err)
 	}
 	return err
 }
