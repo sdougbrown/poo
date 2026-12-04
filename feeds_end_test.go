@@ -418,14 +418,24 @@ func TestAOnceSubscriptionCanBeArmedAgain(t *testing.T) {
 // second call waits for the stop to land before it starts the replacement.
 func TestAReSubscriptionWaitsWhileAnInstanceIsStillStopping(t *testing.T) {
 	emit, hold := make(chan struct{}), make(chan struct{})
-	tr := scripted([]fakeResponse{
-		{calls: []poo.ToolCall{subscribeWithEndCall("c1", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
-		{text: "the answer"},
-		{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
-		{text: "the answer"},
-		{text: "the answer"},
-		{text: "the answer"},
-	})
+	// The third request is the woken run's re-subscribe. The transport
+	// holds it until the stop has landed, so the call always decides
+	// against an instance that is still stopping: without the hold the
+	// call can arrive before the end condition was decided, find the
+	// instance merely running, and return without waiting.
+	tr := &gateAtTransport{
+		Transport: scripted([]fakeResponse{
+			{calls: []poo.ToolCall{subscribeWithEndCall("c1", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+			{text: "the answer"},
+			{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
+			{text: "the answer"},
+			{text: "the answer"},
+			{text: "the answer"},
+		}),
+		at:      3,
+		entered: make(chan struct{}),
+		release: make(chan struct{}),
+	}
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
 		poo.WithFeeds(theOptionalFeedSpec(gatedOnceFeed(emit, hold), poo.OnIdleWake)))
@@ -440,18 +450,18 @@ func TestAReSubscriptionWaitsWhileAnInstanceIsStillStopping(t *testing.T) {
 	// the stop is still under way.
 	close(emit)
 	waitRecords(t, sink, "feed.unsubscribed", 1)
-	waitFor(t, "the woken run to reach the re-subscribe", func() bool {
-		return s.State() == poo.StateExecuting
-	})
+	// The woken run's re-subscribe is at the transport, held there: the
+	// wait is for the request, not for the run's state, which passes
+	// through executing in microseconds.
+	awaitSignal(t, tr.entered, "the woken run's re-subscribe")
 	if n := sink.count("feed.started"); n != 1 {
 		t.Fatalf("the session started %d instances while the first was still stopping, want 1", n)
 	}
 
 	// The stop lands once the runner returns, the waiting call starts
 	// the replacement, and the run it belongs to settles.
-	// The stop lands once the runner returns, the waiting call starts
-	// the replacement, and the run it belongs to settles.
 	close(hold)
+	close(tr.release)
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the session: %v", err)
 	}
@@ -466,6 +476,26 @@ func TestAReSubscriptionWaitsWhileAnInstanceIsStillStopping(t *testing.T) {
 	}
 	if unsubscribed := feedUnsubscribedRecords(sink); len(unsubscribed) != 2 {
 		t.Errorf("the log holds %d unsubscribes, want one per instance", len(unsubscribed))
+	}
+	// The replacement started only after the first instance ended: a
+	// call that did not wait would start the second supervisor while
+	// the first was still ending, and its start could land first.
+	firstEnd, secondStart, started := -1, -1, 0
+	for i, rec := range sink.allRecords() {
+		switch r := rec.(type) {
+		case *poo.FeedEndedRecord:
+			if firstEnd < 0 && r.Attempt == 1 {
+				firstEnd = i
+			}
+		case *poo.FeedStartedRecord:
+			started++
+			if started == 2 {
+				secondStart = i
+			}
+		}
+	}
+	if firstEnd < 0 || secondStart < 0 || secondStart < firstEnd {
+		t.Errorf("the second start is at %d and the first end at %d, want the stop recorded first", secondStart, firstEnd)
 	}
 }
 
