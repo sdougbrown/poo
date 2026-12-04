@@ -54,7 +54,7 @@ cli_registry:
     - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
 feeds:
   commands:
-    - [teamctl, feeds, print, --format=json]
+    - [avenor, manifest, feed, --bind-host=poo, --parent-broker-env]
 ```
 
 A command runs once, when the session is built, in the order the settings name it. It runs beside the manifests the paths hold. Its output is a manifest in JSON, checked exactly as a file is. The same schema, reference rules and duplicate-name rule apply to every source. Standard input is not connected and the host environment is inherited. A command that runs past 30 seconds is stopped, and the build fails with the timeout.
