@@ -227,11 +227,11 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 	if back.Git == nil || *back.Git != git {
 		t.Errorf("the repository came back as %+v, want %+v", back.Git, git)
 	}
-	if got := back.catalogEntry("chat-model"); got.ReasoningMode != "effort" ||
+	if got := back.Catalog["chat-model"]; got.ReasoningMode != "effort" ||
 		len(got.ReasoningLevels) != 2 || got.InputLimit != 24000 {
 		t.Errorf("the chat model's catalog entry came back as %+v", got)
 	}
-	if got := back.catalogEntry("budget-model"); got.ReasoningMode != "budget" || len(got.ReasoningLevels) != 0 {
+	if got := back.Catalog["budget-model"]; got.ReasoningMode != "budget" || len(got.ReasoningLevels) != 0 {
 		t.Errorf("the budget model's catalog entry came back as %+v", got)
 	}
 }

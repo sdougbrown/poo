@@ -42,7 +42,8 @@ const ConditionAskOutstanding = "ask_outstanding"
 // and jobs rows does not offer to move one.
 func Conditions(state State) map[string]any {
 	runActive := state.Run != nil && state.Run.Phase == runPhaseActive
-	model := state.catalogEntry(state.Model.Chat)
+	entry, listed := state.Catalog[state.Model.Chat]
+	mode, levelList := reasoningOf(state, entry, listed)
 	return map[string]any{
 		// A prompt is taken exactly when the session's admission is open,
 		// which is the decision the server's own Prompt makes.
@@ -60,24 +61,34 @@ func Conditions(state State) map[string]any {
 		"jobs_running": hasRunningJob(state.Jobs),
 		// The level is set on a model that controls its reasoning; a model
 		// with no control has none to set.
-		"reasoning_settable": model.ReasoningMode != "" && model.ReasoningMode != protocol.ReasoningModeNone,
+		"reasoning_settable": mode != "" && mode != protocol.ReasoningModeNone,
 		// Cycling climbs the levels the model declares, and a switch climbs
 		// its own two states.
-		"reasoning_cyclable": len(model.ReasoningLevels) > 0 || model.ReasoningMode == protocol.ReasoningModeToggle,
-		// The levels are the catalog's, not the snapshot's: a fitted snapshot
-		// drops the model's level list, and the listing the client took once
-		// still holds it.
-		"reasoning_levels": levels(model.ReasoningLevels),
+		"reasoning_cyclable": len(levelList) > 0 || mode == protocol.ReasoningModeToggle,
+		// The levels are the catalog's when the catalog lists the chat model,
+		// and the snapshot's when it does not: a fitted snapshot drops the
+		// model's level list, so a summary that preserved it answers, while a
+		// minimal one — which drops the model row entirely — has nothing to
+		// fall back to.
+		"reasoning_levels": levels(levelList),
 	}
 }
 
-// catalogEntry returns what the catalog says about a model.
+// reasoningOf names how the chat model's reasoning is controlled, from the
+// catalog when it lists the model and from the snapshot's own model row when
+// it does not.
 //
-// A model the catalog does not list answers as a model with no control: a
-// client that never listed the catalog, or listed one without this name, has
-// nothing to offer for it.
-func (s State) catalogEntry(model string) CatalogEntry {
-	return s.Catalog[model]
+// The catalog is the fuller authority — it holds every model a switch could
+// move to — but the server preserves the current model's mode in a fitted
+// summary, and the conditions must not flap off for a model the client was
+// steering moments earlier only because the listing has not landed yet. A
+// snapshot that carries no model row (the minimal form) has nothing to fall
+// back to, so the conditions read unset.
+func reasoningOf(state State, entry CatalogEntry, listed bool) (mode string, levelList []string) {
+	if listed {
+		return entry.ReasoningMode, entry.ReasoningLevels
+	}
+	return state.Model.ReasoningMode, state.Model.ReasoningLevels
 }
 
 // hasBackgroundableCall reports a call row that could go live.

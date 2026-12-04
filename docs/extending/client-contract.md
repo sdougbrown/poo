@@ -1,3 +1,8 @@
+---
+title: The client intent table and keymap
+description: The data contract every Go or non-Go client of poo's wire starts from — the umpire intent table whose rules read the live state's conditions, and the base keymap's scopes and protected intents.
+---
+
 # The client intent table and keymap
 
 Every client of poo's wire starts from the same two data files: an **intent table** saying which actions the view surface can take and when each is available, and a **keymap** saying which key raises which action in which focus scope. Both ship as data rather than code — `client/base` embeds them and nothing else — so a client in another language reads the same table and answers it with whatever umpire implementation its language has.
