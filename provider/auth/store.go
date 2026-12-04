@@ -446,9 +446,16 @@ type Status struct {
 //
 // The entry both files spell the same way is not the format's business: an
 // entry is decoded and encoded once, for both.
+//
+// neverWritten says whether the shape is one poo reads and never writes
+// back: the stores another tool owns and keeps alive. A refresh writes the
+// shape it read back, so a trade against one is refused before the token is
+// spent — and every format answers, so a new one cannot forget to.
 type format interface {
 	// name is the shape's own name, for a report to say which file it read.
 	name() string
+	// neverWritten reports whether the shape is one poo never writes back.
+	neverWritten() bool
 	// credentials returns the credentials the file's object holds, or what is
 	// wrong with the object.
 	credentials(top map[string]json.RawMessage) (map[string]json.RawMessage, error)
@@ -456,18 +463,6 @@ type format interface {
 	envelope(entries map[string]json.RawMessage) (map[string]json.RawMessage, error)
 	// marshal returns the file's bytes for an object the envelope built.
 	marshal(path string, object map[string]json.RawMessage) ([]byte, error)
-}
-
-// neverWritten reports whether a shape is one poo reads and never writes
-// back: the stores another tool owns and keeps alive. A refresh writes the
-// shape it read back, so a trade against one is refused before the token is
-// spent.
-func neverWritten(f format) bool {
-	switch f.(type) {
-	case codexFormat, opencodeFormat, opencodeDBFormat:
-		return true
-	}
-	return false
 }
 
 // document is one auth file: the shape it is written with, and the entries it
@@ -666,7 +661,7 @@ func (c Credentials) token(ctx context.Context, p Provider, force bool) (Token, 
 			// A file the format never writes back is refused before the trade, not
 			// after it: a trade the write cannot record would spend the refresh
 			// token and leave the file holding the spent one.
-			if neverWritten(doc.format) {
+			if doc.format.neverWritten() {
 				return Status{}, false, fmt.Errorf("%w: %s is the %s credential store, and poo does not refresh it: set auth_readonly to share it, and let the tool that owns it keep the credential alive", ErrForeignFile, doc.path, doc.format.name())
 			}
 			refreshed, err := c.trade(ctx, p, stored)

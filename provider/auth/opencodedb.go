@@ -55,6 +55,10 @@ func (opencodeDBFormat) credentials(map[string]json.RawMessage) (map[string]json
 	return nil, fmt.Errorf("a SQLite database is not read as an object of credentials")
 }
 
+// neverWritten is true: the database is opencode's, and poo reads it and
+// never writes it.
+func (opencodeDBFormat) neverWritten() bool { return true }
+
 // envelope is refused, by the same word the read-only store refuses.
 func (opencodeDBFormat) envelope(map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	return nil, fmt.Errorf("opencode's database is never written by poo")

@@ -69,6 +69,10 @@ func (opencodeFormat) credentials(top map[string]json.RawMessage) (map[string]js
 	return projectOpencode(top)
 }
 
+// neverWritten is true: the file is opencode's, and poo reads it and never
+// writes it back.
+func (opencodeFormat) neverWritten() bool { return true }
+
 // envelope is the last line of a rule the store applies earlier — a read-only
 // store before any write, and a write into a file another tool owns refused
 // before that — and refuses here all the same.

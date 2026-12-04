@@ -89,6 +89,10 @@ func (codexFormat) credentials(top map[string]json.RawMessage) (map[string]json.
 	return map[string]json.RawMessage{ProviderCodex: encoded}, nil
 }
 
+// neverWritten is true: the file is the CLI's, and poo reads it and never
+// writes it back.
+func (codexFormat) neverWritten() bool { return true }
+
 // envelope is the last line of a rule the store applies earlier — a codex
 // document is refused before a trade is composed, and a read-only store
 // before any write — and refuses here all the same.
