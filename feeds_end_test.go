@@ -656,9 +656,6 @@ func TestAReArmStopsWhenItsJobEndsMidRecord(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{jobCall("one", true)}},
 		{text: "the answer"},
-		{calls: []poo.ToolCall{subscribeWithEndCall("c3", "git-feedback", gitFeedbackScope(), map[string]any{"until_job": "j1"})}},
-		{text: "the answer"},
-		{text: "the answer"},
 	})
 	sink := &gatedSubscribedSink{
 		recordingSink: recordingSink{},
@@ -678,41 +675,39 @@ func TestAReArmStopsWhenItsJobEndsMidRecord(t *testing.T) {
 	if _, err := s.Prompt(context.Background(), "start the job"); err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
-	<-jobTool.Started()
+	awaitSignal(t, jobTool.Started(), "the job to start")
 	waitRecords(t, &sink.recordingSink, "job.started", 1)
 	if _, _, err := poo.SubscribeFeedWithEnd(s, "git-feedback", gitFeedbackScope(), false, "j1"); err != nil {
 		t.Fatalf("subscribing to the job: %v", err)
 	}
 	waitRecords(t, &sink.recordingSink, "feed.started", 1)
-	// The run's second turn is served before the cancel: every run reads
-	// the one scripted list, and a cancel that lands before the turn
-	// leaves it to the re-arm's run, which then reads the answer
-	// instead of the subscribe call and never reaches the gate.
-	ctx, cancel := context.WithTimeout(context.Background(), sinkWaitCap)
-	defer cancel()
-	if err := tr.WaitRequests(ctx, 2); err != nil {
-		t.Fatalf("waiting for the run's second request: %v", err)
-	}
 	s.Cancel("cancel:test")
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
 
-	// The instance is cancelled while the job still runs, and the next
-	// call re-arms it.
+	// The instance is cancelled while the job still runs, and the test
+	// re-arms it directly: no run reads the scripted turns here, so the
+	// call cannot be served another run's answer.
 	if err := s.CancelJob("feed:" + instance); err != nil {
 		t.Fatalf("cancelling the instance: %v", err)
 	}
 	waitRecords(t, &sink.recordingSink, "feed.ended", 1)
-	if _, err := s.Prompt(context.Background(), "watch the job again"); err != nil {
-		t.Fatalf("starting the run: %v", err)
+	type reArmResult struct {
+		started bool
+		err     error
 	}
+	reArmed := make(chan reArmResult, 1)
+	go func() {
+		_, started, err := poo.SubscribeFeedWithEnd(s, "git-feedback", gitFeedbackScope(), false, "j1")
+		reArmed <- reArmResult{started: started, err: err}
+	}()
 
 	// The re-arm's record holds on the gate: the instance is registered,
 	// and the record that makes it active is still in flight. The job
 	// ends in that window, and its end is on the log before the write
 	// lands.
-	<-sink.entered
+	awaitSignal(t, sink.entered, "the re-arm's subscription record")
 	jobTool.Release()
 	waitRecords(t, &sink.recordingSink, "job.ended", 1)
 	close(sink.release)
@@ -720,17 +715,14 @@ func TestAReArmStopsWhenItsJobEndsMidRecord(t *testing.T) {
 	// The stop reaches the re-armed instance before its attempt begins,
 	// and the call that re-armed it says so instead of claiming it
 	// started.
+	result := awaitSignal(t, reArmed, "the re-arm to return")
+	if result.started || result.err == nil {
+		t.Fatalf("the re-arm reports started=%v err=%v, want it refused", result.started, result.err)
+	}
+	if got := result.err.Error(); !strings.Contains(got, "ended while the subscription was being recorded") {
+		t.Errorf("the re-arm's error is %q, want it to say the job ended mid-record", got)
+	}
 	waitRecords(t, &sink.recordingSink, "feed.unsubscribed", 2)
-	if _, err := s.Wait(context.Background()); err != nil {
-		t.Fatalf("waiting for the run: %v", err)
-	}
-	results := waitSubscribeResults(t, &sink.recordingSink, 1)
-	if len(results) != 1 || !results[0].IsError {
-		t.Fatalf("the calls' results are %+v, want the re-arm refused", results)
-	}
-	if !strings.Contains(results[0].Text, "ended while the subscription was being recorded") {
-		t.Errorf("the re-arm's result is %q, want it to say the job ended mid-record", results[0].Text)
-	}
 	waitFor(t, "the job list to drop the instance", func() bool {
 		return !listedJob(s, "feed:"+instance)
 	})
