@@ -150,6 +150,42 @@ func TestTheDecisionsDeciderAsksTheQuestionsInOrder(t *testing.T) {
 	}
 }
 
+// TestTheDecisionsDeciderSendsPredicateDescriptions covers the
+// predicate's descriptions on the wire: the true and false
+// descriptions fold into the question's instructions, one line each,
+// and a description that is not set sends no line for it.
+func TestTheDecisionsDeciderSendsPredicateDescriptions(t *testing.T) {
+	srv := newDecisionsServer(t,
+		map[string]any{"type": "predicate", "name": "safe", "probability": 0.9},
+		map[string]any{"type": "predicate", "name": "only", "probability": 0.4})
+	dec := openai.NewDecisionsDecider(openai.DecisionsConfig{Endpoint: srv.URL, Model: "gpt-6-luna"})
+
+	_, err := dec.Decide(context.Background(), "the state", "judge the ticket",
+		[]decide.Question{
+			{ID: "safe", Instructions: "is the call safe?", Kind: decide.Predicate{True: "safe", False: "unsafe"}},
+			{ID: "only", Instructions: "is it only?", Kind: decide.Predicate{True: "it is only"}},
+		})
+	if err != nil {
+		t.Fatalf("asking the questions: %v", err)
+	}
+	var body struct {
+		Questions []struct {
+			Name         string `json:"name"`
+			Instructions string `json:"instructions"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal([]byte(srv.body(0)), &body); err != nil {
+		t.Fatalf("decoding the request: %v", err)
+	}
+	want := "is the call safe?\n\nA true answer means: safe\nA false answer means: unsafe"
+	if body.Questions[0].Instructions != want {
+		t.Errorf("the predicate's wire instructions are %q, want %q", body.Questions[0].Instructions, want)
+	}
+	if got := body.Questions[1].Instructions; got != "is it only?\n\nA true answer means: it is only" {
+		t.Errorf("the predicate's wire instructions are %q, want the instructions and the one description line", got)
+	}
+}
+
 // TestTheDecisionsDeciderKeepsATypedChoiceValue covers the typed value:
 // a boolean choice is keyed by its text, and so is a string that spells
 // the same text.
