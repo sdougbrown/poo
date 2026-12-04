@@ -59,8 +59,9 @@ type Options struct {
 
 // Run starts the interface and runs it until the session ends.
 //
-// The exit code is the process's: zero after a clean quit, one when the server
-// would not start, refused the handshake, or died.
+// The exit code is the process's: zero after a clean quit — including a
+// session whose server died mid-run, which the transcript reports — and one
+// when the server would not start or refused the handshake.
 func Run(opts Options) int {
 	out := opts.Out
 	if out == nil {
@@ -140,9 +141,6 @@ func open(ctx context.Context, opts Options) (*session, error) {
 		Client: protocol.Client{
 			Name:    "poo-tui",
 			Version: "0",
-			Capabilities: protocol.ClientCapabilities{
-				PermissionAnswers: true,
-			},
 		},
 	}, &info)
 	if err != nil {

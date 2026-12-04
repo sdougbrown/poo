@@ -119,7 +119,7 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 		return doorSession{}, exit{usageExitCode}, false
 	}
 	if o.cont && resumeID == "" {
-		fmt.Fprintf(stderr, "poo: no session to continue in %s\n", workingDir)
+		fmt.Fprintf(stderr, "%s: no session to continue in %s\n", name, workingDir)
 		return doorSession{}, exit{usageExitCode}, false
 	}
 	return doorSession{serverArgs: serverArgs, workingDir: workingDir, resumeID: resumeID}, exit{}, true

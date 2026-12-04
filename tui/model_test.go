@@ -139,17 +139,19 @@ func hostSnapshot(state protocol.LiveState, availability map[string]protocol.Ava
 }
 
 // TestTheHandshakeDeclaresTheContracts covers what the interface asks a server
-// for: permission answers, the live-state contract, and the view surface with
-// the slots it renders. Without the first it is never asked, and without the
-// other two there is no state to draw.
+// for: the live-state contract and the view surface with the slots it renders.
+// Permission answers stay undeclared until the ask overlay exists — a client
+// that declares them and holds no UI stalls every ask on the server's budget —
+// so the handshake must not declare it yet. Without live state there is no
+// state to draw, and without the view surface nothing renders host-side.
 func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
 	server := &fakeServer{t: t}
 	_, _ = openTestModel(t, server, nil)
 
 	handshake := server.handshakeSent()
 	capabilities := handshake.Client.Capabilities
-	if !capabilities.PermissionAnswers {
-		t.Error("the handshake does not declare permission answers")
+	if capabilities.PermissionAnswers {
+		t.Error("the handshake declares permission answers before the ask overlay exists")
 	}
 	if capabilities.View == nil {
 		t.Fatal("the handshake does not declare the view surface")

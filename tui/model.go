@@ -22,7 +22,9 @@ type (
 	// eventMsg carries one session event.
 	eventMsg struct{ event protocol.Event }
 	// askMsg carries one permission ask. The overlay that answers it arrives
-	// with the next stage; until then the ask is held and nothing answers it.
+	// with the next stage, and until then the handshake does not declare the
+	// answering capability — the server resolves asks through the permission
+	// chain instead of stalling on a client that holds no ask UI.
 	askMsg struct{ ask client.Ask }
 	// liveWakeMsg says a session's live state changed.
 	liveWakeMsg struct{}
@@ -493,7 +495,9 @@ type viewState struct {
 	availability map[string]protocol.Availability
 	// intents describe the intents the host routes.
 	intents map[string]protocol.IntentInfo
-	// keymap and palette are the host's extensions of the client's own.
+	// keymap and palette come from the host: a non-empty keymap replaces the
+	// client's own (an empty one leaves the keys to the client), and the
+	// palette rides beside it.
 	keymap  []protocol.KeyBinding
 	palette []protocol.PaletteEntry
 	// theme is the host's theme.
@@ -814,7 +818,7 @@ func jobChip(state client.State) string {
 // feedWarns reports a feed the footer warns about: one its supervisor keeps
 // restarting, or one that failed and says why.
 func feedWarns(feed protocol.LiveFeed) bool {
-	return feed.Status == "faulted" || feed.LastError != ""
+	return feed.Status == "restarting" || feed.Status == "faulted" || feed.LastError != ""
 }
 
 // feedFaulted reports any feed in a warning tone.
