@@ -249,6 +249,10 @@ func (c *client) handle(line []byte) {
 	case msg.Method == protocol.MethodSessionLiveStateChanged:
 		// A live-state invalidation hint.
 		c.recordLiveStateHint(msg.Params)
+	case msg.Method == protocol.MethodViewUpdate:
+		// The suite never declares the view surface, and a binary sends
+		// its updates only to a client that negotiated it.
+		c.t.Errorf("the binary sent %s to a client that did not declare view: %s", msg.Method, strings.TrimSpace(string(line)))
 	case msg.Method != "":
 		// A notification: an event.
 		c.record(msg.Params)

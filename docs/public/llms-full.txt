@@ -4350,6 +4350,7 @@ A Go program talks to `poo serve` through the [`client` package](https://pkg.go.
 ```go
 conn := client.Start(stdout, stdin)                 // plain
 conn := client.Start(stdout, stdin, client.WithLiveState())
+conn := client.Start(stdout, stdin, client.WithView(protocol.ViewCapability{Version: protocol.ViewVersion}))
 ```
 
 `Start` takes the server's output stream and the client's end of the request stream — the same pipes `poo serve` offers on standard input and output. The `WithLiveState` option turns the live-state contract on: the connection's handshake declares the capability, the reader wakes a puller for each change hint, and the pull methods become usable. A connection built without the option sends exactly what the caller's handshake says and receives no hints.
@@ -4371,6 +4372,15 @@ With `WithLiveState` on, the connection also exposes:
 - `conn.LiveState(ctx, session)` — pulls the session's snapshot and returns it only when its revision is newer than the last one applied (`client.ErrNoNewState` otherwise), so a wake always produces a fresh state and a failed pull never loses the applied one.
 
 The state the pull returns is the [L1 state](/extending/wire-protocol#live-state) every client renders from.
+
+## The view surface
+
+`WithView` declares the [view surface](/extending/wire-protocol#view-surface) and the `live_state` capability it requires. The connection then also exposes:
+
+- `conn.ViewReady() <-chan string` — a wake naming a session with a view update to take. The channel closes when the connection does.
+- `conn.TakeView(session)` — returns the session's pending update and clears it. Every update since the last take is coalesced into it. A full update replaces what came before, a partial patches it, and a newer generation discards an older one.
+
+A consumer that stops reading holds at most one pending update per session. It never stalls the connection or another session's view.
 
 ## Classify the failures
 
@@ -4611,6 +4621,10 @@ Only a client that declares `capabilities.permission_answers: true` receives `pe
 When both the binary and the client declare `capabilities.live_state: true`, the server announces `capabilities.live_state: true` in the handshake result and serves `session/live_state` snapshots. The same client receives `session/live_state_changed` invalidations, reads `opening` on `session/create` and `session/load`, reads `history_before_seq` on `session/load`, and receives `ask_id` on permission history items. A client that omits the capability reads the exact traffic of a server without it, including the handshake result and `method_not_found` for `session/live_state`.
 :::
 
+::: info Client capability: `view`
+A client declares `capabilities.view: {"version": 1, "slots": [...]}` to ask for the [view surface](#view-surface). The server announces `capabilities.view: {"version": 1}` when the binary links a view host and the client negotiated `live_state` too. A client that declares `view` without `live_state` is not refused; the server announces no `view`.
+:::
+
 ## Strict parameter decoding
 
 Every method decodes its `params` object strictly via `protocol.DecodeParams`:
@@ -4660,6 +4674,55 @@ Client rule: track the highest `rev` you hold, pull when a hint exceeds it, and 
 Each registration of a session id on the wire is an opening with its own number. A reload of the same session is a new opening. Its hints and snapshot carry its number. The close of the old opening removes only its own registration.
 
 `session/load` reports `history_before_seq` for a client that negotiated `live_state`: one past the last record the load recovered. A client pages `session/history` below it, and takes this opening's events from sequence 1. No record is then paged from the wrong opening. A durable continuation replays a recorded call under its recorded handle. A re-ask reuses the recorded ask id. A client therefore reconciles tool calls by `(run_id, handle)` and asks by `ask_id`, treating a repeat as the same logical row.
+
+## View surface
+
+The view surface lets a binary's view host render chrome, intents, a keymap, a palette and forms for a client. It is opt-in: a client that did not negotiate it receives no `view/update` and sends the same traffic as before.
+
+A view is scoped to one session on one connection. Every `view/*` method resolves its session first and answers `session_not_found` or `session_closed` the way session methods do.
+
+| Method | Params | Result |
+|---|---|---|
+| `view/open` | `session_id`, `width`, `height` | A `ViewSnapshot`: `view` (generation), `rev`, `theme`, `keymap`, `palette`, `intents`, `availability`, `slots`, `state`, `diagnostics` |
+| `view/resize` | `session_id`, `width`, `height` | `{rev}` |
+| `view/intent` | `session_id`, `intent`, `args?` | The routed method's result |
+| `view/form` | `session_id`, `form` | A `FormSnapshot`: `form`, `schema`, `values`, `fields`, `conditions`, `derived` |
+| `view/form_submit` | `session_id`, `form`, `values` | The routed method's result |
+| `view/close` | `session_id` | `{}` |
+
+A binary without a view host answers every `view/*` method with `method_not_found`. A client that did not negotiate `view` is answered `view_not_negotiated`. The host's own refusals are `view_not_open`, `unknown_intent`, `intent_unavailable`, `protected_intent`, `view_args_invalid`, `unknown_form` and `form_invalid`.
+
+### View updates (`view/update`)
+
+The server pushes `view/update` with `session_id`, `view`, `rev` and `full`, plus any of `slots`, `removed_slots`, `availability`, `intents`, `theme`, `keymap`, `palette`, `state` and `diagnostics`.
+
+- A full update replaces everything the client holds for the view.
+- A partial update patches it. Slots and availability entries replace by key, and `removed_slots` lists slots that are now empty.
+- Every other collection replaces wholesale when present. An absent one is unchanged, and an empty one is sent explicitly to clear it.
+- Generations rise per session. A client drops an older generation's updates, and applies an update only when its `rev` exceeds the last one applied.
+
+A segment's `fg` and `bg` are a theme token name, a 0–255 index, or `"#rrggbb"`. A client refuses any other color value.
+
+### Delivery
+
+`view/update` lines share the output queue's hint class with `session/live_state_changed`. The rules match the hint's, so a view line never fails reliable traffic:
+
+- Each session opening holds at most one queued view line, beside its live-state hint. A newer update replaces the queued line in place.
+- The replacing line carries both updates, coalesced the way a client applies them, so a partial never drops the one it replaced.
+- A reliable line that would overflow the queue evicts the oldest hint or view line first. A view line with no room is refused.
+- An evicted or refused view line is reported to the host. Once the writer frees space, the host resends that session one full update.
+
+### Embed a view host
+
+`wire.Options.View` builds the connection's `wire.ViewHost` from a `wire.ViewConn`. With it nil, the server links no view surface.
+
+The server tells the host about each session it registers, by create or load, before the client reads the answer. A `view/open` sent immediately after that answer therefore finds the session known. The host then hears the session's events, every successful `session/configure` on the connection, and `SessionClosed` once per session. `CloseAll` follows when the connection ends.
+
+The host reaches the server through its `ViewConn`:
+
+- `Dispatch` runs a method through the server's own dispatch. It refuses `session/create`, `session/load` and the `view/*` methods.
+- `SendView` queues an update and reports `SendQueued`, `SendCongested` or `SendClosed`. It never fails the connection.
+- `OnDrain` registers the callback that names each session to resend once the queue drains.
 
 ## Server notifications and requests
 
@@ -4716,8 +4779,9 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - Envelope types: `Request`, `Response`, `Notification`, `Error`, `ErrorData`
 - Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.)
 - Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
+- View surface types: `ViewSnapshot`, `ViewUpdate` and its `Coalesce` method, `Slot`, `Segment`, `Color`, `Theme`, `KeyBinding`, `PaletteEntry` and `FormSnapshot`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
-- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `live_state_too_large`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
+- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `live_state_too_large`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
 

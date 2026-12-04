@@ -128,7 +128,7 @@ func (s *server) offerLiveState(entry *session, rev int64) (bool, <-chan struct{
 	// The count is read before the offer, so a hint the queue evicts after it
 	// leaves a count the pump has not offered at.
 	evictions := entry.live.evictions.Load()
-	queued, drained := s.out.pushHint(entry, line, func() {
+	queued, drained := s.out.pushHint(hintKey{entry: entry, kind: hintLiveState}, line, func() {
 		entry.live.evictions.Add(1)
 		entry.live.markDirty()
 	})
@@ -152,7 +152,7 @@ func (s *server) retireLivePump(entry *session) {
 	}
 	entry.live.retireOnce.Do(func() { close(entry.live.retiring) })
 	<-entry.live.pumped
-	s.out.retireHint(entry)
+	s.out.retireHint(hintKey{entry: entry, kind: hintLiveState})
 }
 
 // liveStateHint returns the invalidation hint's line, newline included.

@@ -54,6 +54,9 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 	case protocol.MethodSettingsGet:
 		return s.configGet(req.Params)
 	}
+	if isViewMethod(req.Method) {
+		return s.viewCall(req)
+	}
 	return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
 		"there is no method %q", req.Method)
 }
@@ -81,6 +84,11 @@ func (s *server) initialize(raw json.RawMessage) (any, *protocol.Error) {
 		// updates on every successful initialize.
 		s.initialized = true
 		s.liveState = params.Client.Capabilities.LiveState && factoryCapabilities.LiveState
+		// The view surface renders from live state, so a client that
+		// declares it without live_state is not refused: it is simply
+		// announced no view.
+		view := params.Client.Capabilities.View
+		s.view = s.host != nil && s.liveState && view != nil && view.Version == protocol.ViewVersion
 	}
 	s.clientInfo = params.Client
 	s.mu.Unlock()
@@ -117,7 +125,13 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 	// are dispatched concurrently, so a client that names the session the
 	// moment it reads the response must find it.
 	s.register(entry)
-	if rerr := s.respondResult(req, s.sessionInfoOf(entry)); rerr != nil {
+	info := s.sessionInfoOf(entry)
+	// The host hears of the session before the client does, so a view/open
+	// sent the moment the client reads the answer finds it.
+	if s.viewEnabled() {
+		s.host.SessionOpened(entry.id, entry.sess, info)
+	}
+	if rerr := s.respondResult(req, info); rerr != nil {
 		// The session stays registered, so closing the server still
 		// closes it and releases its store.
 		return nil, rerr
@@ -301,6 +315,9 @@ func (s *server) sessionConfigure(raw json.RawMessage) (any, *protocol.Error) {
 	configured, err := s.factory.Configure(context.Background(), entry.sess, params)
 	if err != nil {
 		return nil, failure(err)
+	}
+	if s.viewEnabled() {
+		s.host.Configured(entry.id, configured)
 	}
 	return configured, nil
 }

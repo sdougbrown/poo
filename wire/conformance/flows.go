@@ -86,6 +86,10 @@ func (s *suite) recordHandshake(c *client, raw json.RawMessage) protocol.Initial
 	s.t.Helper()
 	c.announce(raw)
 	c.decode(raw, &protocol.InitializeResult{})
+	// The suite never declares the view surface, so no binary announces it.
+	if _, ok := c.capabilities["view"]; ok {
+		s.t.Error("the handshake announces view to a client that did not declare it")
+	}
 
 	var result protocol.InitializeResult
 	if err := json.Unmarshal(raw, &result); err != nil {

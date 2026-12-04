@@ -7,6 +7,7 @@ A Go program talks to `poo serve` through the [`client` package](https://pkg.go.
 ```go
 conn := client.Start(stdout, stdin)                 // plain
 conn := client.Start(stdout, stdin, client.WithLiveState())
+conn := client.Start(stdout, stdin, client.WithView(protocol.ViewCapability{Version: protocol.ViewVersion}))
 ```
 
 `Start` takes the server's output stream and the client's end of the request stream — the same pipes `poo serve` offers on standard input and output. The `WithLiveState` option turns the live-state contract on: the connection's handshake declares the capability, the reader wakes a puller for each change hint, and the pull methods become usable. A connection built without the option sends exactly what the caller's handshake says and receives no hints.
@@ -28,6 +29,15 @@ With `WithLiveState` on, the connection also exposes:
 - `conn.LiveState(ctx, session)` — pulls the session's snapshot and returns it only when its revision is newer than the last one applied (`client.ErrNoNewState` otherwise), so a wake always produces a fresh state and a failed pull never loses the applied one.
 
 The state the pull returns is the [L1 state](/extending/wire-protocol#live-state) every client renders from.
+
+## The view surface
+
+`WithView` declares the [view surface](/extending/wire-protocol#view-surface) and the `live_state` capability it requires. The connection then also exposes:
+
+- `conn.ViewReady() <-chan string` — a wake naming a session with a view update to take. The channel closes when the connection does.
+- `conn.TakeView(session)` — returns the session's pending update and clears it. Every update since the last take is coalesced into it. A full update replaces what came before, a partial patches it, and a newer generation discards an older one.
+
+A consumer that stops reading holds at most one pending update per session. It never stalls the connection or another session's view.
 
 ## Classify the failures
 
