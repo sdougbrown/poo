@@ -85,11 +85,38 @@ func NewDecisionsDeciderFor(model poo.ModelInfo, cfg DecisionsConfig) (*Decision
 // timeout, a failure, a missing answer and a distribution that does not
 // add up are all deferrals.
 func (d *DecisionsDecider) Decide(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
+	if err := d.validateForTransport(qs); err != nil {
+		return nil, err
+	}
 	budget := d.cfg.Timeout
 	if budget <= 0 {
 		budget = DefaultDecisionsTimeout
 	}
 	return d.caller.decide(ctx, d, state, instructions, qs, budget)
+}
+
+// validateForTransport checks the questions' shapes for this transport.
+//
+// The endpoint requires a choice question to offer at least two
+// choices. A one-option choice is the caller's bug, so the call fails
+// with ErrInvalidQuestion and no request is sent; the shared question
+// validation keeps one-option support for System One.
+func (d *DecisionsDecider) validateForTransport(qs []decide.Question) error {
+	for _, q := range qs {
+		switch k := q.Kind.(type) {
+		case decide.Choice:
+			if len(k.Choices) < 2 {
+				return fmt.Errorf("%w: the question %q has %d choices, the endpoint needs at least 2",
+					decide.ErrInvalidQuestion, q.ID, len(k.Choices))
+			}
+		case *decide.Choice:
+			if k != nil && len(k.Choices) < 2 {
+				return fmt.Errorf("%w: the question %q has %d choices, the endpoint needs at least 2",
+					decide.ErrInvalidQuestion, q.ID, len(k.Choices))
+			}
+		}
+	}
+	return nil
 }
 
 // Requests returns how many wire requests the last call made.
