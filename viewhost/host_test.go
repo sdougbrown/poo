@@ -1,9 +1,11 @@
 package viewhost
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
@@ -326,4 +328,78 @@ func slotText(slot protocol.Slot) string {
 		}
 	}
 	return b.String()
+}
+
+// TestAResizeRecordsTheSizeAndAnswersTheRev covers the resize contract
+// against the real host: the size records and a pending render goes out as
+// a partial update the connection queues, the answer names the revision
+// that update carries, and a resize with no view open or on a session the
+// host does not know is refused.
+func TestAResizeRecordsTheSizeAndAnswersTheRev(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	snapshot := th.open()
+
+	// A state change the coalescing window has not let out yet: the
+	// render it makes differs, and the resize applies it.
+	th.src.publish(func(s *poo.LiveState) { s.Model.Chat = "qwen" })
+	th.sync()
+
+	result, rerr := th.host.Resize(protocol.ViewResizeParams{SessionID: "s1", Width: 40, Height: 20})
+	if rerr != nil {
+		t.Fatalf("view/resize: %v", rerr)
+	}
+	updates := th.conn.updates()
+	if len(updates) == 0 {
+		t.Fatal("the resize queued no update")
+	}
+	last := updates[len(updates)-1]
+	if last.Rev != result.Rev || last.View != snapshot.View {
+		t.Errorf("the resize answered rev %d on view %d, but the update carries rev %d on view %d",
+			result.Rev, snapshot.View, last.Rev, last.View)
+	}
+
+	if _, rerr = th.host.Resize(protocol.ViewResizeParams{SessionID: "s2", Width: 80, Height: 24}); rerr == nil || rerr.Data.Code != protocol.DataSessionClosed {
+		t.Errorf("view/resize on an unknown session answered %v, want session_closed", rerr)
+	}
+	th2 := newTestHost(t, Options{}, idleState())
+	if _, rerr = th2.host.Resize(protocol.ViewResizeParams{SessionID: "s1", Width: 80, Height: 24}); rerr == nil || rerr.Data.Code != protocol.DataViewNotOpen {
+		t.Errorf("view/resize with no view open answered %v, want view_not_open", rerr)
+	}
+}
+
+// TestATurnEndedKicksARepositoryRead covers the refresh a turn's end asks
+// for: without the clock reaching the next interval, a read starts where
+// the interval's one left off, so the branch markers track the work the
+// turn did.
+func TestATurnEndedKicksARepositoryRead(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, 8)
+	runner := func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		entered <- struct{}{}
+		select {
+		case <-release:
+			return []byte("# branch.head main\n"), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	th := newTestHost(t, Options{Git: runner}, idleState())
+	th.open()
+	th.sync()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the open started no repository read")
+	}
+	close(release)
+	th.sync()
+
+	th.host.Event("s1", protocol.Event{SessionID: "s1", Type: string(poo.EventTurnEnded)})
+	th.sync()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Error("the turn's end started no repository read")
+	}
 }

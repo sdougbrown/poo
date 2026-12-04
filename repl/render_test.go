@@ -187,6 +187,8 @@ func TestTheClientTokensFormatTheCounts(t *testing.T) {
 		{999_950, "999k"},
 		{1_000_000, "1.0M"},
 		{1_234_567, "1.2M"},
+		// The counters accumulate past ten million in long sessions.
+		{12_345_678, "12M"},
 		{-1, "?"},
 	} {
 		if got := client.Tokens(tc.n); got != tc.want {

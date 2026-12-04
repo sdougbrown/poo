@@ -43,14 +43,6 @@ const promptMark = "💩❯ "
 // run the server.
 const ServeSubcommand = "serve"
 
-// namedLevels are the reasoning levels poo knows, lowest first.
-//
-// A model that announces no levels of its own is climbed through the
-// protocol's canonical levels, in this order: the server checks each
-// one against the model's reasoning control, so a level it cannot take
-// comes back as a refusal.
-var namedLevels = protocol.ReasoningLevelNames
-
 // Options are the repl's settings.
 type Options struct {
 	// ServerArgs are the argv the repl starts the server with. The
@@ -1036,29 +1028,26 @@ func (m *machine) thinking(level string) {
 // nextThinkingLevel returns the level after the session's, wrapping at the
 // end of the list, and whether the model has a list at all.
 //
-// The order is the model's own, lowest first. A model that names no levels
-// is climbed through the ones poo knows when its reasoning takes named
-// levels; a model controlled by a token budget, or by nothing, has no list
-// to climb, and the second result is false with a notice saying what to
-// type, rather than a level the server refuses on every press.
+// The order and the climb are the client's one rule (client.NextReasoningLevel):
+// the model's declared levels when it names any, otherwise the named levels
+// poo knows. A model controlled by a token budget, or by nothing, has no
+// list to climb, and the second result is false with a notice saying what
+// to type, rather than a level the server refuses on every press.
 func (m *machine) nextThinkingLevel() (level string, ok bool, notice string) {
-	levels := namedLevels
+	var declared []string
+	mode := ""
 	if info, ok := m.catalog[m.status.chatModel()]; ok {
-		switch {
-		case len(info.ReasoningLevels) > 0:
-			levels = info.ReasoningLevels
-		case info.ReasoningMode == protocol.ReasoningModeBudget:
-			return "", false, "the model takes a token budget: /thinking <tokens>"
-		case info.ReasoningMode == protocol.ReasoningModeNone:
-			return "", false, "the model does not control its reasoning"
-		}
+		declared, mode = info.ReasoningLevels, info.ReasoningMode
 	}
-	for i, level := range levels {
-		if strings.EqualFold(level, m.status.reasoning()) {
-			return levels[(i+1)%len(levels)], true, ""
-		}
+	level, ok = client.NextReasoningLevel(declared, m.status.reasoning(), mode)
+	switch {
+	case ok:
+		return level, true, ""
+	case mode == protocol.ReasoningModeBudget:
+		return "", false, "the model takes a token budget: /thinking <tokens>"
+	default:
+		return "", false, "the model does not control its reasoning"
 	}
-	return levels[0], true, ""
 }
 
 // setThinking sets the session's reasoning level on the wire and takes the

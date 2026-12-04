@@ -31,6 +31,20 @@ func TestTheJobChipCountsWorkAndWarningFeeds(t *testing.T) {
 		t.Fatalf("a feed with a last error did not warn: %q (warn=%v ok=%v)", text, warn, ok)
 	}
 
+	state.Feeds = map[string]protocol.LiveFeed{
+		"ticker": {Name: "ticker", Status: "restarting"},
+	}
+	if _, warn, _ = JobChip(state); !warn {
+		t.Error("a restarting feed did not warn")
+	}
+
+	state.Feeds = map[string]protocol.LiveFeed{
+		"ticker": {Name: "ticker", Status: "faulted"},
+	}
+	if _, warn, _ = JobChip(state); !warn {
+		t.Error("a faulted feed did not warn")
+	}
+
 	state.Jobs = map[string]protocol.LiveJob{}
 	state.Feeds = map[string]protocol.LiveFeed{}
 	if _, _, ok := JobChip(state); ok {

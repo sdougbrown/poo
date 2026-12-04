@@ -281,20 +281,16 @@ func runID(state client.State) string {
 // newestBackgroundable returns the newest call that can move to the
 // background, and "" when none can.
 //
-// A session numbers its call handles in the order it makes the calls, after
-// a fixed prefix, so the newest handle is the longest and, among equals, the
-// greatest.
+// The newest is the core's rule: handles number in call order, so the
+// ordering lives beside the format that gives it meaning.
 func newestBackgroundable(calls map[string]protocol.LiveCall) string {
-	newest := ""
+	var handles []string
 	for handle, call := range calls {
-		if !call.Eligible {
-			continue
-		}
-		if len(handle) > len(newest) || (len(handle) == len(newest) && handle > newest) {
-			newest = handle
+		if call.Eligible {
+			handles = append(handles, handle)
 		}
 	}
-	return newest
+	return poo.NewestHandle(handles)
 }
 
 // reasoningLevels are the levels the chat model declares, read the way the
@@ -304,20 +300,13 @@ func reasoningLevels(state client.State) []string {
 	return levels
 }
 
-// nextReasoning returns the level a cycle moves the chat model to: the next
-// declared level after the current one, wrapping, or — for a model that
-// declares none and controls its reasoning with a switch — the switch's other
-// setting, off or the endpoint's default.
+// nextReasoning returns the level a cycle moves the chat model to, through
+// the one rule the client holds: the model's declared levels when it names
+// any, otherwise the named levels poo knows — the same climb every surface
+// that cycles reasoning offers.
 func nextReasoning(state client.State) (string, bool) {
-	if levels := reasoningLevels(state); len(levels) > 0 {
-		at := slices.Index(levels, state.Model.Reasoning)
-		return levels[(at+1)%len(levels)], true
-	}
 	if cyclable, _ := client.Conditions(state)["reasoning_cyclable"].(bool); !cyclable {
 		return "", false
 	}
-	if state.Model.Reasoning == "off" {
-		return "default", true
-	}
-	return "off", true
+	return client.NextReasoningLevel(state.Model.ReasoningLevels, state.Model.Reasoning, state.Model.ReasoningMode)
 }
