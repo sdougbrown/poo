@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1292,6 +1293,141 @@ func TestTheRunnerNamesItsHookAndItsProbesDecideItsIdempotency(t *testing.T) {
 			}
 			if got := runner.Idempotent(); got != tc.idempotent {
 				t.Errorf("the runner reports idempotent %v, want %v", got, tc.idempotent)
+			}
+		})
+	}
+}
+
+// reliabilitySpec routes a sure "true" to a denial that needs a 0.7 score.
+//
+// An unscaled 0.9 takes the branch, so a test that sees the neutral
+// decision knows the answer's reliability scaled it under the threshold.
+func reliabilitySpec() Spec {
+	deny := Action{Kind: ActionDeny, Message: "the answer was sure"}
+	allow := Action{Kind: ActionAllow}
+	return Spec{
+		Point: PointBeforeTool,
+		Entry: "ask",
+		Steps: map[string]Step{
+			"ask": {
+				Question: QuestionSpec{
+					Kind:         QuestionPredicate,
+					Instructions: "Does the evidence hold?",
+					True:         "it holds",
+					False:        "it does not",
+				},
+				Branches: map[string]Branch{
+					"true":  {MinProbability: 0.7, Action: &deny},
+					"false": {MinProbability: 0.5, Action: &allow},
+				},
+			},
+		},
+	}
+}
+
+// answerWith returns a decider that answers the one question with a 0.9
+// distribution, carrying the signal the test built.
+func answerWith(answer func(*decide.Answer)) decide.Decider {
+	return decide.DeciderFunc(func(_ context.Context, _ any, _ string, qs []decide.Question) ([]decide.Answer, error) {
+		got := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"true": 0.9, "false": 0.1}}
+		answer(&got)
+		return []decide.Answer{got}, nil
+	})
+}
+
+// TestAReliabilityScalesTheBranchThreshold covers the branch's score: it
+// is the answer's probability times the reliability the answer carries. A
+// 0.9 under a halved label mass scores 0.45, which is under a 0.7 branch,
+// so the hook takes on_uncertain rather than the branch — the behavior the
+// vocabulary rename dropped.
+func TestAReliabilityScalesTheBranchThreshold(t *testing.T) {
+	cases := []struct {
+		name  string
+		apply func(*decide.Answer)
+		// wantDenied reports whether the branch that needs 0.7 is taken.
+		wantDenied bool
+	}{
+		{
+			// No signal: the raw 0.9 clears the branch.
+			name:       "no reliability",
+			apply:      func(*decide.Answer) {},
+			wantDenied: true,
+		},
+		{
+			// The 0.9 times 0.5 is 0.45, under the branch's 0.7.
+			name:       "a halved label mass",
+			apply:      func(a *decide.Answer) { mass := 0.5; a.LabelMass = &mass },
+			wantDenied: false,
+		},
+		{
+			// A System One answer reports the mass; the confidence is the
+			// endpoint's separate self-report and does not override it.
+			name: "a halved mass beside a full confidence",
+			apply: func(a *decide.Answer) {
+				mass, confidence := 0.5, 1.0
+				a.LabelMass = &mass
+				a.Confidence = &confidence
+			},
+			wantDenied: false,
+		},
+		{
+			// A Decisions answer carries the confidence and no mass, and
+			// keeps the scaling this PR gave it.
+			name:       "a halved confidence",
+			apply:      func(a *decide.Answer) { confidence := 0.5; a.Confidence = &confidence },
+			wantDenied: false,
+		},
+		{
+			// A full confidence does not hold the branch back.
+			name:       "a sure confidence",
+			apply:      func(a *decide.Answer) { confidence := 1.0; a.Confidence = &confidence },
+			wantDenied: true,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			spec := reliabilitySpec()
+			spec.OnUncertain = FailOpen
+			decider := answerWith(c.apply)
+			runner := runnerOf(checkHook(t, spec), decider)
+
+			decision, err := runner.BeforeTool(runContext("run1", decider), bashCall("git push"))
+			if err != nil {
+				t.Fatalf("running the hook: %v", err)
+			}
+			if decision.Denied != c.wantDenied {
+				t.Errorf("the hook decided %+v, want the branch taken=%v", decision, c.wantDenied)
+			}
+		})
+	}
+}
+
+// TestAMalformedReliabilityFailsTheHook covers a reliability the hook
+// cannot scale by: a mass or confidence outside [0, 1] is not a
+// distribution, so the hook takes on_error rather than a branch.
+func TestAMalformedReliabilityFailsTheHook(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		apply func(*decide.Answer)
+	}{
+		{name: "a mass above one", apply: func(a *decide.Answer) { mass := 1.5; a.LabelMass = &mass }},
+		{name: "a negative mass", apply: func(a *decide.Answer) { mass := -0.5; a.LabelMass = &mass }},
+		{name: "a mass that is not a number", apply: func(a *decide.Answer) { mass := math.NaN(); a.LabelMass = &mass }},
+		{name: "a confidence above one", apply: func(a *decide.Answer) { confidence := 1.5; a.Confidence = &confidence }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := reliabilitySpec()
+			spec.OnError = FailClosed
+			spec.FailClosedMessage = "the answer could not be read"
+			decider := answerWith(tc.apply)
+			runner := runnerOf(checkHook(t, spec), decider)
+
+			decision, err := runner.BeforeTool(runContext("run1", decider), bashCall("git push"))
+			if err != nil {
+				t.Fatalf("the reliability failed the hook: %v", err)
+			}
+			if !decision.Denied || decision.Detail != "the answer could not be read" {
+				t.Errorf("the answer produced %+v, want the on_error decision", decision)
 			}
 		})
 	}

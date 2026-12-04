@@ -198,6 +198,11 @@ func TestTheSystemOneDeciderAnswersAChoiceQuestion(t *testing.T) {
 	if answer.Confidence == nil || *answer.Confidence != 0.72 {
 		t.Errorf("the confidence is %v, want 0.72", answer.Confidence)
 	}
+	// The diagnostics' mass rides the answer beside the confidence, as
+	// the separate reliability signal the transport reports.
+	if answer.LabelMass == nil || *answer.LabelMass != 0.9 {
+		t.Errorf("the label mass is %v, want the diagnostics' 0.9", answer.LabelMass)
+	}
 
 	// The request carries the model, the state, the instructions and the
 	// question.

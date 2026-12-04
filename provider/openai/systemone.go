@@ -184,6 +184,9 @@ type systemOneResponse struct {
 	Created int64 `json:"created"`
 	// Answers are the answers, keyed by the question's id.
 	Answers map[string]systemOneAnswer `json:"answers"`
+	// Diagnostics are the per-question diagnostics, keyed by the
+	// question's id.
+	Diagnostics map[string]systemOneDiagnostic `json:"diagnostics"`
 	// Usage is the token accounting.
 	Usage *systemOneUsage `json:"usage"`
 }
@@ -200,6 +203,20 @@ type systemOneAnswer struct {
 	Noul *float64 `json:"noul"`
 	// Score is the weighted mean of the levels, for a score question.
 	Score *float64 `json:"score"`
+	// LabelMass is how much of the distribution sat on the labels.
+	//
+	// The endpoint reports it in the diagnostics, and an endpoint that
+	// reports it in the answer is read too.
+	LabelMass *float64 `json:"label_mass"`
+}
+
+// systemOneDiagnostic is the wire shape of one question's diagnostics.
+type systemOneDiagnostic struct {
+	// LabelMass is how much of the distribution sat on the labels.
+	LabelMass *float64 `json:"label_mass"`
+	// ArgmaxIsLabel reports whether the model's most likely token was
+	// one of the labels.
+	ArgmaxIsLabel *bool `json:"argmax_is_label"`
 }
 
 // systemOneUsage is the wire shape of the token accounting.
@@ -402,6 +419,7 @@ func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer
 			Probabilities: wire.Probabilities,
 			Confidence:    wire.Confidence,
 			Score:         wire.Score,
+			LabelMass:     labelMass(resp, q.ID, wire),
 		}
 		if answer.Probabilities == nil && wire.Noul != nil {
 			// A noul answer carries the probability of yes, and the
@@ -448,6 +466,19 @@ func predicateKeys(probabilities map[string]float64) map[string]float64 {
 		}
 	}
 	return out
+}
+
+// labelMass returns how much of the distribution sat on the labels.
+//
+// The endpoint reports the mass in the diagnostics, and an endpoint that
+// reports it in the answer is read too. The mass is the transport's own
+// reliability signal, kept apart from the confidence the endpoint may
+// report separately.
+func labelMass(resp *systemOneResponse, id string, wire systemOneAnswer) *float64 {
+	if diag, ok := resp.Diagnostics[id]; ok && diag.LabelMass != nil {
+		return diag.LabelMass
+	}
+	return wire.LabelMass
 }
 
 // isChoiceKind reports whether the kind is a choice question.
