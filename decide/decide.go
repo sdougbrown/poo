@@ -277,26 +277,101 @@ func (q Question) MarshalJSON() ([]byte, error) {
 // An unknown kind is an error: a question whose shape the package does
 // not know cannot be answered, and guessing would send the model a
 // question nobody wrote.
+//
+// A record written before the vocabulary followed OpenAI's Decisions
+// spec is read too: its bool kind is a predicate, its options are
+// choices named by their names, and its levels are bare strings. A
+// record is a durable artifact, so an old one stays readable.
 func (q *Question) UnmarshalJSON(data []byte) error {
-	var w questionWire
-	if err := json.Unmarshal(data, &w); err != nil {
+	var raw struct {
+		ID           string          `json:"id"`
+		Instructions string          `json:"instructions"`
+		Kind         string          `json:"kind"`
+		True         string          `json:"true"`
+		False        string          `json:"false"`
+		Choices      json.RawMessage `json:"choices"`
+		Levels       json.RawMessage `json:"levels"`
+		Options      json.RawMessage `json:"options"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	q.ID = w.ID
-	q.Instructions = w.Instructions
-	switch w.Kind {
+	q.ID = raw.ID
+	q.Instructions = raw.Instructions
+	switch raw.Kind {
 	case "":
 		q.Kind = nil
-	case "predicate":
-		q.Kind = Predicate{True: w.True, False: w.False}
+	case "predicate", "bool":
+		q.Kind = Predicate{True: raw.True, False: raw.False}
 	case "choice":
-		q.Kind = Choice{Choices: w.Choices}
+		choices, err := decodeChoices(raw.Choices, raw.Options)
+		if err != nil {
+			return err
+		}
+		q.Kind = Choice{Choices: choices}
 	case "score":
-		q.Kind = Score{Levels: w.Levels}
+		levels, err := decodeLevels(raw.Levels)
+		if err != nil {
+			return err
+		}
+		q.Kind = Score{Levels: levels}
 	default:
-		return fmt.Errorf("decide: a question has the unknown kind %q", w.Kind)
+		return fmt.Errorf("decide: a question has the unknown kind %q", raw.Kind)
 	}
 	return nil
+}
+
+// decodeChoices reads a choice kind's choices.
+//
+// The current spelling is a list of values and descriptions. A record
+// written before it holds options instead: a name and a description,
+// and the name becomes the choice's string value.
+func decodeChoices(choices, options json.RawMessage) ([]ChoiceOption, error) {
+	if len(choices) > 0 {
+		var out []ChoiceOption
+		if err := json.Unmarshal(choices, &out); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	if len(options) == 0 {
+		return nil, nil
+	}
+	var legacy []struct {
+		Name string `json:"name"`
+		Desc string `json:"desc"`
+	}
+	if err := json.Unmarshal(options, &legacy); err != nil {
+		return nil, err
+	}
+	out := make([]ChoiceOption, 0, len(legacy))
+	for _, option := range legacy {
+		out = append(out, ChoiceOption{Value: option.Name, Description: option.Desc})
+	}
+	return out, nil
+}
+
+// decodeLevels reads a score kind's levels.
+//
+// The current spelling is a label and a description. A record written
+// before it holds bare strings, and each one becomes a label.
+func decodeLevels(levels json.RawMessage) ([]ScoreLevel, error) {
+	if len(levels) == 0 {
+		return nil, nil
+	}
+	var out []ScoreLevel
+	if err := json.Unmarshal(levels, &out); err == nil {
+		return out, nil
+	}
+	var legacy []string
+	if err := json.Unmarshal(levels, &legacy); err != nil {
+		return nil, err
+	}
+	out = make([]ScoreLevel, 0, len(legacy))
+	for _, level := range legacy {
+		out = append(out, ScoreLevel{Label: level})
+	}
+	return out, nil
 }
 
 // isNilKind reports whether a kind is a nil pointer to one of the kinds.

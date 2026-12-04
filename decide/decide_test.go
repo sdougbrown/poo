@@ -876,3 +876,33 @@ func TestANilPointerKindIsInvalidAndDoesNotPanic(t *testing.T) {
 		})
 	}
 }
+
+// TestAnOldRecordStillReads covers the record written before the
+// vocabulary followed OpenAI's Decisions spec: its bool kind, its
+// options and its bare level strings are read as the kinds they name,
+// because a record is a durable artifact.
+func TestAnOldRecordStillReads(t *testing.T) {
+	old := []string{
+		`{"id":"q1","instructions":"is it?","kind":"bool","true":"it is","false":"it is not"}`,
+		`{"id":"q2","instructions":"which?","kind":"choice","options":[{"name":"alpha","desc":"the first"},{"name":"beta"}]}`,
+		`{"id":"q3","instructions":"how bad?","kind":"score","levels":["low","high"]}`,
+	}
+	for _, line := range old {
+		var q decide.Question
+		if err := json.Unmarshal([]byte(line), &q); err != nil {
+			t.Fatalf("an old record did not read: %v (%s)", err, line)
+		}
+		if err := q.Validate(); err != nil {
+			t.Errorf("the old question %q does not validate: %v", q.ID, err)
+		}
+	}
+
+	var choice decide.Question
+	if err := json.Unmarshal([]byte(old[1]), &choice); err != nil {
+		t.Fatal(err)
+	}
+	kind, ok := choice.Kind.(decide.Choice)
+	if !ok || len(kind.Choices) != 2 || kind.Choices[0].Key() != "alpha" || kind.Choices[0].Description != "the first" {
+		t.Errorf("the old options read as %+v, want the choices their names describe", choice.Kind)
+	}
+}

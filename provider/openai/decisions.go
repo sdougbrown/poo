@@ -1,14 +1,11 @@
 package openai
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sdougbrown/poo"
@@ -49,25 +46,14 @@ type DecisionsConfig struct {
 // Every failure of a call is a deferral. A decision that could not be
 // made is never an approval: the caller decides what happens next.
 type DecisionsDecider struct {
-	cfg  DecisionsConfig
-	http *http.Client
-	// mu guards requests.
-	mu sync.Mutex
-	// requests counts the wire requests the last call made.
-	requests int
+	cfg DecisionsConfig
+	// caller is the HTTP side and the request count.
+	caller decisionCaller
 }
 
 // NewDecisionsDecider returns a decider.
 func NewDecisionsDecider(cfg DecisionsConfig) *DecisionsDecider {
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 30 * time.Second,
-			IdleConnTimeout:       90 * time.Second,
-		}}
-	}
-	return &DecisionsDecider{cfg: cfg, http: client}
+	return &DecisionsDecider{cfg: cfg, caller: newDecisionCaller(cfg.HTTPClient, cfg.APIKey, cfg.UserAgent)}
 }
 
 // NewDecisionsDeciderFor returns a decider for a model.
@@ -99,138 +85,26 @@ func NewDecisionsDeciderFor(model poo.ModelInfo, cfg DecisionsConfig) (*Decision
 // timeout, a failure, a missing answer and a distribution that does not
 // add up are all deferrals.
 func (d *DecisionsDecider) Decide(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
-	d.setRequests(0)
-	if err := decide.ValidateQuestions(qs); err != nil {
-		return nil, err
-	}
 	budget := d.cfg.Timeout
 	if budget <= 0 {
 		budget = DefaultDecisionsTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-
-	answers, err := d.ask(ctx, state, instructions, qs)
-	if err != nil {
-		return nil, err
-	}
-	// The answers read the way the questions were asked.
-	answers = decide.SortAnswers(qs, answers)
-	if err := decide.ValidateAnswers(qs, answers); err != nil {
-		return nil, err
-	}
-	return answers, nil
+	return d.caller.decide(ctx, d, state, instructions, qs, budget)
 }
 
 // Requests returns how many wire requests the last call made.
-func (d *DecisionsDecider) Requests() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.requests
-}
+func (d *DecisionsDecider) Requests() int { return d.caller.Requests() }
 
-// setRequests records how many wire requests a call made.
-func (d *DecisionsDecider) setRequests(n int) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.requests = n
-}
+// endpoint is the request's URL.
+func (d *DecisionsDecider) endpoint() string { return DecisionsURL(d.cfg.Endpoint) }
 
-// countRequest records one wire request.
-func (d *DecisionsDecider) countRequest() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.requests++
-}
-
-// ask sends the questions and returns the answers.
-//
-// The questions are split into batches, and the batches go out with at
-// most four requests in flight. The answers are merged in the order the
-// questions were asked.
-func (d *DecisionsDecider) ask(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
-	batches := decide.SplitQuestions(qs, decide.MaxQuestionsPerRequest)
-	if len(batches) == 0 {
-		return nil, nil
-	}
-	answers := make([][]decide.Answer, len(batches))
-	errs := make([]error, len(batches))
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, decide.MaxRequestsInFlight)
-	for i, batch := range batches {
-		wg.Add(1)
-		go func(i int, batch []decide.Question) {
-			defer wg.Done()
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			got, err := d.askBatch(ctx, state, instructions, batch)
-			answers[i], errs[i] = got, err
-		}(i, batch)
-	}
-	wg.Wait()
-	// The first failure is the one reported, and the batches are in
-	// order, so the failure names the earliest batch that failed.
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
-	}
-	var out []decide.Answer
-	for _, batch := range answers {
-		out = append(out, batch...)
-	}
-	return out, nil
-}
-
-// askBatch sends one batch of questions and reads the answers.
-func (d *DecisionsDecider) askBatch(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
-	body, err := d.buildBody(state, instructions, qs)
-	if err != nil {
-		return nil, deferred(err)
-	}
-	raw, err := d.post(ctx, body)
-	if err != nil {
+// decodeAnswers reads one batch's response body.
+func (d *DecisionsDecider) decodeAnswers(raw []byte, qs []decide.Question) ([]decide.Answer, error) {
+	var resp decisionsResponse
+	if err := decodeJSON(raw, &resp); err != nil {
 		return nil, err
 	}
-	var resp decisionsResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, deferred(fmt.Errorf("the answer does not decode: %w", err))
-	}
 	return answersFromDecisions(&resp, qs)
-}
-
-// post sends the body and returns the response body.
-//
-// The request is counted before it goes out, so a request that never
-// reached the endpoint is still counted.
-func (d *DecisionsDecider) post(ctx context.Context, body []byte) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, DecisionsURL(d.cfg.Endpoint), bytes.NewReader(body))
-	if err != nil {
-		return nil, deferred(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if d.cfg.UserAgent != "" {
-		req.Header.Set("User-Agent", d.cfg.UserAgent)
-	}
-	if d.cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+d.cfg.APIKey)
-	}
-	d.countRequest()
-	resp, err := d.http.Do(req)
-	if err != nil {
-		return nil, deferred(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, deferred(fmt.Errorf("the endpoint answered %s: %s",
-			resp.Status, strings.TrimSpace(string(raw))))
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<24))
-	if err != nil {
-		return nil, deferred(err)
-	}
-	return raw, nil
 }
 
 // DecisionsURL returns the decisions endpoint of a base URL.
