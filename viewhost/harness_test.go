@@ -74,6 +74,8 @@ type fakeConn struct {
 	// queueBytes overrides the queue bound a host clamps its budget to;
 	// zero takes the wire's default.
 	queueBytes int
+	// permissionAnswers is what the client declared.
+	permissionAnswers bool
 }
 
 type dispatched struct {
@@ -116,6 +118,12 @@ func (c *fakeConn) QueueBytes() int {
 		return c.queueBytes
 	}
 	return wire.DefaultQueueBytes
+}
+
+func (c *fakeConn) PermissionAnswers() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.permissionAnswers
 }
 
 func (c *fakeConn) setResult(result wire.SendResult) {

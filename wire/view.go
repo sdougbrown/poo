@@ -72,6 +72,11 @@ type ViewConn interface {
 	// bound a view line shares. A host derives its own line budget from it,
 	// the way the wire derives a page's from the same bound.
 	QueueBytes() int
+	// PermissionAnswers reports that the client declared the
+	// permission_answers capability: the asker chain's wire asker reaches
+	// this connection's client, the runtime condition the settings' rules
+	// name has_wire_client.
+	PermissionAnswers() bool
 }
 
 // SendResult is what became of a view update.
@@ -119,6 +124,10 @@ type viewConn struct {
 // QueueBytes reports the bound a view line shares, for the host's own
 // budget to derive from.
 func (c viewConn) QueueBytes() int { return c.srv.bounds.QueueBytes }
+
+// PermissionAnswers reports what the client declared, the answer the asker
+// chain's wire client reads.
+func (c viewConn) PermissionAnswers() bool { return (&wireClient{srv: c.srv}).PermissionAnswers() }
 
 // viewEnabled reports that the client negotiated the view surface: the binary
 // links a host, and the client declared view and live_state at the first
