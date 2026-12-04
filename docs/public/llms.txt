@@ -10,6 +10,7 @@ Full concatenated documentation: https://poo.douggo.com/llms-full.txt
 - [Install](https://poo.douggo.com/getting-started/install): Install poo via the release script, go install, or build from source with mise, and verify with poo version.
 - [Quickstart](https://poo.douggo.com/getting-started/quickstart): Run your first poo session in 60 seconds against a local OpenAI-compatible endpoint or a built-in provider, verify roles, and launch the REPL.
 - [Interactive REPL](https://poo.douggo.com/getting-started/repl): Using poo repl — vi input mode, Bash Ctrl chords, slash commands, permission prompts, statusline, and continuing or resuming sessions.
+- [Fullscreen TUI](https://poo.douggo.com/getting-started/tui): Using poo tui — the fullscreen transcript, editor, jobs panel, and host chrome.
 
 ## Configuration & Models
 

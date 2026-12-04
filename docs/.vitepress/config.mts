@@ -55,6 +55,7 @@ export default defineConfig({
           { text: 'Install', link: '/getting-started/install' },
           { text: 'Quickstart', link: '/getting-started/quickstart' },
           { text: 'Interactive REPL', link: '/getting-started/repl' },
+          { text: 'Fullscreen TUI', link: '/getting-started/tui' },
         ],
       },
       {

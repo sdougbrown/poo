@@ -9,7 +9,7 @@ Every command, flag, and help text in `poo` comes from a single declaration in `
 
 ## Front Door
 
-A bare `poo` launches the front-door interface linked into the binary — `repl` by default, or whichever linked interface the resolved settings file names under `ui`. If no settings file exists yet, a bare `poo` on a terminal runs the interactive welcome flow; non-interactively, it exits `1`.
+A bare `poo` launches the front-door interface linked into the binary — `repl` by default, or whichever linked interface the resolved settings file names under `ui` (`repl` or `tui`). If no settings file exists yet, a bare `poo` on a terminal runs the interactive welcome flow; non-interactively, it exits `1`.
 
 Three top-level shortcuts dispatch directly without naming a subcommand:
 
@@ -17,8 +17,10 @@ Three top-level shortcuts dispatch directly without naming a subcommand:
 |---|---|---|
 | `poo` | `poo repl` (or `ui` setting) | Launches the configured front-door UI with the discovered settings file. |
 | `poo -p <prompt> [flags]` | `poo run [flags] -- <prompt>` | Runs a one-shot session. `--print` is an alias for `-p`. Accepts `run` and shared flags before or after the prompt; `--` ends flag parsing. |
-| `poo -c [flags]` | `poo repl --continue [flags]` | Reopens the most recent session in the working directory. `--continue` is the long form. |
-| `poo --resume <id> [flags]` | `poo repl --resume <id> [flags]` | Reopens the session identified by `<id>`. Mutually exclusive with `-c`/`--continue`. |
+| `poo -c [flags]` | `poo <ui> --continue [flags]` | Reopens the most recent session in the working directory, in the interface `ui` names. `--continue` is the long form. |
+| `poo --resume <id> [flags]` | `poo <ui> --resume <id> [flags]` | Reopens the session identified by `<id>`, in the interface `ui` names. Mutually exclusive with `-c`/`--continue`. |
+
+Both reopen shortcuts follow the settings' `ui`, so `ui: tui` makes `poo -c` reopen the session in the fullscreen interface. A settings file naming an interface the binary does not link is refused for the shortcuts the same way a bare `poo` refuses it.
 
 ```bash
 # One-shot prompt with flags after the prompt
@@ -118,6 +120,28 @@ Launch an interactive terminal session with vi keybindings and markdown renderin
 ```bash
 poo repl --working-dir ./my-repo --executor bwrap
 poo repl --resume 0195c8a2-7b1e-7000-8000-000000000001
+```
+
+---
+
+### `poo tui`
+
+Launch a fullscreen terminal session. It takes the same flags as `poo repl`, starts `poo serve` as a child process, and drives the session through the wire protocol. The transcript fills the terminal, the editor sits below it, and the footer carries the model, its context, and the job and feed chip. See [Fullscreen TUI](/getting-started/tui).
+
+Against a server that links a view host, the interface draws the host's chrome, keymap and availability. Against a server with no view host, it evaluates the base intents itself and draws its own footer. `Enter` submits a prompt when the session is idle, and steers the run when one is active.
+
+**Flags:** Accepts [Shared Flags](#shared-flags), [Endpoint Flags](#endpoint-flags), and:
+
+| Flag | Type | Default | Description |
+|---|---|---|---|
+| `--working-dir` | string | current directory | Working directory for tools. |
+| `--executor` | string | `local` | Bash tool executor: `local` or `bwrap`. |
+| `-c`, `--continue` | bool | `false` | Continue the most recent session in the working directory. |
+| `--resume` | string | — | Resume the session named by this ID. |
+
+```bash
+poo tui --working-dir ./my-repo
+poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 ```
 
 ---
