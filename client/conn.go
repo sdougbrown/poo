@@ -8,7 +8,8 @@
 //
 // The package imports the standard library and the wire contract, and nothing
 // else, so a client can depend on it without pulling the serving side of poo
-// in.
+// in. The API's reference page is docs/extending/go-client.md, linked from the
+// wire protocol's page in the same directory.
 package client
 
 import (
