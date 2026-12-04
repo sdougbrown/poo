@@ -681,3 +681,30 @@ func TestTheFrameFitsTheTerminal(t *testing.T) {
 		t.Errorf("the footer is not on the last row:\n%s", joined)
 	}
 }
+
+// TestAHostIgnoresTheLiveStateHints covers the state's one answer in host
+// mode: the connection's live-state hints pull nothing, because the state
+// the frame draws arrives through the view's updates — the pulls would be
+// a second, competing answer to what the session is doing. A regressed
+// batch would pull the moment it runs, and the fake answers immediately;
+// the window is that round-trip's, and no ask lands in it.
+func TestAHostIgnoresTheLiveStateHints(t *testing.T) {
+	state := baseState("s1")
+	server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, nil)}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	cmd := feed(m, liveWakeMsg{})
+	if cmd == nil {
+		t.Fatal("the wake asked for no wait")
+	}
+	go func() { _ = cmd() }()
+
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for server.liveAsksSent() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if asks := server.liveAsksSent(); asks != 0 {
+		t.Errorf("the host-mode wake pulled the live state %d time(s)", asks)
+	}
+}

@@ -153,6 +153,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case askMsg:
 		return m, m.waitCmd()
 	case liveWakeMsg:
+		// With a host, the state the frame draws arrives through the
+		// view's updates — the hinted revision pulls would be a second,
+		// competing answer to what the session is doing.
+		if m.host {
+			return m, m.waitCmd()
+		}
 		return m, tea.Batch(m.waitCmd(), m.pullCmd())
 	case viewWakeMsg:
 		m.takeView()

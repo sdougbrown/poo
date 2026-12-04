@@ -45,14 +45,16 @@ type fakeServer struct {
 	// opening is the registration number the session answers with.
 	opening int64
 
-	mu          sync.Mutex
-	handshake   protocol.InitializeParams
-	methods     []string
-	prompts     []string
-	steers      []string
-	cancels     []string
-	jobs        []string
-	configures  []protocol.ConfigureParams
+	mu         sync.Mutex
+	handshake  protocol.InitializeParams
+	methods    []string
+	prompts    []string
+	steers     []string
+	cancels    []string
+	jobs       []string
+	configures []protocol.ConfigureParams
+	// liveAsks counts the session/live_state pulls the client made.
+	liveAsks    int
 	intents     []recordedIntent
 	resizes     []protocol.ViewResizeParams
 	historyAsks []protocol.HistoryParams
@@ -237,6 +239,7 @@ func (s *fakeServer) line(line string) {
 		s.reply(request.ID, map[string]any{"models": s.models})
 	case protocol.MethodSessionLiveState:
 		s.mu.Lock()
+		s.liveAsks++
 		state := s.state
 		state.Rev = s.rev
 		opening := s.opening
@@ -411,6 +414,13 @@ func (s *fakeServer) promptsSent() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.prompts...)
+}
+
+// liveAsksSent returns the live-state pulls the client made.
+func (s *fakeServer) liveAsksSent() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.liveAsks
 }
 
 // configuresSent returns the reasoning levels and models the client
