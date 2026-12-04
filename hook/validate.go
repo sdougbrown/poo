@@ -419,23 +419,23 @@ func compileQuestion(name, step string, spec QuestionSpec) (decide.Question, err
 		Instructions: spec.Instructions,
 	}
 	switch spec.Kind {
-	case QuestionBool:
-		if len(spec.Options) > 0 || len(spec.Levels) > 0 {
-			return decide.Question{}, fmt.Errorf("a bool question carries a true and a false description, no options and no levels")
+	case QuestionPredicate:
+		if len(spec.Choices) > 0 || len(spec.Levels) > 0 {
+			return decide.Question{}, fmt.Errorf("a predicate question carries a true and a false description, no choices and no levels")
 		}
-		question.Kind = decide.Bool{True: spec.True, False: spec.False}
+		question.Kind = decide.Predicate{True: spec.True, False: spec.False}
 	case QuestionChoice:
 		if spec.True != "" || spec.False != "" || len(spec.Levels) > 0 {
-			return decide.Question{}, fmt.Errorf("a choice question carries options, no true and false descriptions and no levels")
+			return decide.Question{}, fmt.Errorf("a choice question carries choices, no true and false descriptions and no levels")
 		}
-		question.Kind = decide.Choice{Options: slices.Clone(spec.Options)}
+		question.Kind = decide.Choice{Choices: slices.Clone(spec.Choices)}
 	case QuestionScore:
-		if spec.True != "" || spec.False != "" || len(spec.Options) > 0 {
-			return decide.Question{}, fmt.Errorf("a score question carries levels, no true and false descriptions and no options")
+		if spec.True != "" || spec.False != "" || len(spec.Choices) > 0 {
+			return decide.Question{}, fmt.Errorf("a score question carries levels, no true and false descriptions and no choices")
 		}
 		question.Kind = decide.Score{Levels: slices.Clone(spec.Levels)}
 	default:
-		return decide.Question{}, fmt.Errorf("%q is not one of %s", spec.Kind, strings.Join([]string{QuestionBool, QuestionChoice, QuestionScore}, ", "))
+		return decide.Question{}, fmt.Errorf("%q is not one of %s", spec.Kind, strings.Join([]string{QuestionPredicate, QuestionChoice, QuestionScore}, ", "))
 	}
 	return question, nil
 }

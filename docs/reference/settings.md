@@ -250,16 +250,18 @@ Map of `<name>` to hook spec. Every spec is validated at load time, and invalid 
 | `hooks.<name>.entry` | `string` | Required | Step the graph starts at. |
 | `hooks.<name>.steps` | `object` | Required (1–8) | Steps by name; every step must be reachable from `entry` and no path may loop. |
 | `hooks.<name>.steps.<step>.timeout_ms` | `int` | `0` (the hook's firing timeout) | Time this step's ask may take. |
-| `hooks.<name>.steps.<step>.question.kind` | `string` | Required | `bool`, `choice`, or `score`. |
+| `hooks.<name>.steps.<step>.question.kind` | `string` | Required | `predicate`, `choice`, or `score`. |
 | `hooks.<name>.steps.<step>.question.instructions` | `string` | Required | What the model decides, in prose. |
-| `hooks.<name>.steps.<step>.question.true` / `.false` | `string` | Empty | What `yes` and `no` mean. `bool` only; unquoted YAML keys are accepted. |
-| `hooks.<name>.steps.<step>.question.options` | `object[]` | Empty | `name` and `desc` pairs. `choice` only. |
-| `hooks.<name>.steps.<step>.question.levels` | `string[]` | Empty | Scale levels. `score` only. |
+| `hooks.<name>.steps.<step>.question.true` / `.false` | `string` | Empty | What a true and a false answer mean. `predicate` only; unquoted YAML keys are accepted. |
+| `hooks.<name>.steps.<step>.question.choices` | `object[]` | Empty | `value` (a string or a boolean) and `description` pairs. `choice` only. |
+| `hooks.<name>.steps.<step>.question.levels` | `object[]` | Empty | `label` and `description` pairs, lowest first. `score` only. |
 | `hooks.<name>.steps.<step>.branches.<answer>` | `object` | Required | One branch per answer key the question offers. An unquoted score key (`0:`, `1:`) is read as its text. |
 | `hooks.<name>.steps.<step>.branches.<answer>.min_probability` | `float` | Required | Confidence the answer needs, above `0` and at most `1`. Below it the firing is uncertain. |
 | `hooks.<name>.steps.<step>.branches.<answer>.next` | `string` | Empty | Step the answer moves to. Excludes `action`. |
 | `hooks.<name>.steps.<step>.branches.<answer>.action.kind` | `string` | Empty | Terminal decision the point allows. Excludes `next`. |
 | `hooks.<name>.steps.<step>.branches.<answer>.action.message` | `string` | Empty | Text the decision carries; required for `append`, `deny`, `short_circuit`, `annotate`, `replace`, `stop`, and `continue`. |
+
+Hooks written before this vocabulary answer with `kind: bool`, `options` with `name` and `desc`, string `levels`, and `yes`/`no` branch keys. That spelling no longer loads: rewrite the question as `kind: predicate` with `true`/`false` keys, choices with `value` and `description`, levels with `label` and `description`, and branch keys `true`/`false`.
 
 ```yaml
 hooks_files: [hooks/go-checks.yaml]
@@ -275,15 +277,15 @@ hooks:
     steps:
       classify:
         question:
-          kind: bool
+          kind: predicate
           instructions: "Is this the force push to refuse?"
           true: "the call force-pushes"
           false: "the call is something else"
         branches:
-          "yes":
+          "true":
             min_probability: 0.9
             action: { kind: deny, message: "Force push refused." }
-          "no":
+          "false":
             min_probability: 0.5
             action: { kind: allow }
 ```

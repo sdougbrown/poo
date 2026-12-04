@@ -5,21 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/decide"
 )
-
-// DefaultDeciderTimeout is the latency budget of one decision call.
-//
-// The budget covers the whole call, the split requests included: a call
-// that is split into three requests has one budget and not three.
-const DefaultDeciderTimeout = 1500 * time.Millisecond
 
 // SystemOneConfig configures the systemone decider.
 type SystemOneConfig struct {
@@ -32,7 +24,7 @@ type SystemOneConfig struct {
 	// HTTPClient is the client to use. Nil means a default client.
 	HTTPClient *http.Client
 	// Timeout bounds one Decide call, the split requests included.
-	// Zero means DefaultDeciderTimeout.
+	// Zero means the shared defaultDecisionBudget.
 	Timeout time.Duration
 	// UserAgent is what the client calls itself on the request. A gateway
 	// that watches its traffic asks each client to name itself, and a
@@ -56,25 +48,14 @@ type SystemOneConfig struct {
 // Every failure of a call is a deferral. A decision that could not be
 // made is never an approval: the caller decides what happens next.
 type SystemOneDecider struct {
-	cfg  SystemOneConfig
-	http *http.Client
-	// mu guards requests.
-	mu sync.Mutex
-	// requests counts the wire requests the last call made.
-	requests int
+	cfg SystemOneConfig
+	// caller is the HTTP side and the request count.
+	caller decisionCaller
 }
 
 // NewSystemOneDecider returns a decider.
 func NewSystemOneDecider(cfg SystemOneConfig) *SystemOneDecider {
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			ResponseHeaderTimeout: 30 * time.Second,
-			IdleConnTimeout:       90 * time.Second,
-		}}
-	}
-	return &SystemOneDecider{cfg: cfg, http: client}
+	return &SystemOneDecider{cfg: cfg, caller: newDecisionCaller(cfg.HTTPClient, cfg.APIKey, cfg.UserAgent)}
 }
 
 // NewSystemOneDeciderFor returns a decider for a model.
@@ -106,143 +87,29 @@ func NewSystemOneDeciderFor(model poo.ModelInfo, cfg SystemOneConfig) (*SystemOn
 // timeout, a failure, a missing answer and a distribution that does not
 // add up are all deferrals.
 func (d *SystemOneDecider) Decide(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
-	d.setRequests(0)
-	if err := decide.ValidateQuestions(qs); err != nil {
-		return nil, err
-	}
 	budget := d.cfg.Timeout
 	if budget <= 0 {
-		budget = DefaultDeciderTimeout
+		budget = defaultDecisionBudget
 	}
-	ctx, cancel := context.WithTimeout(ctx, budget)
-	defer cancel()
-
-	answers, err := d.ask(ctx, state, instructions, qs)
-	if err != nil {
-		return nil, err
-	}
-	// The answers read the way the questions were asked.
-	answers = decide.SortAnswers(qs, answers)
-	if err := decide.ValidateAnswers(qs, answers); err != nil {
-		return nil, err
-	}
-	return answers, nil
+	return d.caller.decide(ctx, d, state, instructions, qs, budget)
 }
 
 // Requests returns how many wire requests the last call made.
 //
 // A call with more than sixty-four questions is split into several
 // requests, so the count is not the number of calls.
-func (d *SystemOneDecider) Requests() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.requests
-}
+func (d *SystemOneDecider) Requests() int { return d.caller.Requests() }
 
-// setRequests records how many wire requests a call made.
-func (d *SystemOneDecider) setRequests(n int) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.requests = n
-}
+// endpoint is the request's URL.
+func (d *SystemOneDecider) endpoint() string { return SystemOneURL(d.cfg.Endpoint) }
 
-// countRequest records one wire request.
-func (d *SystemOneDecider) countRequest() {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.requests++
-}
-
-// ask sends the questions and returns the answers.
-//
-// The questions are split into batches, and the batches go out with at
-// most four requests in flight. The answers are merged in the order the
-// questions were asked.
-func (d *SystemOneDecider) ask(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
-	batches := decide.SplitQuestions(qs, decide.MaxQuestionsPerRequest)
-	if len(batches) == 0 {
-		return nil, nil
-	}
-	answers := make([][]decide.Answer, len(batches))
-	errs := make([]error, len(batches))
-	var wg sync.WaitGroup
-	// The requests in flight are capped, so a call with many questions
-	// does not open a socket per question.
-	slots := make(chan struct{}, decide.MaxRequestsInFlight)
-	for i, batch := range batches {
-		wg.Add(1)
-		go func(i int, batch []decide.Question) {
-			defer wg.Done()
-			slots <- struct{}{}
-			defer func() { <-slots }()
-			got, err := d.askBatch(ctx, state, instructions, batch)
-			answers[i], errs[i] = got, err
-		}(i, batch)
-	}
-	wg.Wait()
-	// The first failure is the one reported, and the batches are in
-	// order, so the failure names the earliest batch that failed.
-	for _, err := range errs {
-		if err != nil {
-			return nil, err
-		}
-	}
-	var out []decide.Answer
-	for _, batch := range answers {
-		out = append(out, batch...)
-	}
-	return out, nil
-}
-
-// askBatch sends one batch of questions and reads the answers.
-func (d *SystemOneDecider) askBatch(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
-	body, err := d.buildBody(state, instructions, qs)
-	if err != nil {
-		return nil, deferred(err)
-	}
-	raw, err := d.post(ctx, body)
-	if err != nil {
+// decodeAnswers reads one batch's response body.
+func (d *SystemOneDecider) decodeAnswers(raw []byte, qs []decide.Question) ([]decide.Answer, error) {
+	var resp systemOneResponse
+	if err := decodeJSON(raw, &resp); err != nil {
 		return nil, err
 	}
-	var resp systemOneResponse
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, deferred(fmt.Errorf("the answer does not decode: %w", err))
-	}
 	return answersFrom(&resp, qs)
-}
-
-// post sends the body and returns the response body.
-//
-// The request is counted before it goes out, so a request that never
-// reached the endpoint is still counted.
-func (d *SystemOneDecider) post(ctx context.Context, body []byte) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, SystemOneURL(d.cfg.Endpoint), bytes.NewReader(body))
-	if err != nil {
-		return nil, deferred(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if d.cfg.UserAgent != "" {
-		req.Header.Set("User-Agent", d.cfg.UserAgent)
-	}
-	if d.cfg.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+d.cfg.APIKey)
-	}
-	d.countRequest()
-	resp, err := d.http.Do(req)
-	if err != nil {
-		return nil, deferred(err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return nil, deferred(fmt.Errorf("the endpoint answered %s: %s",
-			resp.Status, strings.TrimSpace(string(raw))))
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<24))
-	if err != nil {
-		return nil, deferred(err)
-	}
-	return raw, nil
 }
 
 // buildBody turns the state and the questions into the wire payload.
@@ -322,7 +189,7 @@ type systemOneResponse struct {
 type systemOneAnswer struct {
 	// Probabilities is the distribution over the question's answers.
 	Probabilities map[string]float64 `json:"probabilities"`
-	// Choice is the option the model chose, for a choice question.
+	// Choice is the choice the model chose, for a choice question.
 	Choice string `json:"choice"`
 	// Confidence is how sure the model is.
 	Confidence *float64 `json:"confidence"`
@@ -330,8 +197,6 @@ type systemOneAnswer struct {
 	Noul *float64 `json:"noul"`
 	// Score is the weighted mean of the levels, for a score question.
 	Score *float64 `json:"score"`
-	// Legend names the levels, for a score question.
-	Legend map[string]string `json:"legend"`
 	// LabelMass is how much of the distribution sat on the labels.
 	//
 	// The endpoint reports it in the diagnostics, and an endpoint that
@@ -387,8 +252,8 @@ func (d *SystemOneDecider) encodeQuestions(instructions string, qs []decide.Ques
 // encodeQuestion encodes one question.
 //
 // The three kinds map to the three question types the endpoint knows: a
-// bool question is a noul, a choice question is a choice and a score
-// question is a score.
+// predicate question is a noul, a choice question is a choice and a
+// score question is a score.
 func (d *SystemOneDecider) encodeQuestion(instructions string, q decide.Question) (json.RawMessage, error) {
 	kind, criteria, err := questionCriteria(q)
 	if err != nil {
@@ -416,23 +281,23 @@ func (d *SystemOneDecider) instructionsFor(instructions string, q decide.Questio
 // questionCriteria returns the question's type and its criteria.
 func questionCriteria(q decide.Question) (string, json.RawMessage, error) {
 	switch k := q.Kind.(type) {
-	case decide.Bool:
+	case decide.Predicate:
 		criteria, err := noulCriteria(k)
 		return "noul", criteria, err
-	case *decide.Bool:
+	case *decide.Predicate:
 		if k == nil {
 			return "", nil, fmt.Errorf("the question %q has a nil pointer kind", q.ID)
 		}
 		criteria, err := noulCriteria(*k)
 		return "noul", criteria, err
 	case decide.Choice:
-		criteria, err := choiceCriteria(k.Options)
+		criteria, err := choiceCriteria(k.Choices)
 		return "choice", criteria, err
 	case *decide.Choice:
 		if k == nil {
 			return "", nil, fmt.Errorf("the question %q has a nil pointer kind", q.ID)
 		}
-		criteria, err := choiceCriteria(k.Options)
+		criteria, err := choiceCriteria(k.Choices)
 		return "choice", criteria, err
 	case decide.Score:
 		criteria, err := scoreCriteria(k.Levels)
@@ -448,11 +313,11 @@ func questionCriteria(q decide.Question) (string, json.RawMessage, error) {
 	}
 }
 
-// noulCriteria encodes a bool question's two descriptions.
+// noulCriteria encodes a predicate question's two descriptions.
 //
 // The wire shape is a map with a "true" and a "false" member, and a
 // description that was not given is left out.
-func noulCriteria(b decide.Bool) (json.RawMessage, error) {
+func noulCriteria(b decide.Predicate) (json.RawMessage, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	first := true
@@ -480,32 +345,32 @@ func noulCriteria(b decide.Bool) (json.RawMessage, error) {
 	return buf.Bytes(), nil
 }
 
-// choiceCriteria encodes a choice question's options.
+// choiceCriteria encodes a choice question's choices.
 //
-// The wire shape is a map from the option's name to its description, and
-// an option without a description has a null one. The options are
+// The wire shape is a map from the choice's key to its description, and
+// a choice without a description has a null one. The choices are
 // written in the order they were asked, so the endpoint renders them the
 // way the caller meant them.
-func choiceCriteria(options []decide.Option) (json.RawMessage, error) {
+func choiceCriteria(choices []decide.ChoiceOption) (json.RawMessage, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
-	for i, o := range options {
+	for i, o := range choices {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		key, err := json.Marshal(o.Name)
+		key, err := json.Marshal(o.Key())
 		if err != nil {
-			return nil, fmt.Errorf("the option name %q does not encode: %w", o.Name, err)
+			return nil, fmt.Errorf("the choice %q does not encode: %w", o.Key(), err)
 		}
 		buf.Write(key)
 		buf.WriteByte(':')
-		if o.Desc == "" {
+		if o.Description == "" {
 			buf.WriteString("null")
 			continue
 		}
-		desc, err := json.Marshal(o.Desc)
+		desc, err := json.Marshal(o.Description)
 		if err != nil {
-			return nil, fmt.Errorf("the description of %q does not encode: %w", o.Name, err)
+			return nil, fmt.Errorf("the description of %q does not encode: %w", o.Key(), err)
 		}
 		buf.Write(desc)
 	}
@@ -514,8 +379,12 @@ func choiceCriteria(options []decide.Option) (json.RawMessage, error) {
 }
 
 // scoreCriteria encodes a score question's levels.
-func scoreCriteria(levels []string) (json.RawMessage, error) {
-	raw, err := json.Marshal(levels)
+func scoreCriteria(levels []decide.ScoreLevel) (json.RawMessage, error) {
+	labels := make([]string, 0, len(levels))
+	for _, level := range levels {
+		labels = append(labels, level.Label)
+	}
+	raw, err := json.Marshal(labels)
 	if err != nil {
 		return nil, fmt.Errorf("the levels do not encode: %w", err)
 	}
@@ -524,9 +393,13 @@ func scoreCriteria(levels []string) (json.RawMessage, error) {
 
 // answersFrom turns the endpoint's answers into the package's answers.
 //
-// The answers are keyed by the question's id, and the diagnostics carry
-// the label mass. A question the endpoint did not answer has no answer,
-// and the call is a deferral.
+// The answers are keyed by the question's id. A question the endpoint
+// did not answer has no answer, and the call is a deferral.
+//
+// System One keys a noul answer by "yes" and "no" and a score answer by
+// the level's index, and the package keys a predicate answer by "true"
+// and "false". The noul keys are renamed here, where the one transport
+// that speaks them reads them.
 func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer, error) {
 	out := make([]decide.Answer, 0, len(qs))
 	for _, q := range qs {
@@ -543,12 +416,14 @@ func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer
 			LabelMass:     labelMass(resp, q.ID, wire),
 		}
 		if answer.Probabilities == nil && wire.Noul != nil {
-			// A noul answer carries the probability of "yes", and the
+			// A noul answer carries the probability of yes, and the
 			// distribution is built from it.
 			answer.Probabilities = map[string]float64{
-				"yes": *wire.Noul,
-				"no":  1 - *wire.Noul,
+				"true":  *wire.Noul,
+				"false": 1 - *wire.Noul,
 			}
+		} else if isPredicateKind(q.Kind) {
+			answer.Probabilities = predicateKeys(answer.Probabilities)
 		}
 		if isChoiceKind(q.Kind) {
 			answer.Choice = wire.Choice
@@ -558,10 +433,41 @@ func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer
 	return out, nil
 }
 
+// predicateKeys renames a noul distribution's yes and no to true and
+// false.
+//
+// A predicate question is a noul on the wire, and an endpoint that
+// answers one with a probabilities map rather than a noul field keys it
+// the wire's way. The package's keys are true and false, and a key the
+// wire did not name is kept: a caller validates the distribution, and a
+// dropped key would turn a wrong answer into a missing one.
+func predicateKeys(probabilities map[string]float64) map[string]float64 {
+	if probabilities == nil {
+		return nil
+	}
+	if _, ok := probabilities["true"]; ok {
+		return probabilities
+	}
+	out := make(map[string]float64, len(probabilities))
+	for key, p := range probabilities {
+		switch key {
+		case "yes":
+			out["true"] = p
+		case "no":
+			out["false"] = p
+		default:
+			out[key] = p
+		}
+	}
+	return out
+}
+
 // labelMass returns how much of the distribution sat on the labels.
 //
 // The endpoint reports the mass in the diagnostics, and an endpoint that
-// reports it in the answer is read too.
+// reports it in the answer is read too. The mass is the transport's own
+// reliability signal, kept apart from the confidence the endpoint may
+// report separately.
 func labelMass(resp *systemOneResponse, id string, wire systemOneAnswer) *float64 {
 	if diag, ok := resp.Diagnostics[id]; ok && diag.LabelMass != nil {
 		return diag.LabelMass
@@ -573,6 +479,16 @@ func labelMass(resp *systemOneResponse, id string, wire systemOneAnswer) *float6
 func isChoiceKind(kind decide.Kind) bool {
 	switch kind.(type) {
 	case decide.Choice, *decide.Choice:
+		return true
+	default:
+		return false
+	}
+}
+
+// isPredicateKind reports whether the kind is a predicate question.
+func isPredicateKind(kind decide.Kind) bool {
+	switch kind.(type) {
+	case decide.Predicate, *decide.Predicate:
 		return true
 	default:
 		return false

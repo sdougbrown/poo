@@ -123,7 +123,7 @@ When behind `call_cli`, the model invokes an entry by name:
 }
 ```
 
-With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks the decider one yes/no question per entry. It returns the top 8 matches with their argument schemas and dispatcher (`call_cli` or `call_mcp`).
+With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks the decider one predicate question per entry. It returns the top 8 matches with their argument schemas and dispatcher (`call_cli` or `call_mcp`).
 
 ### Collision behavior
 

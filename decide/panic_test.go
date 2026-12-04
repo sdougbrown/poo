@@ -12,7 +12,7 @@ func (d panickingDecider) Decide(context.Context, any, string, []Question) ([]An
 	if !d.metadata {
 		panic("decide failure")
 	}
-	return []Answer{{ID: "allow", Probabilities: map[string]float64{"yes": 1}}}, nil
+	return []Answer{{ID: "allow", Probabilities: map[string]float64{"true": 1}}}, nil
 }
 func (panickingDecider) Requests() int { panic("requests failure") }
 

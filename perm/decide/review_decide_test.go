@@ -14,11 +14,11 @@ import (
 
 func TestReviewInvalidProbabilitiesDefer(t *testing.T) {
 	for name, probs := range map[string]map[string]float64{
-		"above_one":       {"yes": 2, "no": -1},
-		"NaN_other_label": {"yes": 0.99, "no": math.NaN()},
-		"infinite":        {"yes": math.Inf(1), "no": 0},
-		"missing_no":      {"yes": 0.99},
-		"not_normalized":  {"yes": 0.99, "no": 0.99},
+		"above_one":       {"true": 2, "false": -1},
+		"NaN_other_label": {"true": 0.99, "false": math.NaN()},
+		"infinite":        {"true": math.Inf(1), "false": 0},
+		"missing_false":   {"true": 0.99},
+		"not_normalized":  {"true": 0.99, "false": 0.99},
 	} {
 		t.Run(name, func(t *testing.T) {
 			d := decide.DeciderFunc(func(context.Context, any, string, []decide.Question) ([]decide.Answer, error) {
@@ -41,7 +41,7 @@ func TestReviewPendingCallIdentifiesDecisionTarget(t *testing.T) {
 			t.Fatal(err)
 		}
 		requests = append(requests, string(raw))
-		return []decide.Answer{{ID: "allow", Probabilities: map[string]float64{"yes": 0.99, "no": 0.01}}}, nil
+		return []decide.Answer{{ID: "allow", Probabilities: map[string]float64{"true": 0.99, "false": 0.01}}}, nil
 	})
 	history := poo.NewHistoryView([]poo.Message{poo.NewTextMessage(poo.RoleUser, "clean build artifacts")}, nil, nil)
 	a := permissive.New(d, permissive.Options{})

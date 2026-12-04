@@ -34,7 +34,10 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
         "{\"from\":\"ci\",\"text\":\"uncertain\"}",
         "{\"text\":\"unavailable\"}",
         "{\"text\":\"required check failed\"}",
-        "{\"text\":\"bad mass\"}",
+        "{\"text\":\"bad confidence\"}",
+        "{\"text\":\"mass uncertain\"}",
+        "{\"text\":\"mass beats confidence\"}",
+        "{\"text\":\"mass sure\"}",
         "{\"text\":\"slow\"}",
         "{\"text\":\"` + strings.Repeat("x", 8300) + `\"}"],
       "on_idle": "wake",
@@ -68,16 +71,36 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 			if fields["from"] != "ci" {
 				t.Errorf("filter got sender %q, want ci", fields["from"])
 			}
-			mass := 0.6
-			answer.LabelMass = &mass
+			confidence := 0.6
+			answer.Confidence = &confidence
 		case "unavailable":
 			return nil, decide.ErrDeferred
 		case "required check failed":
 			no = 0.01
-		case "bad mass":
-			// A mass outside [0, 1] is not scaled onto the probability:
-			// the message delivers, and the answer's no stays 0.94.
-			mass := 1.5
+		case "bad confidence":
+			// A confidence outside [0, 1] is not scaled onto the
+			// probability: the message delivers, and the answer's no
+			// stays 0.94.
+			confidence := 1.5
+			answer.Confidence = &confidence
+		case "mass uncertain":
+			// A label mass of 0.6 scales the 0.94 no to 0.564, under the
+			// filter's 0.9, so the message delivers. The unscaled 0.94
+			// would have dropped it.
+			mass := 0.6
+			answer.LabelMass = &mass
+		case "mass beats confidence":
+			// A System One answer reports the mass; the confidence is the
+			// endpoint's separate self-report and does not stand in for
+			// it. The 0.94 times 0.6 is 0.564, so the message delivers
+			// even though a full confidence would have dropped it.
+			mass, confidence := 0.6, 1.0
+			answer.LabelMass = &mass
+			answer.Confidence = &confidence
+		case "mass sure":
+			// A mass of 0.99 leaves the 0.94 no at 0.93, past the 0.9, so
+			// the message is dropped: the mass scales, it does not veto.
+			mass := 0.99
 			answer.LabelMass = &mass
 		case "slow":
 			// A decider that hangs must not stall the feed: the filter's
@@ -87,7 +110,7 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 		default:
 			t.Errorf("unexpected message: %q", fields["text"])
 		}
-		answer.Probabilities = map[string]float64{"no": no, "yes": 1 - no}
+		answer.Probabilities = map[string]float64{"false": no, "true": 1 - no}
 		return []decide.Answer{answer}, nil
 	})
 	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, model))
@@ -125,14 +148,17 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 		`<feed name="inbox" from="ci">uncertain</feed>`,
 		`<feed name="inbox">unavailable</feed>`,
 		`<feed name="inbox">required check failed</feed>`,
-		`<feed name="inbox">bad mass</feed>`,
+		`<feed name="inbox">bad confidence</feed>`,
+		`<feed name="inbox">mass uncertain</feed>`,
+		`<feed name="inbox">mass beats confidence</feed>`,
 		`<feed name="inbox">slow</feed>`,
 		`<feed name="inbox">` + strings.Repeat("x", 8300) + `</feed>`,
 	}
-	// The oversized message never reaches the decider, so the six
-	// decisions are the six the filter asked about.
-	if len(queued) != len(want) || decisions != 6 {
-		t.Fatalf("queued %d inputs and recorded %d decisions; want %d inputs and 6 decisions", len(queued), decisions, len(want))
+	// The oversized message never reaches the decider, so the nine
+	// decisions are the nine the filter asked about. "mass sure" is the
+	// one message the label mass alone drops.
+	if len(queued) != len(want) || decisions != 9 {
+		t.Fatalf("queued %d inputs and recorded %d decisions; want %d inputs and 9 decisions", len(queued), decisions, len(want))
 	}
 	for i := range want {
 		if queued[i] != want[i] {
@@ -204,7 +230,7 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 		if fields["text"] == "routine" {
 			no = 0.99
 		}
-		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"no": no, "yes": 1 - no}}
+		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"false": no, "true": 1 - no}}
 		return []decide.Answer{answer}, nil
 	})
 	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, model))

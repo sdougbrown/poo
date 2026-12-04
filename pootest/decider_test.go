@@ -18,12 +18,12 @@ import (
 func TestTheStubDeciderAnswersEveryQuestion(t *testing.T) {
 	d := pootest.NewStubDecider(0.7)
 	questions := []decide.Question{
-		{ID: "q1", Instructions: "is it a bug?", Kind: decide.Bool{True: "yes", False: "no"}},
+		{ID: "q1", Instructions: "is it a bug?", Kind: decide.Predicate{True: "yes", False: "no"}},
 		{
 			ID:           "q2",
 			Instructions: "which one?",
-			Kind: decide.Choice{Options: []decide.Option{
-				{Name: "a"}, {Name: "b"}, {Name: "c"},
+			Kind: decide.Choice{Choices: []decide.ChoiceOption{
+				{Value: "a"}, {Value: "b"}, {Value: "c"},
 			}},
 		},
 	}
@@ -38,8 +38,8 @@ func TestTheStubDeciderAnswersEveryQuestion(t *testing.T) {
 	if err := decide.ValidateAnswers(questions, answers); err != nil {
 		t.Errorf("the answers do not validate: %v", err)
 	}
-	if answers[0].Probabilities["yes"] != 0.7 {
-		t.Errorf("the bool's yes probability is %v, want 0.7", answers[0].Probabilities["yes"])
+	if answers[0].Probabilities["true"] != 0.7 {
+		t.Errorf("the predicate's true probability is %v, want 0.7", answers[0].Probabilities["true"])
 	}
 	if d.Calls() != 1 {
 		t.Errorf("the decider served %d calls, want 1", d.Calls())
@@ -69,7 +69,7 @@ func TestTheRecordingDeciderWritesOneRecord(t *testing.T) {
 	recorder := decide.Recorded(inner, sink, "the caller")
 
 	questions := []decide.Question{
-		{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "yes", False: "no"}},
+		{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "yes", False: "no"}},
 	}
 	if _, err := recorder.Decide(context.Background(), "the state", "the instructions", questions); err != nil {
 		t.Fatalf("deciding: %v", err)
@@ -160,8 +160,8 @@ func TestTheStubDeciderNamesItsChoice(t *testing.T) {
 	d := pootest.NewStubDecider(0.5)
 	d.SetChoice("b")
 	questions := []decide.Question{
-		{ID: "q1", Instructions: "which?", Kind: decide.Choice{Options: []decide.Option{
-			{Name: "a"}, {Name: "b"},
+		{ID: "q1", Instructions: "which?", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "a"}, {Value: "b"},
 		}}},
 	}
 
@@ -216,8 +216,8 @@ func TestTheScriptedCompactorForksTheCallItIsGiven(t *testing.T) {
 func TestTheStubDeciderAnswersASingleOptionChoice(t *testing.T) {
 	d := pootest.NewStubDecider(0.5)
 	questions := []decide.Question{
-		{ID: "q1", Instructions: "which?", Kind: decide.Choice{Options: []decide.Option{
-			{Name: "only"},
+		{ID: "q1", Instructions: "which?", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "only"},
 		}}},
 	}
 

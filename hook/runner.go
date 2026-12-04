@@ -377,20 +377,21 @@ func answerFor(question decide.Question, answers []decide.Answer) (decide.Answer
 // branchOf routes one answer to its branch.
 //
 // The answer's best key is the argmax of its probabilities, scaled by the
-// label mass when the endpoint reports one. A tie, a key no branch
+// reliability the answer carries: the transport's label mass when it
+// reports one, and its confidence otherwise. A tie, a key no branch
 // covers, or a score under the branch's threshold is no branch the hook
-// may act on, so the answer is uncertain rather than a decision. A label
-// mass outside [0, 1] is not a distribution the hook can read, so that is
-// an error.
+// may act on, so the answer is uncertain rather than a decision. A
+// reliability outside [0, 1] is not a distribution the hook can read, so
+// that is an error.
 func branchOf(step CompiledStep, question decide.Question, answer decide.Answer) (CompiledBranch, failureKind, error) {
-	mass := 1.0
-	if answer.LabelMass != nil {
-		mass = *answer.LabelMass
-		if math.IsNaN(mass) || mass < 0 || mass > 1 {
-			return CompiledBranch{}, failureError, fmt.Errorf("the answer to %q carries the label mass %v, which is outside [0, 1]", question.ID, mass)
+	reliability := 1.0
+	if reported := answer.Reliability(); reported != nil {
+		reliability = *reported
+		if math.IsNaN(reliability) || reliability < 0 || reliability > 1 {
+			return CompiledBranch{}, failureError, fmt.Errorf("the answer to %q carries the reliability %v, which is outside [0, 1]", question.ID, reliability)
 		}
 	}
-	best, score, tied := bestKey(question.Keys(), answer.Probabilities, mass)
+	best, score, tied := bestKey(question.Keys(), answer.Probabilities, reliability)
 	switch {
 	case best == "":
 		return CompiledBranch{}, failureError, fmt.Errorf("the question %q has no answer key", question.ID)
@@ -412,10 +413,10 @@ func branchOf(step CompiledStep, question decide.Question, answer decide.Answer)
 // The key is empty when there is none, and tied reports that two keys
 // hold the same best score: an answer that cannot say which of two
 // answers it gave is no decision.
-func bestKey(keys []string, probabilities map[string]float64, mass float64) (key string, score float64, tied bool) {
+func bestKey(keys []string, probabilities map[string]float64, reliability float64) (key string, score float64, tied bool) {
 	score = math.Inf(-1)
 	for _, candidate := range keys {
-		scaled := probabilities[candidate] * mass
+		scaled := probabilities[candidate] * reliability
 		switch {
 		case scaled > score:
 			key, score, tied = candidate, scaled, false

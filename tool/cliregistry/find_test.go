@@ -46,7 +46,7 @@ func (s *searcher) Decide(ctx context.Context, state any, instructions string, q
 		}
 		answers = append(answers, decide.Answer{
 			ID:            q.ID,
-			Probabilities: map[string]float64{"yes": p, "no": 1 - p},
+			Probabilities: map[string]float64{"true": p, "false": 1 - p},
 		})
 	}
 	return answers, nil
@@ -82,7 +82,7 @@ func newSystemOneServer(t *testing.T) *systemOneServer {
 		for id := range req.Questions {
 			p := indexProbability(id)
 			answers[id] = map[string]any{
-				"probabilities": map[string]float64{"yes": p, "no": 1 - p},
+				"probabilities": map[string]float64{"true": p, "false": 1 - p},
 			}
 		}
 		body, _ := json.Marshal(map[string]any{
@@ -238,7 +238,7 @@ func malformedDecider(kind string) decide.Decider {
 	return decide.DeciderFunc(func(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
 		answers := make([]decide.Answer, 0, len(qs))
 		for _, q := range qs {
-			answers = append(answers, decide.Answer{ID: q.ID, Probabilities: map[string]float64{"yes": 0.5, "no": 0.5}})
+			answers = append(answers, decide.Answer{ID: q.ID, Probabilities: map[string]float64{"true": 0.5, "false": 0.5}})
 		}
 		if len(answers) == 0 {
 			return answers, nil
@@ -249,7 +249,7 @@ func malformedDecider(kind string) decide.Decider {
 		case "duplicate":
 			answers[len(answers)-1] = answers[0]
 		case "bad-distribution":
-			answers[0].Probabilities = map[string]float64{"yes": 0.9, "no": 0.9}
+			answers[0].Probabilities = map[string]float64{"true": 0.9, "false": 0.9}
 		}
 		return answers, nil
 	})
@@ -669,7 +669,7 @@ func (d *countingDecider) Decide(_ context.Context, _ any, _ string, questions [
 	d.questions = append(d.questions, questions...)
 	answers := make([]decide.Answer, 0, len(questions))
 	for _, question := range questions {
-		answers = append(answers, decide.Answer{ID: question.ID, Probabilities: map[string]float64{"yes": 0.5, "no": 0.5}})
+		answers = append(answers, decide.Answer{ID: question.ID, Probabilities: map[string]float64{"true": 0.5, "false": 0.5}})
 	}
 	return answers, nil
 }
@@ -698,7 +698,7 @@ func TestARepeatedToolNameKeepsItsOwnQuestion(t *testing.T) {
 		qs = questions
 		answers := make([]decide.Answer, 0, len(questions))
 		for _, q := range questions {
-			answers = append(answers, decide.Answer{ID: q.ID, Probabilities: map[string]float64{"yes": 0.9, "no": 0.1}})
+			answers = append(answers, decide.Answer{ID: q.ID, Probabilities: map[string]float64{"true": 0.9, "false": 0.1}})
 		}
 		return answers, nil
 	})

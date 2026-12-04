@@ -822,3 +822,51 @@ type DecisionRecord struct {
 	// At is the RFC 3339 time of the call, in UTC.
 	At string `json:"at"`
 }
+
+// UnmarshalJSON decodes a decision record and pairs its answers with
+// the questions they were written against.
+//
+// A record written before the vocabulary followed OpenAI's Decisions
+// spec answers its bool questions with yes and no. The question decode
+// reads the retired kind as a predicate, so the answer is remapped to
+// the keys the predicate answers by; a choice question keeps its own
+// keys, because a choice may legitimately be named yes or no.
+func (r *DecisionRecord) UnmarshalJSON(data []byte) error {
+	type decisionRecord DecisionRecord
+	var raw decisionRecord
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	*r = DecisionRecord(raw)
+	legacy := map[string]bool{}
+	for _, q := range r.Questions {
+		if q.IsLegacyBool() {
+			legacy[q.ID] = true
+		}
+	}
+	if len(legacy) == 0 {
+		return nil
+	}
+	for i, a := range r.Answers {
+		if !legacy[a.ID] {
+			continue
+		}
+		_, hasYes := a.Probabilities["yes"]
+		_, hasNo := a.Probabilities["no"]
+		if hasYes || hasNo {
+			out := make(map[string]float64, len(a.Probabilities))
+			for k, v := range a.Probabilities {
+				switch k {
+				case "yes":
+					out["true"] = v
+				case "no":
+					out["false"] = v
+				default:
+					out[k] = v
+				}
+			}
+			r.Answers[i].Probabilities = out
+		}
+	}
+	return nil
+}

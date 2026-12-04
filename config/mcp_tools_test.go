@@ -988,11 +988,11 @@ func TestAHandleOfTheInterfaceAloneIsListedAndDispatchable(t *testing.T) {
 // entry it was asked about.
 type yesDecider struct{}
 
-// Decide answers yes to every question.
+// Decide answers true to every question.
 func (yesDecider) Decide(_ context.Context, _ any, _ string, questions []decide.Question) ([]decide.Answer, error) {
 	answers := make([]decide.Answer, 0, len(questions))
 	for _, question := range questions {
-		answers = append(answers, decide.Answer{ID: question.ID, Probabilities: map[string]float64{"yes": 0.9, "no": 0.1}})
+		answers = append(answers, decide.Answer{ID: question.ID, Probabilities: map[string]float64{"true": 0.9, "false": 0.1}})
 	}
 	return answers, nil
 }

@@ -66,7 +66,7 @@ func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.
 		questions := []decide.Question{{
 			ID:           "feed:" + name,
 			Instructions: filter.Question,
-			Kind:         decide.Bool{True: "deliver the message", False: "do not deliver the message"},
+			Kind:         decide.Predicate{True: "deliver the message", False: "do not deliver the message"},
 		}}
 		// A message that carries an image is still asked about its
 		// text, and the picture rides the answer. A message whose
@@ -96,12 +96,17 @@ func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.
 		}
 		if err == nil && len(answers) == 1 && decide.ValidateAnswers(questions, answers) == nil {
 			answer := answers[0]
-			p := answer.Probabilities["no"]
-			if mass := answer.LabelMass; mass != nil {
-				if !(*mass >= 0 && *mass <= 1) {
+			p := answer.Probabilities["false"]
+			// The answer is scaled by the reliability it carries: the
+			// transport's label mass when it reports one, and the
+			// endpoint's confidence otherwise. A reliability outside
+			// [0, 1] is not one the filter can scale by, so the message
+			// delivers.
+			if reliability := answer.Reliability(); reliability != nil {
+				if !(*reliability >= 0 && *reliability <= 1) {
 					return io.Emit(from, text, image, data)
 				}
-				p *= *mass
+				p *= *reliability
 			}
 			if p >= filter.MinNoProbability {
 				return nil

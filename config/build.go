@@ -4716,9 +4716,12 @@ func (r *Runtime) DeciderFor(name string) (poo.ModelInfo, decide.Decider, error)
 
 // newDecider builds the decider for a model.
 //
-// The decider asks the model over the systemone endpoint, and the
-// model has to serve that operation: a model that cannot answer a
-// question is not a decider.
+// The decider asks the model over the transport the model's operations
+// name: the systemone endpoint for a model that serves that operation,
+// and OpenAI's decisions endpoint for a model that serves that one. A
+// model that serves both is asked over systemone, which is the
+// transport every decider endpoint has answered. A model that serves
+// neither cannot answer a question, and is refused by name.
 func (r *Runtime) newDecider(model poo.ModelInfo) (decide.Decider, error) {
 	// The Codex provider serves chat turns only, so a decider built for it would
 	// ask an endpoint a question it does not answer. The settings failure names
@@ -4734,6 +4737,26 @@ func (r *Runtime) newDecider(model poo.ModelInfo) (decide.Decider, error) {
 	timeout := time.Duration(0)
 	if r.Settings.Decider.TimeoutMS != nil {
 		timeout = time.Duration(*r.Settings.Decider.TimeoutMS) * time.Millisecond
+	}
+	if !model.HasOp(poo.OpSystemOne) {
+		if model.HasOp(poo.OpDecisions) {
+			decider, err := openai.NewDecisionsDeciderFor(model, openai.DecisionsConfig{
+				APIKey:     r.EndpointKey(model),
+				Timeout:    timeout,
+				HTTPClient: r.httpClient,
+				UserAgent:  r.Build.UserAgent(),
+			})
+			if err != nil {
+				return nil, fmt.Errorf("config: %w", err)
+			}
+			return decider, nil
+		}
+		return nil, &Error{
+			Code:  CodeUnsupported,
+			Field: "roles.decider",
+			Message: fmt.Sprintf("the model %q serves neither the %q nor the %q operation",
+				model.Name, poo.OpSystemOne, poo.OpDecisions),
+		}
 	}
 	// The endpoint declares how a decision call's instructions ride: a
 	// request-level field, or folded into the questions.
