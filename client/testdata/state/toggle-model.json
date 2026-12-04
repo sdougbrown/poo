@@ -20,16 +20,30 @@
       "reasoning_mode": "toggle",
       "context_limit": 65536
     },
-    "context": { "input_tokens": 8192, "limit": 65536 },
-    "usage": { "input": 8192, "output": 1600, "cache_read": 4096 },
-    "last_request": { "input": 8192, "cache_read": 4096 },
+    "context": {
+      "input_tokens": 8192,
+      "limit": 65536
+    },
+    "usage": {
+      "input": 8192,
+      "output": 1600,
+      "cache_read": 4096
+    },
+    "last_request": {
+      "input": 8192,
+      "cache_read": 4096
+    },
     "rev": 9,
-    "cwd": "/home/me/Code/poo",
     "catalog": {
-      "local-thinker": { "reasoning_mode": "toggle" }
+      "local-thinker": {
+        "reasoning_mode": "toggle"
+      }
     }
   },
-  "expect": { "cache_hit_rate": 0.5, "context_percent": 12.5 },
+  "expect": {
+    "cache_hit_rate": 0.5,
+    "context_percent": 12.5
+  },
   "conditions": {
     "prompt_available": true,
     "steer_available": false,

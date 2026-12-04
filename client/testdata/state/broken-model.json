@@ -8,7 +8,10 @@
       "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
     },
     "admission": "broken",
-    "run": { "id": "01jz9r5arun0000000000000ac", "phase": "pending" },
+    "run": {
+      "id": "01jz9r5arun0000000000000ac",
+      "phase": "pending"
+    },
     "model": {
       "chat": "qwen3-guard",
       "reasoning": "",
@@ -18,7 +21,6 @@
       "max_output": 4096
     },
     "rev": 73,
-    "cwd": "/home/me/Code/poo",
     "catalog": {
       "qwen3-guard": {
         "reasoning_mode": "none",
@@ -27,7 +29,10 @@
       }
     }
   },
-  "expect": { "cache_hit_rate": 0, "context_percent": 0 },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 0
+  },
   "conditions": {
     "prompt_available": false,
     "steer_available": false,

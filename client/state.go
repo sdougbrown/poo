@@ -18,14 +18,12 @@ import (
 // the connection listed once.
 //
 // The host assembles a State from a pulled snapshot and the facts it holds —
-// State{LiveState: snapshot, CWD: dir}, then ApplyGit and ApplyCatalog — and
-// derives everything it renders from the result.
+// State{LiveState: snapshot}, then ApplyGit and ApplyCatalog — and derives
+// everything it renders from the result.
 type State struct {
 	protocol.LiveState
-	// CWD is the directory the session's tools work in, as the client knows
-	// it.
-	CWD string `json:"cwd,omitempty"`
-	// Git is the repository state of CWD, and nil when the client has no
+	// Git is the repository state of the session's working directory — the
+	// snapshot's session.working_dir — and nil when the client has no
 	// repository to report.
 	Git *Git `json:"git,omitempty"`
 	// Catalog is what the connection's catalog says about each model, by the
@@ -47,13 +45,20 @@ type Git struct {
 	Unstaged  int `json:"unstaged,omitempty"`
 }
 
-// CatalogEntry is what a client needs about one model: how its reasoning is
-// controlled and how large a prompt it takes.
+// CatalogEntry is what a client needs about one model: what the session can
+// run it for, how its reasoning is controlled, and how large a prompt it
+// takes.
 //
 // The catalog answers what the session could run, where the snapshot's model
 // row answers what it runs now: a client offering another model, or a level
-// for it, reads the model it would switch to.
+// for it, reads the model it would switch to — and the switch is only legal
+// for a model that serves the chat operation, so the entry carries that
+// eligibility beside the limits a prompt needs.
 type CatalogEntry struct {
+	// Ops are the operations the model serves. A model that does not serve
+	// the chat operation is not a candidate for model.select: the server
+	// refuses the switch.
+	Ops []string `json:"ops,omitempty"`
 	// ReasoningMode is how the model's reasoning is controlled: none, toggle,
 	// effort or budget.
 	ReasoningMode string `json:"reasoning_mode,omitempty"`
@@ -63,6 +68,10 @@ type CatalogEntry struct {
 	// InputLimit is the largest prompt the endpoint accepts, and 0 when the
 	// context window is the only limit.
 	InputLimit int `json:"input_limit,omitempty"`
+	// ContextLimit is the model's context window, which bounds the prompt
+	// with the input limit: a prompt the model accepts still has to fit the
+	// window the endpoint serves it in.
+	ContextLimit int `json:"context_limit,omitempty"`
 }
 
 // ApplyGit sets the repository state the client read for the session's
@@ -85,9 +94,11 @@ func (s *State) ApplyCatalog(catalog protocol.ModelsResult) {
 	entries := make(map[string]CatalogEntry, len(catalog.Models))
 	for _, model := range catalog.Models {
 		entries[model.Name] = CatalogEntry{
+			Ops:             slices.Clone(model.Ops),
 			ReasoningMode:   model.ReasoningMode,
 			ReasoningLevels: slices.Clone(model.ReasoningLevels),
 			InputLimit:      model.InputLimit,
+			ContextLimit:    model.ContextLimit,
 		}
 	}
 	s.Catalog = entries
@@ -141,10 +152,9 @@ func (s State) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	own, err := json.Marshal(struct {
-		CWD     string                  `json:"cwd,omitempty"`
 		Git     *Git                    `json:"git,omitempty"`
 		Catalog map[string]CatalogEntry `json:"catalog,omitempty"`
-	}{CWD: s.CWD, Git: s.Git, Catalog: s.Catalog})
+	}{Git: s.Git, Catalog: s.Catalog})
 	if err != nil {
 		return nil, err
 	}

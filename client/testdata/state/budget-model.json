@@ -20,16 +20,30 @@
       "reasoning_mode": "budget",
       "context_limit": 128000
     },
-    "context": { "input_tokens": 8000, "limit": 128000 },
-    "usage": { "input": 8000, "output": 2000, "cache_read": 2000 },
-    "last_request": { "input": 8000, "cache_read": 2000 },
+    "context": {
+      "input_tokens": 8000,
+      "limit": 128000
+    },
+    "usage": {
+      "input": 8000,
+      "output": 2000,
+      "cache_read": 2000
+    },
+    "last_request": {
+      "input": 8000,
+      "cache_read": 2000
+    },
     "rev": 12,
-    "cwd": "/home/me/Code/poo",
     "catalog": {
-      "local-reasoner": { "reasoning_mode": "budget" }
+      "local-reasoner": {
+        "reasoning_mode": "budget"
+      }
     }
   },
-  "expect": { "cache_hit_rate": 0.25, "context_percent": 6.25 },
+  "expect": {
+    "cache_hit_rate": 0.25,
+    "context_percent": 6.25
+  },
   "conditions": {
     "prompt_available": true,
     "steer_available": false,

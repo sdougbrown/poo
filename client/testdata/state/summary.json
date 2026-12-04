@@ -8,7 +8,10 @@
       "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
     },
     "admission": "busy",
-    "run": { "id": "01jz9r5arun0000000000000ac", "phase": "reserved" },
+    "run": {
+      "id": "01jz9r5arun0000000000000ac",
+      "phase": "reserved"
+    },
     "model": {
       "chat": "deepseek-v4.1-flash",
       "reasoning": "medium",
@@ -17,7 +20,11 @@
       "input_limit": 180000,
       "max_output": 8192
     },
-    "context": { "input_tokens": 95000, "limit": 200000, "estimated": true },
+    "context": {
+      "input_tokens": 95000,
+      "limit": 200000,
+      "estimated": true
+    },
     "rev": 71,
     "counts": {
       "interrupted_runs": 0,
@@ -29,16 +36,22 @@
       "asides": 0
     },
     "truncated": true,
-    "cwd": "/home/me/Code/poo",
     "catalog": {
       "deepseek-v4.1-flash": {
         "reasoning_mode": "effort",
-        "reasoning_levels": ["low", "medium", "high"],
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ],
         "input_limit": 180000
       }
     }
   },
-  "expect": { "cache_hit_rate": 0, "context_percent": 47.5 },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 47.5
+  },
   "conditions": {
     "prompt_available": false,
     "steer_available": false,
@@ -47,6 +60,10 @@
     "jobs_running": false,
     "reasoning_settable": true,
     "reasoning_cyclable": true,
-    "reasoning_levels": ["low", "medium", "high"]
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
   }
 }

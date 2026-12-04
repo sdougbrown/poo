@@ -16,20 +16,32 @@
     "feeds": {
       "feed-avenor-1": {
         "name": "avenor",
-        "scope": { "repo": "poo" },
+        "scope": {
+          "repo": "poo"
+        },
         "kind": "state",
-        "target": ["view"],
+        "target": [
+          "view"
+        ],
         "status": "running",
         "attempt": 1,
-        "value": { "run": "a1b2c3", "state": "done", "step": "review" },
+        "value": {
+          "run": "a1b2c3",
+          "state": "done",
+          "step": "review"
+        },
         "value_rev": 7,
         "value_at": "2026-12-03T10:04:00Z"
       },
       "feed-avenor-2": {
         "name": "avenor",
-        "scope": { "repo": "daywatch" },
+        "scope": {
+          "repo": "daywatch"
+        },
         "kind": "state",
-        "target": ["view"],
+        "target": [
+          "view"
+        ],
         "status": "restarting",
         "attempt": 3,
         "restart_at": "2026-12-03T10:05:00Z",
@@ -39,22 +51,42 @@
     "model": {
       "chat": "deepseek-v4.1-flash",
       "reasoning_mode": "effort",
-      "reasoning_levels": ["low", "medium", "high"],
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "context_limit": 200000
     },
-    "context": { "input_tokens": 4000, "limit": 200000 },
-    "usage": { "input": 4000, "output": 800, "cache_read": 1000 },
-    "last_request": { "input": 4000, "cache_read": 1000 },
+    "context": {
+      "input_tokens": 4000,
+      "limit": 200000
+    },
+    "usage": {
+      "input": 4000,
+      "output": 800,
+      "cache_read": 1000
+    },
+    "last_request": {
+      "input": 4000,
+      "cache_read": 1000
+    },
     "rev": 24,
-    "cwd": "/home/me/Code/poo",
     "catalog": {
       "deepseek-v4.1-flash": {
         "reasoning_mode": "effort",
-        "reasoning_levels": ["low", "medium", "high"]
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
       }
     }
   },
-  "expect": { "cache_hit_rate": 0.25, "context_percent": 2 },
+  "expect": {
+    "cache_hit_rate": 0.25,
+    "context_percent": 2
+  },
   "conditions": {
     "prompt_available": true,
     "steer_available": false,
@@ -63,6 +95,10 @@
     "jobs_running": false,
     "reasoning_settable": true,
     "reasoning_cyclable": true,
-    "reasoning_levels": ["low", "medium", "high"]
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
   }
 }

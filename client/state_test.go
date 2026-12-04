@@ -194,12 +194,11 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 			Feeds:     map[string]protocol.LiveFeed{},
 			Rev:       3,
 		},
-		CWD: "/work",
 	}
 	git := Git{Branch: "main", Ahead: 2, Untracked: 1}
 	state.ApplyGit(git)
 	state.ApplyCatalog(protocol.ModelsResult{Models: []protocol.ModelInfo{
-		{Name: "chat-model", ReasoningMode: "effort", ReasoningLevels: []string{"low", "high"}, InputLimit: 24000},
+		{Name: "chat-model", ReasoningMode: "effort", ReasoningLevels: []string{"low", "high"}, InputLimit: 24000, ContextLimit: 200000},
 		{Name: "budget-model", ReasoningMode: "budget"},
 	}})
 
@@ -211,7 +210,7 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &document); err != nil {
 		t.Fatalf("decoding the state's document: %v", err)
 	}
-	for _, field := range []string{"session", "admission", "calls", "rev", "cwd", "git", "catalog"} {
+	for _, field := range []string{"session", "admission", "calls", "rev", "git", "catalog"} {
 		if _, ok := document[field]; !ok {
 			t.Errorf("the state's document has no %q:\n%s", field, encoded)
 		}
@@ -221,14 +220,14 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &back); err != nil {
 		t.Fatalf("decoding the state: %v", err)
 	}
-	if back.CWD != state.CWD {
-		t.Errorf("the working directory came back as %q, want %q", back.CWD, state.CWD)
+	if back.Session.WorkingDir != "/work" {
+		t.Errorf("the working directory came back as %q, want the snapshot's own", back.Session.WorkingDir)
 	}
 	if back.Git == nil || *back.Git != git {
 		t.Errorf("the repository came back as %+v, want %+v", back.Git, git)
 	}
 	if got := back.Catalog["chat-model"]; got.ReasoningMode != "effort" ||
-		len(got.ReasoningLevels) != 2 || got.InputLimit != 24000 {
+		len(got.ReasoningLevels) != 2 || got.InputLimit != 24000 || got.ContextLimit != 200000 {
 		t.Errorf("the chat model's catalog entry came back as %+v", got)
 	}
 	if got := back.Catalog["budget-model"]; got.ReasoningMode != "budget" || len(got.ReasoningLevels) != 0 {

@@ -25,22 +25,40 @@
     "model": {
       "chat": "deepseek-v4.1-flash",
       "reasoning_mode": "effort",
-      "reasoning_levels": ["low", "medium", "high"],
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "context_limit": 200000
     },
-    "context": { "limit": 200000 },
-    "usage": { "input": 9000, "output": 1200, "cache_read": 0 },
+    "context": {
+      "limit": 200000
+    },
+    "usage": {
+      "input": 9000,
+      "output": 1200,
+      "cache_read": 0
+    },
     "rev": 51,
-    "cwd": "/home/me/Code/poo",
-    "git": { "branch": "tui/2-state" },
+    "git": {
+      "branch": "tui/2-state"
+    },
     "catalog": {
       "deepseek-v4.1-flash": {
         "reasoning_mode": "effort",
-        "reasoning_levels": ["low", "medium", "high"]
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
       }
     }
   },
-  "expect": { "cache_hit_rate": 0, "context_percent": 0 },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 0
+  },
   "conditions": {
     "prompt_available": true,
     "steer_available": false,
@@ -49,6 +67,10 @@
     "jobs_running": false,
     "reasoning_settable": true,
     "reasoning_cyclable": true,
-    "reasoning_levels": ["low", "medium", "high"]
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
   }
 }

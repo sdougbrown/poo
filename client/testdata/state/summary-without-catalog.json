@@ -1,5 +1,5 @@
 {
-  "about": "a fitted summary snapshot taken before the listing landed: the catalog has no entry for the chat model, so the reasoning conditions fall back to the model row the summary preserved — the settable intent stays on instead of flapping off",
+  "about": "a fitted summary snapshot taken before the listing landed: the catalog has no entry for the chat model, so the reasoning conditions fall back to the model row the summary preserved \u2014 the settable intent stays on instead of flapping off",
   "state": {
     "session": {
       "id": "01jz9r4xbcdefghjkmnpqrstvw",
@@ -8,7 +8,10 @@
       "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
     },
     "admission": "open",
-    "run": { "id": "01jz9r5arun0000000000000ac", "phase": "active" },
+    "run": {
+      "id": "01jz9r5arun0000000000000ac",
+      "phase": "active"
+    },
     "model": {
       "chat": "deepseek-v4.1-flash",
       "reasoning": "high",
@@ -17,7 +20,11 @@
       "input_limit": 180000,
       "max_output": 8192
     },
-    "context": { "input_tokens": 12000, "limit": 200000, "estimated": true },
+    "context": {
+      "input_tokens": 12000,
+      "limit": 200000,
+      "estimated": true
+    },
     "rev": 70,
     "counts": {
       "interrupted_runs": 0,
@@ -28,10 +35,12 @@
       "feeds": 0,
       "asides": 0
     },
-    "truncated": true,
-    "cwd": "/home/me/Code/poo"
+    "truncated": true
   },
-  "expect": { "cache_hit_rate": 0, "context_percent": 6 },
+  "expect": {
+    "cache_hit_rate": 0,
+    "context_percent": 6
+  },
   "conditions": {
     "prompt_available": true,
     "steer_available": true,

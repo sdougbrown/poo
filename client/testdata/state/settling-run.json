@@ -8,11 +8,18 @@
       "records_dir": "/home/me/.local/share/poo/sessions/01jz9r4xbcdefghjkmnpqrstvw"
     },
     "admission": "busy",
-    "run": { "id": "01jz9r5arun0000000000000ab", "phase": "settling" },
+    "run": {
+      "id": "01jz9r5arun0000000000000ab",
+      "phase": "settling"
+    },
     "interrupted_runs": [],
     "asks": {},
     "calls": {
-      "call-bash-1": { "tool": "bash", "eligible": true, "live": false }
+      "call-bash-1": {
+        "tool": "bash",
+        "eligible": true,
+        "live": false
+      }
     },
     "jobs": {
       "job-bash-1": {
@@ -29,22 +36,42 @@
       "chat": "deepseek-v4.1-flash",
       "reasoning": "medium",
       "reasoning_mode": "effort",
-      "reasoning_levels": ["low", "medium", "high"],
+      "reasoning_levels": [
+        "low",
+        "medium",
+        "high"
+      ],
       "context_limit": 200000
     },
-    "context": { "input_tokens": 20000, "limit": 200000 },
-    "usage": { "input": 20000, "output": 4000, "cache_read": 15000 },
-    "last_request": { "input": 20000, "cache_read": 15000 },
+    "context": {
+      "input_tokens": 20000,
+      "limit": 200000
+    },
+    "usage": {
+      "input": 20000,
+      "output": 4000,
+      "cache_read": 15000
+    },
+    "last_request": {
+      "input": 20000,
+      "cache_read": 15000
+    },
     "rev": 38,
-    "cwd": "/home/me/Code/poo",
     "catalog": {
       "deepseek-v4.1-flash": {
         "reasoning_mode": "effort",
-        "reasoning_levels": ["low", "medium", "high"]
+        "reasoning_levels": [
+          "low",
+          "medium",
+          "high"
+        ]
       }
     }
   },
-  "expect": { "cache_hit_rate": 0.75, "context_percent": 10 },
+  "expect": {
+    "cache_hit_rate": 0.75,
+    "context_percent": 10
+  },
   "conditions": {
     "prompt_available": false,
     "steer_available": false,
@@ -53,6 +80,10 @@
     "jobs_running": true,
     "reasoning_settable": true,
     "reasoning_cyclable": true,
-    "reasoning_levels": ["low", "medium", "high"]
+    "reasoning_levels": [
+      "low",
+      "medium",
+      "high"
+    ]
   }
 }
