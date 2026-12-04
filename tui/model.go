@@ -489,15 +489,12 @@ func (m *model) applySnapshot(snapshot protocol.ViewSnapshot) {
 	})
 }
 
-// applyView folds one view update in, by generation and revision.
+// applyView folds one view update in, by generation and revision: the
+// ordering rule is the wire's own (ViewUpdate.NewerThan), the one the
+// connection's accumulator answers by too.
 func (m *model) applyView(update protocol.ViewUpdate) {
-	if m.view.seen {
-		if update.View < m.view.generation {
-			return
-		}
-		if update.View == m.view.generation && update.Rev <= m.view.rev {
-			return
-		}
+	if m.view.seen && !update.NewerThan(m.view.generation, m.view.rev) {
+		return
 	}
 	full := update.Full || !m.view.seen || update.View > m.view.generation
 	if full {
