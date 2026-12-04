@@ -142,14 +142,7 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 	return h.conn.Dispatch(method, routed)
 }
 
-// decodeArgs decodes an intent's arguments strictly: a field the intent does
-
 // unavailable is the refusal for an intent the state does not allow now.
 func unavailable(reason string) *protocol.Error {
 	return protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s", reason)
 }
-
-// newestBackgroundable returns the newest call that can move to the
-// background, and "" when none can.
-//
-// The newest is the core's rule: handles number in call order, so the

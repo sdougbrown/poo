@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // TestEveryIntentInTheBaseTableHasARoute covers the table's one rule: an
@@ -37,5 +38,47 @@ func TestEveryIntentInTheBaseTableHasARoute(t *testing.T) {
 		if _, ok := schema.Fields[intent]; !ok {
 			t.Errorf("the client routes %s, which the base table does not name", intent)
 		}
+	}
+}
+
+// TestReasoningReadsTheCatalogTheAvailabilityReads covers the level list a
+// reasoning intent judges by: the catalog's for the chat model when it
+// lists it, even when the snapshot's own model row carries none — the
+// fitted summaries drop the row, and the check must not no-op with it.
+func TestReasoningReadsTheCatalogTheAvailabilityReads(t *testing.T) {
+	state := State{LiveState: protocol.LiveState{
+		Session:   protocol.LiveSession{ID: "s1"},
+		Admission: "open",
+		Model:     protocol.LiveModel{Chat: "flash", Reasoning: "low"},
+	}}
+	state.ApplyCatalog(protocol.ModelsResult{Models: []protocol.ModelInfo{{
+		Name:            "flash",
+		Ops:             []string{"chat"},
+		ReasoningMode:   "effort",
+		ReasoningLevels: []string{"low", "high"},
+	}}})
+	r := Router{SessionID: "s1", State: state}
+
+	method, params, rerr := RouteIntent(r, "reasoning.set", []byte(`{"level":"high"}`))
+	if rerr != nil {
+		t.Fatalf("reasoning.set of a catalog level: %v", rerr)
+	}
+	if method != protocol.MethodSessionConfigure {
+		t.Errorf("reasoning.set routed %s", method)
+	}
+	configured := params.(protocol.ConfigureParams)
+	if configured.Reasoning != "high" {
+		t.Errorf("reasoning.set routed the level %q, want high", configured.Reasoning)
+	}
+
+	if _, _, rerr = RouteIntent(r, "reasoning.set", []byte(`{"level":"maximal"}`)); rerr == nil {
+		t.Error("reasoning.set of a level the catalog does not declare routed")
+	}
+
+	if _, params, rerr = RouteIntent(r, "reasoning.cycle", []byte(`{}`)); rerr != nil {
+		t.Fatalf("reasoning.cycle: %v", rerr)
+	}
+	if got := params.(protocol.ConfigureParams).Reasoning; got != "high" {
+		t.Errorf("reasoning.cycle climbed to %q, want high", got)
 	}
 }

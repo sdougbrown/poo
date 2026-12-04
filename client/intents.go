@@ -165,7 +165,12 @@ var intentRoutes = map[string]func(r Router, raw json.RawMessage) (string, any, 
 		if rerr := decodeArgs(raw, &args); rerr != nil {
 			return "", nil, rerr
 		}
-		levels := r.State.Model.ReasoningLevels
+		// The levels a level is set to are the ones the availability
+		// judge reads: the catalog's for the chat model when it lists
+		// it, the snapshot's own row when it does not — a fitted
+		// snapshot drops the row, and the check must not no-op with it.
+		entry, listed := r.State.Catalog[r.State.Model.Chat]
+		_, levels := reasoningOf(r.State, entry, listed)
 		if args.Level == "" || (len(levels) > 0 && !slices.ContainsFunc(levels, func(level string) bool { return strings.EqualFold(level, args.Level) })) {
 			return "", nil, argsInvalid("reasoning.set names %q, which is not one of the chat model's levels %v", args.Level, levels)
 		}
@@ -175,7 +180,9 @@ var intentRoutes = map[string]func(r Router, raw json.RawMessage) (string, any, 
 		if rerr := decodeArgs(raw, &struct{}{}); rerr != nil {
 			return "", nil, rerr
 		}
-		level, ok := NextReasoningLevel(r.State.Model.ReasoningLevels, r.State.Model.Reasoning, r.State.Model.ReasoningMode)
+		entry, listed := r.State.Catalog[r.State.Model.Chat]
+		mode, levels := reasoningOf(r.State, entry, listed)
+		level, ok := NextReasoningLevel(levels, r.State.Model.Reasoning, mode)
 		if !ok {
 			return "", nil, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable,
 				"the chat model has no levels to climb and no switch to flip")

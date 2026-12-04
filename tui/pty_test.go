@@ -163,8 +163,6 @@ func TestAPromptCycleOnATerminal(t *testing.T) {
 
 	// The frame shows the line that was sent, not only the request that
 	// carried it.
-	// The frame shows the line that was sent, not only the request that
-	// carried it.
 	term.waitDrawn(t, "hello from the terminal")
 
 	for i := 0; i < 5; i++ {
