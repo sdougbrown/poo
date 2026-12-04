@@ -22,6 +22,14 @@ import (
 // included; every failure a deferral; one request count for the call.
 // The policy lives here once, so a fix to it reaches both transports.
 
+// defaultDecisionBudget is the latency budget of one decision call.
+//
+// The budget covers the whole call, the split requests included: a call
+// that is split into three requests has one budget and not three. Both
+// transports' zero-value fallbacks take it, so the policy's default is
+// defined here once, beside the machinery that applies it.
+const defaultDecisionBudget = 1500 * time.Millisecond
+
 // decisionClient is what one decision transport supplies to the shared
 // machinery.
 type decisionClient interface {

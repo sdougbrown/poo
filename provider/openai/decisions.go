@@ -12,12 +12,6 @@ import (
 	"github.com/sdougbrown/poo/decide"
 )
 
-// DefaultDecisionsTimeout is the latency budget of one Decisions call.
-//
-// The budget covers the whole call, the split requests included: a call
-// that is split into three requests has one budget and not three.
-const DefaultDecisionsTimeout = 1500 * time.Millisecond
-
 // DecisionsConfig configures the decisions decider.
 type DecisionsConfig struct {
 	// Endpoint is the endpoint's base, e.g. "https://api.openai.com/v1".
@@ -29,7 +23,7 @@ type DecisionsConfig struct {
 	// HTTPClient is the client to use. Nil means a default client.
 	HTTPClient *http.Client
 	// Timeout bounds one Decide call, the split requests included.
-	// Zero means DefaultDecisionsTimeout.
+	// Zero means the shared defaultDecisionBudget.
 	Timeout time.Duration
 	// UserAgent is what the client calls itself on the request. Empty
 	// sends none.
@@ -90,7 +84,7 @@ func (d *DecisionsDecider) Decide(ctx context.Context, state any, instructions s
 	}
 	budget := d.cfg.Timeout
 	if budget <= 0 {
-		budget = DefaultDecisionsTimeout
+		budget = defaultDecisionBudget
 	}
 	return d.caller.decide(ctx, d, state, instructions, qs, budget)
 }

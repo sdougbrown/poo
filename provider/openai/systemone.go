@@ -13,12 +13,6 @@ import (
 	"github.com/sdougbrown/poo/decide"
 )
 
-// DefaultDeciderTimeout is the latency budget of one decision call.
-//
-// The budget covers the whole call, the split requests included: a call
-// that is split into three requests has one budget and not three.
-const DefaultDeciderTimeout = 1500 * time.Millisecond
-
 // SystemOneConfig configures the systemone decider.
 type SystemOneConfig struct {
 	// Endpoint is the endpoint's base, e.g. "http://localhost:8000/v1".
@@ -30,7 +24,7 @@ type SystemOneConfig struct {
 	// HTTPClient is the client to use. Nil means a default client.
 	HTTPClient *http.Client
 	// Timeout bounds one Decide call, the split requests included.
-	// Zero means DefaultDeciderTimeout.
+	// Zero means the shared defaultDecisionBudget.
 	Timeout time.Duration
 	// UserAgent is what the client calls itself on the request. A gateway
 	// that watches its traffic asks each client to name itself, and a
@@ -95,7 +89,7 @@ func NewSystemOneDeciderFor(model poo.ModelInfo, cfg SystemOneConfig) (*SystemOn
 func (d *SystemOneDecider) Decide(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
 	budget := d.cfg.Timeout
 	if budget <= 0 {
-		budget = DefaultDeciderTimeout
+		budget = defaultDecisionBudget
 	}
 	return d.caller.decide(ctx, d, state, instructions, qs, budget)
 }
