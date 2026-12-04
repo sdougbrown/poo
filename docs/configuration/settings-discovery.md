@@ -125,3 +125,7 @@ When optional companion keys are omitted, poo checks beside the settings file or
 | `auth_file` / `pi_auth_file` | Uses `auth.yaml` or `auth.json` beside the loaded `models_file`, or `auth.yaml` (falling back to legacy `auth.json`) in the user config directory. On macOS, an existing `~/.config/poo/auth.yaml` (or `auth.json`) stands in when the native `~/Library/Application Support/poo/` file is absent. |
 | `cli_registry.defaults`, `feeds.defaults`, `mcp.defaults` | Enabled (`true`) by default; loads `cli-registry/`, `feeds/`, and `mcp/` from the user config directory (with `~/.config/poo/` fallback on macOS). |
 | `session.user_prompt` | Reads `AGENTS.md` from the native user config directory (`~/Library/Application Support/poo` on macOS). |
+
+### UI Plugin Discovery
+
+The view host reads `*.star` UI plugins from `ui/` in the user config directory, at host start. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, with `~/.config/poo/ui/` as the fallback and the native directory on macOS. The directory, its builtins, and the faults a plugin can take are covered in [UI Plugins](/capabilities/ui-plugins).

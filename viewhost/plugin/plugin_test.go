@@ -141,6 +141,101 @@ func TestATimerRunsWhileItsConditionHolds(t *testing.T) {
 	}
 }
 
+// TestTheUiCarriesEveryFieldItDeclares covers the contract boundary's field
+// mapping: a plugin reads the jobs dict, the results list, the model, the
+// context percent, the revision, the admission, the run and the height over
+// a state that populates them, and the render says what the projection
+// served — a defect in the mapping would read wrong data here.
+func TestTheUiCarriesEveryFieldItDeclares(t *testing.T) {
+	state := footerState()
+	state.Jobs = map[string]protocol.LiveJob{
+		"b1": {Tool: "bash", Status: "running", StartedAt: "2026-12-04T12:00:00Z"},
+		"b2": {Tool: "fetch", Status: "done", StartedAt: "2026-12-04T12:00:01Z"},
+	}
+	state.Results = map[string]protocol.LiveResult{
+		"r1": {OriginKind: "job", Origin: "b1", State: "delivered"},
+	}
+	state.Model = protocol.LiveModel{Chat: "glm-flash", ContextLimit: 200000}
+	state.Rev = 41
+	set := loadFiles(t, testLimits, map[string]string{
+		"10-fields.star": `
+plugin(name = "fields")
+
+def left(self, ui):
+    return [line([seg(
+        " jobs " + str(len(ui.jobs)) +
+        " j1 " + ui.jobs["b1"].tool + ":" + ui.jobs["b1"].status +
+        " results " + str(len(ui.results)) + ":" + ui.results[0].state +
+        " model " + ui.model.chat + " lim " + str(ui.model.context_limit) +
+        " pct " + str(ui.context.percent) +
+        " rev " + str(ui.rev) +
+        " adm " + ui.admission +
+        " run " + str(ui.run.active) + ":" + ui.run.id +
+        " h " + str(ui.height) + " "
+    )])]
+
+slot("footer.left", left)
+`,
+	})
+	s := set.Session()
+	slots, diags := s.Render(plugin.View{State: state, Width: 120, Height: 40})
+	if len(diags) != 0 {
+		t.Fatalf("the diagnostics are %+v, want none", diags)
+	}
+	got := text(slots["footer.left"])
+	for _, want := range []string{
+		" jobs 2 ",
+		" j1 bash:running ",
+		" results 1:delivered ",
+		" model glm-flash lim 200000 ",
+		" pct 0.0 ",
+		" rev 41 ",
+		" adm open ",
+		" run False:",
+		" h 40 ",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the fields render is %q, want it to carry %q", got, want)
+		}
+	}
+}
+
+// TestARenderPastTheWallClockFaultsThePlugin covers the wall limit: a call
+// the step budget cannot stop — a render counting past it — is cancelled by
+// the backstop, and the diagnostic names the limit the call ran past.
+func TestARenderPastTheWallClockFaultsThePlugin(t *testing.T) {
+	limits := plugin.Limits{Steps: 1 << 30, Wall: 20 * time.Millisecond}
+	set := loadFiles(t, limits, map[string]string{
+		"10-count.star": `
+plugin(name = "count")
+
+def left(self, ui):
+    n = 0
+    for i in range(100000000):
+        n = n + i
+    return [line([seg(" n " + str(n) + " ")])]
+
+slot("footer.left", left)
+`,
+	})
+	s := set.Session()
+	view := plugin.View{State: footerState(), Width: 120}
+	slots, diags := s.Render(view)
+	if len(diags) != 1 {
+		t.Fatalf("the diagnostics are %+v, want one for the render the backstop cancelled", diags)
+	}
+	if !strings.Contains(diags[0].Message, "ran past its") || !strings.Contains(diags[0].Message, "limit") {
+		t.Errorf("the diagnostic is %+v, want the wall limit's message", diags[0])
+	}
+	if got := text(slots["footer.left"]); got != "" {
+		t.Errorf("footer.left is %q, want the faulted plugin's empty slot", got)
+	}
+	// A faulted plugin stays faulted: the next render runs nothing.
+	if _, diags := s.Render(view); len(diags) != 1 {
+		t.Errorf("the second render produced %+v, want the same one fault", diags)
+	}
+}
+
 // TestAPublishBeyondItsQuotaFaultsThePlugin covers the published keys'
 // quota: a plugin that publishes a fresh key on every handler call runs
 // until it holds the quota, then faults — its intent turns unavailable, its

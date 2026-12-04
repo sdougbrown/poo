@@ -1,0 +1,75 @@
+---
+title: UI Plugins
+description: Customize the TUI's chrome with Starlark files that render slots, publish values, and declare intents.
+---
+
+# UI Plugins
+
+The view host renders built-in chrome: a footer with the model, tokens, context, repository and job state. UI plugins let you change that chrome without changing poo. You write Starlark files in the `ui` directory of poo's user config, and the view host loads them when `poo serve` starts.
+
+## Where plugins live
+
+The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`. It loads the files once at host start; editing a file takes effect the next time a serve starts. A file that fails to load is named in the view's diagnostics, and the other plugins still run.
+
+```text
+~/.config/poo/ui/
+  10-status.star
+  20-reader.star
+```
+
+## Builtins
+
+A plugin file declares its identity and what it contributes:
+
+| Builtin | What it does |
+|---|---|
+| `plugin(name, state)` | Names the plugin and declares the state keys its handlers may write. |
+| `slot(name, render)` | Renders one of the built-in chrome slots. The plugin's output replaces the built-in slot's. |
+| `every(interval, call, when)` | Runs a handler on an interval of at least 50 ms, only while a view is open and the condition `when` names holds. |
+| `publish(key, value)` | Shares a value other plugins read as `ui.pub["<plugin>.<key>"]`. |
+| `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
+| `bind(scope, key, ids)` | Binds a key to intents. The scope may be `global`; `overlay.ask` is refused. |
+| `command(title, intent, args)` | Adds a palette entry that runs an intent. |
+| `theme(**tokens)` | Sets theme tokens by name. |
+
+Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
+
+`intent`, `bind`, and `command` accept only intent ids the base table or a plugin declares, and never a protected intent. A violation fails the plugin's load.
+
+## Slots
+
+A slot is a named region of the chrome. The built-in slots are `footer.left` and `footer.right`. A plugin that renders a slot replaces the built-in chrome for it. This holds when the plugin faulted too: the slot renders empty, so the break is visible instead of hidden by a fallback.
+
+## What a plugin reads
+
+Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
+
+- `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, `ui.asks`, and `ui.feeds`, a projection of the live feeds by name.
+- `ui.model` and `ui.context` (including `percent`), `ui.usage`, `ui.rev`, `ui.admission`, `ui.width`, and `ui.height`.
+- `ui.pub`, the values plugins have published.
+
+The `ui` is the contract's boundary: rows that could carry a tool's arguments — an ask's summary, a result's payload — never cross it.
+
+## Timers and faults
+
+`every` schedules a handler on the projection's owner goroutine; no two plugin calls ever run concurrently. A call that exceeds its step or wall-clock limit, or that raises, faults the plugin for the session. A faulted plugin's slots render empty, its timers stop, and its intents turn unavailable with the reason; a diagnostic names the file and line. Other plugins keep running.
+
+A plugin holds at most 1024 published keys; one more faults it. Segment text passes through the same sanitizer the fullscreen client applies to everything it renders. A plugin cannot emit terminal escape sequences it did not mean to.
+
+## Example
+
+```python
+plugin(name = "status", state = {"phase": 0})
+
+def spin(self, ui):
+    self.phase = self.phase + 1
+
+every("100ms", spin, when = "run_active")
+
+def left(self, ui):
+    return [line([seg(" " + ui.cwd.base + " "), seg(" phase " + str(self.phase) + " ")])]
+
+slot("footer.left", left)
+```
+
+The state, published values, and timer schedule are per session: two sessions served by one host render the same plugins independently.

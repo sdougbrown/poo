@@ -79,6 +79,7 @@ export default defineConfig({
           { text: 'MCP Servers', link: '/capabilities/mcp-servers' },
           { text: 'Codemode', link: '/capabilities/codemode' },
           { text: 'Skills', link: '/capabilities/skills' },
+          { text: 'UI Plugins', link: '/capabilities/ui-plugins' },
           { text: 'Built-in Tools & Jobs', link: '/capabilities/tools-and-jobs' },
         ],
       },

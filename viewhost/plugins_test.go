@@ -85,6 +85,56 @@ func TestAPluginReplacesItsSlotsAndJoinsTheView(t *testing.T) {
 	}
 }
 
+// TestASessionHoldsItsOwnPluginState covers per-session isolation: the host
+// shares one plugin set across sessions, but each session's projection runs
+// its own Session — its own self, its own published values — so a second
+// session's chrome carries no trace of the first session's state, and state
+// the second writes stays out of the first's.
+func TestASessionHoldsItsOwnPluginState(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/footer", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	snapshot := th.open()
+
+	// The first session's plugins run: five clicks and one spinner tick.
+	for i := 0; i < 5; i++ {
+		if _, rerr := th.intent("plugin.status.click", `{"by":1}`); rerr != nil {
+			t.Fatalf("the plugin's intent answered %v", rerr)
+		}
+	}
+	th.src.publish(activeRun)
+	th.clock.advance(100 * time.Millisecond)
+	th.sync()
+	first := viewed(snapshot, th.conn.updates())
+	if got := slotText(first.Slots[slotFooterLeft]); !strings.Contains(got, "clicks 5 ") || !strings.Contains(got, "phase 1 ") {
+		t.Errorf("the first session's footer.left is %q, want five clicks and one phase", got)
+	}
+
+	// A second session renders the same plugins fresh.
+	th.host.sessionOpened("s2", newFakeSource(idleState()))
+	second, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s2", Width: 120, Height: 40})
+	if rerr != nil {
+		t.Fatalf("view/open s2: %v", rerr)
+	}
+	if got := slotText(second.Slots[slotFooterLeft]); !strings.Contains(got, "clicks 0 ") || !strings.Contains(got, "phase 0 ") {
+		t.Errorf("the second session's footer.left is %q, want the fresh state", got)
+	}
+	if got := slotText(second.Slots[slotFooterRight]); !strings.HasPrefix(got, " saw None ") {
+		t.Errorf("the second session's footer.right is %q, want nothing published", got)
+	}
+
+	// State the second session writes stays out of the first's.
+	if _, rerr := th.host.Intent(protocol.ViewIntentParams{SessionID: "s2", Intent: "plugin.status.click", Args: json.RawMessage(`{"by":2}`)}); rerr != nil {
+		t.Fatalf("the second session's intent answered %v", rerr)
+	}
+	reopened, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s1", Width: 120, Height: 40})
+	if rerr != nil {
+		t.Fatalf("view/open s1: %v", rerr)
+	}
+	if got := slotText(reopened.Slots[slotFooterLeft]); !strings.Contains(got, "clicks 5 ") {
+		t.Errorf("after the second session's intent the first's footer.left is %q, want five clicks still", got)
+	}
+}
+
 // TestAPluginThatFailsToLoadIsNamedInTheView covers a broken file: the view
 // names it in its diagnostics and renders the built-in chrome in its place.
 func TestAPluginThatFailsToLoadIsNamedInTheView(t *testing.T) {

@@ -30,6 +30,7 @@ Full concatenated documentation: https://poo.douggo.com/llms-full.txt
 - [MCP Servers](https://poo.douggo.com/capabilities/mcp-servers): Connect stdio Model Context Protocol servers, call their tools via call_mcp and find_tool, subscribe to resource feeds, and handle bounded auto-relaunch.
 - [Codemode](https://poo.douggo.com/capabilities/codemode): Execute model-written QuickJS or Starlark scripts through poo's nested-call seam with full permission and session-log enforcement.
 - [Skills](https://poo.douggo.com/capabilities/skills): Offer progressive-disclosure SKILL.md guidance directories without bloating the system prompt.
+- [UI Plugins](https://poo.douggo.com/capabilities/ui-plugins): Customize the TUI's chrome with Starlark files that render slots, publish values, and declare intents.
 - [Built-in Tools & Jobs](https://poo.douggo.com/capabilities/tools-and-jobs): Reference for poo's built-in tools and background jobs, including file access, Go navigation, and command execution.
 
 ## Safety & Operations
