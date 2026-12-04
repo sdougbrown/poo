@@ -1,0 +1,156 @@
+package client
+
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// State is one session as a client draws it: the wire's live-state snapshot
+// plus the few facts only a client knows.
+//
+// The snapshot is embedded, so a field the server publishes reads the same in
+// a State as it does on the wire, and a fitted snapshot keeps the shape the
+// server fit it to. The client adds what the server's state cannot carry: the
+// directory the session works in, the repository found there, and the catalog
+// the connection listed once.
+//
+// The host assembles a State from a pulled snapshot and the facts it holds —
+// State{LiveState: snapshot, CWD: dir}, then ApplyGit and ApplyCatalog — and
+// derives everything it renders from the result.
+type State struct {
+	protocol.LiveState
+	// CWD is the directory the session's tools work in, as the client knows
+	// it.
+	CWD string `json:"cwd,omitempty"`
+	// Git is the repository state of CWD, and nil when the client has no
+	// repository to report.
+	Git *Git `json:"git,omitempty"`
+	// Catalog is what the connection's catalog says about each model, by the
+	// name the wire uses.
+	Catalog map[string]CatalogEntry `json:"catalog,omitempty"`
+}
+
+// Git is the repository state a client shows beside the session.
+type Git struct {
+	// Branch is the checked-out branch, and empty for a detached head.
+	Branch string `json:"branch,omitempty"`
+	// Ahead and Behind count the commits the branch is from its upstream.
+	Ahead  int `json:"ahead,omitempty"`
+	Behind int `json:"behind,omitempty"`
+	// Untracked, Staged and Unstaged count the worktree's paths in each
+	// state.
+	Untracked int `json:"untracked,omitempty"`
+	Staged    int `json:"staged,omitempty"`
+	Unstaged  int `json:"unstaged,omitempty"`
+}
+
+// CatalogEntry is what a client needs about one model: how its reasoning is
+// controlled and how large a prompt it takes.
+//
+// The catalog answers what the session could run, where the snapshot's model
+// row answers what it runs now: a client offering another model, or a level
+// for it, reads the model it would switch to.
+type CatalogEntry struct {
+	// ReasoningMode is how the model's reasoning is controlled: none, toggle,
+	// effort or budget.
+	ReasoningMode string `json:"reasoning_mode,omitempty"`
+	// ReasoningLevels are the levels the model accepts, lowest first, and
+	// empty for a model its control alone sets.
+	ReasoningLevels []string `json:"reasoning_levels,omitempty"`
+	// InputLimit is the largest prompt the endpoint accepts, and 0 when the
+	// context window is the only limit.
+	InputLimit int `json:"input_limit,omitempty"`
+}
+
+// ApplyGit sets the repository state the client read for the session's
+// directory.
+//
+// A client with no repository to report leaves State.Git nil rather than
+// applying an empty Git: no repository and a clean one are different answers,
+// and a client draws them differently.
+func (s *State) ApplyGit(git Git) {
+	s.Git = &git
+}
+
+// ApplyCatalog folds a models/list result into the catalog.
+//
+// The catalog does not change during a session, so the connection lists it
+// once. A later listing replaces the earlier one, and the entries' level lists
+// are copied rather than shared with the result: the state outlives the answer
+// it was built from.
+func (s *State) ApplyCatalog(catalog protocol.ModelsResult) {
+	entries := make(map[string]CatalogEntry, len(catalog.Models))
+	for _, model := range catalog.Models {
+		entries[model.Name] = CatalogEntry{
+			ReasoningMode:   model.ReasoningMode,
+			ReasoningLevels: slices.Clone(model.ReasoningLevels),
+			InputLimit:      model.InputLimit,
+		}
+	}
+	s.Catalog = entries
+}
+
+// CacheHitRate is the share of the last main-run request's input the endpoint
+// served from its cache, from 0 to 1.
+//
+// The rate is the current run's, not the session's: the usage totals sum every
+// request the session has made, run, job and compaction alike, and a rate over
+// those totals would move with work the run in front of the user never sent.
+// The snapshot's last_request is the last main-run request's own report, which
+// is the one a rate describes.
+//
+// A state that has sent no request yet, or whose request reported no input,
+// answers 0: there is no share to take, and a client draws zero as a request
+// that read no cache rather than as an unknown.
+func (s State) CacheHitRate() float64 {
+	last := s.LastRequest
+	if last == nil || last.Input == nil || last.CacheRead == nil || *last.Input <= 0 {
+		return 0
+	}
+	return float64(*last.CacheRead) / float64(*last.Input)
+}
+
+// ContextPercent is how full the session's context is, from 0 to 100.
+//
+// The count is the current run's, like the cache rate: the input the last
+// main-run request reported, over the largest prompt the session may send. A
+// state with no report yet, or with no limit to measure against, answers 0.
+func (s State) ContextPercent() float64 {
+	if s.Context.InputTokens == nil || s.Context.Limit <= 0 {
+		return 0
+	}
+	return 100 * float64(*s.Context.InputTokens) / float64(s.Context.Limit)
+}
+
+// MarshalJSON encodes a State as the snapshot's own document plus the
+// client-only fields.
+//
+// The embedded snapshot carries a MarshalJSON of its own, to encode the fitted
+// form Fit measured, and an embedded method is promoted: without this one a
+// State would encode as the wire document and drop what only the client knows.
+func (s State) MarshalJSON() ([]byte, error) {
+	snapshot, err := json.Marshal(s.LiveState)
+	if err != nil {
+		return nil, err
+	}
+	own, err := json.Marshal(struct {
+		CWD     string                  `json:"cwd,omitempty"`
+		Git     *Git                    `json:"git,omitempty"`
+		Catalog map[string]CatalogEntry `json:"catalog,omitempty"`
+	}{CWD: s.CWD, Git: s.Git, Catalog: s.Catalog})
+	if err != nil {
+		return nil, err
+	}
+	document := map[string]json.RawMessage{}
+	for _, part := range [][]byte{snapshot, own} {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(part, &fields); err != nil {
+			return nil, err
+		}
+		maps.Copy(document, fields)
+	}
+	return json.Marshal(document)
+}
