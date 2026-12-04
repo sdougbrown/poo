@@ -22,6 +22,11 @@ func TestTheReasoningCycleClimbsOneRule(t *testing.T) {
 	if level, ok = NextReasoningLevel(nil, protocol.ReasoningLevelNames[0], protocol.ReasoningModeToggle); !ok || level != protocol.ReasoningLevelNames[1] {
 		t.Fatalf("a toggle model's cycle gave %q (ok=%v), want the named climb", level, ok)
 	}
+	// A session's level the model does not declare — "off" against a model
+	// that names no off — starts the climb from the lowest.
+	if level, ok = NextReasoningLevel([]string{"low", "high"}, "off", protocol.ReasoningModeEffort); !ok || level != "low" {
+		t.Fatalf("the cycle from an undeclared level gave %q (ok=%v), want low", level, ok)
+	}
 	if _, ok = NextReasoningLevel(nil, "", protocol.ReasoningModeBudget); ok {
 		t.Error("a budget model has a next level")
 	}
