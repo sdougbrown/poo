@@ -851,3 +851,33 @@ func TestTheFoldReachesEveryQuestionOfASplitCall(t *testing.T) {
 		}
 	}
 }
+
+// TestTheSystemOneDeciderBuildsANoulDistribution covers the branch that
+// builds a predicate answer's distribution from the noul field alone:
+// the distribution reads true as the noul probability and false as its
+// remainder. A key slip here would invert the verdict while still
+// validating, so the keys themselves are pinned.
+func TestTheSystemOneDeciderBuildsANoulDistribution(t *testing.T) {
+	srv := newSystemOneServer(t)
+	srv.answers["q1"] = map[string]any{
+		"noul": 0.7,
+	}
+	dec := srv.decider(t, 0)
+
+	answers, err := dec.Decide(context.Background(), "the state", "", []decide.Question{predicateQuestion("q1")})
+	if err != nil {
+		t.Fatalf("asking the question: %v", err)
+	}
+	if len(answers) != 1 {
+		t.Fatalf("the call returned %d answers, want 1", len(answers))
+	}
+	if got := answers[0].Probabilities["true"]; got != 0.7 {
+		t.Errorf("the probability of true is %v, want the noul's 0.7", got)
+	}
+	if got := answers[0].Probabilities["false"]; !approx(got, 0.3) {
+		t.Errorf("the probability of false is %v, want the noul's remainder 0.3", got)
+	}
+	if _, ok := answers[0].Probabilities["yes"]; ok {
+		t.Errorf("the distribution kept the wire's yes key: %v", answers[0].Probabilities)
+	}
+}
