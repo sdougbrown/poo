@@ -203,17 +203,17 @@ func (s *serverConn) feedEvent(t *testing.T, evt protocol.Event) {
 	s.feed(fmt.Sprintf(`{"jsonrpc":"2.0","method":"event","params":%s}`, params))
 }
 
-// waitEvents waits until the demux has queued n events. A test that wants
-// deltas in the channel before the next call waits here, because the reader
-// fills the channel on its own goroutine.
+// waitEvents waits until the demux has queued the events the test fed: it
+// writes one trailing notification the connection drops, and the pipe write
+// returns only when the reader came back to read it — after every earlier
+// line was demuxed and queued. A test that wants deltas in the channel before
+// the next call waits here, because the reader fills the channel on its own
+// goroutine.
 func (s *serverConn) waitEvents(t *testing.T, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for len(s.conn.Events()) < n {
-		if time.Now().After(deadline) {
-			t.Fatalf("the connection queued %d events, want %d", len(s.conn.Events()), n)
-		}
-		time.Sleep(time.Millisecond)
+	s.feed(`{"jsonrpc":"2.0","method":"client/idle"}`)
+	if got := len(s.conn.Events()); got < n {
+		t.Fatalf("the connection queued %d events, want %d", got, n)
 	}
 }
 

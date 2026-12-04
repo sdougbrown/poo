@@ -209,15 +209,21 @@ func TestACallCarriesTheRefusalItGot(t *testing.T) {
 }
 
 // TestAConnFailsWhenTheServerLeaves covers the reader's end: a server
-// that closed its output fails every call that is still waiting.
+// that closed its output fails every call that is still waiting with the
+// connection's own sentinel — repl classifies the failure with
+// errors.Is(err, ErrServerClosed), so the identity is the contract.
 func TestAConnFailsWhenTheServerLeaves(t *testing.T) {
 	h := newWireHarness(t)
 	conn := Start(h.stdout, h.stdin)
 	h.stdout.Close()
 	go h.drain()
 
-	if err := conn.Call("run/prompt", map[string]any{}, nil); err == nil {
-		t.Error("the call succeeded after the server left")
+	err := conn.Call("run/prompt", map[string]any{}, nil)
+	if !errors.Is(err, ErrServerClosed) {
+		t.Errorf("the call failed with %v, want ErrServerClosed", err)
+	}
+	if errors.Is(err, ErrEventBacklog) {
+		t.Error("the server-leaves failure read back as an overflow")
 	}
 }
 
