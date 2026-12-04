@@ -264,6 +264,23 @@ func (c Credentials) Read(p Provider) (Credential, error) {
 	return stored.export(), nil
 }
 
+// ReadFormat returns the credential the file holds for the provider, and the
+// name of the shape the file was read as.
+//
+// It is the read a caller that copies a credential and reports on it makes:
+// one read answers for the entry and the shape, where a Status and a Read
+// would load the file twice.
+func (c Credentials) ReadFormat(p Provider) (Credential, string, error) {
+	if c.Path == "" {
+		return Credential{}, "", errors.New("auth: no auth.json path")
+	}
+	stored, doc, err := c.read(p)
+	if err != nil {
+		return Credential{}, "", err
+	}
+	return stored.export(), doc.format.name(), nil
+}
+
 // Set stores a credential under the provider.
 //
 // The write is a refresh's write — the same lock, the same file, every other entry
@@ -326,6 +343,10 @@ func (c Credentials) Delete(ctx context.Context, provider string) error {
 // own says the write is poo's: a sign-in, an import, a logout. Those refuse a file another tool
 // owns. A refresh is not one of them — it writes back the shape it read, which is how pi keeps
 // working with a credential poo refreshed — so it passes false.
+//
+// A SQLite document takes no lock: it is another tool's database, written under the database's
+// own locking, and a lock directory beside it would be one poo's runs alone keep. The write
+// that reaches one is refused before anything is written, by the rule the formats state.
 func (c Credentials) writeLocked(ctx context.Context, own bool, mutate func(document) (Status, bool, error)) (Status, error) {
 	if own && c.ReadOnly {
 		return Status{}, fmt.Errorf("%w: poo does not write its credential file", ErrReadOnly)
@@ -334,11 +355,16 @@ func (c Credentials) writeLocked(ctx context.Context, own bool, mutate func(docu
 		// Nothing was traded: the file could not be made ready to write.
 		return Status{}, fmt.Errorf("%w: %s: %w", ErrStorage, filepath.Dir(c.Path), err)
 	}
-	hold, err := acquire(ctx, c.Path, c.wait())
-	if err != nil {
-		return Status{}, err
+	takeLock := !isSQLiteFile(c.Path)
+	var hold *lock
+	if takeLock {
+		acquired, err := acquire(ctx, c.Path, c.wait())
+		if err != nil {
+			return Status{}, err
+		}
+		hold = acquired
+		defer hold.release()
 	}
-	defer hold.release()
 	doc, err := c.load()
 	if err != nil {
 		return Status{}, err
@@ -355,8 +381,10 @@ func (c Credentials) writeLocked(ctx context.Context, own bool, mutate func(docu
 	if !changed {
 		return status, nil
 	}
-	if err := hold.verify(); err != nil {
-		return Status{}, fmt.Errorf("%w: another writer took the lock before the write: %w", ErrPersist, err)
+	if takeLock {
+		if err := hold.verify(); err != nil {
+			return Status{}, fmt.Errorf("%w: another writer took the lock before the write: %w", ErrPersist, err)
+		}
 	}
 	if err := c.persist(doc); err != nil {
 		return Status{}, fmt.Errorf("%w: %w", ErrPersist, err)
@@ -575,21 +603,28 @@ func (c Credentials) oauthToken(p Provider, stored credential) (Token, error) {
 // The read holds the lock even though nothing is written: the owner of the
 // file writes in place, and a read in that window would see a truncated file.
 // The lock is the owner's own, so the wait is the owner finishing its write,
-// not a trade poo could make. The credential is used until its access token
-// has expired, with no leeway — there is no refresh to front-run, and a token
-// the file holds is one to send. An expired one is the failure a caller
-// cannot get past on its own, reported as ErrReadOnly with the moment the
-// token stopped working.
+// not a trade poo could make. A SQLite document is the exception, and takes
+// no lock: its owner writes under the database's own locking. The credential
+// is used until its access token has expired, with no leeway — there is no
+// refresh to front-run, and a token the file holds is one to send. An expired
+// one is the failure a caller cannot get past on its own, reported as
+// ErrReadOnly with the moment the token stopped working.
 func (c Credentials) readOnlyToken(ctx context.Context, p Provider) (Token, error) {
 	// A file that is not there is not mid-write, and a lock guards nothing:
 	// the read answers no credential, the way every other path does, instead
 	// of a lock error about a directory that does not exist.
-	if _, err := os.Stat(c.Path); !errors.Is(err, fs.ErrNotExist) {
-		hold, err := acquire(ctx, c.Path, c.wait())
-		if err != nil {
-			return Token{}, err
+	//
+	// A SQLite document takes no lock at all: its owner writes under the
+	// database's own locking, so a lock directory beside it would be one
+	// poo's runs alone keep.
+	if !isSQLiteFile(c.Path) {
+		if _, err := os.Stat(c.Path); !errors.Is(err, fs.ErrNotExist) {
+			hold, err := acquire(ctx, c.Path, c.wait())
+			if err != nil {
+				return Token{}, err
+			}
+			defer hold.release()
 		}
-		defer hold.release()
 	}
 	stored, _, err := c.read(p)
 	if err != nil {

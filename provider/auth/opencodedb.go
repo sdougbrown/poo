@@ -41,7 +41,9 @@ func opencodeDSN(path string) string {
 //
 // The database is opencode's, and opencode refreshes, adds and removes its
 // credentials in it. poo reads it and never writes it, in the mode a
-// read-only store (Credentials.ReadOnly) is the shared file read in.
+// read-only store (Credentials.ReadOnly) is the shared file read in. No lock
+// is taken beside it: the database's own locking coordinates its writers,
+// and the busy timeout waits a write in flight out.
 type opencodeDBFormat struct{}
 
 // name is the shape's own name, for a report to say which store it read.

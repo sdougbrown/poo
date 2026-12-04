@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -238,6 +239,36 @@ func TestAnOpencodeDatabaseIsNeverWritten(t *testing.T) {
 	}
 	if _, err := writable.Refresh(context.Background(), auth.Codex); !errors.Is(err, auth.ErrForeignFile) {
 		t.Errorf("the refresh failed with %v, want %v", err, auth.ErrForeignFile)
+	}
+	// No lock is taken beside a database poo does not own, and none is left
+	// behind: the database's own locking is what coordinates its writers.
+	rest, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("reading the database's directory: %v", err)
+	}
+	for _, entry := range rest {
+		if strings.HasSuffix(entry.Name(), ".lock") {
+			t.Errorf("a lock was left beside the database: %s", entry.Name())
+		}
+	}
+}
+
+// TestReadFormatAnswersTheEntryAndTheShapeTogether covers the read a copy
+// makes: the credential and the name of the shape it was read as, in one load
+// of the store.
+func TestReadFormatAnswersTheEntryAndTheShapeTogether(t *testing.T) {
+	path := anOpencodeDB(t,
+		anOpencodeRow("openai", anOpencodeGrant(t, "db-refresh", time.Hour), 1, 100),
+	)
+	entry, format, err := (auth.Credentials{Path: path}).ReadFormat(auth.Codex)
+	if err != nil {
+		t.Fatalf("the read failed: %v", err)
+	}
+	if format != auth.FormatOpencodeDB {
+		t.Errorf("the store read as format %q, want %q", format, auth.FormatOpencodeDB)
+	}
+	if entry.Refresh != "db-refresh" {
+		t.Errorf("the credential read is the one refreshed by %q, want the store's", entry.Refresh)
 	}
 }
 

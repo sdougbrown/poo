@@ -200,17 +200,14 @@ func defaultCredentialSources(home string) []credentialSource {
 // The second return names the harness the file belongs to, which the report
 // does: the refresh lifecycle the copy orphans is that harness's. The shape
 // the file was read as names it, so a file named with --from reports the
-// harness that wrote it, and not the flag that named it.
+// harness that wrote it, and not the flag that named it. One read answers for
+// the entry and the shape both.
 func readSourceCredential(path string) (auth.Credential, string, error) {
-	status, err := (auth.Credentials{Path: path}).Status(auth.Codex)
+	entry, format, err := (auth.Credentials{Path: path}).ReadFormat(auth.Codex)
 	if err != nil {
 		return auth.Credential{}, "", err
 	}
-	entry, err := (auth.Credentials{Path: path}).Read(auth.Codex)
-	if err != nil {
-		return auth.Credential{}, "", err
-	}
-	return entry, credentialOwner[status.Format], nil
+	return entry, credentialOwner[format], nil
 }
 
 // credentialOwner is the harness a credential file's shape belongs to, as the
