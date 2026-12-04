@@ -3,6 +3,7 @@ package openai_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -220,5 +221,85 @@ func TestTheDecisionsDeciderHasOneBudget(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Errorf("the call took %v, want it to give up on the budget", elapsed)
+	}
+}
+
+// TestTheDecisionsDeciderChecksEachAnswerAgainstItsQuestion covers the
+// pairing: each answer's echoed name and type are checked against the
+// question it is paired with, so a reordered, unnamed or mislabelled
+// answer is a deferral and never a wrong answer.
+func TestTheDecisionsDeciderChecksEachAnswerAgainstItsQuestion(t *testing.T) {
+	questions := []decide.Question{
+		{ID: "safe", Instructions: "is it safe?", Kind: decide.Predicate{True: "safe"}},
+		{ID: "route", Instructions: "which team?", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "billing"}, {Value: "returns"},
+		}}},
+	}
+	tests := []struct {
+		name    string
+		answers []map[string]any
+	}{
+		{
+			// the answers are in the other order: the first answer is
+			// the second question's
+			name: "swapped answer names",
+			answers: []map[string]any{
+				{"type": "choice", "name": "route", "choice": "billing",
+					"probabilities": []map[string]any{
+						{"value": "billing", "probability": 0.7},
+						{"value": "returns", "probability": 0.3},
+					}},
+				{"type": "predicate", "name": "safe", "probability": 0.9},
+			},
+		},
+		{
+			// the first answer carries no name
+			name: "a missing name",
+			answers: []map[string]any{
+				{"type": "predicate", "probability": 0.9},
+				{"type": "choice", "name": "route", "choice": "billing",
+					"probabilities": []map[string]any{
+						{"value": "billing", "probability": 0.7},
+						{"value": "returns", "probability": 0.3},
+					}},
+			},
+		},
+		{
+			// the first answer names a different question
+			name: "a wrong name",
+			answers: []map[string]any{
+				{"type": "predicate", "name": "other", "probability": 0.9},
+				{"type": "choice", "name": "route", "choice": "billing",
+					"probabilities": []map[string]any{
+						{"value": "billing", "probability": 0.7},
+						{"value": "returns", "probability": 0.3},
+					}},
+			},
+		},
+		{
+			// the choice question is answered with a predicate
+			name: "a wrong answer type",
+			answers: []map[string]any{
+				{"type": "predicate", "name": "safe", "probability": 0.9},
+				{"type": "predicate", "name": "route", "probability": 0.9},
+			},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			srv := newDecisionsServer(t, test.answers...)
+			dec := openai.NewDecisionsDecider(openai.DecisionsConfig{Endpoint: srv.URL, Model: "m"})
+
+			_, err := dec.Decide(context.Background(), "the state", "", questions)
+			if err == nil {
+				t.Fatal("the mispaired answer was accepted, want a deferral")
+			}
+			if !errors.Is(err, decide.ErrDeferred) {
+				t.Errorf("the error is %v, want it to wrap decide.ErrDeferred", err)
+			}
+			if got := dec.Requests(); got != 1 {
+				t.Errorf("the call reports %d requests, want 1", got)
+			}
+		})
 	}
 }

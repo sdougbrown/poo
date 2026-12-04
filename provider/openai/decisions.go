@@ -336,6 +336,33 @@ func answersFromDecisions(resp *decisionsResponse, qs []decide.Question) ([]deci
 			return nil, fmt.Errorf("%w: the endpoint refused the question %q",
 				decide.ErrDeferred, q.ID)
 		}
+		if wire.Name == nil {
+			return nil, fmt.Errorf("%w: the endpoint named no question where %q was asked",
+				decide.ErrDeferred, q.ID)
+		}
+		if *wire.Name != q.ID {
+			return nil, fmt.Errorf("%w: the question %q is answered as %q",
+				decide.ErrDeferred, q.ID, *wire.Name)
+		}
+		kind, err := kindValue(q.ID, q.Kind)
+		if err != nil {
+			return nil, err
+		}
+		want := ""
+		switch kind.(type) {
+		case decide.Predicate:
+			want = "predicate"
+		case decide.Choice:
+			want = "choice"
+		case decide.Score:
+			want = "score"
+		default:
+			return nil, fmt.Errorf("the question %q has an unknown kind %T", q.ID, q.Kind)
+		}
+		if wire.Type != want {
+			return nil, fmt.Errorf("%w: the question %q expects a %q answer, the endpoint sent a %q",
+				decide.ErrDeferred, q.ID, want, wire.Type)
+		}
 		answer := decide.Answer{ID: q.ID, Confidence: wire.Confidence, Score: wire.Score}
 		switch wire.Type {
 		case "predicate":
