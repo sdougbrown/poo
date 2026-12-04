@@ -15,6 +15,10 @@
 //     one connection every Go client talks through
 //   - the client/base package may import the standard library only, for it
 //     holds the intent table and the keymap every client reads as data
+//   - the viewhost package may import the standard library, the core
+//     package, the wire package, the wire/protocol package, the client and
+//     client/base packages and the umpire evaluator: it implements the
+//     wire's view seam over a session it reads in process
 //   - the provider/catalog package may import the standard library and the
 //     core package, and no transport
 //   - the perm package may import the standard library, the core package
@@ -153,6 +157,16 @@ func (c Checker) rules() []rule {
 		// language reads the same bytes, so nothing of the module comes with
 		// them.
 		{path: m + "/client/base"},
+		// The view host: it serves the view surface the wire links it
+		// for, from the session's live state and the client contract's
+		// own derivations and data, and evaluates the intent table with
+		// the umpire evaluator. The wire and the core come in because the
+		// host implements the wire's seam and reads the session in
+		// process; nothing of the serving side beyond them does.
+		{
+			path:    m + "/viewhost",
+			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", "github.com/umpire-tools/umpire-go"},
+		},
 		{path: m + "/provider/catalog", allowed: []string{m}},
 		{path: m + "/provider/internal/support", allowed: []string{m}},
 		// The request-shape half the wire APIs share: the stable key

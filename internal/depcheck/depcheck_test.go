@@ -217,6 +217,7 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/tool/callmcp (does not exist yet)",
 		m + "/tool/cliregistry (does not exist yet)",
 		m + "/tool/fetch (does not exist yet)",
+		m + "/viewhost (does not exist yet)",
 		m + "/wire (does not exist yet)",
 		m + "/wire/conformance (does not exist yet)",
 		m + "/wire/protocol (does not exist yet)",

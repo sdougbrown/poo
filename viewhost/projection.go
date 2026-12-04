@@ -1,0 +1,426 @@
+package viewhost
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// The git provider's timing, from the view surface's contract: a status
+// every few seconds while a view is open, each bounded so a slow repository
+// never holds a refresh.
+const (
+	// gitInterval is how often an open view reads the repository.
+	gitInterval = 4 * time.Second
+	// gitTimeout bounds one read.
+	gitTimeout = 2 * time.Second
+)
+
+// coalesceWindow is the shortest gap between two updates of one view: a
+// burst of revisions inside it reaches the client as one update.
+const coalesceWindow = 33 * time.Millisecond
+
+// liveSource is what a projection reads of its session: *poo.Session in a
+// served connection.
+type liveSource interface {
+	LiveState() poo.LiveState
+	LiveStateChanged() (int64, <-chan struct{})
+}
+
+// projection owns one session's client state and its view.
+//
+// One goroutine (run) owns every field below the channels: the state, the
+// current view generation and what the client was last sent. The wire's
+// callbacks and the view methods reach it through the channels, so nothing
+// the wire calls waits on render work, and nothing races the owner's writes.
+type projection struct {
+	host *Host
+	id   string
+	src  liveSource
+
+	// cmds carries work the view methods run on the owner.
+	cmds chan func()
+	// gitKick asks for a repository read now; drain says the queue lost the
+	// view's line. Both are one token deep: a second signal before the owner
+	// wakes adds nothing.
+	gitKick chan struct{}
+	drain   chan struct{}
+	// gitResults carries finished repository reads back to the owner.
+	gitResults chan gitResult
+	// done is closed when the projection retires; exited when the owner
+	// has returned.
+	done       chan struct{}
+	exited     chan struct{}
+	retireOnce sync.Once
+
+	// state is the session as the host renders it. read says the live
+	// state has been read at least once.
+	state client.State
+	read  bool
+	// generations counts the views this session has opened on the
+	// connection.
+	generations int64
+	// view is the open view, nil when none is open.
+	view *view
+
+	// afterOpenRead, when set, runs inside view/open after the state is
+	// read and before the snapshot is built: a test publishes there.
+	afterOpenRead func()
+	// afterGit, when set, runs once a finished repository read is applied
+	// or discarded, with the generation that started it.
+	afterGit func(gen int64)
+}
+
+// view is one generation of a session's view.
+type view struct {
+	gen    int64
+	rev    int64
+	width  int
+	height int
+	// sent is what the client holds after the last update it was sent.
+	sent rendering
+	// stale says the state changed since sent was rendered.
+	stale bool
+	// lastSend is when the view last sent (or opened); the next update waits
+	// for the coalescing window after it.
+	lastSend time.Time
+	// ctx ends the view's work: retirement cancels it, and a repository
+	// read the old generation started stops with it.
+	ctx    context.Context
+	cancel context.CancelFunc
+	// gitDue is when the next repository read starts; gitRunning says one
+	// is under way.
+	gitDue     time.Time
+	gitRunning bool
+}
+
+// gitResult is one finished repository read, tagged with the generation that
+// started it.
+type gitResult struct {
+	gen int64
+	git *client.Git
+}
+
+func newProjection(h *Host, id string, src liveSource) *projection {
+	return &projection{
+		host:       h,
+		id:         id,
+		src:        src,
+		cmds:       make(chan func()),
+		gitKick:    make(chan struct{}, 1),
+		drain:      make(chan struct{}, 1),
+		gitResults: make(chan gitResult),
+		done:       make(chan struct{}),
+		exited:     make(chan struct{}),
+	}
+}
+
+// signal sets a one-deep wake without waiting.
+func (p *projection) signal(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// retire marks the projection closed, which ends the owner and cancels the
+// view's work, and waits for the owner to return.
+func (p *projection) retire() {
+	p.retireOnce.Do(func() { close(p.done) })
+	<-p.exited
+}
+
+// closed reports that the projection is retiring.
+func (p *projection) closed() bool {
+	select {
+	case <-p.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// call runs fn on the owner and waits for it. A projection that retired
+// before the owner took fn answers session_closed.
+func (p *projection) call(fn func()) *protocol.Error {
+	ran := make(chan struct{})
+	select {
+	case p.cmds <- func() { fn(); close(ran) }:
+	case <-p.exited:
+		return sessionClosed(p.id)
+	}
+	<-ran
+	return nil
+}
+
+// run is the owner's loop. Each pass reads what changed, sends what is due,
+// and waits for the next wake: a revision, a view method, a repository read,
+// a drain, or a deadline.
+func (p *projection) run() {
+	defer close(p.exited)
+	defer p.retireView()
+	for {
+		var changed <-chan struct{}
+		if p.view != nil {
+			// The channel is taken before the state is read, so a commit
+			// between the two still wakes the next wait.
+			_, changed = p.src.LiveStateChanged()
+		}
+		p.catchUp()
+		select {
+		case <-p.done:
+			return
+		case fn := <-p.cmds:
+			fn()
+		case <-changed:
+		case <-p.gitKick:
+			p.kickGit()
+		case <-p.drain:
+			p.drained()
+		case result := <-p.gitResults:
+			p.applyGit(result)
+		case <-p.deadline():
+		}
+	}
+}
+
+// catchUp acts on everything already pending, whichever wake arrived: the
+// latest revision, a drain, a git refresh, and what the clock has made due.
+func (p *projection) catchUp() {
+	p.refresh()
+	select {
+	case <-p.drain:
+		p.drained()
+	default:
+	}
+	select {
+	case <-p.gitKick:
+		p.kickGit()
+	default:
+	}
+	p.step()
+}
+
+// kickGit makes a repository read due now.
+func (p *projection) kickGit() {
+	if p.view != nil {
+		p.view.gitDue = p.host.opts.Clock.Now()
+	}
+}
+
+// drained answers the queue's loss of a line the client never read: what the
+// client holds is unknown, so the view starts over from a full update.
+func (p *projection) drained() {
+	if p.view != nil {
+		p.sendFull()
+	}
+}
+
+// refresh reads the live state when it moved past what the projection holds,
+// and marks the view stale. With no view open there is nothing to render, so
+// the read waits for the next open.
+func (p *projection) refresh() {
+	if p.view == nil && p.read {
+		return
+	}
+	rev, _ := p.src.LiveStateChanged()
+	if p.read && rev == p.state.Rev {
+		return
+	}
+	p.state.LiveState = wire.LiveStateOf(p.src.LiveState())
+	p.read = true
+	if p.view != nil {
+		p.view.stale = true
+	}
+}
+
+// step sends a stale view's update once the coalescing window allows, and
+// starts a repository read when one is due.
+func (p *projection) step() {
+	v := p.view
+	if v == nil || p.closed() {
+		return
+	}
+	now := p.host.opts.Clock.Now()
+	if v.stale && !now.Before(v.lastSend.Add(coalesceWindow)) {
+		p.sendPartial()
+	}
+	if p.host.opts.Git != nil && !v.gitRunning && !now.Before(v.gitDue) {
+		p.startGit(now)
+	}
+}
+
+// deadline returns a channel that fires at the view's next deadline: the end
+// of the coalescing window for a stale view, or the next repository read.
+func (p *projection) deadline() <-chan time.Time {
+	v := p.view
+	if v == nil {
+		return nil
+	}
+	var next time.Time
+	if v.stale {
+		next = v.lastSend.Add(coalesceWindow)
+	}
+	if p.host.opts.Git != nil && !v.gitRunning && (next.IsZero() || v.gitDue.Before(next)) {
+		next = v.gitDue
+	}
+	if next.IsZero() {
+		return nil
+	}
+	return p.host.opts.Clock.After(next.Sub(p.host.opts.Clock.Now()))
+}
+
+// open starts a new view generation and answers its snapshot.
+//
+// An open view is retired first, so its generation's late results are
+// discarded. An open that raced the session's close answers session_closed
+// and starts nothing: the check runs after the state is read, the last
+// moment before the view would begin.
+func (p *projection) open(width, height int, catalog *protocol.ModelsResult) (protocol.ViewSnapshot, *protocol.Error) {
+	var (
+		snapshot protocol.ViewSnapshot
+		rerr     *protocol.Error
+	)
+	if err := p.call(func() {
+		p.retireView()
+		if catalog != nil && p.state.Catalog == nil {
+			p.state.ApplyCatalog(*catalog)
+		}
+		p.read = false
+		p.refresh()
+		if hook := p.afterOpenRead; hook != nil {
+			hook()
+		}
+		if p.closed() {
+			rerr = sessionClosed(p.id)
+			return
+		}
+		p.generations++
+		ctx, cancel := context.WithCancel(context.Background())
+		now := p.host.opts.Clock.Now()
+		p.view = &view{
+			gen:      p.generations,
+			rev:      1,
+			width:    width,
+			height:   height,
+			lastSend: now,
+			ctx:      ctx,
+			cancel:   cancel,
+			gitDue:   now,
+		}
+		f := p.render()
+		p.view.sent = f
+		snapshot = p.snapshot(f)
+	}); err != nil {
+		return protocol.ViewSnapshot{}, err
+	}
+	return snapshot, rerr
+}
+
+// resize records the client's size and answers the revision the view is at
+// once the resize applies.
+func (p *projection) resize(width, height int) (protocol.ViewResizeResult, *protocol.Error) {
+	var (
+		result protocol.ViewResizeResult
+		rerr   *protocol.Error
+	)
+	if err := p.call(func() {
+		if p.view == nil {
+			rerr = viewNotOpen(p.id)
+			return
+		}
+		p.view.width, p.view.height = width, height
+		p.view.stale = true
+		p.sendPartial()
+		result.Rev = p.view.rev
+	}); err != nil {
+		return result, err
+	}
+	return result, rerr
+}
+
+// closeView retires the open view.
+func (p *projection) closeView() *protocol.Error {
+	var rerr *protocol.Error
+	if err := p.call(func() {
+		if p.view == nil {
+			rerr = viewNotOpen(p.id)
+			return
+		}
+		p.retireView()
+	}); err != nil {
+		return err
+	}
+	return rerr
+}
+
+// current answers the state an intent is judged against, read fresh, and
+// the view it targets.
+func (p *projection) current() (client.State, *protocol.Error) {
+	var (
+		state client.State
+		rerr  *protocol.Error
+	)
+	if err := p.call(func() {
+		if p.view == nil {
+			rerr = viewNotOpen(p.id)
+			return
+		}
+		p.refresh()
+		state = p.state
+	}); err != nil {
+		return state, err
+	}
+	return state, rerr
+}
+
+// retireView ends the open view: its work is cancelled, and anything it
+// started that reports back later is discarded by generation.
+func (p *projection) retireView() {
+	if p.view == nil {
+		return
+	}
+	p.view.cancel()
+	p.view = nil
+}
+
+// startGit reads the repository for the open view off the owner.
+func (p *projection) startGit(now time.Time) {
+	v := p.view
+	v.gitRunning = true
+	v.gitDue = now.Add(gitInterval)
+	run, dir, gen := p.host.opts.Git, p.state.Session.WorkingDir, v.gen
+	ctx, cancel := context.WithTimeout(v.ctx, gitTimeout)
+	go func() {
+		defer cancel()
+		git := readGit(ctx, run, dir)
+		select {
+		case p.gitResults <- gitResult{gen: gen, git: git}:
+		case <-p.done:
+		}
+	}()
+}
+
+// applyGit folds a finished read into the state, unless the view that
+// started it is gone.
+func (p *projection) applyGit(result gitResult) {
+	if hook := p.afterGit; hook != nil {
+		defer hook(result.gen)
+	}
+	v := p.view
+	if v == nil || v.gen != result.gen {
+		return
+	}
+	v.gitRunning = false
+	if result.git == nil {
+		p.state.Git = nil
+	} else {
+		p.state.ApplyGit(*result.git)
+	}
+	v.stale = true
+}

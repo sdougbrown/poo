@@ -1,0 +1,294 @@
+package viewhost
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// TestChangesBeforeOpenAppearInItsSnapshot covers the projection's one
+// owner: a model switch and a backgroundable call published before any view
+// is open are in the snapshot view/open answers, availability included.
+func TestChangesBeforeOpenAppearInItsSnapshot(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	th.src.publish(func(s *poo.LiveState) {
+		s.Model.Chat = "pro"
+		s.Model.ReasoningLevels = []string{"low", "high"}
+	})
+	th.src.publish(func(s *poo.LiveState) {
+		activeRun(s)
+		s.Calls = map[string]poo.LiveCall{"r1": {Tool: "bash", Eligible: true, Live: true}}
+	})
+
+	snapshot := th.open()
+	state := stateOf(t, snapshot.State)
+	if state.Model.Chat != "pro" {
+		t.Errorf("the snapshot's chat model is %q, want pro", state.Model.Chat)
+	}
+	if call, ok := state.Calls["r1"]; !ok || !call.Eligible {
+		t.Errorf("the snapshot's calls are %v, want r1 eligible", state.Calls)
+	}
+	if state.Rev != 3 {
+		t.Errorf("the snapshot was rendered from rev %d, want 3", state.Rev)
+	}
+	if !snapshot.Availability["run.background"].Enabled {
+		t.Errorf("run.background is %+v, want enabled", snapshot.Availability["run.background"])
+	}
+	if !strings.Contains(slotText(snapshot.Slots[slotFooterLeft]), "pro") {
+		t.Errorf("the footer does not name the model: %q", slotText(snapshot.Slots[slotFooterLeft]))
+	}
+}
+
+// TestASettleDuringOpenEndsWithTheRunsAvailabilityOff covers a revision
+// published while view/open builds its snapshot: the snapshot is the state it
+// read, and the update after it carries the settle, so the client ends with
+// nothing to cancel.
+func TestASettleDuringOpenEndsWithTheRunsAvailabilityOff(t *testing.T) {
+	state := idleState()
+	activeRun(&state)
+	th := newTestHost(t, Options{}, state)
+	p := th.projection()
+	_ = p.call(func() { p.afterOpenRead = func() { th.src.publish(settle) } })
+
+	snapshot := th.open()
+	if !snapshot.Availability["run.cancel"].Enabled {
+		t.Fatalf("the snapshot was meant to be read before the settle: run.cancel is %+v", snapshot.Availability["run.cancel"])
+	}
+	th.flush()
+
+	held := viewed(snapshot, th.conn.updates())
+	if held.Availability["run.cancel"].Enabled {
+		t.Error("run.cancel is still enabled after the run settled")
+	}
+	if !held.Availability["prompt.submit"].Enabled {
+		t.Error("prompt.submit is not enabled after the run settled")
+	}
+	if got := stateOf(t, held.State); got.Run != nil {
+		t.Errorf("the view's state still holds the run %+v", got.Run)
+	}
+}
+
+// TestACloseDuringOpenStartsNothing covers a session that closes while
+// view/open is under way: the open answers session_closed, no update is sent,
+// no repository read starts, and the owner is gone.
+func TestACloseDuringOpenStartsNothing(t *testing.T) {
+	git := newBlockingGit()
+	th := newTestHost(t, Options{Git: git.run}, idleState())
+	p := th.projection()
+	closed := make(chan struct{}, 1)
+	_ = p.call(func() {
+		p.afterOpenRead = func() {
+			go func() {
+				th.host.SessionClosed("s1")
+				closed <- struct{}{}
+			}()
+			<-p.done
+		}
+	})
+
+	_, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s1", Width: 80, Height: 24})
+	if rerr == nil || rerr.Data.Code != protocol.DataSessionClosed {
+		t.Fatalf("view/open answered %v, want session_closed", rerr)
+	}
+	awaitValue(t, closed, "SessionClosed")
+	if n := len(th.conn.updates()); n != 0 {
+		t.Errorf("the host sent %d updates for a view that never opened", n)
+	}
+	if n := git.count(); n != 0 {
+		t.Errorf("the host started %d repository reads for a view that never opened", n)
+	}
+	if th.host.projection("s1") != nil {
+		t.Error("the host still holds the closed session")
+	}
+}
+
+// TestACloseDuringAnIntentSendsNothingForTheClosedView covers a view that
+// closes while an intent's routed call is still running: the close does not
+// wait for it, the call's answer still reaches its caller, and the state it
+// changes sends no update for the closed view.
+func TestACloseDuringAnIntentSendsNothingForTheClosedView(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	th.conn.answer = func(method string, params any) (json.RawMessage, *protocol.Error) {
+		if method == protocol.MethodModelsList {
+			return catalogAnswer(), nil
+		}
+		entered <- struct{}{}
+		<-release
+		return json.RawMessage(`{"run_id":"run1"}`), nil
+	}
+	th.open()
+
+	answered := make(chan *protocol.Error, 1)
+	go func() {
+		_, rerr := th.intent("prompt.submit", `{"text":"hello"}`)
+		answered <- rerr
+	}()
+	awaitValue(t, entered, "the routed call")
+	if rerr := th.host.Close(protocol.ViewCloseParams{SessionID: "s1"}); rerr != nil {
+		t.Fatalf("view/close: %v", rerr)
+	}
+	before := len(th.conn.updates())
+	th.src.publish(activeRun)
+	close(release)
+	if rerr := awaitValue(t, answered, "the intent's answer"); rerr != nil {
+		t.Errorf("the routed call's answer was lost: %v", rerr)
+	}
+	th.flush()
+	if after := len(th.conn.updates()); after != before {
+		t.Errorf("the host sent %d updates after the view closed", after-before)
+	}
+}
+
+// TestAnOldGitResultAfterReopenIsDiscarded covers a repository read that
+// outlives the view that started it: the reopened view keeps its own read's
+// answer, and the late one is dropped.
+func TestAnOldGitResultAfterReopenIsDiscarded(t *testing.T) {
+	git := newBlockingGit()
+	th := newTestHost(t, Options{Git: git.run}, idleState())
+	p := th.projection()
+	applied := make(chan int64, 2)
+	_ = p.call(func() { p.afterGit = func(gen int64) { applied <- gen } })
+	th.open()
+	th.sync()
+	git.awaitStart(t)
+
+	reopened := th.open()
+	th.sync()
+	git.awaitStart(t)
+	git.answer(1, "fresh")
+	if gen := awaitValue(t, applied, "the reopened view's read"); gen != reopened.View {
+		t.Fatalf("the read that finished first belongs to generation %d, want %d", gen, reopened.View)
+	}
+	th.flush()
+	git.answer(0, "stale")
+	awaitValue(t, applied, "the old view's read")
+	th.flush()
+
+	var held []protocol.ViewUpdate
+	for _, update := range th.conn.updates() {
+		if update.View == reopened.View {
+			held = append(held, update)
+		}
+	}
+	final := viewed(reopened, held)
+	var state client.State
+	if err := json.Unmarshal(final.State, &state); err != nil {
+		t.Fatalf("decoding the view's state: %v", err)
+	}
+	if state.Git == nil || state.Git.Branch != "fresh" {
+		t.Errorf("the reopened view's repository is %+v, want the branch fresh", state.Git)
+	}
+}
+
+// TestABurstOfRevisionsCoalescesToOneUpdate covers the coalescing window: a
+// hundred revisions inside it reach the client as one update of the latest.
+func TestABurstOfRevisionsCoalescesToOneUpdate(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	th.open()
+	for i := 0; i < 100; i++ {
+		th.src.publish(func(s *poo.LiveState) { s.Usage.Input += 10 })
+	}
+	th.sync()
+	if n := len(th.conn.updates()); n != 0 {
+		t.Fatalf("the host sent %d updates inside the coalescing window", n)
+	}
+	th.clock.advance(coalesceWindow)
+	th.sync()
+
+	updates := th.conn.updates()
+	if len(updates) != 1 {
+		t.Fatalf("the burst reached the client as %d updates, want 1", len(updates))
+	}
+	if got := stateOf(t, updates[0].State); got.Rev != 101 || got.Usage.Input != 1000 {
+		t.Errorf("the update carries rev %d with input %d, want rev 101 with input 1000", got.Rev, got.Usage.Input)
+	}
+}
+
+// TestAnOversizedSlotIsReplacedByADiagnostic covers the per-slot cap: a slot
+// that renders past it is left empty and named in a diagnostic, and the
+// other slots still render.
+func TestAnOversizedSlotIsReplacedByADiagnostic(t *testing.T) {
+	state := idleState()
+	state.Model.Chat = strings.Repeat("m", slotLimit)
+	th := newTestHost(t, Options{}, state)
+
+	snapshot := th.open()
+	if _, ok := snapshot.Slots[slotFooterLeft]; ok {
+		t.Error("the oversized slot was sent")
+	}
+	if _, ok := snapshot.Slots[slotFooterRight]; !ok {
+		t.Error("the slot within its limit was dropped too")
+	}
+	if len(snapshot.Diagnostics) != 1 || !strings.Contains(snapshot.Diagnostics[0].Message, slotFooterLeft) {
+		t.Errorf("the diagnostics are %+v, want one naming %s", snapshot.Diagnostics, slotFooterLeft)
+	}
+}
+
+// TestAnOversizedStateIsFittedToTheBudget covers the snapshot budget: the
+// state is fitted to its summary form, the chrome and availability stay, and
+// a diagnostic says so.
+func TestAnOversizedStateIsFittedToTheBudget(t *testing.T) {
+	state := idleState()
+	state.Jobs = map[string]poo.LiveJob{}
+	for i := 0; i < 200; i++ {
+		state.Jobs[strings.Repeat("j", 40)+string(rune('A'+i%26))+strings.Repeat("x", i)] = poo.LiveJob{Tool: "bash", Status: "running"}
+	}
+	th := newTestHost(t, Options{Budget: 8 << 10}, state)
+
+	snapshot := th.open()
+	if got := stateOf(t, snapshot.State); !got.Truncated {
+		t.Error("the state was not fitted")
+	}
+	if _, ok := snapshot.Slots[slotFooterRight]; !ok {
+		t.Error("the chrome was dropped with the state")
+	}
+	if !snapshot.Availability["prompt.submit"].Enabled {
+		t.Error("the availability was dropped with the state")
+	}
+	if len(snapshot.Diagnostics) != 1 || !strings.Contains(snapshot.Diagnostics[0].Message, "fitted") {
+		t.Errorf("the diagnostics are %+v, want one saying the state was fitted", snapshot.Diagnostics)
+	}
+}
+
+// TestACongestedViewRecoversWithOneFullUpdateOnDrain covers the dirty path: an
+// update the queue refused is followed, once the queue drains and with no
+// further revision, by one full update of the latest state.
+func TestACongestedViewRecoversWithOneFullUpdateOnDrain(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	th.open()
+	th.conn.setResult(wire.SendCongested)
+	th.src.publish(activeRun)
+	th.flush()
+	th.conn.setResult(wire.SendQueued)
+
+	th.conn.drained("s1")
+	th.sync()
+	updates := th.conn.updates()
+	if len(updates) != 1 || !updates[0].Full {
+		t.Fatalf("the drain sent %+v, want one full update", updates)
+	}
+	if got := stateOf(t, updates[0].State); got.Run == nil || got.Run.ID != "run1" {
+		t.Errorf("the full update's state has the run %+v, want run1", got.Run)
+	}
+	if !updates[0].Availability["run.cancel"].Enabled {
+		t.Error("the full update does not carry the run's availability")
+	}
+}
+
+// slotText joins a slot's segment text.
+func slotText(slot protocol.Slot) string {
+	var b strings.Builder
+	for _, line := range slot.Lines {
+		for _, segment := range line.Segments {
+			b.WriteString(segment.Text)
+		}
+	}
+	return b.String()
+}
