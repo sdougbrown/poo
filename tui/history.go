@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -29,7 +30,7 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 				// follow-up — is still a line the person wrote, and it reads
 				// as one. A line with no origin is a record older than the
 				// origin field, and it reads as the prompt it always did.
-				if item.Origin == "" || item.Origin == "user" || item.Origin == "steer" || item.Origin == "interrupt" || item.Origin == "follow_up" {
+				if item.Origin == "" || client.IsUserLine(item.Origin) {
 					t.user(item.Text)
 				}
 			case "assistant":

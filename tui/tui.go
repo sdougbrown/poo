@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 
@@ -34,7 +33,7 @@ import (
 
 // ServeSubcommand is the subcommand the interface re-execs itself as to run
 // the server.
-const ServeSubcommand = "serve"
+const ServeSubcommand = client.ServeSubcommand
 
 // Options are the interface's settings.
 type Options struct {
@@ -266,36 +265,7 @@ func spawn(opts Options, diags *diagnostics) (io.WriteCloser, io.ReadCloser, fun
 	if opts.StartServer != nil {
 		return opts.StartServer(opts.ServerArgs)
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("tui: finding the server: %w", err)
-	}
-	args := opts.ServerArgs
-	if len(args) == 0 {
-		args = []string{ServeSubcommand}
-	}
-	cmd := exec.Command(exe, args...)
-	ownProcessGroup(cmd)
-	cmd.Stderr = diags
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, nil, nil, fmt.Errorf("tui: starting %s: %w", exe, err)
-	}
-	wait := cmd.Wait
-	// The copy into the writer is done once Wait returns, so the line it
-	// held is final here, newline or not.
-	return stdin, stdout, func() error {
-		err := wait()
-		diags.flush()
-		return err
-	}, nil
+	return client.StartServer(opts.ServerArgs, diags)
 }
 
 // diagnostics writes the server's stderr into the running interface: a
@@ -352,10 +322,10 @@ func (d *diagnostics) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flush writes the line the pipe ended without: the server's last
+// Flush writes the line the pipe ended without: the server's last
 // diagnostic may carry no newline. The waiter calls it, after the copy
 // goroutine is done, so no write races the hold.
-func (d *diagnostics) flush() {
+func (d *diagnostics) Flush() {
 	d.mu.Lock()
 	program, held := d.program, d.held
 	d.held = ""

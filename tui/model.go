@@ -369,84 +369,32 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 			return nil, false, nil
 		}
 		return map[string]any{"job": row.ID}, true, nil
-	case "run.cancel", "run.background":
+	case "run.cancel", "run.background", "reasoning.cycle":
 		return map[string]any{}, true, nil
-	case "reasoning.cycle":
-		level, ok, notice := m.nextLevel()
-		if !ok {
-			m.fail(notice)
-			return nil, false, nil
-		}
-		return map[string]any{"level": level}, true, nil
 	}
 	// The intents a palette or a form supplies arguments for have no key of
 	// their own in this stage.
 	return nil, false, nil
 }
 
-// nextLevel is the level a reasoning.cycle moves to.
-//
-// A model with declared levels climbs its own list; a toggle-mode model
-// climbs the named levels poo knows, the same climb the repl offers. A
-// model that takes a token budget, or that does not control its
-// reasoning, has nothing to cycle, and the notice says what is wrong
-// instead of the key vanishing.
-func (m *model) nextLevel() (level string, ok bool, notice string) {
-	info := m.model()
-	levels := info.ReasoningLevels
-	if len(levels) == 0 {
-		switch info.ReasoningMode {
-		case protocol.ReasoningModeBudget:
-			return "", false, "the model takes a token budget: a cycle has nothing to climb"
-		case protocol.ReasoningModeNone:
-			return "", false, "the model does not control its reasoning"
-		default:
-			levels = protocol.ReasoningLevelNames
-		}
-	}
-	current := info.Reasoning
-	for i, level := range levels {
-		if level == current {
-			return levels[(i+1)%len(levels)], true, ""
-		}
-	}
-	return levels[0], true, ""
-}
-
-// model is the chat model the session runs.
-func (m *model) model() protocol.LiveModel { return m.state.Model }
-
 // route sends an intent through the wire method it names, for a server with no
 // view host.
 //
-// The host builds these params from the view's own session and the decoded
-// arguments; a client that has no host builds the same params itself, and the
-// narrowness is the same: only the fields the intent names are set.
+// The client's one table owns the call each intent routes to — the same
+// table the view host routes from — so an intent the base table names is
+// offered or refused the same on both surfaces.
 func (m *model) route(action string, args map[string]any) tea.Cmd {
-	switch action {
-	case "prompt.submit":
-		return m.callCmd(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: m.sessionID, Text: args["text"].(string)})
-	case "run.steer":
-		return m.callCmd(protocol.MethodRunMessage, protocol.MessageParams{SessionID: m.sessionID, Text: args["text"].(string), Mode: "steer"})
-	case "run.cancel":
-		if m.state.Run == nil {
-			return nil
-		}
-		return m.callCmd(protocol.MethodRunCancel, protocol.CancelParams{SessionID: m.sessionID, RunID: m.state.Run.ID})
-	case "job.cancel":
-		job, _ := args["job"].(string)
-		if job == "" {
-			return nil
-		}
-		return m.callCmd(protocol.MethodJobCancel, protocol.JobCancelParams{SessionID: m.sessionID, JobID: job})
-	case "reasoning.set", "reasoning.cycle":
-		level, _ := args["level"].(string)
-		return m.callCmd(protocol.MethodSessionConfigure, protocol.ConfigureParams{SessionID: m.sessionID, Reasoning: level})
-	case "run.background":
-		m.fail("moving a call to the background needs a view host: the client cannot tell which call is the newest")
+	raw, err := json.Marshal(args)
+	if err != nil {
+		m.fail(fmt.Sprintf("the intent's arguments could not be encoded: %v", err))
 		return nil
 	}
-	return nil
+	method, params, rerr := client.RouteIntent(client.Router{SessionID: m.sessionID, State: m.state}, action, raw)
+	if rerr != nil {
+		m.fail(rerr.Message)
+		return nil
+	}
+	return m.callCmd(method, params)
 }
 
 // enabled reports whether an intent can run, and why when it cannot.

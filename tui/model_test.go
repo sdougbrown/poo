@@ -85,6 +85,8 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
 	case "x":
 		return feed(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	case "j":
+		return feed(m, tea.KeyPressMsg{Code: 'j', Text: "j"})
 	}
 	t.Fatalf("the test has no key %q", name)
 	return nil
@@ -365,6 +367,14 @@ func TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob(t *testing.T) {
 	if got := server.jobsSent(); len(got) != 1 || got[0] != "j1" {
 		t.Fatalf("the jobs cancelled are %q, want [j1]", got)
 	}
+
+	// The row under the selection now is j2, whose work has ended: the
+	// panel offers no cancel for it, and the key sends nothing.
+	press(t, m, "j")
+	press(t, m, "x")
+	if got := server.jobsSent(); len(got) != 1 {
+		t.Errorf("the ended job's cancel left the client: %q", got)
+	}
 }
 
 // TestAMaliciousJobNameRendersAsText covers the output boundary: a job whose
@@ -570,27 +580,28 @@ func TestAHistoryHiccupOpensTheSessionWithANotice(t *testing.T) {
 
 // TestTheReasoningCycleOnAModelWithNoLevels covers the cycle a model with no
 // declared levels takes: a toggle-mode model climbs the named levels poo
-// knows, and a model that takes a budget, or that does not control its
-// reasoning, answers the key with what is wrong instead of eating it.
+// knows and cycles, while a model that takes a budget, or that does not
+// control its reasoning, answers the key with what is wrong instead of
+// eating it.
 func TestTheReasoningCycleOnAModelWithNoLevels(t *testing.T) {
 	server := &fakeServer{t: t}
 	m, _ := openTestModel(t, server, nil)
 
 	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeToggle, Reasoning: "low"}
-	level, ok, _ := m.nextLevel()
-	if !ok || level != "medium" {
-		t.Fatalf("a toggle-mode model's cycle gave %q (ok=%v), want medium", level, ok)
+	runCmd(t, m, m.intent("reasoning.cycle"))
+	if got := strings.Join(server.configuresSent(), " "); !strings.Contains(got, "medium") {
+		t.Fatalf("a toggle-mode model's cycle configured %q, want a medium level", got)
 	}
 
 	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeBudget}
 	m.intent("reasoning.cycle")
-	if frame := screenText(m); !strings.Contains(frame, "token budget") {
+	if frame := screenText(m); !strings.Contains(frame, "no levels to climb") {
 		t.Errorf("a budget model's cycle drew no notice:\n%s", frame)
 	}
 
 	m.state.Model = protocol.LiveModel{ReasoningMode: protocol.ReasoningModeNone}
 	m.intent("reasoning.cycle")
-	if frame := screenText(m); !strings.Contains(frame, "does not control its reasoning") {
+	if frame := screenText(m); !strings.Contains(frame, "no levels to climb") {
 		t.Errorf("a reasoning-less model's cycle drew no notice:\n%s", frame)
 	}
 }
@@ -625,7 +636,7 @@ func TestAServersDiagnosticDrawsAsARow(t *testing.T) {
 	if strings.Contains(d.backlog[0], "\x1b]") {
 		t.Errorf("the diagnostic kept an escape sequence: %q", d.backlog[0])
 	}
-	d.flush()
+	d.Flush()
 	if d.held != "" {
 		t.Errorf("the flush left %q behind", d.held)
 	}

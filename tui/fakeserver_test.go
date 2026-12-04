@@ -413,6 +413,21 @@ func (s *fakeServer) promptsSent() []string {
 	return append([]string(nil), s.prompts...)
 }
 
+// configuresSent returns the reasoning levels and models the client
+// configured, in order.
+func (s *fakeServer) configuresSent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var sent []string
+	for _, params := range s.configures {
+		sent = append(sent, params.Reasoning)
+		if params.Models != nil {
+			sent = append(sent, params.Models.Chat)
+		}
+	}
+	return sent
+}
+
 // steersSent returns the steers the client sent.
 func (s *fakeServer) steersSent() []string {
 	s.mu.Lock()

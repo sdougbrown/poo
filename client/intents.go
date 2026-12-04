@@ -1,0 +1,185 @@
+package client
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// OpChat is the catalog operation that serves chat: the one model.select
+// switches to.
+const OpChat = "chat"
+
+// NewestHandle is the newest of the tool-call handles: handles number in
+// call order — the core's r<n>, session-monotonic — so the newest is the
+// longest and, among equals, the greatest. One order, for the readers of
+// the live state's calls that pick a call as the latest.
+func NewestHandle(handles []string) string {
+	newest := ""
+	for _, handle := range handles {
+		if len(handle) > len(newest) || (len(handle) == len(newest) && handle > newest) {
+			newest = handle
+		}
+	}
+	return newest
+}
+
+// Router is what an intent's route reads: the session the view or the
+// client drives, and the state the intent is judged against.
+type Router struct {
+	SessionID string
+	State     State
+}
+
+// RouteIntent decodes an intent's arguments and names the wire call the
+// intent routes to: the method and the params to send.
+//
+// The intents are the base table's (client/base), and every intent the
+// table names but the protected ones has a route here — the intents'
+// tests hold that rule, so an intent added to the table without a route
+// is a failing test, not a key a client eats. The protected intents are
+// absent: consent is the person's at the client's own ask UI, and no
+// route answers them.
+func RouteIntent(r Router, intent string, raw json.RawMessage) (method string, params any, rerr *protocol.Error) {
+	route, ok := intentRoutes[intent]
+	if !ok {
+		return "", nil, protocol.Errorf(protocol.CodeServerError, protocol.DataUnknownIntent,
+			"the client routes no intent %q", intent)
+	}
+	return route(r, raw)
+}
+
+// decodeArgs decodes an intent's arguments strictly: a field the intent does
+// not name is refused, as is a value of the wrong type.
+func decodeArgs(raw json.RawMessage, v any) *protocol.Error {
+	if err := protocol.DecodeParams(raw, v); err != nil {
+		return argsInvalid("%v", err)
+	}
+	return nil
+}
+
+// argsInvalid is the refusal for arguments the intent does not take.
+func argsInvalid(format string, args ...any) *protocol.Error {
+	return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, format, args...)
+}
+
+// runID is the run an intent aimed at the current run names.
+func runID(state State) string {
+	if state.Run == nil {
+		return ""
+	}
+	return state.Run.ID
+}
+
+// intentRoutes are the intents' routes, by id. Each takes its own argument
+// type, decoded strictly, and builds the routed params itself: the surface
+// names no session, no run and no wire field the intent does not, so it is
+// narrower than the methods it reaches.
+var intentRoutes = map[string]func(r Router, raw json.RawMessage) (string, any, *protocol.Error){
+	"prompt.submit": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Text string `json:"text"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		if strings.TrimSpace(args.Text) == "" {
+			return "", nil, argsInvalid("prompt.submit takes a text that is not empty")
+		}
+		return protocol.MethodRunPrompt, protocol.PromptParams{SessionID: r.SessionID, Text: args.Text}, nil
+	},
+	"run.steer": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Text string `json:"text"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		if strings.TrimSpace(args.Text) == "" {
+			return "", nil, argsInvalid("run.steer takes a text that is not empty")
+		}
+		return protocol.MethodRunMessage, protocol.MessageParams{SessionID: r.SessionID, Text: args.Text, Mode: "steer"}, nil
+	},
+	"run.cancel": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		if rerr := decodeArgs(raw, &struct{}{}); rerr != nil {
+			return "", nil, rerr
+		}
+		return protocol.MethodRunCancel, protocol.CancelParams{SessionID: r.SessionID, RunID: runID(r.State)}, nil
+	},
+	"run.background": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Handle string `json:"handle,omitempty"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		handle := args.Handle
+		if handle == "" {
+			var handles []string
+			for handle, call := range r.State.Calls {
+				if call.Eligible {
+					handles = append(handles, handle)
+				}
+			}
+			handle = NewestHandle(handles)
+		}
+		if call, ok := r.State.Calls[handle]; !ok || !call.Eligible {
+			return "", nil, argsInvalid("run.background names %q, which is no call of this session's that can move to the background", handle)
+		}
+		return protocol.MethodRunBackground, protocol.BackgroundParams{SessionID: r.SessionID, RunID: runID(r.State), Handle: handle}, nil
+	},
+	"job.cancel": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Job string `json:"job"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		if job, ok := r.State.Jobs[args.Job]; !ok || !JobAlive(job) {
+			return "", nil, argsInvalid("job.cancel names %q, which is no running job of this session's", args.Job)
+		}
+		return protocol.MethodJobCancel, protocol.JobCancelParams{SessionID: r.SessionID, JobID: args.Job}, nil
+	},
+	"model.select": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Model string `json:"model"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		entry, ok := r.State.Catalog[args.Model]
+		if !ok || !slices.Contains(entry.Ops, OpChat) {
+			return "", nil, argsInvalid("model.select names %q, which is no chat model of the catalog's", args.Model)
+		}
+		return protocol.MethodSessionConfigure, protocol.ConfigureParams{
+			SessionID: r.SessionID,
+			Models:    &protocol.ModelRoles{Chat: args.Model},
+		}, nil
+	},
+	"reasoning.set": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Level string `json:"level"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		levels := r.State.Model.ReasoningLevels
+		if args.Level == "" || (len(levels) > 0 && !slices.ContainsFunc(levels, func(level string) bool { return strings.EqualFold(level, args.Level) })) {
+			return "", nil, argsInvalid("reasoning.set names %q, which is not one of the chat model's levels %v", args.Level, levels)
+		}
+		return protocol.MethodSessionConfigure, protocol.ConfigureParams{SessionID: r.SessionID, Reasoning: args.Level}, nil
+	},
+	"reasoning.cycle": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		if rerr := decodeArgs(raw, &struct{}{}); rerr != nil {
+			return "", nil, rerr
+		}
+		level, ok := NextReasoningLevel(r.State.Model.ReasoningLevels, r.State.Model.Reasoning, r.State.Model.ReasoningMode)
+		if !ok {
+			return "", nil, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable,
+				"the chat model has no levels to climb and no switch to flip")
+		}
+		return protocol.MethodSessionConfigure, protocol.ConfigureParams{SessionID: r.SessionID, Reasoning: level}, nil
+	},
+}
