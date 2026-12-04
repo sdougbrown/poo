@@ -28,7 +28,8 @@ type ViewCapability struct {
 	// Version is the view surface version the client speaks.
 	Version int `json:"version"`
 	// Slots are the slots the client renders. A host may render others; the
-	// client ignores them.
+	// client ignores them. The server does not yet surface this list to the
+	// host, so a host that needs it must negotiate it out of band.
 	Slots []string `json:"slots,omitempty"`
 }
 
