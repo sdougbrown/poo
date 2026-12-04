@@ -48,10 +48,11 @@ type intent struct {
 	args json.RawMessage
 }
 
-// intents are the intents the host routes, by id. Each takes its own
-// argument type, decoded strictly, and builds the routed params itself: the
-// view surface names no session, no run and no wire field the intent does
-// not, so it is narrower than the methods it reaches.
+// intents are the intents the host presents, by id: what a client shows
+// for each, and the argument schema it asks for. The call the arguments
+// route to is the client's own table (client.RouteIntent), which names no
+// session, no run and no wire field the intent does not, so it is narrower
+// than the methods it reaches.
 var intents = map[string]intent{
 	"prompt.submit": {
 		title: "Send the prompt",
