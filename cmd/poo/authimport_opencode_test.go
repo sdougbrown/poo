@@ -1,9 +1,9 @@
 package main
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"

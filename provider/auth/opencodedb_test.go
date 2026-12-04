@@ -262,4 +262,3 @@ func TestAnOpencodeDatabaseTokenIsReadWithoutATrade(t *testing.T) {
 		t.Error("a lock was left beside a database poo does not own")
 	}
 }
-
