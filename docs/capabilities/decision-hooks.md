@@ -145,7 +145,7 @@ A step asks one `predicate`, `choice`, or `score` question, and its `branches` m
 
 YAML reads an unquoted `true:` or `false:` as a boolean key, and an unquoted integer key such as `0:` as a number. The loader keeps each as the text it is spelled with. Predicate question descriptions (`true:` and `false:`) and score branch keys (`0:` through `N-1:`) are accepted unquoted, in inline settings and in `hooks_files`. Two keys that spell the same text, such as `True:` and `"true":`, are refused. The normalization applies to every settings YAML file, not only hooks.
 
-The runner takes the answer key with the highest probability. A tie, a best key no branch covers, or a score under the branch's `min_probability` is *uncertain*, and `on_uncertain` answers it. A missing answer or an invalid distribution is an *error*, and `on_error` answers it. `min_probability` sits above zero and at most one.
+The runner scores each answer key as `P(key)` times the reliability the answer carries, and takes the best one. The reliability is the transport's label mass when it reports one, which is how much of the distribution sat on the labels, and the endpoint's confidence otherwise. A tie, a best key no branch covers, or a score under the branch's `min_probability` is *uncertain*, and `on_uncertain` answers it. A reliability outside `[0, 1]`, a missing answer, or an invalid distribution is an *error*, and `on_error` answers it. `min_probability` sits above zero and at most one.
 
 ## Fail-open by default
 

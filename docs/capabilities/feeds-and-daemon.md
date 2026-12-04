@@ -252,7 +252,7 @@ A question filter asks the session's [decision model](/capabilities/decision-mod
 
 - Phrase `question` so **true** means deliver. `min_no_probability` must be `> 0.5` and `<= 1`.
 - The decider sees only the feed name, sender, and message text — never the conversation history.
-- A message is dropped only when `P(false)` (multiplied by the answer's confidence, if the endpoint reports one) meets or exceeds `min_no_probability`. Dropped messages never enter the queue and cannot wake an idle session.
+- A message is dropped only when `P(false)`, multiplied by the reliability the answer carries (the transport's label mass when it reports one, and the answer's confidence otherwise), meets or exceeds `min_no_probability`. Dropped messages never enter the queue and cannot wake an idle session.
 - **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages and messages whose sender plus text exceeds **8 KiB** also pass through.
 
 **Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. Passing an empty `prompt` clears the override and restores the manifest's question. Setting a `prompt` is refused if the feed uses a command filter or if the session has no decision model.

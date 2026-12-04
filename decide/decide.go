@@ -435,6 +435,36 @@ type Answer struct {
 	// Score is the probability-weighted mean of the levels, for a score
 	// question.
 	Score *float64 `json:"score,omitempty"`
+	// LabelMass is how much of the distribution sat on the labels, when
+	// the transport reports it.
+	//
+	// It is the transport's own reliability in its answer, and not the
+	// same signal as Confidence: an endpoint can report one without the
+	// other. A caller that thresholds an answer scales by the mass when
+	// it is present, so a distribution that put much of its weight
+	// elsewhere does not clear a threshold on its best label alone.
+	LabelMass *float64 `json:"label_mass,omitempty"`
+}
+
+// Reliability returns how much the answer's distribution can be trusted,
+// as the transport reported it.
+//
+// The two signals an answer may carry are different. Label mass is how
+// much of the distribution sat on the labels, which is the transport's
+// reliability in its own answer; confidence is the endpoint's separate
+// self-report. An endpoint may report one and not the other, so the
+// accessor prefers the mass and falls back to the confidence. It returns
+// nil when the answer carries neither, and a caller then reads the
+// probabilities unscaled.
+//
+// The accessor does not judge the value. A caller that thresholds an
+// answer decides what a value outside [0, 1] means: the feed filter
+// delivers unasked, and the hook reports an error.
+func (a Answer) Reliability() *float64 {
+	if a.LabelMass != nil {
+		return a.LabelMass
+	}
+	return a.Confidence
 }
 
 // Decider asks a decision model a set of questions.

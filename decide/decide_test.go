@@ -906,3 +906,54 @@ func TestAnOldRecordStillReads(t *testing.T) {
 		t.Errorf("the old options read as %+v, want the choices their names describe", choice.Kind)
 	}
 }
+
+// TestAnAnswerPrefersItsLabelMassOverItsConfidence covers the reliability
+// accessor: the label mass is the transport's own reliability in its
+// answer, and the confidence is the endpoint's separate self-report. The
+// accessor reads the mass when it is present and falls back to the
+// confidence when it is not, so a System One answer and a Decisions
+// answer each scale by the signal they carry.
+func TestAnAnswerPrefersItsLabelMassOverItsConfidence(t *testing.T) {
+	mass, confidence := 0.4, 0.9
+	cases := []struct {
+		name   string
+		answer decide.Answer
+		want   *float64
+	}{
+		{name: "both are reported", answer: decide.Answer{LabelMass: &mass, Confidence: &confidence}, want: &mass},
+		{name: "only the mass", answer: decide.Answer{LabelMass: &mass}, want: &mass},
+		{name: "only the confidence", answer: decide.Answer{Confidence: &confidence}, want: &confidence},
+		{name: "neither", answer: decide.Answer{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := c.answer.Reliability()
+			switch {
+			case c.want == nil && got != nil:
+				t.Fatalf("the answer carries the reliability %v, want none", *got)
+			case c.want != nil && got == nil:
+				t.Fatalf("the answer carries no reliability, want %v", *c.want)
+			case c.want != nil && *got != *c.want:
+				t.Errorf("the reliability is %v, want %v", *got, *c.want)
+			}
+		})
+	}
+}
+
+// TestALabelMassSurvivesTheRecord covers the persisted answer: the label
+// mass a transport reports rides the decision record, so a reader can see
+// the reliability the answer was made with.
+func TestALabelMassSurvivesTheRecord(t *testing.T) {
+	mass := 0.42
+	raw, err := json.Marshal(decide.Answer{ID: "q1", LabelMass: &mass})
+	if err != nil {
+		t.Fatalf("encoding the answer: %v", err)
+	}
+	var back decide.Answer
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatalf("decoding the answer: %v", err)
+	}
+	if back.LabelMass == nil || *back.LabelMass != mass {
+		t.Fatalf("the record's label mass is %v, want %v (%s)", back.LabelMass, mass, raw)
+	}
+}

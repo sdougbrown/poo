@@ -97,11 +97,16 @@ func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.
 		if err == nil && len(answers) == 1 && decide.ValidateAnswers(questions, answers) == nil {
 			answer := answers[0]
 			p := answer.Probabilities["false"]
-			if confidence := answer.Confidence; confidence != nil {
-				if !(*confidence >= 0 && *confidence <= 1) {
+			// The answer is scaled by the reliability it carries: the
+			// transport's label mass when it reports one, and the
+			// endpoint's confidence otherwise. A reliability outside
+			// [0, 1] is not one the filter can scale by, so the message
+			// delivers.
+			if reliability := answer.Reliability(); reliability != nil {
+				if !(*reliability >= 0 && *reliability <= 1) {
 					return io.Emit(from, text, image, data)
 				}
-				p *= *confidence
+				p *= *reliability
 			}
 			if p >= filter.MinNoProbability {
 				return nil
