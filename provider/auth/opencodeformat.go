@@ -37,17 +37,26 @@ func (opencodeFormat) name() string { return FormatOpencode }
 // claimsOpencodeShape answers whether a file's top level carries the shape
 // opencode 1.x wrote.
 //
-// Both it and pi's hold their credentials at the top level, and an oauth
-// entry is spelled the same in both, so the word is an api credential:
-// opencode names that kind "api", and pi names it "api_key". A file that
-// holds only oauth entries is read as pi's, whose entry spelling it shares,
-// and the entries it holds read the same either way.
+// Both it and pi's hold their credentials at the top level, and an entry is
+// spelled the same in both. So the word is one of the things pi's spelling
+// has no room for: an api credential, which opencode names "api" and pi
+// names "api_key". Or an oauth entry that names its sign-in method. Or an
+// entry under an integration id pi does not store.
+//
+// The ChatGPT-plan grant is opencode's word even bare. Pi stores its own
+// under "openai-codex", so an oauth entry under "openai" is opencode's, not
+// pi's.
 func claimsOpencodeShape(top map[string]json.RawMessage) bool {
-	for _, raw := range top {
+	for id, raw := range top {
 		var entry struct {
-			Type string `json:"type"`
+			Type     string `json:"type"`
+			MethodID string `json:"methodID"`
 		}
-		if err := json.Unmarshal(raw, &entry); err == nil && entry.Type == "api" {
+		if err := json.Unmarshal(raw, &entry); err != nil {
+			continue
+		}
+		if entry.Type == "api" || entry.MethodID != "" ||
+			id == "opencode-go" || (id == "openai" && entry.Type == "oauth") {
 			return true
 		}
 	}
@@ -75,9 +84,10 @@ func (opencodeFormat) marshal(path string, _ map[string]json.RawMessage) ([]byte
 // projectOpencode maps opencode's credentials onto the ids and entry spelling
 // the other files use.
 //
-// The ids are walked sorted, so a projected id that lands on one a
-// pass-through entry already holds is decided the same way every read decides
-// it: the first entry read is the one kept.
+// The ids are walked twice, both times sorted: first the entries that keep
+// opencode's id, then the projections. An entry already stored under the id
+// the other files use is read before any projection, so it is the one kept,
+// and a projection fills only an id nothing held.
 func projectOpencode(credentials map[string]json.RawMessage) (map[string]json.RawMessage, error) {
 	ids := make([]string, 0, len(credentials))
 	for id := range credentials {
@@ -85,18 +95,19 @@ func projectOpencode(credentials map[string]json.RawMessage) (map[string]json.Ra
 	}
 	sort.Strings(ids)
 	entries := make(map[string]json.RawMessage, len(credentials))
-	for _, id := range ids {
-		name, entry, err := projectOpencodeEntry(id, credentials[id])
-		if err != nil {
-			return nil, err
+	for _, passThrough := range []bool{true, false} {
+		for _, id := range ids {
+			name, entry, err := projectOpencodeEntry(id, credentials[id])
+			if err != nil {
+				return nil, err
+			}
+			if entry == nil || (name == id) != passThrough {
+				continue
+			}
+			if _, held := entries[name]; !held {
+				entries[name] = entry
+			}
 		}
-		if entry == nil {
-			continue
-		}
-		if _, held := entries[name]; held {
-			continue
-		}
-		entries[name] = entry
 	}
 	return entries, nil
 }

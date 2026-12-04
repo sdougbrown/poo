@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	// The SQLite driver reads opencode 2.x's credential store, whose
 	// credentials are rows. It is the driver the session store uses, and the
@@ -15,6 +16,25 @@ import (
 
 // sqliteHeader is the magic a SQLite database file begins with.
 const sqliteHeader = "SQLite format 3\x00"
+
+// opencodeDSN is the read-only DSN for the database at path.
+//
+// The path is percent-encoded the way a SQLite URI names its file, so a
+// directory whose name carries ?, &, # or a space reads as one file, and not
+// as the URI's parameters.
+func opencodeDSN(path string) string {
+	var escaped strings.Builder
+	for _, b := range []byte(path) {
+		switch {
+		case b >= 'a' && b <= 'z', b >= 'A' && b <= 'Z', b >= '0' && b <= '9',
+			strings.IndexByte("-_.~/", b) >= 0:
+			escaped.WriteByte(b)
+		default:
+			fmt.Fprintf(&escaped, "%%%02X", b)
+		}
+	}
+	return "file:" + escaped.String() + "?mode=ro&_pragma=busy_timeout(5000)"
+}
 
 // opencodeDBFormat is the store opencode 2.x keeps its credentials in: one
 // row per credential, in the SQLite database opencode owns.
@@ -79,21 +99,23 @@ func opencodeDBDocument(path string) (document, error) {
 //
 // An integration holds a row per signed-in account, and the row with the
 // active mark is the one opencode uses. A table whose rows carry no active
-// mark — the mark is newer bookkeeping — is read as the newest row, so the
-// credential last signed in with is the one poo reads. A table without the
-// newer columns is read for its ids and values alone.
+// mark — the mark is newer bookkeeping — is read as the most recently
+// updated row, so the credential last touched is the one poo reads. A table
+// without the newer columns is read for its ids and values alone. The rows
+// are read in rowid order, so a tie is decided the same way every read
+// decides it.
 func opencodeDBCredentials(path string) (map[string]json.RawMessage, error) {
 	// The database is opencode's: it is opened read-only, so a concurrent
 	// opencode keeps its write lock, and the busy timeout waits out a write
 	// in flight instead of failing the read.
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", opencodeDSN(path))
 	if err != nil {
 		return nil, err
 	}
 	defer db.Close()
-	rows, err := db.Query(`select integration_id, value, active, time_updated from credential`)
+	rows, err := db.Query(`select integration_id, value, active, time_updated from credential order by rowid`)
 	if err != nil {
-		rows, err = db.Query(`select integration_id, value, 0, 0 from credential`)
+		rows, err = db.Query(`select integration_id, value, 0, 0 from credential order by rowid`)
 		if err != nil {
 			return nil, err
 		}

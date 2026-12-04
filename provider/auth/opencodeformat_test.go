@@ -105,6 +105,57 @@ func TestTheOpencodeEntriesAreProjected(t *testing.T) {
 	}
 }
 
+// TestAnOpencodeFileOfOAuthAloneIsReadAsOpencode covers the file the ChatGPT
+// plan alone writes: no api credential, so no api word to claim the shape
+// with, and the grant under "openai" is opencode's own word — pi stores its
+// grant under "openai-codex".
+func TestAnOpencodeFileOfOAuthAloneIsReadAsOpencode(t *testing.T) {
+	path := anOpencodeFile(t, fmt.Sprintf(
+		`{"openai": {"type": "oauth", "access": "%s", "refresh": "opencode-refresh", "expires": %d}}`,
+		codexAccess(clock().Add(time.Hour)), clock().Add(time.Hour).UnixMilli()))
+
+	status, err := (auth.Credentials{Path: path, Now: clock}).Status(auth.Codex)
+	if err != nil {
+		t.Fatalf("the ChatGPT-plan grant did not read: %v", err)
+	}
+	if status.Format != auth.FormatOpencode {
+		t.Errorf("the file read as format %q, want %q", status.Format, auth.FormatOpencode)
+	}
+	if status.AccountID != "acct-codex" {
+		t.Errorf("the credential names %q, want the account the token claims", status.AccountID)
+	}
+}
+
+// TestTheOpencodeProjectionIsDecidedTheSameWayEveryTime covers the collision
+// rule: a projected id that lands on one an entry already holds is decided by
+// the sorted walk, and not by the map's order. The file holds both the grant
+// and an entry under the id the projection would give it; the read is run
+// twenty times, so an unsorted walk loses the same way every read would.
+func TestTheOpencodeProjectionIsDecidedTheSameWayEveryTime(t *testing.T) {
+	path := anOpencodeFile(t, fmt.Sprintf(
+		`{"openai-codex": {"type": "oauth", "access": "the-stored-grant", "refresh": "stored-refresh", "expires": %d},`+
+			`"openai": {"type": "oauth", "access": "%s", "refresh": "opencode-refresh", "expires": %d}}`,
+		4102444800000, codexAccess(clock().Add(time.Hour)), clock().Add(time.Hour).UnixMilli()))
+
+	for i := 0; i < 20; i++ {
+		entries, err := auth.Entries(path)
+		if err != nil {
+			t.Fatalf("reading opencode's auth.json: %v", err)
+		}
+		var codex struct {
+			Access string `json:"access"`
+		}
+		if err := json.Unmarshal(entries["openai-codex"], &codex); err != nil {
+			t.Fatalf("the openai-codex entry did not read: %v", err)
+		}
+		// "openai-codex" sorts before "openai", so the stored entry is read
+		// first and holds.
+		if codex.Access != "the-stored-grant" {
+			t.Fatalf("the credential read holds the access token %q, want the stored entry's", codex.Access)
+		}
+	}
+}
+
 // TestAnOpencodeFileIsNeverWritten covers the refusal a foreign store is
 // written with: no sign-in, no import, no logout, and no refresh without the
 // read-only mode.
@@ -112,8 +163,9 @@ func TestAnOpencodeFileIsNeverWritten(t *testing.T) {
 	life := clock().Add(time.Hour).UnixMilli()
 	path := anOpencodeFile(t, fmt.Sprintf(opencodeBody, codexAccess(clock().Add(time.Hour)), life))
 	before, _ := os.ReadFile(path)
+	endpoint := anUnusedEndpoint(t)
 
-	writable := auth.Credentials{Path: path, Now: clock}
+	writable := auth.Credentials{Path: path, Now: clock, TokenURL: endpoint.URL}
 	if _, err := writable.Set(context.Background(), auth.OllamaCloud, auth.Credential{Kind: auth.KindAPIKey, Key: "k"}, true); !errors.Is(err, auth.ErrForeignFile) {
 		t.Errorf("the write failed with %v, want %v", err, auth.ErrForeignFile)
 	}

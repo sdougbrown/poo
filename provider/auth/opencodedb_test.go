@@ -166,6 +166,63 @@ func TestTheOpencodeDatabaseIsProjected(t *testing.T) {
 	}
 }
 
+// TestAnOpencodeDatabaseWithoutTheNewerColumnsIsRead covers the table an
+// earlier opencode 2.x wrote: no active mark, no update time, so the query
+// falls back to the ids and values alone.
+func TestAnOpencodeDatabaseWithoutTheNewerColumnsIsRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "opencode.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("opening the database: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`create table credential (id text primary key, integration_id text, label text not null, value text not null)`); err != nil {
+		t.Fatalf("creating the credential table: %v", err)
+	}
+	if _, err := db.Exec(fmt.Sprintf(
+		`insert into credential values ('cred-0', 'openai', 'openai', '%s')`,
+		anOpencodeGrant(t, "old-refresh", time.Hour))); err != nil {
+		t.Fatalf("inserting the grant: %v", err)
+	}
+	entries, err := auth.Entries(path)
+	if err != nil {
+		t.Fatalf("reading opencode's database: %v", err)
+	}
+	var codex struct {
+		Refresh string `json:"refresh"`
+	}
+	if err := json.Unmarshal(entries["openai-codex"], &codex); err != nil {
+		t.Fatalf("the openai-codex entry did not read: %v", err)
+	}
+	if codex.Refresh != "old-refresh" {
+		t.Errorf("the credential read is the one refreshed by %q, want the table's only row's", codex.Refresh)
+	}
+}
+
+// TestTheOpencodeDatabasePathCarriesSpecialCharacters covers the URI the
+// database is opened by: a directory whose name carries ?, &, # or a space
+// reads as one file, and not as the URI's parameters.
+func TestTheOpencodeDatabasePathCarriesSpecialCharacters(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a dir?with&special#chars")
+	path := anOpencodeDB(t,
+		anOpencodeRow("openai", anOpencodeGrant(t, "db-refresh", time.Hour), 1, 100),
+	)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("creating the directory: %v", err)
+	}
+	moved := filepath.Join(dir, "opencode.db")
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatalf("moving the database: %v", err)
+	}
+	entries, err := auth.Entries(moved)
+	if err != nil {
+		t.Fatalf("reading opencode's database: %v", err)
+	}
+	if _, held := entries["openai-codex"]; !held {
+		t.Errorf("the database read %v, want the openai-codex entry", entries)
+	}
+}
+
 // TestAnOpencodeDatabaseIsNeverWritten covers the refusal a foreign store is
 // written with: no sign-in, no import, no logout, and no refresh without the
 // read-only mode.
@@ -173,8 +230,9 @@ func TestAnOpencodeDatabaseIsNeverWritten(t *testing.T) {
 	path := anOpencodeDB(t,
 		anOpencodeRow("openai", anOpencodeGrant(t, "db-refresh", time.Hour), 1, 100),
 	)
+	endpoint := anUnusedEndpoint(t)
 
-	writable := auth.Credentials{Path: path, Now: clock}
+	writable := auth.Credentials{Path: path, Now: clock, TokenURL: endpoint.URL}
 	if _, err := writable.Set(context.Background(), auth.OllamaCloud, auth.Credential{Kind: auth.KindAPIKey, Key: "k"}, true); !errors.Is(err, auth.ErrForeignFile) {
 		t.Errorf("the write failed with %v, want %v", err, auth.ErrForeignFile)
 	}
@@ -204,3 +262,4 @@ func TestAnOpencodeDatabaseTokenIsReadWithoutATrade(t *testing.T) {
 		t.Error("a lock was left beside a database poo does not own")
 	}
 }
+

@@ -27,7 +27,7 @@ description: Configure credential files, built-in providers (Codex, Ollama Cloud
    A JSON file in this same versioned shape is read as the same document and written as YAML on the first write.
 2. **Legacy `auth.json` and `pi`'s `auth.json`** — Unversioned JSON keyed directly by provider ID. An existing `auth.json` in `poo`'s config directory is read in place so prior sign-ins are not lost; renaming it to `auth.yaml` moves `poo` with it. When `pi_auth_file` points at `pi`'s `auth.json`, `poo` preserves `pi`'s JSON shape so `pi` can keep reading it.
 3. **Codex CLI `auth.json` (read-only)** — Owned and refreshed by the Codex CLI. `poo` reads the access token's `exp` claim and never writes to the file (requires `auth_readonly: true`).
-4. **OpenCode `auth.json` (read-only)** — OpenCode 1.x's credential file, which OpenCode 2.x imports once and leaves behind. `poo` reads it and never writes it. OpenCode names an API key's kind `api` where `pi` names it `api_key`; a file holding only OAuth entries reads as `pi`'s, whose entry spelling it shares.
+4. **OpenCode `auth.json` (read-only)** — OpenCode 1.x's credential file, which OpenCode 2.x imports once and leaves behind. `poo` reads it and never writes it. OpenCode names an API key's kind `api` where `pi` names it `api_key`, and the ChatGPT-plan grant under `openai` is opencode's own word (pi stores its grant under `openai-codex`); a file carrying none of opencode's own words reads as `pi`'s, whose entry spelling it shares.
 5. **OpenCode database (read-only)** — OpenCode 2.x keeps its credentials in the SQLite database beside its sessions (`~/.local/share/opencode/opencode.db`, following `XDG_DATA_HOME` and `OPENCODE_DB`). `poo` reads the row with the active mark, or the newest one when no row carries the mark, and never writes the database.
 
 Both OpenCode stores are projected onto the provider IDs the other files use: the ChatGPT-plan OAuth grant OpenCode keeps under `openai` is read as the `openai-codex` credential, and OpenCode's console key (integration `opencode-go`) is read as the `opencode` credential. Every other entry keeps OpenCode's integration ID.
@@ -69,7 +69,7 @@ auth_readonly: true
 
 In read-only mode, `poo` never writes to the file: `poo login`, `poo auth import`, `poo auth refresh`, and token refreshes during sessions are all refused. If the access token expires, `poo` returns an error directing you to refresh with the owning tool.
 
-A store poo never writes back — the Codex CLI's, or either OpenCode store — is refused a refresh even without `auth_readonly`; the setting only makes the refusal arrive before any trade.
+A store poo never writes back — the Codex CLI's, or either OpenCode store — is refused a refresh even without `auth_readonly`: the refusal comes before any token is traded. The setting adds what the refusal cannot: poo uses the stored token until its real expiry instead of refusing it within the refresh leeway, and `poo login`, `poo auth import`, and `poo auth refresh` are refused outright.
 
 ```yaml
 # Share OpenCode's credentials (run opencode to refresh when expired)
