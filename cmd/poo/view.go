@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"path/filepath"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/exec"
@@ -27,14 +26,14 @@ func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 	return viewhost.New(viewhost.Options{Git: gitRunner(srv.ProbeEnv()), Plugins: plugin.Load(pluginDir())})
 }
 
-// pluginDir is where the person's UI plugins live: ui under poo's user config
-// directory. A directory that cannot be resolved holds none.
+// pluginDir is where the person's UI plugins live: the ui directory the
+// config package resolves beside poo's user config directory.
 func pluginDir() string {
-	dir, err := config.UserConfigDir()
+	dir, err := config.UIDir()
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "ui")
+	return dir
 }
 
 // maxGitOutputBytes is the most output a repository read may fill: a status

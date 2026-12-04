@@ -51,6 +51,9 @@ func TestAPluginReplacesItsSlotsAndJoinsTheView(t *testing.T) {
 	if ink := snapshot.Theme.Tokens["ink"]; ink.Index == nil || *ink.Index != 235 || ink.RGB != "" {
 		t.Errorf("the ink token is %+v, want the plugin's index alone", ink)
 	}
+	if accent := snapshot.Theme.Tokens["accent"]; accent.RGB != "#5fafff" || accent.Index != nil {
+		t.Errorf("the accent token is %+v, want the plugin's RGB alone", accent)
+	}
 	if first := snapshot.Keymap[0]; first.Key != "ctrl+k" || !slices.Equal(first.Do, []string{"plugin.status.click", "run.cancel"}) {
 		t.Errorf("the keymap starts with %+v, want the plugin's binding", first)
 	}
@@ -132,6 +135,17 @@ func TestASessionHoldsItsOwnPluginState(t *testing.T) {
 	}
 	if got := slotText(reopened.Slots[slotFooterLeft]); !strings.Contains(got, "clicks 5 ") {
 		t.Errorf("after the second session's intent the first's footer.left is %q, want five clicks still", got)
+	}
+}
+
+// TestAPluginIntentBeforeAViewIsOpenIsRefused covers the guard a plugin
+// intent's dispatch runs behind: a view/intent on a session with no view
+// open is refused with view_not_open, not a nil-view panic on the owner.
+func TestAPluginIntentBeforeAViewIsOpenIsRefused(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/footer", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	if _, rerr := th.intent("plugin.status.click", `{"by":1}`); rerr == nil || rerr.Data.Code != protocol.DataViewNotOpen {
+		t.Errorf("the plugin's intent with no view open answered %v, want view_not_open", rerr)
 	}
 }
 

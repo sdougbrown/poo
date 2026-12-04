@@ -9,7 +9,7 @@ The view host renders built-in chrome: a footer with the model, tokens, context,
 
 ## Where plugins live
 
-The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`. It loads the files once at host start; editing a file takes effect the next time a serve starts. A file that fails to load is named in the view's diagnostics, and the other plugins still run.
+The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`, with `~/.config/poo/ui/` standing in when poo lives there. It loads the files once at host start; editing a file takes effect the next time a serve starts. A file that fails to load is named in the view's diagnostics, and the other plugins still run.
 
 ```text
 ~/.config/poo/ui/

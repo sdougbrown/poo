@@ -200,6 +200,45 @@ slot("footer.left", left)
 	}
 }
 
+// TestAModuleLevelWriteFaults covers the loader's freeze: a file's top-level
+// names are module state every session would share, so a handler that
+// mutates one faults with a diagnostic instead of leaking the value into
+// another session's chrome.
+func TestAModuleLevelWriteFaults(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{
+		"10-shared.star": `
+plugin(name = "shared", state = {"n": 0})
+items = []
+
+def hit(self, ui, args):
+    items.append(1)
+    self.n = self.n + 1
+
+intent("hit", hit, title = "Hit")
+`,
+		"20-honest.star": "plugin(name = \"honest\")\nslot(\"footer.right\", lambda self, ui: line([seg(\"h\")]))\n",
+	})
+	s := set.Session()
+	view := plugin.View{State: footerState(), Width: 80}
+
+	if _, rerr := s.Intent("plugin.shared.hit", json.RawMessage(`{}`), view); rerr != nil {
+		t.Fatalf("the intent refused before the plugin ran: %v", rerr)
+	}
+	if av := s.Availability()["plugin.shared.hit"]; av.Enabled {
+		t.Fatal("the module write did not fault the plugin")
+	}
+	diags := s.Diagnostics()
+	if len(diags) != 1 || diags[0].Source != "10-shared.star" {
+		t.Fatalf("the diagnostics are %+v, want one naming 10-shared.star", diags)
+	}
+	// The write never landed anywhere a session reads: the plugin's own
+	// state took no share of it, and the other plugin renders on.
+	slots, _ := s.Render(view)
+	if got := text(slots["footer.right"]); got != "h" {
+		t.Errorf("the other plugin rendered %q, want h", got)
+	}
+}
+
 // TestARenderPastTheWallClockFaultsThePlugin covers the wall limit: a call
 // the step budget cannot stop — a render counting past it — is cancelled by
 // the backstop, and the diagnostic names the limit the call ran past.
@@ -269,6 +308,11 @@ slot("footer.left", lambda self, ui: line([seg(" n " + str(self.n) + " ")]))
 			break
 		}
 	}
+	// The fault is the only enforcement the handler path has: a dispatch
+	// that ignored it would run a stopped plugin's handler again.
+	if _, rerr := s.Intent("plugin.flood.hit", json.RawMessage(`{}`), view); rerr == nil || rerr.Data.Code != protocol.DataIntentUnavailable {
+		t.Errorf("the faulted plugin's intent answered %+v, want %s", rerr, protocol.DataIntentUnavailable)
+	}
 	diags := s.Diagnostics()
 	if len(diags) != 1 || !strings.Contains(diags[0].Message, "quota") {
 		t.Errorf("the diagnostics are %+v, want one naming the publish quota", diags)
@@ -322,6 +366,7 @@ func TestARenderFaultEmptiesOnlyItsPlugin(t *testing.T) {
 		"an undeclared key": "    self.missing",
 		"a protected seg":   "    seg(\"y\", intent = \"ask.allow\")",
 		"a runaway loop":    "    for i in range(1000000): pass",
+		"a publish":         "    publish(\"k\", 1)",
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := loadFiles(t, limits, map[string]string{
@@ -385,6 +430,7 @@ func TestALoadRefusesWhatAPluginMayNotName(t *testing.T) {
 		"an unknown intent":       `X = seg("y", intent = "run.explode")`,
 		"a slot outside the view": `slot("sidebar", f)`,
 		"a fast timer":            `every("10ms", f)`,
+		"an unknown condition":    `every("100ms", f, when = "nope")`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := loadFiles(t, testLimits, map[string]string{
@@ -396,6 +442,32 @@ func TestALoadRefusesWhatAPluginMayNotName(t *testing.T) {
 			}
 			if bindings := set.Bindings(); len(bindings) != 0 {
 				t.Errorf("the refused file still binds %+v", bindings)
+			}
+		})
+	}
+}
+
+// TestALoadRefusesTheFileShapesAPluginMayNotTake covers the load guards a
+// statement cannot reach: a file that never declares a plugin, a name the
+// name syntax refuses, and two files claiming one name. Each names its file
+// in a diagnostic, and the refused file contributes nothing.
+func TestALoadRefusesTheFileShapesAPluginMayNotTake(t *testing.T) {
+	for name, files := range map[string]map[string]string{
+		"no plugin call": {"p.star": "def f(self, ui):\n    pass\n"},
+		"a dotted name":  {"p.star": "plugin(name = \"p.q\")\n"},
+		"a duplicate name": {
+			"p.star": "plugin(name = \"p\")\n",
+			"q.star": "plugin(name = \"p\")\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			set := loadFiles(t, testLimits, files)
+			d := set.Diagnostics()
+			if len(d) != 1 || d[0].Source == "" {
+				t.Fatalf("the diagnostics are %+v, want one naming its file", d)
+			}
+			if len(set.Session().Availability()) != 0 {
+				t.Errorf("the refused file's plugin is still present")
 			}
 		})
 	}

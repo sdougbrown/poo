@@ -545,7 +545,7 @@ When optional companion keys are omitted, poo checks beside the settings file or
 
 ### UI Plugin Discovery
 
-The view host reads `*.star` UI plugins from `ui/` in the user config directory, at host start. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, with `~/.config/poo/ui/` as the fallback and the native directory on macOS. The directory, its builtins, and the faults a plugin can take are covered in [UI Plugins](/capabilities/ui-plugins).
+The view host reads `*.star` UI plugins from `ui/` in the user config directory, at host start. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, with `~/.config/poo/ui/` as the fallback; on macOS the native directory, with `~/.config/poo/ui/` standing in when poo lives there. The directory, its builtins, and the faults a plugin can take are covered in [UI Plugins](/capabilities/ui-plugins).
 
 ---
 
@@ -3176,7 +3176,7 @@ The view host renders built-in chrome: a footer with the model, tokens, context,
 
 ## Where plugins live
 
-The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`. It loads the files once at host start; editing a file takes effect the next time a serve starts. A file that fails to load is named in the view's diagnostics, and the other plugins still run.
+The view host reads `*.star` files from the `ui` directory of poo's user config directory, in file-name order. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, falling back to `~/.config/poo/ui/`; on macOS it is `~/Library/Application Support/poo/ui/`, with `~/.config/poo/ui/` standing in when poo lives there. It loads the files once at host start; editing a file takes effect the next time a serve starts. A file that fails to load is named in the view's diagnostics, and the other plugins still run.
 
 ```text
 ~/.config/poo/ui/

@@ -128,4 +128,4 @@ When optional companion keys are omitted, poo checks beside the settings file or
 
 ### UI Plugin Discovery
 
-The view host reads `*.star` UI plugins from `ui/` in the user config directory, at host start. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, with `~/.config/poo/ui/` as the fallback and the native directory on macOS. The directory, its builtins, and the faults a plugin can take are covered in [UI Plugins](/capabilities/ui-plugins).
+The view host reads `*.star` UI plugins from `ui/` in the user config directory, at host start. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, with `~/.config/poo/ui/` as the fallback; on macOS the native directory, with `~/.config/poo/ui/` standing in when poo lives there. The directory, its builtins, and the faults a plugin can take are covered in [UI Plugins](/capabilities/ui-plugins).

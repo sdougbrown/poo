@@ -212,11 +212,20 @@ func (s *Set) load(path string) (*plugin, error) {
 	l := &loader{set: s, file: file}
 	thread, done := s.thread(file, &call{set: s, loader: l})
 	defer done()
-	if _, err := starlark.ExecFileOptions(fileOptions, thread, file, src, builtins); err != nil {
+	globals, err := starlark.ExecFileOptions(fileOptions, thread, file, src, builtins)
+	if err != nil {
 		return nil, err
 	}
 	if l.plugin == nil {
 		return nil, errors.New("the file never calls plugin(name, ...)")
+	}
+	// The file's top-level names are module state every session would share:
+	// a handler that wrote one would carry the value into another session's
+	// chrome. Freezing them keeps the per-session state — self and the
+	// published values — the only state a plugin run holds, and a write
+	// faults with a diagnostic instead of silently leaking.
+	for _, v := range globals {
+		v.Freeze()
 	}
 	return l.plugin, nil
 }

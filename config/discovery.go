@@ -96,6 +96,31 @@ func UserConfigDir() (string, error) {
 	return filepath.Join(dir, "poo"), nil
 }
 
+// UIDir is where the person's UI plugins live: ui under poo's user config
+// directory, or the macOS fallback when that is where poo lives — a person
+// whose poo lives under ~/.config keeps their plugins beside their
+// settings, or the feature is dead for them with nothing said. When
+// neither exists yet, the canonical directory is where a plugin goes.
+func UIDir() (string, error) {
+	if dir, err := UserConfigDir(); err == nil {
+		path := filepath.Join(dir, "ui")
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return path, nil
+		}
+	}
+	if fallback, ok := userConfigFallbackDir(); ok {
+		path := filepath.Join(fallback, "ui")
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return path, nil
+		}
+	}
+	dir, err := UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "ui"), nil
+}
+
 // userConfigFallbackDir finds the macOS fallback without using a relative home.
 func userConfigFallbackDir() (string, bool) {
 	if runtime.GOOS != "darwin" {
