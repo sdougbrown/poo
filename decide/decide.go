@@ -37,9 +37,9 @@ var (
 
 // Limits on a single question.
 const (
-	// MaxOptions is the largest number of options a choice question may
+	// MaxChoices is the largest number of choices a choice question may
 	// have.
-	MaxOptions = 26
+	MaxChoices = 26
 	// MaxLevels is the largest number of levels a score question may
 	// have.
 	MaxLevels = 10
@@ -54,19 +54,39 @@ const (
 	MaxRequestsInFlight = 4
 )
 
-// Option is one answer to a choice question.
-type Option struct {
-	// Name is the option's name. It is the key the answer's
-	// probabilities are keyed by.
-	Name string `json:"name"`
-	// Desc describes the option.
-	Desc string `json:"desc,omitempty"`
+// ChoiceOption is one answer to a choice question.
+//
+// The value is what the answer names, and it is typed: OpenAI's Decisions
+// API takes a string or a boolean, and a string "true" is a different
+// choice from the boolean true. The answer's probabilities are keyed by
+// Key, which is the value's text, so a string and a boolean that spell
+// the same text share one key.
+type ChoiceOption struct {
+	// Value is the choice's value: a string or a boolean.
+	Value any `json:"value"`
+	// Description says what the choice means.
+	Description string `json:"description,omitempty"`
+}
+
+// Key returns the text the answer's probabilities are keyed by.
+func (o ChoiceOption) Key() string { return fmt.Sprint(o.Value) }
+
+// MarshalJSON encodes the choice.
+//
+// A choice with no value cannot be answered, so it does not encode: the
+// key a caller would branch on would be the text of nothing.
+func (o ChoiceOption) MarshalJSON() ([]byte, error) {
+	if o.Value == nil {
+		return nil, errors.New("a choice needs a value")
+	}
+	type wire ChoiceOption
+	return json.Marshal(wire(o))
 }
 
 // Kind is the shape of a question.
 //
 // The kinds carry different fields, so each one is its own type. A
-// question's kind is one of Bool, Choice or Score.
+// question's kind is one of Predicate, Choice or Score.
 type Kind interface {
 	// kindName names the kind, for a record and for an error.
 	kindName() string
@@ -77,68 +97,85 @@ type Kind interface {
 	validate() error
 }
 
-// Bool asks a yes-or-no question.
+// Predicate asks whether something holds.
 //
 // The descriptions say what each answer means, so the model is not left
 // to guess. One is enough: validation asks for at least one of the two.
-type Bool struct {
-	// True describes what "yes" means.
+type Predicate struct {
+	// True describes what a true answer means.
 	True string `json:"true"`
-	// False describes what "no" means.
+	// False describes what a false answer means.
 	False string `json:"false"`
 }
 
-func (b Bool) kindName() string { return "bool" }
+func (p Predicate) kindName() string { return "predicate" }
 
-func (b Bool) keys() []string { return []string{"yes", "no"} }
+func (p Predicate) keys() []string { return []string{"true", "false"} }
 
-func (b Bool) validate() error {
-	if b.True == "" && b.False == "" {
-		return errors.New("a bool question needs at least one description")
+func (p Predicate) validate() error {
+	if p.True == "" && p.False == "" {
+		return errors.New("a predicate question needs at least one description")
 	}
 	return nil
 }
 
-// Choice asks which of several options fits.
+// Choice asks which of several choices fits.
 type Choice struct {
-	// Options are the answers, one to twenty-six of them.
-	Options []Option `json:"options"`
+	// Choices are the answers, one to twenty-six of them.
+	Choices []ChoiceOption `json:"choices"`
 }
 
 func (c Choice) kindName() string { return "choice" }
 
 func (c Choice) keys() []string {
-	out := make([]string, 0, len(c.Options))
-	for _, o := range c.Options {
-		out = append(out, o.Name)
+	out := make([]string, 0, len(c.Choices))
+	for _, o := range c.Choices {
+		out = append(out, o.Key())
 	}
 	return out
 }
 
 func (c Choice) validate() error {
-	if len(c.Options) == 0 {
-		return errors.New("a choice question needs at least one option")
+	if len(c.Choices) == 0 {
+		return errors.New("a choice question needs at least one choice")
 	}
-	if len(c.Options) > MaxOptions {
-		return fmt.Errorf("a choice question has %d options, the most is %d", len(c.Options), MaxOptions)
+	if len(c.Choices) > MaxChoices {
+		return fmt.Errorf("a choice question has %d choices, the most is %d", len(c.Choices), MaxChoices)
 	}
 	seen := map[string]bool{}
-	for _, o := range c.Options {
-		if o.Name == "" {
-			return errors.New("a choice option needs a name")
+	for _, o := range c.Choices {
+		switch v := o.Value.(type) {
+		case string:
+			if v == "" {
+				return errors.New("a choice needs a non-empty value")
+			}
+		case bool:
+		case nil:
+			return errors.New("a choice needs a value")
+		default:
+			return fmt.Errorf("the choice value %v is a %T, and a choice value is a string or a boolean", v, v)
 		}
-		if seen[o.Name] {
-			return fmt.Errorf("the option %q is repeated", o.Name)
+		key := o.Key()
+		if seen[key] {
+			return fmt.Errorf("the choice %q is repeated", key)
 		}
-		seen[o.Name] = true
+		seen[key] = true
 	}
 	return nil
 }
 
+// ScoreLevel is one level of a score question.
+type ScoreLevel struct {
+	// Label names the level.
+	Label string `json:"label"`
+	// Description says what the level means.
+	Description string `json:"description,omitempty"`
+}
+
 // Score asks how strongly something holds, on a scale of levels.
 type Score struct {
-	// Levels are the scale's levels, two to ten of them.
-	Levels []string `json:"levels"`
+	// Levels are the scale's levels, two to ten of them, lowest first.
+	Levels []ScoreLevel `json:"levels"`
 }
 
 func (s Score) kindName() string { return "score" }
@@ -156,8 +193,8 @@ func (s Score) validate() error {
 		return fmt.Errorf("a score question has %d levels, it needs %d to %d", len(s.Levels), MinLevels, MaxLevels)
 	}
 	for i, l := range s.Levels {
-		if l == "" {
-			return fmt.Errorf("level %d of a score question is empty", i)
+		if l.Label == "" {
+			return fmt.Errorf("level %d of a score question has no label", i)
 		}
 	}
 	return nil
@@ -183,15 +220,16 @@ type questionWire struct {
 	ID string `json:"id"`
 	// Instructions say what to decide.
 	Instructions string `json:"instructions"`
-	// Kind names the shape of the answer: "bool", "choice" or "score".
+	// Kind names the shape of the answer: "predicate", "choice" or
+	// "score".
 	Kind string `json:"kind"`
-	// True and False are the bool kind's two descriptions.
+	// True and False are the predicate kind's two descriptions.
 	True  string `json:"true,omitempty"`
 	False string `json:"false,omitempty"`
-	// Options are the choice kind's answers.
-	Options []Option `json:"options,omitempty"`
+	// Choices are the choice kind's answers.
+	Choices []ChoiceOption `json:"choices,omitempty"`
 	// Levels are the score kind's scale.
-	Levels []string `json:"levels,omitempty"`
+	Levels []ScoreLevel `json:"levels,omitempty"`
 }
 
 // MarshalJSON encodes the question as a tagged union.
@@ -208,7 +246,7 @@ func (q Question) MarshalJSON() ([]byte, error) {
 	// recorded as its value.
 	kind := q.Kind
 	switch k := kind.(type) {
-	case *Bool:
+	case *Predicate:
 		kind = *k
 	case *Choice:
 		kind = *k
@@ -218,13 +256,13 @@ func (q Question) MarshalJSON() ([]byte, error) {
 	switch k := kind.(type) {
 	case nil:
 		w.Kind = ""
-	case Bool:
-		w.Kind = "bool"
+	case Predicate:
+		w.Kind = "predicate"
 		w.True = k.True
 		w.False = k.False
 	case Choice:
 		w.Kind = "choice"
-		w.Options = k.Options
+		w.Choices = k.Choices
 	case Score:
 		w.Kind = "score"
 		w.Levels = k.Levels
@@ -249,10 +287,10 @@ func (q *Question) UnmarshalJSON(data []byte) error {
 	switch w.Kind {
 	case "":
 		q.Kind = nil
-	case "bool":
-		q.Kind = Bool{True: w.True, False: w.False}
+	case "predicate":
+		q.Kind = Predicate{True: w.True, False: w.False}
 	case "choice":
-		q.Kind = Choice{Options: w.Options}
+		q.Kind = Choice{Choices: w.Choices}
 	case "score":
 		q.Kind = Score{Levels: w.Levels}
 	default:
@@ -264,7 +302,7 @@ func (q *Question) UnmarshalJSON(data []byte) error {
 // isNilKind reports whether a kind is a nil pointer to one of the kinds.
 func isNilKind(k Kind) bool {
 	switch p := k.(type) {
-	case *Bool:
+	case *Predicate:
 		return p == nil
 	case *Choice:
 		return p == nil
@@ -309,20 +347,19 @@ func (q Question) Keys() []string {
 type Answer struct {
 	// ID names the question the answer is for.
 	ID string `json:"id"`
-	// Choice is the answer the model chose, for a choice question.
+	// Choice is the answer the model chose, for a choice question, as
+	// the text of the choice's value.
 	Choice string `json:"choice,omitempty"`
 	// Probabilities is the distribution over the question's answers,
-	// keyed by option name, by "yes"/"no" for a bool question, and by the
-	// level index as a string for a score question.
+	// keyed by "true"/"false" for a predicate question, by the choice
+	// values' text for a choice question, and by the level index as a
+	// string for a score question.
 	Probabilities map[string]float64 `json:"probabilities,omitempty"`
 	// Confidence is how sure the model is, when the endpoint reports it.
 	Confidence *float64 `json:"confidence,omitempty"`
-	// Score is the level the model chose, for a score question.
+	// Score is the probability-weighted mean of the levels, for a score
+	// question.
 	Score *float64 `json:"score,omitempty"`
-	// LabelMass is how much of the distribution sat on the labels.
-	// It is passed through untouched, so a caller can treat a low mass
-	// as a deferral.
-	LabelMass *float64 `json:"label_mass,omitempty"`
 }
 
 // Decider asks a decision model a set of questions.
@@ -665,7 +702,7 @@ func ValidateAnswers(qs []Question, answers []Answer) error {
 
 // SplitQuestions divides a set of questions into batches.
 //
-// A question's options are never split across batches. The batches are
+// A question's choices are never split across batches. The batches are
 // returned in order.
 func SplitQuestions(qs []Question, size int) [][]Question {
 	if size <= 0 {

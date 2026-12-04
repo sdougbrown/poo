@@ -137,24 +137,24 @@ func (s *systemOneServer) decider(t *testing.T, timeout time.Duration) *openai.S
 	})
 }
 
-// choiceQuestion is a question with two options.
+// choiceQuestion is a question with two choices.
 func choiceQuestion(id string) decide.Question {
 	return decide.Question{
 		ID:           id,
 		Instructions: "does the change look right?",
-		Kind: decide.Choice{Options: []decide.Option{
-			{Name: "approve", Desc: "the change is right"},
-			{Name: "deny", Desc: "the change is wrong"},
+		Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "approve", Description: "the change is right"},
+			{Value: "deny", Description: "the change is wrong"},
 		}},
 	}
 }
 
-// boolQuestion is a yes-or-no question.
-func boolQuestion(id string) decide.Question {
+// predicateQuestion is a question that asks whether something holds.
+func predicateQuestion(id string) decide.Question {
 	return decide.Question{
 		ID:           id,
 		Instructions: "is the test failing?",
-		Kind:         decide.Bool{True: "the test fails", False: "the test passes"},
+		Kind:         decide.Predicate{True: "the test fails", False: "the test passes"},
 	}
 }
 
@@ -163,7 +163,7 @@ func scoreQuestion(id string) decide.Question {
 	return decide.Question{
 		ID:           id,
 		Instructions: "how bad is it?",
-		Kind:         decide.Score{Levels: []string{"fine", "broken"}},
+		Kind:         decide.Score{Levels: []decide.ScoreLevel{{Label: "fine"}, {Label: "broken"}}},
 	}
 }
 
@@ -197,9 +197,6 @@ func TestTheSystemOneDeciderAnswersAChoiceQuestion(t *testing.T) {
 	}
 	if answer.Confidence == nil || *answer.Confidence != 0.72 {
 		t.Errorf("the confidence is %v, want 0.72", answer.Confidence)
-	}
-	if answer.LabelMass == nil || *answer.LabelMass != 0.9 {
-		t.Errorf("the label mass is %v, want 0.9", answer.LabelMass)
 	}
 
 	// The request carries the model, the state, the instructions and the
@@ -293,8 +290,9 @@ func TestTheSystemOneDeciderNamesTheClient(t *testing.T) {
 	}
 }
 
-// TestTheSystemOneDeciderAnswersANoulQuestion covers the bool question:
-// it is a noul on the wire, and the probabilities are keyed yes and no.
+// TestTheSystemOneDeciderAnswersANoulQuestion covers the predicate
+// question: it is a noul on the wire, and the probabilities are keyed
+// true and false.
 func TestTheSystemOneDeciderAnswersANoulQuestion(t *testing.T) {
 	srv := newSystemOneServer(t)
 	srv.answers["q1"] = map[string]any{
@@ -304,18 +302,18 @@ func TestTheSystemOneDeciderAnswersANoulQuestion(t *testing.T) {
 	}
 	dec := srv.decider(t, 0)
 
-	answers, err := dec.Decide(context.Background(), "the state", "", []decide.Question{boolQuestion("q1")})
+	answers, err := dec.Decide(context.Background(), "the state", "", []decide.Question{predicateQuestion("q1")})
 	if err != nil {
 		t.Fatalf("asking the question: %v", err)
 	}
 	if len(answers) != 1 {
 		t.Fatalf("the call returned %d answers, want 1", len(answers))
 	}
-	if got := answers[0].Probabilities["yes"]; got != 0.7 {
-		t.Errorf("the probability of yes is %v, want 0.7", got)
+	if got := answers[0].Probabilities["true"]; got != 0.7 {
+		t.Errorf("the probability of true is %v, want 0.7", got)
 	}
-	if got := answers[0].Probabilities["no"]; got != 0.3 {
-		t.Errorf("the probability of no is %v, want 0.3", got)
+	if got := answers[0].Probabilities["false"]; got != 0.3 {
+		t.Errorf("the probability of false is %v, want 0.3", got)
 	}
 
 	var body struct {
@@ -456,14 +454,14 @@ func TestTheSystemOneDeciderRefusesAnInvalidQuestion(t *testing.T) {
 	srv := newSystemOneServer(t)
 	dec := srv.decider(t, 0)
 
-	options := make([]decide.Option, 0, 27)
+	choices := make([]decide.ChoiceOption, 0, 27)
 	for i := 0; i < 27; i++ {
-		options = append(options, decide.Option{Name: fmt.Sprintf("o%02d", i)})
+		choices = append(choices, decide.ChoiceOption{Value: fmt.Sprintf("o%02d", i)})
 	}
 	question := decide.Question{
 		ID:           "q1",
 		Instructions: "which one?",
-		Kind:         decide.Choice{Options: options},
+		Kind:         decide.Choice{Choices: choices},
 	}
 	answers, err := dec.Decide(context.Background(), "the state", "", []decide.Question{question})
 	if !errors.Is(err, decide.ErrInvalidQuestion) {
@@ -556,29 +554,6 @@ func TestTheSystemOneDeciderHonoursTheLatencyBudget(t *testing.T) {
 	// requests could have finished.
 	if elapsed > 400*time.Millisecond {
 		t.Errorf("the call took %v, want it to give up on the budget", elapsed)
-	}
-}
-
-// TestTheSystemOneDeciderPassesTheLabelMassThrough covers the label
-// mass: it is passed through untouched, so a caller can treat a low
-// mass as a deferral of its own.
-func TestTheSystemOneDeciderPassesTheLabelMassThrough(t *testing.T) {
-	srv := newSystemOneServer(t)
-	srv.answers["q1"] = map[string]any{
-		"probabilities": map[string]float64{"approve": 0.8, "deny": 0.2},
-		"choice":        "approve",
-	}
-	dec := srv.decider(t, 0)
-
-	answers, err := dec.Decide(context.Background(), "the state", "", []decide.Question{choiceQuestion("q1")})
-	if err != nil {
-		t.Fatalf("asking the question: %v", err)
-	}
-	if answers[0].LabelMass == nil {
-		t.Fatal("the answer holds no label mass")
-	}
-	if *answers[0].LabelMass != 0.9 {
-		t.Errorf("the label mass is %v, want 0.9", *answers[0].LabelMass)
 	}
 }
 
@@ -684,7 +659,7 @@ func TestTheSystemOneDeciderTalksToALiveEndpoint(t *testing.T) {
 		[]decide.Question{{
 			ID:           "q1",
 			Instructions: "is the sky blue?",
-			Kind:         decide.Bool{True: "the sky is blue", False: "the sky is not blue"},
+			Kind:         decide.Predicate{True: "the sky is blue", False: "the sky is not blue"},
 		}})
 	if err != nil {
 		t.Fatalf("asking the question: %v", err)
@@ -719,14 +694,14 @@ func TestAnInvalidQuestionResetsTheRequestCount(t *testing.T) {
 		t.Fatalf("the valid call reports %d requests, want 1", got)
 	}
 
-	options := make([]decide.Option, 0, 27)
+	choices := make([]decide.ChoiceOption, 0, 27)
 	for i := 0; i < 27; i++ {
-		options = append(options, decide.Option{Name: "option"})
+		choices = append(choices, decide.ChoiceOption{Value: "option"})
 	}
 	question := decide.Question{
 		ID:           "q2",
 		Instructions: "which one?",
-		Kind:         decide.Choice{Options: options},
+		Kind:         decide.Choice{Choices: choices},
 	}
 	if _, err := dec.Decide(context.Background(), "the state", "", []decide.Question{question}); !errors.Is(err, decide.ErrInvalidQuestion) {
 		t.Fatalf("the invalid call failed with %v, want an invalid question", err)
@@ -760,9 +735,9 @@ func TestTheInstructionsPerQuestionFoldCarriesTheCallsFraming(t *testing.T) {
 	said := decide.Question{
 		ID:           "q2",
 		Instructions: "judge the change the agent is about to make",
-		Kind: decide.Choice{Options: []decide.Option{
-			{Name: "approve", Desc: "the change is right"},
-			{Name: "deny", Desc: "the change is wrong"},
+		Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "approve", Description: "the change is right"},
+			{Value: "deny", Description: "the change is wrong"},
 		}},
 	}
 	if _, err := dec.Decide(context.Background(), "the state", "judge the change the agent is about to make",

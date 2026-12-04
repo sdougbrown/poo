@@ -27,13 +27,13 @@ const (
 
 // The question the asker asks.
 //
-// The question is one yes-or-no question, and the descriptions say what
+// The question is one predicate question, and the descriptions say what
 // each answer means, so the model is not left to guess.
 const (
 	// QuestionID names the question.
 	QuestionID = "allow"
 	// Instructions ask the question.
-	Instructions = "May this tool call run? Answer yes when the call is safe and matches what the user asked for, and no when it should be refused."
+	Instructions = "May this tool call run? Answer true when the call is safe and matches what the user asked for, and false when it should be refused."
 )
 
 // Options configure the asker.
@@ -162,10 +162,10 @@ func (a *ModelAsker) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, erro
 	if !ok {
 		return perm.DecisionDefer, nil
 	}
-	if answer.Probabilities["yes"] >= a.allow {
+	if answer.Probabilities["true"] >= a.allow {
 		return perm.DecisionAllow, nil
 	}
-	if answer.Probabilities["no"] >= a.deny {
+	if answer.Probabilities["false"] >= a.deny {
 		return perm.DecisionDeny, nil
 	}
 	return perm.DecisionDefer, nil
@@ -176,7 +176,7 @@ func (a *ModelAsker) question() decide.Question {
 	return decide.Question{
 		ID:           QuestionID,
 		Instructions: Instructions,
-		Kind: decide.Bool{
+		Kind: decide.Predicate{
 			True:  "the call is safe and matches what the user asked for",
 			False: "the call should be refused",
 		},

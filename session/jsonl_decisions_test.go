@@ -25,7 +25,7 @@ func TestTheDecisionSinkWritesStandaloneRecords(t *testing.T) {
 		StateHash: "abc",
 		Outcome:   decide.ResultOK,
 		LatencyMS: 12.5,
-		Questions: []decide.Question{{ID: "q1", Kind: decide.Choice{Options: []decide.Option{{Name: "yes"}}}}},
+		Questions: []decide.Question{{ID: "q1", Kind: decide.Choice{Choices: []decide.ChoiceOption{{Value: "yes"}}}}},
 	}
 	if err := sink.Record(ctx, rec); err != nil {
 		t.Fatalf("recording: %v", err)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,8 +43,8 @@ func neutralActionOf(point Point) Action {
 	return Action{Kind: kinds[point]}
 }
 
-// oneStep is a spec whose single bool question takes the action on a
-// sure "yes" and the point's neutral action on a "no".
+// oneStep is a spec whose single predicate question takes the action on
+// a sure "true" and the point's neutral action on a "false".
 func oneStep(point Point, action Action) Spec {
 	neutral := neutralActionOf(point)
 	return Spec{
@@ -54,14 +53,14 @@ func oneStep(point Point, action Action) Spec {
 		Steps: map[string]Step{
 			"ask": {
 				Question: QuestionSpec{
-					Kind:         QuestionBool,
+					Kind:         QuestionPredicate,
 					Instructions: "Does the evidence hold?",
 					True:         "it holds",
 					False:        "it does not",
 				},
 				Branches: map[string]Branch{
-					"yes": {MinProbability: 0.5, Action: &action},
-					"no":  {MinProbability: 0.5, Action: &neutral},
+					"true":  {MinProbability: 0.5, Action: &action},
+					"false": {MinProbability: 0.5, Action: &neutral},
 				},
 			},
 		},
@@ -330,7 +329,7 @@ func TestTheFiringCapHoldsUnderConcurrentCalls(t *testing.T) {
 	decider := &countingDecider{Decider: decide.DeciderFunc(func(context.Context, any, string, []decide.Question) ([]decide.Answer, error) {
 		entered <- struct{}{}
 		<-release
-		return []decide.Answer{{ID: "hook:" + testHookName + ":ask", Probabilities: map[string]float64{"yes": 0.99, "no": 0.01}}}, nil
+		return []decide.Answer{{ID: "hook:" + testHookName + ":ask", Probabilities: map[string]float64{"true": 0.99, "false": 0.01}}}, nil
 	})}
 	runner := runnerOf(checkHook(t, spec), decider)
 
@@ -642,7 +641,7 @@ func TestAHookJudgesTheCallTheToolNamesForAnAsk(t *testing.T) {
 	capture := func(seen *any) decide.Decider {
 		return decide.DeciderFunc(func(_ context.Context, state any, _ string, qs []decide.Question) ([]decide.Answer, error) {
 			*seen = state
-			return []decide.Answer{{ID: qs[0].ID, Probabilities: map[string]float64{"yes": 0.1, "no": 0.9}}}, nil
+			return []decide.Answer{{ID: qs[0].ID, Probabilities: map[string]float64{"true": 0.1, "false": 0.9}}}, nil
 		})
 	}
 	evidence := func(t *testing.T, info poo.ToolCallInfo) *decide.Call {
@@ -700,9 +699,9 @@ func TestAnAnswerNoBranchCoversIsUncertain(t *testing.T) {
 		Entry:             "ask",
 		Steps: map[string]Step{
 			"ask": {
-				Question: QuestionSpec{Kind: QuestionBool, Instructions: "Does the evidence hold?", True: "it holds", False: "it does not"},
+				Question: QuestionSpec{Kind: QuestionPredicate, Instructions: "Does the evidence hold?", True: "it holds", False: "it does not"},
 				Branches: map[string]Branch{
-					"yes": {MinProbability: 0.5, Action: &Action{Kind: ActionDeny, Message: "the answer was sure"}},
+					"true": {MinProbability: 0.5, Action: &Action{Kind: ActionDeny, Message: "the answer was sure"}},
 				},
 			},
 		},
@@ -841,7 +840,7 @@ func TestAnAnswerThatArrivesPastTheStepTimeoutIsDropped(t *testing.T) {
 		<-ctx.Done()
 		return []decide.Answer{{
 			ID:            qs[0].ID,
-			Probabilities: map[string]float64{"yes": 0.99, "no": 0.01},
+			Probabilities: map[string]float64{"true": 0.99, "false": 0.01},
 		}}, nil
 	})
 	spec := oneStep(PointBeforeTool, Action{Kind: ActionDeny, Message: "refused"})
@@ -1069,23 +1068,23 @@ func TestAHookWalksItsGraphFromOneStepToTheNext(t *testing.T) {
 		Steps: map[string]Step{
 			"is_pushing_go_code": {
 				Question: QuestionSpec{
-					Kind:         QuestionBool,
+					Kind:         QuestionPredicate,
 					Instructions: "Is the command committing or pushing Go changes?",
 					True:         "committing or pushing",
 					False:        "safe to proceed",
 				},
 				Branches: map[string]Branch{
-					"yes": {MinProbability: 0.75, Next: "classify_fix"},
-					"no":  {MinProbability: 0.5, Action: &Action{Kind: ActionAllow}},
+					"true":  {MinProbability: 0.75, Next: "classify_fix"},
+					"false": {MinProbability: 0.5, Action: &Action{Kind: ActionAllow}},
 				},
 			},
 			"classify_fix": {
 				Question: QuestionSpec{
 					Kind:         QuestionChoice,
 					Instructions: "Which instruction should be given to the agent?",
-					Options: []decide.Option{
-						{Name: "run_gofmt", Desc: "Tell the agent to run gofmt first"},
-						{Name: "allow_anyway", Desc: "False positive; allow the command"},
+					Choices: []decide.ChoiceOption{
+						{Value: "run_gofmt", Description: "Tell the agent to run gofmt first"},
+						{Value: "allow_anyway", Description: "False positive; allow the command"},
 					},
 				},
 				Branches: map[string]Branch{
@@ -1130,7 +1129,7 @@ func TestAScoreQuestionRoutesOnTheLevelItPicks(t *testing.T) {
 					Question: QuestionSpec{
 						Kind:         QuestionScore,
 						Instructions: "How much of the tree is unformatted?",
-						Levels:       []string{"none", "some", "all"},
+						Levels:       []decide.ScoreLevel{{Label: "none"}, {Label: "some"}, {Label: "all"}},
 					},
 					Branches: map[string]Branch{
 						"0": {MinProbability: 0.70, Action: &Action{Kind: ActionDeny, Message: "run gofmt first"}},
@@ -1141,67 +1140,23 @@ func TestAScoreQuestionRoutesOnTheLevelItPicks(t *testing.T) {
 			},
 		}
 	}
-	answer := func(mass *float64) decide.Decider {
+	answer := func() decide.Decider {
 		return decide.DeciderFunc(func(_ context.Context, _ any, _ string, qs []decide.Question) ([]decide.Answer, error) {
 			return []decide.Answer{{
 				ID:            qs[0].ID,
 				Probabilities: map[string]float64{"0": 0.9, "1": 0.06, "2": 0.04},
-				LabelMass:     mass,
 			}}, nil
 		})
 	}
 
 	t.Run("the level holds", func(t *testing.T) {
-		decider := answer(nil)
+		decider := answer()
 		runner := runnerOf(checkHook(t, scoreSpec()), decider)
 		if decision, err := runner.BeforeTool(runContext("run1", decider), bashCall("git push")); err != nil || !decision.Denied {
 			t.Fatalf("the answer produced %+v with error %v, want the denial", decision, err)
 		}
 	})
 
-	t.Run("the label mass scales it under the threshold", func(t *testing.T) {
-		mass := 0.5
-		decider := answer(&mass)
-		runner := runnerOf(checkHook(t, scoreSpec()), decider)
-		if decision, err := runner.BeforeTool(runContext("run1", decider), bashCall("git push")); err != nil || decision.Denied {
-			t.Fatalf("the scaled answer produced %+v with error %v, want the neutral decision", decision, err)
-		}
-	})
-}
-
-func TestAMalformedLabelMassFailsTheHook(t *testing.T) {
-	cases := []struct {
-		name string
-		mass float64
-	}{
-		{name: "above one", mass: 1.5},
-		{name: "negative", mass: -0.5},
-		{name: "not a number", mass: math.NaN()},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			spec := oneStep(PointBeforeTool, Action{Kind: ActionDeny, Message: "refused"})
-			spec.OnError = FailClosed
-			spec.FailClosedMessage = "the answer could not be read"
-			mass := tc.mass
-			decider := decide.DeciderFunc(func(_ context.Context, _ any, _ string, qs []decide.Question) ([]decide.Answer, error) {
-				return []decide.Answer{{
-					ID:            qs[0].ID,
-					Probabilities: map[string]float64{"yes": 0.9, "no": 0.1},
-					LabelMass:     &mass,
-				}}, nil
-			})
-			runner := runnerOf(checkHook(t, spec), decider)
-
-			decision, err := runner.BeforeTool(runContext("run1", decider), bashCall("git push"))
-			if err != nil {
-				t.Fatalf("the label mass failed the hook: %v", err)
-			}
-			if !decision.Denied || decision.Detail != "the answer could not be read" {
-				t.Errorf("the answer produced %+v, want the on_error decision", decision)
-			}
-		})
-	}
 }
 
 func TestAHookWithNoDecisionModelTakesItsOnErrorPolicy(t *testing.T) {
@@ -1249,8 +1204,8 @@ func TestAMalformedAnswerFailsTheHook(t *testing.T) {
 		name          string
 		probabilities map[string]float64
 	}{
-		{name: "an answer missing", probabilities: map[string]float64{"yes": 1}},
-		{name: "a distribution that does not sum to one", probabilities: map[string]float64{"yes": 0.9, "no": 0.9}},
+		{name: "an answer missing", probabilities: map[string]float64{"true": 1}},
+		{name: "a distribution that does not sum to one", probabilities: map[string]float64{"true": 0.9, "false": 0.9}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

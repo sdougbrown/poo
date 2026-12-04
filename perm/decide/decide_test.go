@@ -161,7 +161,7 @@ func TestTheDeciderAsksOneQuestion(t *testing.T) {
 	if questions[0][0].ID != permissive.QuestionID {
 		t.Errorf("the question is %q, want %q", questions[0][0].ID, permissive.QuestionID)
 	}
-	if _, ok := questions[0][0].Kind.(decide.Bool); !ok {
+	if _, ok := questions[0][0].Kind.(decide.Predicate); !ok {
 		t.Errorf("the question's kind is %T, want a bool", questions[0][0].Kind)
 	}
 }

@@ -278,9 +278,9 @@ roles:
 	questions := []decide.Question{{
 		ID:           "q1",
 		Instructions: "should the tool call be allowed?",
-		Kind: decide.Choice{Options: []decide.Option{
-			{Name: "approve", Desc: "the call is safe to allow"},
-			{Name: "deny", Desc: "the call should be refused"},
+		Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "approve", Description: "the call is safe to allow"},
+			{Value: "deny", Description: "the call should be refused"},
 		}},
 	}}
 	if _, err := decider.Decide(context.Background(), map[string]string{"cwd": "/tmp"},
@@ -363,9 +363,9 @@ roles:
 	questions := []decide.Question{{
 		ID:           "q1",
 		Instructions: "should the tool call be allowed?",
-		Kind: decide.Choice{Options: []decide.Option{
-			{Name: "approve", Desc: "the call is safe to allow"},
-			{Name: "deny", Desc: "the call should be refused"},
+		Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "approve", Description: "the call is safe to allow"},
+			{Value: "deny", Description: "the call should be refused"},
 		}},
 	}}
 	if _, err := decider.Decide(context.Background(), map[string]string{"cwd": "/tmp"},
@@ -475,7 +475,7 @@ roles:
 	questions := []decide.Question{{
 		ID:           "q1",
 		Instructions: "should the tool call be allowed?",
-		Kind:         decide.Bool{True: "the test fails", False: "the test passes"},
+		Kind:         decide.Predicate{True: "the test fails", False: "the test passes"},
 	}}
 	if _, err := decider.Decide(context.Background(), map[string]string{"cwd": "/tmp"},
 		"the permission asker's framing", questions); err != nil {

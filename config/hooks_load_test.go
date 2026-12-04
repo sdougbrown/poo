@@ -24,14 +24,14 @@ func theToolHook(fires int) hook.Spec {
 		Steps: map[string]hook.Step{
 			"classify": {
 				Question: hook.QuestionSpec{
-					Kind:         hook.QuestionBool,
+					Kind:         hook.QuestionPredicate,
 					Instructions: "Is the call one the hook stops?",
 					True:         "the call is the one",
 					False:        "the call is another",
 				},
 				Branches: map[string]hook.Branch{
-					"yes": {MinProbability: 0.9, Action: &hook.Action{Kind: hook.ActionAllow}},
-					"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionDeny, Message: "refused"}},
+					"true":  {MinProbability: 0.9, Action: &hook.Action{Kind: hook.ActionAllow}},
+					"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionDeny, Message: "refused"}},
 				},
 			},
 		},
@@ -78,15 +78,15 @@ hooks:
       is_pushing_go_code:
         timeout_ms: 1500
         question:
-          kind: bool
+          kind: predicate
           instructions: "Is the pending bash command committing or pushing Go changes while unformatted_files is non-empty?"
           true: "committing or pushing while unformatted Go files exist"
           false: "safe to proceed"
         branches:
-          "yes":
+          "true":
             min_probability: 0.75
             next: classify_fix
-          "no":
+          "false":
             min_probability: 0.5
             action: { kind: allow }
       classify_fix:
@@ -94,9 +94,9 @@ hooks:
         question:
           kind: choice
           instructions: "Which instruction should be given to the agent?"
-          options:
-            - { name: run_gofmt, desc: "Tell the agent to run gofmt first" }
-            - { name: allow_anyway, desc: "False positive; allow the command" }
+          choices:
+            - { value: run_gofmt, description: "Tell the agent to run gofmt first" }
+            - { value: allow_anyway, description: "False positive; allow the command" }
         branches:
           run_gofmt:
             min_probability: 0.70
@@ -202,10 +202,10 @@ hooks:
     entry: decide
     steps:
       decide:
-        question: { kind: bool, instructions: "?", true: "yes", false: "no" }
+        question: { kind: predicate, instructions: "?", true: "yes", false: "no" }
         branches:
-          "yes": { min_probability: 0.9, action: { kind: deny, message: "no" } }
-          "no": { min_probability: 0.5, action: { kind: pass } }
+          "true": { min_probability: 0.9, action: { kind: deny, message: "no" } }
+          "false": { min_probability: 0.5, action: { kind: pass } }
 `,
 			"hooks.broken",
 		},
@@ -218,10 +218,10 @@ hooks:
     entry: decide
     steps:
       decide:
-        question: { kind: bool, instructions: "?", true: "yes", false: "no" }
+        question: { kind: predicate, instructions: "?", true: "yes", false: "no" }
         branches:
-          "yes": { min_probability: 0.9, action: { kind: pass } }
-          "no": { min_probability: 0.5, action: { kind: pass } }
+          "true": { min_probability: 0.9, action: { kind: pass } }
+          "false": { min_probability: 0.5, action: { kind: pass } }
 `,
 			"hooks",
 		},
@@ -254,7 +254,7 @@ hooks:
         question:
           kind: score
           instructions: "How much of the tree is unformatted?"
-          levels: [none, some, all]
+          levels: [{label: none}, {label: some}, {label: all}]
         branches:
           0: { min_probability: 0.9, action: { kind: allow } }
           1: { min_probability: 0.6, action: { kind: deny, message: "run gofmt first" } }
@@ -294,7 +294,7 @@ hooks:
         question:
           kind: score
           instructions: "How much of the tree is unformatted?"
-          levels: [none, some, all]
+          levels: [{label: none}, {label: some}, {label: all}]
         branches:
           0: { min_probability: 0.9, action: { kind: allow } }
           01: { min_probability: 0.6, action: { kind: deny, message: "run gofmt first" } }
@@ -313,14 +313,14 @@ hooks:
     steps:
       is_pushing:
         question:
-          kind: bool
+          kind: predicate
           instructions: "Is the call the one the hook stops?"
           True: "the call is the one"
           "true": "the call is one of them"
           false: "the call is another"
         branches:
-          "yes": { min_probability: 0.9, action: { kind: allow } }
-          "no": { min_probability: 0.5, action: { kind: allow } }
+          "true": { min_probability: 0.9, action: { kind: allow } }
+          "false": { min_probability: 0.5, action: { kind: allow } }
 `
 
 // TestTwoKeysThatSpellTheSameTextAreRefused refuses a mapping whose keys

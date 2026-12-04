@@ -46,15 +46,15 @@ hooks:
       is_pushing_go_code:
         timeout_ms: 1500
         question:
-          kind: bool
+          kind: predicate
           instructions: "Is the pending bash command committing or pushing Go changes while unformatted_files is non-empty?"
           true: "committing or pushing while unformatted Go files exist"
           false: "safe to proceed"
         branches:
-          "yes":
+          "true":
             min_probability: 0.75
             next: classify_fix
-          "no":
+          "false":
             min_probability: 0.5
             action: { kind: allow }
       classify_fix:
@@ -62,9 +62,9 @@ hooks:
         question:
           kind: choice
           instructions: "Which instruction should be given to the agent?"
-          options:
-            - { name: run_gofmt, desc: "Tell the agent to run gofmt first" }
-            - { name: allow_anyway, desc: "False positive; allow the command" }
+          choices:
+            - { value: run_gofmt, description: "Tell the agent to run gofmt first" }
+            - { value: allow_anyway, description: "False positive; allow the command" }
         branches:
           run_gofmt:
             min_probability: 0.70
@@ -141,11 +141,11 @@ Evidence is bounded to 8192 bytes per command probe and 32768 bytes for the full
 
 ## Questions and confidence
 
-A step asks one `bool`, `choice`, or `score` question, and its `branches` map answer keys to a next step or a terminal action. A `bool` answers `yes` and `no`, a `choice` answers its option names, and a `score` answers `"0"` through `"N-1"`. A step may name its own `timeout_ms`; otherwise its ask runs under the hook's firing timeout.
+A step asks one `predicate`, `choice`, or `score` question, and its `branches` map answer keys to a next step or a terminal action. A `predicate` answers `true` and `false`, a `choice` answers its choice values' text, and a `score` answers `"0"` through `"N-1"`. A step may name its own `timeout_ms`; otherwise its ask runs under the hook's firing timeout.
 
-YAML reads an unquoted `true:` or `false:` as a boolean key, and an unquoted integer key such as `0:` as a number. The loader keeps each as the text it is spelled with. Bool question descriptions (`true:` and `false:`) and score branch keys (`0:` through `N-1:`) are accepted unquoted, in inline settings and in `hooks_files`. Two keys that spell the same text, such as `True:` and `"true":`, are refused. The normalization applies to every settings YAML file, not only hooks.
+YAML reads an unquoted `true:` or `false:` as a boolean key, and an unquoted integer key such as `0:` as a number. The loader keeps each as the text it is spelled with. Predicate question descriptions (`true:` and `false:`) and score branch keys (`0:` through `N-1:`) are accepted unquoted, in inline settings and in `hooks_files`. Two keys that spell the same text, such as `True:` and `"true":`, are refused. The normalization applies to every settings YAML file, not only hooks.
 
-The runner scores each answer key as `P(key) * label_mass` and takes the best one. A tie, a best key no branch covers, or a score under the branch's `min_probability` is *uncertain*, and `on_uncertain` answers it. A label mass outside `[0, 1]`, a missing answer, or an invalid distribution is an *error*, and `on_error` answers it. `min_probability` sits above zero and at most one.
+The runner takes the answer key with the highest probability. A tie, a best key no branch covers, or a score under the branch's `min_probability` is *uncertain*, and `on_uncertain` answers it. A missing answer or an invalid distribution is an *error*, and `on_error` answers it. `min_probability` sits above zero and at most one.
 
 ## Fail-open by default
 
@@ -196,17 +196,17 @@ hooks:
     steps:
       is_work_unfinished:
         question:
-          kind: bool
+          kind: predicate
           instructions: "Did the last turn leave a task the session was asked to finish?"
           true: "the task is unfinished"
           false: "the task is done"
         branches:
-          "yes":
+          "true":
             min_probability: 0.8
             action:
               kind: continue
               message: "The task is unfinished. Continue with the next step."
-          "no":
+          "false":
             min_probability: 0.6
             action: { kind: accept }
 ```

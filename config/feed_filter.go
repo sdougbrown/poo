@@ -66,7 +66,7 @@ func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.
 		questions := []decide.Question{{
 			ID:           "feed:" + name,
 			Instructions: filter.Question,
-			Kind:         decide.Bool{True: "deliver the message", False: "do not deliver the message"},
+			Kind:         decide.Predicate{True: "deliver the message", False: "do not deliver the message"},
 		}}
 		// A message that carries an image is still asked about its
 		// text, and the picture rides the answer. A message whose
@@ -96,12 +96,12 @@ func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.
 		}
 		if err == nil && len(answers) == 1 && decide.ValidateAnswers(questions, answers) == nil {
 			answer := answers[0]
-			p := answer.Probabilities["no"]
-			if mass := answer.LabelMass; mass != nil {
-				if !(*mass >= 0 && *mass <= 1) {
+			p := answer.Probabilities["false"]
+			if confidence := answer.Confidence; confidence != nil {
+				if !(*confidence >= 0 && *confidence <= 1) {
 					return io.Emit(from, text, image, data)
 				}
-				p *= *mass
+				p *= *confidence
 			}
 			if p >= filter.MinNoProbability {
 				return nil

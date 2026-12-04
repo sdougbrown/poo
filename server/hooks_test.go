@@ -25,14 +25,14 @@ func theGuardHook(message string) hook.Spec {
 		Steps: map[string]hook.Step{
 			"judge": {
 				Question: hook.QuestionSpec{
-					Kind:         hook.QuestionBool,
+					Kind:         hook.QuestionPredicate,
 					Instructions: "Is the call one the guard stops?",
 					True:         "the call is one",
 					False:        "the call is another",
 				},
 				Branches: map[string]hook.Branch{
-					"yes": {MinProbability: 0.9, Action: &hook.Action{Kind: hook.ActionDeny, Message: message}},
-					"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+					"true":  {MinProbability: 0.9, Action: &hook.Action{Kind: hook.ActionDeny, Message: message}},
+					"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 				},
 			},
 		},

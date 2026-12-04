@@ -100,14 +100,14 @@ func probeSpec(t *testing.T, context ContextSpec) *Compiled {
 		Steps: map[string]Step{
 			"ask": {
 				Question: QuestionSpec{
-					Kind:         QuestionBool,
+					Kind:         QuestionPredicate,
 					Instructions: "Does the evidence hold?",
 					True:         "it holds",
 					False:        "it does not",
 				},
 				Branches: map[string]Branch{
-					"yes": {MinProbability: 0.5, Action: &Action{Kind: ActionAllow}},
-					"no":  {MinProbability: 0.5, Action: &Action{Kind: ActionAllow}},
+					"true":  {MinProbability: 0.5, Action: &Action{Kind: ActionAllow}},
+					"false": {MinProbability: 0.5, Action: &Action{Kind: ActionAllow}},
 				},
 			},
 		},
@@ -457,10 +457,10 @@ func TestTheEvidenceNamesTheRunTrigger(t *testing.T) {
 		Entry: "ask",
 		Steps: map[string]Step{
 			"ask": {
-				Question: QuestionSpec{Kind: QuestionBool, Instructions: "Does the evidence hold?", True: "it holds", False: "it does not"},
+				Question: QuestionSpec{Kind: QuestionPredicate, Instructions: "Does the evidence hold?", True: "it holds", False: "it does not"},
 				Branches: map[string]Branch{
-					"yes": {MinProbability: 0.5, Action: &Action{Kind: ActionPass}},
-					"no":  {MinProbability: 0.5, Action: &Action{Kind: ActionPass}},
+					"true":  {MinProbability: 0.5, Action: &Action{Kind: ActionPass}},
+					"false": {MinProbability: 0.5, Action: &Action{Kind: ActionPass}},
 				},
 			},
 		},

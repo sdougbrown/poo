@@ -47,7 +47,7 @@ func (d *promptDecider) Decide(_ context.Context, state any, _ string, qs []deci
 	no := d.answer(qs[0].Instructions, fields["text"])
 	return []decide.Answer{{
 		ID:            qs[0].ID,
-		Probabilities: map[string]float64{"no": no, "yes": 1 - no},
+		Probabilities: map[string]float64{"false": no, "true": 1 - no},
 	}}, nil
 }
 

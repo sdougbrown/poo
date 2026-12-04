@@ -1715,7 +1715,7 @@ A feed's `filter` block screens records before they enter the session queue. A m
 
 ### Question filter (decision model)
 
-A question filter asks the session's [decision model](/capabilities/decision-model) a yes/no question about each message's text:
+A question filter asks the session's [decision model](/capabilities/decision-model) a predicate question about each message's text:
 
 ```json
 "filter": {
@@ -1724,9 +1724,9 @@ A question filter asks the session's [decision model](/capabilities/decision-mod
 }
 ```
 
-- Phrase `question` so **yes** means deliver. `min_no_probability` must be `> 0.5` and `<= 1`.
+- Phrase `question` so **true** means deliver. `min_no_probability` must be `> 0.5` and `<= 1`.
 - The decider sees only the feed name, sender, and message text — never the conversation history.
-- A message is dropped only when `P(no)` (multiplied by label mass, if the endpoint reports one) meets or exceeds `min_no_probability`. Dropped messages never enter the queue and cannot wake an idle session.
+- A message is dropped only when `P(false)` (multiplied by the answer's confidence, if the endpoint reports one) meets or exceeds `min_no_probability`. Dropped messages never enter the queue and cannot wake an idle session.
 - **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages and messages whose sender plus text exceeds **8 KiB** also pass through.
 
 **Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. Passing an empty `prompt` clears the override and restores the manifest's question. Setting a `prompt` is refused if the feed uses a command filter or if the session has no decision model.
@@ -2091,7 +2091,7 @@ roles:
 
 # Decision Model
 
-`poo` supports a dedicated **decision model** (`roles.decider`) alongside the chat model (see [Roles and Required Operations](/configuration/models-and-catalog#roles-and-required-operations)). Instead of free-form prose, it takes a state payload and typed questions and returns a probability distribution over the allowed answers. Questions can be `Bool` (yes/no), `Choice` (up to 26 named options), or `Score` (2 to 10 levels).
+`poo` supports a dedicated **decision model** (`roles.decider`) alongside the chat model (see [Roles and Required Operations](/configuration/models-and-catalog#roles-and-required-operations)). Instead of free-form prose, it takes a state payload and typed questions and returns a probability distribution over the allowed answers. Questions can be `Predicate` (true/false), `Choice` (up to 26 typed choices), or `Score` (2 to 10 labelled levels). The vocabulary is OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions), and the System One transport maps to it.
 
 Every call through a session's decider is wrapped by `decide.Recorded` (`poo/decide`), which writes a `decision` record to the [session log](/reference/session-log-v0). Each record includes the caller origin, `state_hash`, questions, answers, outcome (`ok`, `deferred`, or `invalid`), latency, and wire request count.
 
@@ -2160,7 +2160,28 @@ roles:
 | `roles.decider` | string | unset | Model name (`provider/model`) for the decider role. Must serve `systemone` or `decisions`. |
 | `decider.timeout_ms` | int | unset | Global per-call latency budget in milliseconds (minimum `1` when set). |
 | `endpoints.<name>.instructions_per_question` | bool | `false` | Fold request-level framing into each question for endpoints that reject a top-level `instructions` field. |
-| `models.<name>.ops` | string[] | `[]` | Operations served by the model; include `systemone` for decision models. |
+| `models.<name>.ops` | string[] | `[]` | Operations served by the model; include `systemone` or `decisions` for decision models. |
+
+### OpenAI Decisions endpoints
+
+A model that declares `ops: [decisions]` is asked over OpenAI's Decisions API at `POST /v1/decisions`. The framing and the state are the request's `input`. The questions are `predicate`, `choice` and `score` questions, answered in order. A model that serves both operations is asked over System One. One that serves neither is refused at construction.
+
+```yaml
+endpoints:
+  openai:
+    endpoint: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+
+models:
+  openai/gpt-6-luna:
+    endpoint: openai
+    model_id: gpt-6-luna
+    ops: [decisions]
+
+roles:
+  chat: opencode-go/glm-5.3
+  decider: openai/gpt-6-luna
+```
 
 ## Where `poo` uses the decision model
 
@@ -2174,7 +2195,7 @@ This subsystem set is not the end of the road. `poo` is under active development
 
 The `decide` permission asker (`poo/perm/decide`) sits in the [permission asker chain](/operations/permissions-and-safety) to judge unmatched side-effecting tool calls automatically.
 
-When asked, it sends one `Bool` question (`allow`) along with a bounded evidence payload framed as data, not instructions:
+When asked, it sends one `Predicate` question (`allow`) along with a bounded evidence payload framed as data, not instructions:
 
 - Up to 20 recent conversation turns (`DefaultEvidenceTurns`), with message text capped at 512 chars, tool inputs at 256 chars, and tool outputs at 512 chars.
 - The working directory and the pending call's tool name, summary, class, reason, and permitted arguments.
@@ -2217,7 +2238,7 @@ filter:
   min_no_probability: 0.8
 ```
 
-For each emitted record, `poo` asks the decision model one `Bool` question (`yes` = deliver, `no` = drop) over `{ feed, from, text }` with a `1500ms` timeout and an 8 KiB combined sender+text limit. A message is dropped only when `P(no)` (multiplied by `label_mass` if reported) is at least `min_no_probability` (valid range `(0.5, 1]`; default `0.6` for model-set prompts).
+For each emitted record, `poo` asks the decision model one `Predicate` question (`true` = deliver, `false` = drop) over `{ feed, from, text }` with a `1500ms` timeout and an 8 KiB combined sender+text limit. A message is dropped only when `P(false)` (multiplied by the answer's `confidence` when the endpoint reports one) is at least `min_no_probability` (valid range `(0.5, 1]`; default `0.6` for model-set prompts).
 
 Question filters **fail open** and deliver messages unfiltered when screening cannot run. That includes sessions with no decider (logged once per feed attempt), image-only messages, and payloads over 8 KiB. Messages also pass through when the decider times out or defers.
 
@@ -2225,11 +2246,11 @@ Question filters **fail open** and deliver messages unfiltered when screening ca
 
 Sessions with [CLI Registry](/capabilities/cli-registry) manifests and [MCP servers](/capabilities/mcp-servers) can accumulate dozens or hundreds of entries. When the catalog exceeds 30 entries (`cli.FindThreshold`) and a decision model is configured, `poo` offers `find_tool` instead of dumping the full catalog into the system prompt.
 
-When the model calls `find_tool` with a natural-language `intent`, `poo` asks the decision model one `Bool` question per offered entry. Requests batch up to 64 questions each, with up to 4 requests in flight. `find_tool` returns the top 8 matching entries ranked best-first with their schemas. If the search fails or the decider is unavailable, `find_tool` returns a short notice instead of dumping the catalog.
+When the model calls `find_tool` with a natural-language `intent`, `poo` asks the decision model one `Predicate` question per offered entry. Requests batch up to 64 questions each, with up to 4 requests in flight. `find_tool` returns the top 8 matching entries ranked best-first with their schemas. If the search fails or the decider is unavailable, `find_tool` returns a short notice instead of dumping the catalog.
 
 ### 4. Declarative hooks (`hook/`)
 
-A [decision hook](/capabilities/decision-hooks) is a policy file that declares its own questions and the decision each answer takes. Hook steps are `Bool`, `Choice`, or `Score` questions with their own instructions, and each branch checks the answer's confidence against `min_probability`. Profiles with active hooks fail to build without `roles.decider` rather than failing open at runtime.
+A [decision hook](/capabilities/decision-hooks) is a policy file that declares its own questions and the decision each answer takes. Hook steps are `predicate`, `choice`, or `score` questions with their own instructions, and each branch checks the answer's probability against `min_probability`. Profiles with active hooks fail to build without `roles.decider` rather than failing open at runtime.
 
 Each step's question carries the ID `hook:<name>:<step>`, and each ask is recorded like any other decision. Hooks share the decider with the three subsystems above, so `decider.timeout_ms` bounds one hook ask as well.
 
@@ -2280,15 +2301,15 @@ hooks:
       is_pushing_go_code:
         timeout_ms: 1500
         question:
-          kind: bool
+          kind: predicate
           instructions: "Is the pending bash command committing or pushing Go changes while unformatted_files is non-empty?"
           true: "committing or pushing while unformatted Go files exist"
           false: "safe to proceed"
         branches:
-          "yes":
+          "true":
             min_probability: 0.75
             next: classify_fix
-          "no":
+          "false":
             min_probability: 0.5
             action: { kind: allow }
       classify_fix:
@@ -2296,9 +2317,9 @@ hooks:
         question:
           kind: choice
           instructions: "Which instruction should be given to the agent?"
-          options:
-            - { name: run_gofmt, desc: "Tell the agent to run gofmt first" }
-            - { name: allow_anyway, desc: "False positive; allow the command" }
+          choices:
+            - { value: run_gofmt, description: "Tell the agent to run gofmt first" }
+            - { value: allow_anyway, description: "False positive; allow the command" }
         branches:
           run_gofmt:
             min_probability: 0.70
@@ -2375,11 +2396,11 @@ Evidence is bounded to 8192 bytes per command probe and 32768 bytes for the full
 
 ## Questions and confidence
 
-A step asks one `bool`, `choice`, or `score` question, and its `branches` map answer keys to a next step or a terminal action. A `bool` answers `yes` and `no`, a `choice` answers its option names, and a `score` answers `"0"` through `"N-1"`. A step may name its own `timeout_ms`; otherwise its ask runs under the hook's firing timeout.
+A step asks one `predicate`, `choice`, or `score` question, and its `branches` map answer keys to a next step or a terminal action. A `predicate` answers `true` and `false`, a `choice` answers its choice values' text, and a `score` answers `"0"` through `"N-1"`. A step may name its own `timeout_ms`; otherwise its ask runs under the hook's firing timeout.
 
-YAML reads an unquoted `true:` or `false:` as a boolean key, and an unquoted integer key such as `0:` as a number. The loader keeps each as the text it is spelled with. Bool question descriptions (`true:` and `false:`) and score branch keys (`0:` through `N-1:`) are accepted unquoted, in inline settings and in `hooks_files`. Two keys that spell the same text, such as `True:` and `"true":`, are refused. The normalization applies to every settings YAML file, not only hooks.
+YAML reads an unquoted `true:` or `false:` as a boolean key, and an unquoted integer key such as `0:` as a number. The loader keeps each as the text it is spelled with. Predicate question descriptions (`true:` and `false:`) and score branch keys (`0:` through `N-1:`) are accepted unquoted, in inline settings and in `hooks_files`. Two keys that spell the same text, such as `True:` and `"true":`, are refused. The normalization applies to every settings YAML file, not only hooks.
 
-The runner scores each answer key as `P(key) * label_mass` and takes the best one. A tie, a best key no branch covers, or a score under the branch's `min_probability` is *uncertain*, and `on_uncertain` answers it. A label mass outside `[0, 1]`, a missing answer, or an invalid distribution is an *error*, and `on_error` answers it. `min_probability` sits above zero and at most one.
+The runner takes the answer key with the highest probability. A tie, a best key no branch covers, or a score under the branch's `min_probability` is *uncertain*, and `on_uncertain` answers it. A missing answer or an invalid distribution is an *error*, and `on_error` answers it. `min_probability` sits above zero and at most one.
 
 ## Fail-open by default
 
@@ -2430,17 +2451,17 @@ hooks:
     steps:
       is_work_unfinished:
         question:
-          kind: bool
+          kind: predicate
           instructions: "Did the last turn leave a task the session was asked to finish?"
           true: "the task is unfinished"
           false: "the task is done"
         branches:
-          "yes":
+          "true":
             min_probability: 0.8
             action:
               kind: continue
               message: "The task is unfinished. Continue with the next step."
-          "no":
+          "false":
             min_probability: 0.6
             action: { kind: accept }
 ```
@@ -2577,7 +2598,7 @@ When behind `call_cli`, the model invokes an entry by name:
 }
 ```
 
-With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks the decider one yes/no question per entry. It returns the top 8 matches with their argument schemas and dispatcher (`call_cli` or `call_mcp`).
+With a decision model configured, `find_tool` takes `{"intent": "..."}` and asks the decider one predicate question per entry. It returns the top 8 matches with their argument schemas and dispatcher (`call_cli` or `call_mcp`).
 
 ### Collision behavior
 
@@ -5394,11 +5415,11 @@ Map of `<name>` to hook spec. Every spec is validated at load time, and invalid 
 | `hooks.<name>.entry` | `string` | Required | Step the graph starts at. |
 | `hooks.<name>.steps` | `object` | Required (1–8) | Steps by name; every step must be reachable from `entry` and no path may loop. |
 | `hooks.<name>.steps.<step>.timeout_ms` | `int` | `0` (the hook's firing timeout) | Time this step's ask may take. |
-| `hooks.<name>.steps.<step>.question.kind` | `string` | Required | `bool`, `choice`, or `score`. |
+| `hooks.<name>.steps.<step>.question.kind` | `string` | Required | `predicate`, `choice`, or `score`. |
 | `hooks.<name>.steps.<step>.question.instructions` | `string` | Required | What the model decides, in prose. |
-| `hooks.<name>.steps.<step>.question.true` / `.false` | `string` | Empty | What `yes` and `no` mean. `bool` only; unquoted YAML keys are accepted. |
-| `hooks.<name>.steps.<step>.question.options` | `object[]` | Empty | `name` and `desc` pairs. `choice` only. |
-| `hooks.<name>.steps.<step>.question.levels` | `string[]` | Empty | Scale levels. `score` only. |
+| `hooks.<name>.steps.<step>.question.true` / `.false` | `string` | Empty | What a true and a false answer mean. `predicate` only; unquoted YAML keys are accepted. |
+| `hooks.<name>.steps.<step>.question.choices` | `object[]` | Empty | `value` (a string or a boolean) and `description` pairs. `choice` only. |
+| `hooks.<name>.steps.<step>.question.levels` | `object[]` | Empty | `label` and `description` pairs, lowest first. `score` only. |
 | `hooks.<name>.steps.<step>.branches.<answer>` | `object` | Required | One branch per answer key the question offers. An unquoted score key (`0:`, `1:`) is read as its text. |
 | `hooks.<name>.steps.<step>.branches.<answer>.min_probability` | `float` | Required | Confidence the answer needs, above `0` and at most `1`. Below it the firing is uncertain. |
 | `hooks.<name>.steps.<step>.branches.<answer>.next` | `string` | Empty | Step the answer moves to. Excludes `action`. |
@@ -5419,15 +5440,15 @@ hooks:
     steps:
       classify:
         question:
-          kind: bool
+          kind: predicate
           instructions: "Is this the force push to refuse?"
           true: "the call force-pushes"
           false: "the call is something else"
         branches:
-          "yes":
+          "true":
             min_probability: 0.9
             action: { kind: deny, message: "Force push refused." }
-          "no":
+          "false":
             min_probability: 0.5
             action: { kind: allow }
 ```
@@ -6920,9 +6941,9 @@ reader of the log sees the calls that could not be answered too.
 | Field | Type | Meaning |
 |---|---|---|
 | `origin` | string | Who asked the questions. |
-| `questions` | array of objects | The questions that were asked. Each holds `id`, `instructions` and its kind's own fields. |
+| `questions` | array of objects | The questions that were asked. Each holds `id`, `instructions`, and `kind` (`"predicate"`, `"choice"` or `"score"`) with that kind's own fields: `true`/`false`, `choices` (`value` and `description`), or `levels` (`label` and `description`). |
 | `state_hash` | string | The hex SHA-256 of the state payload the questions were asked about. |
-| `answers` | array of objects | The answers, when the call succeeded. **Absent** when it did not. |
+| `answers` | array of objects | The answers, when the call succeeded. Each holds `id` and `probabilities` (keyed `true`/`false`, by choice value, or by level index), and `choice`, `score` or `confidence` when the endpoint reported them. **Absent** when it did not. |
 | `outcome` | string | `"ok"`, `"deferred"` or `"invalid"`. |
 | `error` | string | The failure, when the call did not succeed. **Absent** when it did. |
 | `latency_ms` | number | How long the call took, in milliseconds. |

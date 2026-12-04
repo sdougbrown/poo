@@ -28,7 +28,7 @@ func oneQuestion() []decide.Question {
 	return []decide.Question{{
 		ID:           "q1",
 		Instructions: "is it a bug?",
-		Kind:         decide.Bool{True: "it is a bug", False: "it is not a bug"},
+		Kind:         decide.Predicate{True: "it is a bug", False: "it is not a bug"},
 	}}
 }
 

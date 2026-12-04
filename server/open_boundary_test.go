@@ -151,7 +151,7 @@ func (deciderAskingTool) Call(ctx context.Context, _ poo.Prepared, env poo.ToolE
 		_, _ = env.Decider.Decide(ctx, "state", "check", []decide.Question{{
 			ID:           "q1",
 			Instructions: "allow?",
-			Kind:         decide.Bool{True: "yes", False: "no"},
+			Kind:         decide.Predicate{True: "yes", False: "no"},
 		}})
 	}
 	return poo.ToolResult{Text: "asked"}, nil

@@ -43,12 +43,12 @@ roles:
   decider: test-model
 `
 
-// yesBranches is one bool question whose yes takes the first decision and
-// whose no takes the second.
+// yesBranches is one predicate question whose true takes the first
+// decision and whose false takes the second.
 func yesBranches(yes, no *hook.Action) map[string]hook.Branch {
 	return map[string]hook.Branch{
-		"yes": {MinProbability: 0.9, Action: yes},
-		"no":  {MinProbability: 0.5, Action: no},
+		"true":  {MinProbability: 0.9, Action: yes},
+		"false": {MinProbability: 0.5, Action: no},
 	}
 }
 
@@ -57,7 +57,7 @@ func theJudgeStep(instructions string, yes, no *hook.Action) map[string]hook.Ste
 	return map[string]hook.Step{
 		"judge": {
 			Question: hook.QuestionSpec{
-				Kind:         hook.QuestionBool,
+				Kind:         hook.QuestionPredicate,
 				Instructions: instructions,
 				True:         "it is",
 				False:        "it is not",

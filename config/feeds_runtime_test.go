@@ -34,7 +34,7 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
         "{\"from\":\"ci\",\"text\":\"uncertain\"}",
         "{\"text\":\"unavailable\"}",
         "{\"text\":\"required check failed\"}",
-        "{\"text\":\"bad mass\"}",
+        "{\"text\":\"bad confidence\"}",
         "{\"text\":\"slow\"}",
         "{\"text\":\"` + strings.Repeat("x", 8300) + `\"}"],
       "on_idle": "wake",
@@ -68,17 +68,18 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 			if fields["from"] != "ci" {
 				t.Errorf("filter got sender %q, want ci", fields["from"])
 			}
-			mass := 0.6
-			answer.LabelMass = &mass
+			confidence := 0.6
+			answer.Confidence = &confidence
 		case "unavailable":
 			return nil, decide.ErrDeferred
 		case "required check failed":
 			no = 0.01
-		case "bad mass":
-			// A mass outside [0, 1] is not scaled onto the probability:
-			// the message delivers, and the answer's no stays 0.94.
-			mass := 1.5
-			answer.LabelMass = &mass
+		case "bad confidence":
+			// A confidence outside [0, 1] is not scaled onto the
+			// probability: the message delivers, and the answer's no
+			// stays 0.94.
+			confidence := 1.5
+			answer.Confidence = &confidence
 		case "slow":
 			// A decider that hangs must not stall the feed: the filter's
 			// own budget ends the call, and the message is delivered.
@@ -87,7 +88,7 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 		default:
 			t.Errorf("unexpected message: %q", fields["text"])
 		}
-		answer.Probabilities = map[string]float64{"no": no, "yes": 1 - no}
+		answer.Probabilities = map[string]float64{"false": no, "true": 1 - no}
 		return []decide.Answer{answer}, nil
 	})
 	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, model))
@@ -125,7 +126,7 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 		`<feed name="inbox" from="ci">uncertain</feed>`,
 		`<feed name="inbox">unavailable</feed>`,
 		`<feed name="inbox">required check failed</feed>`,
-		`<feed name="inbox">bad mass</feed>`,
+		`<feed name="inbox">bad confidence</feed>`,
 		`<feed name="inbox">slow</feed>`,
 		`<feed name="inbox">` + strings.Repeat("x", 8300) + `</feed>`,
 	}
@@ -204,7 +205,7 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 		if fields["text"] == "routine" {
 			no = 0.99
 		}
-		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"no": no, "yes": 1 - no}}
+		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"false": no, "true": 1 - no}}
 		return []decide.Answer{answer}, nil
 	})
 	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, model))

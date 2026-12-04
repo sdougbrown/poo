@@ -322,7 +322,7 @@ type systemOneResponse struct {
 type systemOneAnswer struct {
 	// Probabilities is the distribution over the question's answers.
 	Probabilities map[string]float64 `json:"probabilities"`
-	// Choice is the option the model chose, for a choice question.
+	// Choice is the choice the model chose, for a choice question.
 	Choice string `json:"choice"`
 	// Confidence is how sure the model is.
 	Confidence *float64 `json:"confidence"`
@@ -387,8 +387,8 @@ func (d *SystemOneDecider) encodeQuestions(instructions string, qs []decide.Ques
 // encodeQuestion encodes one question.
 //
 // The three kinds map to the three question types the endpoint knows: a
-// bool question is a noul, a choice question is a choice and a score
-// question is a score.
+// predicate question is a noul, a choice question is a choice and a
+// score question is a score.
 func (d *SystemOneDecider) encodeQuestion(instructions string, q decide.Question) (json.RawMessage, error) {
 	kind, criteria, err := questionCriteria(q)
 	if err != nil {
@@ -416,23 +416,23 @@ func (d *SystemOneDecider) instructionsFor(instructions string, q decide.Questio
 // questionCriteria returns the question's type and its criteria.
 func questionCriteria(q decide.Question) (string, json.RawMessage, error) {
 	switch k := q.Kind.(type) {
-	case decide.Bool:
+	case decide.Predicate:
 		criteria, err := noulCriteria(k)
 		return "noul", criteria, err
-	case *decide.Bool:
+	case *decide.Predicate:
 		if k == nil {
 			return "", nil, fmt.Errorf("the question %q has a nil pointer kind", q.ID)
 		}
 		criteria, err := noulCriteria(*k)
 		return "noul", criteria, err
 	case decide.Choice:
-		criteria, err := choiceCriteria(k.Options)
+		criteria, err := choiceCriteria(k.Choices)
 		return "choice", criteria, err
 	case *decide.Choice:
 		if k == nil {
 			return "", nil, fmt.Errorf("the question %q has a nil pointer kind", q.ID)
 		}
-		criteria, err := choiceCriteria(k.Options)
+		criteria, err := choiceCriteria(k.Choices)
 		return "choice", criteria, err
 	case decide.Score:
 		criteria, err := scoreCriteria(k.Levels)
@@ -448,11 +448,11 @@ func questionCriteria(q decide.Question) (string, json.RawMessage, error) {
 	}
 }
 
-// noulCriteria encodes a bool question's two descriptions.
+// noulCriteria encodes a predicate question's two descriptions.
 //
 // The wire shape is a map with a "true" and a "false" member, and a
 // description that was not given is left out.
-func noulCriteria(b decide.Bool) (json.RawMessage, error) {
+func noulCriteria(b decide.Predicate) (json.RawMessage, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	first := true
@@ -480,32 +480,32 @@ func noulCriteria(b decide.Bool) (json.RawMessage, error) {
 	return buf.Bytes(), nil
 }
 
-// choiceCriteria encodes a choice question's options.
+// choiceCriteria encodes a choice question's choices.
 //
-// The wire shape is a map from the option's name to its description, and
-// an option without a description has a null one. The options are
+// The wire shape is a map from the choice's key to its description, and
+// a choice without a description has a null one. The choices are
 // written in the order they were asked, so the endpoint renders them the
 // way the caller meant them.
-func choiceCriteria(options []decide.Option) (json.RawMessage, error) {
+func choiceCriteria(choices []decide.ChoiceOption) (json.RawMessage, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
-	for i, o := range options {
+	for i, o := range choices {
 		if i > 0 {
 			buf.WriteByte(',')
 		}
-		key, err := json.Marshal(o.Name)
+		key, err := json.Marshal(o.Key())
 		if err != nil {
-			return nil, fmt.Errorf("the option name %q does not encode: %w", o.Name, err)
+			return nil, fmt.Errorf("the choice %q does not encode: %w", o.Key(), err)
 		}
 		buf.Write(key)
 		buf.WriteByte(':')
-		if o.Desc == "" {
+		if o.Description == "" {
 			buf.WriteString("null")
 			continue
 		}
-		desc, err := json.Marshal(o.Desc)
+		desc, err := json.Marshal(o.Description)
 		if err != nil {
-			return nil, fmt.Errorf("the description of %q does not encode: %w", o.Name, err)
+			return nil, fmt.Errorf("the description of %q does not encode: %w", o.Key(), err)
 		}
 		buf.Write(desc)
 	}
@@ -514,8 +514,12 @@ func choiceCriteria(options []decide.Option) (json.RawMessage, error) {
 }
 
 // scoreCriteria encodes a score question's levels.
-func scoreCriteria(levels []string) (json.RawMessage, error) {
-	raw, err := json.Marshal(levels)
+func scoreCriteria(levels []decide.ScoreLevel) (json.RawMessage, error) {
+	labels := make([]string, 0, len(levels))
+	for _, level := range levels {
+		labels = append(labels, level.Label)
+	}
+	raw, err := json.Marshal(labels)
 	if err != nil {
 		return nil, fmt.Errorf("the levels do not encode: %w", err)
 	}
@@ -524,9 +528,13 @@ func scoreCriteria(levels []string) (json.RawMessage, error) {
 
 // answersFrom turns the endpoint's answers into the package's answers.
 //
-// The answers are keyed by the question's id, and the diagnostics carry
-// the label mass. A question the endpoint did not answer has no answer,
-// and the call is a deferral.
+// The answers are keyed by the question's id. A question the endpoint
+// did not answer has no answer, and the call is a deferral.
+//
+// System One keys a noul answer by "yes" and "no" and a score answer by
+// the level's index, and the package keys a predicate answer by "true"
+// and "false". The noul keys are renamed here, where the one transport
+// that speaks them reads them.
 func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer, error) {
 	out := make([]decide.Answer, 0, len(qs))
 	for _, q := range qs {
@@ -540,15 +548,16 @@ func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer
 			Probabilities: wire.Probabilities,
 			Confidence:    wire.Confidence,
 			Score:         wire.Score,
-			LabelMass:     labelMass(resp, q.ID, wire),
 		}
 		if answer.Probabilities == nil && wire.Noul != nil {
-			// A noul answer carries the probability of "yes", and the
+			// A noul answer carries the probability of yes, and the
 			// distribution is built from it.
 			answer.Probabilities = map[string]float64{
-				"yes": *wire.Noul,
-				"no":  1 - *wire.Noul,
+				"true":  *wire.Noul,
+				"false": 1 - *wire.Noul,
 			}
+		} else if isPredicateKind(q.Kind) {
+			answer.Probabilities = predicateKeys(answer.Probabilities)
 		}
 		if isChoiceKind(q.Kind) {
 			answer.Choice = wire.Choice
@@ -558,21 +567,49 @@ func answersFrom(resp *systemOneResponse, qs []decide.Question) ([]decide.Answer
 	return out, nil
 }
 
-// labelMass returns how much of the distribution sat on the labels.
+// predicateKeys renames a noul distribution's yes and no to true and
+// false.
 //
-// The endpoint reports the mass in the diagnostics, and an endpoint that
-// reports it in the answer is read too.
-func labelMass(resp *systemOneResponse, id string, wire systemOneAnswer) *float64 {
-	if diag, ok := resp.Diagnostics[id]; ok && diag.LabelMass != nil {
-		return diag.LabelMass
+// A predicate question is a noul on the wire, and an endpoint that
+// answers one with a probabilities map rather than a noul field keys it
+// the wire's way. The package's keys are true and false, and a key the
+// wire did not name is kept: a caller validates the distribution, and a
+// dropped key would turn a wrong answer into a missing one.
+func predicateKeys(probabilities map[string]float64) map[string]float64 {
+	if probabilities == nil {
+		return nil
 	}
-	return wire.LabelMass
+	if _, ok := probabilities["true"]; ok {
+		return probabilities
+	}
+	out := make(map[string]float64, len(probabilities))
+	for key, p := range probabilities {
+		switch key {
+		case "yes":
+			out["true"] = p
+		case "no":
+			out["false"] = p
+		default:
+			out[key] = p
+		}
+	}
+	return out
 }
 
 // isChoiceKind reports whether the kind is a choice question.
 func isChoiceKind(kind decide.Kind) bool {
 	switch kind.(type) {
 	case decide.Choice, *decide.Choice:
+		return true
+	default:
+		return false
+	}
+}
+
+// isPredicateKind reports whether the kind is a predicate question.
+func isPredicateKind(kind decide.Kind) bool {
+	switch kind.(type) {
+	case decide.Predicate, *decide.Predicate:
 		return true
 	default:
 		return false

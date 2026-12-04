@@ -736,9 +736,9 @@ reader of the log sees the calls that could not be answered too.
 | Field | Type | Meaning |
 |---|---|---|
 | `origin` | string | Who asked the questions. |
-| `questions` | array of objects | The questions that were asked. Each holds `id`, `instructions` and its kind's own fields. |
+| `questions` | array of objects | The questions that were asked. Each holds `id`, `instructions`, and `kind` (`"predicate"`, `"choice"` or `"score"`) with that kind's own fields: `true`/`false`, `choices` (`value` and `description`), or `levels` (`label` and `description`). |
 | `state_hash` | string | The hex SHA-256 of the state payload the questions were asked about. |
-| `answers` | array of objects | The answers, when the call succeeded. **Absent** when it did not. |
+| `answers` | array of objects | The answers, when the call succeeded. Each holds `id` and `probabilities` (keyed `true`/`false`, by choice value, or by level index), and `choice`, `score` or `confidence` when the endpoint reported them. **Absent** when it did not. |
 | `outcome` | string | `"ok"`, `"deferred"` or `"invalid"`. |
 | `error` | string | The failure, when the call did not succeed. **Absent** when it did. |
 | `latency_ms` | number | How long the call took, in milliseconds. |

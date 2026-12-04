@@ -23,11 +23,11 @@ func TestAQuestionIsValidatedBeforeAnythingIsSent(t *testing.T) {
 	}{
 		{
 			name: "a question with no id",
-			qs:   []decide.Question{{Instructions: "is it?", Kind: decide.Bool{True: "yes"}}},
+			qs:   []decide.Question{{Instructions: "is it?", Kind: decide.Predicate{True: "yes"}}},
 		},
 		{
 			name: "a question with no instructions",
-			qs:   []decide.Question{{ID: "q1", Kind: decide.Bool{True: "yes"}}},
+			qs:   []decide.Question{{ID: "q1", Kind: decide.Predicate{True: "yes"}}},
 		},
 		{
 			name: "a question with no kind",
@@ -36,14 +36,14 @@ func TestAQuestionIsValidatedBeforeAnythingIsSent(t *testing.T) {
 		{
 			name: "a repeated id",
 			qs: []decide.Question{
-				{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "yes"}},
-				{ID: "q1", Instructions: "is it really?", Kind: decide.Bool{True: "yes"}},
+				{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "yes"}},
+				{ID: "q1", Instructions: "is it really?", Kind: decide.Predicate{True: "yes"}},
 			},
 		},
 		{
 			name: "too many options",
 			qs: []decide.Question{{ID: "q1", Instructions: "which?", Kind: decide.Choice{
-				Options: manyOptions(27),
+				Choices: manyChoices(27),
 			}}},
 		},
 		{
@@ -53,13 +53,13 @@ func TestAQuestionIsValidatedBeforeAnythingIsSent(t *testing.T) {
 			}}},
 		},
 		{
-			name: "a bool with no descriptions",
-			qs:   []decide.Question{{ID: "q1", Instructions: "is it?", Kind: decide.Bool{}}},
+			name: "a predicate with no descriptions",
+			qs:   []decide.Question{{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{}}},
 		},
 		{
 			name: "a score with an empty level name",
 			qs: []decide.Question{{ID: "q1", Instructions: "how much?", Kind: decide.Score{
-				Levels: []string{"", "b"},
+				Levels: []decide.ScoreLevel{{}, {Label: "b"}},
 			}}},
 		},
 		{
@@ -75,13 +75,13 @@ func TestAQuestionIsValidatedBeforeAnythingIsSent(t *testing.T) {
 		{
 			name: "a choice with an option with no name",
 			qs: []decide.Question{{ID: "q1", Instructions: "which?", Kind: decide.Choice{
-				Options: []decide.Option{{Name: ""}},
+				Choices: []decide.ChoiceOption{{}},
 			}}},
 		},
 		{
 			name: "a choice with two options of one name",
 			qs: []decide.Question{{ID: "q1", Instructions: "which?", Kind: decide.Choice{
-				Options: []decide.Option{{Name: "a"}, {Name: "a"}},
+				Choices: []decide.ChoiceOption{{Value: "a"}, {Value: "a"}},
 			}}},
 		},
 	}
@@ -101,7 +101,7 @@ func TestAQuestionIsValidatedBeforeAnythingIsSent(t *testing.T) {
 // most ten levels.
 func TestTheQuestionLimits(t *testing.T) {
 	if err := decide.ValidateQuestions([]decide.Question{{
-		ID: "q1", Instructions: "which?", Kind: decide.Choice{Options: manyOptions(26)},
+		ID: "q1", Instructions: "which?", Kind: decide.Choice{Choices: manyChoices(26)},
 	}}); err != nil {
 		t.Errorf("twenty-six options were rejected: %v", err)
 	}
@@ -112,23 +112,23 @@ func TestTheQuestionLimits(t *testing.T) {
 	}
 }
 
-// TestTheAnswerKeysFollowTheKind covers the answer keys: a bool is keyed
-// yes and no, a choice by the option names and a score by the level
+// TestTheAnswerKeysFollowTheKind covers the answer keys: a predicate is keyed
+// true and false, a choice by the option names and a score by the level
 // index.
 func TestTheAnswerKeysFollowTheKind(t *testing.T) {
-	bq := decide.Question{ID: "q1", Kind: decide.Bool{True: "yes", False: "no"}}
-	if got := bq.Keys(); len(got) != 2 || got[0] != "yes" || got[1] != "no" {
-		t.Errorf("the bool's keys are %v, want yes and no", got)
+	bq := decide.Question{ID: "q1", Kind: decide.Predicate{True: "yes", False: "no"}}
+	if got := bq.Keys(); len(got) != 2 || got[0] != "true" || got[1] != "false" {
+		t.Errorf("the predicate's keys are %v, want true and false", got)
 	}
 
-	choice := decide.Question{ID: "q2", Kind: decide.Choice{Options: []decide.Option{
-		{Name: "alpha"}, {Name: "beta"},
+	choice := decide.Question{ID: "q2", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+		{Value: "alpha"}, {Value: "beta"},
 	}}}
 	if got := choice.Keys(); len(got) != 2 || got[0] != "alpha" || got[1] != "beta" {
 		t.Errorf("the choice's keys are %v, want alpha and beta", got)
 	}
 
-	score := decide.Question{ID: "q3", Kind: decide.Score{Levels: []string{"low", "mid", "high"}}}
+	score := decide.Question{ID: "q3", Kind: decide.Score{Levels: []decide.ScoreLevel{{Label: "low"}, {Label: "mid"}, {Label: "high"}}}}
 	if got := score.Keys(); len(got) != 3 || got[0] != "0" || got[2] != "2" {
 		t.Errorf("the score's keys are %v, want 0, 1 and 2", got)
 	}
@@ -138,7 +138,7 @@ func TestTheAnswerKeysFollowTheKind(t *testing.T) {
 // distribution that does not sum to one cannot be used, so the call is a
 // deferral rather than a failure.
 func TestABadDistributionIsADeferral(t *testing.T) {
-	questions := []decide.Question{{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "yes", False: "no"}}}
+	questions := []decide.Question{{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "yes", False: "no"}}}
 
 	cases := []struct {
 		name    string
@@ -147,25 +147,25 @@ func TestABadDistributionIsADeferral(t *testing.T) {
 		{
 			name: "no answer at all",
 			answers: []decide.Answer{
-				{ID: "q2", Probabilities: map[string]float64{"yes": 1}},
+				{ID: "q2", Probabilities: map[string]float64{"true": 1}},
 			},
 		},
 		{
 			name: "a probability out of range",
 			answers: []decide.Answer{
-				{ID: "q1", Probabilities: map[string]float64{"yes": 1.5, "no": -0.5}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 1.5, "false": -0.5}},
 			},
 		},
 		{
 			name: "a distribution that does not sum to one",
 			answers: []decide.Answer{
-				{ID: "q1", Probabilities: map[string]float64{"yes": 0.5, "no": 0.2}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 0.5, "false": 0.2}},
 			},
 		},
 		{
 			name: "a missing key",
 			answers: []decide.Answer{
-				{ID: "q1", Probabilities: map[string]float64{"yes": 1}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 1}},
 			},
 		},
 		{
@@ -175,7 +175,7 @@ func TestABadDistributionIsADeferral(t *testing.T) {
 			// about.
 			name: "a missing key beside an extra key",
 			answers: []decide.Answer{
-				{ID: "q1", Probabilities: map[string]float64{"yes": 1, "bogus": 0}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 1, "bogus": 0}},
 			},
 		},
 		{
@@ -187,8 +187,8 @@ func TestABadDistributionIsADeferral(t *testing.T) {
 		{
 			name: "two answers for one question",
 			answers: []decide.Answer{
-				{ID: "q1", Probabilities: map[string]float64{"yes": 1, "no": 0}},
-				{ID: "q1", Probabilities: map[string]float64{"yes": 0, "no": 1}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 1, "false": 0}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 0, "false": 1}},
 			},
 		},
 	}
@@ -205,10 +205,10 @@ func TestABadDistributionIsADeferral(t *testing.T) {
 
 // TestAValidDistributionIsAccepted covers the happy path.
 func TestAValidDistributionIsAccepted(t *testing.T) {
-	questions := []decide.Question{{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "yes", False: "no"}}}
+	questions := []decide.Question{{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "yes", False: "no"}}}
 	answers := []decide.Answer{{
 		ID:            "q1",
-		Probabilities: map[string]float64{"yes": 0.8, "no": 0.2},
+		Probabilities: map[string]float64{"true": 0.8, "false": 0.2},
 	}}
 	if err := decide.ValidateAnswers(questions, answers); err != nil {
 		t.Errorf("the validation returned %v, want no error", err)
@@ -224,7 +224,7 @@ func TestTheQuestionsAreSplitIntoBatches(t *testing.T) {
 		qs = append(qs, decide.Question{
 			ID:           "q" + itoa(i),
 			Instructions: "is it?",
-			Kind:         decide.Bool{True: "yes", False: "no"},
+			Kind:         decide.Predicate{True: "yes", False: "no"},
 		})
 	}
 
@@ -323,7 +323,7 @@ func TestAQuestionWithoutAKindHasNoKeys(t *testing.T) {
 	if got := (decide.Question{ID: "q1"}).Keys(); got != nil {
 		t.Errorf("a kind-less question returned keys %v, want none", got)
 	}
-	if got := (decide.Question{ID: "q2", Kind: (*decide.Bool)(nil)}).Keys(); got != nil {
+	if got := (decide.Question{ID: "q2", Kind: (*decide.Predicate)(nil)}).Keys(); got != nil {
 		t.Errorf("a typed-nil kind returned keys %v, want none", got)
 	}
 }
@@ -366,7 +366,7 @@ func TestTheRecordedOutcomeSplitsInvalidFromDeferred(t *testing.T) {
 // answers the decider returned.
 func TestASuccessIsRecordedAsOKWithItsAnswers(t *testing.T) {
 	sink := &recordingSink{}
-	want := []decide.Answer{{ID: "q1", Probabilities: map[string]float64{"yes": 1, "no": 0}}}
+	want := []decide.Answer{{ID: "q1", Probabilities: map[string]float64{"true": 1, "false": 0}}}
 	recorder := decide.Recorded(decide.DeciderFunc(func(ctx context.Context, state any, instructions string, qs []decide.Question) ([]decide.Answer, error) {
 		return want, nil
 	}), sink, "the caller")
@@ -394,11 +394,11 @@ func TestASuccessIsRecordedAsOKWithItsAnswers(t *testing.T) {
 // caller still gets the answers and the nil error.
 func TestAMalformedAnswerIsRecordedAsADeferral(t *testing.T) {
 	qs := []decide.Question{
-		{ID: "q1", Kind: decide.Bool{True: "yes", False: "no"}},
-		{ID: "q2", Kind: decide.Bool{True: "yes", False: "no"}},
+		{ID: "q1", Kind: decide.Predicate{True: "yes", False: "no"}},
+		{ID: "q2", Kind: decide.Predicate{True: "yes", False: "no"}},
 	}
 	good := func(id string) decide.Answer {
-		return decide.Answer{ID: id, Probabilities: map[string]float64{"yes": 0.5, "no": 0.5}}
+		return decide.Answer{ID: id, Probabilities: map[string]float64{"true": 0.5, "false": 0.5}}
 	}
 	tests := []struct {
 		name    string
@@ -418,7 +418,7 @@ func TestAMalformedAnswerIsRecordedAsADeferral(t *testing.T) {
 		{
 			name: "bad-distribution",
 			answers: []decide.Answer{
-				{ID: "q1", Probabilities: map[string]float64{"yes": 0.9, "no": 0.9}},
+				{ID: "q1", Probabilities: map[string]float64{"true": 0.9, "false": 0.9}},
 				good("q2"),
 			},
 			want: `the question "q1" has probabilities summing to 1.8`,
@@ -482,9 +482,9 @@ func TestASinkThatRefusesARecordDoesNotFailTheDecision(t *testing.T) {
 // arrived in, and it does not reorder the caller's slice.
 func TestTheQuestionIDsComeBackSorted(t *testing.T) {
 	qs := []decide.Question{
-		{ID: "q3", Instructions: "is it?", Kind: decide.Bool{True: "yes"}},
-		{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "yes"}},
-		{ID: "q2", Instructions: "is it?", Kind: decide.Bool{True: "yes"}},
+		{ID: "q3", Instructions: "is it?", Kind: decide.Predicate{True: "yes"}},
+		{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "yes"}},
+		{ID: "q2", Instructions: "is it?", Kind: decide.Predicate{True: "yes"}},
 	}
 	got := decide.IDs(qs)
 	want := []string{"q1", "q2", "q3"}
@@ -510,7 +510,7 @@ func TestTheQuestionIDsComeBackSorted(t *testing.T) {
 func TestTheSplitFallsBackToTheLimitWhenTheSizeIsNotPositive(t *testing.T) {
 	qs := make([]decide.Question, 150)
 	for i := range qs {
-		qs[i] = decide.Question{ID: "q" + itoa(i), Instructions: "is it?", Kind: decide.Bool{True: "yes"}}
+		qs[i] = decide.Question{ID: "q" + itoa(i), Instructions: "is it?", Kind: decide.Predicate{True: "yes"}}
 	}
 	for _, size := range []int{0, -1} {
 		batches := decide.SplitQuestions(qs, size)
@@ -561,8 +561,8 @@ func TestTheDeciderFuncAdaptsAFunction(t *testing.T) {
 // question that was not asked is kept rather than dropped.
 func TestTheAnswersAreSortedInTheOrderOfTheQuestions(t *testing.T) {
 	questions := []decide.Question{
-		{ID: "q2", Instructions: "second?", Kind: decide.Bool{True: "yes", False: "no"}},
-		{ID: "q1", Instructions: "first?", Kind: decide.Bool{True: "yes", False: "no"}},
+		{ID: "q2", Instructions: "second?", Kind: decide.Predicate{True: "yes", False: "no"}},
+		{ID: "q1", Instructions: "first?", Kind: decide.Predicate{True: "yes", False: "no"}},
 	}
 	answers := []decide.Answer{
 		{ID: "q1", Choice: "the first"},
@@ -692,20 +692,20 @@ func (d plainDecider) Decide(ctx context.Context, state any, instructions string
 	return nil, nil
 }
 
-// manyOptions returns n named options.
-func manyOptions(n int) []decide.Option {
-	out := make([]decide.Option, 0, n)
+// manyChoices returns n named choices.
+func manyChoices(n int) []decide.ChoiceOption {
+	out := make([]decide.ChoiceOption, 0, n)
 	for i := 0; i < n; i++ {
-		out = append(out, decide.Option{Name: "o" + itoa(i)})
+		out = append(out, decide.ChoiceOption{Value: "o" + itoa(i)})
 	}
 	return out
 }
 
 // manyLevels returns n named levels.
-func manyLevels(n int) []string {
-	out := make([]string, 0, n)
+func manyLevels(n int) []decide.ScoreLevel {
+	out := make([]decide.ScoreLevel, 0, n)
 	for i := 0; i < n; i++ {
-		out = append(out, "l"+itoa(i))
+		out = append(out, decide.ScoreLevel{Label: "l" + itoa(i)})
 	}
 	return out
 }
@@ -730,12 +730,12 @@ func itoa(n int) string {
 // that lost its kind is an id and some prose.
 func TestTheQuestionKindSurvivesARecordRoundTrip(t *testing.T) {
 	questions := []decide.Question{
-		{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "it is a finding", False: "it is not"}},
-		{ID: "q2", Instructions: "which one?", Kind: decide.Choice{Options: []decide.Option{
-			{Name: "alpha", Desc: "the first one"},
-			{Name: "beta", Desc: "the second one"},
+		{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "it is a finding", False: "it is not"}},
+		{ID: "q2", Instructions: "which one?", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "alpha", Description: "the first one"},
+			{Value: "beta", Description: "the second one"},
 		}}},
-		{ID: "q3", Instructions: "how bad?", Kind: decide.Score{Levels: []string{"low", "mid", "high"}}},
+		{ID: "q3", Instructions: "how bad?", Kind: decide.Score{Levels: []decide.ScoreLevel{{Label: "low"}, {Label: "mid"}, {Label: "high"}}}},
 	}
 
 	rec := decide.Decision{
@@ -768,10 +768,10 @@ func TestTheQuestionKindSurvivesARecordRoundTrip(t *testing.T) {
 			t.Fatalf("question %d came back without a kind", i)
 		}
 		switch w := want.Kind.(type) {
-		case decide.Bool:
-			g, ok := got.Kind.(decide.Bool)
+		case decide.Predicate:
+			g, ok := got.Kind.(decide.Predicate)
 			if !ok {
-				t.Errorf("question %d came back as a %T, want a bool", i, got.Kind)
+				t.Errorf("question %d came back as a %T, want a predicate", i, got.Kind)
 				continue
 			}
 			if g.True != w.True || g.False != w.False {
@@ -783,13 +783,13 @@ func TestTheQuestionKindSurvivesARecordRoundTrip(t *testing.T) {
 				t.Errorf("question %d came back as a %T, want a choice", i, got.Kind)
 				continue
 			}
-			if len(g.Options) != len(w.Options) {
-				t.Errorf("question %d came back with %d options, want %d", i, len(g.Options), len(w.Options))
+			if len(g.Choices) != len(w.Choices) {
+				t.Errorf("question %d came back with %d choices, want %d", i, len(g.Choices), len(w.Choices))
 				continue
 			}
-			for j, opt := range w.Options {
-				if g.Options[j].Name != opt.Name || g.Options[j].Desc != opt.Desc {
-					t.Errorf("question %d's option %d came back as %+v, want %+v", i, j, g.Options[j], opt)
+			for j, choice := range w.Choices {
+				if g.Choices[j].Key() != choice.Key() || g.Choices[j].Description != choice.Description {
+					t.Errorf("question %d's choice %d came back as %+v, want %+v", i, j, g.Choices[j], choice)
 				}
 			}
 		case decide.Score:
@@ -804,7 +804,7 @@ func TestTheQuestionKindSurvivesARecordRoundTrip(t *testing.T) {
 			}
 			for j, level := range w.Levels {
 				if g.Levels[j] != level {
-					t.Errorf("question %d's level %d came back as %q, want %q", i, j, g.Levels[j], level)
+					t.Errorf("question %d's level %d came back as %+v, want %+v", i, j, g.Levels[j], level)
 				}
 			}
 		}
@@ -815,11 +815,11 @@ func TestTheQuestionKindSurvivesARecordRoundTrip(t *testing.T) {
 // says which kind the question was, so a reader does not have to guess.
 func TestTheRecordedQuestionNamesItsKind(t *testing.T) {
 	questions := []decide.Question{
-		{ID: "q1", Instructions: "is it?", Kind: decide.Bool{True: "yes", False: "no"}},
-		{ID: "q2", Instructions: "which one?", Kind: decide.Choice{Options: []decide.Option{{Name: "alpha"}}}},
-		{ID: "q3", Instructions: "how bad?", Kind: decide.Score{Levels: []string{"low", "high"}}},
+		{ID: "q1", Instructions: "is it?", Kind: decide.Predicate{True: "yes", False: "no"}},
+		{ID: "q2", Instructions: "which one?", Kind: decide.Choice{Choices: []decide.ChoiceOption{{Value: "alpha"}}}},
+		{ID: "q3", Instructions: "how bad?", Kind: decide.Score{Levels: []decide.ScoreLevel{{Label: "low"}, {Label: "high"}}}},
 	}
-	wantKinds := []string{"bool", "choice", "score"}
+	wantKinds := []string{"predicate", "choice", "score"}
 
 	for i, q := range questions {
 		raw, err := json.Marshal(q)
@@ -840,7 +840,7 @@ func TestAPointerKindIsRecordedLikeItsValue(t *testing.T) {
 	// A caller may write the kind as a pointer. Validate accepts it, so
 	// the record has to encode it too, or the decision is made and its
 	// record is lost.
-	for _, kind := range []decide.Kind{&decide.Bool{True: "yes", False: "no"}, &decide.Choice{Options: []decide.Option{{Name: "a"}, {Name: "b"}}}, &decide.Score{Levels: []string{"low", "mid", "high"}}} {
+	for _, kind := range []decide.Kind{&decide.Predicate{True: "yes", False: "no"}, &decide.Choice{Choices: []decide.ChoiceOption{{Value: "a"}, {Value: "b"}}}, &decide.Score{Levels: []decide.ScoreLevel{{Label: "low"}, {Label: "mid"}, {Label: "high"}}}} {
 		q := decide.Question{ID: "q1", Instructions: "does this fit?", Kind: kind}
 		data, err := json.Marshal(q)
 		if err != nil {
@@ -860,9 +860,9 @@ func TestAPointerKindIsRecordedLikeItsValue(t *testing.T) {
 // satisfies Kind, so only a check on the pointer catches it.
 func TestANilPointerKindIsInvalidAndDoesNotPanic(t *testing.T) {
 	kinds := map[string]decide.Kind{
-		"bool":   (*decide.Bool)(nil),
-		"choice": (*decide.Choice)(nil),
-		"score":  (*decide.Score)(nil),
+		"predicate": (*decide.Predicate)(nil),
+		"choice":    (*decide.Choice)(nil),
+		"score":     (*decide.Score)(nil),
 	}
 	for name, kind := range kinds {
 		t.Run(name, func(t *testing.T) {

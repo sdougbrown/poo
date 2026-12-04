@@ -53,14 +53,14 @@ const wireFixture = `{
     "is_pushing_go_code": {
       "timeout_ms": 1500,
       "question": {
-        "kind": "bool",
+        "kind": "predicate",
         "instructions": "Is the pending bash command committing or pushing Go changes while unformatted_files is non-empty?",
         "true": "committing or pushing while unformatted Go files exist",
         "false": "safe to proceed"
       },
       "branches": {
-        "yes": { "min_probability": 0.75, "next": "classify_fix" },
-        "no": { "min_probability": 0.5, "action": { "kind": "allow" } }
+        "true": { "min_probability": 0.75, "next": "classify_fix" },
+        "false": { "min_probability": 0.5, "action": { "kind": "allow" } }
       }
     },
     "classify_fix": {
@@ -68,9 +68,9 @@ const wireFixture = `{
       "question": {
         "kind": "choice",
         "instructions": "Which instruction should be given to the agent?",
-        "options": [
-          { "name": "run_gofmt", "desc": "Tell the agent to run gofmt first" },
-          { "name": "allow_anyway", "desc": "False positive; allow the command" }
+        "choices": [
+          { "value": "run_gofmt", "description": "Tell the agent to run gofmt first" },
+          { "value": "allow_anyway", "description": "False positive; allow the command" }
         ]
       },
       "branches": {
@@ -113,7 +113,7 @@ func neutral(point hook.Point) hook.ActionKind {
 	}
 }
 
-// validSpec is one step that asks a bool question and takes the
+// validSpec is one step that asks a predicate question and takes the
 // neutral decision on both answers.
 func validSpec(point hook.Point) hook.Spec {
 	action := hook.Action{Kind: neutral(point)}
@@ -123,14 +123,14 @@ func validSpec(point hook.Point) hook.Spec {
 		Steps: map[string]hook.Step{
 			"ask": {
 				Question: hook.QuestionSpec{
-					Kind:         hook.QuestionBool,
+					Kind:         hook.QuestionPredicate,
 					Instructions: "Does the condition hold?",
 					True:         "it holds",
 					False:        "it does not",
 				},
 				Branches: map[string]hook.Branch{
-					"yes": {MinProbability: 0.75, Action: &action},
-					"no":  {MinProbability: 0.5, Action: &action},
+					"true":  {MinProbability: 0.75, Action: &action},
+					"false": {MinProbability: 0.5, Action: &action},
 				},
 			},
 		},
@@ -172,10 +172,10 @@ func TestValidateAcceptsTheWireFixture(t *testing.T) {
 	if entry.Question.ID != "hook:pre-push-gofmt:is_pushing_go_code" {
 		t.Fatalf("the question id is %q", entry.Question.ID)
 	}
-	if entry.Branches["yes"].Next != "classify_fix" {
-		t.Fatalf("the yes branch goes to %q", entry.Branches["yes"].Next)
+	if entry.Branches["true"].Next != "classify_fix" {
+		t.Fatalf("the true branch goes to %q", entry.Branches["true"].Next)
 	}
-	if got := entry.Branches["no"].Action; got == nil || got.Kind != hook.ActionAllow {
+	if got := entry.Branches["false"].Action; got == nil || got.Kind != hook.ActionAllow {
 		t.Fatalf("the no branch takes %v", got)
 	}
 	fix := compiled.Steps["classify_fix"]
@@ -204,7 +204,7 @@ func TestValidateAcceptsEveryPoint(t *testing.T) {
 			if needsMessage(kind) {
 				action.Message = "the message"
 			}
-			spec.Steps["ask"].Branches["yes"] = hook.Branch{MinProbability: 0.75, Action: &action}
+			spec.Steps["ask"].Branches["true"] = hook.Branch{MinProbability: 0.75, Action: &action}
 			compiled, err := hook.Validate("h", spec)
 			if legalDecision(point, kind) {
 				if err != nil {
@@ -312,7 +312,7 @@ func TestValidateAcceptsAScoreQuestion(t *testing.T) {
 	step.Question = hook.QuestionSpec{
 		Kind:         hook.QuestionScore,
 		Instructions: "How close is the change to release?",
-		Levels:       []string{"not close", "nearly", "ready"},
+		Levels:       []decide.ScoreLevel{{Label: "not close"}, {Label: "nearly"}, {Label: "ready"}},
 	}
 	branches := make(map[string]hook.Branch, 3)
 	for _, key := range []string{"0", "1", "2"} {
@@ -350,13 +350,13 @@ func TestValidateRejectsAMessageTheDecisionCannotCarry(t *testing.T) {
 			spec.Steps["ask"] = hook.Step{
 				Question: spec.Steps["ask"].Question,
 				Branches: map[string]hook.Branch{
-					"yes": {MinProbability: 0.75, Action: &wrong},
-					"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: neutral(point)}},
+					"true":  {MinProbability: 0.75, Action: &wrong},
+					"false": {MinProbability: 0.5, Action: &hook.Action{Kind: neutral(point)}},
 				},
 			}
 			_, err := hook.Validate("h", spec)
 			path, _ := refused(t, err)
-			if want := "steps.ask.branches.yes.action.message"; path != want {
+			if want := "steps.ask.branches.true.action.message"; path != want {
 				t.Errorf("%s/%s: refused %q, want %q", point, kind, path, want)
 			}
 		}
@@ -616,9 +616,9 @@ func TestValidateRejectsQuestions(t *testing.T) {
 			step.Question = hook.QuestionSpec{Kind: "rank", Instructions: "How much?"}
 			s.Steps["ask"] = step
 		}},
-		{"bool with options", "steps.ask.question", func(s *hook.Spec) {
+		{"predicate with choices", "steps.ask.question", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			step.Question.Options = []decide.Option{{Name: "a"}}
+			step.Question.Choices = []decide.ChoiceOption{{Value: "a"}}
 			s.Steps["ask"] = step
 		}},
 		{"no instructions", "steps.ask.question", func(s *hook.Spec) {
@@ -631,7 +631,7 @@ func TestValidateRejectsQuestions(t *testing.T) {
 			step.Question = hook.QuestionSpec{
 				Kind:         hook.QuestionChoice,
 				Instructions: "Which?",
-				Options:      []decide.Option{{Name: "a"}, {Name: "a"}},
+				Choices:      []decide.ChoiceOption{{Value: "a"}, {Value: "a"}},
 			}
 			step.Branches = map[string]hook.Branch{"a": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}}}
 			s.Steps["ask"] = step
@@ -641,18 +641,18 @@ func TestValidateRejectsQuestions(t *testing.T) {
 			step.Branches["maybe"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}}
 			s.Steps["ask"] = step
 		}},
-		{"probability zero", "steps.ask.branches.yes.min_probability", func(s *hook.Spec) {
+		{"probability zero", "steps.ask.branches.true.min_probability", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			branch := step.Branches["yes"]
+			branch := step.Branches["true"]
 			branch.MinProbability = 0
-			step.Branches["yes"] = branch
+			step.Branches["true"] = branch
 			s.Steps["ask"] = step
 		}},
-		{"probability above one", "steps.ask.branches.yes.min_probability", func(s *hook.Spec) {
+		{"probability above one", "steps.ask.branches.true.min_probability", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			branch := step.Branches["yes"]
+			branch := step.Branches["true"]
 			branch.MinProbability = 1.5
-			step.Branches["yes"] = branch
+			step.Branches["true"] = branch
 			s.Steps["ask"] = step
 		}},
 		{"no branches", "steps.ask.branches", func(s *hook.Spec) {
@@ -660,23 +660,23 @@ func TestValidateRejectsQuestions(t *testing.T) {
 			step.Branches = nil
 			s.Steps["ask"] = step
 		}},
-		{"next and action", "steps.ask.branches.yes", func(s *hook.Spec) {
+		{"next and action", "steps.ask.branches.true", func(s *hook.Spec) {
 			s.Steps["ask"] = hook.Step{
 				Question: s.Steps["ask"].Question,
 				Branches: map[string]hook.Branch{
-					"yes": {MinProbability: 0.5, Next: "ask", Action: &hook.Action{Kind: hook.ActionAllow}},
-					"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+					"true":  {MinProbability: 0.5, Next: "ask", Action: &hook.Action{Kind: hook.ActionAllow}},
+					"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 				},
 			}
 		}},
-		{"next and no action", "steps.ask.branches.yes", func(s *hook.Spec) {
+		{"next and no action", "steps.ask.branches.true", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			step.Branches["yes"] = hook.Branch{MinProbability: 0.5}
+			step.Branches["true"] = hook.Branch{MinProbability: 0.5}
 			s.Steps["ask"] = step
 		}},
-		{"next that is not a step", "steps.ask.branches.yes.next", func(s *hook.Spec) {
+		{"next that is not a step", "steps.ask.branches.true.next", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			step.Branches["yes"] = hook.Branch{MinProbability: 0.5, Next: "nowhere"}
+			step.Branches["true"] = hook.Branch{MinProbability: 0.5, Next: "nowhere"}
 			s.Steps["ask"] = step
 		}},
 		{"negative step timeout", "steps.ask.timeout_ms", func(s *hook.Spec) {
@@ -684,19 +684,19 @@ func TestValidateRejectsQuestions(t *testing.T) {
 			step.TimeoutMs = -1
 			s.Steps["ask"] = step
 		}},
-		{"action with no kind", "steps.ask.branches.yes.action.kind", func(s *hook.Spec) {
+		{"action with no kind", "steps.ask.branches.true.action.kind", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			step.Branches["yes"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{}}
+			step.Branches["true"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{}}
 			s.Steps["ask"] = step
 		}},
-		{"decision that needs a message", "steps.ask.branches.yes.action.message", func(s *hook.Spec) {
+		{"decision that needs a message", "steps.ask.branches.true.action.message", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			step.Branches["yes"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionDeny}}
+			step.Branches["true"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionDeny}}
 			s.Steps["ask"] = step
 		}},
-		{"decision that shows no message", "steps.ask.branches.yes.action.message", func(s *hook.Spec) {
+		{"decision that shows no message", "steps.ask.branches.true.action.message", func(s *hook.Spec) {
 			step := s.Steps["ask"]
-			step.Branches["yes"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow, Message: "hi"}}
+			step.Branches["true"] = hook.Branch{MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow, Message: "hi"}}
 			s.Steps["ask"] = step
 		}},
 	}
@@ -720,8 +720,8 @@ func TestValidateRejectsGraph(t *testing.T) {
 	loop.Steps["ask"] = hook.Step{
 		Question: loop.Steps["ask"].Question,
 		Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Next: "ask"},
-			"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"true":  {MinProbability: 0.5, Next: "ask"},
+			"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 		},
 	}
 	_, err := hook.Validate("h", loop)
@@ -736,22 +736,22 @@ func TestValidateRejectsGraph(t *testing.T) {
 	twoStep.Steps["ask"] = hook.Step{
 		Question: twoStep.Steps["ask"].Question,
 		Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Next: "middle"},
-			"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"true":  {MinProbability: 0.5, Next: "middle"},
+			"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 		},
 	}
 	twoStep.Steps["middle"] = hook.Step{
 		Question: twoStep.Steps["ask"].Question,
 		Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Next: "ask"},
-			"no":  {MinProbability: 0.5, Next: "end"},
+			"true":  {MinProbability: 0.5, Next: "ask"},
+			"false": {MinProbability: 0.5, Next: "end"},
 		},
 	}
 	twoStep.Steps["end"] = hook.Step{
 		Question: twoStep.Steps["ask"].Question,
 		Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
-			"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"true":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 		},
 	}
 	_, err = hook.Validate("h", twoStep)
@@ -764,8 +764,8 @@ func TestValidateRejectsGraph(t *testing.T) {
 	stranded.Steps["spare"] = hook.Step{
 		Question: stranded.Steps["ask"].Question,
 		Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
-			"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"true":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 		},
 	}
 	_, err = hook.Validate("h", stranded)
@@ -797,22 +797,22 @@ func TestValidateWalksADiamond(t *testing.T) {
 	spec := validSpec(hook.PointBeforeTool)
 	question := spec.Steps["ask"].Question
 	leaf := map[string]hook.Branch{
-		"yes": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
-		"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+		"true":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+		"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 	}
 	spec.Steps = map[string]hook.Step{
 		"ask": {Question: question, Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.75, Next: "left"},
-			"no":  {MinProbability: 0.5, Next: "right"},
+			"true":  {MinProbability: 0.75, Next: "left"},
+			"false": {MinProbability: 0.5, Next: "right"},
 		}},
 		"left": {Question: question, Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Next: "done"},
-			"no":  {MinProbability: 0.5, Next: "done"},
+			"true":  {MinProbability: 0.5, Next: "done"},
+			"false": {MinProbability: 0.5, Next: "done"},
 		}},
 		"right": {Question: question, Branches: leaf},
 		"done": {Question: question, Branches: map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
-			"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"true":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 		}},
 	}
 	compiled, err := hook.Validate("h", spec)
@@ -851,8 +851,8 @@ func TestValidateRejectsTooManySteps(t *testing.T) {
 	for i := 0; i <= hook.MaxSteps; i++ {
 		name := string(rune('a' + i))
 		branches := map[string]hook.Branch{
-			"yes": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
-			"no":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"true":  {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
+			"false": {MinProbability: 0.5, Action: &hook.Action{Kind: hook.ActionAllow}},
 		}
 		if i < hook.MaxSteps {
 			branches["yes"] = hook.Branch{MinProbability: 0.5, Next: string(rune('a' + i + 1))}
@@ -884,16 +884,16 @@ func TestCompiledIgnoresLaterSpecChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the wire fixture was refused: %v", err)
 	}
-	spec.Steps["is_pushing_go_code"].Branches["yes"] = hook.Branch{MinProbability: 0.1, Next: "classify_fix"}
+	spec.Steps["is_pushing_go_code"].Branches["true"] = hook.Branch{MinProbability: 0.1, Next: "classify_fix"}
 	spec.Steps["classify_fix"].Branches["run_gofmt"].Action.Message = "changed"
 	spec.Match.CommandContains[0] = "changed"
 	spec.Context.Probes[0].Command[0] = "changed"
 	choice := spec.Steps["classify_fix"]
-	choice.Question = hook.QuestionSpec{Kind: hook.QuestionChoice, Options: []decide.Option{{Name: "changed"}}}
+	choice.Question = hook.QuestionSpec{Kind: hook.QuestionChoice, Choices: []decide.ChoiceOption{{Value: "changed"}}}
 	spec.Steps["classify_fix"] = choice
 	spec.Context.Probes[1].Tool.Args = json.RawMessage(`{"path":"changed"}`)
 
-	if got := compiled.Steps["is_pushing_go_code"].Branches["yes"].MinProbability; got != 0.75 {
+	if got := compiled.Steps["is_pushing_go_code"].Branches["true"].MinProbability; got != 0.75 {
 		t.Fatalf("the compiled branch needs %v", got)
 	}
 	if got := compiled.Steps["classify_fix"].Branches["run_gofmt"].Action.Message; strings.Contains(got, "changed") {

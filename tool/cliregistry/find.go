@@ -301,7 +301,7 @@ func findQuestion(entry cli.Offered, id, intent string) decide.Question {
 		ID: id,
 		Instructions: fmt.Sprintf("Does %q fit this intent? The intent is %q. The tool: %s It is called with %s.",
 			entry.Name, intent, entry.Description, entry.Dispatcher),
-		Kind: decide.Bool{
+		Kind: decide.Predicate{
 			True:  "the tool does what the intent asks for",
 			False: "the tool does something else",
 		},
@@ -312,7 +312,7 @@ func findQuestion(entry cli.Offered, id, intent string) decide.Question {
 func answerFor(answers []decide.Answer, id string) (float64, bool) {
 	for _, answer := range answers {
 		if answer.ID == id {
-			return answer.Probabilities["yes"], true
+			return answer.Probabilities["true"], true
 		}
 	}
 	return 0, false

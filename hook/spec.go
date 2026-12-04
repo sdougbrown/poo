@@ -142,9 +142,9 @@ const (
 
 // The question kinds a step may ask.
 const (
-	// QuestionBool asks a yes-or-no question.
-	QuestionBool = "bool"
-	// QuestionChoice asks which of a set of options fits.
+	// QuestionPredicate asks whether something holds.
+	QuestionPredicate = "predicate"
+	// QuestionChoice asks which of a set of choices fits.
 	QuestionChoice = "choice"
 	// QuestionScore asks how strongly something holds.
 	QuestionScore = "score"
@@ -281,15 +281,15 @@ type QuestionSpec struct {
 	Kind string `json:"kind"`
 	// Instructions say what the model decides.
 	Instructions string `json:"instructions"`
-	// True describes what "yes" means, and False what "no" means. Bool
-	// only.
+	// True describes what a true answer means, and False what a false
+	// one means. Predicate only.
 	True string `json:"true,omitempty"`
-	// False describes what "no" means. Bool only.
+	// False describes what a false answer means. Predicate only.
 	False string `json:"false,omitempty"`
-	// Options are the answers. Choice only.
-	Options []decide.Option `json:"options,omitempty"`
-	// Levels are the scale's levels. Score only.
-	Levels []string `json:"levels,omitempty"`
+	// Choices are the answers. Choice only.
+	Choices []decide.ChoiceOption `json:"choices,omitempty"`
+	// Levels are the scale's levels, lowest first. Score only.
+	Levels []decide.ScoreLevel `json:"levels,omitempty"`
 }
 
 // Branch is what one answer does.
