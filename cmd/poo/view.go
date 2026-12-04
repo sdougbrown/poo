@@ -5,22 +5,36 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"path/filepath"
 
+	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/hook"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/viewhost"
+	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 )
 
 // linkedView returns the view host `poo serve` links, or nil when the
 // factory publishes no live state: the host renders from a session's live
-// state, so a server without it has no view to serve.
+// state, so a server without it has no view to serve. The person's UI plugins
+// load here, once, when the server starts.
 func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 	if !srv.Capabilities().LiveState {
 		return nil
 	}
-	return viewhost.New(viewhost.Options{Git: gitRunner(srv.ProbeEnv())})
+	return viewhost.New(viewhost.Options{Git: gitRunner(srv.ProbeEnv()), Plugins: plugin.Load(pluginDir())})
+}
+
+// pluginDir is where the person's UI plugins live: ui under poo's user config
+// directory. A directory that cannot be resolved holds none.
+func pluginDir() string {
+	dir, err := config.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "ui")
 }
 
 // maxGitOutputBytes is the most output a repository read may fill: a status

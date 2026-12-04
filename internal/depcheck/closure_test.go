@@ -22,7 +22,7 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 
 	deps := listDeps(t, root, "./wire/conformance/testdata/readonly")
 
-	for _, excluded := range []string{"tool/bash", "tool/edit", "tool/cliregistry", "tool/codemode", "tool/fetch", "codemode/starlark", "codemode/quickjs", "exec/bwrap", "mcp", "tool/callmcp", "viewhost", "tui"} {
+	for _, excluded := range []string{"tool/bash", "tool/edit", "tool/cliregistry", "tool/codemode", "tool/fetch", "codemode/starlark", "codemode/quickjs", "exec/bwrap", "mcp", "tool/callmcp", "viewhost", "viewhost/plugin", "tui"} {
 		if slices.Contains(deps, modulePath+"/"+excluded) {
 			t.Errorf("the read-only binary links %s", modulePath+"/"+excluded)
 		}
@@ -33,6 +33,14 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 	// never asked for one.
 	for _, dep := range deps {
 		if strings.HasPrefix(dep, "github.com/modelcontextprotocol/go-sdk") {
+			t.Errorf("the read-only binary links %s", dep)
+		}
+	}
+	// The UI plugins' interpreter comes with the view host, and the
+	// codemode engine that shares it is excluded above: a read-only
+	// binary links no Starlark at all.
+	for _, dep := range deps {
+		if strings.HasPrefix(dep, "go.starlark.net/") {
 			t.Errorf("the read-only binary links %s", dep)
 		}
 	}

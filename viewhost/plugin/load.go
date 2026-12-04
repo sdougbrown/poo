@@ -1,0 +1,410 @@
+// Package plugin runs the view host's UI plugins: Starlark files a person
+// installs to decorate the chrome.
+//
+// A plugin reads state and renders; it never acts. Its builtins are the view
+// surface's contract and nothing more: none runs a process, reads a file or
+// reaches a session, so a plugin's only effects are the segments and theme
+// tokens it hands the host.
+//
+// A Set is the files loaded once, when the host starts: their declarations
+// and the frozen functions behind them. Each session's projection runs its
+// own Session over the set, which holds what a session changes — every
+// plugin's self and its fault — and every call into a session's plugins runs
+// on that projection's owner goroutine, so no two calls into one session's
+// plugin overlap. Sessions share only frozen values, which Starlark lets any
+// thread read.
+package plugin
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"time"
+
+	"go.starlark.net/resolve"
+	"go.starlark.net/starlark"
+	"go.starlark.net/syntax"
+
+	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// Limits bound one call into a plugin: a file's load or a render.
+type Limits struct {
+	// Steps is the most Starlark computation steps one call may take.
+	Steps uint64
+	// Wall is the longest one call may run.
+	Wall time.Duration
+}
+
+// DefaultLimits are the limits Load applies.
+//
+// The step budget is the limit a runaway plugin meets: it counts the same on
+// every machine. The wall clock is the backstop for what steps do not count,
+// and it is generous, because a fault lasts the session and a healthy render
+// on a loaded machine must not earn one.
+var DefaultLimits = Limits{Steps: 1_000_000, Wall: time.Second}
+
+// maxFileBytes is the largest plugin file a load reads.
+const maxFileBytes = 1 << 20
+
+// slotNames are the slots a plugin may render: the view surface's v1 regions.
+var slotNames = []string{"header", "footer.left", "footer.right", "widgets.above_editor"}
+
+// nameRE is what a plugin's name is written in.
+var nameRE = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// fileOptions are explicit, not syntax.LegacyFileOptions, so a plugin's powers
+// never follow the process-global resolver flags. Top-level code may branch
+// and loop to build its constants, but no loop runs without bound: while and
+// recursion are off, so the step budget is the only limit a loop needs.
+var fileOptions = &syntax.FileOptions{TopLevelControl: true}
+
+// Set is the plugins loaded from one directory.
+//
+// The zero Set holds no plugin, so a host built with it renders exactly its
+// built-in chrome.
+type Set struct {
+	limits  Limits
+	plugins []*plugin
+	// owners are the slots the plugins render, each with the plugin that
+	// renders it: the last file to declare a slot owns it.
+	owners []owner
+	// known are the intents a plugin may name: the base table's, less the
+	// protected ones.
+	known map[string]bool
+	// diagnostics name the files that failed to load.
+	diagnostics []protocol.Diagnostic
+}
+
+// plugin is one loaded file's declarations.
+type plugin struct {
+	// file is the file's name, the source its diagnostics name.
+	file string
+	// name is the name plugin() declared.
+	name  string
+	state map[string]starlark.Value
+	slots []owner
+	theme map[string]protocol.ThemeToken
+}
+
+// owner is a slot and the plugin that renders it.
+type owner struct {
+	slot   string
+	plugin int
+	render starlark.Callable
+}
+
+// Load reads the *.star files in dir, in file-name order, with the default
+// limits. A directory that does not exist holds no plugins; a file that fails
+// to load is named in the set's diagnostics and skipped.
+func Load(dir string) *Set {
+	return LoadLimits(dir, DefaultLimits)
+}
+
+// LoadLimits is Load with the limits every call into the plugins takes.
+func LoadLimits(dir string, limits Limits) *Set {
+	s := &Set{limits: limits, known: map[string]bool{}}
+	evaluator, err := client.NewIntentEvaluator()
+	if err != nil {
+		panic(fmt.Sprintf("plugin: %v", err))
+	}
+	for _, id := range evaluator.Order() {
+		if !slices.Contains(base.ProtectedIntents, id) {
+			s.known[id] = true
+		}
+	}
+	if dir == "" {
+		return s
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s
+	}
+	if err != nil {
+		s.diagnostics = append(s.diagnostics, protocol.Diagnostic{Source: "host", Message: sanitize.Line("reading the plugin directory: " + err.Error())})
+		return s
+	}
+	// ReadDir answers in file-name order, the order plugins load in.
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".star" {
+			continue
+		}
+		p, err := s.load(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			s.diagnostics = append(s.diagnostics, diagnosticOf(entry.Name(), err))
+			continue
+		}
+		s.add(p)
+	}
+	return s
+}
+
+// load runs one file's top level, which declares the plugin.
+func (s *Set) load(path string) (*plugin, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	src, err := io.ReadAll(io.LimitReader(f, maxFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(src) > maxFileBytes {
+		return nil, fmt.Errorf("the file is over the %d-byte limit a plugin may take", maxFileBytes)
+	}
+	file := filepath.Base(path)
+	l := &loader{set: s, file: file}
+	thread, done := s.thread(file, &call{set: s, loader: l})
+	defer done()
+	if _, err := starlark.ExecFileOptions(fileOptions, thread, file, src, builtins); err != nil {
+		return nil, err
+	}
+	if l.plugin == nil {
+		return nil, errors.New("the file never calls plugin(name, ...)")
+	}
+	return l.plugin, nil
+}
+
+// add makes a loaded plugin part of the set: its slots take over from any
+// earlier file's.
+func (s *Set) add(p *plugin) {
+	index := len(s.plugins)
+	s.plugins = append(s.plugins, p)
+	for _, o := range p.slots {
+		o.plugin = index
+		s.owners = slices.DeleteFunc(s.owners, func(held owner) bool { return held.slot == o.slot })
+		s.owners = append(s.owners, o)
+	}
+}
+
+// phase is what a call into a plugin is doing, which decides what its
+// builtins may do.
+type phase int
+
+const (
+	// phaseLoad runs a file's top level: the declarations.
+	phaseLoad phase = iota
+	// phaseRender renders a slot: self is read-only.
+	phaseRender
+)
+
+// localCall is the thread-local key a call's builtins find it under.
+const localCall = "poo.plugin.call"
+
+// call is what a builtin reads of the call it runs in.
+type call struct {
+	phase phase
+	set   *Set
+	// loader is the file a load declares, during phaseLoad.
+	loader *loader
+	// session and instance are the plugin a render runs for.
+	session  *Session
+	instance *instance
+}
+
+// callOf returns the call a builtin runs in.
+func callOf(thread *starlark.Thread) *call {
+	c, _ := thread.Local(localCall).(*call)
+	return c
+}
+
+// thread starts a thread for one call, under the set's limits. The returned
+// func stops the wall clock; the caller runs it when the call returns.
+func (s *Set) thread(file string, c *call) (*starlark.Thread, func()) {
+	thread := &starlark.Thread{
+		Name:  file,
+		Print: func(*starlark.Thread, string) {},
+		Load: func(*starlark.Thread, string) (starlark.StringDict, error) {
+			return nil, errors.New("a plugin cannot load modules")
+		},
+	}
+	thread.SetLocal(localCall, c)
+	if s.limits.Steps > 0 {
+		thread.SetMaxExecutionSteps(s.limits.Steps)
+	}
+	if s.limits.Wall <= 0 {
+		return thread, func() {}
+	}
+	wall := s.limits.Wall
+	timer := time.AfterFunc(wall, func() { thread.Cancel(fmt.Sprintf("the call ran past its %s limit", wall)) })
+	return thread, func() { timer.Stop() }
+}
+
+// diagnosticOf names a failure by the file and, when the failure has one, the
+// line in it.
+func diagnosticOf(file string, err error) protocol.Diagnostic {
+	d := protocol.Diagnostic{Source: file, Message: err.Error()}
+	var (
+		evalErr    *starlark.EvalError
+		syntaxErr  syntax.Error
+		resolveErr resolve.ErrorList
+	)
+	switch {
+	case errors.As(err, &evalErr):
+		d.Message = evalErr.Msg
+		// The innermost frame in the file is the line that failed: a
+		// builtin's own frame has no line of the plugin's.
+		for i := range evalErr.CallStack {
+			if frame := evalErr.CallStack.At(i); frame.Pos.Filename() == file {
+				d.Line = int(frame.Pos.Line)
+				break
+			}
+		}
+	case errors.As(err, &syntaxErr):
+		d.Line, d.Message = int(syntaxErr.Pos.Line), syntaxErr.Msg
+	case errors.As(err, &resolveErr) && len(resolveErr) > 0:
+		d.Line, d.Message = int(resolveErr[0].Pos.Line), resolveErr[0].Msg
+	}
+	d.Message = sanitize.Line(d.Message)
+	return d
+}
+
+// checkIntent refuses an intent a plugin may not name: a protected one, or one
+// the base table does not declare.
+func (s *Set) checkIntent(id string) error {
+	if slices.Contains(base.ProtectedIntents, id) {
+		return fmt.Errorf("%s answers a permission ask, which only the client's own ask UI may do", id)
+	}
+	if s.known[id] {
+		return nil
+	}
+	return fmt.Errorf("no intent %q is declared: a plugin names the base table's intents", id)
+}
+
+// Diagnostics name the files that failed to load.
+func (s *Set) Diagnostics() []protocol.Diagnostic {
+	return slices.Clone(s.diagnostics)
+}
+
+// Theme returns the tokens the plugins set. Plugins load in file-name order
+// and the last word on a token wins.
+func (s *Set) Theme() map[string]protocol.ThemeToken {
+	out := map[string]protocol.ThemeToken{}
+	for _, p := range s.plugins {
+		for name, token := range p.theme {
+			out[name] = token
+		}
+	}
+	return out
+}
+
+// loader is one file's load: the plugin its declarations build.
+type loader struct {
+	set    *Set
+	file   string
+	plugin *plugin
+}
+
+// declaring returns the plugin a declaration adds to, and refuses one made
+// outside a load or before plugin().
+func declaring(thread *starlark.Thread, b *starlark.Builtin) (*Set, *plugin, error) {
+	c := callOf(thread)
+	if c == nil || c.phase != phaseLoad {
+		return nil, nil, fmt.Errorf("%s declares at load, not in a render", b.Name())
+	}
+	if c.loader.plugin == nil {
+		return nil, nil, fmt.Errorf("%s comes after plugin(name, ...)", b.Name())
+	}
+	return c.set, c.loader.plugin, nil
+}
+
+// pluginBuiltin declares the file's plugin: plugin(name, state = {...}).
+func pluginBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var (
+		name  string
+		state *starlark.Dict
+	)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "state?", &state); err != nil {
+		return nil, err
+	}
+	c := callOf(thread)
+	if c == nil || c.phase != phaseLoad {
+		return nil, errors.New("plugin declares at load, not in a render")
+	}
+	if c.loader.plugin != nil {
+		return nil, errors.New("plugin runs once per file")
+	}
+	if !nameRE.MatchString(name) {
+		return nil, fmt.Errorf("plugin name %q is not letters, digits, - and _", name)
+	}
+	for _, other := range c.set.plugins {
+		if other.name == name {
+			return nil, fmt.Errorf("%s already loads a plugin named %q", other.file, name)
+		}
+	}
+	p := &plugin{file: c.loader.file, name: name, state: map[string]starlark.Value{}, theme: map[string]protocol.ThemeToken{}}
+	if state != nil {
+		for _, item := range state.Items() {
+			key, ok := starlark.AsString(item[0])
+			if !ok {
+				return nil, fmt.Errorf("plugin state's key %s is not a string", item[0])
+			}
+			value, err := copyJSON(thread, item[1])
+			if err != nil {
+				return nil, fmt.Errorf("plugin state %q: %w", key, err)
+			}
+			p.state[key] = value
+		}
+	}
+	c.loader.plugin = p
+	return starlark.None, nil
+}
+
+// slotBuiltin declares a slot the plugin renders: slot(name, render).
+func slotBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	_, p, err := declaring(thread, b)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		name   string
+		render starlark.Callable
+	)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "render", &render); err != nil {
+		return nil, err
+	}
+	if !slices.Contains(slotNames, name) {
+		return nil, fmt.Errorf("slot %q is not one of %v", name, slotNames)
+	}
+	p.slots = slices.DeleteFunc(p.slots, func(o owner) bool { return o.slot == name })
+	p.slots = append(p.slots, owner{slot: name, render: render})
+	return starlark.None, nil
+}
+
+// themeBuiltin adds or overrides theme tokens: theme(name = 235, other =
+// "#d7af00"). An index or an RGB value replaces the whole token.
+func themeBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	_, p, err := declaring(thread, b)
+	if err != nil {
+		return nil, err
+	}
+	if len(args) > 0 {
+		return nil, errors.New("theme takes its tokens by name: theme(ink = 235)")
+	}
+	for _, kwarg := range kwargs {
+		name := string(kwarg[0].(starlark.String))
+		color, err := colorOf(kwarg[1])
+		if err != nil {
+			return nil, fmt.Errorf("theme token %s: %w", name, err)
+		}
+		token := protocol.ThemeToken{}
+		if index, ok := color.Index(); ok {
+			token.Index = &index
+		} else if rgb, ok := color.RGB(); ok {
+			token.RGB = rgb
+		} else {
+			return nil, fmt.Errorf("theme token %s is a 0–255 index or #rrggbb, not another token", name)
+		}
+		p.theme[name] = token
+	}
+	return starlark.None, nil
+}

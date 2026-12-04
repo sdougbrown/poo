@@ -12,7 +12,10 @@
 // with the wire's own refusals.
 //
 // Each session has one owner goroutine (see projection), so a session's
-// state, its view generations and its delivery have one writer.
+// state, its view generations and its delivery have one writer. The UI
+// plugins the binary loaded (viewhost/plugin) run on that goroutine too: a
+// plugin renders over the state the owner assembled, and the slots it renders
+// replace the built-in chrome's.
 package viewhost
 
 import (
@@ -21,6 +24,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -47,6 +51,9 @@ type Options struct {
 	// DefaultBudget. Either way it clamps to half the connection's queue
 	// bytes, the rule the wire's own page budget follows.
 	Budget int
+	// Plugins are the UI plugins the binary loaded when it started. Nil
+	// loads none, and the view is the built-in chrome.
+	Plugins *plugin.Set
 }
 
 // Clock is the time source a host reads.
@@ -72,6 +79,9 @@ func New(opts Options) func(wire.ViewConn) wire.ViewHost {
 	if opts.Budget <= 0 {
 		opts.Budget = DefaultBudget
 	}
+	if opts.Plugins == nil {
+		opts.Plugins = &plugin.Set{}
+	}
 	return func(conn wire.ViewConn) wire.ViewHost {
 		// The budget follows the queue: a view line is one line the
 		// queue takes, and a budget above the queue's own would refuse
@@ -91,7 +101,7 @@ type Host struct {
 	conn wire.ViewConn
 	opts Options
 	// static is what every view of the connection shares: the theme, the
-	// keymap, the intents and the palette.
+	// keymap, the intents and the palette, the plugins' theme included.
 	static staticView
 
 	// catalogMu guards catalog, the connection's models/list answer, listed
@@ -112,7 +122,7 @@ func newHost(conn wire.ViewConn, opts Options) *Host {
 	return &Host{
 		conn:        conn,
 		opts:        opts,
-		static:      newStaticView(),
+		static:      newStaticView(opts.Plugins),
 		projections: map[string]*projection{},
 	}
 }

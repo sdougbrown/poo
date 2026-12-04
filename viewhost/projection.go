@@ -7,6 +7,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -65,6 +66,9 @@ type projection struct {
 	// generations counts the views this session has opened on the
 	// connection.
 	generations int64
+	// plugins is the session's run of the host's plugins: their self and
+	// their faults.
+	plugins *plugin.Session
 	// view is the open view, nil when none is open.
 	view *view
 
@@ -117,6 +121,7 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 		gitResults: make(chan gitResult),
 		done:       make(chan struct{}),
 		exited:     make(chan struct{}),
+		plugins:    h.opts.Plugins.Session(),
 	}
 }
 
@@ -377,6 +382,12 @@ func (p *projection) current() (client.State, *protocol.Error) {
 		return state, err
 	}
 	return state, rerr
+}
+
+// pluginView is what the plugins read of the open view: the state and the
+// view's size.
+func (p *projection) pluginView() plugin.View {
+	return plugin.View{State: p.state, Width: p.view.width, Height: p.view.height}
 }
 
 // retireView ends the open view: its work is cancelled, and anything it
