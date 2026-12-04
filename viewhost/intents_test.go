@@ -123,6 +123,10 @@ func TestIntentsRouteWithTheViewsOwnSessionAndRun(t *testing.T) {
 	th := newTestHost(t, Options{}, state)
 	th.open()
 
+	state.Jobs = map[string]poo.LiveJob{"job1": {Tool: "bash", Status: "running"}}
+	th.src.publish(func(s *poo.LiveState) { s.Jobs = state.Jobs })
+	th.sync()
+
 	route := func(intent, args string) dispatched {
 		t.Helper()
 		if _, rerr := th.intent(intent, args); rerr != nil {
@@ -143,6 +147,16 @@ func TestIntentsRouteWithTheViewsOwnSessionAndRun(t *testing.T) {
 		`{"session_id":"s1","reasoning":"high"}`)
 	assertRouted(t, route("model.select", `{"model":"pro"}`), protocol.MethodSessionConfigure,
 		`{"session_id":"s1","models":{"chat":"pro"}}`)
+	assertRouted(t, route("prompt.submit", `{"text":"hello there"}`), protocol.MethodRunPrompt,
+		`{"session_id":"s1","text":"hello there"}`)
+	assertRouted(t, route("job.cancel", `{"job":"job1"}`), protocol.MethodJobCancel,
+		`{"session_id":"s1","job":"job1"}`)
+	assertRouted(t, route("reasoning.set", `{"level":"low"}`), protocol.MethodSessionConfigure,
+		`{"session_id":"s1","reasoning":"low"}`)
+
+	if _, rerr := th.intent("reasoning.set", `{"level":"maximal"}`); rerr == nil || rerr.Data == nil || rerr.Data.Code != protocol.DataViewArgsInvalid {
+		t.Errorf("reasoning.set of an undeclared level answered %v, want view_args_invalid", rerr)
+	}
 }
 
 // assertRouted compares a routed call with the method and params it should be.
