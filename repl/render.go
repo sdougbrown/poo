@@ -1082,5 +1082,3 @@ func firstLine(s string) string {
 	}
 	return s
 }
-
-// clipLine ends a line at the terminal's width, marking the cut.

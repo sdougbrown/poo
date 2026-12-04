@@ -198,7 +198,7 @@ var intents = map[string]intent{
 				return "", nil, rerr
 			}
 			levels := reasoningLevels(r.state)
-			if args.Level == "" || (len(levels) > 0 && !slices.Contains(levels, args.Level)) {
+			if args.Level == "" || (len(levels) > 0 && !slices.ContainsFunc(levels, func(level string) bool { return strings.EqualFold(level, args.Level) })) {
 				return "", nil, argsInvalid("reasoning.set names %q, which is not one of the chat model's levels %v", args.Level, levels)
 			}
 			return protocol.MethodSessionConfigure, protocol.ConfigureParams{SessionID: r.sessionID, Reasoning: args.Level}, nil

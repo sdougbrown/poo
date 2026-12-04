@@ -153,6 +153,10 @@ func TestIntentsRouteWithTheViewsOwnSessionAndRun(t *testing.T) {
 		`{"session_id":"s1","job":"job1"}`)
 	assertRouted(t, route("reasoning.set", `{"level":"low"}`), protocol.MethodSessionConfigure,
 		`{"session_id":"s1","reasoning":"low"}`)
+	// A level named in a different case than the catalog declares is the
+	// level all the same: the cycle offers it, the configure accepts it.
+	assertRouted(t, route("reasoning.set", `{"level":"Low"}`), protocol.MethodSessionConfigure,
+		`{"session_id":"s1","reasoning":"Low"}`)
 
 	if _, rerr := th.intent("reasoning.set", `{"level":"maximal"}`); rerr == nil || rerr.Data == nil || rerr.Data.Code != protocol.DataViewArgsInvalid {
 		t.Errorf("reasoning.set of an undeclared level answered %v, want view_args_invalid", rerr)
