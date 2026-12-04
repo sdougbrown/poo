@@ -710,10 +710,7 @@ func (w *layoutStderr) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// flush writes the line the pipe ended without: a server's last
-// diagnostic may carry no newline. The waiter calls it, after the copy
-// goroutine is done, so no write races the hold.
-// Flush writes the line the pipe ended without: the server's last
+// Flush writes the line the pipe ended without: a server's last
 // diagnostic may carry no newline. The waiter calls it, after the copy
 // goroutine is done, so no write races the hold.
 func (w *layoutStderr) Flush() {
