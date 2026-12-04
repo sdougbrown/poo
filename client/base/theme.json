@@ -1,0 +1,18 @@
+[
+  {"name": "fg", "index": 252, "rgb": "#d0d0d0"},
+  {"name": "bg", "index": 234, "rgb": "#1c1c1c"},
+  {"name": "ink", "index": 235, "rgb": "#262626"},
+  {"name": "surface", "index": 236, "rgb": "#303030"},
+  {"name": "raised", "index": 238, "rgb": "#444444"},
+  {"name": "lifted", "index": 246, "rgb": "#949494"},
+  {"name": "muted", "index": 245, "rgb": "#8a8a8a"},
+  {"name": "accent", "index": 75, "rgb": "#5fafff"},
+  {"name": "ok", "index": 71, "rgb": "#5faf5f"},
+  {"name": "warn", "index": 214, "rgb": "#ffaf00"},
+  {"name": "alert", "index": 160, "rgb": "#d70000"},
+  {"name": "blue", "index": 33, "rgb": "#0087ff"},
+  {"name": "green", "index": 71, "rgb": "#5faf5f"},
+  {"name": "gold", "index": 220, "rgb": "#ffd700"},
+  {"name": "orange", "index": 208, "rgb": "#ff8700"},
+  {"name": "red", "index": 196, "rgb": "#ff0000"}
+]

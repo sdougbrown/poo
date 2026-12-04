@@ -8,30 +8,11 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// baseTheme is the token set every view starts from, each with a 256-color
-// index and an RGB value: a client renders the RGB on a truecolor terminal and
-// the index otherwise.
-var baseTheme = []struct {
-	name  string
-	index uint8
-	rgb   string
-}{
-	{"fg", 252, "#d0d0d0"},
-	{"bg", 234, "#1c1c1c"},
-	{"ink", 235, "#262626"},
-	{"surface", 236, "#303030"},
-	{"raised", 238, "#444444"},
-	{"lifted", 246, "#949494"},
-	{"muted", 245, "#8a8a8a"},
-	{"accent", 75, "#5fafff"},
-	{"ok", 71, "#5faf5f"},
-	{"warn", 214, "#ffaf00"},
-	{"alert", 160, "#d70000"},
-	{"blue", 33, "#0087ff"},
-	{"green", 71, "#5faf5f"},
-	{"gold", 220, "#ffd700"},
-	{"orange", 208, "#ff8700"},
-	{"red", 196, "#ff0000"},
+// baseTheme is the token set every view starts from, read from the base
+// data client/base holds, so the host's chrome and every client's fallback
+// paint from one table.
+func baseTheme() []base.ThemeToken {
+	return base.Theme()
 }
 
 // staticView is what every view of a connection shares and nothing in a
@@ -47,10 +28,10 @@ type staticView struct {
 // newStaticView builds the shared parts from the base data.
 func newStaticView() staticView {
 	table := newIntentTable()
-	theme := protocol.Theme{Tokens: make(map[string]protocol.ThemeToken, len(baseTheme))}
-	for _, token := range baseTheme {
-		index := token.index
-		theme.Tokens[token.name] = protocol.ThemeToken{Index: &index, RGB: token.rgb}
+	theme := protocol.Theme{Tokens: make(map[string]protocol.ThemeToken, len(baseTheme()))}
+	for _, token := range baseTheme() {
+		index := token.Index
+		theme.Tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
 	}
 	var keymap struct {
 		Bindings []protocol.KeyBinding `json:"bindings"`

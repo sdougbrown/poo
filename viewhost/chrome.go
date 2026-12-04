@@ -94,28 +94,16 @@ func footerRight(state client.State) []protocol.Segment {
 	return segs
 }
 
-// jobChip counts the jobs still alive, and takes the warning tone when a
-// feed is between attempts or has faulted: a feed the person relies on has
-// stopped delivering.
+// jobChip is the footer's job chip, in the chrome's colors: muted while the
+// work runs, in the warning tone when a feed wants attention — a feed the
+// person relies on has stopped delivering.
 func jobChip(state client.State) (protocol.Segment, bool) {
-	running := 0
-	for _, job := range state.Jobs {
-		if client.JobAlive(job) {
-			running++
-		}
-	}
-	warn := false
-	for _, feed := range state.Feeds {
-		if feed.Status == "restarting" || feed.Status == "faulted" {
-			warn = true
-		}
-	}
-	if running == 0 && !warn {
+	text, warn, ok := client.JobChip(state)
+	if !ok {
 		return protocol.Segment{}, false
 	}
-	text := fmt.Sprintf(" bg %d ", running)
 	if warn {
-		return seg(text+"! ", "ink", "warn"), true
+		return seg(text, "ink", "warn"), true
 	}
 	return seg(text, "muted", "raised"), true
 }
