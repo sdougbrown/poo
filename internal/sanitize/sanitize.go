@@ -25,12 +25,53 @@ func Line(line string) string {
 	// The escape sequences go first: a control stripped from inside one
 	// would leave the rest of the sequence as text for the next decoder.
 	line = ExpandTabs(ansi.Strip(line))
+	line = skipC1Sequences(line)
 	return strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 		return r
 	}, line)
+}
+
+// skipC1Sequences drops the sequences the 8-bit introducers open — CSI,
+// OSC, DCS, SOS, PM and APC — the byte pairs a terminal obeys that a
+// 7-bit strip leaves behind. A sequence's introducer is itself a control,
+// and goes with the body.
+func skipC1Sequences(s string) string {
+	if !strings.ContainsFunc(s, func(r rune) bool { return r >= 0x90 && r <= 0x9f }) {
+		return s
+	}
+	runes := []rune(s)
+	var b strings.Builder
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case r == 0x9b || r == 0x9d || r == 0x90 || r == 0x98 || r == 0x9e || r == 0x9f:
+			i = skipSequence(runes, i+1, r == 0x9b)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// skipSequence skips a sequence's body from i, and returns the index of its
+// last rune. A CSI ends at its final byte (0x40–0x7e); a string sequence ends
+// at BEL, ST (ESC \) or the 8-bit ST. An unterminated one runs to the end.
+func skipSequence(runes []rune, i int, csi bool) int {
+	for ; i < len(runes); i++ {
+		r := runes[i]
+		switch {
+		case csi && r >= 0x40 && r <= 0x7e:
+			return i
+		case !csi && (r == 0x07 || r == 0x9c):
+			return i
+		case !csi && r == 0x1b && i+1 < len(runes) && runes[i+1] == '\\':
+			return i + 1
+		}
+	}
+	return len(runes) - 1
 }
 
 // Text makes a block of untrusted text safe to print, line by line:

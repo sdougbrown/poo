@@ -39,7 +39,7 @@ type renderedSlot struct {
 func (p *projection) render() rendering {
 	f := rendering{
 		slots:        map[string]renderedSlot{},
-		availability: p.host.static.table.availability(p.state),
+		availability: p.host.static.availability(p.state),
 	}
 	for name, slot := range chrome(p.state) {
 		encoded, err := json.Marshal(slot)

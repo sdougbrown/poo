@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -22,16 +23,14 @@ const (
 	scopeOverlayForm    = "overlay.form"
 )
 
-// protectedIntents are the intents that answer a permission ask. They resolve
-// only inside the ask overlay, for the ask it shows: a plugin's binding, a
-// palette entry or a stray key can never approve a call.
-var protectedIntents = map[string]bool{
-	"ask.allow": true,
-	"ask.deny":  true,
+// isProtected reports whether an intent answers a permission ask. The
+// protected ones resolve only inside the ask overlay, for the ask it shows:
+// a plugin's binding, a palette entry or a stray key can never approve a
+// call. The list is the base data's own, so one edit protects an intent on
+// every surface.
+func isProtected(intent string) bool {
+	return slices.Contains(base.ProtectedIntents, intent)
 }
-
-// isProtected reports whether an intent answers a permission ask.
-func isProtected(intent string) bool { return protectedIntents[intent] }
 
 // keymap is the keys a client resolves.
 //

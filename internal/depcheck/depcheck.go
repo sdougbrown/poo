@@ -150,19 +150,21 @@ func (c Checker) rules() []rule {
 		{path: m + "/wire", allowed: []string{m, m + "/perm", m + "/session", m + "/wire/protocol"}},
 		{path: m + "/wire/conformance", allowed: []string{m + "/wire/protocol"}},
 		// The one connection every Go client talks through: the wire
-		// contract and the standard library, so a client links the
-		// connection without the serving side of poo.
-		{path: m + "/client", allowed: []string{m + "/wire/protocol"}},
+		// contract, the standard library, the base data the intents and
+		// keymap are, and the evaluator that judges the table — so a
+		// client links the connection and its own decisions without the
+		// serving side of poo.
+		{path: m + "/client", allowed: []string{m + "/wire/protocol", m + "/client/base", "github.com/umpire-tools/umpire-go"}},
 		// The intent table and the keymap, embedded as data: a client in any
 		// language reads the same bytes, so nothing of the module comes with
 		// them.
 		{path: m + "/client/base"},
 		// The view host: it serves the view surface the wire links it
 		// for, from the session's live state and the client contract's
-		// own derivations and data, and evaluates the intent table with
-		// the umpire evaluator. The wire and the core come in because the
-		// host implements the wire's seam and reads the session in
-		// process; nothing of the serving side beyond them does.
+		// own derivations, data and evaluator. The wire and the core come
+		// in because the host implements the wire's seam and reads the
+		// session in process; nothing of the serving side beyond them
+		// does.
 		{
 			path:    m + "/viewhost",
 			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", "github.com/umpire-tools/umpire-go"},

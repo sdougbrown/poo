@@ -2,15 +2,64 @@ package client
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
+	umpire "github.com/umpire-tools/umpire-go"
+
+	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // OpChat is the catalog operation that serves chat: the one model.select
 // switches to.
 const OpChat = "chat"
+
+// IntentEvaluator judges the base intent table over a state's conditions.
+type IntentEvaluator struct {
+	engine *umpire.Umpire
+	// order is the table's intents in their declared order.
+	order []string
+}
+
+// NewIntentEvaluator builds the base intent table's evaluator. The table is
+// the contract's own data, checked by the client's tests, so a table that
+// does not build is a broken binary rather than a runtime condition: the
+// error names the fault for the caller's panic.
+func NewIntentEvaluator() (*IntentEvaluator, error) {
+	schema, err := umpire.ParseSchema(base.Intents)
+	if err != nil {
+		return nil, fmt.Errorf("the base intent table is not an umpire schema: %w", err)
+	}
+	engine, err := umpire.NewFromSchema(schema)
+	if err != nil {
+		return nil, fmt.Errorf("the base intent table does not build: %w", err)
+	}
+	return &IntentEvaluator{engine: engine, order: schema.FieldOrder}, nil
+}
+
+// Availability judges every intent in the table against the state's
+// conditions, with the ask-outstanding answer the caller holds — the one
+// condition only a client's own ask UI answers. The protected intents are
+// judged like the rest; a surface that must not offer them leaves them out
+// of what it shows.
+func (e *IntentEvaluator) Availability(state State, askOutstanding bool) (map[string]protocol.Availability, error) {
+	conditions := Conditions(state)
+	conditions[ConditionAskOutstanding] = askOutstanding
+	checked, err := e.engine.Check(map[string]any{}, conditions, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]protocol.Availability, len(checked))
+	for intent, entry := range checked {
+		out[intent] = protocol.Availability{Enabled: entry.Enabled, Reason: entry.Reason}
+	}
+	return out, nil
+}
+
+// Order is the table's intents in their declared order.
+func (e *IntentEvaluator) Order() []string { return e.order }
 
 // NewestHandle is the newest of the tool-call handles: handles number in
 // call order — the core's r<n>, session-monotonic — so the newest is the

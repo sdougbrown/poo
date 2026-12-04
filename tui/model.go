@@ -10,10 +10,8 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/umpire-tools/umpire-go"
 
 	"github.com/sdougbrown/poo/client"
-	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -69,8 +67,8 @@ type model struct {
 	view viewState
 	// keys are the bindings a key resolves through.
 	keys keymap
-	// engine evaluates the base intent table in hostless mode.
-	engine *umpire.Umpire
+	// engine judges the base intent table's availability in hostless mode.
+	engine *client.IntentEvaluator
 	// availability is the base intent table's answer, keyed by intent.
 	availability map[string]protocol.Availability
 	// transcript is the conversation.
@@ -125,14 +123,10 @@ func newModel(ctx context.Context, sess *session) *model {
 }
 
 // intentEngine builds the base intent table's evaluator.
-func intentEngine() *umpire.Umpire {
-	schema, err := umpire.ParseSchema(base.Intents)
+func intentEngine() *client.IntentEvaluator {
+	engine, err := client.NewIntentEvaluator()
 	if err != nil {
-		panic(fmt.Sprintf("tui: the base intent table is not an umpire schema: %v", err))
-	}
-	engine, err := umpire.NewFromSchema(schema)
-	if err != nil {
-		panic(fmt.Sprintf("tui: the base intent table does not build: %v", err))
+		panic(fmt.Sprintf("tui: %v", err))
 	}
 	return engine
 }
@@ -435,18 +429,12 @@ func (m *model) refresh() {
 // supplies; until the ask overlay exists nothing answers an ask, so the
 // protected intents stay unavailable.
 func (m *model) refreshAvailability() {
-	conditions := client.Conditions(m.state)
-	conditions[client.ConditionAskOutstanding] = false
-	held, err := m.engine.Check(map[string]any{}, conditions, nil)
+	judged, err := m.engine.Availability(m.state, false)
 	if err != nil {
 		m.fail(fmt.Sprintf("the intent table could not be evaluated: %v", err))
 		return
 	}
-	out := make(map[string]protocol.Availability, len(held))
-	for intent, entry := range held {
-		out[intent] = protocol.Availability{Enabled: entry.Enabled, Reason: entry.Reason}
-	}
-	m.availability = out
+	m.availability = judged
 }
 
 // applyState folds a pulled snapshot into the state.

@@ -2,66 +2,31 @@ package viewhost
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
-
-	"github.com/umpire-tools/umpire-go"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// protectedIntents answer a permission ask. Consent is the person's at the
-// client's own ask UI, so the view surface never routes them.
-var protectedIntents = []string{"ask.allow", "ask.deny"}
-
-// intentTable is the base intent table, built once per host.
-type intentTable struct {
-	engine *umpire.Umpire
-	// order is the table's intents in their declared order.
-	order []string
-}
-
-// newIntentTable builds the embedded table. The table is the client
-// contract's own data, checked by its package's tests, so a table that does
-// not build is a broken binary rather than a runtime condition.
-func newIntentTable() *intentTable {
-	schema, err := umpire.ParseSchema(base.Intents)
-	if err != nil {
-		panic(fmt.Sprintf("viewhost: the base intent table is not an umpire schema: %v", err))
-	}
-	engine, err := umpire.NewFromSchema(schema)
-	if err != nil {
-		panic(fmt.Sprintf("viewhost: the base intent table does not build: %v", err))
-	}
-	return &intentTable{engine: engine, order: schema.FieldOrder}
-}
-
-// availability judges every routable intent against the state.
+// availability judges every routable intent against the state, through the
+// one evaluator the client holds.
 //
 // The host holds no permission ask — the client does — so the condition
 // only a client answers is supplied false, and the protected intents it
 // gates are left out: the client computes their availability itself.
-func (t *intentTable) availability(state client.State) map[string]protocol.Availability {
-	conditions := client.Conditions(state)
-	conditions[client.ConditionAskOutstanding] = false
-	checked, err := t.engine.Check(map[string]any{}, conditions, nil)
-	out := make(map[string]protocol.Availability, len(t.order))
-	for _, id := range t.order {
-		if slices.Contains(protectedIntents, id) {
+func (s staticView) availability(state client.State) map[string]protocol.Availability {
+	judged, err := s.evaluator.Availability(state, false)
+	out := make(map[string]protocol.Availability, len(judged))
+	for intent, entry := range judged {
+		if slices.Contains(base.ProtectedIntents, intent) {
 			continue
 		}
 		if err != nil {
-			out[id] = protocol.Availability{Reason: "the host could not judge the intent: " + err.Error()}
+			out[intent] = protocol.Availability{Reason: "the host could not judge the intent: " + err.Error()}
 			continue
 		}
-		field := checked[id]
-		availability := protocol.Availability{Enabled: field.Enabled}
-		if !field.Enabled {
-			availability.Reason = field.Reason
-		}
-		out[id] = availability
+		out[intent] = entry
 	}
 	return out
 }
@@ -120,7 +85,7 @@ var intents = map[string]intent{
 // view that closes meanwhile does not wait for it, and its result changes
 // the view only through the live state it publishes.
 func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.RawMessage, *protocol.Error) {
-	if slices.Contains(protectedIntents, params.Intent) {
+	if slices.Contains(base.ProtectedIntents, params.Intent) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataProtectedIntent,
 			"%s answers a permission ask: only the client's own ask UI answers one", params.Intent)
 	}
@@ -136,7 +101,7 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 	if rerr != nil {
 		return nil, rerr
 	}
-	if availability := h.static.table.availability(state)[params.Intent]; !availability.Enabled {
+	if availability := h.static.availability(state)[params.Intent]; !availability.Enabled {
 		return nil, unavailable(availability.Reason)
 	}
 	return h.conn.Dispatch(method, routed)
