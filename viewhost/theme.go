@@ -31,7 +31,8 @@ type staticView struct {
 // newStaticView builds the shared parts from the base data and the plugins'
 // additions to it: their theme tokens over the base's, their bindings ahead of
 // the base keymap, and their intents and palette commands after the base's.
-func newStaticView(plugins *plugin.Set) staticView {
+// The palette opens each of the forms the host serves.
+func newStaticView(plugins *plugin.Set, forms []string) staticView {
 	evaluator, err := client.NewIntentEvaluator()
 	if err != nil {
 		panic(fmt.Sprintf("viewhost: %v", err))
@@ -61,6 +62,13 @@ func newStaticView(plugins *plugin.Set) staticView {
 		if spec.args == nil {
 			palette = append(palette, protocol.PaletteEntry{ID: id, Title: spec.title, Intent: id})
 		}
+	}
+	for _, form := range forms {
+		args, err := json.Marshal(map[string]string{"form": form})
+		if err != nil {
+			panic(fmt.Sprintf("viewhost: the %s form's arguments do not encode: %v", form, err))
+		}
+		palette = append(palette, protocol.PaletteEntry{ID: "form." + form, Title: formTitles[form], Intent: "form.open", Args: args})
 	}
 	maps.Copy(infos, plugins.Intents())
 	return staticView{

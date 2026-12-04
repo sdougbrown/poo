@@ -86,6 +86,10 @@ var intents = map[string]intent{
 	"reasoning.cycle": {
 		title: "Cycle the reasoning level",
 	},
+	"form.open": {
+		title: "Open a form",
+		args:  json.RawMessage(`{"type":"object","properties":{"form":{"type":"string"}},"required":["form"],"additionalProperties":false}`),
+	},
 }
 
 // intent routes a view/intent: the intent is one the host routes, its
@@ -117,6 +121,20 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 	}
 	if availability := h.static.availability(state)[params.Intent]; !availability.Enabled {
 		return nil, unavailable(availability.Reason)
+	}
+	// A form's route is the view's own method, which the server's
+	// dispatch never hands a host: the host answers it.
+	if form, ok := routed.(protocol.FormParams); ok {
+		snapshot, rerr := h.form(p, form.Form)
+		if rerr != nil {
+			return nil, rerr
+		}
+		encoded, err := json.Marshal(snapshot)
+		if err != nil {
+			return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+				"the form could not be encoded: %v", err)
+		}
+		return encoded, nil
 	}
 	return h.conn.Dispatch(method, routed)
 }

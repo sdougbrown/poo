@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestTheStockServeServesViews(t *testing.T) {
 	// The served host reads the machine's real UI plugins; a machine that
 	// has some would replace the chrome the built-in assertions read.
 	pootest.IsolateUserConfigDirT(t, t.TempDir())
-	opened := openServedView(t, binary)
+	opened := openServedView(t, binary).opened
 	var snapshot struct {
 		View  int64 `json:"view"`
 		Slots map[string]struct {
@@ -96,7 +97,7 @@ func TestAUIPluginRendersTheServedFooter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	opened := openServedView(t, binary)
+	opened := openServedView(t, binary).opened
 	var snapshot struct {
 		Slots map[string]struct {
 			Lines []struct {
@@ -120,10 +121,18 @@ func TestAUIPluginRendersTheServedFooter(t *testing.T) {
 	}
 }
 
+// servedView is a view open on the stock binary's serve: what view/open
+// answered, the session it renders, and a call on the same connection.
+type servedView struct {
+	opened    json.RawMessage
+	sessionID string
+	call      func(method string, params any) json.RawMessage
+}
+
 // openServedView starts the binary's serve on a fake endpoint, negotiates the
-// view surface, creates a session working in a "project" directory, and
-// answers what view/open of it returns.
-func openServedView(t *testing.T, binary string) json.RawMessage {
+// view surface, creates a session working in a "project" directory, and opens
+// a view of it. The extra arguments go to serve.
+func openServedView(t *testing.T, binary string, extra ...string) servedView {
 	t.Helper()
 	endpoint := newFakeEndpoint(t, "data: [DONE]\n\n")
 	dir := t.TempDir()
@@ -131,13 +140,13 @@ func openServedView(t *testing.T, binary string) json.RawMessage {
 	if err := os.MkdirAll(workDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(binary, "serve",
+	cmd := exec.Command(binary, append([]string{"serve",
 		"--endpoint", endpoint.URL,
 		"--model-id", "test-model",
 		"--context-limit", "8192",
 		"--session-dir", filepath.Join(dir, "sessions"),
 		"--working-dir", dir,
-	)
+	}, extra...)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatalf("opening the binary's stdin: %v", err)
@@ -197,7 +206,47 @@ func openServedView(t *testing.T, binary string) json.RawMessage {
 		t.Fatalf("decoding the session: %v", err)
 	}
 	opened := wireCall(t, stdin, lines, "3", "view/open", map[string]any{"session_id": session.SessionID, "width": 100, "height": 30})
-	return opened
+	next := 3
+	return servedView{opened: opened, sessionID: session.SessionID, call: func(method string, params any) json.RawMessage {
+		next++
+		return wireCall(t, stdin, lines, strconv.Itoa(next), method, params)
+	}}
+}
+
+// TestTheStockServeShowsTheSettingsFormMasked covers the settings form the
+// stock binary links: view/form reads the effective settings serve was
+// started with, keeps a list a list, and carries no free text the settings
+// hold — the secret never reaches the client.
+func TestTheStockServeShowsTheSettingsFormMasked(t *testing.T) {
+	binary := buildTheBinary(t, nil)
+	pootest.IsolateUserConfigDirT(t, t.TempDir())
+	const secret = "sk-sentinel-9e2c"
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	document := `{"version": 1, "system_prompt": {"append": "` + secret + `"}, "tools": {"env": {"passthrough": ["HOME", "PATH"]}}}`
+	if err := os.WriteFile(settings, []byte(document), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	served := openServedView(t, binary, "--settings", settings)
+
+	raw := served.call("view/form", map[string]any{"session_id": served.sessionID, "form": "settings"})
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("the settings form carries the secret: %s", raw)
+	}
+	var form struct {
+		Values     map[string]any `json:"values"`
+		Conditions map[string]any `json:"conditions"`
+	}
+	if err := json.Unmarshal(raw, &form); err != nil {
+		t.Fatalf("decoding the settings form: %v", err)
+	}
+	if got, _ := json.Marshal(form.Values["tools.env.passthrough"]); string(got) != `["HOME","PATH"]` {
+		t.Errorf("tools.env.passthrough reads %s, want the list serve was started with", got)
+	}
+	// The test's client declared no permission_answers, so no wire asker
+	// reaches it.
+	if form.Conditions["has_wire_client"] != false {
+		t.Errorf("has_wire_client is %v for a client that answers no asks", form.Conditions["has_wire_client"])
+	}
 }
 
 // TestARepositoryReadTooLargeFailsThePoll covers the capture's cap: a
