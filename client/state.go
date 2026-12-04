@@ -131,6 +131,10 @@ func (s State) ContextPercent() float64 {
 // The embedded snapshot carries a MarshalJSON of its own, to encode the fitted
 // form Fit measured, and an embedded method is promoted: without this one a
 // State would encode as the wire document and drop what only the client knows.
+// A state decoded from a wire response carries no form, so this re-encodes the
+// plain full document rather than the fitted one; the fitted shape survives
+// only as the field data it set (the counts, the truncation mark, the nil
+// collections).
 func (s State) MarshalJSON() ([]byte, error) {
 	snapshot, err := json.Marshal(s.LiveState)
 	if err != nil {

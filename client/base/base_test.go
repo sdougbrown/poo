@@ -110,12 +110,16 @@ func TestTheKeymapNamesWhatTheTableHas(t *testing.T) {
 		}
 		for _, action := range binding.Do {
 			switch {
-			case fields[action]:
-			case strings.HasPrefix(action, "local."):
 			case slices.Contains(protected, action):
+				// The protected test comes first: ask.allow and ask.deny
+				// are table fields too, so the fields case would swallow
+				// them and a keymap that raises one outside the ask would
+				// pass.
 				if binding.Scope != "overlay.ask" {
 					t.Errorf("%s raises the protected intent %q outside the ask", where, action)
 				}
+			case fields[action]:
+			case strings.HasPrefix(action, "local."):
 			default:
 				t.Errorf("%s raises %q, which is no intent of the table and no local action", where, action)
 			}
