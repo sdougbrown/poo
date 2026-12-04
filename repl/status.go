@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/sdougbrown/poo/client"
 )
 
 // status is what the statusline says. The repl fills it in as it
@@ -111,9 +113,9 @@ func (s *status) line() string {
 		segments = append(segments, "🧠 "+s.level)
 	}
 	if s.inputTokens > 0 {
-		ctx := shortTokens(s.inputTokens)
+		ctx := client.Tokens(s.inputTokens)
 		if s.promptLimit > 0 {
-			ctx += "/" + shortTokens(s.promptLimit)
+			ctx += "/" + client.Tokens(s.promptLimit)
 		}
 		segments = append(segments, "ctx "+ctx)
 	}

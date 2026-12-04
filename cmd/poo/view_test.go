@@ -116,8 +116,19 @@ func TestTheStockServeServesViews(t *testing.T) {
 	if !strings.Contains(left.String(), "project") {
 		t.Errorf("footer.left does not name the session's directory: %q", left.String())
 	}
-	if _, ok := snapshot.Slots["footer.right"]; !ok {
-		t.Error("the snapshot has no footer.right")
+	var right strings.Builder
+	for _, line := range snapshot.Slots["footer.right"].Lines {
+		for _, segment := range line.Segments {
+			right.WriteString(segment.Text)
+		}
+	}
+	// A fresh session has sent no request, so the usage segment reads
+	// zeros, and the context segment carries the configured limit alone.
+	if !strings.Contains(right.String(), "↑0 ↓0") {
+		t.Errorf("footer.right does not carry the usage segment: %q", right.String())
+	}
+	if !strings.Contains(right.String(), "ctx 8.2k") {
+		t.Errorf("footer.right does not carry the context limit: %q", right.String())
 	}
 	if !snapshot.Availability["prompt.submit"].Enabled {
 		t.Errorf("prompt.submit is not available on an idle session: %s", opened)

@@ -71,6 +71,9 @@ type fakeConn struct {
 	// result is what SendView answers.
 	result  wire.SendResult
 	onDrain func(string)
+	// queueBytes overrides the queue bound a host clamps its budget to;
+	// zero takes the wire's default.
+	queueBytes int
 }
 
 type dispatched struct {
@@ -104,6 +107,15 @@ func (c *fakeConn) OnDrain(fn func(string)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.onDrain = fn
+}
+
+// QueueBytes is the queue bound a host clamps its budget to. Tests that
+// need a small queue override the field.
+func (c *fakeConn) QueueBytes() int {
+	if c.queueBytes > 0 {
+		return c.queueBytes
+	}
+	return wire.DefaultQueueBytes
 }
 
 func (c *fakeConn) setResult(result wire.SendResult) {

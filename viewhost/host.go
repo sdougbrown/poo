@@ -44,7 +44,8 @@ type Options struct {
 	// interval. Nil is the system clock.
 	Clock Clock
 	// Budget is the largest encoded view snapshot or update. Zero takes
-	// DefaultBudget.
+	// DefaultBudget. Either way it clamps to half the connection's queue
+	// bytes, the rule the wire's own page budget follows.
 	Budget int
 }
 
@@ -72,6 +73,13 @@ func New(opts Options) func(wire.ViewConn) wire.ViewHost {
 		opts.Budget = DefaultBudget
 	}
 	return func(conn wire.ViewConn) wire.ViewHost {
+		// The budget follows the queue: a view line is one line the
+		// queue takes, and a budget above the queue's own would refuse
+		// every update and re-render on each drain — the failure the
+		// wire's page budget clamps against too.
+		if half := conn.QueueBytes() / 2; opts.Budget > half {
+			opts.Budget = half
+		}
 		h := newHost(conn, opts)
 		conn.OnDrain(h.drained)
 		return h

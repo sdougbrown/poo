@@ -82,7 +82,7 @@ func footerRight(state client.State) []protocol.Segment {
 		segs = append(segs, chip)
 	}
 	usage := state.Usage
-	segs = append(segs, seg(" ↑"+tokens(usage.Input)+" ↓"+tokens(usage.Output)+" ", "muted", "raised"))
+	segs = append(segs, seg(" ↑"+client.Tokens(usage.Input)+" ↓"+client.Tokens(usage.Output)+" ", "muted", "raised"))
 	if last := state.LastRequest; last != nil && last.CacheRead != nil && *last.CacheRead > 0 {
 		cache := seg(fmt.Sprintf(" cache %.0f%% ", 100*state.CacheHitRate()), "muted", "raised")
 		cache.DropBelow = cacheDropBelow
@@ -129,13 +129,13 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 		return protocol.Segment{}, false
 	}
 	if state.Context.InputTokens == nil {
-		return seg(" ctx "+tokens(limit)+" ", "ink", "green"), true
+		return seg(" ctx "+client.Tokens(limit)+" ", "ink", "green"), true
 	}
 	mark := ""
 	if state.Context.Estimated {
 		mark = "~"
 	}
-	text := fmt.Sprintf(" ctx %s%s/%s %s%.0f%% ", mark, tokens(*state.Context.InputTokens), tokens(limit), mark, state.ContextPercent())
+	text := fmt.Sprintf(" ctx %s%s/%s %s%.0f%% ", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
 	segment := seg(text, "ink", "green")
 	segment.Italic = state.Context.Estimated
 	return segment, true
@@ -144,22 +144,6 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 // seg builds a segment with theme-token colors and sanitized text.
 func seg(text, fg, bg string) protocol.Segment {
 	return protocol.Segment{Text: sanitize(text), Fg: protocol.ColorToken(fg), Bg: protocol.ColorToken(bg)}
-}
-
-// tokens writes a token count the way a footer has room for: 950, 1.2k, 34k,
-// 1.5M.
-func tokens(n int) string {
-	switch {
-	case n < 1000:
-		return fmt.Sprintf("%d", n)
-	case n < 10_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1000)
-	case n < 1_000_000:
-		return fmt.Sprintf("%dk", n/1000)
-	case n < 10_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
-	}
-	return fmt.Sprintf("%dM", n/1_000_000)
 }
 
 // sanitize removes what a terminal would act on from text the state carries:

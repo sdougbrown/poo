@@ -257,6 +257,41 @@ func TestAnOversizedStateIsFittedToTheBudget(t *testing.T) {
 	}
 }
 
+// TestTheHostBudgetFollowsTheQueue covers the clamp: a host on a
+// connection whose queue is small renders within half of it, whatever
+// the Options ask for — a budget above the queue's own would refuse
+// every view line and re-render on each drain.
+func TestTheHostBudgetFollowsTheQueue(t *testing.T) {
+	state := idleState()
+	state.Jobs = map[string]poo.LiveJob{}
+	for i := 0; i < 200; i++ {
+		state.Jobs[strings.Repeat("j", 40)+string(rune('A'+i%26))+strings.Repeat("x", i)] = poo.LiveJob{Tool: "bash", Status: "running"}
+	}
+	conn := &fakeConn{queueBytes: 4 << 10, answer: func(method string, params any) (json.RawMessage, *protocol.Error) {
+		if method == protocol.MethodModelsList {
+			return catalogAnswer(), nil
+		}
+		return json.RawMessage("{}"), nil
+	}}
+	host := New(Options{Clock: newFakeClock(), Budget: 64 << 10})(conn).(*Host)
+	src := newFakeSource(state)
+	host.sessionOpened("s1", src)
+	t.Cleanup(host.CloseAll)
+
+	snapshot, rerr := host.Open(protocol.ViewOpenParams{SessionID: "s1", Width: 120, Height: 40})
+	if rerr != nil {
+		t.Fatalf("view/open: %v", rerr)
+	}
+	// Half of the 4 KiB queue is 2,048 bytes: the 64 KiB budget the
+	// Options asked for is not what the state is fitted to.
+	if !stateOf(t, snapshot.State).Truncated {
+		t.Error("the state was not fitted to the clamped budget")
+	}
+	if len(snapshot.Diagnostics) != 1 || !strings.Contains(snapshot.Diagnostics[0].Message, "2048") {
+		t.Errorf("the diagnostics are %+v, want one naming the 2048-byte clamp", snapshot.Diagnostics)
+	}
+}
+
 // TestACongestedViewRecoversWithOneFullUpdateOnDrain covers the dirty path: an
 // update the queue refused is followed, once the queue drains and with no
 // further revision, by one full update of the latest state.

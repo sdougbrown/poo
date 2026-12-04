@@ -68,6 +68,10 @@ type ViewConn interface {
 	// the server's locks and may follow CloseAll, when the send it makes is
 	// refused.
 	OnDrain(fn func(sessionID string))
+	// QueueBytes is how many bytes the connection's output queue holds: the
+	// bound a view line shares. A host derives its own line budget from it,
+	// the way the wire derives a page's from the same bound.
+	QueueBytes() int
 }
 
 // SendResult is what became of a view update.
@@ -111,6 +115,10 @@ type viewDrain struct {
 type viewConn struct {
 	srv *server
 }
+
+// QueueBytes reports the bound a view line shares, for the host's own
+// budget to derive from.
+func (c viewConn) QueueBytes() int { return c.srv.bounds.QueueBytes }
 
 // viewEnabled reports that the client negotiated the view surface: the binary
 // links a host, and the client declared view and live_state at the first
