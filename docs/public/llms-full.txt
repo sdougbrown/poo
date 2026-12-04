@@ -5426,6 +5426,8 @@ Map of `<name>` to hook spec. Every spec is validated at load time, and invalid 
 | `hooks.<name>.steps.<step>.branches.<answer>.action.kind` | `string` | Empty | Terminal decision the point allows. Excludes `next`. |
 | `hooks.<name>.steps.<step>.branches.<answer>.action.message` | `string` | Empty | Text the decision carries; required for `append`, `deny`, `short_circuit`, `annotate`, `replace`, `stop`, and `continue`. |
 
+Hooks written before this vocabulary answer with `kind: bool`, `options` with `name` and `desc`, string `levels`, and `yes`/`no` branch keys. That spelling no longer loads: rewrite the question as `kind: predicate` with `true`/`false` keys, choices with `value` and `description`, levels with `label` and `description`, and branch keys `true`/`false`.
+
 ```yaml
 hooks_files: [hooks/go-checks.yaml]
 
