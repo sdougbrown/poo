@@ -513,12 +513,25 @@ func TestTheContinueAliasIsTheFrontDoor(t *testing.T) {
 		// goes to the repl as it stands, which
 		// TestTheFrontDoorReadsTheFlagsOnItsLine covers end to end.
 		argv []string
+		// ui is the interface the settings name, repl when the case leaves
+		// it empty.
+		ui string
 	}{
 		{
 			name:   "the shorthand",
 			args:   []string{"-c"},
 			parsed: true,
 			argv:   []string{"repl", "--settings", "/project/settings.yaml", "-c"},
+			door:   true,
+		},
+		{
+			// The settings' ui chooses the door the line launches, so the
+			// same words reach the fullscreen interface.
+			name:   "the settings name the fullscreen interface",
+			args:   []string{"-c"},
+			parsed: true,
+			ui:     "tui",
+			argv:   []string{"tui", "--settings", "/project/settings.yaml", "-c"},
 			door:   true,
 		},
 		{
@@ -602,7 +615,11 @@ func TestTheContinueAliasIsTheFrontDoor(t *testing.T) {
 			if !parsed {
 				return
 			}
-			if got := frontDoorLine("repl", "/project/settings.yaml", o.settingsFile != "", extra); !slices.Equal(got, c.argv) {
+			ui := c.ui
+			if ui == "" {
+				ui = "repl"
+			}
+			if got := frontDoorLine(ui, "/project/settings.yaml", o.settingsFile != "", extra); !slices.Equal(got, c.argv) {
 				t.Errorf("the argv is %q, want %q", got, c.argv)
 			}
 		})
