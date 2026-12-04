@@ -10,7 +10,7 @@ The Go reference lives in the [`client` package](/extending/custom-binary#the-cl
 
 The conditions come from the live state a client pulls:
 
-- `prompt_available` — the session's admission is `open`, the same predicate the server applies to `session/prompt`.
+- `prompt_available` — the session's admission is `open`, the same predicate the server applies to `run/prompt`.
 - `steer_available` — the run's phase is `active`.
 - `run_active` — a run is under way and not settling.
 - `call_backgroundable` — a live call row is eligible to become a background job.
