@@ -187,13 +187,16 @@ func (s *server) liveStateBudget(id json.RawMessage, opening int64) int {
 	return halfQueueBudget(s.bounds.QueueBytes) - (len(line) + 1 - len(empty))
 }
 
-// liveStateOf converts the session's live state into the wire's shape.
+// LiveStateOf converts a session's live state into the wire's shape.
 //
 // The wire has its own copy of the state so wire/protocol stays stdlib-only.
-// A new core field must be mirrored in protocol.LiveState and liveStateOf, or
+// A new core field must be mirrored in protocol.LiveState and LiveStateOf, or
 // the mirror tests fail. The snapshot is the caller's copy, so the conversion
 // shares its feed value bytes rather than copying them again.
-func liveStateOf(state poo.LiveState) protocol.LiveState {
+//
+// It is exported for a view host, which reads the session it serves in
+// process: the host's state and session/live_state's are the one conversion.
+func LiveStateOf(state poo.LiveState) protocol.LiveState {
 	interruptedRuns := state.InterruptedRuns
 	if interruptedRuns == nil {
 		interruptedRuns = []string{}
