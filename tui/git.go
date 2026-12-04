@@ -2,6 +2,7 @@ package tui
 
 import (
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/sdougbrown/poo/client"
@@ -25,8 +26,13 @@ func readGit(dir string) (client.Git, bool) {
 	if err != nil {
 		return client.Git{}, false
 	}
+	return parseGitStatus(string(out)), true
+}
+
+// parseGitStatus reads the porcelain v2 status git prints for a worktree.
+func parseGitStatus(status string) client.Git {
 	git := client.Git{}
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(status, "\n") {
 		switch {
 		case strings.HasPrefix(line, "# branch.head "):
 			if branch := strings.TrimPrefix(line, "# branch.head "); branch != "(detached)" {
@@ -53,18 +59,16 @@ func readGit(dir string) (client.Git, bool) {
 			}
 		}
 	}
-	return git, true
+	return git
 }
 
-// magnitude reads a porcelain count such as "+3" and reports its value.
+// magnitude reads a porcelain count such as "+3" and reports its value. A
+// count git did not print is no distance, not a failure: the footer shows no
+// arrow either way.
 func magnitude(field, sign string) int {
-	field = strings.TrimPrefix(field, sign)
-	n := 0
-	for _, r := range field {
-		if r < '0' || r > '9' {
-			return 0
-		}
-		n = n*10 + int(r-'0')
+	n, err := strconv.Atoi(strings.TrimPrefix(field, sign))
+	if err != nil {
+		return 0
 	}
 	return n
 }
