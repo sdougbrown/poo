@@ -192,8 +192,9 @@ type decisionsProbability struct {
 	Value json.RawMessage `json:"value"`
 	// Label names the level, for a score answer.
 	Label string `json:"label"`
-	// Probability is the entry's probability.
-	Probability float64 `json:"probability"`
+	// Probability is the entry's probability. A nil pointer is a
+	// missing probability, not a zero.
+	Probability *float64 `json:"probability"`
 }
 
 // decisionsUsage is the wire shape of the token accounting.
@@ -350,22 +351,46 @@ func answersFromDecisions(resp *decisionsResponse, qs []decide.Question) ([]deci
 				return nil, fmt.Errorf("%w: the question %q names no choice", decide.ErrDeferred, q.ID)
 			}
 			answer.Choice = choice
+			offered, err := choiceKeys(q)
+			if err != nil {
+				return nil, err
+			}
 			answer.Probabilities = map[string]float64{}
 			for _, entry := range wire.Probabilities {
+				if entry.Probability == nil {
+					return nil, fmt.Errorf("%w: the question %q has a probability with no value", decide.ErrDeferred, q.ID)
+				}
 				value, ok := choiceText(entry.Value)
 				if !ok {
 					return nil, fmt.Errorf("%w: the question %q has a probability for no value", decide.ErrDeferred, q.ID)
 				}
-				answer.Probabilities[value] = entry.Probability
+				if !offered[value] {
+					return nil, fmt.Errorf("%w: the question %q has a probability for the unoffered value %q", decide.ErrDeferred, q.ID, value)
+				}
+				if _, ok := answer.Probabilities[value]; ok {
+					return nil, fmt.Errorf("%w: the question %q has two probabilities for the value %q", decide.ErrDeferred, q.ID, value)
+				}
+				answer.Probabilities[value] = *entry.Probability
 			}
 		case "score":
+			levels := scoreLevelCount(q)
 			answer.Probabilities = map[string]float64{}
 			for _, entry := range wire.Probabilities {
+				if entry.Probability == nil {
+					return nil, fmt.Errorf("%w: the question %q has a probability with no value", decide.ErrDeferred, q.ID)
+				}
 				var level int
 				if err := json.Unmarshal(entry.Value, &level); err != nil {
 					return nil, fmt.Errorf("%w: the question %q has a probability for no level", decide.ErrDeferred, q.ID)
 				}
-				answer.Probabilities[fmt.Sprintf("%d", level)] = entry.Probability
+				if levels != 0 && (level < 0 || level >= levels) {
+					return nil, fmt.Errorf("%w: the question %q has a probability for the level index %d, which has no level", decide.ErrDeferred, q.ID, level)
+				}
+				key := fmt.Sprintf("%d", level)
+				if _, ok := answer.Probabilities[key]; ok {
+					return nil, fmt.Errorf("%w: the question %q has two probabilities for the level index %d", decide.ErrDeferred, q.ID, level)
+				}
+				answer.Probabilities[key] = *entry.Probability
 			}
 		default:
 			return nil, fmt.Errorf("%w: the question %q has an unknown answer type %q",
@@ -374,6 +399,41 @@ func answersFromDecisions(resp *decisionsResponse, qs []decide.Question) ([]deci
 		out = append(out, answer)
 	}
 	return out, nil
+}
+
+// choiceKeys returns the choice question's offered values, keyed by the
+// text the answer's probabilities use.
+func choiceKeys(q decide.Question) (map[string]bool, error) {
+	switch kind := q.Kind.(type) {
+	case decide.Choice:
+		offered := make(map[string]bool, len(kind.Choices))
+		for _, choice := range kind.Choices {
+			offered[choice.Key()] = true
+		}
+		return offered, nil
+	case *decide.Choice:
+		if kind == nil {
+			return nil, fmt.Errorf("%w: the question %q has no choices to check against", decide.ErrDeferred, q.ID)
+		}
+		return choiceKeys(decide.Question{ID: q.ID, Kind: *kind})
+	default:
+		return nil, fmt.Errorf("%w: the question %q has no choices to check against", decide.ErrDeferred, q.ID)
+	}
+}
+
+// scoreLevelCount returns how many levels a score question offers, or
+// zero when the question carries no levels.
+func scoreLevelCount(q decide.Question) int {
+	switch kind := q.Kind.(type) {
+	case decide.Score:
+		return len(kind.Levels)
+	case *decide.Score:
+		if kind == nil {
+			return 0
+		}
+		return len(kind.Levels)
+	}
+	return 0
 }
 
 // choiceText returns the text of a choice value.

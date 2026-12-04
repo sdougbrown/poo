@@ -3,6 +3,7 @@ package openai_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -220,5 +221,92 @@ func TestTheDecisionsDeciderHasOneBudget(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > time.Second {
 		t.Errorf("the call took %v, want it to give up on the budget", elapsed)
+	}
+}
+
+// TestTheDecisionsDeciderRejectsAMalformedDistribution covers the
+// distribution checks: a repeated entry, a missing probability, and a
+// probability for a value or level the question does not offer are all
+// refused, not folded into a valid-looking answer.
+func TestTheDecisionsDeciderRejectsAMalformedDistribution(t *testing.T) {
+	choiceQ := decide.Question{ID: "route", Instructions: "which?", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+		{Value: "billing"}, {Value: "returns"},
+	}}}
+	scoreQ := decide.Question{ID: "severity", Instructions: "how bad?", Kind: decide.Score{Levels: []decide.ScoreLevel{
+		{Label: "low"}, {Label: "high"},
+	}}}
+	for _, c := range []struct {
+		name     string
+		question decide.Question
+		answer   map[string]any
+	}{
+		{
+			name:     "a_repeated_choice_entry",
+			question: choiceQ,
+			answer: map[string]any{"type": "choice", "name": "route", "choice": "billing",
+				"probabilities": []map[string]any{
+					{"value": "billing", "probability": 0.7},
+					{"value": "billing", "probability": 0.1},
+					{"value": "returns", "probability": 0.2},
+				}},
+		},
+		{
+			name:     "a_repeated_level_entry",
+			question: scoreQ,
+			answer: map[string]any{"type": "score", "name": "severity",
+				"probabilities": []map[string]any{
+					{"value": 0, "probability": 0.5},
+					{"value": 0, "probability": 0.2},
+					{"value": 1, "probability": 0.3},
+				}},
+		},
+		{
+			name:     "a_missing_choice_probability",
+			question: choiceQ,
+			answer: map[string]any{"type": "choice", "name": "route", "choice": "billing",
+				"probabilities": []map[string]any{
+					{"value": "billing", "probability": 0.7},
+					{"value": "returns"},
+				}},
+		},
+		{
+			name:     "a_missing_level_probability",
+			question: scoreQ,
+			answer: map[string]any{"type": "score", "name": "severity",
+				"probabilities": []map[string]any{
+					{"value": 0, "probability": 0.5},
+					{"value": 1},
+				}},
+		},
+		{
+			name:     "an_unoffered_choice_value",
+			question: choiceQ,
+			answer: map[string]any{"type": "choice", "name": "route", "choice": "billing",
+				"probabilities": []map[string]any{
+					{"value": "billing", "probability": 0.7},
+					{"value": "sales", "probability": 0.3},
+				}},
+		},
+		{
+			name:     "a_level_with_no_level",
+			question: scoreQ,
+			answer: map[string]any{"type": "score", "name": "severity",
+				"probabilities": []map[string]any{
+					{"value": 0, "probability": 0.5},
+					{"value": 9, "probability": 0.5},
+				}},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := newDecisionsServer(t, c.answer)
+			dec := openai.NewDecisionsDecider(openai.DecisionsConfig{Endpoint: srv.URL, Model: "m"})
+			_, err := dec.Decide(context.Background(), "the state", "", []decide.Question{c.question})
+			if err == nil {
+				t.Fatal("the malformed distribution was accepted")
+			}
+			if !errors.Is(err, decide.ErrDeferred) {
+				t.Fatalf("the failure is %v, want it to wrap ErrDeferred", err)
+			}
+		})
 	}
 }
