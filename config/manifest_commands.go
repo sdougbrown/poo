@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 
 	cliregistry "github.com/sdougbrown/cli-registry"
 )
@@ -15,9 +16,11 @@ import (
 // output as an in-memory manifest Source, in the order the commands are named.
 //
 // Standard input is not connected, so a command that reads it fails instead of
-// hanging. The host environment is inherited as it is, and nothing is expanded
-// here: a manifest's own references resolve when the session runs, not when
-// the manifest is loaded.
+// hanging. A command that runs past manifestCommandTimeout is stopped, so a
+// command that waits on something no manifest will unblock fails the build
+// instead of hanging it. The host environment is inherited as it is, and
+// nothing is expanded here: a manifest's own references resolve when the
+// session runs, not when the manifest is loaded.
 func runManifestCommands(commands [][]string) ([]cliregistry.Source, error) {
 	if len(commands) == 0 {
 		return nil, nil
@@ -71,16 +74,27 @@ func runManifestCommand(argv []string) ([]byte, error) {
 		return nil, fmt.Errorf("a manifest command has no argv")
 	}
 	label := commandLabel(argv)
-	cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
+	ctx, cancel := context.WithTimeout(context.Background(), manifestCommandTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdin = nil
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("%s did not finish within %s: %w", label, manifestCommandTimeout, ctx.Err())
+		}
 		return nil, commandFailure(label, err, stderr.Bytes())
 	}
 	return stdout.Bytes(), nil
 }
+
+// manifestCommandTimeout bounds one manifest command's run. It is a fixed
+// budget, not a setting: a manifest command is a build-time convenience, and
+// a command that needs tuning belongs behind a wrapper that finishes or
+// fails on its own.
+var manifestCommandTimeout = 30 * time.Second
 
 // commandLabel names a command the way a failure names it: its argv, with the
 // settings' own word in front so a manifest that names a path is told from one

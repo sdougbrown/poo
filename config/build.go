@@ -1241,22 +1241,39 @@ func manifestPaths(paths []string, settingsKey string, on bool) ([]string, bool)
 	return out, fromDefaultsOnly
 }
 
+// commandSetKey names a command list the pair cache keys by. A nil list and
+// an empty one are different words — nil inherits the top-level's, an empty
+// list clears it — so the key keeps them apart, and a list's argv names it
+// so two different lists never share a pair.
+func commandSetKey(commands [][]string) string {
+	if commands == nil {
+		return "inherit"
+	}
+	parts := make([]string, len(commands))
+	for i, argv := range commands {
+		parts[i] = fmt.Sprintf("%q", argv)
+	}
+	return strings.Join(parts, ",")
+}
+
 // loadFeeds loads the feed manifests the kind's word on the defaults
 // selects, enforcing view-feed provenance (user feeds directory only), and
-// the ones the commands print. No path and no command is no set: the resolver
-// returns nil, and the session runs none. It reports any provenance warnings
-// and whether the default directory was the only source.
-func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool) (*feed.Set, []string, bool, error) {
+// the ones the commands print. The commands are the caller's own resolved
+// list — the chosen profile's for a session, a variant's for the listing —
+// with the top-level list standing in when the caller has none. No path and
+// no command is no set: the resolver returns nil, and the session runs none.
+// It reports any provenance warnings and whether the default directory was
+// the only source.
+func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool, feedsCommands [][]string) (*feed.Set, []string, bool, error) {
 	paths, fromDefaultsOnly := manifestPaths(
 		append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...), "feeds", on)
-	commands := r.chosenProfile(opts).feedsCommands
-	if commands == nil {
-		commands = r.Settings.Feeds.Commands
+	if feedsCommands == nil {
+		feedsCommands = r.Settings.Feeds.Commands
 	}
-	if err := checkCommands("feeds.commands", commands); err != nil {
+	if err := checkCommands("feeds.commands", feedsCommands); err != nil {
 		return nil, nil, fromDefaultsOnly, err
 	}
-	printed, err := runManifestCommands(commands)
+	printed, err := runManifestCommands(feedsCommands)
 	if err != nil {
 		return nil, nil, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
@@ -1332,18 +1349,19 @@ func (r *Runtime) loadMCP(opts BuildOptions, workingDir string, on bool) (*manif
 // selects, and the one the commands print, with the checks the session's
 // own load carries: a session reference the session scope does not carry
 // fails the build, and the conditions the manifests declare must be ones poo
-// can supply.
-func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool) (*cli.Catalog, bool, error) {
+// can supply. The commands are the caller's own resolved list — the chosen
+// profile's for a session, a variant's for the listing — with the top-level
+// list standing in when the caller has none.
+func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool, registryCommands [][]string) (*cli.Catalog, bool, error) {
 	paths, fromDefaultsOnly := manifestPaths(
 		append(append([]string{}, r.Settings.CLIRegistry.Paths...), opts.Overrides.CLIRegistryPaths...), "cli_registry", on)
-	commands := r.chosenProfile(opts).registryCommands
-	if commands == nil {
-		commands = r.Settings.CLIRegistry.Commands
+	if registryCommands == nil {
+		registryCommands = r.Settings.CLIRegistry.Commands
 	}
-	if err := checkCommands("cli_registry.commands", commands); err != nil {
+	if err := checkCommands("cli_registry.commands", registryCommands); err != nil {
 		return nil, fromDefaultsOnly, err
 	}
-	printed, err := runManifestCommands(commands)
+	printed, err := runManifestCommands(registryCommands)
 	if err != nil {
 		return nil, fromDefaultsOnly, &Error{
 			Code:    CodeInvalid,
@@ -1412,7 +1430,7 @@ func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool) (*
 // once: the commands a session may call are the ones its registry holds
 // when the session is built, and a session does not reload one.
 func (r *Runtime) resolveRegistry(opts BuildOptions, workingDir string) error {
-	catalog, fromDefaultsOnly, err := r.loadRegistry(opts, workingDir, r.chosenWords(opts).registry)
+	catalog, fromDefaultsOnly, err := r.loadRegistry(opts, workingDir, r.chosenWords(opts).registry, r.chosenProfile(opts).registryCommands)
 	if err != nil {
 		return err
 	}
@@ -1516,7 +1534,7 @@ func againstDir(paths []string, dir string) ([]string, error) {
 // once, when the session is built; a session never reloads it. Nothing
 // starts a feed here.
 func (r *Runtime) resolveFeeds(opts BuildOptions, workingDir string) error {
-	set, warnings, fromDefaultsOnly, err := r.loadFeeds(opts, workingDir, r.chosenWords(opts).feeds)
+	set, warnings, fromDefaultsOnly, err := r.loadFeeds(opts, workingDir, r.chosenWords(opts).feeds, r.chosenProfile(opts).feedsCommands)
 	if err != nil {
 		return err
 	}
@@ -2390,7 +2408,16 @@ func withoutDisabled(tools []poo.ToolInfo, disabled []string) []poo.ToolInfo {
 // profile the settings empty is not offered, and a profile earns the
 // registry tools its own entries leave for it.
 func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profile, workingDir string) ([]poo.Profile, error) {
-	type manifestKey struct{ feeds, registry, mcp bool }
+	// type manifestKey is the pair cache's key: the manifest words a
+	// variant runs under, and the command lists it resolves. Two profiles
+	// can share the words and differ in the commands — one inherits the
+	// top-level's, one clears or replaces them — so the commands key the
+	// cache beside the words.
+	type manifestKey struct {
+		feeds, registry, mcp bool
+		feedsCommands        string
+		registryCommands     string
+	}
 	type manifestPair struct {
 		feeds    *feed.Set
 		mcp      *manifest.Set
@@ -2405,9 +2432,16 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 	// joins the listing too: a person reading what a profile offers reads
 	// what a session of it offers.
 	words := r.chosenWords(opts)
-	chosenKey := manifestKey{feeds: words.feeds, registry: words.registry, mcp: words.mcp}
+	chosen := r.chosenProfile(opts)
+	chosenKey := manifestKey{
+		feeds:            words.feeds,
+		registry:         words.registry,
+		mcp:              words.mcp,
+		feedsCommands:    commandSetKey(chosen.feedsCommands),
+		registryCommands: commandSetKey(chosen.registryCommands),
+	}
 	sets := map[manifestKey]manifestPair{chosenKey: {feeds: r.Feeds, registry: r.loaded, mcp: r.mcpSet}}
-	pairFor := func(key manifestKey) (manifestPair, error) {
+	pairFor := func(key manifestKey, feedsCommands, registryCommands [][]string) (manifestPair, error) {
 		if pair, ok := sets[key]; ok {
 			return pair, nil
 		}
@@ -2415,7 +2449,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		// listing offers a variant whose one manifest fails without
 		// losing the feeds and tools its other manifests earned.
 		var pair manifestPair
-		feeds, _, _, err := r.loadFeeds(opts, workingDir, key.feeds)
+		feeds, _, _, err := r.loadFeeds(opts, workingDir, key.feeds, feedsCommands)
 		if err != nil {
 			return pair, err
 		}
@@ -2425,7 +2459,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 			return pair, err
 		}
 		pair.mcp = mcpSet
-		registry, _, err := r.loadRegistry(opts, workingDir, key.registry)
+		registry, _, err := r.loadRegistry(opts, workingDir, key.registry, registryCommands)
 		if err != nil {
 			return pair, err
 		}
@@ -2438,11 +2472,14 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		// A settings variant carries the toggle words; a linked profile's
 		// name is not in the map, so it follows the settings' word.
 		variant := r.resolvedProfiles[definition.Name]
-		pair, err := pairFor(manifestKey{
-			feeds:    defaultsOn(r.Settings.Feeds.Defaults, variant.FeedsDefaults),
-			mcp:      defaultsOn(r.Settings.MCP.Defaults, variant.mcpDefaults),
-			registry: defaultsOn(r.Settings.CLIRegistry.Defaults, variant.RegistryDefaults),
-		})
+		key := manifestKey{
+			feeds:            defaultsOn(r.Settings.Feeds.Defaults, variant.FeedsDefaults),
+			mcp:              defaultsOn(r.Settings.MCP.Defaults, variant.mcpDefaults),
+			registry:         defaultsOn(r.Settings.CLIRegistry.Defaults, variant.RegistryDefaults),
+			feedsCommands:    commandSetKey(variant.feedsCommands),
+			registryCommands: commandSetKey(variant.registryCommands),
+		}
+		pair, err := pairFor(key, variant.feedsCommands, variant.registryCommands)
 		if err != nil {
 			// A variant whose manifests fail the load is offered with
 			// whatever loaded: the build does not fail for manifests

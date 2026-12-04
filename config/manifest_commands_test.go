@@ -5,9 +5,11 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
 )
 
@@ -478,4 +480,50 @@ func TestAManifestCommandsFilesAreNotLeftBehind(t *testing.T) {
 			t.Errorf("the build left the manifest directory %q behind", entry.Name())
 		}
 	}
+}
+
+// TestTheListingJudgesAProfileByItsOwnCommands covers the listing's word on
+// the commands: a profile the listing offers is judged by the commands its
+// own session resolves, not the selected profile's. The selected profile
+// inherits the top-level list, and the custom profiles — one that inherits
+// it and one that replaces it — share the same manifest words, so a listing
+// that keys the pairs on the words alone offers one profile's tools for all.
+func TestTheListingJudgesAProfileByItsOwnCommands(t *testing.T) {
+	settings := commandSettings(t, map[string]any{
+		"cli_registry": map[string]any{
+			"commands": [][]string{manifestCommand(t, "top", theRegistryDoc("top-tool"))},
+		},
+		"profiles": map[string]any{
+			"plain": map[string]any{"base": "code"},
+			"spec": map[string]any{
+				"base":                  "code",
+				"cli_registry_commands": [][]string{manifestCommand(t, "spec", theRegistryDoc("spec-tool"))},
+			},
+		},
+	})
+	runtime := build(t, settings, config.Overrides{})
+
+	for _, listed := range runtime.Profiles {
+		if listed.Name == "base" {
+			// A profile with no side-effecting tool earns no registry
+			// entries at all: the listing leaves it the core tools.
+			continue
+		}
+		want := "top-tool"
+		if listed.Name == "spec" {
+			want = "spec-tool"
+		}
+		if !slices.ContainsFunc(listed.Tools, func(tool poo.ToolInfo) bool { return tool.Name == want }) {
+			t.Errorf("the listed %q profile offers %v, want it to offer the %q tool", listed.Name, toolNames(listed.Tools), want)
+		}
+	}
+}
+
+// toolNames reads a listed profile's tool names for a failure's account.
+func toolNames(tools []poo.ToolInfo) []string {
+	names := make([]string, len(tools))
+	for i, tool := range tools {
+		names[i] = tool.Name
+	}
+	return names
 }

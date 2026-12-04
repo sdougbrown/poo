@@ -286,29 +286,13 @@ func LoadFromSources(userDir string, sources ...cliregistry.Source) (*Set, []str
 			userSet[f] = true
 		}
 	}
-	defined := map[string]string{}
-	var specs []Spec
-	var warnings []string
-	addSpecs := func(sourceName string, fileTrusted bool, sourceSpecs []Spec) error {
-		for _, spec := range sourceSpecs {
-			if !fileTrusted && spec.TargetsView() {
-				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, sourceName))
-				continue
-			}
-			if first, dup := defined[spec.Name]; dup {
-				return fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, sourceName)
-			}
-			defined[spec.Name] = sourceName
-			specs = append(specs, spec)
-		}
-		return nil
-	}
+	accumulated := newSpecAccumulator()
 	for _, file := range files {
 		fileSpecs, err := readFile(file)
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := addSpecs(file, userSet[file], fileSpecs); err != nil {
+		if err := accumulated.add(file, userSet[file], fileSpecs); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -328,41 +312,67 @@ func LoadFromSources(userDir string, sources ...cliregistry.Source) (*Set, []str
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := addSpecs(src.Name, false, srcSpecs); err != nil {
+		if err := accumulated.add(src.Name, false, srcSpecs); err != nil {
 			return nil, nil, err
 		}
 	}
-	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
-	return &Set{specs: specs}, warnings, nil
+	return accumulated.set(), accumulated.warnings, nil
+}
+
+// specAccumulator gathers the specs a load's sources hold, with the rules
+// every load shares: a view-targeted spec a source that is not trusted holds
+// is skipped with a warning naming the source, and a name two sources define
+// fails the load. The rules live here once, so the file loads and the source
+// loads cannot drift apart over which feeds load.
+type specAccumulator struct {
+	defined  map[string]string
+	specs    []Spec
+	warnings []string
+}
+
+func newSpecAccumulator() *specAccumulator {
+	return &specAccumulator{defined: map[string]string{}}
+}
+
+// add merges one source's specs under the name a failure or warning would
+// say, and reports whether the source is trusted to target the view.
+func (a *specAccumulator) add(sourceName string, trusted bool, sourceSpecs []Spec) error {
+	for _, spec := range sourceSpecs {
+		if !trusted && spec.TargetsView() {
+			a.warnings = append(a.warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, sourceName))
+			continue
+		}
+		if first, dup := a.defined[spec.Name]; dup {
+			return fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, sourceName)
+		}
+		a.defined[spec.Name] = sourceName
+		a.specs = append(a.specs, spec)
+	}
+	return nil
+}
+
+// set returns the accumulated specs, ordered by name the way every load
+// orders them.
+func (a *specAccumulator) set() *Set {
+	sort.Slice(a.specs, func(i, j int) bool { return a.specs[i].Name < a.specs[j].Name })
+	return &Set{specs: a.specs}
 }
 
 // loadFiles reads and validates the manifests in files. A view-targeted entry
 // in a file that is not trusted is skipped with a warning naming the file;
 // Load trusts every file, and LoadFrom trusts only the user feeds directory's.
 func loadFiles(files []string, trusted func(string) bool) (*Set, []string, error) {
-	defined := map[string]string{}
-	var specs []Spec
-	var warnings []string
+	accumulated := newSpecAccumulator()
 	for _, file := range files {
 		fileSpecs, err := readFile(file)
 		if err != nil {
 			return nil, nil, err
 		}
-		fileTrusted := trusted(file)
-		for _, spec := range fileSpecs {
-			if !fileTrusted && spec.TargetsView() {
-				warnings = append(warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, file))
-				continue
-			}
-			if first, dup := defined[spec.Name]; dup {
-				return nil, nil, fmt.Errorf("feed %q is defined in both %s and %s", spec.Name, first, file)
-			}
-			defined[spec.Name] = file
-			specs = append(specs, spec)
+		if err := accumulated.add(file, trusted(file), fileSpecs); err != nil {
+			return nil, nil, err
 		}
 	}
-	sort.Slice(specs, func(i, j int) bool { return specs[i].Name < specs[j].Name })
-	return &Set{specs: specs}, warnings, nil
+	return accumulated.set(), accumulated.warnings, nil
 }
 
 // namesUserDir reports whether a discovered file is the user feeds directory
