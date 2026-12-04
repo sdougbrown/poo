@@ -1,0 +1,441 @@
+package tui
+
+import (
+	"bufio"
+	"encoding/json"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// fakeServer is a poo server for tests: it speaks the protocol over pipes and
+// keeps what the client asked it, so a test reads the request back instead of
+// watching what was drawn.
+type fakeServer struct {
+	// t is the test the server runs in.
+	t *testing.T
+	// host says the server links a view host, so it announces the capability
+	// and answers view/*.
+	host bool
+	// refuse names the message an initialize is refused with, for the older
+	// servers a client has to refuse.
+	refuse string
+	// sessionID is the id create and load answer with.
+	sessionID string
+	// chat is the model the session talks to.
+	chat string
+	// models is the catalog the server lists.
+	models []protocol.ModelInfo
+	// history is what session/history pages, oldest first.
+	history []protocol.HistoryItem
+	// historyBeforeSeq is the bound a load reports.
+	historyBeforeSeq int64
+	// snapshot is the view/open answer, when the server has a host.
+	snapshot protocol.ViewSnapshot
+	// state is the live state the server holds, and rev its revision.
+	state protocol.LiveState
+	rev   int64
+	// opening is the registration number the session answers with.
+	opening int64
+
+	mu          sync.Mutex
+	handshake   protocol.InitializeParams
+	methods     []string
+	prompts     []string
+	steers      []string
+	cancels     []string
+	jobs        []string
+	configures  []protocol.ConfigureParams
+	intents     []recordedIntent
+	resizes     []protocol.ViewResizeParams
+	historyAsks []protocol.HistoryParams
+	opened      bool
+	closed      bool
+	// sig wakes a wait on a record landing.
+	sig *signal
+
+	in  *bufio.Reader
+	w   io.Writer
+	wMu sync.Mutex
+}
+
+// recordedIntent is one view/intent the client sent.
+type recordedIntent struct {
+	// intent is the intent's name.
+	intent string
+	// args is what the client sent with it.
+	args json.RawMessage
+}
+
+// signal is a broadcast a test waits on: each signal closes the channel the
+// next wait reads, so a wait never misses the record behind it.
+type signal struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+// newSignal returns a signal nothing has fired.
+func newSignal() *signal { return &signal{ch: make(chan struct{})} }
+
+// signal closes the channel the current waits read, and opens the next one.
+func (s *signal) signal() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.ch)
+	s.ch = make(chan struct{})
+}
+
+// changed hands out the channel a wait reads.
+func (s *signal) changed() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ch
+}
+
+// pipeUp starts the server over a pipe pair and returns the ends the client
+// holds.
+func (s *fakeServer) pipeUp() (io.WriteCloser, io.ReadCloser) {
+	if s.sessionID == "" {
+		s.sessionID = "s1"
+	}
+	if s.chat == "" {
+		s.chat = "gemma4"
+	}
+	if s.opening == 0 {
+		s.opening = 1
+	}
+	if s.sig == nil {
+		s.sig = newSignal()
+	}
+	if s.rev == 0 {
+		s.rev = 1
+	}
+	if s.state.Session.ID == "" {
+		s.state.Session.ID = s.sessionID
+		s.state.Admission = "open"
+	}
+	serverRead, clientWrite := io.Pipe()
+	clientRead, serverWrite := io.Pipe()
+	s.in = bufio.NewReader(serverRead)
+	s.w = serverWrite
+	go s.serve()
+	s.t.Cleanup(func() {
+		serverWrite.Close()
+		serverRead.Close()
+	})
+	return clientWrite, clientRead
+}
+
+// serve answers the client's lines until the pipe closes.
+func (s *fakeServer) serve() {
+	for {
+		line, err := s.in.ReadString('\n')
+		if err != nil {
+			return
+		}
+		s.line(strings.TrimSpace(line))
+	}
+}
+
+// line answers one message.
+func (s *fakeServer) line(line string) {
+	var request struct {
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(line), &request); err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.methods = append(s.methods, request.Method)
+	s.mu.Unlock()
+	// Every request wakes a wait, so a test that reads a record after an
+	// earlier one needs no poll between them.
+	defer s.signal()
+	switch request.Method {
+	case protocol.MethodInitialize:
+		if s.refuse != "" {
+			s.fail(request.ID, "unknown_field", s.refuse)
+			return
+		}
+		s.mu.Lock()
+		_ = json.Unmarshal(request.Params, &s.handshake)
+		s.mu.Unlock()
+		capabilities := map[string]any{}
+		if s.host {
+			capabilities["view"] = map[string]any{"version": protocol.ViewVersion}
+		}
+		s.reply(request.ID, map[string]any{
+			"protocol_version": protocol.Version,
+			"build":            map[string]any{"name": "poo-test"},
+			"profiles":         []any{},
+			"models":           map[string]any{},
+			"capabilities":     capabilities,
+		})
+	case protocol.MethodSessionCreate:
+		s.mu.Lock()
+		s.closed = false
+		s.mu.Unlock()
+		s.reply(request.ID, map[string]any{
+			"session_id": s.sessionID,
+			"mode":       "logged",
+			"tools":      []any{},
+			"models":     map[string]any{"chat": s.chat},
+			"opening":    s.opening,
+		})
+	case protocol.MethodSessionLoad:
+		var params protocol.LoadParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.closed = false
+		s.sessionID = params.SessionID
+		s.mu.Unlock()
+		s.reply(request.ID, map[string]any{
+			"session_id":         params.SessionID,
+			"mode":               "logged",
+			"tools":              []any{},
+			"models":             map[string]any{"chat": s.chat},
+			"opening":            s.opening,
+			"history_before_seq": s.historyBeforeSeq,
+		})
+	case protocol.MethodSessionHistory:
+		var params protocol.HistoryParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.historyAsks = append(s.historyAsks, params)
+		s.mu.Unlock()
+		var page []protocol.HistoryItem
+		for _, item := range s.history {
+			if params.BeforeSeq > 0 && item.Seq >= params.BeforeSeq {
+				continue
+			}
+			page = append(page, item)
+		}
+		limit := params.Limit
+		if limit <= 0 {
+			limit = protocol.DefaultHistoryLimit
+		}
+		hasMore := len(page) > limit
+		if hasMore {
+			page = page[len(page)-limit:]
+		}
+		s.reply(request.ID, map[string]any{"items": page, "has_more": hasMore})
+	case protocol.MethodModelsList:
+		s.reply(request.ID, map[string]any{"models": s.models})
+	case protocol.MethodSessionLiveState:
+		s.mu.Lock()
+		state := s.state
+		state.Rev = s.rev
+		opening := s.opening
+		s.mu.Unlock()
+		s.reply(request.ID, map[string]any{"opening": opening, "state": state})
+	case protocol.MethodViewOpen:
+		var params protocol.ViewOpenParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.opened = true
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, s.snapshot)
+	case protocol.MethodViewResize:
+		var params protocol.ViewResizeParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.resizes = append(s.resizes, params)
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{"rev": 1})
+	case protocol.MethodViewIntent:
+		var params protocol.ViewIntentParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.intents = append(s.intents, recordedIntent{intent: params.Intent, args: params.Args})
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{})
+	case protocol.MethodRunPrompt:
+		var params protocol.PromptParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.prompts = append(s.prompts, params.Text)
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{"run_id": "r1"})
+	case protocol.MethodRunMessage:
+		var params protocol.MessageParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.steers = append(s.steers, params.Text)
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{"input_id": "i1"})
+	case protocol.MethodRunCancel:
+		var params protocol.CancelParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.cancels = append(s.cancels, params.RunID)
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{})
+	case protocol.MethodJobCancel:
+		var params protocol.JobCancelParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.jobs = append(s.jobs, params.JobID)
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{})
+	case protocol.MethodSessionConfigure:
+		var params protocol.ConfigureParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.configures = append(s.configures, params)
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{
+			"models":    map[string]any{"chat": s.chat},
+			"reasoning": params.Reasoning,
+		})
+	case protocol.MethodSessionClose:
+		s.mu.Lock()
+		s.closed = true
+		s.mu.Unlock()
+		s.signal()
+		s.reply(request.ID, map[string]any{})
+	default:
+		s.fail(request.ID, "method_not_found", "there is no method "+request.Method)
+	}
+}
+
+// publish sets the live state and tells the client its revision moved.
+func (s *fakeServer) publish(mutate func(*protocol.LiveState)) {
+	s.mu.Lock()
+	s.rev++
+	if mutate != nil {
+		mutate(&s.state)
+	}
+	rev, opening := s.rev, s.opening
+	s.mu.Unlock()
+	s.notify(protocol.MethodSessionLiveStateChanged, map[string]any{
+		"session_id": s.sessionID,
+		"opening":    opening,
+		"rev":        rev,
+	})
+}
+
+// pushEvent sends one session event.
+func (s *fakeServer) pushEvent(event protocol.Event) {
+	s.notify(protocol.MethodEvent, event)
+}
+
+// pushView sends one view update.
+func (s *fakeServer) pushView(update protocol.ViewUpdate) {
+	s.notify(protocol.MethodViewUpdate, update)
+}
+
+// notify writes one notification.
+func (s *fakeServer) notify(method string, params any) {
+	s.write(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+}
+
+// reply answers one request.
+func (s *fakeServer) reply(id json.RawMessage, result any) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+// fail refuses one request.
+func (s *fakeServer) fail(id json.RawMessage, code, message string) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{
+		"code":    -32602,
+		"message": message,
+		"data":    map[string]any{"code": code, "detail": message},
+	}})
+}
+
+// write sends one line to the client.
+func (s *fakeServer) write(message map[string]any) {
+	line, err := json.Marshal(message)
+	if err != nil {
+		return
+	}
+	s.wMu.Lock()
+	defer s.wMu.Unlock()
+	_, _ = s.w.Write(append(line, '\n'))
+}
+
+// signal wakes the test's wait.
+func (s *fakeServer) signal() { s.sig.signal() }
+
+// waitFor waits until cond holds, reading the server's signals between checks.
+func (s *fakeServer) waitFor(what string, cond func() bool) {
+	s.t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		// The channel is taken before the condition is read: a signal that
+		// lands between the two closes a channel this wait already holds, so
+		// the wakeup is never lost.
+		changed := s.sig.changed()
+		if cond() {
+			return
+		}
+		select {
+		case <-changed:
+		case <-deadline:
+			s.t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+// intentsSent returns the intents the client sent.
+func (s *fakeServer) intentsSent() []recordedIntent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]recordedIntent(nil), s.intents...)
+}
+
+// promptsSent returns the prompts the client sent.
+func (s *fakeServer) promptsSent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.prompts...)
+}
+
+// steersSent returns the steers the client sent.
+func (s *fakeServer) steersSent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.steers...)
+}
+
+// handshakeSent returns the handshake the client's initialize carried.
+func (s *fakeServer) handshakeSent() protocol.InitializeParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.handshake
+}
+
+// historyPagesSent returns the history requests the client sent.
+func (s *fakeServer) historyPagesSent() []protocol.HistoryParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]protocol.HistoryParams(nil), s.historyAsks...)
+}
+
+// methodsSent returns the methods the client called, in order.
+func (s *fakeServer) methodsSent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.methods...)
+}
+
+// jobsSent returns the job ids the client cancelled.
+func (s *fakeServer) jobsSent() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.jobs...)
+}
