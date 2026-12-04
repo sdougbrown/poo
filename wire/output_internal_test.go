@@ -6,7 +6,7 @@ import "testing"
 // a queued hint in place enforces maxBytes when the newer hint line is longer
 // than the replaced one.
 func TestOutputPushHintRefusesInPlaceGrowthOverMaxBytes(t *testing.T) {
-	sess := &session{id: "s1"}
+	sess := hintKey{entry: &session{id: "s1"}}
 	o := newOutput(100, 10)
 
 	if ok, drained := o.pushHint(sess, []byte("123456789\n"), nil); !ok || drained != nil {

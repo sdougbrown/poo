@@ -136,6 +136,10 @@ type Options struct {
 	Build protocol.Build
 	// Bounds are the limits the transport enforces.
 	Bounds Bounds
+	// View builds the connection's view host from what it holds of the
+	// connection. Nil links none: the server announces no view, and the
+	// view/* methods are methods it does not have.
+	View func(ViewConn) ViewHost
 }
 
 // FactoryEnv is what the server gives the factory when it builds a session.
@@ -252,6 +256,10 @@ type server struct {
 	out *output
 	// client is the connected client and the permission asker's client.
 	client *wireClient
+	// host serves the view surface, nil when the binary links none.
+	host ViewHost
+	// viewDrain names the sessions whose view lines the queue dropped.
+	viewDrain viewDrain
 
 	// mu guards the fields below it.
 	mu sync.Mutex
@@ -266,6 +274,8 @@ type server struct {
 	// liveState is the negotiated live_state capability, frozen at the first
 	// successful initialize.
 	liveState bool
+	// view is the negotiated view surface, frozen with liveState.
+	view bool
 	// clientInfo is what the handshake said about the client.
 	clientInfo protocol.Client
 
@@ -293,6 +303,9 @@ func newServer(opts Options) *server {
 		writerDone: make(chan struct{}),
 	}
 	s.client = &wireClient{srv: s}
+	if opts.View != nil {
+		s.host = opts.View(viewConn{srv: s})
+	}
 	return s
 }
 
@@ -344,6 +357,9 @@ func (s *server) run() error {
 		source = sourceTransportFailed
 	}
 	s.closeAll(source)
+	if s.host != nil {
+		s.host.CloseAll()
+	}
 	if s.failedNow() {
 		// The output is not drained: the client is not reading, and
 		// the server never waits on the output to finish its teardown.
@@ -503,7 +519,7 @@ func (s *server) handleLine(line []byte) {
 			"the client must call %s first", protocol.MethodInitialize))
 		return
 	}
-	if !knownMethod(req.Method) || (req.Method == protocol.MethodSessionLiveState && !s.liveStateEnabled()) {
+	if !s.serves(req.Method) {
 		s.respondError(req.ID, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
 			"there is no method %q", req.Method))
 		return
@@ -660,6 +676,10 @@ func (s *server) liveStateEnabled() bool {
 func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 	caps := s.factory.Capabilities()
 	caps.LiveState = s.liveStateEnabled()
+	caps.View = nil
+	if s.viewEnabled() {
+		caps.View = &protocol.ViewServerCapability{Version: protocol.ViewVersion}
+	}
 	return protocol.InitializeResult{
 		ProtocolVersion: version,
 		Build:           s.opts.Build,
@@ -668,6 +688,19 @@ func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 		Models:          s.factory.Roles(),
 		Capabilities:    caps,
 	}
+}
+
+// serves reports that this server answers the method for this client: a
+// method the build has, the live-state pull only once negotiated, and the
+// view methods only when the binary links a host.
+func (s *server) serves(method string) bool {
+	switch {
+	case isViewMethod(method):
+		return s.host != nil
+	case method == protocol.MethodSessionLiveState:
+		return s.liveStateEnabled()
+	}
+	return knownMethod(method)
 }
 
 // knownMethod reports that the server has the method.

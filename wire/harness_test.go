@@ -35,6 +35,8 @@ type harness struct {
 	events chan event
 	// hints are the live_state_changed notifications the server sent.
 	hints chan protocol.LiveStateChangedParams
+	// views are the view/update notifications the server sent.
+	views chan protocol.ViewUpdate
 	// asks are the requests the server sent to the client.
 	asks chan *protocol.Request
 	// finished is closed when the server returns.
@@ -104,6 +106,7 @@ func newHarness(t *testing.T, factory *testFactory, bounds wire.Bounds) *harness
 		reader:   bufio.NewReader(toClientReader),
 		events:   make(chan event, 1024),
 		hints:    make(chan protocol.LiveStateChangedParams, 1024),
+		views:    make(chan protocol.ViewUpdate, 1024),
 		asks:     make(chan *protocol.Request, 16),
 		finished: make(chan struct{}),
 		pending:  map[string]chan *protocol.Response{},
@@ -200,6 +203,13 @@ func (h *harness) dispatch(line []byte) {
 		_ = json.Unmarshal(msg.Params, &hint)
 		select {
 		case h.hints <- hint:
+		default:
+		}
+	case msg.Method == protocol.MethodViewUpdate:
+		var update protocol.ViewUpdate
+		_ = json.Unmarshal(msg.Params, &update)
+		select {
+		case h.views <- update:
 		default:
 		}
 	case msg.Method != "":

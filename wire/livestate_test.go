@@ -75,6 +75,13 @@ func newControlledHarness(t *testing.T, factory *testFactory, bounds wire.Bounds
 
 func newControlledHarnessWithHooks(t *testing.T, factory *testFactory, bounds wire.Bounds, hooks wire.HintHooks) (*harness, *controlledWriter) {
 	t.Helper()
+	return newControlledHarnessWithView(t, factory, bounds, hooks, nil)
+}
+
+// newControlledHarnessWithView starts a controlled harness whose server links
+// the view host view builds, or none when view is nil.
+func newControlledHarnessWithView(t *testing.T, factory *testFactory, bounds wire.Bounds, hooks wire.HintHooks, view func(wire.ViewConn) wire.ViewHost) (*harness, *controlledWriter) {
+	t.Helper()
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
 	cw := newControlledWriter(toClientWriter)
@@ -85,6 +92,7 @@ func newControlledHarnessWithHooks(t *testing.T, factory *testFactory, bounds wi
 		reader:   bufio.NewReader(toClientReader),
 		events:   make(chan event, 1024),
 		hints:    make(chan protocol.LiveStateChangedParams, 1024),
+		views:    make(chan protocol.ViewUpdate, 1024),
 		asks:     make(chan *protocol.Request, 16),
 		finished: make(chan struct{}),
 		pending:  map[string]chan *protocol.Response{},
@@ -103,6 +111,7 @@ func newControlledHarnessWithHooks(t *testing.T, factory *testFactory, bounds wi
 				PooVersion: "test",
 			},
 			Bounds: bounds,
+			View:   view,
 		}
 		var err error
 		if hooks.OnHintQueued != nil || hooks.OnHintRefused != nil || hooks.OnHintEvicted != nil {

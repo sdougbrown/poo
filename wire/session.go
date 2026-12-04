@@ -42,6 +42,8 @@ type session struct {
 	opening int64
 	// live is the opening's live-state invalidation pump.
 	live livePump
+	// view is the opening's queued view update.
+	view viewLine
 
 	// closeOnce runs the session's close work once. The caller that finds
 	// the work not yet started runs it, and every other caller waits for
@@ -348,7 +350,13 @@ func (o *observer) attach(entry *session) {
 // The event is a notification: it carries the session, the sequence
 // number, the type and whatever the event holds.
 func (s *server) notifyEvent(entry *session, evt protocol.Event) error {
-	return s.sendNotification(protocol.MethodEvent, evt)
+	if err := s.sendNotification(protocol.MethodEvent, evt); err != nil {
+		return err
+	}
+	if s.viewEnabled() {
+		s.host.Event(entry.id, evt)
+	}
+	return nil
 }
 
 // settledOf reads the outcome of a settled run from an event.
@@ -501,6 +509,13 @@ func (s *server) closeWork(entry *session, source string) error {
 	}
 	// The extension build says goodbye in a way of its own.
 	s.sessionClosed(entry)
+	// The host's view of the session ends with the session's own events.
+	// The session has been closing since step 1, so the host's sends are
+	// refused, and the view line still queued is withdrawn.
+	if s.viewEnabled() {
+		s.host.SessionClosed(entry.id)
+		s.out.retireHint(hintKey{entry: entry, kind: hintView})
+	}
 	// Steps 3 and 4: the waiters are released. The waiter of the run
 	// that settled reads its outcome; the others are told the session
 	// is closed.
