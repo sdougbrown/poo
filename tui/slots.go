@@ -134,7 +134,9 @@ func (r *slotRenderer) fit(segments []protocol.Segment) []protocol.Segment {
 	if r.width <= 0 {
 		return kept
 	}
-	for ansi.StringWidth(plainSegments(kept)) > r.width && len(kept) > 0 {
+	// The last segment is never dropped for width: the line's own truncation
+	// cuts it with a mark, which says what a dropped segment would hide.
+	for ansi.StringWidth(plainSegments(kept)) > r.width && len(kept) > 1 {
 		drop := 0
 		for i := range kept {
 			if kept[i].Priority < kept[drop].Priority {

@@ -514,3 +514,43 @@ func TestAHostUpdatePatchesTheChrome(t *testing.T) {
 		t.Errorf("an old revision replaced the newer one:\n%s", screenText(m))
 	}
 }
+
+// TestTheFrameFitsTheTerminal covers the layout: the chrome the host renders
+// sits where the interface draws it, and the frame is exactly the terminal's,
+// so a narrow terminal never wraps a row into the next one.
+func TestTheFrameFitsTheTerminal(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Slots[slotHeader] = protocol.Slot{Lines: []protocol.Line{{Segments: []protocol.Segment{{Text: " the header "}}}}}
+	snapshot.Slots[slotWidgetsAbove] = protocol.Slot{Lines: []protocol.Line{
+		{Segments: []protocol.Segment{{Text: "above one"}}},
+		{Segments: []protocol.Segment{{Text: "above two"}}},
+	}}
+	snapshot.Slots[slotFooterRight] = protocol.Slot{Lines: []protocol.Line{{Segments: []protocol.Segment{
+		{Text: " a footer segment far wider than the terminal "},
+	}}}}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 40, 12)
+
+	lines := screen(m)
+	if len(lines) != 12 {
+		t.Fatalf("the frame is %d rows, want 12:\n%s", len(lines), strings.Join(lines, "\n|"))
+	}
+	for i, line := range lines {
+		if width(line) > 40 {
+			t.Errorf("row %d is %d cells wide, want at most 40: %q", i, width(line), line)
+		}
+	}
+	joined := strings.Join(lines, "\n")
+	header, above, footer := strings.Index(joined, "the header"), strings.Index(joined, "above one"), strings.Index(joined, "footer segment")
+	if header < 0 || above < 0 || footer < 0 {
+		t.Fatalf("the frame lost a slot:\n%s", joined)
+	}
+	if !(header < above && above < footer) {
+		t.Errorf("the slots are out of order: header %d, above %d, footer %d", header, above, footer)
+	}
+	if !strings.Contains(lines[len(lines)-1], "footer segm") {
+		t.Errorf("the footer is not on the last row:\n%s", joined)
+	}
+}

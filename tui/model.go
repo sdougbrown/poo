@@ -657,9 +657,10 @@ func (m *model) refreshViewport() {
 	m.viewport.GotoBottom()
 }
 
-// bodyHeight is the rows the transcript or the panel gets.
+// bodyHeight is the rows the transcript or the panel gets: what the chrome and
+// the editor leave of the terminal.
 func (m *model) bodyHeight() int {
-	used := len(m.headerLines()) + m.editorHeight() + 1
+	used := len(m.headerLines()) + len(m.aboveLines()) + m.editorHeight() + 1
 	return max(1, m.height-used)
 }
 
@@ -676,6 +677,14 @@ func (m *model) headerLines() []string {
 	return m.renderer.slot(m.view.slots[slotHeader])
 }
 
+// aboveLines draws the strip above the editor.
+func (m *model) aboveLines() []string {
+	if !m.host {
+		return nil
+	}
+	return m.renderer.slot(m.view.slots[slotWidgetsAbove])
+}
+
 // render draws the whole interface.
 func (m *model) render() string {
 	m.renderer.width = m.width
@@ -689,7 +698,7 @@ func (m *model) render() string {
 	} else {
 		rows = append(rows, strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")...)
 	}
-	rows = append(rows, m.renderer.slot(m.view.slots[slotWidgetsAbove])...)
+	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
 	rows = append(rows, m.footerLine())
 
@@ -717,11 +726,13 @@ func (m *model) footerLine() string {
 	if len(rightLines) > 0 {
 		rhs = rightLines[0]
 	}
-	gap := m.width - width(lhs) - width(rhs)
-	if gap < 1 {
-		gap = 1
+	// A footer wider than the terminal gives way on the left: the right slot
+	// carries the chip, which is the part worth the columns.
+	if width(lhs)+width(rhs) >= m.width {
+		lhs = ansi.Truncate(lhs, max(0, m.width-width(rhs)-1), ellipsis)
 	}
-	return lhs + strings.Repeat(" ", gap) + rhs
+	line := lhs + strings.Repeat(" ", max(1, m.width-width(lhs)-width(rhs))) + rhs
+	return ansi.Truncate(line, m.width, ellipsis)
 }
 
 // footerSlots is the chrome the footer draws: the host's when it renders, and
