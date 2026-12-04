@@ -2135,6 +2135,10 @@ func (s *Session) hasDeliverableJobLocked() bool {
 func (s *Session) jobsRunningFor(runID string) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.jobsRunningForLocked(runID)
+}
+
+func (s *Session) jobsRunningForLocked(runID string) []string {
 	var out []string
 	for _, id := range s.jobOrder {
 		job, ok := s.jobs[id]
@@ -2764,25 +2768,34 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 	return ToolResult{Text: b.String()}, nil
 }
 
+// JobWaitAdvice returns the shared model-facing guidance appended to wait
+// and poll refusals while background jobs are running.
+func JobWaitAdvice(runningJobs []string) string {
+	if len(runningJobs) == 1 {
+		id := runningJobs[0]
+		return fmt.Sprintf(
+			"%s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+			EndTurnWaitsText, id, id, id,
+		)
+	}
+	return fmt.Sprintf(
+		"%s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
+		EndTurnWaitsText,
+	)
+}
+
 func (s *Session) clearJobsPollKey() {
 	s.mu.Lock()
 	s.lastJobsPollKey = ""
 	s.mu.Unlock()
 }
 
-// checkJobsPoll refuses consecutive jobs() calls when the running job set
-// has not changed and no other tool call or turn-end wait intervened.
+// checkJobsPoll refuses consecutive jobs() calls when the run's running
+// job set has not changed and no other tool call or turn-end wait intervened.
 func (s *Session) checkJobsPoll(runID string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var running []string
-	for _, id := range s.jobOrder {
-		job, ok := s.jobs[id]
-		if !ok || job.ended {
-			continue
-		}
-		running = append(running, job.id)
-	}
+	running := s.jobsRunningForLocked(runID)
 	if len(running) == 0 {
 		s.lastJobsPollKey = ""
 		return ""
@@ -2794,13 +2807,13 @@ func (s *Session) checkJobsPoll(runID string) string {
 	}
 	if len(running) == 1 {
 		return fmt.Sprintf(
-			"jobs: refused repeated poll while background job %s is still running; nothing has changed since your last jobs call. %s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
-			running[0], EndTurnWaitsText, running[0], running[0], running[0],
+			"jobs: refused repeated poll while background job %s is still running; nothing has changed since your last jobs call. %s",
+			running[0], JobWaitAdvice(running),
 		)
 	}
 	return fmt.Sprintf(
-		"jobs: refused repeated poll while background jobs %s are still running; nothing has changed since your last jobs call. %s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
-		strings.Join(running, ", "), EndTurnWaitsText,
+		"jobs: refused repeated poll while background jobs %s are still running; nothing has changed since your last jobs call. %s",
+		strings.Join(running, ", "), JobWaitAdvice(running),
 	)
 }
 

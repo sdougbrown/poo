@@ -112,3 +112,111 @@ func TestJobsToolAllowsRepeatedCallsWhenNoJobsRunning(t *testing.T) {
 		}
 	}
 }
+
+func TestJobsToolAllowsPollAfterRunningJobSetChanges(t *testing.T) {
+	job1 := pootest.NewJobTool("job1", poo.BackgroundAllowed)
+	job1.SetResult("one done")
+	job2 := pootest.NewJobTool("job2", poo.BackgroundAllowed)
+	job2.SetResult("two done")
+
+	secondPollReady := make(chan struct{})
+	callNum := 0
+	tr := &hookedScriptedTransport{
+		ChatTransport: scripted([]fakeResponse{
+			// Turn 1: start two background jobs (j1 and j2).
+			{calls: []poo.ToolCall{
+				{CallID: "s-1", Name: "job1", Arguments: json.RawMessage(`{"text":"a","background":true}`)},
+				{CallID: "s-2", Name: "job2", Arguments: json.RawMessage(`{"text":"b","background":true}`)},
+			}},
+			// Turn 2: first jobs() call while both j1 and j2 run.
+			{calls: []poo.ToolCall{{CallID: "j-1", Name: poo.JobsToolName, Arguments: json.RawMessage(`{}`)}}},
+			// Turn 3: second jobs() call after j1 has ended while j2 still runs.
+			{calls: []poo.ToolCall{{CallID: "j-2", Name: poo.JobsToolName, Arguments: json.RawMessage(`{}`)}}},
+			// Turn 4: end turn to wait for j2.
+			{text: "waiting"},
+			// Turn 5: finish after j2 completes.
+			{text: "all done"},
+		}),
+		beforeTurn: func(turn int) {
+			callNum++
+			if callNum == 3 {
+				<-secondPollReady
+			}
+		},
+	}
+
+	sink := &recordingSink{}
+	s := newTestSession(t, poo.Options{
+		Transport:  tr,
+		Tools:      map[string]poo.Tool{"job1": job1, "job2": job2},
+		ToolOrder:  []string{"job1", "job2"},
+		Sink:       sink,
+		SessionID:  "s-jobspoll-change",
+		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	})
+	if _, err := s.Prompt(context.Background(), "start both"); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitFor(t, "first jobs() call recorded", func() bool {
+		for _, rec := range sink.allRecords() {
+			if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == poo.JobsToolName {
+				return true
+			}
+		}
+		return false
+	})
+	job1.Release()
+	waitFor(t, "j1 ended", func() bool {
+		return sink.count("job.ended") >= 1
+	})
+	close(secondPollReady)
+
+	waitFor(t, "second jobs() call recorded", func() bool {
+		n := 0
+		for _, rec := range sink.allRecords() {
+			if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == poo.JobsToolName {
+				n++
+			}
+		}
+		return n >= 2
+	})
+	job2.Release()
+
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("Wait: %v", err)
+	}
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("Reason = %q, want end_turn", res.Reason)
+	}
+
+	var jobResults []*poo.ToolResultRecord
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == poo.JobsToolName {
+			jobResults = append(jobResults, r)
+		}
+	}
+	if len(jobResults) != 2 {
+		t.Fatalf("got %d jobs results, want 2", len(jobResults))
+	}
+	for i, r := range jobResults {
+		if r.Outcome != poo.OutcomeOK {
+			t.Errorf("jobs() call %d outcome = %q, want ok (%q)", i+1, r.Outcome, r.Text)
+		}
+	}
+}
+
+type hookedScriptedTransport struct {
+	poo.ChatTransport
+	beforeTurn func(turn int)
+	turns      int
+}
+
+func (h *hookedScriptedTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+	h.turns++
+	if h.beforeTurn != nil {
+		h.beforeTurn(h.turns)
+	}
+	return h.ChatTransport.Stream(ctx, req)
+}
