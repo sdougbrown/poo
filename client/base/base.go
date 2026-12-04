@@ -4,7 +4,9 @@
 // one is available; the keymap says which key raises which action in which
 // focus scope. Both are data rather than code, so a client in another language
 // reads the same table, and so a plugin extends what the TUI renders from
-// rather than beside it.
+// rather than beside it. The contract's reference page — the conditions each
+// rule reads, the scopes, the versioning — is docs/extending/client-contract.md,
+// linked from the embedder's page in the same directory.
 //
 // The package embeds the files and nothing else, and imports the standard
 // library: the bytes are the contract, and a reader parses them with whatever
@@ -20,7 +22,7 @@ import _ "embed"
 // The one condition the table reads that no state answers is ask_outstanding,
 // which gates the protected intents. Approving or denying a permission ask is a
 // decision only the person in front of the terminal makes, so it is reachable
-// from the client's own ask UI and from nothing a plugin or a bound key names.
+// from the client's own ask UI, and no plugin or key binding can name it.
 //
 // A rule's reason is what a client shows when the intent is unavailable, so the
 // reasons are written as the answer to "why not".

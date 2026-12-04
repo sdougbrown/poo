@@ -61,6 +61,7 @@ const sections = [
       'extending/custom-binary.md',
       'extending/go-client.md',
       'extending/custom-tools-and-prompts.md',
+      'extending/client-contract.md',
       'extending/wire-protocol.md',
       'extending/conformance-and-testing.md',
       'extending/prior-art.md',

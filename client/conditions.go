@@ -4,7 +4,10 @@ import "github.com/sdougbrown/poo/wire/protocol"
 
 // The live-state values the conditions read. The state publishes them as
 // strings, so a client names the ones its rules turn on rather than growing a
-// shared constant for every row the server might publish.
+// shared constant for every row the server might publish. The reasoning
+// modes are the exception: the catalog vocabulary is the wire contract's own
+// (protocol names it beside the models/list result the client decodes), so
+// the conditions read protocol's constants and no private copies exist.
 const (
 	// admissionOpen is the admission of a session that accepts a prompt.
 	admissionOpen = "open"
@@ -13,10 +16,6 @@ const (
 	// jobStatusRunning is the status of a job that has not ended. A job's row
 	// stays after the job ends, so the status is what says the job still runs.
 	jobStatusRunning = "running"
-	// reasoningModeNone is how a model with no reasoning control is named.
-	reasoningModeNone = "none"
-	// reasoningModeToggle is how a model whose reasoning is a switch is named.
-	reasoningModeToggle = "toggle"
 )
 
 // ConditionAskOutstanding is the condition a client supplies itself: the
@@ -61,10 +60,10 @@ func Conditions(state State) map[string]any {
 		"jobs_running": hasRunningJob(state.Jobs),
 		// The level is set on a model that controls its reasoning; a model
 		// with no control has none to set.
-		"reasoning_settable": model.ReasoningMode != "" && model.ReasoningMode != reasoningModeNone,
+		"reasoning_settable": model.ReasoningMode != "" && model.ReasoningMode != protocol.ReasoningModeNone,
 		// Cycling climbs the levels the model declares, and a switch climbs
 		// its own two states.
-		"reasoning_cyclable": len(model.ReasoningLevels) > 0 || model.ReasoningMode == reasoningModeToggle,
+		"reasoning_cyclable": len(model.ReasoningLevels) > 0 || model.ReasoningMode == protocol.ReasoningModeToggle,
 		// The levels are the catalog's, not the snapshot's: a fitted snapshot
 		// drops the model's level list, and the listing the client took once
 		// still holds it.
