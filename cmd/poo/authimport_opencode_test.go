@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/poo/provider/auth"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -140,6 +142,23 @@ func TestTheAuthImportPrefersPiOverOpencode(t *testing.T) {
 		if !strings.Contains(string(stored), want) {
 			t.Errorf("poo's file is\n%s\nwant it to hold pi's credential", stored)
 		}
+	}
+}
+
+// TestEveryFormatNamesItsOwner covers the report's owner: every shape the
+// store reads is reported under the harness it belongs to, so a format added
+// to the store is one the report names without a second list to keep in step.
+func TestEveryFormatNamesItsOwner(t *testing.T) {
+	for _, format := range []string{
+		auth.FormatPoo, auth.FormatPi, auth.FormatCodex,
+		auth.FormatOpencode, auth.FormatOpencodeDB,
+	} {
+		if owner := credentialOwnerOf(format); owner == "" {
+			t.Errorf("the %s shape names no owner in the report", format)
+		}
+	}
+	if owner := credentialOwnerOf("a-shape-nobody-named"); owner != "a-shape-nobody-named" {
+		t.Errorf("an unnamed shape reported as %q, want its own name", owner)
 	}
 }
 

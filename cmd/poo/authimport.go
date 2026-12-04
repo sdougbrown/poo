@@ -207,17 +207,25 @@ func readSourceCredential(path string) (auth.Credential, string, error) {
 	if err != nil {
 		return auth.Credential{}, "", err
 	}
-	return entry, credentialOwner[format], nil
+	return entry, credentialOwnerOf(format), nil
 }
 
-// credentialOwner is the harness a credential file's shape belongs to, as the
-// report names it.
+// credentialOwner is the rename a credential file's shape takes in the
+// report, where the shape's own name does not say its harness. A shape
+// whose name says its harness is reported under that name, so a format
+// added later is one the report names without a second list to keep in
+// step.
 var credentialOwner = map[string]string{
-	auth.FormatPoo:        "poo",
-	auth.FormatPi:         "pi",
 	auth.FormatCodex:      "the Codex CLI",
-	auth.FormatOpencode:   "opencode",
 	auth.FormatOpencodeDB: "opencode",
+}
+
+// credentialOwnerOf is the harness a shape belongs to, as the report names it.
+func credentialOwnerOf(format string) string {
+	if owner, renamed := credentialOwner[format]; renamed {
+		return owner
+	}
+	return format
 }
 
 // sameFile reports whether two paths name one file.
