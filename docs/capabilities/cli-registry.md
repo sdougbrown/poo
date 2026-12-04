@@ -67,10 +67,11 @@ Separate-value flag bindings (`style: "space"`) reject values that start with `-
 
 ## Manifest discovery and `cli_registry.defaults`
 
-`poo` loads manifests from two sources, in order:
+`poo` loads manifests from three sources, in order:
 
 1. **Default user directory**: `$XDG_CONFIG_HOME/poo/cli-registry/` (typically `~/.config/poo/cli-registry/`). A missing directory is ignored.
 2. **Configured paths**: `cli_registry.paths` in settings, plus any paths added by `POO_CLI_REGISTRY_PATH` (OS path-list separated) or repeatable `--cli-registry-path` flags on `poo run`, `poo serve`, and `poo prompt`.
+3. **Commands**: `cli_registry.commands`, one bare argv per entry. Each command prints a registry manifest in JSON when the session is built. A non-zero exit, or a manifest that does not load, fails the build and names the command.
 
 Relative paths in `cli_registry.paths` resolve against the working directory; paths starting with `~/` resolve under the home directory. Duplicate tool names across two manifests fail the load and name both files.
 
@@ -79,8 +80,12 @@ cli_registry:
   paths:
     - ./tools/registry
     - ~/shared-manifests/git.json
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
   defaults: true   # default; set false to ignore ~/.config/poo/cli-registry/
 ```
+
+A profile's own `cli_registry_commands` replaces the list. An omitted key inherits the base chain's list, then `cli_registry.commands`; `[]` runs none. See [Manifests Reference](/reference/manifests#commands-as-manifest-sources).
 
 To isolate a project, binary, or test from ambient user manifests, set `cli_registry.defaults: false`. A profile can override that setting with `cli_registry_defaults`:
 

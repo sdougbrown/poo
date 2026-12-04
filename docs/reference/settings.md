@@ -50,6 +50,8 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | `profiles.<name>.feeds` | `string[]` | Inherits base | Feed manifest names this profile requires. Appends to the base profile's list (deduplicated). Unloaded feeds warn and are skipped. |
 | `profiles.<name>.feeds_defaults` | `bool` | Inherits `feeds.defaults` | Overrides whether poo's default `feeds` directory loads for sessions under this profile. |
 | `profiles.<name>.cli_registry_defaults` | `bool` | Inherits `cli_registry.defaults` | Overrides whether poo's default `cli-registry` directory loads for sessions under this profile. |
+| `profiles.<name>.cli_registry_commands` | `string[][]` | Inherits base, then `cli_registry.commands` | Commands whose stdout is this profile's registry manifests. Omitted inherits the nearest base's list, then the top-level one. An explicit `[]` runs none; a list replaces the inherited one whole. |
+| `profiles.<name>.feeds_commands` | `string[][]` | Inherits base, then `feeds.commands` | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
 | `profiles.<name>.prompt_file` | `string` | Empty | File whose text replaces the profile's prompt section. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append_file` | `string` | Empty | File whose text appends to the profile's prompt section. Mutually exclusive with `prompt_append`. Relative paths resolve against the declaring file's directory. |
 | `profiles.<name>.prompt_append` | `string` | Empty | Inline text appended to the profile's prompt section. Mutually exclusive with `prompt_append_file`. |
@@ -485,13 +487,21 @@ Legacy alias: `cliregistry`.
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `cli_registry.paths` | `string[]` | Empty | Registry directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
+| `cli_registry.commands` | `string[][]` | Empty | Commands whose stdout is a registry manifest in JSON, one bare argv per entry, run in order when the session is built. A non-zero exit or an unloadable manifest fails the build and names the command. |
 | `cli_registry.defaults` | `bool` | `true` | Load manifests from poo's default `cli-registry` directory under the user config directory. Set `false` to isolate. |
+
+```yaml
+cli_registry:
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
+```
 
 ### `feeds`
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
+| `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
 
 ### `mcp`

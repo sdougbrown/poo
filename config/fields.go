@@ -144,7 +144,7 @@ func conditionsOf(s *Settings) SettingsConditions {
 	return SettingsConditions{
 		// A roles file can supply a decider for the active profile at build time.
 		HasDecider:     s.Roles["decider"] != "" || s.RolesFile != "",
-		HasCliRegistry: len(s.CLIRegistry.Paths) > 0,
+		HasCliRegistry: len(s.CLIRegistry.Paths) > 0 || len(s.CLIRegistry.Commands) > 0,
 	}
 }
 

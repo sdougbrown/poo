@@ -159,7 +159,18 @@ type Catalog struct {
 // loads, so a call that does not fit its schema is refused before any
 // process is started.
 func Load(paths ...string) (*Catalog, error) {
-	registry, err := cliregistry.Load(paths...)
+	sources := make([]cliregistry.Source, len(paths))
+	for i, path := range paths {
+		sources[i] = cliregistry.Source{Path: path}
+	}
+	return LoadSources(sources...)
+}
+
+// LoadSources reads the registries reachable from sources — on-disk paths
+// or in-memory manifests — and compiles the catalog, applying the same
+// duplicate-name and schema checks across every source.
+func LoadSources(sources ...cliregistry.Source) (*Catalog, error) {
+	registry, err := cliregistry.LoadSources(sources...)
 	if err != nil {
 		return nil, err
 	}

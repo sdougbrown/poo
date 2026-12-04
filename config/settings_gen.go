@@ -12,6 +12,7 @@ import (
 type SettingsFields struct {
 	AuthFile                        *string  "json:\"auth_file,omitempty\""
 	AuthReadonly                    *bool    "json:\"auth_readonly,omitempty\""
+	CliRegistryCommands             []string "json:\"cli_registry.commands,omitempty\""
 	CliRegistryDefaults             *bool    "json:\"cli_registry.defaults,omitempty\""
 	CliRegistryPaths                []string "json:\"cli_registry.paths,omitempty\""
 	ContextHandoffMaxTokens         *float64 "json:\"context.handoff.max_tokens,omitempty\""
@@ -31,6 +32,7 @@ type SettingsFields struct {
 	ContextSummaryMaxTokens         *float64 "json:\"context.summary.max_tokens,omitempty\""
 	ContextSummaryRatio             *float64 "json:\"context.summary.ratio,omitempty\""
 	DeciderTimeoutMs                *float64 "json:\"decider.timeout_ms,omitempty\""
+	FeedsCommands                   []string "json:\"feeds.commands,omitempty\""
 	FeedsDefaults                   *bool    "json:\"feeds.defaults,omitempty\""
 	FeedsPaths                      []string "json:\"feeds.paths,omitempty\""
 	FinishSchemaFile                *string  "json:\"finish.schema_file,omitempty\""
@@ -127,6 +129,7 @@ type SettingsConditions struct {
 type SettingsAvailability struct {
 	AuthFile                        FieldStatus
 	AuthReadonly                    FieldStatus
+	CliRegistryCommands             FieldStatus
 	CliRegistryDefaults             FieldStatus
 	CliRegistryPaths                FieldStatus
 	ContextHandoffMaxTokens         FieldStatus
@@ -146,6 +149,7 @@ type SettingsAvailability struct {
 	ContextSummaryMaxTokens         FieldStatus
 	ContextSummaryRatio             FieldStatus
 	DeciderTimeoutMs                FieldStatus
+	FeedsCommands                   FieldStatus
 	FeedsDefaults                   FieldStatus
 	FeedsPaths                      FieldStatus
 	FinishSchemaFile                FieldStatus
@@ -277,6 +281,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	AuthFileSatisfied := func() bool { v := f.AuthFile; return v != nil && *v != "" }()
 	AuthReadonlyEnabled := true
 	AuthReadonlySatisfied := f.AuthReadonly != nil
+	CliRegistryCommandsEnabled := true
+	CliRegistryCommandsSatisfied := len(f.CliRegistryCommands) > 0
 	CliRegistryDefaultsEnabled := true
 	CliRegistryDefaultsSatisfied := f.CliRegistryDefaults != nil
 	CliRegistryPathsEnabled := true
@@ -315,6 +321,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ContextSummaryRatioSatisfied := f.ContextSummaryRatio != nil
 	DeciderTimeoutMsEnabled := true
 	DeciderTimeoutMsSatisfied := f.DeciderTimeoutMs != nil
+	FeedsCommandsEnabled := true
+	FeedsCommandsSatisfied := len(f.FeedsCommands) > 0
 	FeedsDefaultsEnabled := true
 	FeedsDefaultsSatisfied := f.FeedsDefaults != nil
 	FeedsPathsEnabled := true
@@ -509,6 +517,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  AuthReadonlyEnabled && false,
 			Enabled:   AuthReadonlyEnabled,
 			Satisfied: AuthReadonlySatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		CliRegistryCommands: FieldStatus{
+			Required:  CliRegistryCommandsEnabled && false,
+			Enabled:   CliRegistryCommandsEnabled,
+			Satisfied: CliRegistryCommandsSatisfied,
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
@@ -1039,6 +1069,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 				if !(f.DeciderTimeoutMs != nil && *f.DeciderTimeoutMs >= 1) && "decider.timeout_ms must be at least a millisecond" != "" {
 					reasons = append(reasons, "decider.timeout_ms must be at least a millisecond")
 				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		FeedsCommands: FieldStatus{
+			Required:  FeedsCommandsEnabled && false,
+			Enabled:   FeedsCommandsEnabled,
+			Satisfied: FeedsCommandsSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
 				if reasons == nil {
 					reasons = []string{}
 				}
@@ -3112,6 +3164,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "AuthReadonly":
 		return f.AuthReadonly != nil
+	case "CliRegistryCommands":
+		return len(f.CliRegistryCommands) > 0
 	case "CliRegistryDefaults":
 		return f.CliRegistryDefaults != nil
 	case "CliRegistryPaths":
@@ -3151,6 +3205,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.ContextSummaryRatio != nil
 	case "DeciderTimeoutMs":
 		return f.DeciderTimeoutMs != nil
+	case "FeedsCommands":
+		return len(f.FeedsCommands) > 0
 	case "FeedsDefaults":
 		return f.FeedsDefaults != nil
 	case "FeedsPaths":
@@ -3539,6 +3595,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
+	case "CliRegistryCommands", "cli_registry.commands":
+		found = true
+		status = avail.CliRegistryCommands
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "CliRegistryDefaults", "cli_registry.defaults":
 		found = true
 		status = avail.CliRegistryDefaults
@@ -3670,6 +3732,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* check: decider.timeout_ms must be at least a millisecond")
+	case "FeedsCommands", "feeds.commands":
+		found = true
+		status = avail.FeedsCommands
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "FeedsDefaults", "feeds.defaults":
 		found = true
 		status = avail.FeedsDefaults
