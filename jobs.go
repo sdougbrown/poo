@@ -2186,6 +2186,7 @@ func (s *Session) enterWaiting(run *runState) (waiting, drained bool) {
 	s.raceHook("waiting")
 
 	s.mu.Lock()
+	s.lastJobsPollKey = ""
 	if s.run != run {
 		s.mu.Unlock()
 		// The run is no longer the session's: it is winding down, and
@@ -2736,6 +2737,9 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		}
 		return ToolResult{Text: fmt.Sprintf("The job %s was cancelled.", p.job)}, nil
 	}
+	if refusal := t.session.checkJobsPoll(env.RunID); refusal != "" {
+		return ToolResult{}, InvalidArgsf("%s", refusal)
+	}
 	summaries := t.session.jobSummaries()
 	if len(summaries) == 0 {
 		return ToolResult{Text: "There are no background jobs."}, nil
@@ -2758,6 +2762,46 @@ func (t *JobTool) Call(ctx context.Context, in Prepared, env ToolEnv) (ToolResul
 		fmt.Fprintf(&b, "%s\n", RunningJobsHintText)
 	}
 	return ToolResult{Text: b.String()}, nil
+}
+
+func (s *Session) clearJobsPollKey() {
+	s.mu.Lock()
+	s.lastJobsPollKey = ""
+	s.mu.Unlock()
+}
+
+// checkJobsPoll refuses consecutive jobs() calls when the running job set
+// has not changed and no other tool call or turn-end wait intervened.
+func (s *Session) checkJobsPoll(runID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var running []string
+	for _, id := range s.jobOrder {
+		job, ok := s.jobs[id]
+		if !ok || job.ended {
+			continue
+		}
+		running = append(running, job.id)
+	}
+	if len(running) == 0 {
+		s.lastJobsPollKey = ""
+		return ""
+	}
+	key := runID + ":" + strings.Join(running, ",")
+	if s.lastJobsPollKey != key {
+		s.lastJobsPollKey = key
+		return ""
+	}
+	if len(running) == 1 {
+		return fmt.Sprintf(
+			"jobs: refused repeated poll while background job %s is still running; nothing has changed since your last jobs call. %s: continue independent work, or end your turn and %s's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before %s finishes, subscribe the timer feed with once: true and until_job: %q and end your turn",
+			running[0], EndTurnWaitsText, running[0], running[0], running[0],
+		)
+	}
+	return fmt.Sprintf(
+		"jobs: refused repeated poll while background jobs %s are still running; nothing has changed since your last jobs call. %s: continue independent work, or end your turn and each job's result will arrive automatically and start your next turn. If you have subscribe_feed and need a timed check-in before a job finishes, subscribe the timer feed with once: true and until_job and end your turn",
+		strings.Join(running, ", "), EndTurnWaitsText,
+	)
 }
 
 // jobPrepared is a prepared job-tool call.
