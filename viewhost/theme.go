@@ -64,10 +64,8 @@ func newStaticView(plugins *plugin.Set, forms []string) staticView {
 		}
 	}
 	for _, form := range forms {
-		args, err := json.Marshal(map[string]string{"form": form})
-		if err != nil {
-			panic(fmt.Sprintf("viewhost: the %s form's arguments do not encode: %v", form, err))
-		}
+		// Marshalling a map of strings cannot fail.
+		args, _ := json.Marshal(map[string]string{"form": form})
 		palette = append(palette, protocol.PaletteEntry{ID: "form." + form, Title: formTitles[form], Intent: "form.open", Args: args})
 	}
 	maps.Copy(infos, plugins.Intents())
