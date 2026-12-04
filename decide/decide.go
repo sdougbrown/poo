@@ -106,9 +106,19 @@ type Predicate struct {
 	True string `json:"true"`
 	// False describes what a false answer means.
 	False string `json:"false"`
+
+	// legacy marks a question a record spelled with the retired bool
+	// kind. Its answers were keyed yes and no; the record decode path
+	// reads them by the keys they were written with.
+	legacy bool
 }
 
-func (p Predicate) kindName() string { return "predicate" }
+func (p Predicate) kindName() string {
+	if p.legacy {
+		return "bool"
+	}
+	return "predicate"
+}
 
 func (p Predicate) keys() []string { return []string{"true", "false"} }
 
@@ -257,7 +267,7 @@ func (q Question) MarshalJSON() ([]byte, error) {
 	case nil:
 		w.Kind = ""
 	case Predicate:
-		w.Kind = "predicate"
+		w.Kind = k.kindName()
 		w.True = k.True
 		w.False = k.False
 	case Choice:
@@ -302,7 +312,7 @@ func (q *Question) UnmarshalJSON(data []byte) error {
 	case "":
 		q.Kind = nil
 	case "predicate", "bool":
-		q.Kind = Predicate{True: raw.True, False: raw.False}
+		q.Kind = Predicate{True: raw.True, False: raw.False, legacy: raw.Kind == "bool"}
 	case "choice":
 		choices, err := decodeChoices(raw.Choices, raw.Options)
 		if err != nil {
@@ -416,6 +426,19 @@ func (q Question) Keys() []string {
 		return nil
 	}
 	return q.Kind.keys()
+}
+
+// IsLegacyBool reports whether the question was spelled with the
+// retired bool kind.
+//
+// A record written before the vocabulary followed OpenAI's Decisions
+// spec answers its bool questions with yes and no. The question decode
+// reads the retired kind as a predicate; this reports that reading, so
+// the record decode path can read the answers by the keys they were
+// written with.
+func (q Question) IsLegacyBool() bool {
+	p, ok := q.Kind.(Predicate)
+	return ok && p.legacy
 }
 
 // Answer is one decision model's reply.
