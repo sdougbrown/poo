@@ -2,13 +2,19 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	pooexec "github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/hook"
 )
 
 // TestTheStockServeServesViews covers the link: the stock binary announces
@@ -134,3 +140,38 @@ func TestTheStockServeServesViews(t *testing.T) {
 		t.Errorf("prompt.submit is not available on an idle session: %s", opened)
 	}
 }
+
+// TestARepositoryReadTooLargeFailsThePoll covers the capture's cap: a
+// worktree whose status listing goes past it fails the read instead of
+// pulling the listing's bytes into the serve process, and the host shows no
+// repository for that poll.
+func TestARepositoryReadTooLargeFailsThePoll(t *testing.T) {
+	run := gitRunner(hook.ProbeEnv{Executor: bigExecutor{}})
+	out, err := run(context.Background(), "/repo", []string{"git", "status", "--porcelain=v2", "--branch"})
+	if err == nil {
+		t.Fatalf("the oversized read succeeded with %d bytes", len(out))
+	}
+}
+
+// bigExecutor is an executor whose command writes well past the
+// repository read's cap.
+type bigExecutor struct{}
+
+func (bigExecutor) Name() string { return "big" }
+
+func (bigExecutor) Start(ctx context.Context, command pooexec.Command, out io.Writer) (pooexec.Process, error) {
+	chunk := bytes.Repeat([]byte("1 "), 64<<10)
+	for i := 0; i < 4; i++ {
+		if _, err := out.Write(chunk); err != nil {
+			return nil, err
+		}
+	}
+	return doneProcess{}, nil
+}
+
+// doneProcess is a process that exited cleanly.
+type doneProcess struct{}
+
+func (doneProcess) Wait() (int, error) { return 0, nil }
+func (doneProcess) Kill()              {}
+func (doneProcess) Stopped() bool      { return false }
