@@ -62,6 +62,28 @@ func take(t *testing.T, conn *Conn, session string) protocol.ViewUpdate {
 	return update
 }
 
+// TestTheFirstUpdateIsAcceptedWhateverItNumbers covers a host whose first
+// update names generation zero at revision zero: there is nothing older to
+// compare it against, so the connection accepts it rather than reading it as
+// a duplicate of nothing.
+func TestTheFirstUpdateIsAcceptedWhateverItNumbers(t *testing.T) {
+	h, conn := startView(t)
+	feedView(t, h, protocol.ViewUpdate{SessionID: "s", View: 0, Rev: 0, Full: true,
+		Slots: map[string]protocol.Slot{"footer.left": slot("hello")}})
+	settle(t, h, conn)
+	if got := slotText(take(t, conn, "s").Slots["footer.left"]); got != "hello" {
+		t.Errorf("the first update's slot read back as %q, want hello", got)
+	}
+	// A second update at the same numbers stays a duplicate: the first one
+	// was accepted, so the comparison now has something to compare against.
+	feedView(t, h, protocol.ViewUpdate{SessionID: "s", View: 0, Rev: 0, Full: true,
+		Slots: map[string]protocol.Slot{"footer.left": slot("stale")}})
+	settle(t, h, conn)
+	if _, ok := conn.TakeView("s"); ok {
+		t.Error("a duplicate of the accepted update was offered again")
+	}
+}
+
 // TestViewUpdatesForTwoSessionsSurviveABlockedConsumer covers a consumer that
 // stops reading while two sessions' views change: the connection stays whole,
 // and each session's latest view is there when the consumer comes back.

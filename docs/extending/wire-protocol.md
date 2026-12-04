@@ -126,7 +126,7 @@ The server tells the host about each session it registers, by create or load, be
 
 The host reaches the server through its `ViewConn`:
 
-- `Dispatch` runs a method through the server's own dispatch. It refuses `session/create`, `session/load` and the `view/*` methods.
+- `Dispatch` runs a method through the server's own dispatch. It refuses `poo/initialize`, `session/create`, `session/load` and the `view/*` methods.
 - `SendView` queues an update and reports `SendQueued`, `SendCongested` or `SendClosed`. It never fails the connection.
 - `OnDrain` registers the callback that names each session to resend once the queue drains.
 

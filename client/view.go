@@ -49,6 +49,10 @@ type views struct {
 
 // viewSession is what the connection holds for one session's view.
 type viewSession struct {
+	// seen says whether an update was ever accepted: the first one always
+	// is, whatever generation or revision it names, since there is nothing
+	// older to compare it against.
+	seen bool
 	// view and rev are the newest generation and revision the reader
 	// accepted. An update not newer than them is one the consumer has
 	// already been offered, in what it took or in what is pending.
@@ -80,9 +84,13 @@ func (v *views) add(update protocol.ViewUpdate) {
 		s = &viewSession{}
 		v.sessions[update.SessionID] = s
 	}
-	if update.View < s.view || (update.View == s.view && update.Rev <= s.rev) {
+	// The first update for a session is always accepted — there is nothing
+	// older to compare it against, and a host numbering generations from
+	// zero still reaches the client.
+	if s.seen && (update.View < s.view || (update.View == s.view && update.Rev <= s.rev)) {
 		return
 	}
+	s.seen = true
 	s.view, s.rev = update.View, update.Rev
 	if s.pending == nil {
 		s.pending = &update
