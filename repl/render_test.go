@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/chubin/vt10x"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -114,7 +115,7 @@ func TestTheSettleNamesTheAccounting(t *testing.T) {
 	r.settle("end_turn", 3, 12300, 1100, "")
 
 	rendered := out.String()
-	for _, want := range []string{"end_turn", "3 turn(s)", "12.3k in", "1.1k out"} {
+	for _, want := range []string{"end_turn", "3 turn(s)", "12k in", "1.1k out"} {
 		if !strings.Contains(rendered, want) {
 			t.Errorf("the settle lacks %q:\n%s", want, rendered)
 		}
@@ -169,8 +170,9 @@ func TestTheTranscriptMirrorsWhatWasWritten(t *testing.T) {
 	}
 }
 
-// TestShortTokensReadsTheStatuslineWay covers the token counts.
-func TestShortTokensReadsTheStatuslineWay(t *testing.T) {
+// TestTheClientTokensFormatTheCounts covers the token counts the
+// statusline reads.
+func TestTheClientTokensFormatTheCounts(t *testing.T) {
 	for _, tc := range []struct {
 		n    int
 		want string
@@ -178,17 +180,19 @@ func TestShortTokensReadsTheStatuslineWay(t *testing.T) {
 		{0, "0"},
 		{999, "999"},
 		{1000, "1.0k"},
-		{12300, "12.3k"},
-		// The unit follows the number as it is written: 999_949 is
-		// still 999.9k, and one token more rounds to a whole megabyte.
-		{999_949, "999.9k"},
-		{999_950, "1.0M"},
+		// One decimal into the ten-thousands, whole thousands above:
+		// the width the footer and the statusline have room for.
+		{12300, "12k"},
+		{999_949, "999k"},
+		{999_950, "999k"},
 		{1_000_000, "1.0M"},
 		{1_234_567, "1.2M"},
+		// The counters accumulate past ten million in long sessions.
+		{12_345_678, "12M"},
 		{-1, "?"},
 	} {
-		if got := shortTokens(tc.n); got != tc.want {
-			t.Errorf("shortTokens(%d) = %q, want %q", tc.n, got, tc.want)
+		if got := client.Tokens(tc.n); got != tc.want {
+			t.Errorf("client.Tokens(%d) = %q, want %q", tc.n, got, tc.want)
 		}
 	}
 }

@@ -115,16 +115,16 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 		Rev:    7,
 	}
 
-	gotBytes, err := json.Marshal(liveStateOf(src))
+	gotBytes, err := json.Marshal(LiveStateOf(src))
 	if err != nil {
-		t.Fatalf("marshaling liveStateOf(src): %v", err)
+		t.Fatalf("marshaling LiveStateOf(src): %v", err)
 	}
 	wantBytes, err := json.Marshal(src)
 	if err != nil {
 		t.Fatalf("marshaling core LiveState: %v", err)
 	}
 	if string(gotBytes) != string(wantBytes) {
-		t.Fatalf("liveStateOf JSON differs from core LiveState JSON:\ngot:  %s\nwant: %s",
+		t.Fatalf("LiveStateOf JSON differs from core LiveState JSON:\ngot:  %s\nwant: %s",
 			string(gotBytes), string(wantBytes))
 	}
 }

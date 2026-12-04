@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/decide"
 	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/hook"
 	"github.com/sdougbrown/poo/perm"
 	"github.com/sdougbrown/poo/profile"
 	"github.com/sdougbrown/poo/session"
@@ -405,6 +406,11 @@ func (f *Server) Capabilities() protocol.Capabilities {
 		LiveState: true,
 	}
 }
+
+// ProbeEnv is where a command the binary runs on a session's behalf runs
+// under the settings' own runtime: its executor, and the environment a tool's
+// child gets. A view host reads a session's repository there.
+func (f *Server) ProbeEnv() hook.ProbeEnv { return f.runtime.ProbeEnv() }
 
 // feeds reports whether the binary runs the feeds its settings name.
 //

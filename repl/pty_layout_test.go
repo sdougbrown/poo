@@ -188,7 +188,7 @@ func TestTheInputHoldsTheBottomRowThroughARun(t *testing.T) {
 	// session opened with, and the window the run's usage filled.
 	rows := strings.Split(term.screen(), "\n")
 	last := rows[len(rows)-1]
-	if !strings.Contains(last, "gemma4") || !strings.Contains(last, "ctx ") || !strings.Contains(last, "/262.1k") {
+	if !strings.Contains(last, "gemma4") || !strings.Contains(last, "ctx ") || !strings.Contains(last, "/262k") {
 		t.Errorf("the footer's statusline lacks the model and the fill: %q", last)
 	}
 
@@ -286,7 +286,7 @@ func TestAModelSwitchPaintsTheFooterStatusline(t *testing.T) {
 	// that kept the old name, window, or level would read them here.
 	rows := strings.Split(term.screen(), "\n")
 	last := rows[len(rows)-1]
-	if !strings.Contains(last, "qwen") || !strings.Contains(last, "/131.1k") || !strings.Contains(last, "🧠 off") {
+	if !strings.Contains(last, "qwen") || !strings.Contains(last, "/131k") || !strings.Contains(last, "🧠 off") {
 		t.Errorf("the footer's statusline does not name qwen beside its window and level: %q", last)
 	}
 
@@ -321,7 +321,7 @@ func TestAModelSwitchTheCatalogCannotDescribeKeepsTheWindow(t *testing.T) {
 
 	rows := strings.Split(term.screen(), "\n")
 	last := rows[len(rows)-1]
-	if !strings.Contains(last, "hidden") || !strings.Contains(last, "/262.1k") {
+	if !strings.Contains(last, "hidden") || !strings.Contains(last, "/262k") {
 		t.Errorf("the footer's statusline does not name hidden beside the kept window: %q", last)
 	}
 

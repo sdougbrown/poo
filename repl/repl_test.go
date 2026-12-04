@@ -302,7 +302,7 @@ func (s *fakeServer) waitCancels(t *testing.T, want int) []string {
 func TestUsageUpdatesTheStatus(t *testing.T) {
 	m := &machine{status: &status{promptLimit: 262144}}
 	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "r1", "input_tokens": 12300}}, "r1", &runState{})
-	if line := m.status.line(); !strings.Contains(line, "ctx 12.3k/262.1k") {
+	if line := m.status.line(); !strings.Contains(line, "ctx 12k/262k") {
 		t.Fatalf("the statusline lacks the run's usage: %s", line)
 	}
 }
@@ -323,7 +323,7 @@ func TestTheSettleDoesNotStealTheStatusline(t *testing.T) {
 				"usage": map[string]any{"input_tokens": 20300, "output_tokens": 1100},
 			}},
 	}, "r1", &runState{})
-	if line := m.status.line(); !strings.Contains(line, "ctx 12.3k/262.1k") {
+	if line := m.status.line(); !strings.Contains(line, "ctx 12k/262k") {
 		t.Errorf("the statusline does not hold the last request's fill: %s", line)
 	}
 }
@@ -336,7 +336,7 @@ func TestAnotherRunsUsageLeavesTheStatuslineAlone(t *testing.T) {
 	m := &machine{status: &status{promptLimit: 262144}, r: newRenderer(&out)}
 	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "r1", "input_tokens": 12300}}, "r1", &runState{})
 	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "job-7", "input_tokens": 99000}}, "r1", &runState{})
-	if line := m.status.line(); !strings.Contains(line, "ctx 12.3k/262.1k") {
+	if line := m.status.line(); !strings.Contains(line, "ctx 12k/262k") {
 		t.Errorf("another run's request took the statusline: %s", line)
 	}
 }
@@ -368,8 +368,8 @@ func TestARunRendersTheReplyTheToolsAndTheSettle(t *testing.T) {
 		"2 turn(s)",
 		// The settle's input side, from the fake's 20300-token run
 		// total: feeding it the last request's 12300 instead would
-		// print "12.3k in".
-		"20.3k in",
+		// print "12k in".
+		"20k in",
 		// The settle's output side, from the fake's 1100 output tokens:
 		// a regression in decoding them would print "0 out".
 		"1.1k out",
@@ -898,7 +898,7 @@ func TestAModelSwitchTakesTheNewModelAndItsWindow(t *testing.T) {
 	// kept the old model's name or window would read them here.
 	found := false
 	for _, line := range strings.Split(ansi.Strip(out), "\n") {
-		if strings.Contains(line, "ctx 12.3k/131.1k") && strings.Contains(line, "qwen") {
+		if strings.Contains(line, "ctx 12k/131k") && strings.Contains(line, "qwen") {
 			found = true
 		}
 	}
@@ -923,7 +923,7 @@ func TestTheStatuslineBoundsTheFillByTheInputCap(t *testing.T) {
 	}}
 	out, _ := startReplServer(t, "say hi\n/quit\n", server)
 
-	if line := ansi.Strip(out); !strings.Contains(line, "ctx 12.3k/272.0k") {
+	if line := ansi.Strip(out); !strings.Contains(line, "ctx 12k/272k") {
 		t.Errorf("the statusline does not bound the fill by the 272000-token input cap:\n%s", out)
 	}
 }

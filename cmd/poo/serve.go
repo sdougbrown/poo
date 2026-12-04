@@ -106,6 +106,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		In:      os.Stdin,
 		Out:     stdout,
 		Factory: srv,
+		View:    linkedView(srv),
 		Build: protocol.Build{
 			Name:       "poo",
 			Version:    buildVersion().String(),

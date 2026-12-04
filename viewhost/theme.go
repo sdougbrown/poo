@@ -1,0 +1,63 @@
+package viewhost
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// baseTheme is the token set every view starts from, read from the base
+// data client/base holds, so the host's chrome and every client's fallback
+// paint from one table.
+func baseTheme() []base.ThemeToken {
+	return base.Theme()
+}
+
+// staticView is what every view of a connection shares and nothing in a
+// session changes: the theme, the keymap, the intents and the palette.
+type staticView struct {
+	table   *intentTable
+	theme   protocol.Theme
+	keymap  []protocol.KeyBinding
+	intents map[string]protocol.IntentInfo
+	palette []protocol.PaletteEntry
+}
+
+// newStaticView builds the shared parts from the base data.
+func newStaticView() staticView {
+	table := newIntentTable()
+	theme := protocol.Theme{Tokens: make(map[string]protocol.ThemeToken, len(baseTheme()))}
+	for _, token := range baseTheme() {
+		index := token.Index
+		theme.Tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
+	}
+	var keymap struct {
+		Bindings []protocol.KeyBinding `json:"bindings"`
+	}
+	if err := json.Unmarshal(base.Keymap, &keymap); err != nil {
+		panic(fmt.Sprintf("viewhost: the base keymap does not decode: %v", err))
+	}
+	infos := make(map[string]protocol.IntentInfo, len(intents))
+	var palette []protocol.PaletteEntry
+	for _, id := range table.order {
+		spec, ok := intents[id]
+		if !ok {
+			continue
+		}
+		infos[id] = protocol.IntentInfo{Title: spec.title, Args: spec.args}
+		// The palette offers what a person can run without typing
+		// arguments: the intents that take none.
+		if spec.args == nil {
+			palette = append(palette, protocol.PaletteEntry{ID: id, Title: spec.title, Intent: id})
+		}
+	}
+	return staticView{
+		table:   table,
+		theme:   theme,
+		keymap:  keymap.Bindings,
+		intents: infos,
+		palette: palette,
+	}
+}

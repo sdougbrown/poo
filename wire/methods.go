@@ -416,7 +416,7 @@ func (s *server) sessionLiveState(req protocol.Request) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
-	state, ok := liveStateOf(entry.sess.LiveState()).Fit(s.liveStateBudget(req.ID, entry.opening))
+	state, ok := LiveStateOf(entry.sess.LiveState()).Fit(s.liveStateBudget(req.ID, entry.opening))
 	if !ok {
 		// The refusal does not name the session: an identifier is never cut,
 		// and an error that echoed it would not fit the line either.

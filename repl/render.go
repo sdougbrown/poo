@@ -17,6 +17,7 @@ import (
 	goldmarktext "github.com/yuin/goldmark/text"
 	"golang.org/x/term"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -1042,7 +1043,7 @@ func (r *renderer) previewContentWidth() int {
 // warning under the line, because the line alone reads as a stall.
 func (r *renderer) settle(reason string, turns int, input, output int, text string) {
 	line := ansiDim + fmt.Sprintf("✓ %s · %d turn(s) · %s in · %s out",
-		reason, turns, shortTokens(input), shortTokens(output)) + ansiReset
+		reason, turns, client.Tokens(input), client.Tokens(output)) + ansiReset
 	r.write(line + "\n")
 	if reason == protocol.ReasonOutputTruncated && text != "" {
 		r.warning(text)
@@ -1080,22 +1081,4 @@ func firstLine(s string) string {
 		return s[:i]
 	}
 	return s
-}
-
-// shortTokens renders a token count the statusline's way: thousands
-// get one decimal, everything else stays whole.
-//
-// A count that would round to 1000.0k reads as a whole megabyte
-// instead: the unit follows the number the reader sees.
-func shortTokens(n int) string {
-	switch {
-	case n >= 999_950:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1_000)
-	case n >= 0:
-		return fmt.Sprintf("%d", n)
-	default:
-		return "?"
-	}
 }

@@ -107,16 +107,25 @@ func hasBackgroundableCall(calls map[string]protocol.LiveCall) bool {
 	return false
 }
 
-// hasRunningJob reports a job or feed row that is still alive: running is a
-// job under way, restarting is a feed between attempts, and suspended is a
-// feed its filter stopped. A held row is a result the model has not read —
-// the work is done, so there is nothing left to cancel.
+// hasRunningJob reports a job or feed row that is still alive.
 func hasRunningJob(jobs map[string]protocol.LiveJob) bool {
 	for _, job := range jobs {
-		switch job.Status {
-		case jobStatusRunning, jobStatusRestarting, jobStatusSuspended:
+		if JobAlive(job) {
 			return true
 		}
+	}
+	return false
+}
+
+// JobAlive reports a job or feed row whose work is still alive, the rows a
+// cancel still reaches: running is a job under way, restarting is a feed
+// between attempts, and suspended is a feed its filter stopped. A held row is
+// a result the model has not read — the work is done, so there is nothing left
+// to cancel.
+func JobAlive(job protocol.LiveJob) bool {
+	switch job.Status {
+	case jobStatusRunning, jobStatusRestarting, jobStatusSuspended:
+		return true
 	}
 	return false
 }

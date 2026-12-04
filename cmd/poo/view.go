@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+
+	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/viewhost"
+	"github.com/sdougbrown/poo/wire"
+)
+
+// linkedView returns the view host `poo serve` links, or nil when the
+// factory publishes no live state: the host renders from a session's live
+// state, so a server without it has no view to serve.
+func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
+	if !srv.Capabilities().LiveState {
+		return nil
+	}
+	return viewhost.New(viewhost.Options{Git: gitRunner(srv.ProbeEnv())})
+}
+
+// maxGitOutputBytes is the most output a repository read may fill: a status
+// listing that large is past what a footer names, and the read repeats on
+// its interval, so a worktree's size does not dictate memory the serve
+// process holds. A read that goes past the cap fails, and the host shows no
+// repository until a poll fits.
+const maxGitOutputBytes = 256 << 10
+
+// gitCapture collects a repository read's output up to the cap. It never
+// fails a write: the executor keeps writing whatever the sink takes, and a
+// sink that returned an error would leave the process blocked with its
+// output half-read. The bytes past the cap are dropped.
+type gitCapture struct {
+	buf  bytes.Buffer
+	over bool
+}
+
+func (b *gitCapture) Write(p []byte) (int, error) {
+	n := len(p)
+	left := maxGitOutputBytes - b.buf.Len()
+	if left >= n {
+		b.buf.Write(p)
+		return n, nil
+	}
+	if left > 0 {
+		b.buf.Write(p[:left])
+	}
+	b.over = true
+	return n, nil
+}
+
+// gitRunner runs the view host's repository reads where a session's own
+// commands run: on the settings' executor, with the environment a tool's
+// child gets. A binary that links no executor reads no repository.
+func gitRunner(probes hook.ProbeEnv) viewhost.GitRunner {
+	if probes.Executor == nil {
+		return nil
+	}
+	return func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		out := &gitCapture{}
+		proc, err := probes.Executor.Start(ctx, exec.Command{Argv: argv, Dir: dir, Env: probes.Env, Stderr: io.Discard}, out)
+		if err != nil {
+			return nil, err
+		}
+		code, err := proc.Wait()
+		if err != nil {
+			return nil, err
+		}
+		if code != 0 {
+			return nil, fmt.Errorf("%s exited with %d", argv[0], code)
+		}
+		if out.over {
+			return nil, fmt.Errorf("git: the output went past its %d-byte cap", maxGitOutputBytes)
+		}
+		return out.buf.Bytes(), nil
+	}
+}

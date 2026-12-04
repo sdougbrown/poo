@@ -22,7 +22,7 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 
 	deps := listDeps(t, root, "./wire/conformance/testdata/readonly")
 
-	for _, excluded := range []string{"tool/bash", "tool/edit", "tool/cliregistry", "tool/codemode", "tool/fetch", "codemode/starlark", "codemode/quickjs", "exec/bwrap", "mcp", "tool/callmcp"} {
+	for _, excluded := range []string{"tool/bash", "tool/edit", "tool/cliregistry", "tool/codemode", "tool/fetch", "codemode/starlark", "codemode/quickjs", "exec/bwrap", "mcp", "tool/callmcp", "viewhost", "tui"} {
 		if slices.Contains(deps, modulePath+"/"+excluded) {
 			t.Errorf("the read-only binary links %s", modulePath+"/"+excluded)
 		}
@@ -33,6 +33,19 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 	// never asked for one.
 	for _, dep := range deps {
 		if strings.HasPrefix(dep, "github.com/modelcontextprotocol/go-sdk") {
+			t.Errorf("the read-only binary links %s", dep)
+		}
+	}
+	// The view surface is the stock binary's choice: a binary that links
+	// no view host and no TUI links none of the terminal toolkit either.
+	// The toolkit's modules live under both roots — the v2 interfaces on
+	// charm.land, the shared text and terminal pieces on
+	// github.com/charmbracelet — and the repl's renderer needs the second
+	// root, so a leak of either lands here. The umpire evaluator is not
+	// on this list, because the cli registry the read-only binary
+	// composes links it for its own schemas.
+	for _, dep := range deps {
+		if strings.HasPrefix(dep, "charm.land/") || strings.HasPrefix(dep, "github.com/charmbracelet/") {
 			t.Errorf("the read-only binary links %s", dep)
 		}
 	}

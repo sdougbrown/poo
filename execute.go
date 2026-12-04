@@ -310,6 +310,20 @@ func (s *Session) nextHandle() string {
 	return fmt.Sprintf("r%d", s.handleSeq)
 }
 
+// NewestHandle is the newest of the tool-call handles: handles number in
+// call order, so the newest is the longest and, among equals, the greatest
+// — one order, held here beside the format that gives it meaning, for the
+// readers of the live state's calls that pick a call as the latest.
+func NewestHandle(handles []string) string {
+	newest := ""
+	for _, handle := range handles {
+		if len(handle) > len(newest) || (len(handle) == len(newest) && handle > newest) {
+			newest = handle
+		}
+	}
+	return newest
+}
+
 // planCalls turns a turn's calls into the plan the core runs.
 //
 // A call in a truncated response is complete only when its arguments

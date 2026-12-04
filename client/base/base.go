@@ -13,7 +13,12 @@
 // umpire implementation its language has.
 package base
 
-import _ "embed"
+import (
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"slices"
+)
 
 // Intents is the intent table: an umpire availability schema whose fields are
 // the intents and whose rules gate them on the conditions client.Conditions
@@ -45,3 +50,32 @@ var Intents []byte
 //
 //go:embed keymap.json
 var Keymap []byte
+
+// ThemeToken is one color of the base theme, named for the role it paints,
+// in both forms a terminal can take: a 256-color index and an RGB value. A
+// client renders the RGB on a truecolor terminal and the index otherwise.
+type ThemeToken struct {
+	Name  string `json:"name"`
+	Index uint8  `json:"index"`
+	RGB   string `json:"rgb"`
+}
+
+// Theme is the base theme: the token set every view starts from. A host's
+// theme replaces this one token by token, so the names here are the names a
+// host's table uses.
+//
+//go:embed theme.json
+var themeJSON []byte
+
+var themeTable = func() []ThemeToken {
+	var tokens []ThemeToken
+	if err := json.Unmarshal(themeJSON, &tokens); err != nil {
+		panic(fmt.Sprintf("base: the theme table does not decode: %v", err))
+	}
+	return tokens
+}()
+
+// Theme reads the base theme's tokens.
+func Theme() []ThemeToken {
+	return slices.Clone(themeTable)
+}

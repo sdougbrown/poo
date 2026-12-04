@@ -18,7 +18,7 @@ func TestTheStatuslineNamesWhatTheSessionKnows(t *testing.T) {
 	s.setPromptLimit(262144)
 
 	line := s.line()
-	for _, want := range []string{"⌂ poo", "⎇ main", "gemma4", "🧠 low", "ctx 12.3k/262.1k"} {
+	for _, want := range []string{"⌂ poo", "⎇ main", "gemma4", "🧠 low", "ctx 12k/262k"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("the statusline lacks %q:\n%s", want, line)
 		}
@@ -59,15 +59,15 @@ func TestALimitSwitchClearsTheLimitItDoesNotKnow(t *testing.T) {
 	s.setPromptLimit(0)
 
 	line := s.line()
-	if strings.Contains(line, "/262.1k") {
+	if strings.Contains(line, "/262k") {
 		t.Errorf("the statusline keeps the last model's prompt limit:\n%s", line)
 	}
-	if !strings.Contains(line, "ctx 12.3k") {
+	if !strings.Contains(line, "ctx 12k") {
 		t.Errorf("the context fill went missing:\n%s", line)
 	}
 
 	s.setPromptLimit(4096)
-	if !strings.Contains(s.line(), "ctx 12.3k/4.1k") {
+	if !strings.Contains(s.line(), "ctx 12k/4.1k") {
 		t.Errorf("the statusline misses the new prompt limit:\n%s", s.line())
 	}
 }

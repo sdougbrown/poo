@@ -130,6 +130,15 @@ The host reaches the server through its `ViewConn`:
 - `SendView` queues an update and reports `SendQueued`, `SendCongested` or `SendClosed`. It never fails the connection.
 - `OnDrain` registers the callback that names each session to resend once the queue drains.
 
+### The stock view host
+
+`poo serve` links the `viewhost` package whenever its factory publishes `live_state`. The host renders each session from that session's live state, plus a git status of its working directory and the connection's `models/list` catalog. The `state` it sends is that assembled client state.
+
+- **Chrome:** `footer.left` shows the directory, the branch with its worktree markers, and the chat model with its reasoning level. `footer.right` shows a job chip, the token usage, the cache rate, and the context fill. The job chip takes the `warn` tone while a feed restarts or has faulted. An estimated context count is marked `~` and set in italics.
+- **Intents:** availability comes from the base intent table over `client.Conditions`. The host leaves `ask.allow` and `ask.deny` to the client and refuses them with `protected_intent`. Each intent decodes its own arguments strictly. The host builds the routed params from the view's session and current run, so an extra field is refused with `view_args_invalid`.
+- **Git:** while a view is open, the host runs `git status --porcelain=v2 --branch` every 4 seconds and after each turn and run ends. It uses the settings' executor and the environment a tool's child gets, with a 2-second timeout.
+- **Delivery:** updates are coalesced to one per 33 ms per view. A slot over 16 KiB is left empty and named in `diagnostics`. An update over 256 KiB carries the state's fitted summary form and a diagnostic.
+
 ## Server notifications and requests
 
 ### Event notifications (`event`)
