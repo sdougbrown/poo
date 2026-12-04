@@ -305,13 +305,13 @@ poo auth refresh --force
 
 ### `poo auth import pi`
 
-Copy the OpenAI Codex credential from pi's `auth.json` into poo's credential file. Because OAuth refresh rotates the refresh token, only one tool can keep the imported credential alive after the first refresh. Does not modify pi's file.
+Copy the OpenAI Codex credential from another harness's file into poo's credential file. Because OAuth refresh rotates the refresh token, only one tool can keep the imported credential alive after the first refresh. Does not modify the file read from.
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
-| `--from` | string | `pi_auth_file`, then `~/.pi/agent/auth.json` | Source `auth.json` file to copy from. |
+| `--from` | string | `pi_auth_file`, then `~/.pi/agent/auth.json`, then OpenCode's stores in its data directory | Source credential file to copy from. |
 | `--force` | bool | `false` | Replace an existing credential in poo's file without asking. |
 
 ```bash

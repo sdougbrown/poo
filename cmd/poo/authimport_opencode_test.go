@@ -1,0 +1,112 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// opencodeAccess is a JWT whose exp claim names the given moment, and whose
+// account claim names the ChatGPT account — the token opencode's ChatGPT-plan
+// grant carries.
+func opencodeAccess(exp time.Time) string {
+	claims, err := json.Marshal(map[string]any{
+		"exp":                         float64(exp.Unix()),
+		"https://api.openai.com/auth": map[string]any{"chatgpt_account_id": "acct-opencode"},
+	})
+	if err != nil {
+		panic(err)
+	}
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"RS256","typ":"JWT"}`))
+	return header + "." + base64.RawURLEncoding.EncodeToString(claims) + ".signature"
+}
+
+// anOpencodeStore builds opencode 2.x's store at path: a SQLite database whose
+// credential table holds the ChatGPT-plan grant opencode keeps under its
+// "openai" integration.
+func anOpencodeStore(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("creating opencode's data directory: %v", err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("opening the database: %v", err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`create table credential (
+		id text primary key,
+		integration_id text,
+		label text not null,
+		value text not null,
+		connector_id text,
+		method_id text,
+		active integer,
+		time_created integer not null,
+		time_updated integer not null
+	)`)
+	if err != nil {
+		t.Fatalf("creating the credential table: %v", err)
+	}
+	value, err := json.Marshal(map[string]any{
+		"type":     "oauth",
+		"methodID": "chatgpt-headless",
+		"access":   opencodeAccess(time.Now().Add(time.Hour)),
+		"refresh":  "opencode-refresh",
+		"expires":  time.Now().Add(time.Hour).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatalf("building the grant: %v", err)
+	}
+	_, err = db.Exec(fmt.Sprintf(
+		`insert into credential values ('cred-0', 'openai', 'openai', '%s', '', '', 1, 0, 0)`, value))
+	if err != nil {
+		t.Fatalf("inserting the grant: %v", err)
+	}
+}
+
+// TestTheAuthImportFallsBackToOpencode covers the fallback: a home with no pi
+// credential, but opencode's database in its data directory, imports the
+// ChatGPT-plan grant opencode holds under its own id, and nothing opencode
+// holds is changed.
+func TestTheAuthImportFallsBackToOpencode(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("HOME", home)
+	t.Setenv("APPDATA", home)
+	data := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", data)
+	db := filepath.Join(data, "opencode", "opencode.db")
+	anOpencodeStore(t, db)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "auth.json")
+	settings := authSettings(t, dir, target)
+
+	out := captureStdout(t, func() {
+		if code := run([]string{"auth", "import", "pi", "--settings", settings}); code != 0 {
+			t.Errorf("poo auth import pi exited with %d", code)
+		}
+	})
+	for _, want := range []string{db, target, "acct-opencode"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the report is %q, want it to name %q", out, want)
+		}
+	}
+	stored, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("reading poo's credential file: %v", err)
+	}
+	for _, want := range []string{"version: 1", "openai-codex:", "opencode-refresh", "acct-opencode"} {
+		if !strings.Contains(string(stored), want) {
+			t.Errorf("poo's file is\n%s\nwant it to hold %q", stored, want)
+		}
+	}
+}

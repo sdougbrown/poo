@@ -148,7 +148,7 @@ Map of role name to model name (either a key in `models` or `<endpoint>/<id>` fr
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `auth_file` | `string` | Sibling `auth.yaml`/`auth.json` beside `models_file`, else platform config dir | Path to poo's credential file (or a shared read-only file such as `~/.codex/auth.json`). Mutually exclusive with `pi_auth_file`. Relative paths resolve against the settings file's directory. |
+| `auth_file` | `string` | Sibling `auth.yaml`/`auth.json` beside `models_file`, else platform config dir | Path to poo's credential file (or a shared read-only store such as `~/.codex/auth.json` or OpenCode's `opencode.db`). The shape is read from the file: poo's own, pi's `auth.json`, the Codex CLI's `auth.json`, OpenCode's `auth.json`, or OpenCode's SQLite database. Mutually exclusive with `pi_auth_file`. Relative paths resolve against the settings file's directory. |
 | `pi_auth_file` | `string` | None | Path to pi's `auth.json`, read and written in pi's format. Must exist. Mutually exclusive with `auth_file`. Relative paths resolve against the settings file's directory. |
 | `auth_readonly` | `bool` | `false` | When `true`, poo never refreshes, signs in, imports, or writes the credential file. Use when another tool owns token refresh. |
 

@@ -31,11 +31,11 @@ func (o *authImportOptions) bind(inv clicontract.Invocation) {
 
 // handleAuthImportPi executes `poo auth import pi`.
 //
-// The command copies the Codex credential pi's auth.json holds into poo's own
-// file, once. It is a one-way door, and it says so: a refresh rotates the refresh
-// token, so from poo's first refresh pi's copy is stale, and pi's own refresh would
-// invalidate poo's. One refresher per credential is the rule; this is how an
-// operator picks which.
+// The command copies the Codex credential another harness's file holds into
+// poo's own file, once. It is a one-way door, and it says so: a refresh rotates
+// the refresh token, so from poo's first refresh the other copy is stale, and
+// the other harness's own refresh would invalidate poo's. One refresher per
+// credential is the rule; this is how an operator picks which.
 func handleAuthImportPi(ctx context.Context, inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o authImportOptions
 	o.bind(inv)
@@ -55,7 +55,7 @@ func handleAuthImportPi(ctx context.Context, inv clicontract.Invocation, stdout,
 		return exit{usageExitCode}
 	}
 	if source == "" {
-		fmt.Fprintln(stderr, "poo auth import: pi's auth.json was not found: name it with --from or pi_auth_file")
+		fmt.Fprintln(stderr, "poo auth import: no pi or opencode credential file was found: name it with --from or pi_auth_file")
 		return exit{usageExitCode}
 	}
 	if sameFile(source, target) {
@@ -123,8 +123,9 @@ func pooCredentialFile(settingsPath string, settings *config.Settings) (string, 
 	return config.DefaultAuthFile()
 }
 
-// piCredentialFile is the file pi's credential is read from: the one --from names,
-// then the one pi_auth_file names, and otherwise pi's own default location.
+// piCredentialFile is the file the credential is read from: the one --from names,
+// then the one pi_auth_file names, and otherwise the first of the other
+// harnesses' own default locations that is there.
 func piCredentialFile(settingsPath string, settings *config.Settings, from string) (string, error) {
 	named := from
 	if named == "" {
@@ -144,14 +145,35 @@ func piCredentialFile(settingsPath string, settings *config.Settings, from strin
 	if err != nil {
 		return "", fmt.Errorf("the home directory cannot be resolved: %w", err)
 	}
-	path := filepath.Join(home, ".pi", "agent", "auth.json")
-	if _, err := os.Stat(path); err != nil {
-		return "", nil
+	for _, path := range defaultCredentialSources(home) {
+		if _, err := os.Stat(path); err == nil {
+			return path, nil
+		}
 	}
-	return path, nil
+	return "", nil
 }
 
-// readPiCredential reads the Codex credential out of pi's auth.json.
+// defaultCredentialSources are the credential files the other harnesses keep
+// in their own default locations, in the order the import falls back to them:
+// pi's auth.json, then opencode 2.x's database, then opencode 1.x's auth.json.
+//
+// opencode's data directory follows XDG_DATA_HOME, the way opencode's own
+// paths do.
+func defaultCredentialSources(home string) []string {
+	data := os.Getenv("XDG_DATA_HOME")
+	if data == "" {
+		data = filepath.Join(home, ".local", "share")
+	}
+	opencode := filepath.Join(data, "opencode")
+	return []string{
+		filepath.Join(home, ".pi", "agent", "auth.json"),
+		filepath.Join(opencode, "opencode.db"),
+		filepath.Join(opencode, "auth.json"),
+	}
+}
+
+// readPiCredential reads the Codex credential out of the file another harness
+// keeps.
 //
 // The package that keeps a credential reads it: the entry's fields and its oauth rule are
 // one thing, and a second decoder here would be a copy that a field added to the format

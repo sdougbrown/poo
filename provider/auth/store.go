@@ -3,11 +3,12 @@
 //
 // The file's shape and the store that keeps the credential alive are two things, and
 // they are two things here. The store owns the lock, the read, the refresh and the
-// write; a format owns what one file's bytes look like. There are three shapes:
+// write; a format owns what one file's bytes look like. There are five shapes:
 // poo's, which holds a version and the credentials under it, pi's auth.json, which
-// holds its providers at the top level, and the Codex CLI's own auth.json, which is
-// read and never written back. The file itself says which one it is, so a
-// caller hands over a path and nothing else.
+// holds its providers at the top level, and three that are read and never written
+// back: the Codex CLI's own auth.json, opencode 1.x's auth.json, and opencode 2.x's
+// SQLite database. The file itself says which one it is, so a caller hands over a
+// path and nothing else.
 //
 // pi's shape is the compat one: poo reads it and writes it back as it found it, so pi
 // keeps working with the same file, and the day poo's own import path is the only
@@ -113,7 +114,9 @@ const (
 	maxTokenResponse = 1 << 20
 )
 
-// The names a file's shape is reported by: pi's auth.json, and poo's own.
+// The names a file's shape is reported by. poo's, pi's and the Codex CLI's
+// are named here; the opencode stores' names are theirs, beside their own
+// formats.
 const (
 	// FormatPi is pi's auth.json: its providers at the file's top level.
 	FormatPi = "pi"
@@ -162,9 +165,10 @@ var (
 	// Refreshing the credential is the tool that owns the file's job.
 	ErrReadOnly = errors.New("auth: the credential file is read-only")
 
-	// ErrForeignFile means the file is another tool's: pi's, or the Codex CLI's, in the
-	// shape it was read as. poo writes its own, and a command that rewrote another tool's
-	// file would be changing a file that tool reads.
+	// ErrForeignFile means the file is another tool's: pi's, the Codex CLI's,
+	// or opencode's, in the shape it was read as. poo writes its own, and a
+	// command that rewrote another tool's file would be changing a file that
+	// tool reads.
 	ErrForeignFile = errors.New("auth: the auth file belongs to another tool")
 
 	// ErrExists means the file already holds a credential for the provider, and
@@ -391,8 +395,8 @@ func (c Credentials) status(doc document, p Provider, stored credential) Status 
 type Status struct {
 	// Path is the file the credential was read from.
 	Path string
-	// Format is the shape that file is written with: FormatPi, FormatPoo or
-	// FormatCodex.
+	// Format is the shape that file is written with: FormatPi, FormatPoo,
+	// FormatCodex, FormatOpencode or FormatOpencodeDB.
 	Format string
 	// Provider is the id the credential is stored under.
 	Provider string
@@ -424,6 +428,18 @@ type format interface {
 	envelope(entries map[string]json.RawMessage) (map[string]json.RawMessage, error)
 	// marshal returns the file's bytes for an object the envelope built.
 	marshal(path string, object map[string]json.RawMessage) ([]byte, error)
+}
+
+// neverWritten reports whether a shape is one poo reads and never writes
+// back: the stores another tool owns and keeps alive. A refresh writes the
+// shape it read back, so a trade against one is refused before the token is
+// spent.
+func neverWritten(f format) bool {
+	switch f.(type) {
+	case codexFormat, opencodeFormat, opencodeDBFormat:
+		return true
+	}
+	return false
 }
 
 // document is one auth file: the shape it is written with, and the entries it
@@ -615,8 +631,8 @@ func (c Credentials) token(ctx context.Context, p Provider, force bool) (Token, 
 			// A file the format never writes back is refused before the trade, not
 			// after it: a trade the write cannot record would spend the refresh
 			// token and leave the file holding the spent one.
-			if _, isCodex := doc.format.(codexFormat); isCodex {
-				return Status{}, false, fmt.Errorf("%w: %s is the Codex CLI's auth.json, and poo does not refresh it: set auth_readonly to share the file, and let the CLI keep the credential alive", ErrForeignFile, doc.path)
+			if neverWritten(doc.format) {
+				return Status{}, false, fmt.Errorf("%w: %s is the %s credential store, and poo does not refresh it: set auth_readonly to share it, and let the tool that owns it keep the credential alive", ErrForeignFile, doc.path, doc.format.name())
 			}
 			refreshed, err := c.trade(ctx, p, stored)
 			if err != nil {
@@ -656,7 +672,7 @@ func (c Credentials) Status(p Provider) (Status, error) {
 	return c.status(doc, p, stored), nil
 }
 
-// Entries reads an auth file of either shape and encoding and returns the
+// Entries reads an auth file of any shape and encoding and returns the
 // credentials it holds, by provider id, as the bytes each entry carries.
 //
 // It is the reader for a caller that reads the file and is not the store: the
@@ -664,6 +680,13 @@ func (c Credentials) Status(p Provider) (Status, error) {
 // means one answer for which shape and which encoding the file is written with. A
 // file that is not there holds no credentials.
 func Entries(path string) (map[string]json.RawMessage, error) {
+	if isSQLiteFile(path) {
+		doc, err := opencodeDBDocument(path)
+		if err != nil {
+			return nil, err
+		}
+		return doc.entries, nil
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -697,9 +720,13 @@ func (c Credentials) read(p Provider) (credential, document, error) {
 // load reads the file and parses it with the shape it is written with.
 //
 // A file that is not there is a file without credentials, the way pi reads one,
-// and it is read as poo's own shape: that is the file poo creates.
+// and it is read as poo's own shape: that is the file poo creates. A SQLite
+// database is read as opencode's store, whose credentials are rows.
 func (c Credentials) load() (document, error) {
 	doc := document{path: c.Path, entries: map[string]json.RawMessage{}}
+	if isSQLiteFile(c.Path) {
+		return opencodeDBDocument(c.Path)
+	}
 	data, err := os.ReadFile(c.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		doc.format = pooFormat{}
@@ -730,15 +757,19 @@ func documentOf(path string, data []byte) (document, error) {
 
 // shapeOf returns the shape a file's object is written with.
 //
-// The file itself says which one it is: poo's own names a version, and pi's
-// holds its providers at the top level. A file that says neither is pi's,
-// which is the shape with nothing to name.
+// The file itself says which one it is: poo's own names a version, the Codex
+// CLI's carries the tokens object the CLI writes, opencode's names a
+// credential of the kind opencode spells, and pi's is the shape with nothing
+// to name.
 func shapeOf(top map[string]json.RawMessage) format {
 	if _, ok := top[versionField]; ok {
 		return pooFormat{}
 	}
 	if claimsCodexShape(top) {
 		return codexFormat{}
+	}
+	if claimsOpencodeShape(top) {
+		return opencodeFormat{}
 	}
 	return piFormat{}
 }
