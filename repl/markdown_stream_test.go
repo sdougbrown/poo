@@ -2,10 +2,12 @@ package repl
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -324,15 +326,17 @@ func TestAThinkingBlockEndsAboveAToolCall(t *testing.T) {
 func TestAnAskFlushesTheThinkingAboveIt(t *testing.T) {
 	var out bytes.Buffer
 	m := &machine{r: aTerminal(t, &out, 40), status: newStatus("")}
-	m.conn = &conn{events: make(chan protocol.Event, 8), asks: make(chan askRequest, 8)}
+	server := newServerConn(t, io.Discard)
+	m.conn = server.conn
 	m.runIDMu.Lock()
 	m.runID = "r1"
 	m.runIDMu.Unlock()
 	m.state = &runState{}
-	m.conn.events <- deltaEvent("m1", "thinking", "weighing it")
+	server.feedEvent(t, deltaEvent("m1", "thinking", "weighing it"))
+	server.waitEvents(t, 1)
 	in := &plainInput{write: func(string) {}}
 
-	if _, done := m.handleAsk(askRequest{ask: protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash"}}, in); done {
+	if _, done := m.handleAsk(client.Ask{Params: protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash"}}, in); done {
 		t.Fatal("the ask ended the session")
 	}
 	drawn := plain(m.r.transcriptText())

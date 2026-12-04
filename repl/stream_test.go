@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -222,16 +223,18 @@ func TestTwoMessagesReadInOrder(t *testing.T) {
 func TestAnAskRendersTheDeltasThatArrivedBeforeIt(t *testing.T) {
 	var out bytes.Buffer
 	m := &machine{r: newRenderer(&out), status: newStatus("")}
-	m.conn = &conn{events: make(chan protocol.Event, 8), asks: make(chan askRequest, 8)}
+	server := newServerConn(t, io.Discard)
+	m.conn = server.conn
 	m.runIDMu.Lock()
 	m.runID = "r1"
 	m.runIDMu.Unlock()
 	m.state = &runState{}
-	m.conn.events <- deltaEvent("m1", "text", "Hello, ")
-	m.conn.events <- deltaEvent("m1", "text", "world.")
+	server.feedEvent(t, deltaEvent("m1", "text", "Hello, "))
+	server.feedEvent(t, deltaEvent("m1", "text", "world."))
+	server.waitEvents(t, 2)
 	in := &plainInput{write: func(string) {}}
 
-	if code, done := m.handleAsk(askRequest{ask: protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash"}}, in); done {
+	if code, done := m.handleAsk(client.Ask{Params: protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash"}}, in); done {
 		t.Fatalf("the ask ended the session (code %d)", code)
 	}
 	tr := plain(m.r.transcriptText())
@@ -248,16 +251,18 @@ func TestAnAskRendersTheDeltasThatArrivedBeforeIt(t *testing.T) {
 func TestAnAskAfterTheSettleEndsTheRunAndStillOpens(t *testing.T) {
 	var out bytes.Buffer
 	m := &machine{r: newRenderer(&out), status: newStatus("")}
-	m.conn = &conn{events: make(chan protocol.Event, 8), asks: make(chan askRequest, 8)}
+	server := newServerConn(t, io.Discard)
+	m.conn = server.conn
 	m.runIDMu.Lock()
 	m.runID = "r1"
 	m.runIDMu.Unlock()
 	m.state = &runState{}
-	m.conn.events <- deltaEvent("m1", "text", "Hello, ")
-	m.conn.events <- eventOf("run.settled", map[string]any{"run_id": "r1", "reason": "end_turn"})
+	server.feedEvent(t, deltaEvent("m1", "text", "Hello, "))
+	server.feedEvent(t, eventOf("run.settled", map[string]any{"run_id": "r1", "reason": "end_turn"}))
+	server.waitEvents(t, 2)
 	in := &plainInput{write: func(string) {}}
 
-	if _, done := m.handleAsk(askRequest{ask: protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash"}}, in); done {
+	if _, done := m.handleAsk(client.Ask{Params: protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash"}}, in); done {
 		t.Fatalf("the ask ended the session")
 	}
 	if m.activeRun() != "" || m.state != nil {
@@ -381,11 +386,15 @@ func TestAServerThatDiesMidMessageEndsTheSession(t *testing.T) {
 // nothing will write again.
 func TestAnAskWhoseWireDiesEndsTheSession(t *testing.T) {
 	m := &machine{r: newRenderer(&bytes.Buffer{}), status: newStatus("")}
-	m.conn = &conn{events: make(chan protocol.Event), asks: make(chan askRequest)}
-	close(m.conn.events)
+	server := newServerConn(t, io.Discard)
+	m.conn = server.conn
+	// The server's output ends, and the reader ends the connection with it:
+	// the asks and the events both read closed from here on.
+	server.close()
+	<-m.conn.Done()
 	in := &plainInput{write: func(string) {}}
 
-	code, done := m.handleAsk(askRequest{ask: protocol.AskParams{Tool: "bash"}}, in)
+	code, done := m.handleAsk(client.Ask{Params: protocol.AskParams{Tool: "bash"}}, in)
 	if !done || code != 1 {
 		t.Fatalf("the closed wire gave (%d, %v), want (1, true)", code, done)
 	}

@@ -10,6 +10,9 @@
 //     package, the session package and the wire/protocol package
 //   - the wire/conformance package may import the standard library and
 //     the wire/protocol package, for it is a client of the contract
+//   - the client package may import the standard library and the
+//     wire/protocol package, and nothing else of the module, for it is the
+//     one connection every Go client talks through
 //   - the provider/catalog package may import the standard library and the
 //     core package, and no transport
 //   - the perm package may import the standard library, the core package
@@ -140,6 +143,10 @@ func (c Checker) rules() []rule {
 		{path: m + "/wire/protocol"},
 		{path: m + "/wire", allowed: []string{m, m + "/perm", m + "/session", m + "/wire/protocol"}},
 		{path: m + "/wire/conformance", allowed: []string{m + "/wire/protocol"}},
+		// The one connection every Go client talks through: the wire
+		// contract and the standard library, so a client links the
+		// connection without the serving side of poo.
+		{path: m + "/client", allowed: []string{m + "/wire/protocol"}},
 		{path: m + "/provider/catalog", allowed: []string{m}},
 		{path: m + "/provider/internal/support", allowed: []string{m}},
 		// The request-shape half the wire APIs share: the stable key

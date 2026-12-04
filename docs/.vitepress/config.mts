@@ -95,6 +95,7 @@ export default defineConfig({
         items: [
           { text: 'Architecture', link: '/extending/architecture' },
           { text: 'Build Your Own Binary', link: '/extending/custom-binary' },
+          { text: 'Go Client', link: '/extending/go-client' },
           { text: 'Custom Tools & Prompts', link: '/extending/custom-tools-and-prompts' },
           { text: 'Wire Protocol', link: '/extending/wire-protocol' },
           { text: 'Conformance & Testing', link: '/extending/conformance-and-testing' },

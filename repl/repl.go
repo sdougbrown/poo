@@ -32,6 +32,7 @@ import (
 	"github.com/reeflective/readline"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -122,7 +123,7 @@ type machine struct {
 	r      *renderer
 	status *status
 
-	conn        *conn
+	conn        *client.Conn
 	sessionID   string
 	wait        func() error
 	serverStdin io.WriteCloser
@@ -142,7 +143,7 @@ type machine struct {
 	// ask is the permission ask that waits for an answer, nil when
 	// none does. askMu guards it: the main loop writes it, and the
 	// editor's key dispatch reads it through prompt().
-	ask   *askRequest
+	ask   *client.Ask
 	askMu sync.Mutex
 	// eof says the input ended: the session ends once the run that
 	// was streaming settles.
@@ -290,14 +291,14 @@ func (m *machine) run() int {
 		select {
 		case open <- struct{}{}:
 			m.reading = true
-		case evt, ok := <-m.conn.events:
+		case evt, ok := <-m.conn.Events():
 			if !ok {
 				return m.gone()
 			}
 			if code, done := m.handleEvent(evt, input); done {
 				return code
 			}
-		case req, ok := <-m.conn.asks:
+		case req, ok := <-m.conn.Asks():
 			if !ok {
 				return m.gone()
 			}
@@ -427,7 +428,7 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 func (m *machine) steer(text string, input input) (int, bool) {
 	m.r.steerPrompt(text)
 	var res protocol.MessageResult
-	if err := m.conn.call(protocol.MethodRunMessage, protocol.MessageParams{
+	if err := m.conn.Call(protocol.MethodRunMessage, protocol.MessageParams{
 		SessionID: m.sessionID,
 		Text:      text,
 		Mode:      "steer",
@@ -451,7 +452,7 @@ func (m *machine) prompt() string {
 	ask := m.ask
 	m.askMu.Unlock()
 	if ask != nil {
-		return askPrompt(ask.ask)
+		return askPrompt(ask.Params)
 	}
 	if m.r == nil || m.r.layout == nil {
 		if line := m.status.line(); line != "" {
@@ -487,10 +488,10 @@ func askPrompt(ask protocol.AskParams) string {
 
 // gone is the exit code a lost server carries.
 func (m *machine) gone() int {
-	if m.conn != nil && m.conn.err != nil {
-		m.r.failure(m.conn.err.Error())
+	if m.conn != nil && m.conn.Err() != nil {
+		m.r.failure(m.conn.Err().Error())
 	} else {
-		m.r.failure(errServerClosed.Error())
+		m.r.failure(client.ErrServerClosed.Error())
 	}
 	return 1
 }
@@ -502,12 +503,12 @@ func (m *machine) start() error {
 	if err != nil {
 		return err
 	}
-	m.conn = startConn(stdout, stdin)
+	m.conn = client.Start(stdout, stdin)
 	m.wait = wait
 	m.serverStdin = stdin
 
 	var info protocol.InitializeResult
-	err = m.conn.call(protocol.MethodInitialize, protocol.InitializeParams{
+	err = m.conn.Call(protocol.MethodInitialize, protocol.InitializeParams{
 		ProtocolVersions: []int{protocol.Version},
 		Client: protocol.Client{
 			Name:    "poo-repl",
@@ -530,11 +531,11 @@ func (m *machine) start() error {
 		// The session is on disk. The server resolves the store the
 		// way this process did, so the id alone opens it, and its own
 		// header says where it works and what it talks to.
-		err = m.conn.call(protocol.MethodSessionLoad, protocol.LoadParams{
+		err = m.conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{
 			SessionID: m.opts.ResumeID,
 		}, &session)
 	} else {
-		err = m.conn.call(protocol.MethodSessionCreate, protocol.CreateParams{
+		err = m.conn.Call(protocol.MethodSessionCreate, protocol.CreateParams{
 			WorkingDir: m.opts.WorkingDir,
 			Profile:    profile,
 		}, &session)
@@ -556,7 +557,7 @@ func (m *machine) start() error {
 	// statusline bounds the fill by, and the reasoning levels /thinking
 	// cycles.
 	var catalog protocol.ModelsResult
-	if err := m.conn.call(protocol.MethodModelsList, protocol.ModelsParams{}, &catalog); err != nil {
+	if err := m.conn.Call(protocol.MethodModelsList, protocol.ModelsParams{}, &catalog); err != nil {
 		return err
 	}
 	m.installCatalog(catalog.Models, session.Models.Chat)
@@ -566,7 +567,7 @@ func (m *machine) start() error {
 	// is the protocol's own read, not a configure that changes
 	// nothing.
 	var current protocol.GetResult
-	if err := m.conn.call(protocol.MethodSessionGet, protocol.GetParams{SessionID: m.sessionID}, &current); err != nil {
+	if err := m.conn.Call(protocol.MethodSessionGet, protocol.GetParams{SessionID: m.sessionID}, &current); err != nil {
 		return err
 	}
 	m.mutateStatus(func(s *status) { s.level = current.Reasoning })
@@ -618,7 +619,7 @@ func (m *machine) replay() {
 			params.BeforeSeq = items[0].Seq
 		}
 		var page protocol.HistoryResult
-		if err := m.conn.call(protocol.MethodSessionHistory, params, &page); err != nil {
+		if err := m.conn.Call(protocol.MethodSessionHistory, params, &page); err != nil {
 			m.r.warning("the session's history could not be read: " + err.Error())
 			return
 		}
@@ -988,7 +989,7 @@ func (m *machine) listModels(names []string, hint string) {
 // A name the catalog does not hold is the server's to refuse.
 func (m *machine) configureModel(name string) {
 	var res protocol.ConfigureResult
-	err := m.conn.call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+	err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
 		SessionID: m.sessionID,
 		Models:    &protocol.ModelRoles{Chat: name},
 	}, &res)
@@ -1064,7 +1065,7 @@ func (m *machine) nextThinkingLevel() (level string, ok bool, notice string) {
 // level the session says it runs at.
 func (m *machine) setThinking(level string) error {
 	var res protocol.ConfigureResult
-	if err := m.conn.call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+	if err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
 		SessionID: m.sessionID,
 		Reasoning: level,
 	}, &res); err != nil {
@@ -1116,7 +1117,7 @@ func (m *machine) startRun(text string) error {
 	// whose model is slow to speak still says it is working.
 	m.r.hint()
 	var res protocol.PromptResult
-	if err := m.conn.call(protocol.MethodRunPrompt, protocol.PromptParams{
+	if err := m.conn.Call(protocol.MethodRunPrompt, protocol.PromptParams{
 		SessionID: m.sessionID,
 		Text:      text,
 	}, &res); err != nil {
@@ -1168,7 +1169,7 @@ func (m *machine) endRun(input input) (int, bool) {
 // switch to are the ones it already knew, which is a better answer than none.
 func (m *machine) refreshCatalog() {
 	var catalog protocol.ModelsResult
-	if err := m.conn.call(protocol.MethodModelsList, protocol.ModelsParams{Refresh: true}, &catalog); err != nil {
+	if err := m.conn.Call(protocol.MethodModelsList, protocol.ModelsParams{Refresh: true}, &catalog); err != nil {
 		m.r.failure(fmt.Sprintf("the endpoints could not be asked what they serve: %v", err))
 		return
 	}
@@ -1215,7 +1216,7 @@ func (m *machine) cancelRun(runID string) {
 	if runID == "" || m.activeRun() != runID {
 		return
 	}
-	_ = m.conn.call(protocol.MethodRunCancel, protocol.CancelParams{
+	_ = m.conn.Call(protocol.MethodRunCancel, protocol.CancelParams{
 		SessionID: m.sessionID,
 		RunID:     runID,
 	}, nil)
@@ -1234,7 +1235,7 @@ func (m *machine) backgroundCall() {
 	for handle = range m.state.liveCalls {
 	}
 	var result protocol.BackgroundResult
-	if err := m.conn.call(protocol.MethodRunBackground, protocol.BackgroundParams{
+	if err := m.conn.Call(protocol.MethodRunBackground, protocol.BackgroundParams{
 		SessionID: m.sessionID, RunID: m.activeRun(), Handle: handle,
 	}, &result); err != nil {
 		m.r.failure(err.Error())
@@ -1392,10 +1393,10 @@ func (m *machine) handleEvent(evt protocol.Event, input input) (int, bool) {
 // here first — the reply so far renders whole, above the question,
 // never split by it, and a settle among them ends the run the usual
 // way.
-func (m *machine) handleAsk(req askRequest, input input) (int, bool) {
+func (m *machine) handleAsk(req client.Ask, input input) (int, bool) {
 	for {
 		select {
-		case evt, ok := <-m.conn.events:
+		case evt, ok := <-m.conn.Events():
 			if !ok {
 				return m.gone(), true
 			}
@@ -1412,12 +1413,12 @@ func (m *machine) handleAsk(req askRequest, input input) (int, bool) {
 // openAsk shows a permission ask. The prompt it shows is the line the
 // answer is typed behind, so the y or n reaches the session the same
 // way every other line does.
-func (m *machine) openAsk(req askRequest, input input) {
+func (m *machine) openAsk(req client.Ask, input input) {
 	m.askMu.Lock()
 	m.ask = &req
 	m.askMu.Unlock()
-	m.r.write(ansiYellow + "⚙ permission · " + sanitizeLine(req.ask.Tool) + ansiReset + "\n")
-	if summary := sanitizeText(req.ask.Summary); summary != "" {
+	m.r.write(ansiYellow + "⚙ permission · " + sanitizeLine(req.Params.Tool) + ansiReset + "\n")
+	if summary := sanitizeText(req.Params.Summary); summary != "" {
 		m.r.write(ansiDim + summary + ansiReset + "\n")
 	}
 	if m.eof {
@@ -1444,7 +1445,7 @@ func (m *machine) answer(text string, input input) {
 		decision.Decision = protocol.DecisionAllow
 	}
 	m.r.write(ansiDim + "→ " + decision.Decision + ansiReset + "\n")
-	if err := m.conn.answer(*req, decision); err != nil {
+	if err := m.conn.Answer(req.ID, decision); err != nil {
 		m.r.failure(err.Error())
 	}
 	input.prompt(m.prompt())
@@ -1454,7 +1455,7 @@ func (m *machine) answer(text string, input input) {
 // loop ends, and waits for the process to leave.
 func (m *machine) shutdown() {
 	if m.conn != nil && m.sessionID != "" {
-		_ = m.conn.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: m.sessionID}, nil)
+		_ = m.conn.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: m.sessionID}, nil)
 	}
 	if m.serverStdin != nil {
 		m.serverStdin.Close()
@@ -1477,17 +1478,9 @@ type runState struct {
 	liveCalls map[string]struct{}
 }
 
-// The errors the run loop reports to the caller.
-var (
-	errServerClosed = errors.New("the server closed the connection")
-	// errEventBacklog means the client stopped reading the server's
-	// events and dropped the connection itself.
-	errEventBacklog = errors.New("the session fell behind the server's events")
-)
-
 // isShutdown says whether a failure means the connection is gone.
 func isShutdown(err error) bool {
-	return errors.Is(err, errServerClosed) || errors.Is(err, errEventBacklog)
+	return errors.Is(err, client.ErrServerClosed) || errors.Is(err, client.ErrEventBacklog)
 }
 
 // plainInput reads lines without an editor.

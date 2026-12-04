@@ -4314,6 +4314,45 @@ for _, excluded := range []string{
 
 ---
 
+<!-- Source: extending/go-client.md -->
+
+# The Go client package
+
+A Go program talks to `poo serve` through the [`client` package](https://pkg.go.dev/github.com/sdougbrown/poo/client): one connection implementation that writes requests and demuxes the server's answers, events, permission asks and live-state hints. It imports the standard library and [the wire contract](/extending/wire-protocol) and nothing else, so a client depends on it without pulling the serving side of poo in.
+
+## Start a connection
+
+```go
+conn := client.Start(stdout, stdin)                 // plain
+conn := client.Start(stdout, stdin, client.WithLiveState())
+```
+
+`Start` takes the server's output stream and the client's end of the request stream — the same pipes `poo serve` offers on standard input and output. The `WithLiveState` option turns the live-state contract on: the connection's handshake declares the capability, the reader wakes a puller for each change hint, and the pull methods become usable. A connection built without the option sends exactly what the caller's handshake says and receives no hints.
+
+The handshake params must decode into `protocol.InitializeParams` on a live connection (the capability is injected by decoding and re-encoding them); a plain connection sends what the caller marshalled, and nothing else.
+
+## Calls, events, asks
+
+- `conn.Call(method, params, result)` sends one request and waits up to `CallTimeout` for its answer, decoding the result when the caller gave one. The methods and their params and results are [the wire protocol's](/extending/wire-protocol).
+- `conn.Events()` is the stream of run events: a client reads it on its own goroutine and renders between reads. `EventBacklog` bounds how many wait; a full backlog fails the connection, because a client that stopped reading is a client that stopped.
+- `conn.Asks()` is the stream of permission asks. The server blocks the call an ask is about until the client answers, and a client that is not taking asks gets the refusal path for free: the connection answers the ask denied so the session never hangs.
+- `conn.Answer(id, result)` answers an ask; `conn.Done()` closes when the connection ends, and `conn.Err()` says why — `client.ErrServerClosed` when the server left, `client.ErrEventBacklog` on overflow.
+
+## The live-state contract
+
+With `WithLiveState` on, the connection also exposes:
+
+- `conn.LiveReady() <-chan string` — a wake per `session/live_state_changed` hint, naming the session that changed. Hints naming an opening the connection no longer holds are dropped: the opening is learned from each create and load answer, so a reload starts the state over.
+- `conn.LiveState(ctx, session)` — pulls the session's snapshot and returns it only when its revision is newer than the last one applied (`client.ErrNoNewState` otherwise), so a wake always produces a fresh state and a failed pull never loses the applied one.
+
+The state the pull returns is the [L1 state](/extending/wire-protocol#live-state) every client renders from.
+
+## Classify the failures
+
+A connection failure says which one it was: the server leaving matches `client.ErrServerClosed`, an overflow matches `client.ErrEventBacklog`, and a repl or an embedder keys its shutdown on that classification rather than on message text.
+
+---
+
 <!-- Source: extending/custom-tools-and-prompts.md -->
 
 # Custom Tools & Prompts
@@ -4615,6 +4654,12 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `live_state_too_large`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
+
+When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
+
+## `poo/client` package
+
+Go clients do not speak this protocol by hand: the [`client` package](/extending/go-client) is the one connection every Go client talks through — it sends requests, demuxes answers, events, permission asks and (with its option on) the live-state contract — and it imports this contract and the standard library and nothing else.
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
 

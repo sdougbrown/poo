@@ -59,6 +59,7 @@ const sections = [
     pages: [
       'extending/architecture.md',
       'extending/custom-binary.md',
+      'extending/go-client.md',
       'extending/custom-tools-and-prompts.md',
       'extending/wire-protocol.md',
       'extending/conformance-and-testing.md',

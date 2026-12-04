@@ -136,3 +136,9 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `live_state_too_large`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
+
+## `poo/client` package
+
+Go clients do not speak this protocol by hand: the [`client` package](/extending/go-client) is the one connection every Go client talks through — it sends requests, demuxes answers, events, permission asks and (with its option on) the live-state contract — and it imports this contract and the standard library and nothing else.
+
+When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.

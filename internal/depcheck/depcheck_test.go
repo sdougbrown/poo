@@ -93,6 +93,12 @@ func TestFixtures(t *testing.T) {
 			want: []string{m + "wireconf/wire/conformance imports " + m + "wireconf/extra"},
 		},
 		{
+			// The client package may import the wire contract and no other
+			// package of the module.
+			name: "client",
+			want: []string{m + "client/client imports " + m + "client/client/extra"},
+		},
+		{
 			name: "unresolvable",
 			want: []string{"cannot resolve " + m + "unresolvable/missing (imported by " + m + "unresolvable)"},
 		},
@@ -179,6 +185,7 @@ func TestFixtures(t *testing.T) {
 func wantSkipped(m string, extra ...string) []string {
 	return append([]string{
 		m + "/cli (does not exist yet)",
+		m + "/client (does not exist yet)",
 		m + "/decide (does not exist yet)",
 		m + "/exec (does not exist yet)",
 		m + "/exec/bwrap (does not exist yet)",
@@ -222,7 +229,7 @@ func TestSkippedPackages(t *testing.T) {
 	res := checkModule(t, filepath.Join("testdata", "onlytests"), m)
 	// The only-tests package holds test files and nothing else.
 	want := wantSkipped(m)
-	want[1] = m + "/decide (no non-test Go files)"
+	want[2] = m + "/decide (no non-test Go files)"
 	if !slices.Equal(res.Skipped, want) {
 		t.Errorf("skipped %q, want %q", res.Skipped, want)
 	}
