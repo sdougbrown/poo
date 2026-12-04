@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/tui"
 )
 
 // TestTheUIFollowsTheSettings covers the ui a bare invocation
@@ -33,7 +35,7 @@ func TestTheUIFollowsTheSettings(t *testing.T) {
 // TestAnUnknownUIIsRefused covers a settings file that names an interface
 // the binary does not link: the refusal lists what it offers.
 func TestAnUnknownUIIsRefused(t *testing.T) {
-	settings := &config.Settings{Version: 1, UI: "tui"}
+	settings := &config.Settings{Version: 1, UI: "ghost"}
 	_, err := pickUI(settings, defaultUI, frontDoors)
 	if err == nil {
 		t.Fatal("an unknown ui was picked")
@@ -53,7 +55,7 @@ func TestTheUIReadsTheSettingsTheCommandResolves(t *testing.T) {
 		t.Fatalf("writing the project directory: %v", err)
 	}
 	settings := filepath.Join(project, ".poo", "settings.json")
-	if err := os.WriteFile(settings, []byte(`{"version":1,"ui":"tui"}`), 0o644); err != nil {
+	if err := os.WriteFile(settings, []byte(`{"version":1,"ui":"ghost"}`), 0o644); err != nil {
 		t.Fatalf("writing the settings: %v", err)
 	}
 	t.Chdir(project)
@@ -201,7 +203,7 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 		t.Fatalf("writing the project directory: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(project, ".poo", "settings.json"),
-		[]byte(`{"version":1,"ui":"tui","session":{"mode":"ephemeral"}}`), 0o644); err != nil {
+		[]byte(`{"version":1,"ui":"repl","session":{"mode":"ephemeral"}}`), 0o644); err != nil {
 		t.Fatalf("writing the project's settings: %v", err)
 	}
 	// The user's settings are the answer a run that never finds the
@@ -212,7 +214,7 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 		t.Fatalf("writing the user's config directory: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(userConfig, "poo", "settings.json"),
-		[]byte(`{"version":1,"ui":"gui"}`), 0o644); err != nil {
+		[]byte(`{"version":1,"ui":"repl"}`), 0o644); err != nil {
 		t.Fatalf("writing the user's settings: %v", err)
 	}
 	pinned := filepath.Join(base, "pinned.json")
@@ -345,35 +347,143 @@ func TestTheFrontDoorReadsTheFlagsOnItsLine(t *testing.T) {
 	}
 }
 
-// TestTheAliasIgnoresTheSettingsUI covers the alias's dispatch: the
-// alias means `poo repl <words>`, so the settings' UI choice does not
-// apply to it: a settings file that names a ui the binary does not
-// link still launches the repl door, and the repl's own answer is the
-// one the person reads.
-func TestTheAliasIgnoresTheSettingsUI(t *testing.T) {
+// TestTheAliasFollowsTheSettingsUI covers the alias's dispatch: `poo -c` is the
+// settings' interface with the continue flag, so a settings file that names the
+// fullscreen interface reopens the session there, and a name the binary does
+// not link is refused the way a bare invocation refuses it.
+func TestTheAliasFollowsTheSettingsUI(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	if err := os.MkdirAll(filepath.Join(project, ".poo"), 0o755); err != nil {
+		t.Fatalf("writing the project directory: %v", err)
+	}
+	sessionDir := filepath.Join(base, "sessions")
+	recordSession(t, sessionDir, "s-ui", project, time.Now())
+	settings := filepath.Join(project, ".poo", "settings.json")
+	write := func(ui string) {
+		t.Helper()
+		body := `{"version":1,"ui":"` + ui + `","session":{"dir":"` + sessionDir + `"}}`
+		if err := os.WriteFile(settings, []byte(body), 0o644); err != nil {
+			t.Fatalf("writing the project's settings: %v", err)
+		}
+	}
+	t.Chdir(project)
+	t.Setenv("POO_SETTINGS", "")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, "no-config"))
+
+	var launched *tui.Options
+	restore := runTUI
+	runTUI = func(opts tui.Options) int {
+		launched = &opts
+		return 0
+	}
+	t.Cleanup(func() { runTUI = restore })
+
+	// The settings name the fullscreen interface: the alias launches it with
+	// the session --continue picked out of the store.
+	write("tui")
+	code, stderr := runCLI(t, "-c")
+	if code != 0 {
+		t.Fatalf("poo -c exited %d: %s", code, stderr)
+	}
+	if launched == nil {
+		t.Fatal("the settings' ui was not launched")
+	}
+	if launched.ResumeID != "s-ui" {
+		t.Errorf("the interface reopens %q, want s-ui", launched.ResumeID)
+	}
+	if !slices.Contains(launched.ServerArgs, "serve") {
+		t.Errorf("the interface's server argv is %q, want the serve subcommand", launched.ServerArgs)
+	}
+
+	// A name the binary does not link is refused for both, and the door is
+	// not launched on the way to the refusal.
+	write("ghost")
+	launched = nil
+	code, stderr = runCLI(t, "-c")
+	if code != 2 {
+		t.Errorf("poo -c with an unknown ui exited %d, want 2", code)
+	}
+	if !strings.Contains(stderr, "no ui") {
+		t.Errorf("the refusal is %q, want it to name the missing ui", stderr)
+	}
+	if launched != nil {
+		t.Error("a refused ui still launched an interface")
+	}
+}
+
+// TestABareInvocationLaunchesTheTUI covers a bare `poo` under ui: tui: the
+// settings' interface is the fullscreen one, with no session to reopen.
+func TestABareInvocationLaunchesTheTUI(t *testing.T) {
 	project := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(project, ".poo"), 0o755); err != nil {
 		t.Fatalf("writing the project directory: %v", err)
 	}
 	if err := os.WriteFile(filepath.Join(project, ".poo", "settings.json"),
-		[]byte(`{"version":1,"ui":"ghost"}`), 0o644); err != nil {
+		[]byte(`{"version":1,"ui":"tui"}`), 0o644); err != nil {
 		t.Fatalf("writing the project's settings: %v", err)
 	}
 	t.Chdir(project)
 	t.Setenv("POO_SETTINGS", "")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, "no-config"))
 
-	code, stderr := runCLI(t, "-c")
-	if code != 2 {
-		t.Errorf("poo -c exited %d, want 2", code)
+	var launched *tui.Options
+	restore := runTUI
+	runTUI = func(opts tui.Options) int {
+		launched = &opts
+		return 0
 	}
-	// The repl door is the one that ran: it refused for its own
-	// reason, not for the settings' ui.
-	if !strings.Contains(stderr, "no session to continue") {
-		t.Errorf("the repl door did not run: %q", stderr)
+	t.Cleanup(func() { runTUI = restore })
+
+	if code := runUI(); code != 0 {
+		t.Fatalf("the bare invocation exited %d", code)
 	}
-	if strings.Contains(stderr, "no ui") {
-		t.Errorf("the settings' ui was applied to the alias: %q", stderr)
+	if launched == nil {
+		t.Fatal("the bare invocation did not launch the settings' interface")
+	}
+	if launched.ResumeID != "" {
+		t.Errorf("a bare invocation reopens %q, want a new session", launched.ResumeID)
+	}
+	if !slices.Contains(launched.ServerArgs, "serve") {
+		t.Errorf("the interface's server argv is %q, want the serve subcommand", launched.ServerArgs)
+	}
+}
+
+// TestTheAliasContinuesTheLoggedSessionUnderTheTUIDoor covers the end of the
+// alias's path: the session a line continues is the one on disk, handed to the
+// fullscreen interface to load. What the interface does with it — replaying the
+// history before the first prompt and sending the next one to the same session
+// — is the interface's own test.
+func TestTheAliasContinuesTheLoggedSessionUnderTheTUIDoor(t *testing.T) {
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	if err := os.MkdirAll(filepath.Join(project, ".poo"), 0o755); err != nil {
+		t.Fatalf("writing the project directory: %v", err)
+	}
+	sessionDir := filepath.Join(base, "sessions")
+	recordSession(t, sessionDir, "s-logged", project, time.Now())
+	if err := os.WriteFile(filepath.Join(project, ".poo", "settings.json"),
+		[]byte(`{"version":1,"ui":"tui","session":{"dir":"`+sessionDir+`"}}`), 0o644); err != nil {
+		t.Fatalf("writing the project's settings: %v", err)
+	}
+	t.Chdir(project)
+	t.Setenv("POO_SETTINGS", "")
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, "no-config"))
+
+	var launched *tui.Options
+	restore := runTUI
+	runTUI = func(opts tui.Options) int {
+		launched = &opts
+		return 0
+	}
+	t.Cleanup(func() { runTUI = restore })
+
+	code, stderr := runCLI(t, "--resume", "s-logged")
+	if code != 0 {
+		t.Fatalf("poo --resume exited %d: %s", code, stderr)
+	}
+	if launched == nil || launched.ResumeID != "s-logged" {
+		t.Fatalf("the interface was launched with %+v, want the logged session", launched)
 	}
 }
 

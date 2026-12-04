@@ -46,53 +46,83 @@ func (o *replOptions) bind(inv clicontract.Invocation) {
 func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o replOptions
 	o.bind(inv)
-	if !o.validate("poo repl", stderr) {
-		return exit{usageExitCode}
+	session, code, ok := o.resolve(inv, "poo repl", stderr)
+	if !ok {
+		return code
+	}
+	return exit{repl.Run(repl.Options{
+		ServerArgs:  session.serverArgs,
+		WorkingDir:  session.workingDir,
+		ResumeID:    session.resumeID,
+		HistoryFile: historyPath(),
+	})}
+}
+
+// doorSession is what a front door's line resolved to before its interface
+// starts: what the server runs with, where the session works, and the session
+// it reopens.
+//
+// Both front doors take the same flags and read the same settings, so the
+// resolution is here once, and a line the repl refuses is the line the
+// fullscreen interface refuses, in the same words.
+type doorSession struct {
+	// serverArgs is the argv the interface hands its server.
+	serverArgs []string
+	// workingDir is where the session's tools work.
+	workingDir string
+	// resumeID is the session the interface reopens, empty for a new one.
+	resumeID string
+}
+
+// resolve reads a front door's line: the flags, the settings, the working
+// directory and the session the line reopens.
+//
+// It writes its own refusal, prefixed with the door's name, and reports
+// whether the line resolved. A store failure is operational rather than a
+// refusal: the line the person typed is not at fault.
+func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io.Writer) (doorSession, exit, bool) {
+	if !o.validate(name, stderr) {
+		return doorSession{}, exit{usageExitCode}, false
 	}
 	// The conflict is a refusal about the line itself, so it comes
 	// before the settings resolve: the front door refuses the same way,
 	// and a settings error would hide the conflict.
 	if o.cont && o.resume != "" {
-		fmt.Fprintf(stderr, "poo repl: %v\n", errContinueResume)
-		return exit{usageExitCode}
+		fmt.Fprintf(stderr, "%s: %v\n", name, errContinueResume)
+		return doorSession{}, exit{usageExitCode}, false
 	}
 
 	workingDir, err := workingDirectory(o.workingDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "poo repl: %v\n", err)
-		return exit{usageExitCode}
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return doorSession{}, exit{usageExitCode}, false
 	}
 
-	// The repl resolves its settings once: the profile word and the
+	// The door resolves its settings once: the profile word and the
 	// session it opens read the same document.
 	settings, err := o.settings(workingDir)
 	if err != nil {
-		fmt.Fprintf(stderr, "poo repl: %v\n", err)
-		return exit{usageExitCode}
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return doorSession{}, exit{usageExitCode}, false
 	}
 	serverArgs := o.serverArgs(inv, settings)
 	resumeID, err := o.resumeID(workingDir, settings)
 	if err != nil {
-		fmt.Fprintf(stderr, "poo repl: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		// A store failure is operational: the line the person typed is
 		// not at fault, and the same failure is operational on the
 		// sessions commands. Every other refusal is a usage error.
 		var storeErr *storeError
 		if errors.As(err, &storeErr) {
-			return exit{operationalExitCode}
+			return doorSession{}, exit{operationalExitCode}, false
 		}
-		return exit{usageExitCode}
+		return doorSession{}, exit{usageExitCode}, false
 	}
 	if o.cont && resumeID == "" {
 		fmt.Fprintf(stderr, "poo: no session to continue in %s\n", workingDir)
-		return exit{usageExitCode}
+		return doorSession{}, exit{usageExitCode}, false
 	}
-	return exit{repl.Run(repl.Options{
-		ServerArgs:  serverArgs,
-		WorkingDir:  workingDir,
-		ResumeID:    resumeID,
-		HistoryFile: historyPath(),
-	})}
+	return doorSession{serverArgs: serverArgs, workingDir: workingDir, resumeID: resumeID}, exit{}, true
 }
 
 // errContinueResume is the refusal both doors share: each checks it
