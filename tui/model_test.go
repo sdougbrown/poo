@@ -323,6 +323,9 @@ func TestTheViewResizeFollowsTheTerminal(t *testing.T) {
 		defer server.mu.Unlock()
 		return len(server.resizes) > 0
 	})
+	// The count is taken once the reader has gone quiet: a duplicate the
+	// regression would send has this window to land in before it is read.
+	time.Sleep(100 * time.Millisecond)
 	server.mu.Lock()
 	resizes := append([]protocol.ViewResizeParams(nil), server.resizes...)
 	server.mu.Unlock()

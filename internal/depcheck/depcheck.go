@@ -161,13 +161,19 @@ func (c Checker) rules() []rule {
 		{path: m + "/client/base"},
 		// The view host: it serves the view surface the wire links it
 		// for, from the session's live state and the client contract's
-		// own derivations, data and evaluator. The wire and the core come
-		// in because the host implements the wire's seam and reads the
+		// own derivations, data and evaluator, and draws its chrome
+		// through the shared text filter. The wire and the core come in
+		// because the host implements the wire's seam and reads the
 		// session in process; nothing of the serving side beyond them
 		// does.
 		{
-			path:    m + "/viewhost",
-			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", "github.com/umpire-tools/umpire-go"},
+			path: m + "/viewhost",
+			// The shared text filter is the doors' package's, and its
+			// terminal-width reading pulls the width modules it needs.
+			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize",
+				"github.com/charmbracelet/x/ansi", "github.com/charmbracelet/x/ansi/parser",
+				"github.com/clipperhouse/displaywidth", "github.com/clipperhouse/uax29/v2/graphemes",
+				"github.com/mattn/go-runewidth", "github.com/lucasb-eyer/go-colorful"},
 		},
 		{path: m + "/provider/catalog", allowed: []string{m}},
 		{path: m + "/provider/internal/support", allowed: []string{m}},

@@ -14,16 +14,24 @@ import (
 //
 // The host holds no permission ask — the client does — so the condition
 // only a client answers is supplied false, and the protected intents it
-// gates are left out: the client computes their availability itself.
+// gates are left out: the client computes their availability itself. A
+// judge that cannot run refuses every intent with why, rather than offer
+// one the host cannot check.
 func (s staticView) availability(state client.State) map[string]protocol.Availability {
 	judged, err := s.evaluator.Availability(state, false)
+	if err != nil {
+		out := make(map[string]protocol.Availability, len(s.evaluator.Order()))
+		for _, intent := range s.evaluator.Order() {
+			if slices.Contains(base.ProtectedIntents, intent) {
+				continue
+			}
+			out[intent] = protocol.Availability{Reason: "the host could not judge the intent: " + err.Error()}
+		}
+		return out
+	}
 	out := make(map[string]protocol.Availability, len(judged))
 	for intent, entry := range judged {
 		if slices.Contains(base.ProtectedIntents, intent) {
-			continue
-		}
-		if err != nil {
-			out[intent] = protocol.Availability{Reason: "the host could not judge the intent: " + err.Error()}
 			continue
 		}
 		out[intent] = entry

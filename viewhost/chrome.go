@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
-	"unicode"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -129,61 +129,9 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 	return segment, true
 }
 
-// seg builds a segment with theme-token colors and sanitized text.
+// seg builds a segment with theme-token colors and sanitized text: the one
+// filter every surface draws untrusted text through, so a hardening fix to
+// it is a fix to the host's chrome and the doors' transcript alike.
 func seg(text, fg, bg string) protocol.Segment {
-	return protocol.Segment{Text: sanitize(text), Fg: protocol.ColorToken(fg), Bg: protocol.ColorToken(bg)}
-}
-
-// sanitize removes what a terminal would act on from text the state carries:
-// escape sequences first, then every remaining C0 and C1 control. A path or a
-// model name is data, and the client's terminal adapter is the only thing
-// that emits sequences.
-func sanitize(text string) string {
-	var b strings.Builder
-	runes := []rune(text)
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		switch {
-		case r == 0x1b && i+1 < len(runes):
-			i = skipEscape(runes, i+1)
-		case r == 0x9b || r == 0x9d || r == 0x90 || r == 0x98 || r == 0x9e || r == 0x9f:
-			// The 8-bit introducers of CSI, OSC, DCS, SOS, PM and APC.
-			i = skipSequence(runes, i+1, r == 0x9b)
-		case unicode.IsControl(r):
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
-}
-
-// skipEscape skips the sequence an ESC at i-1 introduced, and returns the
-// index of its last rune.
-func skipEscape(runes []rune, i int) int {
-	switch runes[i] {
-	case '[':
-		return skipSequence(runes, i+1, true)
-	case ']', 'P', 'X', '^', '_':
-		return skipSequence(runes, i+1, false)
-	}
-	// A two-rune escape: the rune after ESC is its final.
-	return i
-}
-
-// skipSequence skips a sequence's body from i, and returns the index of its
-// last rune. A CSI ends at its final byte (0x40–0x7e); a string sequence ends
-// at BEL, ST (ESC \) or the 8-bit ST. An unterminated one runs to the end.
-func skipSequence(runes []rune, i int, csi bool) int {
-	for ; i < len(runes); i++ {
-		r := runes[i]
-		switch {
-		case csi && r >= 0x40 && r <= 0x7e:
-			return i
-		case !csi && (r == 0x07 || r == 0x9c):
-			return i
-		case !csi && r == 0x1b && i+1 < len(runes) && runes[i+1] == '\\':
-			return i + 1
-		}
-	}
-	return len(runes) - 1
+	return protocol.Segment{Text: sanitize.Line(text), Fg: protocol.ColorToken(fg), Bg: protocol.ColorToken(bg)}
 }
