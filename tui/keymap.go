@@ -120,6 +120,13 @@ func keyName(msg tea.KeyPressMsg) string {
 	case tea.KeyRight:
 		return "right"
 	}
+	// A control byte is the terminal's own delivery of a modified key:
+	// ctrl+j arrives as 0x0a and ctrl+p as 0x10, with or without the
+	// modifier flag the synthetic shapes carry. Both read as the binding's
+	// name.
+	if key.Code >= 0x01 && key.Code <= 0x1a {
+		return "ctrl+" + string(rune(key.Code+'a'-1))
+	}
 	if key.Mod.Contains(tea.ModCtrl) && key.Code >= 'a' && key.Code <= 'z' {
 		return "ctrl+" + string(key.Code)
 	}

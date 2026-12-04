@@ -79,10 +79,12 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	case "esc":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+	// The raw control bytes a terminal delivers: ctrl+j is 0x0a, ctrl+a
+	// is 0x01, no modifier flag riding along.
 	case "ctrl+j":
-		return feed(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
+		return feed(m, tea.KeyPressMsg{Code: 0x0a})
 	case "ctrl+a":
-		return feed(m, tea.KeyPressMsg{Code: 'a', Mod: tea.ModCtrl})
+		return feed(m, tea.KeyPressMsg{Code: 0x01})
 	case "x":
 		return feed(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
 	case "j":

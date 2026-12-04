@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -161,7 +162,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			// A pull that found nothing newer is the wake that covered a
 			// revision already applied, not a failure.
-			if msg.err != client.ErrNoNewState && !isNoNewState(msg.err) {
+			if !errors.Is(msg.err, client.ErrNoNewState) {
 				m.fail(msg.err.Error())
 			}
 			return m, nil
@@ -822,10 +823,4 @@ func (m *model) waitCmd() tea.Cmd {
 			return closedMsg{}
 		}
 	}
-}
-
-// isNoNewState reports a pull that found nothing newer than what the model
-// already applied.
-func isNoNewState(err error) bool {
-	return err != nil && strings.Contains(err.Error(), client.ErrNoNewState.Error())
 }
