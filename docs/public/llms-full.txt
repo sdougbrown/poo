@@ -3195,7 +3195,7 @@ A plugin file declares its identity and what it contributes:
 | `every(interval, call, when)` | Runs a handler on an interval of at least 50 ms, only while a view is open and the condition `when` names holds. |
 | `publish(key, value)` | Shares a value other plugins read as `ui.pub["<plugin>.<key>"]`. |
 | `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
-| `bind(scope, key, ids)` | Binds a key to intents. The scope may be `global`; `overlay.ask` is refused. |
+| `bind(scope, key, ids)` | Binds a key to intents. The scope may be any scope the base keymap binds; `overlay.ask` is refused. |
 | `command(title, intent, args)` | Adds a palette entry that runs an intent. |
 | `theme(**tokens)` | Sets theme tokens by name. |
 
