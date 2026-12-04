@@ -29,7 +29,8 @@ type staticView struct {
 }
 
 // newStaticView builds the shared parts from the base data and the plugins'
-// additions to it: their theme tokens over the base's.
+// additions to it: their theme tokens over the base's, their bindings ahead of
+// the base keymap, and their intents and palette commands after the base's.
 func newStaticView(plugins *plugin.Set) staticView {
 	evaluator, err := client.NewIntentEvaluator()
 	if err != nil {
@@ -61,11 +62,12 @@ func newStaticView(plugins *plugin.Set) staticView {
 			palette = append(palette, protocol.PaletteEntry{ID: id, Title: spec.title, Intent: id})
 		}
 	}
+	maps.Copy(infos, plugins.Intents())
 	return staticView{
 		evaluator: evaluator,
 		theme:     theme,
-		keymap:    keymap.Bindings,
+		keymap:    append(plugins.Bindings(), keymap.Bindings...),
 		intents:   infos,
-		palette:   palette,
+		palette:   append(palette, plugins.Commands()...),
 	}
 }

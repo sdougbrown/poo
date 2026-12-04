@@ -1,8 +1,12 @@
 package plugin
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
+	"strings"
+	"time"
 
 	"go.starlark.net/starlark"
 
@@ -10,19 +14,26 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// Session is one session's run of a set: every plugin's self and its fault.
+// Session is one session's run of a set: every plugin's self, the values the
+// plugins publish, their timers and their faults.
 //
 // A session's projection owner is its only caller, so its methods run one at
 // a time and the state needs no lock.
 type Session struct {
 	set       *Set
 	instances []*instance
+	// published are the values the plugins publish, by "<plugin>.<key>".
+	published map[string]starlark.Value
+	// changed says a call changed what a render reads.
+	changed bool
 }
 
 // instance is one plugin's state in a session.
 type instance struct {
 	plugin *plugin
 	self   map[string]starlark.Value
+	// due is when each of the plugin's timers runs next.
+	due []time.Time
 	// fault is why the plugin stopped, nil while it runs.
 	fault *protocol.Diagnostic
 }
@@ -35,11 +46,15 @@ type View struct {
 }
 
 // Session starts a session's run of the set: each plugin's self at the
-// values it declared.
+// values it declared, nothing published, no timer scheduled.
 func (s *Set) Session() *Session {
-	session := &Session{set: s}
+	session := &Session{set: s, published: map[string]starlark.Value{}}
 	for _, p := range s.plugins {
-		session.instances = append(session.instances, &instance{plugin: p, self: maps.Clone(p.state)})
+		session.instances = append(session.instances, &instance{
+			plugin: p,
+			self:   maps.Clone(p.state),
+			due:    make([]time.Time, len(p.timers)),
+		})
 	}
 	return session
 }
@@ -59,7 +74,7 @@ func (s *Session) Render(view View) (map[string]protocol.Slot, []protocol.Diagno
 		if inst.fault != nil {
 			continue
 		}
-		result, err := s.call(inst, o.render, ui.value())
+		result, err := s.call(inst, phaseRender, o.render, ui.value(s))
 		var lines []protocol.Line
 		if err == nil {
 			lines, err = linesOf(result)
@@ -92,18 +107,91 @@ func (s *Session) Diagnostics() []protocol.Diagnostic {
 	return out
 }
 
-// call runs a plugin's render with self first, under the set's limits.
-func (s *Session) call(inst *instance, fn starlark.Callable, args ...starlark.Value) (starlark.Value, error) {
-	thread, done := s.set.thread(inst.plugin.file, &call{phase: phaseRender, set: s.set, session: s, instance: inst})
-	defer done()
-	return starlark.Call(thread, fn, append(starlark.Tuple{&self{instance: inst}}, args...), nil)
+// Availability says which plugin intents can run: all of them, but a faulted
+// plugin's.
+func (s *Session) Availability() map[string]protocol.Availability {
+	out := map[string]protocol.Availability{}
+	for _, inst := range s.instances {
+		for id := range inst.plugin.intents {
+			availability := protocol.Availability{Enabled: true}
+			if inst.fault != nil {
+				availability = protocol.Availability{Reason: fmt.Sprintf("the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)}
+			}
+			out[IntentPrefix+inst.plugin.name+"."+id] = availability
+		}
+	}
+	return out
 }
 
-// fault stops a plugin for the session: its slots go empty, with a
-// diagnostic naming where it failed.
+// Intent runs a plugin intent's handler with its arguments, and reports
+// whether it changed what a render reads. A handler that faults is not a
+// refusal: the intent was the plugin's to run, and the fault is reported where
+// every plugin failure is, in the diagnostics.
+func (s *Session) Intent(id string, raw json.RawMessage, view View) (bool, *protocol.Error) {
+	inst, decl, ok := s.intent(id)
+	if !ok {
+		return false, protocol.Errorf(protocol.CodeServerError, protocol.DataUnknownIntent, "no plugin declares the intent %q", id)
+	}
+	if inst.fault != nil {
+		return false, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)
+	}
+	args, rerr := decodeArgs(id, decl.args, raw)
+	if rerr != nil {
+		return false, rerr
+	}
+	s.changed = false
+	if _, err := s.call(inst, phaseHandler, decl.call, s.uiState(view).value(s), args); err != nil {
+		s.fault(inst, err)
+	}
+	return s.changed, nil
+}
+
+// intent finds a plugin intent by its full id.
+func (s *Session) intent(id string) (*instance, intentDecl, bool) {
+	rest, ok := strings.CutPrefix(id, IntentPrefix)
+	if !ok {
+		return nil, intentDecl{}, false
+	}
+	name, local, ok := strings.Cut(rest, ".")
+	if !ok {
+		return nil, intentDecl{}, false
+	}
+	for _, inst := range s.instances {
+		if inst.plugin.name == name {
+			decl, ok := inst.plugin.intents[local]
+			return inst, decl, ok
+		}
+	}
+	return nil, intentDecl{}, false
+}
+
+// call runs one of a plugin's functions with self first, under the set's
+// limits.
+func (s *Session) call(inst *instance, ph phase, fn starlark.Callable, args ...starlark.Value) (starlark.Value, error) {
+	thread, done := s.set.thread(inst.plugin.file, &call{phase: ph, set: s.set, session: s, instance: inst})
+	defer done()
+	me := &self{session: s, instance: inst, writable: ph == phaseHandler}
+	return starlark.Call(thread, fn, append(starlark.Tuple{me}, args...), nil)
+}
+
+// fault stops a plugin for the session: its slots go empty, its timers stop,
+// and its intents turn unavailable, with a diagnostic naming where it failed.
 func (s *Session) fault(inst *instance, err error) {
 	d := diagnosticOf(inst.plugin.file, err)
 	inst.fault = &d
+	s.changed = true
+}
+
+// store writes a value into a plugin's self or the published values, and
+// notes a change when the value differs from what was there.
+func (s *Session) store(m map[string]starlark.Value, key string, value starlark.Value) {
+	if old, ok := m[key]; ok {
+		if equal, err := starlark.Equal(old, value); err == nil && equal {
+			return
+		}
+	}
+	m[key] = value
+	s.changed = true
 }
 
 // linesOf reads what a render returned: a line, a list of lines, or None for
@@ -126,4 +214,67 @@ func linesOf(v starlark.Value) ([]protocol.Line, error) {
 		return lines, nil
 	}
 	return nil, fmt.Errorf("render returns a line, a list of lines or None, not %s", v.Type())
+}
+
+// decodeArgs checks an intent's arguments strictly against what it declares
+// — every declared argument, of its type, and nothing else — and decodes them
+// into the dict its handler reads.
+func decodeArgs(id string, types map[string]string, raw json.RawMessage) (starlark.Value, *protocol.Error) {
+	invalid := func(format string, args ...any) *protocol.Error {
+		return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: "+format, append([]any{id}, args...)...)
+	}
+	fields := map[string]json.RawMessage{}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
+			return nil, invalid("the arguments are not an object")
+		}
+	}
+	for name := range fields {
+		if _, ok := types[name]; !ok {
+			return nil, invalid("takes no argument %q", name)
+		}
+	}
+	for name, kind := range types {
+		value, ok := fields[name]
+		if !ok {
+			return nil, invalid("takes the argument %q", name)
+		}
+		if !isJSONType(value, kind) {
+			return nil, invalid("the argument %q is not a %s", name, kind)
+		}
+	}
+	encoded, err := json.Marshal(fields)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	args, err := decodeJSON(nil, encoded)
+	if err != nil {
+		return nil, invalid("%v", err)
+	}
+	args.Freeze()
+	return args, nil
+}
+
+// isJSONType reports that a JSON value has one of the types an intent's
+// argument may take.
+func isJSONType(raw json.RawMessage, kind string) bool {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return false
+	}
+	switch v := value.(type) {
+	case string:
+		return kind == "string"
+	case bool:
+		return kind == "boolean"
+	case json.Number:
+		if kind == "number" {
+			return true
+		}
+		_, err := v.Int64()
+		return kind == "integer" && err == nil
+	}
+	return false
 }

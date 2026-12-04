@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/poo/viewhost/plugin"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // pluginLimits are the default step budget with a wall clock no healthy test
@@ -32,8 +34,9 @@ func TestWithNoPluginsTheViewIsTheBuiltInChrome(t *testing.T) {
 }
 
 // TestAPluginReplacesItsSlotsAndJoinsTheView covers a loaded plugin in a
-// served view: its slots replace the built-in footer, and its theme tokens
-// join what every view shares.
+// served view: its slots replace the built-in footer, its theme tokens,
+// binding, palette command and intent join what every view shares, and its
+// intent and its timer run on the owner and reach the client as updates.
 func TestAPluginReplacesItsSlotsAndJoinsTheView(t *testing.T) {
 	set := plugin.LoadLimits("plugin/testdata/footer", pluginLimits)
 	th := newTestHost(t, Options{Plugins: set}, idleState())
@@ -42,11 +45,43 @@ func TestAPluginReplacesItsSlotsAndJoinsTheView(t *testing.T) {
 	if got := slotText(snapshot.Slots[slotFooterLeft]); !strings.HasPrefix(got, " poo ") || !strings.Contains(got, "phase 0 clicks 0 w120") {
 		t.Errorf("footer.left is %q, want the status plugin's", got)
 	}
-	if got := slotText(snapshot.Slots[slotFooterRight]); got != " 0 0.0% " {
+	if got := slotText(snapshot.Slots[slotFooterRight]); !strings.HasPrefix(got, " saw None ") {
 		t.Errorf("footer.right is %q, want the reader plugin's", got)
 	}
 	if ink := snapshot.Theme.Tokens["ink"]; ink.Index == nil || *ink.Index != 235 || ink.RGB != "" {
 		t.Errorf("the ink token is %+v, want the plugin's index alone", ink)
+	}
+	if first := snapshot.Keymap[0]; first.Key != "ctrl+k" || !slices.Equal(first.Do, []string{"plugin.status.click", "run.cancel"}) {
+		t.Errorf("the keymap starts with %+v, want the plugin's binding", first)
+	}
+	if !slices.ContainsFunc(snapshot.Palette, func(e protocol.PaletteEntry) bool { return e.Intent == "plugin.status.click" }) {
+		t.Errorf("the palette %+v has no entry for the plugin's intent", snapshot.Palette)
+	}
+	if info, ok := snapshot.Intents["plugin.status.click"]; !ok || !strings.Contains(string(info.Args), `"by"`) {
+		t.Errorf("the plugin's intent is %+v, want its argument schema", info)
+	}
+	if !snapshot.Availability["plugin.status.click"].Enabled {
+		t.Error("the plugin's intent is not available")
+	}
+
+	if _, rerr := th.intent("plugin.status.click", `{"by":3}`); rerr != nil {
+		t.Fatalf("the plugin's intent answered %v", rerr)
+	}
+	th.flush()
+	if got := slotText(viewed(snapshot, th.conn.updates()).Slots[slotFooterLeft]); !strings.Contains(got, "clicks 3 ") {
+		t.Errorf("after the intent footer.left is %q, want three clicks", got)
+	}
+
+	th.src.publish(activeRun)
+	th.flush()
+	th.clock.advance(100 * time.Millisecond)
+	th.sync()
+	held := viewed(snapshot, th.conn.updates())
+	if got := slotText(held.Slots[slotFooterLeft]); !strings.Contains(got, "phase 1 ") {
+		t.Errorf("after the spinner's interval footer.left is %q, want one step", got)
+	}
+	if got := slotText(held.Slots[slotFooterRight]); !strings.HasPrefix(got, " saw 1 ") {
+		t.Errorf("after the spinner's interval footer.right is %q, want the published phase", got)
 	}
 }
 

@@ -109,10 +109,16 @@ func (s *Session) uiState(view View) *uiState {
 	}}
 }
 
-// value is the ui one call reads, frozen, so a render reads truth it cannot
-// change.
-func (u *uiState) value() starlark.Value {
-	ui := record(u.fields)
+// value is the ui one call reads: the pass's state beside the values
+// published so far, frozen, so a render reads truth it cannot change.
+func (u *uiState) value(s *Session) starlark.Value {
+	fields := maps.Clone(u.fields)
+	pub := starlark.NewDict(len(s.published))
+	for _, key := range slices.Sorted(maps.Keys(s.published)) {
+		_ = pub.SetKey(starlark.String(key), s.published[key])
+	}
+	fields["pub"] = pub
+	ui := record(fields)
 	ui.Freeze()
 	return ui
 }

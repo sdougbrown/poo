@@ -11,12 +11,16 @@ import (
 )
 
 // self is a plugin's own state as one call sees it: the keys plugin(state =
-// {...}) declared, read-only in a render.
+// {...}) declared, writable in a handler and read-only in a render.
 //
-// The values are JSON-shaped, copied and frozen, so a render cannot change
-// self through a value it read.
+// The values are JSON-shaped, copied when they are written and frozen, so a
+// list a handler kept a reference to never changes self behind the host's
+// back, and a render cannot change self through a value it read: a handler
+// writes a new value instead.
 type self struct {
+	session  *Session
 	instance *instance
+	writable bool
 }
 
 func (s *self) String() string        { return "self(" + s.instance.plugin.name + ")" }
@@ -34,11 +38,6 @@ func (s *self) Attr(name string) (starlark.Value, error) {
 	return value, nil
 }
 
-// SetField refuses every write: nothing a render does changes self.
-func (s *self) SetField(name string, value starlark.Value) error {
-	return fmt.Errorf("self is read-only in a render: it cannot set %s", name)
-}
-
 // AttrNames are the declared keys.
 func (s *self) AttrNames() []string {
 	names := make([]string, 0, len(s.instance.self))
@@ -47,6 +46,22 @@ func (s *self) AttrNames() []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// SetField writes a declared key in a handler.
+func (s *self) SetField(name string, value starlark.Value) error {
+	if !s.writable {
+		return fmt.Errorf("self is read-only in a render: a timer or an intent handler sets %s", name)
+	}
+	if _, ok := s.instance.self[name]; !ok {
+		return fmt.Errorf("self has no key %q: plugin(state = ...) declares the keys", name)
+	}
+	copied, err := copyJSON(nil, value)
+	if err != nil {
+		return fmt.Errorf("self.%s: %w", name, err)
+	}
+	s.session.store(s.instance.self, name, copied)
+	return nil
 }
 
 // encodeJSON encodes a JSON-shaped value. Anything else — a function, a

@@ -66,8 +66,8 @@ type projection struct {
 	// generations counts the views this session has opened on the
 	// connection.
 	generations int64
-	// plugins is the session's run of the host's plugins: their self and
-	// their faults.
+	// plugins is the session's run of the host's plugins: their self, the
+	// values they publish, their timers and their faults.
 	plugins *plugin.Session
 	// view is the open view, nil when none is open.
 	view *view
@@ -244,14 +244,17 @@ func (p *projection) refresh() {
 	}
 }
 
-// step sends a stale view's update once the coalescing window allows, and
-// starts a repository read when one is due.
+// step runs the plugins' due timers, sends a stale view's update once the
+// coalescing window allows, and starts a repository read when one is due.
 func (p *projection) step() {
 	v := p.view
 	if v == nil || p.closed() {
 		return
 	}
 	now := p.host.opts.Clock.Now()
+	if p.plugins.Tick(now, p.pluginView()) {
+		v.stale = true
+	}
 	if v.stale && !now.Before(v.lastSend.Add(coalesceWindow)) {
 		p.sendPartial()
 	}
@@ -261,7 +264,8 @@ func (p *projection) step() {
 }
 
 // deadline returns a channel that fires at the view's next deadline: the end
-// of the coalescing window for a stale view, or the next repository read.
+// of the coalescing window for a stale view, the next repository read, or the
+// next plugin timer.
 func (p *projection) deadline() <-chan time.Time {
 	v := p.view
 	if v == nil {
@@ -273,6 +277,9 @@ func (p *projection) deadline() <-chan time.Time {
 	}
 	if p.host.opts.Git != nil && !v.gitRunning && (next.IsZero() || v.gitDue.Before(next)) {
 		next = v.gitDue
+	}
+	if due := p.plugins.Next(p.state); !due.IsZero() && (next.IsZero() || due.Before(next)) {
+		next = due
 	}
 	if next.IsZero() {
 		return nil
@@ -318,6 +325,7 @@ func (p *projection) open(width, height int, catalog *protocol.ModelsResult) (pr
 			cancel:   cancel,
 			gitDue:   now,
 		}
+		p.plugins.Start(now)
 		f := p.render()
 		p.view.sent = f
 		snapshot = p.snapshot(f)

@@ -44,6 +44,7 @@ func (p *projection) render() rendering {
 		slots:        map[string]renderedSlot{},
 		availability: p.host.static.availability(p.state),
 	}
+	maps.Copy(f.availability, p.plugins.Availability())
 	slots := chrome(p.state)
 	rendered, diagnostics := p.plugins.Render(p.pluginView())
 	maps.Copy(slots, rendered)

@@ -101,7 +101,7 @@ type Host struct {
 	conn wire.ViewConn
 	opts Options
 	// static is what every view of the connection shares: the theme, the
-	// keymap, the intents and the palette, the plugins' theme included.
+	// keymap, the intents and the palette, the plugins' additions included.
 	static staticView
 
 	// catalogMu guards catalog, the connection's models/list answer, listed

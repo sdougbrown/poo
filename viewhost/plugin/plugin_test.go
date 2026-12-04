@@ -35,6 +35,14 @@ func footerState() client.State {
 	}
 }
 
+// activeState is the footer state with a run under way.
+func activeState() client.State {
+	state := footerState()
+	state.Admission = "busy"
+	state.Run = &protocol.LiveRun{ID: "run1", Phase: "active"}
+	return state
+}
+
 // loadFooter loads the two testdata plugins and fails on a diagnostic.
 func loadFooter(t *testing.T) *plugin.Set {
 	t.Helper()
@@ -92,16 +100,83 @@ func TestARenderReadsTheSessionAndRepeatsItself(t *testing.T) {
 	if got, want := text(first["footer.left"]), " poo  tui/5-p…  runs 3  ask bash summary=False  phase 0 clicks 0 w120 "; got != want {
 		t.Errorf("footer.left is %q, want %q", got, want)
 	}
-	if got, want := text(first["footer.right"]), " 1.2k 50.0% "; got != want {
+	if got, want := text(first["footer.right"]), " saw None 1.2k 50.0% "; got != want {
 		t.Errorf("footer.right is %q, want %q", got, want)
+	}
+}
+
+// TestATimerRunsWhileItsConditionHolds covers every(..., when = ...): an idle
+// session neither runs the spinner nor wakes for it, an active one runs it
+// once however late the tick, and the value it publishes reaches the plugin
+// that reads it.
+func TestATimerRunsWhileItsConditionHolds(t *testing.T) {
+	s := loadFooter(t).Session()
+	start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s.Start(start)
+	idle := plugin.View{State: footerState(), Width: 120}
+	active := plugin.View{State: activeState(), Width: 120}
+
+	if next := s.Next(idle.State); !next.IsZero() {
+		t.Errorf("an idle session wakes for the spinner at %v", next)
+	}
+	if s.Tick(start.Add(time.Second), idle) {
+		t.Error("the spinner ran on an idle session")
+	}
+	if next := s.Next(active.State); !next.Equal(start.Add(100 * time.Millisecond)) {
+		t.Errorf("the spinner is next due at %v, want one interval after the start", next)
+	}
+	late := start.Add(time.Second)
+	if !s.Tick(late, active) {
+		t.Fatal("the spinner changed nothing on an active session")
+	}
+	if next := s.Next(active.State); !next.Equal(late.Add(100 * time.Millisecond)) {
+		t.Errorf("after a late tick the spinner is due at %v, want one interval after it", next)
+	}
+	slots, _ := s.Render(active)
+	if got := text(slots["footer.left"]); !strings.Contains(got, "phase 1 ") {
+		t.Errorf("footer.left is %q, want the spinner's one step", got)
+	}
+	if got := text(slots["footer.right"]); !strings.Contains(got, "saw 1 ") {
+		t.Errorf("footer.right is %q, want the published phase", got)
+	}
+}
+
+// TestAPluginIntentTakesExactlyItsArguments covers a plugin intent: its
+// handler runs with the arguments it declared and changes its self, and
+// arguments it did not declare, or of the wrong type, are refused before it
+// runs.
+func TestAPluginIntentTakesExactlyItsArguments(t *testing.T) {
+	s := loadFooter(t).Session()
+	view := plugin.View{State: footerState(), Width: 120}
+
+	changed, rerr := s.Intent("plugin.status.click", json.RawMessage(`{"by":2}`), view)
+	if rerr != nil || !changed {
+		t.Fatalf("the click answered changed=%v, %v", changed, rerr)
+	}
+	slots, _ := s.Render(view)
+	if got := text(slots["footer.left"]); !strings.Contains(got, "clicks 2 ") {
+		t.Errorf("footer.left is %q, want two clicks", got)
+	}
+	for _, tc := range []struct{ id, args, code string }{
+		{"plugin.status.click", `{"by":"two"}`, protocol.DataViewArgsInvalid},
+		{"plugin.status.click", `{"by":1,"also":1}`, protocol.DataViewArgsInvalid},
+		{"plugin.status.click", `{"by":1.5}`, protocol.DataViewArgsInvalid},
+		{"plugin.status.click", "", protocol.DataViewArgsInvalid},
+		{"plugin.status.nope", "", protocol.DataUnknownIntent},
+		{"plugin.reader.click", "", protocol.DataUnknownIntent},
+	} {
+		_, rerr := s.Intent(tc.id, json.RawMessage(tc.args), view)
+		if rerr == nil || rerr.Data.Code != tc.code {
+			t.Errorf("%s %s answered %v, want %s", tc.id, tc.args, rerr, tc.code)
+		}
 	}
 }
 
 // TestARenderFaultEmptiesOnlyItsPlugin covers a plugin that breaks the
 // contract in a render: a write to self, a read of a key it never declared, a
 // segment naming a protected intent, a loop past the step budget. Its slot
-// goes empty, a diagnostic names its file and line, and the other plugin
-// renders on.
+// goes empty, a diagnostic names its file and line, its intent turns
+// unavailable, and the other plugin renders on.
 func TestARenderFaultEmptiesOnlyItsPlugin(t *testing.T) {
 	limits := plugin.Limits{Steps: 10_000, Wall: time.Minute}
 	for name, body := range map[string]string{
@@ -112,7 +187,7 @@ func TestARenderFaultEmptiesOnlyItsPlugin(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := loadFiles(t, limits, map[string]string{
-				"a.star": "plugin(name = \"a\", state = {\"n\": 0})\n# The render below fails at line 4.\ndef left(self, ui):\n" + body + "\n    return line([seg(\"a\")])\nslot(\"footer.left\", left)\n",
+				"a.star": "plugin(name = \"a\", state = {\"n\": 0})\nintent(\"go\", lambda self, ui, args: None)\ndef left(self, ui):\n" + body + "\n    return line([seg(\"a\")])\nslot(\"footer.left\", left)\n",
 				"b.star": "plugin(name = \"b\")\nslot(\"footer.right\", lambda self, ui: line([seg(\"b\")]))\n",
 			})
 			s := set.Session()
@@ -127,6 +202,9 @@ func TestARenderFaultEmptiesOnlyItsPlugin(t *testing.T) {
 			if len(diagnostics) != 1 || diagnostics[0].Source != "a.star" || diagnostics[0].Line != 4 {
 				t.Fatalf("the diagnostics are %+v, want one naming a.star line 4", diagnostics)
 			}
+			if availability := s.Availability()["plugin.a.go"]; availability.Enabled {
+				t.Error("the faulted plugin's intent is still available")
+			}
 			if _, again := s.Render(view); len(again) != 1 {
 				t.Errorf("a second render reported %+v, want the one fault", again)
 			}
@@ -134,26 +212,52 @@ func TestARenderFaultEmptiesOnlyItsPlugin(t *testing.T) {
 	}
 }
 
+// TestAHandlerFaultStopsThePluginsTimers covers a fault in a timer: setting a
+// key plugin() never declared faults the plugin, and its timers stop.
+func TestAHandlerFaultStopsThePluginsTimers(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{
+		"a.star": "plugin(name = \"a\", state = {\"n\": 0})\ndef tick(self, ui):\n    self.missing = 1\nevery(\"50ms\", tick)\n",
+	})
+	s := set.Session()
+	start := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	s.Start(start)
+	view := plugin.View{State: footerState()}
+	if !s.Tick(start.Add(50*time.Millisecond), view) {
+		t.Fatal("the fault changed nothing a render reads")
+	}
+	if d := s.Diagnostics(); len(d) != 1 || d[0].Source != "a.star" || d[0].Line != 3 || !strings.Contains(d[0].Message, "missing") {
+		t.Errorf("the diagnostics are %+v, want the undeclared key at a.star line 3", d)
+	}
+	if next := s.Next(view.State); !next.IsZero() {
+		t.Errorf("the faulted plugin's timer is still due at %v", next)
+	}
+}
+
 // TestALoadRefusesWhatAPluginMayNotName covers the load-time checks: a
-// segment naming a protected intent or one nobody declared, and a slot the
-// view surface does not have, each fail the load, and the file renders
-// nothing.
+// protected intent in a binding, a command or a segment, the ask scope, an
+// intent nobody declared, a slot the view surface does not have, and a timer
+// under the minimum each fail the load, and the file adds nothing.
 func TestALoadRefusesWhatAPluginMayNotName(t *testing.T) {
 	for name, statement := range map[string]string{
-		"a segment for ask.allow":         `X = seg("y", intent = "ask.allow")`,
-		"a segment for an unknown intent": `X = seg("y", intent = "run.explode")`,
-		"a slot outside the view":         `slot("sidebar", f)`,
+		"a binding to ask.allow":  `bind("global", "y", ["ask.allow"])`,
+		"the ask scope":           `bind("overlay.ask", "y", ["run.cancel"])`,
+		"a command for ask.deny":  `command("Deny", "ask.deny")`,
+		"a segment for ask.allow": `X = seg("y", intent = "ask.allow")`,
+		"an undeclared intent":    `bind("global", "y", ["plugin.other.go"])`,
+		"an unknown intent":       `X = seg("y", intent = "run.explode")`,
+		"a slot outside the view": `slot("sidebar", f)`,
+		"a fast timer":            `every("10ms", f)`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := loadFiles(t, testLimits, map[string]string{
-				"p.star": "plugin(name = \"p\")\ndef f(self, ui):\n    return None\n" + statement + "\nslot(\"header\", f)\n",
+				"p.star": "plugin(name = \"p\")\ndef f(self, ui):\n    pass\n" + statement + "\nbind(\"global\", \"x\", [\"run.cancel\"])\n",
 			})
 			d := set.Diagnostics()
 			if len(d) != 1 || d[0].Source != "p.star" || d[0].Line != 4 {
 				t.Fatalf("the diagnostics are %+v, want one naming p.star line 4", d)
 			}
-			if slots, _ := set.Session().Render(plugin.View{State: footerState()}); len(slots) != 0 {
-				t.Errorf("the refused file still renders %+v", slots)
+			if bindings := set.Bindings(); len(bindings) != 0 {
+				t.Errorf("the refused file still binds %+v", bindings)
 			}
 		})
 	}

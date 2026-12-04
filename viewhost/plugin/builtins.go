@@ -15,18 +15,23 @@ import (
 
 // builtins are what every plugin file is given: the view surface's builtins
 // and the json module, and nothing that reaches past the plugin. Each reads
-// the call it runs in from its thread, so one frozen set serves every load
-// and render.
+// the call it runs in from its thread, so one frozen set serves every load,
+// render and handler.
 var builtins = starlark.StringDict{
-	"plugin": starlark.NewBuiltin("plugin", pluginBuiltin),
-	"slot":   starlark.NewBuiltin("slot", slotBuiltin),
-	"theme":  starlark.NewBuiltin("theme", themeBuiltin),
-	"seg":    starlark.NewBuiltin("seg", segBuiltin),
-	"line":   starlark.NewBuiltin("line", lineBuiltin),
-	"trunc":  starlark.NewBuiltin("trunc", truncBuiltin),
-	"tokens": starlark.NewBuiltin("tokens", tokensBuiltin),
-	"pct":    starlark.NewBuiltin("pct", pctBuiltin),
-	"json":   jsonmod.Module,
+	"plugin":  starlark.NewBuiltin("plugin", pluginBuiltin),
+	"slot":    starlark.NewBuiltin("slot", slotBuiltin),
+	"every":   starlark.NewBuiltin("every", everyBuiltin),
+	"intent":  starlark.NewBuiltin("intent", intentBuiltin),
+	"bind":    starlark.NewBuiltin("bind", bindBuiltin),
+	"command": starlark.NewBuiltin("command", commandBuiltin),
+	"theme":   starlark.NewBuiltin("theme", themeBuiltin),
+	"publish": starlark.NewBuiltin("publish", publishBuiltin),
+	"seg":     starlark.NewBuiltin("seg", segBuiltin),
+	"line":    starlark.NewBuiltin("line", lineBuiltin),
+	"trunc":   starlark.NewBuiltin("trunc", truncBuiltin),
+	"tokens":  starlark.NewBuiltin("tokens", tokensBuiltin),
+	"pct":     starlark.NewBuiltin("pct", pctBuiltin),
+	"json":    jsonmod.Module,
 }
 
 // segment is a segment a plugin built: its text already sanitized and its
@@ -52,8 +57,9 @@ func (l *line) Hash() (uint32, error) { return 0, errors.New("unhashable: line")
 //
 // The text loses its escape sequences and its controls here, through the one
 // filter every surface draws untrusted text with, so nothing a plugin writes
-// reaches a terminal as anything but text. A segment cannot name a protected
-// intent, or one the base table does not declare.
+// reaches a terminal as anything but text. A segment's intent passes the
+// check a binding's does: it cannot name a protected intent, or one neither
+// the base table nor a plugin declares.
 func segBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	var (
 		text                         string
@@ -82,7 +88,12 @@ func segBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tupl
 		return nil, fmt.Errorf("seg bg: %w", err)
 	}
 	if intent != "" {
-		if err := callOf(thread).set.checkIntent(intent); err != nil {
+		c := callOf(thread)
+		var own *plugin
+		if c.loader != nil {
+			own = c.loader.plugin
+		}
+		if err := c.set.checkIntent(intent, own); err != nil {
 			return nil, err
 		}
 		s.Intent = intent
@@ -164,6 +175,31 @@ func pctBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tupl
 		return nil, fmt.Errorf("pct takes 0 to 6 digits, not %d", digits)
 	}
 	return starlark.String(fmt.Sprintf("%.*f%%", digits, 100*f)), nil
+}
+
+// publishBuiltin publishes a value other plugins read as
+// ui.pub["<plugin>.<key>"]: publish(key, value), in a handler.
+func publishBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	var (
+		key   string
+		value starlark.Value
+	)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "key", &key, "value", &value); err != nil {
+		return nil, err
+	}
+	c := callOf(thread)
+	if c == nil || c.phase != phaseHandler {
+		return nil, errors.New("publish runs in a timer or an intent handler")
+	}
+	if key == "" {
+		return nil, errors.New("publish takes a key")
+	}
+	copied, err := copyJSON(thread, value)
+	if err != nil {
+		return nil, fmt.Errorf("publish %q: %w", key, err)
+	}
+	c.session.store(c.session.published, c.instance.plugin.name+"."+key, copied)
+	return starlark.None, nil
 }
 
 // optionalColor reads a color a plugin may leave out.
