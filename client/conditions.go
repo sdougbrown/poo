@@ -107,7 +107,6 @@ func hasBackgroundableCall(calls map[string]protocol.LiveCall) bool {
 	return false
 }
 
-// hasRunningJob reports a job row that has not ended.
 // hasRunningJob reports a job or feed row that is still alive: running is a
 // job under way, restarting is a feed between attempts, and suspended is a
 // feed its filter stopped. A held row is a result the model has not read —
