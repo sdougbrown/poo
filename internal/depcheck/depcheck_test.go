@@ -186,6 +186,7 @@ func wantSkipped(m string, extra ...string) []string {
 	return append([]string{
 		m + "/cli (does not exist yet)",
 		m + "/client (does not exist yet)",
+		m + "/client/base (does not exist yet)",
 		m + "/decide (does not exist yet)",
 		m + "/exec (does not exist yet)",
 		m + "/exec/bwrap (does not exist yet)",
@@ -229,7 +230,11 @@ func TestSkippedPackages(t *testing.T) {
 	res := checkModule(t, filepath.Join("testdata", "onlytests"), m)
 	// The only-tests package holds test files and nothing else.
 	want := wantSkipped(m)
-	want[2] = m + "/decide (no non-test Go files)"
+	for i, skip := range want {
+		if strings.HasPrefix(skip, m+"/decide ") {
+			want[i] = m + "/decide (no non-test Go files)"
+		}
+	}
 	if !slices.Equal(res.Skipped, want) {
 		t.Errorf("skipped %q, want %q", res.Skipped, want)
 	}

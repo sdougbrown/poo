@@ -1,0 +1,45 @@
+// Package base holds the data every client of poo's wire starts from.
+//
+// The intent table says which actions the view surface can take and when each
+// one is available; the keymap says which key raises which action in which
+// focus scope. Both are data rather than code, so a client in another language
+// reads the same table, and so a plugin extends what the TUI renders from
+// rather than beside it.
+//
+// The package embeds the files and nothing else, and imports the standard
+// library: the bytes are the contract, and a reader parses them with whatever
+// umpire implementation its language has.
+package base
+
+import _ "embed"
+
+// Intents is the intent table: an umpire availability schema whose fields are
+// the intents and whose rules gate them on the conditions client.Conditions
+// derives.
+//
+// The one condition the table reads that no state answers is ask_outstanding,
+// which gates the protected intents. Approving or denying a permission ask is a
+// decision only the person in front of the terminal makes, so it is reachable
+// from the client's own ask UI and from nothing a plugin or a bound key names.
+//
+// A rule's reason is what a client shows when the intent is unavailable, so the
+// reasons are written as the answer to "why not".
+//
+//go:embed intents.umpire.json
+var Intents []byte
+
+// Keymap is the base keymap: an ordered list of bindings, each naming a key
+// within a focus scope and the actions that key tries in order, the first
+// available one winning.
+//
+// An action is an intent from Intents, or a local.* name for what changes no
+// session state — scrolling, focus, opening the palette or the jobs panel,
+// closing an overlay. Local actions are the client's own: the keymap names them
+// so every client binds the same keys, and this package holds no behaviour
+// behind them.
+//
+// The protected intents appear only in the overlay.ask scope, where the client
+// draws the ask they answer.
+//
+//go:embed keymap.json
+var Keymap []byte

@@ -17,6 +17,7 @@ require (
 	github.com/reeflective/readline v1.3.0
 	github.com/sdougbrown/cli-contract v0.10.0
 	github.com/sdougbrown/cli-registry v0.10.0
+	github.com/umpire-tools/umpire-go v0.1.0
 	github.com/yuin/goldmark v1.8.2
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261123192653-4dc4fb521066
@@ -57,7 +58,6 @@ require (
 	github.com/spf13/cobra v1.10.2 // indirect
 	github.com/spf13/pflag v1.0.9 // indirect
 	github.com/tetratelabs/wazero v1.9.0 // indirect
-	github.com/umpire-tools/umpire-go v0.1.0 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	github.com/yosida95/uritemplate/v3 v3.0.2 // indirect
 	github.com/yuin/goldmark-emoji v1.0.6 // indirect
