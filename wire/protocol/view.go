@@ -182,6 +182,14 @@ type ViewUpdate struct {
 	Diagnostics []Diagnostic `json:"diagnostics,omitzero"`
 }
 
+// NewerThan says whether u is a newer view than the generation and revision
+// given: a higher generation, or the same generation with a revision the
+// given one does not already cover. The client's acceptance gate and
+// Coalesce both answer with it, so the ordering rule lives in one place.
+func (u ViewUpdate) NewerThan(view, rev int64) bool {
+	return u.View > view || (u.View == view && u.Rev > rev)
+}
+
 // Coalesce folds next onto u, an update not yet applied, and returns the one
 // update a reader that skips u ends up holding the same state from.
 //
@@ -190,7 +198,7 @@ type ViewUpdate struct {
 // generation replaces u outright; a partial patches it. The result shares no
 // map or slice with u, so the caller may keep both.
 func (u ViewUpdate) Coalesce(next ViewUpdate) (ViewUpdate, bool) {
-	if next.View < u.View || (next.View == u.View && next.Rev <= u.Rev) {
+	if !next.NewerThan(u.View, u.Rev) {
 		return u, false
 	}
 	if next.Full || next.View > u.View {

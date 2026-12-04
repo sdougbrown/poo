@@ -87,7 +87,7 @@ func (v *views) add(update protocol.ViewUpdate) {
 	// The first update for a session is always accepted — there is nothing
 	// older to compare it against, and a host numbering generations from
 	// zero still reaches the client.
-	if s.seen && (update.View < s.view || (update.View == s.view && update.Rev <= s.rev)) {
+	if s.seen && !update.NewerThan(s.view, s.rev) {
 		return
 	}
 	s.seen = true
