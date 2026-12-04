@@ -21,6 +21,9 @@
 //     wire's view seam over a session it reads in process. Its plugin
 //     package may add the Starlark interpreter, which runs the person's UI
 //     plugins
+//   - the config/schema package may import the standard library only, for
+//     it holds the settings schema as data a reader evaluates without
+//     linking the settings package
 //   - the provider/catalog package may import the standard library and the
 //     core package, and no transport
 //   - the perm package may import the standard library, the core package
@@ -161,6 +164,10 @@ func (c Checker) rules() []rule {
 		// language reads the same bytes, so nothing of the module comes with
 		// them.
 		{path: m + "/client/base"},
+		// The settings schema, embedded as data: a view host's settings
+		// form carries the same rules the settings check is generated
+		// from, without linking the settings package.
+		{path: m + "/config/schema"},
 		// The view host: it serves the view surface the wire links it
 		// for, from the session's live state and the client contract's
 		// own derivations, data and evaluator, and draws its chrome
