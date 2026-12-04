@@ -71,6 +71,20 @@ const (
 	// MethodEvent is the notification the server sends for every
 	// session event.
 	MethodEvent = "event"
+	// MethodViewOpen opens a view on a session, retiring any open one.
+	MethodViewOpen = "view/open"
+	// MethodViewResize tells the view the client's new size.
+	MethodViewResize = "view/resize"
+	// MethodViewIntent runs an intent through the view.
+	MethodViewIntent = "view/intent"
+	// MethodViewForm returns a form to render.
+	MethodViewForm = "view/form"
+	// MethodViewFormSubmit submits a form.
+	MethodViewFormSubmit = "view/form_submit"
+	// MethodViewClose closes the view.
+	MethodViewClose = "view/close"
+	// MethodViewUpdate is the server's notification of a view's change.
+	MethodViewUpdate = "view/update"
 )
 
 // The JSON-RPC codes the server uses.
@@ -179,6 +193,27 @@ const (
 	// DataInternalError means the server failed in a way the client
 	// cannot act on.
 	DataInternalError = "internal_error"
+	// DataViewNotNegotiated means the client called a view method without
+	// the view surface negotiated: it declared no view, or declared it
+	// without live_state.
+	DataViewNotNegotiated = "view_not_negotiated"
+	// DataViewNotOpen means the session has no open view.
+	DataViewNotOpen = "view_not_open"
+	// DataUnknownIntent means the view has no such intent.
+	DataUnknownIntent = "unknown_intent"
+	// DataIntentUnavailable means the intent cannot run now; the detail
+	// says why.
+	DataIntentUnavailable = "intent_unavailable"
+	// DataProtectedIntent means the intent answers a permission ask, which
+	// only the client's own ask UI may do.
+	DataProtectedIntent = "protected_intent"
+	// DataViewArgsInvalid means an intent's arguments were not the ones it
+	// takes.
+	DataViewArgsInvalid = "view_args_invalid"
+	// DataUnknownForm means the view has no such form.
+	DataUnknownForm = "unknown_form"
+	// DataFormInvalid means the submitted values break the form's rules.
+	DataFormInvalid = "form_invalid"
 )
 
 // Version is the protocol version this build speaks.

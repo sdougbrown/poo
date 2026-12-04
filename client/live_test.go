@@ -50,9 +50,12 @@ func TestTheHandshakeDeclaresLiveStateOnlyWhenAsked(t *testing.T) {
 		name string
 		opts []Option
 		want bool
+		// view says the handshake declares the view surface too.
+		view bool
 	}{
 		{name: "declared", opts: []Option{WithLiveState()}, want: true},
 		{name: "undeclared", want: false},
+		{name: "view", opts: []Option{WithView(protocol.ViewCapability{Version: protocol.ViewVersion})}, want: true, view: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := newWireHarness(t)
@@ -68,6 +71,12 @@ func TestTheHandshakeDeclaresLiveStateOnlyWhenAsked(t *testing.T) {
 			}
 			if declared := conn.LiveReady() != nil; declared != tt.want {
 				t.Errorf("the connection offered a live wake: %v, want %v", declared, tt.want)
+			}
+			if declared := params.Client.Capabilities.View != nil; declared != tt.view {
+				t.Errorf("the handshake declared view=%v, want %v", declared, tt.view)
+			}
+			if offered := conn.ViewReady() != nil; offered != tt.view {
+				t.Errorf("the connection offered a view wake: %v, want %v", offered, tt.view)
 			}
 		})
 	}

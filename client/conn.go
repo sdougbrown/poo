@@ -61,6 +61,11 @@ var (
 
 // Options are the contracts a connection declares when it starts.
 type Options struct {
+	// View is the view surface the connection declares, nil for none. A
+	// view connection reads view/update into the accumulators TakeView
+	// drains. The server negotiates view only alongside live_state, so a
+	// connection that declares it speaks live state too.
+	View *protocol.ViewCapability
 	// LiveState says the connection speaks the live-state contract. The
 	// handshake declares the capability, the reader wakes a puller for the
 	// hints that follow, and LiveState reads the snapshots. A live
@@ -81,6 +86,18 @@ type Option func(*Options)
 // connection is what makes the pull side consistent with the wake side.
 func WithLiveState() Option {
 	return func(opts *Options) {
+		opts.LiveState = true
+	}
+}
+
+// WithView declares the view surface on the handshake, and the live_state
+// capability it requires.
+//
+// The connection then keeps the latest view update per session for TakeView,
+// and wakes ViewReady when one arrives.
+func WithView(capability protocol.ViewCapability) Option {
+	return func(opts *Options) {
+		opts.View = &capability
 		opts.LiveState = true
 	}
 }
@@ -115,6 +132,9 @@ type Conn struct {
 	// live is the live-state bookkeeping, nil when the connection did not
 	// declare the contract.
 	live *live
+	// view holds the view updates not yet taken, nil when the connection
+	// did not declare the view surface.
+	view *views
 }
 
 // Ask is one permission ask from the server.
@@ -158,6 +178,9 @@ func Start(stdout io.Reader, stdin io.Writer, opts ...Option) *Conn {
 	}
 	if options.LiveState {
 		c.live = newLive()
+	}
+	if options.View != nil {
+		c.view = newViews(*options.View)
 	}
 	go c.read(stdout)
 	return c
@@ -239,6 +262,9 @@ func (c *Conn) read(r io.Reader) {
 	if c.live != nil {
 		c.live.close()
 	}
+	if c.view != nil {
+		c.view.close()
+	}
 	close(c.done)
 }
 
@@ -278,6 +304,15 @@ func (c *Conn) line(line []byte) bool {
 		if c.live != nil {
 			c.live.hint(hint.SessionID, hint.Opening)
 		}
+	case msg.Method == protocol.MethodViewUpdate && !hasID:
+		// An update the connection cannot read is one it never asked for,
+		// or one a later server shaped differently: either way it says
+		// nothing this client renders.
+		var update protocol.ViewUpdate
+		if c.view == nil || json.Unmarshal(msg.Params, &update) != nil {
+			return true
+		}
+		c.view.add(update)
 	case msg.Method == protocol.MethodPermissionAsk && hasID:
 		var ask protocol.AskParams
 		if err := json.Unmarshal(msg.Params, &ask); err != nil {
@@ -332,7 +367,7 @@ func (c *Conn) call(ctx context.Context, method string, params, result any) erro
 		return fmt.Errorf("client: encoding %s: %w", method, err)
 	}
 	if c.live != nil && method == protocol.MethodInitialize {
-		rawParams, err = declareLiveState(rawParams)
+		rawParams, err = c.declare(rawParams)
 		if err != nil {
 			return fmt.Errorf("client: encoding %s: %w", method, err)
 		}
@@ -428,18 +463,22 @@ func (c *Conn) answer(id json.RawMessage, decision protocol.AskResult) error {
 	return err
 }
 
-// declareLiveState adds the live_state capability to a handshake's params.
+// declare adds the connection's capabilities to a handshake's params.
 //
-// The capability is the connection's, not its caller's: the hints, opening
-// numbers and ask ids a live-state client reads arrive only for a client that
-// declared it, so the option that turns the contract on declares it here
-// rather than trusting every caller's handshake to say so.
-func declareLiveState(raw json.RawMessage) (json.RawMessage, error) {
+// The capabilities are the connection's, not its caller's: the hints, opening
+// numbers, ask ids and view updates a client reads arrive only for a client
+// that declared them, so the options that turn the contracts on declare them
+// here rather than trusting every caller's handshake to say so.
+func (c *Conn) declare(raw json.RawMessage) (json.RawMessage, error) {
 	var params protocol.InitializeParams
 	if err := json.Unmarshal(raw, &params); err != nil {
 		return nil, err
 	}
 	params.Client.Capabilities.LiveState = true
+	if c.view != nil {
+		capability := c.view.capability
+		params.Client.Capabilities.View = &capability
+	}
 	return json.Marshal(params)
 }
 
@@ -501,7 +540,7 @@ func (c *Conn) LiveReady() <-chan string {
 	if c.live == nil {
 		return nil
 	}
-	return c.live.ready
+	return c.live.wake.ready
 }
 
 // errNoOpening says the connection never opened the session it was asked
@@ -517,12 +556,8 @@ type live struct {
 	// sessions holds the opening the connection last registered for each
 	// session, and the revision it last applied.
 	sessions map[string]*liveSession
-	// pending holds the sessions a hint has marked since the last pull.
-	pending map[string]struct{}
-	// ready carries one pending session id at a time.
-	ready chan string
-	// closed says the reader has ended, so ready is closed.
-	closed bool
+	// wake offers the sessions a hint has marked since the last pull.
+	wake wake
 }
 
 // liveSession is what the connection holds for one session.
@@ -538,8 +573,7 @@ type liveSession struct {
 func newLive() *live {
 	return &live{
 		sessions: map[string]*liveSession{},
-		pending:  map[string]struct{}{},
-		ready:    make(chan string, 1),
+		wake:     newWake(),
 	}
 }
 
@@ -548,11 +582,11 @@ func newLive() *live {
 func (l *live) opened(session string, opening int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed {
+	if l.wake.closed {
 		return
 	}
 	l.sessions[session] = &liveSession{opening: opening}
-	delete(l.pending, session)
+	l.wake.drop(session)
 }
 
 // hint marks a session for a pull when the hint names the opening the
@@ -566,11 +600,10 @@ func (l *live) hint(session string, opening int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s := l.sessions[session]
-	if l.closed || s == nil || s.opening != opening {
+	if s == nil || s.opening != opening {
 		return
 	}
-	l.pending[session] = struct{}{}
-	l.notify()
+	l.wake.mark(session)
 }
 
 // consumed clears the session's pending wake and reports whether the
@@ -578,13 +611,13 @@ func (l *live) hint(session string, opening int64) {
 func (l *live) consumed(session string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.pending, session)
 	if l.sessions[session] == nil {
+		l.wake.drop(session)
 		return false
 	}
 	// Whatever the pull finds, the other sessions a hint marked are still
 	// waiting for a wake, and this is the moment to offer the next one.
-	l.notify()
+	l.wake.take(session)
 	return true
 }
 
@@ -605,32 +638,9 @@ func (l *live) pulled(session string, opening, rev int64) bool {
 	return true
 }
 
-// notify offers one pending session on the wake channel.
-//
-// The channel is one id deep, and the pending set is the wake's source of
-// truth: a hint that arrives while a wake is queued waits in the set, and
-// consumed offers the next one after a pull. That is what keeps a hint from
-// being lost without holding a channel per session.
-func (l *live) notify() {
-	if l.closed {
-		return
-	}
-	for session := range l.pending {
-		select {
-		case l.ready <- session:
-		default:
-		}
-		return
-	}
-}
-
 // close ends the wake, after the reader that owns it has returned.
 func (l *live) close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.closed {
-		return
-	}
-	l.closed = true
-	close(l.ready)
+	l.wake.close()
 }

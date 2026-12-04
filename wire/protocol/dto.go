@@ -38,6 +38,9 @@ type ClientCapabilities struct {
 	// receives session/live_state_changed invalidations, opening numbers,
 	// load history boundaries, and permission ask ids in session/history.
 	LiveState bool `json:"live_state,omitempty"`
+	// View asks for the view surface. The server negotiates it only
+	// alongside live_state.
+	View *ViewCapability `json:"view,omitempty"`
 }
 
 // Build names the binary the client is talking to.
@@ -78,6 +81,10 @@ type Capabilities struct {
 	// boundaries, and permission ask ids in session/history. Announced
 	// only when the binary enables it and the client declared live_state.
 	LiveState bool `json:"live_state,omitempty"`
+	// View says the binary serves the view surface. Announced only when the
+	// binary links a view host and the client negotiated both view and
+	// live_state.
+	View *ViewServerCapability `json:"view,omitempty"`
 }
 
 // ToolInfo describes one tool the session offers.
