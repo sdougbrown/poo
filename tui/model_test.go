@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -163,8 +164,8 @@ func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
 	if capabilities.View.Version != protocol.ViewVersion {
 		t.Errorf("the view version is %d, want %d", capabilities.View.Version, protocol.ViewVersion)
 	}
-	if got, want := strings.Join(capabilities.View.Slots, ","), declaredSlotNames; got != want {
-		t.Errorf("the declared slots are %q, want %q", got, want)
+	if !slices.Equal(capabilities.View.Slots, []string{"header", "footer.left", "footer.right", "widgets.above_editor"}) {
+		t.Errorf("the declared slots are %v, want the view surface's v1 vocabulary", capabilities.View.Slots)
 	}
 	// The view capability is sent beside live_state, which it requires: the
 	// connection injects it when it declares the view.

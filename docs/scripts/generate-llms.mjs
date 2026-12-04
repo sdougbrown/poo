@@ -43,6 +43,7 @@ const sections = [
       'capabilities/mcp-servers.md',
       'capabilities/codemode.md',
       'capabilities/skills.md',
+      'capabilities/ui-plugins.md',
       'capabilities/tools-and-jobs.md',
     ],
   },

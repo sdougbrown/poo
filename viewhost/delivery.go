@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/sdougbrown/poo/client"
@@ -35,13 +36,20 @@ type renderedSlot struct {
 	encoded []byte
 }
 
-// render renders the open view from the state.
+// render renders the open view from the state. A slot a plugin renders
+// replaces the built-in chrome's, and the plugins' failures join the host's
+// diagnostics.
 func (p *projection) render() rendering {
 	f := rendering{
 		slots:        map[string]renderedSlot{},
 		availability: p.host.static.availability(p.state),
 	}
-	for name, slot := range chrome(p.state) {
+	maps.Copy(f.availability, p.plugins.Availability())
+	slots := chrome(p.state)
+	rendered, diagnostics := p.plugins.Render(p.pluginView())
+	maps.Copy(slots, rendered)
+	f.diagnostics = diagnostics
+	for name, slot := range slots {
 		encoded, err := json.Marshal(slot)
 		if err != nil {
 			continue

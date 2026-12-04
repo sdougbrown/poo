@@ -3,9 +3,11 @@ package viewhost
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -98,6 +100,9 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataProtectedIntent,
 			"%s answers a permission ask: only the client's own ask UI answers one", params.Intent)
 	}
+	if strings.HasPrefix(params.Intent, plugin.IntentPrefix) {
+		return p.pluginIntent(params.Intent, params.Args)
+	}
 	if _, ok := intents[params.Intent]; !ok {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataUnknownIntent,
 			"the view routes no intent %q", params.Intent)
@@ -114,6 +119,31 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 		return nil, unavailable(availability.Reason)
 	}
 	return h.conn.Dispatch(method, routed)
+}
+
+// pluginIntent runs a plugin intent's handler on the owner, where every call
+// into the session's plugins runs. The handler changes only its plugin's own
+// state, and what it changes reaches the client as the view's next update.
+func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMessage, *protocol.Error) {
+	var rerr *protocol.Error
+	if err := p.call(func() {
+		if p.view == nil {
+			rerr = viewNotOpen(p.id)
+			return
+		}
+		p.refresh()
+		changed, err := p.plugins.Intent(id, args, p.pluginView())
+		if changed {
+			p.view.stale = true
+		}
+		rerr = err
+	}); err != nil {
+		return nil, err
+	}
+	if rerr != nil {
+		return nil, rerr
+	}
+	return json.RawMessage("{}"), nil
 }
 
 // unavailable is the refusal for an intent the state does not allow now.

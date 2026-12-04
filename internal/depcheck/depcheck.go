@@ -18,7 +18,9 @@
 //   - the viewhost package may import the standard library, the core
 //     package, the wire package, the wire/protocol package, the client and
 //     client/base packages and the umpire evaluator: it implements the
-//     wire's view seam over a session it reads in process
+//     wire's view seam over a session it reads in process. Its plugin
+//     package may add the Starlark interpreter, which runs the person's UI
+//     plugins
 //   - the provider/catalog package may import the standard library and the
 //     core package, and no transport
 //   - the perm package may import the standard library, the core package
@@ -170,10 +172,19 @@ func (c Checker) rules() []rule {
 			path: m + "/viewhost",
 			// The shared text filter is the doors' package's, and its
 			// terminal-width reading pulls the width modules it needs.
+			// The plugin runtime brings the Starlark interpreter: the
+			// language, its json module and its struct type, the
+			// compiler and resolver behind them, and the system calls
+			// its integer representation maps memory with.
 			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize",
 				"github.com/charmbracelet/x/ansi", "github.com/charmbracelet/x/ansi/parser",
 				"github.com/clipperhouse/displaywidth", "github.com/clipperhouse/uax29/v2/graphemes",
-				"github.com/mattn/go-runewidth", "github.com/lucasb-eyer/go-colorful"},
+				"github.com/mattn/go-runewidth", "github.com/lucasb-eyer/go-colorful",
+				m + "/viewhost/plugin",
+				"go.starlark.net/starlark", "go.starlark.net/starlarkstruct", "go.starlark.net/lib/json",
+				"go.starlark.net/syntax", "go.starlark.net/resolve",
+				"go.starlark.net/internal/compile", "go.starlark.net/internal/spell",
+				"golang.org/x/sys/unix"},
 		},
 		{path: m + "/provider/catalog", allowed: []string{m}},
 		{path: m + "/provider/internal/support", allowed: []string{m}},

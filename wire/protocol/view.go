@@ -19,6 +19,20 @@ import (
 // ViewVersion is the version of the view surface this build speaks.
 const ViewVersion = 1
 
+// The slot names the view surface's v1 declares. A client that renders
+// others ignores the names it does not know; a host renders only these.
+const (
+	SlotHeader       = "header"
+	SlotFooterLeft   = "footer.left"
+	SlotFooterRight  = "footer.right"
+	SlotWidgetsAbove = "widgets.above_editor"
+)
+
+// DeclaredSlots is the slot vocabulary in the order a capability lists it.
+// The client's declared-slots capability and anything that validates a slot
+// name read this one declaration, so the three can never drift apart.
+var DeclaredSlots = []string{SlotHeader, SlotFooterLeft, SlotFooterRight, SlotWidgetsAbove}
+
 // ViewCapability is what a client declares to ask for the view surface.
 //
 // The server negotiates it only alongside live_state: a client that declares

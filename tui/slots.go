@@ -2,6 +2,7 @@ package tui
 
 import (
 	"image/color"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,21 +14,22 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// The slot names this client declares and renders. A host may render others;
-// a name the client does not know is ignored.
+// The slot names this client declares and renders, read from the view
+// surface's own vocabulary. A host may render others; a name the client does
+// not know is ignored.
 const (
-	slotHeader          = "header"
-	slotFooterLeft      = "footer.left"
-	slotFooterRight     = "footer.right"
-	slotWidgetsAbove    = "widgets.above_editor"
-	declaredSlotNames   = "header,footer.left,footer.right,widgets.above_editor"
+	slotHeader          = protocol.SlotHeader
+	slotFooterLeft      = protocol.SlotFooterLeft
+	slotFooterRight     = protocol.SlotFooterRight
+	slotWidgetsAbove    = protocol.SlotWidgetsAbove
 	powerlineTransition = "\ue0b0"
 	ellipsis            = "…"
 )
 
-// declaredSlots is the capability the handshake declares.
+// declaredSlots is the capability the handshake declares: the view surface's
+// slot vocabulary, unchanged.
 func declaredSlots() []string {
-	return strings.Split(declaredSlotNames, ",")
+	return slices.Clone(protocol.DeclaredSlots)
 }
 
 // baseTheme is the token set the client starts from, read from the base data

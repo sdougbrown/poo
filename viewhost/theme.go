@@ -3,9 +3,11 @@ package viewhost
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -26,8 +28,10 @@ type staticView struct {
 	palette   []protocol.PaletteEntry
 }
 
-// newStaticView builds the shared parts from the base data.
-func newStaticView() staticView {
+// newStaticView builds the shared parts from the base data and the plugins'
+// additions to it: their theme tokens over the base's, their bindings ahead of
+// the base keymap, and their intents and palette commands after the base's.
+func newStaticView(plugins *plugin.Set) staticView {
 	evaluator, err := client.NewIntentEvaluator()
 	if err != nil {
 		panic(fmt.Sprintf("viewhost: %v", err))
@@ -37,6 +41,7 @@ func newStaticView() staticView {
 		index := token.Index
 		theme.Tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
 	}
+	maps.Copy(theme.Tokens, plugins.Theme())
 	var keymap struct {
 		Bindings []protocol.KeyBinding `json:"bindings"`
 	}
@@ -57,11 +62,12 @@ func newStaticView() staticView {
 			palette = append(palette, protocol.PaletteEntry{ID: id, Title: spec.title, Intent: id})
 		}
 	}
+	maps.Copy(infos, plugins.Intents())
 	return staticView{
 		evaluator: evaluator,
 		theme:     theme,
-		keymap:    keymap.Bindings,
+		keymap:    append(plugins.Bindings(), keymap.Bindings...),
 		intents:   infos,
-		palette:   palette,
+		palette:   append(palette, plugins.Commands()...),
 	}
 }
