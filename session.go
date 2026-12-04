@@ -173,6 +173,9 @@ type Session struct {
 	jobOrder []string
 	// jobSeq numbers the session's jobs.
 	jobSeq int
+	// lastJobsPollKey records the run and running-job snapshot of the last
+	// jobs() call, cleared by any other tool call or entering waiting.
+	lastJobsPollKey string
 	// jobCompletions counts the job completions whose terminal record
 	// or queued result is still being handled. WaitJobs treats them as
 	// outstanding work, so it cannot return in the gap between the

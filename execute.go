@@ -869,6 +869,9 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if !s.startCall(owner, handle) {
 		return
 	}
+	if call.Name != JobsToolName {
+		s.clearJobsPollKey()
+	}
 
 	// The call runs under the run's activity context, so an interrupt
 	// cancels it. A nested call runs under its caller's context too, so
@@ -993,6 +996,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 // starts. The call's own result is the "started" one, and the batch
 // carries on.
 func (s *Session) startJobCall(owner *callOwner, turn int, handle string, call ToolCall, plan callPlan) {
+	s.clearJobsPollKey()
 	jobID, ok, winding, refusal := s.startJob(owner.run, turn, handle, call.CallID, call.Name, plan.prepared, plan.summary, call.Arguments, plan.stripped, plan.shorthand, nil)
 	if winding {
 		// The run settled while the job was being accepted; nothing
