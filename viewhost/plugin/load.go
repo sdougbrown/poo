@@ -62,8 +62,9 @@ const maxFileBytes = 1 << 20
 // IntentPrefix opens every intent a plugin declares: plugin.<name>.<id>.
 const IntentPrefix = "plugin."
 
-// slotNames are the slots a plugin may render: the view surface's v1 regions.
-var slotNames = []string{"header", "footer.left", "footer.right", "widgets.above_editor"}
+// slotNames are the slots a plugin may render: the view surface's own
+// vocabulary, the one list the client declares and the loader reads.
+var slotNames = protocol.DeclaredSlots
 
 // nameRE is what a plugin's name and its intents' ids are written in, so an
 // intent id splits back into its plugin and its own id at the dots.

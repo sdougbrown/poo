@@ -10,10 +10,10 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// The built-in chrome's slots.
+// The built-in chrome's slots, read from the view surface's vocabulary.
 const (
-	slotFooterLeft  = "footer.left"
-	slotFooterRight = "footer.right"
+	slotFooterLeft  = protocol.SlotFooterLeft
+	slotFooterRight = protocol.SlotFooterRight
 )
 
 // cacheDropBelow is the footer width under which a client drops the cache

@@ -23,7 +23,11 @@ import (
 // the view surface to a client that negotiates it, and view/open answers
 // with the host's rendered chrome and availability for the session.
 func TestTheStockServeServesViews(t *testing.T) {
-	opened := openServedView(t, buildTheBinary(t, nil))
+	binary := buildTheBinary(t, nil)
+	// The served host reads the machine's real UI plugins; a machine that
+	// has some would replace the chrome the built-in assertions read.
+	pootest.IsolateUserConfigDirT(t, t.TempDir())
+	opened := openServedView(t, binary)
 	var snapshot struct {
 		View  int64 `json:"view"`
 		Slots map[string]struct {
