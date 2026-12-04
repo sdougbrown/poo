@@ -1783,6 +1783,14 @@ func (r *Runtime) HooksAttachOption() poo.Option {
 	}
 }
 
+// ProbeEnv is where a command the binary runs on the session's behalf runs:
+// the session's executor, with what a tool's child gets, never the launcher's
+// own environment. The credential names the session scrubs are scrubbed from
+// it too. A hook's probes run there, and so does a view host's repository read.
+func (r *Runtime) ProbeEnv() hook.ProbeEnv {
+	return hook.ProbeEnv{Executor: r.executor, Env: exec.ScrubEnv(r.Env, r.toolOptions.Scrub)}
+}
+
 // attachHooks appends one session's runners to the hook points its
 // profile's hooks name.
 //
@@ -1799,10 +1807,7 @@ func (r *Runtime) attachHooks(a *poo.Attach) {
 	if timeout <= 0 {
 		timeout = poo.DefaultHookTimeout
 	}
-	// A probe's command runs with what a tool's child gets, never the
-	// launcher's own environment: the credential names the session
-	// scrubs are scrubbed from the probe too.
-	probes := hook.ProbeEnv{Executor: r.executor, Env: exec.ScrubEnv(r.Env, r.toolOptions.Scrub)}
+	probes := r.ProbeEnv()
 	beforeRun := slices.Clone(a.Options.BeforeRun)
 	beforeTool := slices.Clone(a.Options.BeforeTool)
 	afterTool := slices.Clone(a.Options.AfterTool)
