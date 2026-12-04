@@ -277,6 +277,7 @@ func decisionsQuestionOf(q decide.Question) (decisionsQuestion, error) {
 	switch k := kind.(type) {
 	case decide.Predicate:
 		wire.Type = "predicate"
+		wire.Instructions = predicateInstructions(k, wire.Instructions)
 	case decide.Choice:
 		wire.Type = "choice"
 		wire.Choices = make([]decisionsChoice, 0, len(k.Choices))
@@ -290,6 +291,26 @@ func decisionsQuestionOf(q decide.Question) (decisionsQuestion, error) {
 		return decisionsQuestion{}, fmt.Errorf("the question %q has an unknown kind %T", q.ID, q.Kind)
 	}
 	return wire, nil
+}
+
+// predicateInstructions folds the predicate's descriptions into the
+// question's instructions: the descriptions are what the answers mean,
+// and the wire carries them in the instructions.
+func predicateInstructions(k decide.Predicate, instructions string) string {
+	var lines []string
+	if k.True != "" {
+		lines = append(lines, "A true answer means: "+k.True)
+	}
+	if k.False != "" {
+		lines = append(lines, "A false answer means: "+k.False)
+	}
+	if len(lines) == 0 {
+		return instructions
+	}
+	if instructions != "" {
+		return instructions + "\n\n" + strings.Join(lines, "\n")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // kindValue returns a kind's value, dereferencing a pointer kind.
