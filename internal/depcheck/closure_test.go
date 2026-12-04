@@ -38,10 +38,14 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 	}
 	// The view surface is the stock binary's choice: a binary that links
 	// no view host and no TUI links none of the terminal toolkit either.
-	// The umpire evaluator is not on this list, because the cli registry
-	// the read-only binary composes links it for its own schemas.
+	// The toolkit's modules live under both roots — the v2 interfaces on
+	// charm.land, the shared text and terminal pieces on
+	// github.com/charmbracelet — and the repl's renderer needs the second
+	// root, so a leak of either lands here. The umpire evaluator is not
+	// on this list, because the cli registry the read-only binary
+	// composes links it for its own schemas.
 	for _, dep := range deps {
-		if strings.HasPrefix(dep, "charm.land/") {
+		if strings.HasPrefix(dep, "charm.land/") || strings.HasPrefix(dep, "github.com/charmbracelet/") {
 			t.Errorf("the read-only binary links %s", dep)
 		}
 	}

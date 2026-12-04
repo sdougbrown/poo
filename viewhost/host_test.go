@@ -403,3 +403,41 @@ func TestATurnEndedKicksARepositoryRead(t *testing.T) {
 		t.Error("the turn's end started no repository read")
 	}
 }
+
+// TestTheFooterRendersTheRepositoryItRead covers the footer's git segment:
+// the branch the runner read draws beside the working directory, with the
+// worktree's markers after it, so a read that counted the worktree but drew
+// nothing would fail here.
+func TestTheFooterRendersTheRepositoryItRead(t *testing.T) {
+	status := "# branch.oid abc\n# branch.head main\n# branch.ab +2 -1\n" +
+		"? new.txt\n" +
+		"1 M. N... 100644 100644 100644 aaa bbb staged.go\n" +
+		"1 .M N... 100644 100644 100644 aaa bbb unstaged.go\n"
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	th := newTestHost(t, Options{Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		started <- struct{}{}
+		<-release
+		return []byte(status), nil
+	}}, idleState())
+	th.open()
+	<-started
+	close(release)
+	th.sync()
+	th.flush()
+
+	var left string
+	for _, update := range th.conn.updates() {
+		for _, line := range update.Slots["footer.left"].Lines {
+			for _, segment := range line.Segments {
+				left += segment.Text
+			}
+		}
+	}
+	if !strings.Contains(left, " main ") {
+		t.Errorf("the footer does not name the branch it read:\n%s", left)
+	}
+	if !strings.Contains(left, "?+!↑2↓1") {
+		t.Errorf("the footer does not carry the worktree's markers:\n%s", left)
+	}
+}
