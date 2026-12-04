@@ -319,7 +319,8 @@ func (s *Settings) checkProfilePermissions() error {
 // A command is bare argv, so a list holds a program and its arguments. An
 // empty list has no program to run, and an empty program is no program at
 // all: both are failures that name the key the operator wrote, because a
-// command that cannot run leaves the build with manifests it cannot load.
+// command that cannot run and slips this check leaves the build without
+// the manifest it was to print.
 func (s *Settings) checkManifestCommands() error {
 	if err := checkCommands("cli_registry.commands", s.CLIRegistry.Commands); err != nil {
 		return err

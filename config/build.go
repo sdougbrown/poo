@@ -1260,10 +1260,12 @@ func commandSetKey(commands [][]string) string {
 // selects, enforcing view-feed provenance (user feeds directory only), and
 // the ones the commands print. The commands are the caller's own resolved
 // list — the chosen profile's for a session, a variant's for the listing —
-// with the top-level list standing in when the caller has none. No path and
-// no command is no set: the resolver returns nil, and the session runs none.
-// It reports any provenance warnings and whether the default directory was
-// the only source.
+// with the top-level list standing in when the caller has none. A failure
+// names the settings' key even when the list is a profile's: the profile's
+// own list was checked under its own name before any command ran. No path
+// and no command is no set: the resolver returns nil, and the session runs
+// none. It reports any provenance warnings and whether the default
+// directory was the only source.
 func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool, feedsCommands [][]string) (*feed.Set, []string, bool, error) {
 	paths, fromDefaultsOnly := manifestPaths(
 		append(append([]string{}, r.Settings.Feeds.Paths...), opts.Overrides.FeedsPaths...), "feeds", on)
@@ -1351,7 +1353,9 @@ func (r *Runtime) loadMCP(opts BuildOptions, workingDir string, on bool) (*manif
 // fails the build, and the conditions the manifests declare must be ones poo
 // can supply. The commands are the caller's own resolved list — the chosen
 // profile's for a session, a variant's for the listing — with the top-level
-// list standing in when the caller has none.
+// list standing in when the caller has none. A failure names the settings'
+// key even when the list is a profile's: the profile's own list was checked
+// under its own name before any command ran.
 func (r *Runtime) loadRegistry(opts BuildOptions, workingDir string, on bool, registryCommands [][]string) (*cli.Catalog, bool, error) {
 	paths, fromDefaultsOnly := manifestPaths(
 		append(append([]string{}, r.Settings.CLIRegistry.Paths...), opts.Overrides.CLIRegistryPaths...), "cli_registry", on)

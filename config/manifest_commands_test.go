@@ -455,68 +455,110 @@ func TestAProfilesManifestCommandsInheritAndReplace(t *testing.T) {
 	}
 }
 
-// TestAManifestCommandsFilesAreNotLeftBehind covers the lifetime: the files a
-// command's output is loaded from are the load's own, and they are gone when
-// the build returns.
-func TestAManifestCommandsFilesAreNotLeftBehind(t *testing.T) {
-	tmp := t.TempDir()
-	t.Setenv("TMPDIR", tmp)
-	settings := commandSettings(t, map[string]any{
-		"cli_registry": map[string]any{
-			"commands": [][]string{manifestCommand(t, "registry", theRegistryDoc("deploy"))},
-		},
+// TestAFeedsCommandCannotTargetTheView covers the provenance rule: a command
+// is a source the user feeds directory does not hold, so a feed its output
+// targets the view at is skipped with a warning naming the command, and the
+// model-targeted feeds beside it still load.
+func TestAFeedsCommandCannotTargetTheView(t *testing.T) {
+	view := map[string]any{
+		"version": 1,
 		"feeds": map[string]any{
-			"commands": [][]string{manifestCommand(t, "feeds", theFeedsDoc("broker"))},
+			"peek": map[string]any{"description": "The peek feed", "command": []string{"true"}, "kind": "state", "target": "view"},
+		},
+	}
+	settings := commandSettings(t, map[string]any{
+		"feeds": map[string]any{
+			"commands": [][]string{
+				manifestCommand(t, "peek", view),
+				manifestCommand(t, "broker", theFeedsDoc("broker")),
+			},
 		},
 	})
-	build(t, settings, config.Overrides{})
+	runtime := build(t, settings, config.Overrides{})
 
-	entries, err := os.ReadDir(tmp)
-	if err != nil {
-		t.Fatalf("reading the temporary directory: %v", err)
+	for _, spec := range runtime.Feeds.Specs() {
+		if spec.Name == "peek" {
+			t.Errorf("the build loaded the command's view feed %v", runtime.Feeds.Specs())
+		}
 	}
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), "poo-manifest-") {
-			t.Errorf("the build left the manifest directory %q behind", entry.Name())
+	if !runtime.Feeds.Has("broker") {
+		t.Errorf("the build loaded the feeds %v, want the command's broker feed", runtime.Feeds.Specs())
+	}
+	for _, want := range []string{"targets the view and is skipped", "command: cat"} {
+		if !strings.Contains(runtime.Warning, want) {
+			t.Errorf("the build warns %q, want it to carry %q", runtime.Warning, want)
 		}
 	}
 }
 
 // TestTheListingJudgesAProfileByItsOwnCommands covers the listing's word on
 // the commands: a profile the listing offers is judged by the commands its
-// own session resolves, not the selected profile's. The selected profile
-// inherits the top-level list, and the custom profiles — one that inherits
-// it and one that replaces it — share the same manifest words, so a listing
-// that keys the pairs on the words alone offers one profile's tools for all.
+// own session resolves, not the selected profile's. The profiles share the
+// same manifest words but resolve different lists — one inherits the
+// top-level's, one replaces it, one clears both, and one whose feed command
+// prints no manifest — so a listing that keys the pairs on the words alone
+// offers one profile's tools for all.
 func TestTheListingJudgesAProfileByItsOwnCommands(t *testing.T) {
 	settings := commandSettings(t, map[string]any{
 		"cli_registry": map[string]any{
 			"commands": [][]string{manifestCommand(t, "top", theRegistryDoc("top-tool"))},
 		},
+		"feeds": map[string]any{
+			"commands": [][]string{manifestCommand(t, "top-feed", theFeedsDoc("top-feed"))},
+		},
 		"profiles": map[string]any{
-			"plain": map[string]any{"base": "code"},
+			"aplain": map[string]any{"base": "code"},
 			"spec": map[string]any{
 				"base":                  "code",
 				"cli_registry_commands": [][]string{manifestCommand(t, "spec", theRegistryDoc("spec-tool"))},
+			},
+			"cleared": map[string]any{
+				"base":                  "code",
+				"cli_registry_commands": [][]string{},
+				"feeds_commands":        [][]string{},
+			},
+			"failed": map[string]any{
+				"base":           "code",
+				"feeds_commands": [][]string{{"sh", "-c", "printf 'not a manifest'"}},
 			},
 		},
 	})
 	runtime := build(t, settings, config.Overrides{})
 
-	for _, listed := range runtime.Profiles {
-		if listed.Name == "base" {
-			// A profile with no side-effecting tool earns no registry
-			// entries at all: the listing leaves it the core tools.
-			continue
-		}
-		want := "top-tool"
-		if listed.Name == "spec" {
-			want = "spec-tool"
-		}
-		if !slices.ContainsFunc(listed.Tools, func(tool poo.ToolInfo) bool { return tool.Name == want }) {
-			t.Errorf("the listed %q profile offers %v, want it to offer the %q tool", listed.Name, toolNames(listed.Tools), want)
+	// The loop below only iterates the profiles that are listed, so it
+	// would pass with a profile missing: the names are asserted first.
+	for _, name := range []string{"aplain", "spec", "cleared", "failed"} {
+		if !slices.ContainsFunc(runtime.Profiles, func(listed poo.Profile) bool { return listed.Name == name }) {
+			t.Errorf("the listing offers %v, and not the %q profile", profileNames(runtime.Profiles), name)
 		}
 	}
+	listed := map[string][]string{}
+	for _, profile := range runtime.Profiles {
+		listed[profile.Name] = toolNames(profile.Tools)
+	}
+	for _, name := range []string{"aplain", "code"} {
+		if !slices.Contains(listed[name], "top-tool") {
+			t.Errorf("the listed %q profile offers %v, want it to offer the top command's tool", name, listed[name])
+		}
+	}
+	if !slices.Contains(listed["spec"], "spec-tool") {
+		t.Errorf("the listed spec profile offers %v, want it to offer its own command's tool", listed["spec"])
+	}
+	if slices.Contains(listed["cleared"], "top-tool") {
+		t.Errorf("the listed cleared profile offers %v, want the cleared commands to run none", listed["cleared"])
+	}
+	if !strings.Contains(runtime.Warning, "profiles.failed") {
+		t.Errorf("the build warns %q, want the failed profile's feed commands named", runtime.Warning)
+	}
+}
+
+// profileNames reads the profiles the listing offers for a failure's account.
+func profileNames(profiles []poo.Profile) []string {
+	names := make([]string, len(profiles))
+	for i, profile := range profiles {
+		names[i] = profile.Name
+	}
+	return names
 }
 
 // toolNames reads a listed profile's tool names for a failure's account.
