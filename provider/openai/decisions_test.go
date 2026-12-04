@@ -3,9 +3,11 @@ package openai_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -197,6 +199,35 @@ func TestTheDecisionsDeciderDefersARefusal(t *testing.T) {
 	}
 	if got := dec.Requests(); got != 1 {
 		t.Errorf("the call reports %d requests, want 1", got)
+	}
+}
+
+// TestTheDecisionsDeciderRefusesAOneChoiceChoiceQuestion covers the
+// transport's contract: the endpoint requires a choice question to offer
+// at least two choices, so a one-option choice is refused before any
+// request is sent.
+func TestTheDecisionsDeciderRefusesAOneChoiceChoiceQuestion(t *testing.T) {
+	srv := newDecisionsServer(t)
+	dec := openai.NewDecisionsDecider(openai.DecisionsConfig{Endpoint: srv.URL, Model: "m"})
+
+	_, err := dec.Decide(context.Background(), "the state", "",
+		[]decide.Question{{ID: "route", Instructions: "which?", Kind: decide.Choice{Choices: []decide.ChoiceOption{
+			{Value: "billing"},
+		}}}})
+	if err == nil {
+		t.Fatal("the one-option choice was accepted, want the endpoint's two-choice contract")
+	}
+	if !errors.Is(err, decide.ErrInvalidQuestion) {
+		t.Fatalf("the failure is %v, want it to wrap ErrInvalidQuestion", err)
+	}
+	if !strings.Contains(err.Error(), "route") {
+		t.Errorf("the failure is %q, want it to name the question's id", err)
+	}
+	if got := dec.Requests(); got != 0 {
+		t.Errorf("the call reports %d requests, want 0", got)
+	}
+	if got := len(srv.bodies); got != 0 {
+		t.Errorf("the endpoint saw %d requests, want 0", got)
 	}
 }
 
