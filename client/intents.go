@@ -225,6 +225,21 @@ var intentRoutes = map[string]func(r Router, raw json.RawMessage) (string, any, 
 		}
 		return protocol.MethodSessionConfigure, protocol.ConfigureParams{SessionID: r.SessionID, Reasoning: args.Level}, nil
 	},
+	// A form's snapshot is the view's own method: a client without a host
+	// has no form to open, and its call is refused as the surface it did
+	// not negotiate.
+	"form.open": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
+		var args struct {
+			Form string `json:"form"`
+		}
+		if rerr := decodeArgs(raw, &args); rerr != nil {
+			return "", nil, rerr
+		}
+		if args.Form == "" {
+			return "", nil, argsInvalid("form.open takes the name of a form")
+		}
+		return protocol.MethodViewForm, protocol.FormParams{SessionID: r.SessionID, Form: args.Form}, nil
+	},
 	"reasoning.cycle": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
 		if rerr := decodeArgs(raw, &struct{}{}); rerr != nil {
 			return "", nil, rerr

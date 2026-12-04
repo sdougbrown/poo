@@ -25,10 +25,6 @@ func TestEveryIntentInTheBaseTableHasARoute(t *testing.T) {
 			// Consent is the person's at the client's own ask UI; no
 			// route answers them.
 			continue
-		case "form.open":
-			// The forms are a surface still to come: the table names
-			// the intent, and the routing lands with the form surface.
-			continue
 		}
 		if _, ok := intentRoutes[intent]; !ok {
 			t.Errorf("the base table names %s, which the client does not route", intent)
