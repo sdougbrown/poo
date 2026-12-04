@@ -202,12 +202,13 @@ func open(ctx context.Context, opts Options) (*session, error) {
 }
 
 // assemble folds a snapshot and this machine's facts into the client state.
+//
+// The git facts stay out: no renderer this mode draws reads them, and the
+// host assembles them for the sessions it serves. They come back when the
+// built-in footer shows a branch.
 func (s *session) assemble(state protocol.LiveState) {
 	assembled := client.State{LiveState: state}
 	assembled.ApplyCatalog(s.catalog)
-	if git, ok := readGit(state.Session.WorkingDir); ok {
-		assembled.ApplyGit(git)
-	}
 	s.state = assembled
 }
 

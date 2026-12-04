@@ -791,7 +791,7 @@ func builtinFooterRight(state client.State) protocol.Slot {
 	segments := []protocol.Segment{}
 	if state.Usage.Input > 0 || state.Usage.Output > 0 {
 		segments = append(segments, protocol.Segment{
-			Text: fmt.Sprintf(" ↑%s ↓%s ", tokens(state.Usage.Input), tokens(state.Usage.Output)),
+			Text: fmt.Sprintf(" ↑%s ↓%s ", client.Tokens(state.Usage.Input), client.Tokens(state.Usage.Output)),
 			Fg:   protocol.ColorToken("muted"), Bg: protocol.ColorToken("raised"),
 		})
 	}
@@ -801,68 +801,14 @@ func builtinFooterRight(state client.State) protocol.Slot {
 			Fg:   protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"),
 		})
 	}
-	if chip := jobChip(state); chip != "" {
+	if chip, warn, ok := client.JobChip(state); ok {
 		tone := protocol.ColorToken("raised")
-		if feedFaulted(state) {
+		if warn {
 			tone = protocol.ColorToken("alert")
 		}
 		segments = append(segments, protocol.Segment{Text: chip, Fg: protocol.ColorToken("muted"), Bg: tone})
 	}
 	return protocol.Slot{Lines: []protocol.Line{{Style: "powerline", Align: "right", Segments: segments}}}
-}
-
-// jobChip is the footer's job chip: how many jobs are alive, and whether a feed
-// wants attention beside them.
-func jobChip(state client.State) string {
-	running := 0
-	for _, job := range state.Jobs {
-		if client.JobAlive(job) {
-			running++
-		}
-	}
-	faulted := false
-	for _, feed := range state.Feeds {
-		if feedWarns(feed) {
-			faulted = true
-		}
-	}
-	switch {
-	case running > 0 && faulted:
-		return fmt.Sprintf(" bg %d ⚠ ", running)
-	case running > 0:
-		return fmt.Sprintf(" bg %d ", running)
-	case faulted:
-		return " ⚠ "
-	}
-	return ""
-}
-
-// feedWarns reports a feed the footer warns about: one its supervisor keeps
-// restarting, or one that failed and says why.
-func feedWarns(feed protocol.LiveFeed) bool {
-	return feed.Status == "restarting" || feed.Status == "faulted" || feed.LastError != ""
-}
-
-// feedFaulted reports any feed in a warning tone.
-func feedFaulted(state client.State) bool {
-	for _, feed := range state.Feeds {
-		if feedWarns(feed) {
-			return true
-		}
-	}
-	return false
-}
-
-// tokens writes a token count the way the footer shows it.
-func tokens(n int) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1_000)
-	default:
-		return fmt.Sprintf("%d", n)
-	}
 }
 
 // percentText writes a context fill.

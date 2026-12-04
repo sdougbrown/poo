@@ -33,47 +33,26 @@ var protectedIntents = map[string]bool{
 // isProtected reports whether an intent answers a permission ask.
 func isProtected(intent string) bool { return protectedIntents[intent] }
 
-// binding is one keymap entry: a key, the scope it applies in, and the actions
-// it tries in order.
-type binding struct {
-	// Scope is the focus scope the entry applies in.
-	Scope string
-	// Key is the key the entry names, e.g. "enter" or "ctrl+j".
-	Key string
-	// Do are the intents and local actions, the first available one winning.
-	Do []string
-}
-
 // keymap is the keys a client resolves.
 //
 // The base keymap is data (client/base), so every client binds the same keys;
 // a host may send its own with a view, and the last one a client holds is the
-// one it resolves.
+// one it resolves. The entries are the protocol's own shape — the document the
+// base embeds and the list a host sends are one contract.
 type keymap struct {
-	bindings []binding
-}
-
-// keymapDocument is the shape client/base embeds.
-type keymapDocument struct {
-	Version  int `json:"version"`
-	Bindings []struct {
-		Scope string   `json:"scope"`
-		Key   string   `json:"key"`
-		Do    []string `json:"do"`
-	} `json:"bindings"`
+	bindings []protocol.KeyBinding
 }
 
 // loadKeymap reads a keymap document.
 func loadKeymap(raw []byte) (keymap, error) {
-	var document keymapDocument
+	var document struct {
+		Version  int                   `json:"version"`
+		Bindings []protocol.KeyBinding `json:"bindings"`
+	}
 	if err := json.Unmarshal(raw, &document); err != nil {
 		return keymap{}, fmt.Errorf("tui: reading the keymap: %w", err)
 	}
-	out := keymap{bindings: make([]binding, 0, len(document.Bindings))}
-	for _, entry := range document.Bindings {
-		out.bindings = append(out.bindings, binding{Scope: entry.Scope, Key: entry.Key, Do: entry.Do})
-	}
-	return out, nil
+	return keymap{bindings: document.Bindings}, nil
 }
 
 // baseKeymap returns the keymap every client starts from.
@@ -94,11 +73,7 @@ func (k keymap) withBindings(sent []protocol.KeyBinding) keymap {
 	if len(sent) == 0 {
 		return k
 	}
-	out := keymap{bindings: make([]binding, 0, len(sent))}
-	for _, entry := range sent {
-		out.bindings = append(out.bindings, binding{Scope: entry.Scope, Key: entry.Key, Do: entry.Do})
-	}
-	return out
+	return keymap{bindings: sent}
 }
 
 // actions returns the actions a key tries in a scope, the scope's entries

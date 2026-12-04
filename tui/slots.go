@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -29,37 +30,16 @@ func declaredSlots() []string {
 	return strings.Split(declaredSlotNames, ",")
 }
 
-// baseTheme is the theme a client renders when no host sent one: the tokens of
-// spec §4 with a 256-color index and an RGB value for each.
-//
-// The index is what the renderer paints, so a nested or remote terminal that
-// knows no truecolor still draws the chrome. A host's theme replaces this one
-// token by token.
+// baseTheme is the token set the client starts from, read from the base data
+// every client holds, so the fallback paints what the host paints. A host's
+// theme replaces this one token by token.
 func baseTheme() protocol.Theme {
-	tokens := map[string]protocol.ThemeToken{
-		"fg":      token(252, "#d0d0d0"),
-		"bg":      token(234, "#1c1c1c"),
-		"ink":     token(235, "#262626"),
-		"surface": token(236, "#303030"),
-		"raised":  token(238, "#444444"),
-		"lifted":  token(246, "#949494"),
-		"muted":   token(250, "#bcbcbc"),
-		"accent":  token(111, "#87afff"),
-		"ok":      token(71, "#5faf5f"),
-		"warn":    token(220, "#ffd700"),
-		"alert":   token(160, "#d70000"),
-		"blue":    token(111, "#87afff"),
-		"green":   token(71, "#5faf5f"),
-		"gold":    token(220, "#ffd700"),
-		"orange":  token(208, "#ff8700"),
-		"red":     token(160, "#d70000"),
+	tokens := make(map[string]protocol.ThemeToken, 16)
+	for _, token := range base.Theme() {
+		index := token.Index
+		tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
 	}
 	return protocol.Theme{Tokens: tokens}
-}
-
-// token is one theme color in both forms a terminal can take.
-func token(index uint8, rgb string) protocol.ThemeToken {
-	return protocol.ThemeToken{Index: &index, RGB: rgb}
 }
 
 // slotRenderer turns the host's slot trees into styled lines.

@@ -410,12 +410,19 @@ func TestTheLiveStateWakePullsANewSnapshot(t *testing.T) {
 
 // TestResumeReplaysThePriorMessageAndContinuesTheSameSession covers a reopened
 // session: the history below the load's bound is paged in before the editor
-// takes a line, and the next line goes to the same session.
+// takes a line, the items a conversation is made of draw in their own shapes,
+// and the next line goes to the same session.
 func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
-	server := &fakeServer{t: t, historyBeforeSeq: 3, history: []protocol.HistoryItem{
-		{Seq: 1, Type: "message", Role: "user", Text: "earlier question"},
+	server := &fakeServer{t: t, historyBeforeSeq: 9, history: []protocol.HistoryItem{
+		{Seq: 1, Type: "message", Role: "user", Origin: "user", Text: "earlier question"},
 		{Seq: 2, Type: "message", Role: "assistant", Text: "earlier answer"},
-		{Seq: 5, Type: "message", Role: "user", Text: "a record of the new opening"},
+		{Seq: 3, Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "list the files"},
+		{Seq: 4, Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "file one\nfile two"},
+		{Seq: 5, Type: "compaction", Text: "the session was summarized"},
+		{Seq: 6, Type: "message", Role: "user", Origin: "feed:ticker", Text: "a feed line no prompt is"},
+		{Seq: 7, Type: "message", Role: "user", Origin: "job", Text: "a job line no prompt is"},
+		{Seq: 8, Type: "message", Role: "user", Origin: "hook:lint", Text: "a hook line no prompt is"},
+		{Seq: 10, Type: "message", Role: "user", Text: "a record of the new opening"},
 	}}
 	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
 	size(t, m, 80, 24)
@@ -424,6 +431,15 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if !strings.Contains(frame, "earlier question") || !strings.Contains(frame, "earlier answer") {
 		t.Fatalf("the replayed transcript is missing the prior conversation:\n%s", frame)
 	}
+	if !strings.Contains(frame, "list the files") || !strings.Contains(frame, "file one") {
+		t.Errorf("the replayed transcript is missing the tool call and its result:\n%s", frame)
+	}
+	if !strings.Contains(frame, "the view was compacted: the session was summarized") {
+		t.Errorf("the replayed transcript is missing the compaction line:\n%s", frame)
+	}
+	if strings.Contains(frame, "a feed line no prompt is") || strings.Contains(frame, "a job line no prompt is") || strings.Contains(frame, "a hook line no prompt is") {
+		t.Errorf("the transcript drew a user-role record a job, feed or hook wrote:\n%s", frame)
+	}
 	if strings.Contains(frame, "a record of the new opening") {
 		t.Errorf("the transcript replayed a record the load's bound excludes:\n%s", frame)
 	}
@@ -431,8 +447,8 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if len(pages) == 0 {
 		t.Fatal("the history was never paged")
 	}
-	if pages[0].BeforeSeq != 3 {
-		t.Errorf("the first page starts before %d, want the load's bound 3", pages[0].BeforeSeq)
+	if pages[0].BeforeSeq != 9 {
+		t.Errorf("the first page starts before %d, want the load's bound 9", pages[0].BeforeSeq)
 	}
 
 	typeText(t, m, "next question")
@@ -459,6 +475,17 @@ func TestAStreamedReplyReachesTheTranscript(t *testing.T) {
 	server.pushEvent(protocol.Event{
 		SessionID: sess.info.SessionID,
 		Type:      "message.delta",
+		Payload:   map[string]any{"message_id": "m0", "kind": "thinking", "text": "the model is reasoning"},
+	})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the thinking delta never reached the connection")
+	}
+	server.pushEvent(protocol.Event{
+		SessionID: sess.info.SessionID,
+		Type:      "message.delta",
 		Payload:   map[string]any{"message_id": "m1", "kind": "text", "text": "streamed reply"},
 	})
 	select {
@@ -467,8 +494,12 @@ func TestAStreamedReplyReachesTheTranscript(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the delta never reached the connection")
 	}
-	if !strings.Contains(screenText(m), "streamed reply") {
-		t.Errorf("the transcript does not show the reply:\n%s", screenText(m))
+	frame := screenText(m)
+	if !strings.Contains(frame, "streamed reply") {
+		t.Errorf("the transcript does not show the reply:\n%s", frame)
+	}
+	if strings.Contains(frame, "the model is reasoning") {
+		t.Errorf("the transcript drew a non-text delta:\n%s", frame)
 	}
 }
 

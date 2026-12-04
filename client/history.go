@@ -1,8 +1,6 @@
 package client
 
 import (
-	"fmt"
-
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -30,7 +28,9 @@ func PageHistory(conn *Conn, sessionID string, beforeSeq int64, page, cap int) (
 		}
 		var result protocol.HistoryResult
 		if err := conn.Call(protocol.MethodSessionHistory, params, &result); err != nil {
-			return items, truncated, fmt.Errorf("reading the session's history: %w", err)
+			// The caller names the failure its own way; the error here is
+			// the store's.
+			return items, truncated, err
 		}
 		if len(result.Items) == 0 {
 			break
