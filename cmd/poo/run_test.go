@@ -76,6 +76,13 @@ func newFakeEndpointStatusSequence(t *testing.T, statuses []int, bodies []string
 }
 
 // readLog reads the records a log holds.
+//
+// A log can still be written while it is read (the daemon tests poll a
+// running daemon's log), so the last line may be torn mid-write. Only that
+// trailing line is skipped: every line before it is complete by construction,
+// since a writer appends whole lines. A caller that polls retries and sees the
+// finished line on the next read; a caller that needs it in time keeps its own
+// deadline, and waitRecord reports the torn line when it expires.
 func readLog(t *testing.T, path string) []map[string]any {
 	t.Helper()
 	f, err := os.Open(path)
@@ -84,21 +91,49 @@ func readLog(t *testing.T, path string) []map[string]any {
 	}
 	defer f.Close()
 
-	var out []map[string]any
+	var lines []string
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
-			continue
+		if line := strings.TrimSpace(sc.Text()); line != "" {
+			lines = append(lines, line)
 		}
+	}
+
+	var out []map[string]any
+	for i, line := range lines {
 		var rec map[string]any
 		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			if i == len(lines)-1 {
+				break
+			}
 			t.Fatalf("the log holds a line that is not JSON: %q", line)
 		}
 		out = append(out, rec)
 	}
 	return out
+}
+
+// TestReadLogSkipsATornTrailingLine covers the poll-while-writing race: a
+// reader that lands mid-append sees a trailing line that is not JSON yet. The
+// records before it are returned, and the completed line is read on the next
+// pass, while a malformed line anywhere else still fails.
+func TestReadLogSkipsATornTrailingLine(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	complete := `{"record":"run.started","seq":1}` + "\n"
+	if err := os.WriteFile(path, []byte(complete+`{"record":"system_prompt","text":"You are a`), 0o600); err != nil {
+		t.Fatalf("writing the torn log: %v", err)
+	}
+	if got := names(readLog(t, path)); len(got) != 1 || got[0] != "run.started" {
+		t.Fatalf("records = %v, want only run.started from a torn log", got)
+	}
+
+	if err := os.WriteFile(path, []byte(complete+`{"record":"system_prompt","text":"You are a code agent."}`+"\n"), 0o600); err != nil {
+		t.Fatalf("completing the log: %v", err)
+	}
+	if got := names(readLog(t, path)); len(got) != 2 || got[1] != "system_prompt" {
+		t.Fatalf("records = %v, want the completed system_prompt line", got)
+	}
 }
 
 // names returns the record names, in order.
