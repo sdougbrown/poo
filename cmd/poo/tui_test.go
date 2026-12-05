@@ -9,6 +9,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/repl"
+	"github.com/sdougbrown/poo/tui"
 )
 
 // TestTheTUIBindsTheReplsFlags covers the fullscreen door's line: it is the
@@ -49,5 +50,36 @@ func TestTheTUIBindsTheReplsFlags(t *testing.T) {
 		if !found {
 			t.Errorf("the server argv %q does not carry %s", argv, want)
 		}
+	}
+}
+
+// TestTheDoctorStartsNothing covers poo tui --doctor: it prints the terminal
+// report and exits zero, resolving no session and starting no interface — a
+// --resume that names no session is not refused — and --mouse reaches the
+// report.
+func TestTheDoctorStartsNothing(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("POO_SETTINGS", "")
+	var doctored *tui.Options
+	restoreDoctor, restoreTUI := runDoctor, runTUI
+	runDoctor = func(opts tui.Options) int {
+		doctored = &opts
+		return 0
+	}
+	runTUI = func(tui.Options) int {
+		t.Error("--doctor started the interface")
+		return 1
+	}
+	t.Cleanup(func() { runDoctor, runTUI = restoreDoctor, restoreTUI })
+
+	code, stderr := runCLI(t, "tui", "--doctor", "--mouse", "--resume", "no-such-session")
+	if code != 0 {
+		t.Fatalf("poo tui --doctor exited %d: %s", code, stderr)
+	}
+	if doctored == nil {
+		t.Fatal("--doctor did not print the report")
+	}
+	if !doctored.Mouse {
+		t.Error("--mouse did not reach the report")
 	}
 }
