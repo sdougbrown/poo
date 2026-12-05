@@ -373,6 +373,8 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
 
+While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
+
 The transcript is the client's own. It streams the run's assistant text as it arrives, and draws each tool call with its result below it. A resumed session's history is paged in before the editor takes a line. The conversation you left sits above the prompt you are about to write.
 
 ## Keys
@@ -381,8 +383,9 @@ The transcript is the client's own. It streams the run's assistant text as it ar
 |---|---|
 | `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
 | `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
+| `Ctrl-J` | Insert a newline into the draft without submitting. |
 | `Ctrl-P` | Open the command palette. |
-| `Ctrl-J` | Open the jobs panel. |
+| `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
 | `j` / `k` | Move the jobs panel's selection when it is open. |
 | `x` | Cancel the selected job in the jobs panel. |
@@ -391,6 +394,8 @@ The transcript is the client's own. It streams the run's assistant text as it ar
 | `PgUp` / `PgDn`, `↑` / `↓` | Scroll the transcript while the jobs panel is open; the editor keeps them for its own editing until a transcript focus exists. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
+
+`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting. Pasted text that carries escape sequences can trigger an `Alt` binding — a paste is not filtered for them.
 
 ## Two modes
 
@@ -5003,6 +5008,8 @@ The host reaches the server through its `ViewConn`:
 `poo serve` links the `viewhost` package whenever its factory publishes `live_state`. The host renders each session from that session's live state, plus a git status of its working directory and the connection's `models/list` catalog. The `state` it sends is that assembled client state.
 
 - **Chrome:** `footer.left` shows the directory, the branch with its worktree markers, and the chat model with its reasoning level. `footer.right` shows a job chip, the token usage, the cache rate, and the context fill. The job chip takes the `warn` tone while a feed restarts or has faulted. An estimated context count is marked `~` and set in italics.
+- **Footer placement:** the client places the two footer slots itself. The left slot sits at the left edge and the right slot at the right edge; a footer slot's `align` does not position it.
+- **Narrow terminals:** whole footer segments drop by priority, lowest first. The model is the last segment to go.
 - **Intents:** availability comes from the base intent table over `client.Conditions`. The host leaves `ask.allow` and `ask.deny` to the client and refuses them with `protected_intent`. Each intent decodes its own arguments strictly. The host builds the routed params from the view's session and current run, so an extra field is refused with `view_args_invalid`.
 - **Git:** while a view is open, the host runs `git status --porcelain=v2 --branch` every 4 seconds and after each turn and run ends. It uses the settings' executor and the environment a tool's child gets, with a 2-second timeout.
 - **Plugins:** [UI plugins](/capabilities/ui-plugins) render slots in place of the built-in chrome, and add intents, key bindings, palette entries, and theme tokens.

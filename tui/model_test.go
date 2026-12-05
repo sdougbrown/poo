@@ -11,10 +11,41 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+// TestAJobsWheelStepsOneRowWhereverThePointerIs covers the wheel's Y: it is
+// the pointer's row, not a distance — a tick at the top row and a tick at
+// row twenty move the selection one job alike, and the horizontal wheel
+// moves nothing.
+func TestAJobsWheelStepsOneRowWhereverThePointerIs(t *testing.T) {
+	state := baseState("s1")
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+		"j2": {Tool: "grep", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+		"j3": {Tool: "find", Status: "ended", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
+	m.term = &adapter{mouse: true}
+	size(t, m, 80, 24)
+	m.jobs.open = true
+
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 0})
+	if m.jobs.selected != 1 {
+		t.Errorf("a tick at row 0 moved the selection to %d, want one job down", m.jobs.selected)
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 20})
+	if m.jobs.selected != 2 {
+		t.Errorf("a tick at row 20 moved the selection to %d, want one job down", m.jobs.selected)
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelLeft, Y: 5})
+	if m.jobs.selected != 2 {
+		t.Errorf("a horizontal tick moved the selection to %d, want it still", m.jobs.selected)
+	}
+}
 
 // TestTheMouseScrollsOnlyWhenCaptured covers --mouse: without it the view
 // captures nothing; with it the view captures cell motion and the wheel
@@ -141,6 +172,10 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: 0x01})
 	case "ctrl+p":
 		return feed(m, tea.KeyPressMsg{Code: 0x10})
+	// What a terminal's ESC j decodes to: the letter with the alt flag and
+	// no text.
+	case "alt+j":
+		return feed(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModAlt})
 	case "up":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyUp})
 	case "down":
@@ -278,6 +313,29 @@ func TestEnterSubmitsWhenIdle(t *testing.T) {
 	}
 }
 
+// TestCtrlJBreaksTheDraftsLine covers the editor's line break: ctrl+j puts a
+// newline in the draft and opens nothing, and enter sends the lines as one
+// prompt.
+func TestCtrlJBreaksTheDraftsLine(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "first")
+	if cmd := press(t, m, "ctrl+j"); cmd != nil {
+		runCmd(t, m, cmd)
+	}
+	typeText(t, m, "second")
+	if m.jobs.open {
+		t.Error("ctrl+j opened the jobs panel")
+	}
+	runCmd(t, m, press(t, m, "enter"))
+
+	if got := server.promptsSent(); len(got) != 1 || got[0] != "first\nsecond" {
+		t.Fatalf("the prompts sent are %q, want one of two lines", got)
+	}
+}
+
 // TestEnterSteersWhenRunning covers the same key against a run: the base
 // table's steer is the available action, and the line goes as a steer.
 func TestEnterSteersWhenRunning(t *testing.T) {
@@ -351,6 +409,98 @@ func TestEnterSteersThroughTheHost(t *testing.T) {
 	}
 }
 
+// TestTheSpinnerTurnsWhileARunWorks covers the run's activity: once a working
+// run's state lands, the editor's mark turns on the client's own ticks, with
+// no revision between frames, and the tick that finds the run over stops it
+// and puts the prompt's mark back. Each mode receives its state its own way.
+func TestTheSpinnerTurnsWhileARunWorks(t *testing.T) {
+	working := func(state *protocol.LiveState) { state.Run = &protocol.LiveRun{ID: "r1", Phase: "active"} }
+	settled := func(state *protocol.LiveState) { state.Run = nil }
+	for _, mode := range []struct {
+		name string
+		// open opens a model on a working run and returns the command the
+		// run's state asked for, and a func that lands the run's end.
+		open func(t *testing.T) (m *model, start tea.Cmd, end func())
+	}{
+		{
+			name: "hostless",
+			open: func(t *testing.T) (*model, tea.Cmd, func()) {
+				server := &fakeServer{t: t}
+				m, _ := openTestModel(t, server, nil)
+				size(t, m, 80, 24)
+				server.publish(working)
+				return m, feed(m, m.pullCmd()()), func() {
+					server.publish(settled)
+					feed(m, m.pullCmd()())
+				}
+			},
+		},
+		{
+			name: "host",
+			open: func(t *testing.T) (*model, tea.Cmd, func()) {
+				state := baseState("s1")
+				working(&state)
+				server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, nil)}
+				m, sess := openTestModel(t, server, nil)
+				return m, feed(m, feed(m, tea.WindowSizeMsg{Width: 80, Height: 24})()), func() {
+					settled(&state)
+					raw, _ := json.Marshal(client.State{LiveState: state})
+					server.pushView(protocol.ViewUpdate{SessionID: sess.info.SessionID, View: 1, Rev: 2, State: raw})
+					select {
+					case <-sess.conn.ViewReady():
+					case <-time.After(5 * time.Second):
+						t.Fatal("the update never reached the connection")
+					}
+					feed(m, viewWakeMsg{})
+				}
+			},
+		},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			m, start, end := mode.open(t)
+			if start == nil {
+				t.Fatal("a working run started no spinner")
+			}
+			mark := func() string {
+				for _, line := range screen(m) {
+					if text := ansi.Strip(line); strings.Contains(text, "sk for something") {
+						return strings.Fields(text)[0]
+					}
+				}
+				t.Fatalf("the frame has no editor:\n%s", screenText(m))
+				return ""
+			}
+
+			msg := start()
+			frames := []string{mark()}
+			for range 3 {
+				next := feed(m, msg)
+				if next == nil {
+					t.Fatal("the spinner stopped while the run works")
+				}
+				frames = append(frames, mark())
+				msg = next()
+			}
+			for i, frame := range frames {
+				if frame == strings.TrimSpace(promptMark) {
+					t.Errorf("frame %d is the idle mark: %q", i, frames)
+				}
+				if i > 0 && frame == frames[i-1] {
+					t.Errorf("frames %d and %d are the same glyph: %q", i-1, i, frames)
+				}
+			}
+
+			end()
+			if got := mark(); got != strings.TrimSpace(promptMark) {
+				t.Errorf("with the run over the mark is %q, want the prompt's", got)
+			}
+			if next := feed(m, msg); next != nil {
+				t.Error("the tick after the run ended asked for another")
+			}
+		})
+	}
+}
+
 // TestTheViewResizeFollowsTheTerminal covers the size the host is told: the
 // first size opens the view, and a later one resizes it once.
 func TestTheViewResizeFollowsTheTerminal(t *testing.T) {
@@ -397,7 +547,7 @@ func TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob(t *testing.T) {
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
-	if cmd := press(t, m, "ctrl+j"); cmd != nil {
+	if cmd := press(t, m, "alt+j"); cmd != nil {
 		t.Fatalf("opening the panel asked for a command")
 	}
 	frame := screenText(m)
@@ -424,6 +574,44 @@ func TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob(t *testing.T) {
 	}
 }
 
+// TestTheJobsPanelKeepsTheEditorAnchored covers the frame with the panel
+// open: the panel takes the body's rows from the top, and the editor and the
+// footer stay on the rows they hold without it.
+func TestTheJobsPanelKeepsTheEditorAnchored(t *testing.T) {
+	state := baseState("s1")
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
+	size(t, m, 80, 24)
+	typeText(t, m, "a draft")
+	editorRow := func() int {
+		for i, line := range screen(m) {
+			if strings.Contains(ansi.Strip(line), "a draft") {
+				return i
+			}
+		}
+		t.Fatalf("the frame has no editor:\n%s", screenText(m))
+		return -1
+	}
+	closed := editorRow()
+
+	press(t, m, "alt+j")
+	rows := screen(m)
+	if len(rows) != 24 {
+		t.Fatalf("the frame is %d rows, want the terminal's 24", len(rows))
+	}
+	if open := editorRow(); open != closed {
+		t.Errorf("the editor moved from row %d to row %d with the panel open:\n%s", closed, open, screenText(m))
+	}
+	if !strings.Contains(rows[0], "jobs and feeds") || !strings.Contains(rows[1], "bash") {
+		t.Errorf("the panel does not take the body from the top:\n%s", screenText(m))
+	}
+	if !strings.Contains(rows[23], "gemma4") {
+		t.Errorf("the footer is not on the last row:\n%s", screenText(m))
+	}
+}
+
 // TestAMaliciousJobNameRendersAsText covers the output boundary: a job whose
 // name carries a terminal escape sequence paints as the text it is, so a tool
 // cannot set the clipboard or retitle the window by finishing.
@@ -435,7 +623,7 @@ func TestAMaliciousJobNameRendersAsText(t *testing.T) {
 	server := &fakeServer{t: t, state: state}
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
-	press(t, m, "ctrl+j")
+	press(t, m, "alt+j")
 
 	frame := m.render()
 	if strings.Contains(frame, "ZWNobyBoaQ") || strings.Contains(frame, "\x1b]52") || strings.Contains(frame, "\x07") {

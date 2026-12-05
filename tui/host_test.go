@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/perm"
@@ -184,38 +187,7 @@ func (l *loop) wait(what string, cond func() bool) {
 // draft that reaches session/configure.
 func TestTheOverlaysAgainstTheViewHost(t *testing.T) {
 	factory := &hostFactory{}
-	serverIn, clientOut := io.Pipe()
-	clientIn, serverOut := io.Pipe()
-	served := make(chan error, 1)
-	go func() {
-		served <- wire.Serve(wire.Options{In: serverIn, Out: serverOut, Factory: factory,
-			Build: protocol.Build{Name: "poo-test", Version: "0"}, View: viewhost.New(viewhost.Options{})})
-		_ = serverOut.Close()
-	}()
-	t.Cleanup(func() {
-		_ = clientOut.Close()
-		<-served
-	})
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	sess, err := open(ctx, Options{WorkingDir: t.TempDir(),
-		StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
-			return clientOut, clientIn, func() error { return nil }, nil
-		}})
-	if err != nil {
-		t.Fatalf("opening the session: %v", err)
-	}
-	t.Cleanup(sess.close)
-	if !sess.host {
-		t.Fatal("the server did not negotiate the view surface")
-	}
-	l := &loop{t: t, m: newModel(ctx, sess, &adapter{}), ctx: ctx, msgs: make(chan tea.Msg, 64)}
-	l.do(l.m.Init())
-	_, cmd := l.m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	l.do(cmd)
-	// The host's footer is the view open: before it the client holds no
-	// availability to judge enter by.
-	l.until("ctx")
+	l := openHostLoop(t, factory, t.TempDir(), 100, 30)
 
 	typeText(t, l.m, "touch it")
 	l.press("enter")
@@ -259,4 +231,78 @@ func TestTheOverlaysAgainstTheViewHost(t *testing.T) {
 	if len(configured) != 1 || configured[0].Models == nil || configured[0].Models.Chat != "pro" || configured[0].Reasoning != "low" {
 		t.Fatalf("the session was configured with %+v, want pro at low", configured)
 	}
+}
+
+// TestTheFooterShowsTheModelLineAgainstTheViewHost covers the footer a
+// linked view host renders: the left slot's directory and model with its
+// level share the bottom row with the right slot's spend and context, each
+// whole, at the terminal's width. A terminal too narrow for both gives way on
+// the left a segment at a time, the directory before the model.
+func TestTheFooterShowsTheModelLineAgainstTheViewHost(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "a-rather-long-working-directory")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l := openHostLoop(t, &hostFactory{}, dir, 100, 30)
+	for _, c := range []struct {
+		width int
+		dir   bool
+	}{{width: 100, dir: true}, {width: 80, dir: true}, {width: 60, dir: false}} {
+		size(t, l.m, c.width, 30)
+		footer := screen(l.m)[29]
+		text := ansi.Strip(footer)
+		if got := strings.Contains(text, filepath.Base(dir)); got != c.dir {
+			t.Errorf("at width %d the directory is shown=%t, want %t: %q", c.width, got, c.dir, text)
+		}
+		for _, want := range []string{"flash · medium ", "↑0 ↓0 ", " ctx 8.2k " + powerlineTransition} {
+			if !strings.Contains(text, want) {
+				t.Errorf("at width %d the footer does not show %q whole: %q", c.width, want, text)
+			}
+		}
+		if !strings.HasSuffix(text, powerlineTransition) {
+			t.Errorf("at width %d the right slot does not end the row: %q", c.width, text)
+		}
+		if got := ansi.StringWidth(footer); got != c.width {
+			t.Errorf("at width %d the footer is %d wide: %q", c.width, got, text)
+		}
+	}
+}
+
+// openHostLoop opens a session over the wire against a server that links the
+// view host, and returns the loop once the host's footer has drawn.
+func openHostLoop(t *testing.T, factory *hostFactory, workingDir string, width, height int) *loop {
+	t.Helper()
+	serverIn, clientOut := io.Pipe()
+	clientIn, serverOut := io.Pipe()
+	served := make(chan error, 1)
+	go func() {
+		served <- wire.Serve(wire.Options{In: serverIn, Out: serverOut, Factory: factory,
+			Build: protocol.Build{Name: "poo-test", Version: "0"}, View: viewhost.New(viewhost.Options{})})
+		_ = serverOut.Close()
+	}()
+	t.Cleanup(func() {
+		_ = clientOut.Close()
+		<-served
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	sess, err := open(ctx, Options{WorkingDir: workingDir,
+		StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return clientOut, clientIn, func() error { return nil }, nil
+		}})
+	if err != nil {
+		t.Fatalf("opening the session: %v", err)
+	}
+	t.Cleanup(sess.close)
+	if !sess.host {
+		t.Fatal("the server did not negotiate the view surface")
+	}
+	l := &loop{t: t, m: newModel(ctx, sess, &adapter{}), ctx: ctx, msgs: make(chan tea.Msg, 64)}
+	l.do(l.m.Init())
+	_, cmd := l.m.Update(tea.WindowSizeMsg{Width: width, Height: height})
+	l.do(cmd)
+	// The host's footer is the view open: before it the client holds no
+	// availability to judge enter by.
+	l.until("ctx")
+	return l
 }

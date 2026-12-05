@@ -6,21 +6,30 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// promptMark is what the editor draws beside a draft.
-const promptMark = "💩❯ "
+// promptMark is what the editor draws beside a draft's first line.
+const promptMark = "❯ "
 
-// editor is the line the person writes: a multi-line text area with the enter
-// key taken, because enter sends and the session has no use for a newline in a
-// prompt.
+// editor is the draft the person writes: a multi-line text area with the
+// enter key taken, because enter sends; ctrl+j breaks a line instead, as it
+// does in the repl.
 type editor struct {
 	// area is the text area the keys and the value live in.
 	area textarea.Model
+	// mark is what the prompt draws beside the first line: promptMark, or
+	// a spinner's frame while a run works. A later line draws none.
+	mark string
 }
 
 // newEditor returns an empty editor.
 func newEditor() *editor {
+	e := &editor{mark: promptMark}
 	area := textarea.New()
-	area.Prompt = promptMark
+	area.SetPromptFunc(lipgloss.Width(promptMark), func(line textarea.PromptInfo) string {
+		if line.LineNumber > 0 {
+			return ""
+		}
+		return e.mark
+	})
 	area.ShowLineNumbers = false
 	area.CharLimit = 0
 	area.DynamicHeight = true
@@ -33,7 +42,8 @@ func newEditor() *editor {
 	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(111)))
 	area.SetStyles(styles)
 	area.Focus()
-	return &editor{area: area}
+	e.area = area
+	return e
 }
 
 // setWidth sizes the editor to the terminal, holding back the prompt's own
@@ -52,6 +62,11 @@ func (e *editor) update(msg tea.Msg) tea.Cmd {
 // text is the draft, without the trailing newline a text area keeps.
 func (e *editor) text() string {
 	return e.area.Value()
+}
+
+// newline breaks the draft's line at the cursor.
+func (e *editor) newline() {
+	e.area.InsertRune('\n')
 }
 
 // reset empties the editor, after a line has been sent.

@@ -135,6 +135,8 @@ The host reaches the server through its `ViewConn`:
 `poo serve` links the `viewhost` package whenever its factory publishes `live_state`. The host renders each session from that session's live state, plus a git status of its working directory and the connection's `models/list` catalog. The `state` it sends is that assembled client state.
 
 - **Chrome:** `footer.left` shows the directory, the branch with its worktree markers, and the chat model with its reasoning level. `footer.right` shows a job chip, the token usage, the cache rate, and the context fill. The job chip takes the `warn` tone while a feed restarts or has faulted. An estimated context count is marked `~` and set in italics.
+- **Footer placement:** the client places the two footer slots itself. The left slot sits at the left edge and the right slot at the right edge; a footer slot's `align` does not position it.
+- **Narrow terminals:** whole footer segments drop by priority, lowest first. The model is the last segment to go.
 - **Intents:** availability comes from the base intent table over `client.Conditions`. The host leaves `ask.allow` and `ask.deny` to the client and refuses them with `protected_intent`. Each intent decodes its own arguments strictly. The host builds the routed params from the view's session and current run, so an extra field is refused with `view_args_invalid`.
 - **Git:** while a view is open, the host runs `git status --porcelain=v2 --branch` every 4 seconds and after each turn and run ends. It uses the settings' executor and the environment a tool's child gets, with a 2-second timeout.
 - **Plugins:** [UI plugins](/capabilities/ui-plugins) render slots in place of the built-in chrome, and add intents, key bindings, palette entries, and theme tokens.

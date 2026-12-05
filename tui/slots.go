@@ -77,49 +77,57 @@ func (r *slotRenderer) slot(slot protocol.Slot) []string {
 	return lines
 }
 
-// line renders one line: the segments that fit, the powerline transitions
-// between them, and the alignment the line asks for.
+// line renders one line at the renderer's width, aligned the way the line
+// asks.
 func (r *slotRenderer) line(line protocol.Line) string {
-	segments := r.fit(line.Segments)
-	rendered := make([]string, len(segments))
-	for i, segment := range segments {
-		rendered[i] = r.segment(segment)
-	}
-	var out string
-	if line.Style == "powerline" {
-		out = r.powerline(segments, rendered)
-	} else {
-		out = strings.Join(rendered, "")
-	}
-	if r.width > 0 && ansi.StringWidth(out) > r.width {
-		out = ansi.Truncate(out, r.width, ellipsis)
-	}
+	out := r.fitted(line, r.width)
 	if line.Align == "right" && r.width > 0 {
 		out = strings.Repeat(" ", max(0, r.width-ansi.StringWidth(out))) + out
 	}
 	return out
 }
 
-// fit drops the segments the slot is too narrow for: a segment below its own
-// drop_below first, then the lowest priority ones until the line fits.
+// fitted renders a line into room columns without its alignment, for a caller
+// that places the line itself: the segments that fit, the powerline
+// transitions between them, and a mark where what still overflows is cut. A
+// room of zero is unbounded.
+func (r *slotRenderer) fitted(line protocol.Line, room int) string {
+	out := r.draw(line.Style, r.fit(line, room))
+	if room > 0 && ansi.StringWidth(out) > room {
+		out = ansi.Truncate(out, room, ellipsis)
+	}
+	return out
+}
+
+// fit drops the segments a line has no room for: a segment below its own
+// drop_below first, then the lowest priority ones until the line, drawn with
+// its transitions, fits the room.
 //
 // The host keeps a segment it would rather not lose in the tree — the cache
 // read and hit rate are worth the width only on a wide terminal — so the
-// dropping is the client's, and the priority is how the host orders it.
-func (r *slotRenderer) fit(segments []protocol.Segment) []protocol.Segment {
-	kept := make([]protocol.Segment, 0, len(segments))
-	for _, segment := range segments {
-		if r.width > 0 && segment.DropBelow > 0 && r.width < segment.DropBelow {
-			continue
+// dropping is the client's, and the priority is how the host orders it. A
+// drop_below reads the room the line is fitted into, which for the footer's
+// left slot is narrower than the terminal the rest of the lines run at.
+func (r *slotRenderer) fit(line protocol.Line, room int) []protocol.Segment {
+	kept := make([]protocol.Segment, 0, len(line.Segments))
+	for _, segment := range line.Segments {
+		if segment.DropBelow > 0 {
+			at := room
+			if at <= 0 {
+				at = r.width
+			}
+			if at < segment.DropBelow {
+				continue
+			}
 		}
 		kept = append(kept, segment)
 	}
-	if r.width <= 0 {
+	if room <= 0 {
 		return kept
 	}
 	// The last segment is never dropped for width: the line's own truncation
 	// cuts it with a mark, which says what a dropped segment would hide.
-	for ansi.StringWidth(plainSegments(kept)) > r.width && len(kept) > 1 {
+	for ansi.StringWidth(r.draw(line.Style, kept)) > room && len(kept) > 1 {
 		drop := 0
 		for i := range kept {
 			if kept[i].Priority < kept[drop].Priority {
@@ -131,15 +139,16 @@ func (r *slotRenderer) fit(segments []protocol.Segment) []protocol.Segment {
 	return kept
 }
 
-// plainSegments renders the segments' text alone, which is what the fit
-// measures: a style adds escape bytes, not columns.
-func plainSegments(segments []protocol.Segment) string {
-	var b strings.Builder
-	for _, segment := range segments {
-		text := segmentText(segment)
-		b.WriteString(text)
+// draw renders segments in a line's style.
+func (r *slotRenderer) draw(style string, segments []protocol.Segment) string {
+	rendered := make([]string, len(segments))
+	for i, segment := range segments {
+		rendered[i] = r.segment(segment)
 	}
-	return b.String()
+	if style == "powerline" {
+		return r.powerline(segments, rendered)
+	}
+	return strings.Join(rendered, "")
 }
 
 // segmentText is a segment's text as the line shows it: sanitized, then cut to

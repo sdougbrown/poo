@@ -423,6 +423,7 @@ func TestAHandlerFaultStopsThePluginsTimers(t *testing.T) {
 func TestALoadRefusesWhatAPluginMayNotName(t *testing.T) {
 	for name, statement := range map[string]string{
 		"a binding to ask.allow":  `bind("global", "y", ["ask.allow"])`,
+		"alt+j to ask.allow":      `bind("global", "alt+j", ["ask.allow"])`,
 		"the ask scope":           `bind("overlay.ask", "y", ["run.cancel"])`,
 		"a command for ask.deny":  `command("Deny", "ask.deny")`,
 		"a segment for ask.allow": `X = seg("y", intent = "ask.allow")`,

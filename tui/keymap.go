@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -96,10 +97,27 @@ func (k keymap) bound(scope, key string) []string {
 // keyName is the name a keymap entry uses for a key press.
 //
 // The base keymap names keys the way a person says them — "enter", "esc",
-// "ctrl+j", "G" — so the mapping is explicit rather than a serialization of
-// the terminal's own encoding.
+// "ctrl+j", "alt+j", "G" — so the mapping is explicit rather than a
+// serialization of the terminal's own encoding.
 func keyName(msg tea.KeyPressMsg) string {
 	key := tea.Key(msg)
+	// Alt is a modifier on the key's own name. A terminal sends alt+j as ESC
+	// then j, or as a keyboard-protocol report, and both arrive as j with the
+	// alt flag and no text; a shifted letter arrives lowercase with the shift
+	// flag too, and is named by its capital, as "G" is.
+	if key.Mod.Contains(tea.ModAlt) {
+		key.Mod &^= tea.ModAlt
+		key.Text = ""
+		if key.Mod.Contains(tea.ModShift) && key.Code >= 'a' && key.Code <= 'z' {
+			key.Mod &^= tea.ModShift
+			key.Text = string(key.Code - 'a' + 'A')
+		}
+		name := keyName(tea.KeyPressMsg(key))
+		if rest, ok := strings.CutPrefix(name, "ctrl+"); ok {
+			return "ctrl+alt+" + rest
+		}
+		return "alt+" + name
+	}
 	switch key.Code {
 	case tea.KeyEnter:
 		return "enter"

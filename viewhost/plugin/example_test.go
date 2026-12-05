@@ -70,7 +70,7 @@ func idleDougproState() client.State {
 // spinner's first step: the logo in LOGO[0], the directory, the branch, and
 // the markers for untracked, staged, unstaged and ahead.
 const dougproLeft = `{"lines":[{"style":"powerline","align":"left","segments":[
-	{"text":" π ","fg":196,"bg":"lifted","bold":true},
+	{"text":" p ","fg":196,"bg":"lifted","bold":true},
 	{"text":" poo ","fg":"ink","bg":"green"},
 	{"text":" tui/10-examples ","fg":"ink","bg":"gold"},
 	{"text":" ?+!↑ ","fg":"ink","bg":"orange"}
@@ -260,7 +260,7 @@ func TestTheDougproFooterRendersAFreshSessionOutsideARepository(t *testing.T) {
 	if len(diagnostics) != 0 {
 		t.Fatalf("the render reported %+v", diagnostics)
 	}
-	if got, want := text(slots["footer.left"]), " π  scratch "; got != want {
+	if got, want := text(slots["footer.left"]), " p  scratch "; got != want {
 		t.Errorf("footer.left is %q, want %q", got, want)
 	}
 	if got, want := text(slots["footer.right"]), " ↑0 ↓0 "; got != want {
