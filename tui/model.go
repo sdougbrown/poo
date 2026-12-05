@@ -918,14 +918,16 @@ func (m *model) footerSlots() (left, right protocol.Slot) {
 	return builtinFooterLeft(m.state), builtinFooterRight(m.state)
 }
 
-// builtinFooterLeft draws the model and the level a session runs at.
+// builtinFooterLeft draws the model and the level a session runs at. The
+// model is the line's point, so it is the last segment to drop when the
+// terminal runs narrow — the level goes first.
 func builtinFooterLeft(state client.State) protocol.Slot {
 	model := state.Model.Chat
 	if model == "" {
 		model = "no model"
 	}
 	segments := []protocol.Segment{
-		{Text: " " + model + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"), Bold: true},
+		{Text: " " + model + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"), Bold: true, Priority: 1},
 	}
 	if level := state.Model.Reasoning; level != "" {
 		segments = append(segments, protocol.Segment{Text: " " + level + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("lifted")})

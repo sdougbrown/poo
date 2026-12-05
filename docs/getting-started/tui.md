@@ -41,7 +41,7 @@ The transcript is the client's own. It streams the run's assistant text as it ar
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
 
-`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
+`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting. Pasted text that carries escape sequences can trigger an `Alt` binding — a paste is not filtered for them.
 
 ## Two modes
 
