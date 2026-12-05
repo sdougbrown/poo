@@ -107,10 +107,13 @@ type model struct {
 	viewWidth, viewHeight int
 	// opened says view/open has been sent.
 	opened bool
+	// term is the terminal adapter: what the terminal confirmed, and the
+	// writer of the title and the clipboard.
+	term *adapter
 }
 
 // newModel returns the interface over a session.
-func newModel(ctx context.Context, sess *session) *model {
+func newModel(ctx context.Context, sess *session, term *adapter) *model {
 	vp := viewport.New()
 	m := &model{
 		ctx:          ctx,
@@ -128,6 +131,7 @@ func newModel(ctx context.Context, sess *session) *model {
 		availability: map[string]protocol.Availability{},
 		width:        80,
 		height:       24,
+		term:         term,
 	}
 	m.transcript.replay(sess.resumeItems)
 	if sess.resumeErr != nil {
@@ -151,7 +155,7 @@ func intentEngine() *client.IntentEvaluator {
 }
 
 // Init starts the connection read.
-func (m *model) Init() tea.Cmd { return m.waitCmd() }
+func (m *model) Init() tea.Cmd { return tea.Batch(m.waitCmd(), m.term.startup("poo")) }
 
 // Update handles one message.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -160,6 +164,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
+	case tea.MouseWheelMsg:
+		*m.viewport, _ = m.viewport.Update(msg)
+		return m, nil
 	case eventMsg:
 		m.event(msg.event)
 		return m, m.waitCmd()
@@ -216,6 +223,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) View() tea.View {
 	view := tea.NewView(m.render())
 	view.AltScreen = true
+	if m.term.mouse {
+		view.MouseMode = tea.MouseModeCellMotion
+	}
 	return view
 }
 
@@ -297,8 +307,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
 	for _, action := range actions {
 		if isLocal(action) {
-			m.local(action)
-			return nil, true
+			return m.local(action), true
 		}
 		// A protected intent answers a permission ask, and only the ask
 		// overlay may do that, for the ask it shows: anywhere else the
@@ -354,11 +363,18 @@ func (m *model) base() string {
 }
 
 // local runs a client-local action: one that changes no session state.
+// It returns what the action writes to the terminal, if anything.
 //
 // Opening a surface closes the palette or the form it replaces, so one of
 // them draws at a time beneath an ask.
-func (m *model) local(action string) {
+func (m *model) local(action string) tea.Cmd {
 	switch action {
+	case "local.copy_reply":
+		if reply, ok := m.transcript.lastReply(); ok {
+			return tea.Raw(m.term.clipboard(reply))
+		}
+		m.transcript.notice("there is no reply to copy yet")
+		m.refreshViewport()
 	case "local.open_jobs":
 		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
@@ -377,13 +393,13 @@ func (m *model) local(action string) {
 	case "local.scroll_down":
 		if m.jobs.open {
 			m.jobs.move(1, len(m.rows))
-			return
+			return nil
 		}
 		m.viewport.ScrollDown(1)
 	case "local.scroll_up":
 		if m.jobs.open {
 			m.jobs.move(-1, len(m.rows))
-			return
+			return nil
 		}
 		m.viewport.ScrollUp(1)
 	case "local.scroll_top":
@@ -391,6 +407,7 @@ func (m *model) local(action string) {
 	case "local.scroll_bottom":
 		m.viewport.GotoBottom()
 	}
+	return nil
 }
 
 // scrollKey scrolls the transcript with the keys no scope binds.

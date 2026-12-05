@@ -36,7 +36,7 @@ func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*mo
 		t.Fatalf("opening the session: %v", err)
 	}
 	t.Cleanup(sess.close)
-	return newModel(ctx, sess), sess
+	return newModel(ctx, sess, &adapter{}), sess
 }
 
 // size feeds the model a terminal size and runs the command it returns.

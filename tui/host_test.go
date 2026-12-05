@@ -209,7 +209,7 @@ func TestTheOverlaysAgainstTheViewHost(t *testing.T) {
 	if !sess.host {
 		t.Fatal("the server did not negotiate the view surface")
 	}
-	l := &loop{t: t, m: newModel(ctx, sess), ctx: ctx, msgs: make(chan tea.Msg, 64)}
+	l := &loop{t: t, m: newModel(ctx, sess, &adapter{}), ctx: ctx, msgs: make(chan tea.Msg, 64)}
 	l.do(l.m.Init())
 	_, cmd := l.m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	l.do(cmd)

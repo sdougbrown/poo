@@ -1,11 +1,12 @@
 // Package term owns what a command asks of the input a person types on: whether there is a
-// terminal on the other end of it, and how to read a line without echoing what was typed.
+// terminal on the other end of it, how to read a line without echoing what was typed, and how
+// to read the terminal's own answers raw.
 //
 // One owner, because the alternative is two: a mode check on the file and an isatty call
 // disagree on a character device that is not a tty, and a command that asks one while the repl
 // asks the other behaves differently on the same input. The hidden read is here for the same
-// reason. It is the terminal's own echo that is turned off, so it belongs beside the question
-// that says there is a terminal.
+// reason, and so is raw mode. It is the terminal's own echo and line discipline that are turned
+// off, so they belong beside the question that says there is a terminal.
 package term
 
 import (
@@ -33,6 +34,20 @@ func IsTerminal(f any) bool {
 		return false
 	}
 	return term.IsTerminal(fd)
+}
+
+// MakeRaw puts the terminal behind f in raw mode, so what it answers arrives
+// byte by byte and unechoed, and returns the call that puts it back.
+func MakeRaw(f any) (restore func(), err error) {
+	fd, ok := descriptor(f)
+	if !ok {
+		return nil, errors.New("term: the input names no descriptor, so nothing is a terminal")
+	}
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return nil, err
+	}
+	return func() { _ = term.Restore(fd, state) }, nil
 }
 
 // ReadPassword reads a line from the terminal behind f without echoing it.

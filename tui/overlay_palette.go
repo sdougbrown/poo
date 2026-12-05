@@ -27,6 +27,7 @@ type paletteOverlay struct {
 // session state, so they never leave the client.
 var localCommands = []protocol.PaletteEntry{
 	{ID: "local.open_jobs", Title: "Show the jobs and feeds", Intent: "local.open_jobs"},
+	{ID: "local.copy_reply", Title: "Copy the last reply", Intent: "local.copy_reply"},
 }
 
 // paletteEntries are the entries the palette lists, under its filter: the
@@ -94,8 +95,7 @@ func (m *model) activate(entry protocol.PaletteEntry) tea.Cmd {
 	}
 	m.palette = paletteOverlay{}
 	if isLocal(entry.Intent) {
-		m.local(entry.Intent)
-		return nil
+		return m.local(entry.Intent)
 	}
 	return m.send(entry.Intent, entry.Args)
 }
