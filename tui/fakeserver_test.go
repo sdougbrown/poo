@@ -58,8 +58,10 @@ type fakeServer struct {
 	intents     []recordedIntent
 	resizes     []protocol.ViewResizeParams
 	historyAsks []protocol.HistoryParams
-	opened      bool
-	closed      bool
+	// answers are the client's answers to permission asks, in order.
+	answers []recordedAnswer
+	opened  bool
+	closed  bool
 	// sig wakes a wait on a record landing.
 	sig *signal
 
@@ -74,6 +76,14 @@ type recordedIntent struct {
 	intent string
 	// args is what the client sent with it.
 	args json.RawMessage
+}
+
+// recordedAnswer is one answer the client sent to a permission ask.
+type recordedAnswer struct {
+	// id is the ask id the answer echoes.
+	id string
+	// decision is what the client decided.
+	decision string
 }
 
 // signal is a broadcast a test waits on: each signal closes the channel the
@@ -152,8 +162,22 @@ func (s *fakeServer) line(line string) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(line), &request); err != nil {
+		return
+	}
+	// A line with no method is the client answering a request the server
+	// sent: a permission ask.
+	if request.Method == "" {
+		var id string
+		var result protocol.AskResult
+		_ = json.Unmarshal(request.ID, &id)
+		_ = json.Unmarshal(request.Result, &result)
+		s.mu.Lock()
+		s.answers = append(s.answers, recordedAnswer{id: id, decision: result.Decision})
+		s.mu.Unlock()
+		s.signal()
 		return
 	}
 	s.mu.Lock()
@@ -344,6 +368,11 @@ func (s *fakeServer) pushEvent(event protocol.Event) {
 	s.notify(protocol.MethodEvent, event)
 }
 
+// ask sends one permission ask, with the ask's id as the request's.
+func (s *fakeServer) ask(params protocol.AskParams) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": params.AskID, "method": protocol.MethodPermissionAsk, "params": params})
+}
+
 // pushView sends one view update.
 func (s *fakeServer) pushView(update protocol.ViewUpdate) {
 	s.notify(protocol.MethodViewUpdate, update)
@@ -457,6 +486,13 @@ func (s *fakeServer) historyPagesSent() []protocol.HistoryParams {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]protocol.HistoryParams(nil), s.historyAsks...)
+}
+
+// answersSent returns the client's answers to permission asks.
+func (s *fakeServer) answersSent() []recordedAnswer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]recordedAnswer(nil), s.answers...)
 }
 
 // methodsSent returns the methods the client called, in order.

@@ -150,6 +150,9 @@ func open(ctx context.Context, opts Options) (*session, error) {
 		Client: protocol.Client{
 			Name:    "poo-tui",
 			Version: "0",
+			// The ask overlay answers the asks, so the server routes
+			// them here rather than down the permission chain.
+			Capabilities: protocol.ClientCapabilities{PermissionAnswers: true},
 		},
 	}, &info)
 	if err != nil {

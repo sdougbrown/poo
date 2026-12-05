@@ -79,14 +79,14 @@ func (k keymap) withBindings(sent []protocol.KeyBinding) keymap {
 // first and the global ones after them: a key the focus binds means what the
 // focus says, and the global binding is what remains.
 func (k keymap) actions(scope, key string) []string {
+	return append(k.bound(scope, key), k.bound(scopeGlobal, key)...)
+}
+
+// bound returns the actions a scope's own entries bind a key to.
+func (k keymap) bound(scope, key string) []string {
 	var out []string
 	for _, entry := range k.bindings {
 		if entry.Scope == scope && entry.Key == key {
-			out = append(out, entry.Do...)
-		}
-	}
-	for _, entry := range k.bindings {
-		if entry.Scope == scopeGlobal && entry.Key == key {
 			out = append(out, entry.Do...)
 		}
 	}

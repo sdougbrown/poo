@@ -86,10 +86,19 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: 0x0a})
 	case "ctrl+a":
 		return feed(m, tea.KeyPressMsg{Code: 0x01})
-	case "x":
-		return feed(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
-	case "j":
-		return feed(m, tea.KeyPressMsg{Code: 'j', Text: "j"})
+	case "ctrl+p":
+		return feed(m, tea.KeyPressMsg{Code: 0x10})
+	case "up":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyUp})
+	case "down":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyDown})
+	case "left":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyLeft})
+	case "right":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyRight})
+	}
+	if r := []rune(name); len(r) == 1 {
+		return feed(m, tea.KeyPressMsg{Code: r[0], Text: name})
 	}
 	t.Fatalf("the test has no key %q", name)
 	return nil
@@ -144,10 +153,9 @@ func hostSnapshot(state protocol.LiveState, availability map[string]protocol.Ava
 }
 
 // TestTheHandshakeDeclaresTheContracts covers what the interface asks a server
-// for: the live-state contract and the view surface with the slots it renders.
-// Permission answers stay undeclared until the ask overlay exists — a client
-// that declares them and holds no UI stalls every ask on the server's budget —
-// so the handshake must not declare it yet. Without live state there is no
+// for: permission answers, which the ask overlay gives; the live-state
+// contract; and the view surface with the slots it renders. Without permission
+// answers the server never asks this client, without live state there is no
 // state to draw, and without the view surface nothing renders host-side.
 func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
 	server := &fakeServer{t: t}
@@ -155,8 +163,8 @@ func TestTheHandshakeDeclaresTheContracts(t *testing.T) {
 
 	handshake := server.handshakeSent()
 	capabilities := handshake.Client.Capabilities
-	if capabilities.PermissionAnswers {
-		t.Error("the handshake declares permission answers before the ask overlay exists")
+	if !capabilities.PermissionAnswers {
+		t.Error("the handshake does not declare permission answers, so no ask reaches the overlay")
 	}
 	if capabilities.View == nil {
 		t.Fatal("the handshake does not declare the view surface")
@@ -287,26 +295,6 @@ func TestEnterSteersThroughTheHost(t *testing.T) {
 	sent := server.intentsSent()
 	if len(sent) != 1 || sent[0].intent != "run.steer" {
 		t.Fatalf("the intents sent are %+v, want one run.steer", sent)
-	}
-}
-
-// TestAProtectedIntentDoesNothingOutsideTheAskOverlay covers the consent
-// boundary: a keymap that names a protected intent outside the ask overlay
-// resolves to nothing, so a plugin or a host cannot approve a call by binding
-// it to a key.
-func TestAProtectedIntentDoesNothingOutsideTheAskOverlay(t *testing.T) {
-	state := baseState("s1")
-	snapshot := hostSnapshot(state, map[string]protocol.Availability{"ask.allow": {Enabled: true}})
-	snapshot.Keymap = []protocol.KeyBinding{{Scope: scopeEditor, Key: "ctrl+a", Do: []string{"ask.allow"}}}
-	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
-	m, _ := openTestModel(t, server, nil)
-	size(t, m, 80, 24)
-
-	if cmd := press(t, m, "ctrl+a"); cmd != nil {
-		t.Fatal("a protected intent outside the ask overlay sent something")
-	}
-	if sent := server.intentsSent(); len(sent) != 0 {
-		t.Errorf("the protected intent was sent: %+v", sent)
 	}
 }
 

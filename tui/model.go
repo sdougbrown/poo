@@ -20,10 +20,7 @@ import (
 type (
 	// eventMsg carries one session event.
 	eventMsg struct{ event protocol.Event }
-	// askMsg carries one permission ask. The overlay that answers it arrives
-	// with the next stage, and until then the handshake does not declare the
-	// answering capability — the server resolves asks through the permission
-	// chain instead of stalling on a client that holds no ask UI.
+	// askMsg carries one permission ask, for the ask overlay to answer.
 	askMsg struct{ ask client.Ask }
 	// liveWakeMsg says a session's live state changed.
 	liveWakeMsg struct{}
@@ -68,6 +65,9 @@ type model struct {
 	view viewState
 	// keys are the bindings a key resolves through.
 	keys keymap
+	// askKeys are the bindings the ask overlay resolves through: the base
+	// keymap's, never a host's, so consent keys are the client's own.
+	askKeys keymap
 	// engine judges the base intent table's availability in hostless mode.
 	engine *client.IntentEvaluator
 	// availability is the base intent table's answer, keyed by intent.
@@ -84,6 +84,9 @@ type model struct {
 	jobs jobsPanel
 	// rows are the jobs panel's rows, rebuilt when the state changes.
 	rows []jobRow
+	// asks are the permission asks the server sent and the ask overlay has
+	// not answered, oldest first: the overlay shows the first.
+	asks []client.Ask
 	// width and height are the terminal's size.
 	width, height int
 	// viewWidth and viewHeight are the size the host was last told.
@@ -102,6 +105,7 @@ func newModel(ctx context.Context, sess *session) *model {
 		host:         sess.host,
 		state:        sess.state,
 		keys:         baseKeymap(),
+		askKeys:      baseKeymap(),
 		engine:       intentEngine(),
 		transcript:   transcript{},
 		editor:       newEditor(),
@@ -146,6 +150,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.event(msg.event)
 		return m, m.waitCmd()
 	case askMsg:
+		m.asks = append(m.asks, msg.ask)
 		return m, m.waitCmd()
 	case liveWakeMsg:
 		// With a host, the state the frame draws arrives through the
@@ -228,9 +233,11 @@ func (m *model) resize(width, height int) tea.Cmd {
 
 // key resolves one key press through the keymap.
 //
-// The focused scope's bindings come first and the global ones after them, and
-// the first action that is available wins. A key no action claims is the
-// editor's, so typing reaches the draft.
+// An open overlay takes the key first, through its scope's bindings. What it
+// leaves falls through to the focus beneath it, whose scope's bindings come
+// first and the global ones after them, and the first action that is
+// available wins. A key no action claims is the editor's, so typing reaches
+// the draft.
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// Ctrl-C is the process's own interrupt whether the terminal delivers it
 	// as ETX or as a modified key, and either way an empty draft quits: a
@@ -242,30 +249,63 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.editor.reset()
 		return nil
 	}
-	scope := m.focus()
-	for _, action := range m.keys.actions(scope, keyName(msg)) {
-		if isLocal(action) {
-			m.local(action)
-			return nil
+	name := keyName(msg)
+	scope, base := m.focus(), m.base()
+	if scope != base {
+		keys := m.keys
+		if scope == scopeOverlayAsk {
+			keys = m.askKeys
 		}
-		// A protected intent answers a permission ask, and only the ask
-		// overlay may do that: outside it the binding resolves to nothing.
-		if isProtected(action) {
-			continue
+		if cmd, ok := m.resolve(scope, keys.bound(scope, name)); ok {
+			return cmd
 		}
-		if enabled, _ := m.enabled(action); !enabled {
-			continue
-		}
-		return m.intent(action)
 	}
-	if scope == scopeEditor {
+	if cmd, ok := m.resolve(base, m.keys.actions(base, name)); ok {
+		return cmd
+	}
+	if base == scopeEditor {
 		return m.editor.update(msg)
 	}
 	return m.scrollKey(msg)
 }
 
-// focus is the scope the keys resolve in.
+// resolve runs the first available action a key's bindings name in a scope,
+// and reports whether one ran.
+func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
+	for _, action := range actions {
+		if isLocal(action) {
+			m.local(action)
+			return nil, true
+		}
+		// A protected intent answers a permission ask, and only the ask
+		// overlay may do that, for the ask it shows: anywhere else the
+		// binding resolves to nothing.
+		if isProtected(action) {
+			if scope == scopeOverlayAsk && len(m.asks) > 0 {
+				return m.answer(action), true
+			}
+			continue
+		}
+		if enabled, _ := m.enabled(action); !enabled {
+			continue
+		}
+		return m.intent(action), true
+	}
+	return nil, false
+}
+
+// focus is the scope the keys resolve in first: an ask before the focus
+// beneath it, because it holds a run.
 func (m *model) focus() string {
+	if len(m.asks) > 0 {
+		return scopeOverlayAsk
+	}
+	return m.base()
+}
+
+// base is the focus beneath the overlays: the jobs panel when it is open, and
+// the editor otherwise.
+func (m *model) base() string {
 	if m.jobs.open {
 		return scopeJobs
 	}
@@ -426,9 +466,9 @@ func (m *model) refresh() {
 
 // refreshAvailability evaluates the base intent table over the state.
 //
-// The one condition no state answers is the outstanding ask, which the client
-// supplies; until the ask overlay exists nothing answers an ask, so the
-// protected intents stay unavailable.
+// The one condition no state answers is the outstanding ask, and the table's
+// answer for the protected intents it gates is never read: the ask overlay
+// resolves them from the ask it holds.
 func (m *model) refreshAvailability() {
 	judged, err := m.engine.Availability(m.state, false)
 	if err != nil {
@@ -659,11 +699,13 @@ func (m *model) render() string {
 
 	rows := make([]string, 0, m.height)
 	rows = append(rows, m.headerLines()...)
+	var body []string
 	if m.jobs.open {
-		rows = append(rows, m.jobs.lines(m.rows, m.width, m.bodyHeight())...)
+		body = m.jobs.lines(m.rows, m.width, m.bodyHeight())
 	} else {
-		rows = append(rows, strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")...)
+		body = strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")
 	}
+	rows = append(rows, cover(body, m.overlayLines(), m.bodyHeight())...)
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
 	rows = append(rows, m.footerLine())
@@ -677,6 +719,49 @@ func (m *model) render() string {
 		rows = append(rows, "")
 	}
 	return strings.Join(rows, "\n")
+}
+
+// overlayLines draws the overlay on top, nil when none is open.
+func (m *model) overlayLines() []string {
+	var lines []protocol.Line
+	switch m.focus() {
+	case scopeOverlayAsk:
+		lines = m.askLines()
+	default:
+		return nil
+	}
+	return m.renderer.slot(protocol.Slot{Lines: lines})
+}
+
+// cover draws an overlay over the bottom of the body, which keeps its height:
+// the newest transcript lines are the ones an overlay hides, and the ones
+// above it stay in view.
+func cover(body, overlay []string, height int) []string {
+	if len(overlay) == 0 {
+		return body
+	}
+	for len(body) < height {
+		body = append(body, "")
+	}
+	overlay = overlay[:min(len(overlay), height)]
+	return append(body[:height-len(overlay)], overlay...)
+}
+
+// overlayHeading is an overlay's first line: what it is and the keys it reads.
+func overlayHeading(text string) protocol.Line {
+	return protocol.Line{Segments: []protocol.Segment{
+		{Text: text, Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("accent"), Bold: true},
+	}}
+}
+
+// overlayText is one line of an overlay, in a theme token's tone or, with no
+// token, the terminal's own.
+func overlayText(text, tone string) protocol.Line {
+	segment := protocol.Segment{Text: text}
+	if tone != "" {
+		segment.Fg = protocol.ColorToken(tone)
+	}
+	return protocol.Line{Segments: []protocol.Segment{segment}}
 }
 
 // footerLine draws the footer: the host's two slots, or the built-in footer a
