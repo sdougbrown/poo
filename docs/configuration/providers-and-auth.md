@@ -175,7 +175,7 @@ roles:
   chat: ollama-cloud/glm-5.3
 ```
 
-Models on the endpoint speak Chat Completions by default. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
+Models on the endpoint speak Chat Completions by default. A model whose show reports the `thinking` capability and no `enable_thinking` template is effort-controlled: the levels are `none`, `low`, `medium`, and `high`, and `off` sends the `none` word the endpoint acts on. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
 
 ```yaml
 models:
