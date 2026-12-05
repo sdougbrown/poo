@@ -1639,6 +1639,43 @@ View-feed rules:
 - **Provenance:** view feeds load only from the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`). View entries in other manifest paths are skipped with a warning naming the file; model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops that directory loading, so a session whose `feeds.paths` does not name it runs no view feed.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
+#### Where the values surface
+
+Each view feed instance is a row under `feeds` in the session's [live state](/extending/wire-protocol#live-state). The row carries `status`, `last_error`, and the latest `value` with its `value_rev`. The stock view host projects these rows by feed name into `ui.feeds`, which [UI plugins](/capabilities/ui-plugins) read when they render. A client reads the same rows from `session/live_state`.
+
+#### Example: Avenor run status
+
+[`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json) feeds the run state of Avenor children into the footer:
+
+```json
+{
+  "version": 1,
+  "feeds": {
+    "avenor-status": {
+      "description": "Avenor runs bound to this session, for the footer.",
+      "command": ["avenor", "feed", "status"],
+      "kind": "state",
+      "target": "view",
+      "env": {
+        "AVENOR_BIND_HOST": "poo",
+        "AVENOR_BIND_SESSION": "session:id"
+      },
+      "restart": true
+    }
+  }
+}
+```
+
+Copy it into `$XDG_CONFIG_HOME/poo/feeds/`; view feeds load only from there. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) draws its running runs and errors.
+
+Avenor owns the `avenor feed status` command, not poo. The command has this contract:
+
+- It reads the same bind coordinates as Avenor's other bound commands: `AVENOR_SOCKET`, `AVENOR_BIND_HOST`, and `AVENOR_BIND_SESSION`.
+- It prints one `{"data": ...}` line when it starts, and another whenever the bound run set changes.
+- The value has the shape `{"runs": {"running": n, "blocked": n, "unavailable": n}, "nested_total": n, "unread": n, "errors": n}`.
+
+With an Avenor build that lacks the command, each attempt fails. The row shows `restarting` with `last_error`, and the footer leaves the Avenor segments out.
+
 ## Feed manifests
 
 Feed manifests are JSON, YAML (`.yaml`/`.yml`), or TOML (`.toml`) files loaded from `feeds.paths`, `$XDG_CONFIG_HOME/poo/feeds/` (unless disabled), `POO_FEEDS_PATH`, and `--feeds-path`.
@@ -3233,7 +3270,8 @@ A slot is a named region of the chrome. The built-in slots are `footer.left` and
 
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
 
-- `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, `ui.asks`, and `ui.feeds`, a projection of the live feeds by name.
+- `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, and `ui.asks`. `ui.git` is `None` outside a repository.
+- `ui.feeds`, the feed instances by name (a row appears for every feed, and the [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view) are the ones with values). Each row reads `value`, `status`, `last_error`, and `value_rev`; `value` is `None` until a feed publishes, and stays `None` for a feed that produces messages for the model.
 - `ui.model` and `ui.context` (including `percent`), `ui.usage`, `ui.rev`, `ui.admission`, `ui.width`, and `ui.height`.
 - `ui.pub`, the values plugins have published.
 
@@ -3262,6 +3300,16 @@ slot("footer.left", left)
 ```
 
 The state, published values, and timer schedule are per session: two sessions served by one host render the same plugins independently.
+
+## A complete footer: dougpro
+
+[`examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory to use it. It shows:
+
+- **Theme tokens:** `theme(...)` sets the palette, and segments name tokens rather than raw colors.
+- **A run spinner:** an `every("120ms", ..., when = "run_active")` timer steps the logo through a color list. An idle footer draws the logo in the `raised` token, so the timer needs no reset when the run ends.
+- **Repository markers:** `footer.left` shows the directory, the branch, and markers for untracked, staged, unstaged, ahead, and behind. It skips them outside a repository.
+- **Narrow widths:** the cache segment sets `drop_below = 55` and `priority = 1`. The host always sends it; the client drops it from a slot narrower than 55 columns.
+- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and draws the running runs and the errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
 
 ---
 
@@ -4895,6 +4943,7 @@ The host reaches the server through its `ViewConn`:
 - **Chrome:** `footer.left` shows the directory, the branch with its worktree markers, and the chat model with its reasoning level. `footer.right` shows a job chip, the token usage, the cache rate, and the context fill. The job chip takes the `warn` tone while a feed restarts or has faulted. An estimated context count is marked `~` and set in italics.
 - **Intents:** availability comes from the base intent table over `client.Conditions`. The host leaves `ask.allow` and `ask.deny` to the client and refuses them with `protected_intent`. Each intent decodes its own arguments strictly. The host builds the routed params from the view's session and current run, so an extra field is refused with `view_args_invalid`.
 - **Git:** while a view is open, the host runs `git status --porcelain=v2 --branch` every 4 seconds and after each turn and run ends. It uses the settings' executor and the environment a tool's child gets, with a 2-second timeout.
+- **Plugins:** [UI plugins](/capabilities/ui-plugins) render slots in place of the built-in chrome, and add intents, key bindings, palette entries, and theme tokens.
 - **Delivery:** updates are coalesced to one per 33 ms per view. A slot over 16 KiB is left empty and named in `diagnostics`. An update over 256 KiB carries the state's fitted summary form and a diagnostic.
 
 ## Server notifications and requests

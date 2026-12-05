@@ -44,7 +44,8 @@ A slot is a named region of the chrome. The built-in slots are `footer.left` and
 
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
 
-- `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, `ui.asks`, and `ui.feeds`, a projection of the live feeds by name.
+- `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, and `ui.asks`. `ui.git` is `None` outside a repository.
+- `ui.feeds`, the feed instances by name (a row appears for every feed, and the [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view) are the ones with values). Each row reads `value`, `status`, `last_error`, and `value_rev`; `value` is `None` until a feed publishes, and stays `None` for a feed that produces messages for the model.
 - `ui.model` and `ui.context` (including `percent`), `ui.usage`, `ui.rev`, `ui.admission`, `ui.width`, and `ui.height`.
 - `ui.pub`, the values plugins have published.
 
@@ -73,3 +74,13 @@ slot("footer.left", left)
 ```
 
 The state, published values, and timer schedule are per session: two sessions served by one host render the same plugins independently.
+
+## A complete footer: dougpro
+
+[`examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory to use it. It shows:
+
+- **Theme tokens:** `theme(...)` sets the palette, and segments name tokens rather than raw colors.
+- **A run spinner:** an `every("120ms", ..., when = "run_active")` timer steps the logo through a color list. An idle footer draws the logo in the `raised` token, so the timer needs no reset when the run ends.
+- **Repository markers:** `footer.left` shows the directory, the branch, and markers for untracked, staged, unstaged, ahead, and behind. It skips them outside a repository.
+- **Narrow widths:** the cache segment sets `drop_below = 55` and `priority = 1`. The host always sends it; the client drops it from a slot narrower than 55 columns.
+- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and draws the running runs and the errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).

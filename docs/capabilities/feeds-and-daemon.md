@@ -76,6 +76,43 @@ View-feed rules:
 - **Provenance:** view feeds load only from the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`). View entries in other manifest paths are skipped with a warning naming the file; model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops that directory loading, so a session whose `feeds.paths` does not name it runs no view feed.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
+#### Where the values surface
+
+Each view feed instance is a row under `feeds` in the session's [live state](/extending/wire-protocol#live-state). The row carries `status`, `last_error`, and the latest `value` with its `value_rev`. The stock view host projects these rows by feed name into `ui.feeds`, which [UI plugins](/capabilities/ui-plugins) read when they render. A client reads the same rows from `session/live_state`.
+
+#### Example: Avenor run status
+
+[`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json) feeds the run state of Avenor children into the footer:
+
+```json
+{
+  "version": 1,
+  "feeds": {
+    "avenor-status": {
+      "description": "Avenor runs bound to this session, for the footer.",
+      "command": ["avenor", "feed", "status"],
+      "kind": "state",
+      "target": "view",
+      "env": {
+        "AVENOR_BIND_HOST": "poo",
+        "AVENOR_BIND_SESSION": "session:id"
+      },
+      "restart": true
+    }
+  }
+}
+```
+
+Copy it into `$XDG_CONFIG_HOME/poo/feeds/`; view feeds load only from there. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) draws its running runs and errors.
+
+Avenor owns the `avenor feed status` command, not poo. The command has this contract:
+
+- It reads the same bind coordinates as Avenor's other bound commands: `AVENOR_SOCKET`, `AVENOR_BIND_HOST`, and `AVENOR_BIND_SESSION`.
+- It prints one `{"data": ...}` line when it starts, and another whenever the bound run set changes.
+- The value has the shape `{"runs": {"running": n, "blocked": n, "unavailable": n}, "nested_total": n, "unread": n, "errors": n}`.
+
+With an Avenor build that lacks the command, each attempt fails. The row shows `restarting` with `last_error`, and the footer leaves the Avenor segments out.
+
 ## Feed manifests
 
 Feed manifests are JSON, YAML (`.yaml`/`.yml`), or TOML (`.toml`) files loaded from `feeds.paths`, `$XDG_CONFIG_HOME/poo/feeds/` (unless disabled), `POO_FEEDS_PATH`, and `--feeds-path`.
