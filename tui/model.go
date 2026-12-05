@@ -165,6 +165,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	case tea.MouseWheelMsg:
+		// The wheel scrolls what the body draws: with the jobs panel open
+		// that is the panel, the same surface the j/k keys move.
+		if m.jobs.open {
+			steps := msg.Y
+			if steps < 0 {
+				steps = -steps
+			}
+			if msg.Button == tea.MouseWheelDown {
+				m.jobs.move(1*steps, len(m.rows))
+			} else {
+				m.jobs.move(-1*steps, len(m.rows))
+			}
+			return m, nil
+		}
 		*m.viewport, _ = m.viewport.Update(msg)
 		return m, nil
 	case eventMsg:
