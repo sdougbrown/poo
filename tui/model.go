@@ -389,6 +389,8 @@ func (m *model) local(action string) tea.Cmd {
 		}
 		m.transcript.notice("there is no reply to copy yet")
 		m.refreshViewport()
+	case "local.insert_newline":
+		m.editor.newline()
 	case "local.open_jobs":
 		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true

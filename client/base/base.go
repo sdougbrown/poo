@@ -41,7 +41,7 @@ var Intents []byte
 //
 // An action is an intent from Intents, or a local.* name for what changes no
 // session state — scrolling, focus, opening the palette or the jobs panel,
-// closing an overlay. Local actions are the client's own: the keymap names them
+// closing an overlay, a line break in the draft. Local actions are the client's own: the keymap names them
 // so every client binds the same keys, and this package holds no behaviour
 // behind them.
 //

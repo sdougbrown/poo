@@ -3,8 +3,9 @@
   "bindings": [
     { "scope": "global", "key": "esc", "do": ["run.cancel", "local.close_overlay"] },
     { "scope": "global", "key": "ctrl+p", "do": ["local.open_palette"] },
-    { "scope": "global", "key": "ctrl+j", "do": ["local.open_jobs"] },
+    { "scope": "global", "key": "alt+j", "do": ["local.open_jobs"] },
     { "scope": "editor", "key": "enter", "do": ["run.steer", "prompt.submit"] },
+    { "scope": "editor", "key": "ctrl+j", "do": ["local.insert_newline"] },
     { "scope": "transcript", "key": "j", "do": ["local.scroll_down"] },
     { "scope": "transcript", "key": "k", "do": ["local.scroll_up"] },
     { "scope": "transcript", "key": "g", "do": ["local.scroll_top"] },

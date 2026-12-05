@@ -142,6 +142,10 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: 0x01})
 	case "ctrl+p":
 		return feed(m, tea.KeyPressMsg{Code: 0x10})
+	// What a terminal's ESC j decodes to: the letter with the alt flag and
+	// no text.
+	case "alt+j":
+		return feed(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModAlt})
 	case "up":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyUp})
 	case "down":
@@ -279,6 +283,29 @@ func TestEnterSubmitsWhenIdle(t *testing.T) {
 	}
 }
 
+// TestCtrlJBreaksTheDraftsLine covers the editor's line break: ctrl+j puts a
+// newline in the draft and opens nothing, and enter sends the lines as one
+// prompt.
+func TestCtrlJBreaksTheDraftsLine(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "first")
+	if cmd := press(t, m, "ctrl+j"); cmd != nil {
+		runCmd(t, m, cmd)
+	}
+	typeText(t, m, "second")
+	if m.jobs.open {
+		t.Error("ctrl+j opened the jobs panel")
+	}
+	runCmd(t, m, press(t, m, "enter"))
+
+	if got := server.promptsSent(); len(got) != 1 || got[0] != "first\nsecond" {
+		t.Fatalf("the prompts sent are %q, want one of two lines", got)
+	}
+}
+
 // TestEnterSteersWhenRunning covers the same key against a run: the base
 // table's steer is the available action, and the line goes as a steer.
 func TestEnterSteersWhenRunning(t *testing.T) {
@@ -398,7 +425,7 @@ func TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob(t *testing.T) {
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
-	if cmd := press(t, m, "ctrl+j"); cmd != nil {
+	if cmd := press(t, m, "alt+j"); cmd != nil {
 		t.Fatalf("opening the panel asked for a command")
 	}
 	frame := screenText(m)
@@ -447,7 +474,7 @@ func TestTheJobsPanelKeepsTheEditorAnchored(t *testing.T) {
 	}
 	closed := editorRow()
 
-	press(t, m, "ctrl+j")
+	press(t, m, "alt+j")
 	rows := screen(m)
 	if len(rows) != 24 {
 		t.Fatalf("the frame is %d rows, want the terminal's 24", len(rows))
@@ -474,7 +501,7 @@ func TestAMaliciousJobNameRendersAsText(t *testing.T) {
 	server := &fakeServer{t: t, state: state}
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
-	press(t, m, "ctrl+j")
+	press(t, m, "alt+j")
 
 	frame := m.render()
 	if strings.Contains(frame, "ZWNobyBoaQ") || strings.Contains(frame, "\x1b]52") || strings.Contains(frame, "\x07") {

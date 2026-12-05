@@ -126,6 +126,54 @@ func (term *terminal) waitDrawn(t *testing.T, want string) {
 // Ctrl-C.
 func TestAPromptCycleOnATerminal(t *testing.T) {
 	server := &fakeServer{t: t}
+	term, codes := runOnTerminal(t, server)
+
+	term.press(t, "hello from the terminal\r")
+	server.waitFor("the prompt", func() bool { return len(server.promptsSent()) == 1 })
+	if got := server.promptsSent()[0]; got != "hello from the terminal" {
+		t.Errorf("the prompt is %q, want the typed line", got)
+	}
+
+	// The frame shows the line that was sent, not only the request that
+	// carried it.
+	term.waitDrawn(t, "hello from the terminal")
+
+	for i := 0; i < 5; i++ {
+		term.press(t, "\x03")
+		select {
+		case code := <-codes:
+			if code != 0 {
+				t.Errorf("the interface exited %d, want 0", code)
+			}
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	t.Fatal("the interface did not leave on Ctrl-C")
+}
+
+// TestTheJobsKeyAndTheLineBreakOnATerminal covers the two keys as a terminal
+// sends them: ESC j is alt+j, which opens the jobs panel, and a bare line feed
+// is ctrl+j, which breaks the draft's line rather than sending it.
+func TestTheJobsKeyAndTheLineBreakOnATerminal(t *testing.T) {
+	server := &fakeServer{t: t}
+	term, _ := runOnTerminal(t, server)
+
+	term.press(t, "first\nsecond\r")
+	server.waitFor("the prompt", func() bool { return len(server.promptsSent()) == 1 })
+	if got := server.promptsSent()[0]; got != "first\nsecond" {
+		t.Errorf("the prompt is %q, want two lines", got)
+	}
+
+	term.press(t, "\x1bj")
+	term.waitDrawn(t, "jobs and feeds")
+}
+
+// runOnTerminal runs the interface on a real terminal against a fake server,
+// and returns once the editor is reading keys, with the channel its exit code
+// arrives on.
+func runOnTerminal(t *testing.T, server *fakeServer) (*terminal, chan int) {
+	t.Helper()
 	stdin, stdout := server.pipeUp()
 	term := openTerminal(t)
 
@@ -154,27 +202,5 @@ func TestAPromptCycleOnATerminal(t *testing.T) {
 	// program has not entered raw mode, and a key typed now is the terminal's
 	// to echo and the mode change's to discard.
 	term.waitDrawn(t, promptMark)
-
-	term.press(t, "hello from the terminal\r")
-	server.waitFor("the prompt", func() bool { return len(server.promptsSent()) == 1 })
-	if got := server.promptsSent()[0]; got != "hello from the terminal" {
-		t.Errorf("the prompt is %q, want the typed line", got)
-	}
-
-	// The frame shows the line that was sent, not only the request that
-	// carried it.
-	term.waitDrawn(t, "hello from the terminal")
-
-	for i := 0; i < 5; i++ {
-		term.press(t, "\x03")
-		select {
-		case code := <-codes:
-			if code != 0 {
-				t.Errorf("the interface exited %d, want 0", code)
-			}
-			return
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-	t.Fatal("the interface did not leave on Ctrl-C")
+	return term, codes
 }

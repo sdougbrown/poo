@@ -9,9 +9,9 @@ import (
 // promptMark is what the editor draws beside a draft.
 const promptMark = "💩❯ "
 
-// editor is the line the person writes: a multi-line text area with the enter
-// key taken, because enter sends and the session has no use for a newline in a
-// prompt.
+// editor is the draft the person writes: a multi-line text area with the
+// enter key taken, because enter sends; ctrl+j breaks a line instead, as it
+// does in the repl.
 type editor struct {
 	// area is the text area the keys and the value live in.
 	area textarea.Model
@@ -52,6 +52,11 @@ func (e *editor) update(msg tea.Msg) tea.Cmd {
 // text is the draft, without the trailing newline a text area keeps.
 func (e *editor) text() string {
 	return e.area.Value()
+}
+
+// newline breaks the draft's line at the cursor.
+func (e *editor) newline() {
+	e.area.InsertRune('\n')
 }
 
 // reset empties the editor, after a line has been sent.

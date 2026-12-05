@@ -27,8 +27,9 @@ The transcript is the client's own. It streams the run's assistant text as it ar
 |---|---|
 | `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
 | `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
+| `Ctrl-J` | Insert a newline into the draft without submitting. |
 | `Ctrl-P` | Open the command palette. |
-| `Ctrl-J` | Open the jobs panel. |
+| `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
 | `j` / `k` | Move the jobs panel's selection when it is open. |
 | `x` | Cancel the selected job in the jobs panel. |
@@ -37,6 +38,8 @@ The transcript is the client's own. It streams the run's assistant text as it ar
 | `PgUp` / `PgDn`, `↑` / `↓` | Scroll the transcript while the jobs panel is open; the editor keeps them for its own editing until a transcript focus exists. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
+
+`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
 
 ## Two modes
 
