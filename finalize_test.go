@@ -1324,18 +1324,6 @@ func TestARunWithoutReportedUsageSettlesWithoutAUsageTotal(t *testing.T) {
 	}
 }
 
-// badBackgroundTool defines the reserved background argument, so its
-// registration fails.
-type badBackgroundTool struct{ echoTool }
-
-// Spec describes the bad tool.
-func (t *badBackgroundTool) Spec() poo.ToolSpec {
-	spec := t.echoTool.Spec()
-	spec.Background = poo.BackgroundAllowed
-	spec.Schema = json.RawMessage(`{"properties":{"background":{"type":"boolean"}},"additionalProperties":false}`)
-	return spec
-}
-
 // reporterGoroutines counts the event bus's reporter goroutines.
 func reporterGoroutines() int {
 	b := make([]byte, 1<<20)
@@ -1343,21 +1331,40 @@ func reporterGoroutines() int {
 	return strings.Count(string(b[:n]), "(*eventBus).reportDrops(")
 }
 
+// lostLeaseSink is a sink whose lease is already lost: New fails after
+// the event bus started, which is the rollback's to clean up.
+type lostLeaseSink struct {
+	recordingSink
+	lost chan struct{}
+}
+
+// LeaseLost reports the lease as lost.
+func (s *lostLeaseSink) LeaseLost() <-chan struct{} { return s.lost }
+
 // TestAFailedNewLeavesNoReporterGoroutine covers the construction
-// rollback: a New that fails stops everything it started, including the
-// event bus's reporter.
+// rollback: a New that fails after the event bus started stops it,
+// including the bus's reporter.
 func TestAFailedNewLeavesNoReporterGoroutine(t *testing.T) {
 	before := reporterGoroutines()
+	lost := make(chan struct{})
+	close(lost)
 	tr := scripted([]fakeResponse{{text: "done"}})
-	opts := testOptions(t, tr, &echoTool{}, &recordingSink{})
-	opts.Tools["echo"] = &badBackgroundTool{}
 	for i := 0; i < 5; i++ {
+		opts := testOptions(t, tr, &echoTool{}, &lostLeaseSink{lost: lost})
 		if _, err := poo.New(opts); err == nil {
-			t.Fatal("the bad tool was accepted")
+			t.Fatal("the lost lease was accepted")
 		}
 	}
-	runtime.Gosched()
-	if after := reporterGoroutines(); after != before {
+	// Only a reporter that outlives the failed New is a leak. The count
+	// includes every session's reporter, so one from an earlier test
+	// that exits here makes the difference negative, which is not a
+	// leak this test can see. The leak is a goroutine parked forever,
+	// so it is still there after the wait.
+	deadline := time.Now().Add(2 * time.Second)
+	for reporterGoroutines() > before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if after := reporterGoroutines(); after > before {
 		t.Errorf("a failed New leaked %d reporter goroutine(s)", after-before)
 	}
 }
