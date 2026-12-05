@@ -43,12 +43,6 @@ jobs:
       - name: Prompt lint
         run: ./scripts/lint-prompts.sh
 
-      - name: Conformance
-        run: go test -race -v -run TestTheBinary ./cmd/poo/
-
-      - name: Staticcheck
-        run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
-
   go-test:
     name: Go test (race, shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     strategy:
@@ -82,6 +76,42 @@ jobs:
 
       - name: Test
         run: go test -race $(./scripts/go-shard.sh ${{ matrix.shard }} $GO_TEST_SHARDS)
+
+  go-conformance:
+    name: Go conformance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Conformance
+        run: go test -race -v -run TestTheBinary ./cmd/poo/
+
+  go-staticcheck:
+    name: Go staticcheck
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
 
   macos-settings:
     name: macOS settings discovery
