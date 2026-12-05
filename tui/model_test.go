@@ -11,6 +11,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -421,6 +422,44 @@ func TestTheJobsPanelListsLiveStateAndCancelsTheSelectedJob(t *testing.T) {
 	press(t, m, "x")
 	if got := server.jobsSent(); len(got) != 1 {
 		t.Errorf("the ended job's cancel left the client: %q", got)
+	}
+}
+
+// TestTheJobsPanelKeepsTheEditorAnchored covers the frame with the panel
+// open: the panel takes the body's rows from the top, and the editor and the
+// footer stay on the rows they hold without it.
+func TestTheJobsPanelKeepsTheEditorAnchored(t *testing.T) {
+	state := baseState("s1")
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
+	size(t, m, 80, 24)
+	typeText(t, m, "a draft")
+	editorRow := func() int {
+		for i, line := range screen(m) {
+			if strings.Contains(ansi.Strip(line), "a draft") {
+				return i
+			}
+		}
+		t.Fatalf("the frame has no editor:\n%s", screenText(m))
+		return -1
+	}
+	closed := editorRow()
+
+	press(t, m, "ctrl+j")
+	rows := screen(m)
+	if len(rows) != 24 {
+		t.Fatalf("the frame is %d rows, want the terminal's 24", len(rows))
+	}
+	if open := editorRow(); open != closed {
+		t.Errorf("the editor moved from row %d to row %d with the panel open:\n%s", closed, open, screenText(m))
+	}
+	if !strings.Contains(rows[0], "jobs and feeds") || !strings.Contains(rows[1], "bash") {
+		t.Errorf("the panel does not take the body from the top:\n%s", screenText(m))
+	}
+	if !strings.Contains(rows[23], "gemma4") {
+		t.Errorf("the footer is not on the last row:\n%s", screenText(m))
 	}
 }
 

@@ -816,13 +816,11 @@ func (m *model) overlayLines() []string {
 	return m.renderer.slot(protocol.Slot{Lines: lines})
 }
 
-// cover draws an overlay over the bottom of the body, which keeps its height:
-// the newest transcript lines are the ones an overlay hides, and the ones
-// above it stay in view.
+// cover draws an overlay over the bottom of the body, which keeps its height
+// whether an overlay covers it or not, so the rows below the body stay where
+// they are: the newest transcript lines are the ones an overlay hides, and the
+// ones above it stay in view.
 func cover(body, overlay []string, height int) []string {
-	if len(overlay) == 0 {
-		return body
-	}
 	for len(body) < height {
 		body = append(body, "")
 	}
