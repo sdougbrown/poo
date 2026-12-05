@@ -127,6 +127,16 @@ func (t *transcript) notice(format string, args ...any) {
 	t.blocks = append(t.blocks, block{kind: blockNotice, text: fmt.Sprintf(format, args...)})
 }
 
+// lastReply is the newest reply's text, sanitized, and whether there is one.
+func (t *transcript) lastReply() (string, bool) {
+	for i := len(t.blocks) - 1; i >= 0; i-- {
+		if t.blocks[i].kind == blockAssistant {
+			return sanitize.Text(t.blocks[i].text), true
+		}
+	}
+	return "", false
+}
+
 // plain renders the transcript as unstyled lines, sanitized.
 //
 // The viewport wraps them to its own width, so nothing here measures the

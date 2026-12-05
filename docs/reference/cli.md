@@ -138,11 +138,16 @@ Against a server that links a view host, the interface draws the host's chrome, 
 | `--executor` | string | `local` | Bash tool executor: `local` or `bwrap`. |
 | `-c`, `--continue` | bool | `false` | Continue the most recent session in the working directory. |
 | `--resume` | string | — | Resume the session named by this ID. |
+| `--mouse` | bool | `false` | Capture the mouse, so the wheel scrolls the transcript. Without it, the terminal keeps its own text selection. |
+| `--doctor` | bool | `false` | Run the startup terminal queries, print what answered and what fell back, and exit 0. Starts no server and ignores the session flags. |
 
 ```bash
 poo tui --working-dir ./my-repo
 poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
+poo tui --doctor
 ```
+
+See [tmux and remote terminals](/getting-started/tui#tmux-and-remote-terminals) for the queries, their fallbacks, and tmux passthrough.
 
 ---
 

@@ -52,6 +52,9 @@ type Options struct {
 	// In and draws to Out.
 	In  io.Reader
 	Out io.Writer
+	// Mouse captures the mouse, so the wheel scrolls the transcript. Off,
+	// the terminal keeps the mouse for its own selection.
+	Mouse bool
 	// StartServer starts the poo server. It returns the server's input, its
 	// output, and the wait for its exit. The default runs this binary with the
 	// ServerArgs; tests put their own server here.
@@ -64,33 +67,52 @@ type Options struct {
 // session whose server died mid-run, which the transcript reports — and one
 // when the server would not start or refused the handshake.
 func Run(opts Options) int {
-	out := opts.Out
-	if out == nil {
-		out = os.Stdout
-	}
-	in := opts.In
-	if in == nil {
-		in = os.Stdin
-	}
+	in, out := opts.streams()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	// The terminal is asked while the server starts, so the wait for one
+	// that never answers overlaps the server's own start.
+	probed := make(chan *adapter, 1)
+	go func() { probed <- probeTerminal(in, out, os.Getenv, wallClock{}, opts.Mouse) }()
+	// The probe must finish before the tea program starts: both read the
+	// same stdin, and bytes the two readers steal from each other would
+	// eat typed keys or query answers.
 	sess, err := open(ctx, opts)
+	term := <-probed
 	if err != nil {
 		fmt.Fprintf(out, "poo tui: %v\n", err)
 		return 1
 	}
 	defer sess.close()
 
-	m := newModel(ctx, sess)
+	m := newModel(ctx, sess, term)
 	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx))
 	sess.diags.setProgram(program)
-	if _, err := program.Run(); err != nil && !errors.Is(err, tea.ErrProgramKilled) {
+	_, err = program.Run()
+	// The title is cleared on the way out, the way the renderer clears one
+	// a view set.
+	_, _ = io.WriteString(out, term.title(""))
+	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintf(out, "poo tui: %v\n", err)
 		return 1
 	}
 	return 0
+}
+
+// streams are the input the interface reads keys from and the output it
+// draws to: the options', or the process's own.
+func (o Options) streams() (io.Reader, io.Writer) {
+	var in io.Reader = os.Stdin
+	if o.In != nil {
+		in = o.In
+	}
+	var out io.Writer = os.Stdout
+	if o.Out != nil {
+		out = o.Out
+	}
+	return in, out
 }
 
 // session is one session on the wire, with the facts the client assembled

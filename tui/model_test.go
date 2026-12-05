@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -14,6 +15,58 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+// TestTheMouseScrollsOnlyWhenCaptured covers --mouse: without it the view
+// captures nothing; with it the view captures cell motion and the wheel
+// scrolls the transcript both ways.
+func TestTheMouseScrollsOnlyWhenCaptured(t *testing.T) {
+	state := baseState("s1")
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+		"j2": {Tool: "grep", Status: "ended", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
+	m.term = &adapter{mouse: true}
+	size(t, m, 80, 24)
+	for i := range 40 {
+		m.transcript.delta(fmt.Sprintf("m%d", i), strings.Repeat("a line of reply ", 4))
+	}
+	m.refreshViewport()
+
+	if mode := m.View().MouseMode; mode != tea.MouseModeCellMotion {
+		t.Errorf("with --mouse the view captures %v, want cell motion", mode)
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 3})
+	scrolled := m.viewport.YOffset()
+	if scrolled == 0 {
+		t.Error("the wheel scrolled the transcript nowhere")
+	}
+
+	// With the jobs panel open, the wheel scrolls the panel — the surface
+	// the body draws — and not the transcript it covers.
+	m.jobs.open = true
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 1})
+	if m.jobs.selected != 1 {
+		t.Errorf("with the panel open the wheel's selection is %d, want one row down", m.jobs.selected)
+	}
+	if m.viewport.YOffset() != scrolled {
+		t.Errorf("with the panel open the wheel scrolled the covered transcript to %d", m.viewport.YOffset())
+	}
+	// Closing the panel, the wheel scrolls the transcript again: back to
+	// the top.
+	m.jobs.open = false
+	for range 40 {
+		m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp, Y: 3})
+	}
+	if m.viewport.YOffset() != 0 {
+		t.Errorf("after scrolling back up the offset is %d, want the top", m.viewport.YOffset())
+	}
+
+	m.term = &adapter{}
+	if mode := m.View().MouseMode; mode != 0 {
+		t.Errorf("without --mouse the view captures mouse mode %v", mode)
+	}
+}
 
 // openTestModel opens a session against a fake server and returns the model the
 // interface drives.
@@ -36,7 +89,7 @@ func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*mo
 		t.Fatalf("opening the session: %v", err)
 	}
 	t.Cleanup(sess.close)
-	return newModel(ctx, sess), sess
+	return newModel(ctx, sess, &adapter{}), sess
 }
 
 // size feeds the model a terminal size and runs the command it returns.

@@ -9,6 +9,8 @@ import (
 	"github.com/reeflective/readline"
 	"github.com/reeflective/readline/inputrc"
 	"golang.org/x/term"
+
+	termpkg "github.com/sdougbrown/poo/internal/term"
 )
 
 // editorInput reads lines through the reeflective readline editor.
@@ -179,19 +181,26 @@ func newEditor(m *machine) *editorInput {
 
 	// The editor reads the process's stdin; raw mode is on from
 	// construction, so keys typed before the first read wait in the
-	// terminal as typed instead of cooked. The state captured here is
-	// the cooked terminal a close puts back.
+	// terminal as typed instead of cooked. The restore the term package
+	// returns puts back the cooked state it captured; a close runs it, and
+	// a close's error is the caller's to see.
+	fd := -1
 	if f, ok := m.in.(interface{ Fd() uintptr }); ok {
-		fd := int(f.Fd())
-		if state, err := term.GetState(fd); err == nil {
-			i.restore = func() error { return term.Restore(fd, state) }
-		}
-		if _, err := term.MakeRaw(fd); err != nil {
-			// A terminal that will not go raw leaves the reading to
-			// the plain reader: the conversation works without the
-			// editor's key handling.
-			return nil
-		}
+		fd = int(f.Fd())
+	}
+	restore, rawErr := termpkg.MakeRaw(m.in)
+	switch {
+	case rawErr == nil:
+		i.restore = restore
+	case fd >= 0:
+		// A terminal that will not go raw leaves the reading to
+		// the plain reader: the conversation works without the
+		// editor's key handling.
+		return nil
+	default:
+		// No terminal behind the input: the plain reader it is.
+	}
+	if fd >= 0 {
 		// The editor's frames render through the layout's own writer, so
 		// a frame and the transcript never split a row, and the layout
 		// is resized for the draft before every frame renders. Set only

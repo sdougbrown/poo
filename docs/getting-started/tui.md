@@ -57,7 +57,7 @@ Only the overlay's own keys answer an ask. A host's key binding, a plugin's pale
 
 ## Palette and forms
 
-`Ctrl-P` opens the command palette. It lists the host's entries and the client's own, such as the jobs panel. Typing filters by title, and `Enter` runs the selected entry. An entry the session cannot run now is greyed with its reason and sends nothing.
+`Ctrl-P` opens the command palette. It lists the host's entries and the client's own, such as the jobs panel and "Copy the last reply". Typing filters by title, and `Enter` runs the selected entry. An entry the session cannot run now is greyed with its reason and sends nothing.
 
 A palette entry that opens a form, such as "Switch the model or reasoning", draws the form the host sends. The arrows change a select field, and the client judges each edit with the form's own rules. When the drafted model changes, the reasoning levels offered follow it without a request to the server. A model with no reasoning control hides the reasoning field. `Enter` submits the form, and the host judges it again before it routes the change. When the host refuses, the form stays open with the host's reason.
 
@@ -76,3 +76,50 @@ The footer's chip carries the running job count. It turns to the alert tone when
 The interface uses the terminal's alternate screen and restores it on exit. The 256-color palette is the floor: the base theme names a color index for every token, and the client paints the index.
 
 Every string the interface draws from outside is stripped of escape sequences and control characters before it is styled. That covers assistant text, tool names and results, job names, and feed values. A tool's output can neither paint over the interface nor reach the terminal's own controls.
+
+## tmux and remote terminals
+
+At startup the interface asks the terminal what it supports. It turns a feature on only when the terminal confirms it, and a terminal that ignores a query gets the fallback.
+
+| Query | Confirmed | Fallback |
+|---|---|---|
+| Keyboard protocol (`CSI ? u`) | Kitty keyboard protocol | Legacy key encoding |
+| Synchronized output (DECRQM 2026) | Each frame draws as one update | Frames draw unsynchronized |
+| Truecolor (XTGETTCAP `RGB`) | 24-bit color | The colors `TERM` and `COLORTERM` name |
+
+A device attributes request (DA1) follows the queries. A terminal answers in order, so the DA1 answer ends the wait. A terminal that never answers costs at most 150 ms, such as a tmux that swallows the queries or a slow ssh link. The interface asks while the server starts, so the wait rarely delays startup. An answer that arrives late still reaches the interface.
+
+Every terminal receives a request for the keyboard protocol's basic disambiguation. A terminal that does not speak the protocol ignores it, as does a tmux without `extended-keys`. Keys then arrive in the legacy encoding.
+
+Mouse capture is off by default, so the terminal keeps its own text selection. `--mouse` turns capture on, and the wheel scrolls the transcript.
+
+### Title and clipboard through tmux
+
+The interface sets the terminal title to `poo`. The palette's "Copy the last reply" entry puts the newest reply on the system clipboard through OSC 52, the terminal's clipboard sequence.
+
+When `TMUX` is set, both sequences go through tmux passthrough to the terminal outside tmux. tmux drops them quietly unless passthrough is on:
+
+```
+set -g allow-passthrough on
+```
+
+The interface wraps a sequence once, for the tmux it runs in. In nested tmux, the outer tmux receives a plain sequence. It forwards the clipboard with `set -g set-clipboard on`, and it shows the title with `set -g set-titles on`.
+
+### Check a terminal with `--doctor`
+
+`poo tui --doctor` runs the startup queries and prints what it asked, what answered, and what fell back. It then exits 0 without starting a server. Inside tmux, the output looks like this:
+
+```
+terminal: TERM=tmux-256color
+tmux: TMUX is set: the title and the clipboard go through tmux passthrough
+  tmux drops them unless allow-passthrough is on
+mouse: not captured; --mouse captures it
+queries: each waits at most 150ms
+  query                asked                  answer  result
+  keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding
+  synchronized output  "\x1b[?2026$p"         reset   on: synchronized output
+  truecolor            "\x1bP+q524742\x1b\\"  none    fallback: the colors $TERM and $COLORTERM name
+  device attributes    "\x1b[c"               1;2;4   the terminal answers queries
+```
+
+A `none` answer under a `device attributes` row that answered means the terminal does not support that query. A `device attributes` row with no answer means the terminal stayed silent, and every query fell back at the timeout.
