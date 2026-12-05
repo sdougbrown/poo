@@ -50,7 +50,7 @@ jobs:
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
 
   go-test:
-    name: Go test (race, shard ${{ matrix.shard }} of ${{ env.GO_TEST_SHARDS }})
+    name: Go test (race, shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     strategy:
       # One runner per shard of the package list (scripts/go-shard.sh deals
       # go list round-robin, so the shards are disjoint and together run every
