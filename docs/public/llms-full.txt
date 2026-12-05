@@ -786,6 +786,7 @@ The table below shows what poo sends for each combination of `reasoning.chat` (o
 | Backend / API | `mode` | `param` | Wire JSON sent |
 | :--- | :--- | :--- | :--- |
 | OpenAI-compatible Chat Completions | `effort` | `reasoning_effort` | `{"reasoning_effort": "medium"}` |
+| Ollama (model reports the `thinking` capability, no `enable_thinking` template) | `effort` | `reasoning_effort` | `{"reasoning_effort": "none"}` |
 | OpenAI Responses / Codex (`api: responses`) | `effort` | `reasoning_effort` | `{"reasoning": {"effort": "medium", "summary": "auto"}}` |
 | Local servers (llama.cpp, vLLM, SGLang) | `toggle` | `chat_template_kwargs.enable_thinking` | `{"chat_template_kwargs": {"enable_thinking": true}}` |
 | Anthropic Messages (adaptive effort) | `effort` | `output_config.effort` | `{"output_config": {"effort": "high"}, "thinking": {"type": "adaptive"}}` |
@@ -1089,7 +1090,7 @@ roles:
   chat: ollama-cloud/glm-5.3
 ```
 
-Models on the endpoint speak Chat Completions by default. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
+Models on the endpoint speak Chat Completions by default. A model whose show reports the `thinking` capability and no `enable_thinking` template is effort-controlled: the levels are `none`, `low`, `medium`, and `high`, and `off` sends the `none` word the endpoint acts on. Ollama also serves the stateless Responses API and the Anthropic Messages API at the same base URL. A model selects one with `api`:
 
 ```yaml
 models:

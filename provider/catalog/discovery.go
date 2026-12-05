@@ -381,6 +381,9 @@ func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs
 		if item.Reasoning != nil {
 			model.Reasoning = item.Reasoning
 		}
+		if len(model.ReasoningLevels) == 0 {
+			model.ReasoningLevels = item.ReasoningLevels
+		}
 		models[id] = model
 	}
 	if props != nil {
@@ -706,6 +709,16 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 				}
 				if reasoning := templateReasoning(show.Template); reasoning != nil {
 					model.Reasoning = reasoning
+				} else if hasCapability(show.Capabilities, "thinking") {
+					// The capability names a model that thinks. The OpenAI-
+					// compatible wire controls the thinking with the effort
+					// parameter. Its off word is none: the endpoint does not
+					// read the chat template's enable_thinking switch.
+					model.Reasoning = &poo.ReasoningControl{
+						Mode:  poo.ReasoningEffort,
+						Param: poo.ReasoningPathEffort,
+					}
+					model.ReasoningLevels = []string{"none", "low", "medium", "high"}
 				}
 				mu.Lock()
 				out[id] = model
