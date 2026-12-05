@@ -106,13 +106,19 @@ func (r *slotRenderer) fitted(line protocol.Line, room int) string {
 // The host keeps a segment it would rather not lose in the tree — the cache
 // read and hit rate are worth the width only on a wide terminal — so the
 // dropping is the client's, and the priority is how the host orders it. A
-// drop_below reads the slot's width, the terminal's; the room is what the
-// line has of it.
+// drop_below reads the room the line is fitted into, which for the footer's
+// left slot is narrower than the terminal the rest of the lines run at.
 func (r *slotRenderer) fit(line protocol.Line, room int) []protocol.Segment {
 	kept := make([]protocol.Segment, 0, len(line.Segments))
 	for _, segment := range line.Segments {
-		if r.width > 0 && segment.DropBelow > 0 && r.width < segment.DropBelow {
-			continue
+		if segment.DropBelow > 0 {
+			at := room
+			if at <= 0 {
+				at = r.width
+			}
+			if at < segment.DropBelow {
+				continue
+			}
 		}
 		kept = append(kept, segment)
 	}

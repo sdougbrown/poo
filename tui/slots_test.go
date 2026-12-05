@@ -101,6 +101,24 @@ func TestTheLineDropsTheLowestPrioritySegment(t *testing.T) {
 	}
 }
 
+// TestAFooterSlotDropsItsSegmentAtTheRoomWidth covers drop_below in the
+// footer's left slot: the slot renders into what the right slot leaves, so a
+// segment whose drop_below exceeds that room drops even on a wide terminal —
+// while the same segment at the terminal's own width stays.
+func TestAFooterSlotDropsItsSegmentAtTheRoomWidth(t *testing.T) {
+	renderer := newSlotRenderer()
+	renderer.width = 100
+	line := protocol.Line{Segments: []protocol.Segment{
+		{Text: " a ", DropBelow: 70},
+	}}
+	if got := renderer.fitted(line, 100); !strings.Contains(got, "a") {
+		t.Errorf("at the terminal's width the segment is gone: %q", got)
+	}
+	if got := renderer.fitted(line, 69); strings.Contains(got, "a") {
+		t.Errorf("at the room's width the segment stayed: %q", got)
+	}
+}
+
 // TestASegmentIsCutAtItsMaxWidth covers max_width: the segment is truncated
 // with a mark rather than wrapping the line.
 func TestASegmentIsCutAtItsMaxWidth(t *testing.T) {
