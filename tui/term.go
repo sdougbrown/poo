@@ -32,107 +32,101 @@ type wallClock struct{}
 func (wallClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
 // adapter is the interface's terminal adapter: what it asked the terminal at
-// startup and what came of each question, and the one writer of the OSC
+// startup and what came of each query, and the one writer of the OSC
 // sequences the interface sends. `poo tui --doctor` prints it.
 type adapter struct {
 	// term is $TERM.
 	term string
-	// tty says the interface's input and output are a terminal. When they
-	// are not, nothing is asked and every query falls back.
-	tty bool
 	// tmux says $TMUX is set: the title and the clipboard go through tmux to
 	// the terminal outside it.
 	tmux bool
 	// mouse says --mouse turned mouse capture on.
 	mouse bool
-	// queries are the questions asked, in the order they were asked, each
-	// with its answer and what the answer decided.
+	// unasked says why nothing was asked, and is empty when the queries went
+	// out. Unasked, every query falls back.
+	unasked string
+	// queries are the queries in the order asked, each with what came of it.
 	queries []query
 }
 
-// query is one question the interface asked the terminal, and what came of
-// it.
+// query is one question the interface asks the terminal at startup, and what
+// came of it.
 type query struct {
-	// name is what the question asks, as the report says it.
+	// name is what the query asks, as the report says it.
 	name string
-	// seq is the bytes the interface wrote.
+	// seq is the bytes the interface writes.
 	seq string
+	// read reports whether an event answers the query, how the report prints
+	// the answer, and whether the answer confirms the feature.
+	read func(uv.Event) (answer string, confirmed, ok bool)
+	// feature and fallback are what the interface does with a confirming
+	// answer and without one.
+	feature, fallback string
+	// report is what the run loop takes from a confirming answer, so the
+	// renderer turns on what it confirms. Nil when there is nothing to turn
+	// on.
+	report func(uv.Event) tea.Msg
+
 	// answer is the terminal's answer as the report prints it, empty when
 	// none came.
 	answer string
-	// on says the answer confirmed the feature.
-	on bool
-	// effect is what the interface does: the feature it turns on when the
-	// answer confirmed it, and the fallback when it did not.
+	// confirmed says the answer confirmed the feature.
+	confirmed bool
+	// effect is what the interface does as a result: the feature, or the
+	// fallback.
 	effect string
-	// relay is the report the run loop takes from a confirming answer, so the
-	// renderer turns on what it confirms. Nil when there is nothing to turn
-	// on.
+	// relay is the report of a confirming answer, for the run loop.
 	relay tea.Msg
 }
 
-// question is one startup query: what it writes, which answer is its own, and
-// what follows either way.
-type question struct {
-	name string
-	seq  string
-	// read reports whether an event answers the question, how the report
-	// prints the answer, and whether it confirms the feature.
-	read func(uv.Event) (answer string, on, ok bool)
-	// on and off are what the interface does with the feature and without it.
-	on, off string
-	// relay is the run loop's report of a confirming answer, nil when the run
-	// loop has nothing to turn on.
-	relay func(uv.Event) tea.Msg
-}
-
-// questions are what the interface asks the terminal at startup, in order.
+// startupQueries are what the interface asks the terminal at startup, in
+// order.
 //
 // Bubble Tea pushes the keyboard protocol's disambiguation flag at every
 // terminal and lets one that does not speak the protocol ignore it, which
 // leaves the legacy key encoding in place: the answer here says which
 // happened.
-var questions = []question{
+var startupQueries = []query{
 	{
 		name: "keyboard protocol",
 		seq:  ansi.RequestKittyKeyboard,
 		read: func(ev uv.Event) (string, bool, bool) {
-			report, ok := ev.(uv.KeyboardEnhancementsEvent)
-			return fmt.Sprintf("flags %d", report.Flags), true, ok
+			flags, ok := ev.(uv.KeyboardEnhancementsEvent)
+			return fmt.Sprintf("flags %d", flags.Flags), true, ok
 		},
-		on:  "kitty keyboard protocol",
-		off: "legacy key encoding",
+		feature:  "kitty keyboard protocol",
+		fallback: "legacy key encoding",
 	},
 	{
 		name: "synchronized output",
 		seq:  ansi.RequestModeSynchronizedOutput,
 		read: func(ev uv.Event) (string, bool, bool) {
-			report, ok := ev.(uv.ModeReportEvent)
-			if !ok || report.Mode != ansi.ModeSynchronizedOutput {
+			mode, ok := ev.(uv.ModeReportEvent)
+			if !ok || mode.Mode != ansi.ModeSynchronizedOutput {
 				return "", false, false
 			}
 			// The renderer turns the mode on only from a report that it is
 			// known and off, so that is the answer that confirms it.
-			return modeSettings[report.Value], report.Value == ansi.ModeReset, true
+			return modeSettings[mode.Value], mode.Value == ansi.ModeReset, true
 		},
-		on:    "synchronized output",
-		off:   "unsynchronized frames",
-		relay: func(ev uv.Event) tea.Msg { return tea.ModeReportMsg(ev.(uv.ModeReportEvent)) },
+		feature:  "synchronized output",
+		fallback: "unsynchronized frames",
+		report:   func(ev uv.Event) tea.Msg { return tea.ModeReportMsg(ev.(uv.ModeReportEvent)) },
 	},
 	{
 		name: "truecolor",
 		seq:  ansi.RequestTermcap("RGB"),
 		read: func(ev uv.Event) (string, bool, bool) {
-			report, ok := ev.(uv.CapabilityEvent)
-			if !ok || (report.Content != "RGB" && !strings.HasPrefix(report.Content, "RGB=")) {
+			capability, ok := ev.(uv.CapabilityEvent)
+			if !ok || (capability.Content != "RGB" && !strings.HasPrefix(capability.Content, "RGB=")) {
 				return "", false, false
 			}
-			return report.Content, true, true
+			return capability.Content, true, true
 		},
-		on:  "24-bit color",
-		off: "the colors $TERM and $COLORTERM name",
+		feature:  "24-bit color",
+		fallback: "the colors $TERM and $COLORTERM name",
 		// The run loop reads the capability by its bare name.
-		relay: func(uv.Event) tea.Msg { return tea.CapabilityMsg{Content: "RGB"} },
+		report: func(uv.Event) tea.Msg { return tea.CapabilityMsg{Content: "RGB"} },
 	},
 }
 
@@ -145,8 +139,8 @@ var modeSettings = map[ansi.ModeSetting]string{
 	ansi.ModePermanentlyReset: "permanently reset",
 }
 
-// deviceAttributes is the question asked last. A terminal answers in order,
-// so its answer says every question before it that went unanswered is one the
+// deviceAttributes is the query asked last. A terminal answers in order, so
+// its answer says every query before it that went unanswered is one the
 // terminal does not speak, and the wait ends there rather than at the timeout.
 const deviceAttributes = "device attributes"
 
@@ -165,22 +159,22 @@ func newAdapter(getenv func(string) string) *adapter {
 
 // probeTerminal asks the terminal behind in and out what the interface may
 // turn on, and records what it answered. Input or output that is not a
-// terminal is asked nothing, and every question falls back.
+// terminal is asked nothing, and every query falls back.
 func probeTerminal(in io.Reader, out io.Writer, getenv func(string) string, clk clock) *adapter {
 	a := newAdapter(getenv)
 	if !termpkg.IsTerminal(in) || !termpkg.IsTerminal(out) {
-		a.settle(nil, nil)
+		a.settle("input or output is not a terminal", nil, nil)
 		return a
 	}
 	restore, err := termpkg.MakeRaw(in)
 	if err != nil {
-		a.settle(nil, nil)
+		a.settle(fmt.Sprintf("the terminal refused raw mode: %v", err), nil, nil)
 		return a
 	}
 	defer restore()
 	reader, err := uv.NewCancelReader(in)
 	if err != nil {
-		a.settle(nil, nil)
+		a.settle(fmt.Sprintf("the terminal's input cannot be read: %v", err), nil, nil)
 		return a
 	}
 	defer reader.Close()
@@ -188,12 +182,11 @@ func probeTerminal(in io.Reader, out io.Writer, getenv func(string) string, clk 
 	return a
 }
 
-// ask writes the questions and reads the answers until the terminal answers
-// the device attributes request behind them, or the timeout runs out. An answer
+// ask writes the queries and reads the answers until the terminal answers the
+// device attributes request behind them, or the timeout runs out. An answer
 // that lands later is the run loop's, whose reader parses it as the report it
 // is.
 func (a *adapter) ask(in cancelReader, out io.Writer, clk clock) {
-	a.tty = true
 	ctx, stop := context.WithCancel(context.Background())
 	events := make(chan uv.Event)
 	done := make(chan struct{})
@@ -202,14 +195,17 @@ func (a *adapter) ask(in cancelReader, out io.Writer, clk clock) {
 		_ = uv.NewTerminalReader(in, a.term).StreamEvents(ctx, events)
 	}()
 
-	answers := make([]uv.Event, len(questions))
+	answers := make([]uv.Event, len(startupQueries))
 	var attrs uv.Event
 	var seq strings.Builder
-	for _, q := range questions {
+	for _, q := range startupQueries {
 		seq.WriteString(q.seq)
 	}
 	seq.WriteString(ansi.RequestPrimaryDeviceAttributes)
-	if _, err := io.WriteString(out, seq.String()); err == nil {
+	var unasked string
+	if _, err := io.WriteString(out, seq.String()); err != nil {
+		unasked = fmt.Sprintf("the queries could not be written: %v", err)
+	} else {
 		deadline := clk.After(queryTimeout)
 	wait:
 		for attrs == nil {
@@ -219,7 +215,7 @@ func (a *adapter) ask(in cancelReader, out io.Writer, clk clock) {
 					attrs = ev
 					continue
 				}
-				for i, q := range questions {
+				for i, q := range startupQueries {
 					if _, _, ok := q.read(ev); ok {
 						answers[i] = ev
 					}
@@ -238,42 +234,46 @@ func (a *adapter) ask(in cancelReader, out io.Writer, clk clock) {
 		select {
 		case <-events:
 		case <-done:
-			a.settle(answers, attrs)
+			a.settle(unasked, answers, attrs)
 			return
 		}
 	}
 }
 
-// settle records each question with its answer and what the answer decides.
-// A nil answer is a question the terminal left unanswered, or one never asked.
-func (a *adapter) settle(answers []uv.Event, attrs uv.Event) {
+// settle records each query with its answer and what the answer decides. A
+// nil answer is a query the terminal left unanswered, or one never asked.
+func (a *adapter) settle(unasked string, answers []uv.Event, attrs uv.Event) {
+	a.unasked = unasked
 	a.queries = a.queries[:0]
-	for i, q := range questions {
-		rec := query{name: q.name, seq: q.seq, effect: "fallback: " + q.off}
+	for i, q := range startupQueries {
+		q.effect = "fallback: " + q.fallback
 		if i < len(answers) && answers[i] != nil {
-			rec.answer, rec.on, _ = q.read(answers[i])
-			if rec.on {
-				rec.effect = "on: " + q.on
-				if q.relay != nil {
-					rec.relay = q.relay(answers[i])
+			q.answer, q.confirmed, _ = q.read(answers[i])
+			if q.confirmed {
+				q.effect = "on: " + q.feature
+				if q.report != nil {
+					q.relay = q.report(answers[i])
 				}
 			}
 		}
-		a.queries = append(a.queries, rec)
+		a.queries = append(a.queries, q)
 	}
-	rec := query{
+	da1 := query{
 		name:   deviceAttributes,
 		seq:    ansi.RequestPrimaryDeviceAttributes,
 		effect: "silent: every unanswered query fell back at the timeout",
 	}
-	if da1, ok := attrs.(uv.PrimaryDeviceAttributesEvent); ok {
-		parts := make([]string, len(da1))
-		for i, attr := range da1 {
+	if unasked != "" {
+		da1.effect = "not asked: every query falls back"
+	}
+	if reported, ok := attrs.(uv.PrimaryDeviceAttributesEvent); ok {
+		parts := make([]string, len(reported))
+		for i, attr := range reported {
 			parts[i] = fmt.Sprint(attr)
 		}
-		rec.answer, rec.on, rec.effect = strings.Join(parts, ";"), true, "the terminal answers queries"
+		da1.answer, da1.confirmed, da1.effect = strings.Join(parts, ";"), true, "the terminal answers queries"
 	}
-	a.queries = append(a.queries, rec)
+	a.queries = append(a.queries, da1)
 }
 
 // startup is what the interface writes once it runs: the title, and the

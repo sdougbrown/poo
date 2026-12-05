@@ -28,8 +28,8 @@ func (a *adapter) report(w io.Writer) {
 		term = "(unset)"
 	}
 	fmt.Fprintf(w, "terminal: TERM=%s\n", term)
-	if !a.tty {
-		fmt.Fprintln(w, "  input or output is not a terminal: nothing was asked")
+	if a.unasked != "" {
+		fmt.Fprintf(w, "  nothing was asked: %s\n", a.unasked)
 	}
 	if a.tmux {
 		fmt.Fprintln(w, "tmux: TMUX is set: the title and the clipboard go through tmux passthrough")
@@ -48,7 +48,7 @@ func (a *adapter) report(w io.Writer) {
 	for _, q := range a.queries {
 		answer := q.answer
 		switch {
-		case !a.tty:
+		case a.unasked != "":
 			answer = "not asked"
 		case answer == "":
 			answer = "none"

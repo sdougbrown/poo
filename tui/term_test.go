@@ -190,8 +190,11 @@ func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
 	var want strings.Builder
 	for _, q := range a.queries {
 		want.WriteString(q.seq)
-		if q.answer != "" || q.on || q.relay != nil {
-			t.Errorf("%s: answered %q on=%v with nothing said", q.name, q.answer, q.on)
+		if q.answer != "" || q.confirmed || q.relay != nil {
+			t.Errorf("%s: answered %q confirmed=%v with nothing said", q.name, q.answer, q.confirmed)
+		}
+		if q.name != deviceAttributes && !strings.HasPrefix(q.effect, "fallback: ") {
+			t.Errorf("%s: %q, want its fallback", q.name, q.effect)
 		}
 	}
 	if got := term.written(); got != want.String() || !strings.HasSuffix(got, ansi.RequestPrimaryDeviceAttributes) {
@@ -201,7 +204,7 @@ func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
 
 // TestTheDoctorUnderTmux covers the report a person reads inside tmux, and the
 // run loop it describes: the device attributes answer ends the wait with the
-// clock never moving, the questions it overtook fall back, and the one answer
+// clock never moving, the queries it overtook fall back, and the one answer
 // that confirmed a feature is the one the run loop is told.
 func TestTheDoctorUnderTmux(t *testing.T) {
 	a := newAdapter(env{"TERM": "tmux-256color", "TMUX": "/tmp/tmux-1000/default,1234,0"}.get)
