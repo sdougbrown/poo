@@ -159,11 +159,15 @@ func (p *jobsPanel) lines(rows []jobRow, width, height int) []string {
 
 // move changes the selection by delta within the rows.
 func (p *jobsPanel) move(delta, count int) {
+	p.selected = step(p.selected, delta, count)
+}
+
+// step moves an index by delta within count items, wrapping at either end.
+func step(at, delta, count int) int {
 	if count == 0 {
-		p.selected = 0
-		return
+		return 0
 	}
-	p.selected = (p.selected + delta + count) % count
+	return ((at+delta)%count + count) % count
 }
 
 // selectedRow returns the row the panel points at.

@@ -20,10 +20,7 @@ import (
 type (
 	// eventMsg carries one session event.
 	eventMsg struct{ event protocol.Event }
-	// askMsg carries one permission ask. The overlay that answers it arrives
-	// with the next stage, and until then the handshake does not declare the
-	// answering capability — the server resolves asks through the permission
-	// chain instead of stalling on a client that holds no ask UI.
+	// askMsg carries one permission ask, for the ask overlay to answer.
 	askMsg struct{ ask client.Ask }
 	// liveWakeMsg says a session's live state changed.
 	liveWakeMsg struct{}
@@ -43,6 +40,16 @@ type (
 	callDoneMsg struct {
 		method string
 		err    error
+	}
+	// formMsg carries a form's snapshot, or the refusal to open it.
+	formMsg struct {
+		snapshot protocol.FormSnapshot
+		err      error
+	}
+	// formSubmitMsg carries the host's answer to a form's submit.
+	formSubmitMsg struct {
+		form *formOverlay
+		err  error
 	}
 	// closedMsg says the connection ended.
 	closedMsg struct{}
@@ -68,6 +75,9 @@ type model struct {
 	view viewState
 	// keys are the bindings a key resolves through.
 	keys keymap
+	// askKeys are the bindings the ask overlay resolves through: the base
+	// keymap's, never a host's, so consent keys are the client's own.
+	askKeys keymap
 	// engine judges the base intent table's availability in hostless mode.
 	engine *client.IntentEvaluator
 	// availability is the base intent table's answer, keyed by intent.
@@ -84,6 +94,13 @@ type model struct {
 	jobs jobsPanel
 	// rows are the jobs panel's rows, rebuilt when the state changes.
 	rows []jobRow
+	// asks are the permission asks the server sent and the ask overlay has
+	// not answered, oldest first: the overlay shows the first.
+	asks []client.Ask
+	// palette is the command palette's state.
+	palette paletteOverlay
+	// form is the open form, nil when none is.
+	form *formOverlay
 	// width and height are the terminal's size.
 	width, height int
 	// viewWidth and viewHeight are the size the host was last told.
@@ -102,6 +119,7 @@ func newModel(ctx context.Context, sess *session) *model {
 		host:         sess.host,
 		state:        sess.state,
 		keys:         baseKeymap(),
+		askKeys:      baseKeymap(),
 		engine:       intentEngine(),
 		transcript:   transcript{},
 		editor:       newEditor(),
@@ -146,6 +164,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.event(msg.event)
 		return m, m.waitCmd()
 	case askMsg:
+		m.asks = append(m.asks, msg.ask)
 		return m, m.waitCmd()
 	case liveWakeMsg:
 		// With a host, the state the frame draws arrives through the
@@ -180,6 +199,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.fail(msg.err.Error())
 		}
+		return m, nil
+	case formMsg:
+		m.openForm(msg.snapshot, msg.err)
+		return m, nil
+	case formSubmitMsg:
+		m.formSubmitted(msg.form, msg.err)
 		return m, nil
 	case closedMsg:
 		return m, tea.Quit
@@ -228,8 +253,10 @@ func (m *model) resize(width, height int) tea.Cmd {
 
 // key resolves one key press through the keymap.
 //
-// The focused scope's bindings come first and the global ones after them, and
-// the first action that is available wins. A key no action claims is the
+// An open overlay takes the key first: its scope's bindings, then the keys
+// its own widget reads. What it leaves falls through to the focus beneath it,
+// whose scope's bindings come first and the global ones after them, and the
+// first action that is available wins. A key no action claims is the
 // editor's, so typing reaches the draft.
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// Ctrl-C is the process's own interrupt whether the terminal delivers it
@@ -242,30 +269,84 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 		m.editor.reset()
 		return nil
 	}
-	scope := m.focus()
-	for _, action := range m.keys.actions(scope, keyName(msg)) {
-		if isLocal(action) {
-			m.local(action)
-			return nil
+	name := keyName(msg)
+	scope, base := m.focus(), m.base()
+	if scope != base {
+		keys := m.keys
+		if scope == scopeOverlayAsk {
+			keys = m.askKeys
 		}
-		// A protected intent answers a permission ask, and only the ask
-		// overlay may do that: outside it the binding resolves to nothing.
-		if isProtected(action) {
-			continue
+		if cmd, ok := m.resolve(scope, keys.bound(scope, name)); ok {
+			return cmd
 		}
-		if enabled, _ := m.enabled(action); !enabled {
-			continue
+		if cmd, ok := m.overlayKey(scope, msg); ok {
+			return cmd
 		}
-		return m.intent(action)
 	}
-	if scope == scopeEditor {
+	if cmd, ok := m.resolve(base, m.keys.actions(base, name)); ok {
+		return cmd
+	}
+	if base == scopeEditor {
 		return m.editor.update(msg)
 	}
 	return m.scrollKey(msg)
 }
 
-// focus is the scope the keys resolve in.
+// resolve runs the first available action a key's bindings name in a scope,
+// and reports whether one ran.
+func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
+	for _, action := range actions {
+		if isLocal(action) {
+			m.local(action)
+			return nil, true
+		}
+		// A protected intent answers a permission ask, and only the ask
+		// overlay may do that, for the ask it shows: anywhere else the
+		// binding resolves to nothing.
+		if isProtected(action) {
+			if scope == scopeOverlayAsk && len(m.asks) > 0 {
+				return m.answer(action), true
+			}
+			continue
+		}
+		if enabled, _ := m.enabled(action); !enabled {
+			continue
+		}
+		return m.intent(action), true
+	}
+	return nil, false
+}
+
+// overlayKey hands a key the overlay's bindings left to the overlay's own
+// widget, and reports whether the widget read it.
+func (m *model) overlayKey(scope string, msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	switch scope {
+	case scopeOverlayPalette:
+		return m.paletteKey(msg)
+	case scopeOverlayForm:
+		return m.formKey(msg)
+	}
+	return nil, false
+}
+
+// focus is the scope the keys resolve in first: an ask before every other
+// overlay, because it holds a run, then the open form or palette, then the
+// focus beneath them.
 func (m *model) focus() string {
+	switch {
+	case len(m.asks) > 0:
+		return scopeOverlayAsk
+	case m.form != nil:
+		return scopeOverlayForm
+	case m.palette.open:
+		return scopeOverlayPalette
+	}
+	return m.base()
+}
+
+// base is the focus beneath the overlays: the jobs panel when it is open, and
+// the editor otherwise.
+func (m *model) base() string {
 	if m.jobs.open {
 		return scopeJobs
 	}
@@ -273,12 +354,26 @@ func (m *model) focus() string {
 }
 
 // local runs a client-local action: one that changes no session state.
+//
+// Opening a surface closes the palette or the form it replaces, so one of
+// them draws at a time beneath an ask.
 func (m *model) local(action string) {
 	switch action {
 	case "local.open_jobs":
+		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
+	case "local.open_palette":
+		m.form = nil
+		m.palette = paletteOverlay{open: true}
 	case "local.close_overlay":
-		m.jobs.open = false
+		switch {
+		case m.form != nil:
+			m.form = nil
+		case m.palette.open:
+			m.palette = paletteOverlay{}
+		default:
+			m.jobs.open = false
+		}
 	case "local.scroll_down":
 		if m.jobs.open {
 			m.jobs.move(1, len(m.rows))
@@ -295,10 +390,6 @@ func (m *model) local(action string) {
 		m.viewport.SetYOffset(0)
 	case "local.scroll_bottom":
 		m.viewport.GotoBottom()
-	case "local.open_palette":
-		// The palette is an overlay still to come; until it exists the
-		// binding says so instead of vanishing.
-		m.fail("the command palette is not built yet")
 	}
 }
 
@@ -328,23 +419,40 @@ func (m *model) intent(action string) tea.Cmd {
 	if !send {
 		return nil
 	}
-	if m.host {
-		var raw json.RawMessage
-		if len(args) > 0 {
-			encoded, err := json.Marshal(args)
-			if err != nil {
-				m.fail(fmt.Sprintf("the intent's arguments could not be encoded: %v", err))
-				return nil
-			}
-			raw = encoded
+	var raw json.RawMessage
+	if len(args) > 0 {
+		encoded, err := json.Marshal(args)
+		if err != nil {
+			m.fail(fmt.Sprintf("the intent's arguments could not be encoded: %v", err))
+			return nil
 		}
-		return m.callCmd(protocol.MethodViewIntent, protocol.ViewIntentParams{
-			SessionID: m.sessionID,
-			Intent:    action,
-			Args:      raw,
-		})
+		raw = encoded
 	}
-	return m.route(action, args)
+	return m.send(action, raw)
+}
+
+// send sends an intent with its arguments, through the host when there is one
+// and through the wire method the intent names when there is not. Without a
+// host the client's one table — the one the view host routes from — names
+// the call, so an intent is offered or refused the same on both surfaces. A
+// form's opening answers with the form, which the form overlay draws.
+func (m *model) send(action string, args json.RawMessage) tea.Cmd {
+	var method string
+	var params any = protocol.ViewIntentParams{SessionID: m.sessionID, Intent: action, Args: args}
+	if m.host {
+		method = protocol.MethodViewIntent
+	} else {
+		var rerr *protocol.Error
+		method, params, rerr = client.RouteIntent(client.Router{SessionID: m.sessionID, State: m.state}, action, args)
+		if rerr != nil {
+			m.fail(rerr.Message)
+			return nil
+		}
+	}
+	if action == "form.open" {
+		return m.formCmd(method, params)
+	}
+	return m.callCmd(method, params)
 }
 
 // intentArgs reads an intent's arguments from where the client holds them: the
@@ -373,29 +481,9 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 	case "run.cancel", "run.background", "reasoning.cycle":
 		return map[string]any{}, true, nil
 	}
-	// The intents a palette or a form supplies arguments for have no key of
-	// their own in this stage.
+	// The intents that take other arguments are the palette's: its entries
+	// carry them.
 	return nil, false, nil
-}
-
-// route sends an intent through the wire method it names, for a server with no
-// view host.
-//
-// The client's one table owns the call each intent routes to — the same
-// table the view host routes from — so an intent the base table names is
-// offered or refused the same on both surfaces.
-func (m *model) route(action string, args map[string]any) tea.Cmd {
-	raw, err := json.Marshal(args)
-	if err != nil {
-		m.fail(fmt.Sprintf("the intent's arguments could not be encoded: %v", err))
-		return nil
-	}
-	method, params, rerr := client.RouteIntent(client.Router{SessionID: m.sessionID, State: m.state}, action, raw)
-	if rerr != nil {
-		m.fail(rerr.Message)
-		return nil
-	}
-	return m.callCmd(method, params)
 }
 
 // enabled reports whether an intent can run, and why when it cannot.
@@ -426,9 +514,9 @@ func (m *model) refresh() {
 
 // refreshAvailability evaluates the base intent table over the state.
 //
-// The one condition no state answers is the outstanding ask, which the client
-// supplies; until the ask overlay exists nothing answers an ask, so the
-// protected intents stay unavailable.
+// The one condition no state answers is the outstanding ask, and the table's
+// answer for the protected intents it gates is never read: the ask overlay
+// resolves them from the ask it holds.
 func (m *model) refreshAvailability() {
 	judged, err := m.engine.Availability(m.state, false)
 	if err != nil {
@@ -659,11 +747,13 @@ func (m *model) render() string {
 
 	rows := make([]string, 0, m.height)
 	rows = append(rows, m.headerLines()...)
+	var body []string
 	if m.jobs.open {
-		rows = append(rows, m.jobs.lines(m.rows, m.width, m.bodyHeight())...)
+		body = m.jobs.lines(m.rows, m.width, m.bodyHeight())
 	} else {
-		rows = append(rows, strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")...)
+		body = strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")
 	}
+	rows = append(rows, cover(body, m.overlayLines(), m.bodyHeight())...)
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
 	rows = append(rows, m.footerLine())
@@ -677,6 +767,53 @@ func (m *model) render() string {
 		rows = append(rows, "")
 	}
 	return strings.Join(rows, "\n")
+}
+
+// overlayLines draws the overlay on top, nil when none is open.
+func (m *model) overlayLines() []string {
+	var lines []protocol.Line
+	switch m.focus() {
+	case scopeOverlayAsk:
+		lines = m.askLines()
+	case scopeOverlayForm:
+		lines = m.form.lines()
+	case scopeOverlayPalette:
+		lines = m.paletteLines()
+	default:
+		return nil
+	}
+	return m.renderer.slot(protocol.Slot{Lines: lines})
+}
+
+// cover draws an overlay over the bottom of the body, which keeps its height:
+// the newest transcript lines are the ones an overlay hides, and the ones
+// above it stay in view.
+func cover(body, overlay []string, height int) []string {
+	if len(overlay) == 0 {
+		return body
+	}
+	for len(body) < height {
+		body = append(body, "")
+	}
+	overlay = overlay[:min(len(overlay), height)]
+	return append(body[:height-len(overlay)], overlay...)
+}
+
+// overlayHeading is an overlay's first line: what it is and the keys it reads.
+func overlayHeading(text string) protocol.Line {
+	return protocol.Line{Segments: []protocol.Segment{
+		{Text: text, Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("accent"), Bold: true},
+	}}
+}
+
+// overlayText is one line of an overlay, in a theme token's tone or, with no
+// token, the terminal's own.
+func overlayText(text, tone string) protocol.Line {
+	segment := protocol.Segment{Text: text}
+	if tone != "" {
+		segment.Fg = protocol.ColorToken(tone)
+	}
+	return protocol.Line{Segments: []protocol.Segment{segment}}
 }
 
 // footerLine draws the footer: the host's two slots, or the built-in footer a
@@ -778,6 +915,17 @@ func (m *model) pullCmd() tea.Cmd {
 	return func() tea.Msg {
 		state, err := conn.LiveState(ctx, session)
 		return stateMsg{state: state, err: err}
+	}
+}
+
+// formCmd sends the request a form's opening routes to, and reads the form
+// it answers with.
+func (m *model) formCmd(method string, params any) tea.Cmd {
+	conn := m.conn
+	return func() tea.Msg {
+		var snapshot protocol.FormSnapshot
+		err := conn.Call(method, params, &snapshot)
+		return formMsg{snapshot: snapshot, err: err}
 	}
 }
 

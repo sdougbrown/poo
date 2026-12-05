@@ -39,6 +39,11 @@ type fakeServer struct {
 	historyFails bool
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
+	// form is what a form.open intent answers with.
+	form protocol.FormSnapshot
+	// submitRefusal, when set, is the form_invalid reason every form
+	// submit is refused with.
+	submitRefusal string
 	// state is the live state the server holds, and rev its revision.
 	state protocol.LiveState
 	rev   int64
@@ -58,8 +63,12 @@ type fakeServer struct {
 	intents     []recordedIntent
 	resizes     []protocol.ViewResizeParams
 	historyAsks []protocol.HistoryParams
-	opened      bool
-	closed      bool
+	// answers are the client's answers to permission asks, in order.
+	answers []recordedAnswer
+	// submits are the forms the client submitted.
+	submits []protocol.FormSubmitParams
+	opened  bool
+	closed  bool
 	// sig wakes a wait on a record landing.
 	sig *signal
 
@@ -74,6 +83,14 @@ type recordedIntent struct {
 	intent string
 	// args is what the client sent with it.
 	args json.RawMessage
+}
+
+// recordedAnswer is one answer the client sent to a permission ask.
+type recordedAnswer struct {
+	// id is the ask id the answer echoes.
+	id string
+	// decision is what the client decided.
+	decision string
 }
 
 // signal is a broadcast a test waits on: each signal closes the channel the
@@ -152,8 +169,22 @@ func (s *fakeServer) line(line string) {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
+		Result json.RawMessage `json:"result"`
 	}
 	if err := json.Unmarshal([]byte(line), &request); err != nil {
+		return
+	}
+	// A line with no method is the client answering a request the server
+	// sent: a permission ask.
+	if request.Method == "" {
+		var id string
+		var result protocol.AskResult
+		_ = json.Unmarshal(request.ID, &id)
+		_ = json.Unmarshal(request.Result, &result)
+		s.mu.Lock()
+		s.answers = append(s.answers, recordedAnswer{id: id, decision: result.Decision})
+		s.mu.Unlock()
+		s.signal()
 		return
 	}
 	s.mu.Lock()
@@ -268,6 +299,21 @@ func (s *fakeServer) line(line string) {
 		s.intents = append(s.intents, recordedIntent{intent: params.Intent, args: params.Args})
 		s.mu.Unlock()
 		s.signal()
+		if params.Intent == "form.open" {
+			s.reply(request.ID, s.form)
+			return
+		}
+		s.reply(request.ID, map[string]any{})
+	case protocol.MethodViewFormSubmit:
+		var params protocol.FormSubmitParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.submits = append(s.submits, params)
+		s.mu.Unlock()
+		if s.submitRefusal != "" {
+			s.fail(request.ID, protocol.DataFormInvalid, s.submitRefusal)
+			return
+		}
 		s.reply(request.ID, map[string]any{})
 	case protocol.MethodRunPrompt:
 		var params protocol.PromptParams
@@ -342,6 +388,11 @@ func (s *fakeServer) publish(mutate func(*protocol.LiveState)) {
 // pushEvent sends one session event.
 func (s *fakeServer) pushEvent(event protocol.Event) {
 	s.notify(protocol.MethodEvent, event)
+}
+
+// ask sends one permission ask, with the ask's id as the request's.
+func (s *fakeServer) ask(params protocol.AskParams) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": params.AskID, "method": protocol.MethodPermissionAsk, "params": params})
 }
 
 // pushView sends one view update.
@@ -457,6 +508,20 @@ func (s *fakeServer) historyPagesSent() []protocol.HistoryParams {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]protocol.HistoryParams(nil), s.historyAsks...)
+}
+
+// answersSent returns the client's answers to permission asks.
+func (s *fakeServer) answersSent() []recordedAnswer {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]recordedAnswer(nil), s.answers...)
+}
+
+// submitsSent returns the forms the client submitted.
+func (s *fakeServer) submitsSent() []protocol.FormSubmitParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]protocol.FormSubmitParams(nil), s.submits...)
 }
 
 // methodsSent returns the methods the client called, in order.

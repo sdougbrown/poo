@@ -1,0 +1,131 @@
+package tui
+
+import (
+	"slices"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// paletteRows is the most entries the palette draws at once; the window
+// scrolls to keep the selection in it.
+const paletteRows = 10
+
+// paletteOverlay is the command palette's state: whether it is open, what the
+// person typed to filter it, which entry is selected, and why the last entry
+// the person tried did not run.
+type paletteOverlay struct {
+	open     bool
+	filter   string
+	selected int
+	notice   string
+}
+
+// localCommands are the palette's client-local entries: they change no
+// session state, so they never leave the client.
+var localCommands = []protocol.PaletteEntry{
+	{ID: "local.open_jobs", Title: "Show the jobs and feeds", Intent: "local.open_jobs"},
+}
+
+// paletteEntries are the entries the palette lists, under its filter: the
+// host's, then the client's own.
+func (m *model) paletteEntries() []protocol.PaletteEntry {
+	filter := strings.ToLower(m.palette.filter)
+	var out []protocol.PaletteEntry
+	for _, entry := range append(slices.Clone(m.view.palette), localCommands...) {
+		if strings.Contains(strings.ToLower(entry.Title), filter) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// entryEnabled reports whether a palette entry can run, and why when it
+// cannot. A local entry always can; a protected intent never can from here,
+// whatever entry names it.
+func (m *model) entryEnabled(entry protocol.PaletteEntry) (bool, string) {
+	switch {
+	case isLocal(entry.Intent):
+		return true, ""
+	case isProtected(entry.Intent):
+		return false, "a permission ask is answered from its own prompt"
+	}
+	return m.enabled(entry.Intent)
+}
+
+// paletteKey reads the keys the palette's bindings left: typing filters the
+// entries, the arrows move the selection, and enter runs the selected entry.
+func (m *model) paletteKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
+	entries := m.paletteEntries()
+	switch msg.Code {
+	case tea.KeyEnter:
+		if len(entries) == 0 {
+			return nil, true
+		}
+		return m.activate(entries[min(m.palette.selected, len(entries)-1)]), true
+	case tea.KeyUp:
+		m.palette.selected = step(m.palette.selected, -1, len(entries))
+		return nil, true
+	case tea.KeyDown:
+		m.palette.selected = step(m.palette.selected, 1, len(entries))
+		return nil, true
+	case tea.KeyBackspace:
+		filter := []rune(m.palette.filter)
+		m.palette.filter = string(filter[:max(0, len(filter)-1)])
+	default:
+		if msg.Text == "" {
+			return nil, false
+		}
+		m.palette.filter += msg.Text
+	}
+	m.palette.selected, m.palette.notice = 0, ""
+	return nil, true
+}
+
+// activate runs a palette entry. An entry the state does not allow says why
+// and routes nothing; a local one stays in the client; the rest go the way a
+// key's intent goes, with the arguments the entry carries.
+func (m *model) activate(entry protocol.PaletteEntry) tea.Cmd {
+	if enabled, reason := m.entryEnabled(entry); !enabled {
+		m.palette.notice = reason
+		return nil
+	}
+	m.palette = paletteOverlay{}
+	if isLocal(entry.Intent) {
+		m.local(entry.Intent)
+		return nil
+	}
+	return m.send(entry.Intent, entry.Args)
+}
+
+// paletteLines draws the palette: the filter, a window of the entries with
+// the unavailable ones greyed beside their reason, and the last refusal.
+func (m *model) paletteLines() []protocol.Line {
+	entries := m.paletteEntries()
+	lines := []protocol.Line{
+		overlayHeading(" commands — type to filter, enter runs, esc closes "),
+		overlayText(" › "+m.palette.filter, ""),
+	}
+	if len(entries) == 0 {
+		lines = append(lines, overlayText("   nothing matches", "muted"))
+	}
+	selected := min(m.palette.selected, len(entries)-1)
+	first := max(0, selected-paletteRows+1)
+	for i := first; i < len(entries) && i < first+paletteRows; i++ {
+		marker := "   "
+		if i == selected {
+			marker = " ❯ "
+		}
+		if enabled, reason := m.entryEnabled(entries[i]); !enabled {
+			lines = append(lines, overlayText(marker+entries[i].Title+" — "+reason, "muted"))
+			continue
+		}
+		lines = append(lines, overlayText(marker+entries[i].Title, ""))
+	}
+	if m.palette.notice != "" {
+		lines = append(lines, overlayText(" "+m.palette.notice, "alert"))
+	}
+	return lines
+}
