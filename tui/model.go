@@ -848,25 +848,29 @@ func overlayText(text, tone string) protocol.Line {
 }
 
 // footerLine draws the footer: the host's two slots, or the built-in footer a
-// hostless server leaves the client.
+// hostless server leaves the client, on one row.
+//
+// The footer places the slots itself, the left one at the left edge and the
+// right one at the right, so neither renders its own alignment. The right one
+// renders first, at its own width, and the left one has what remains: a footer
+// wider than the terminal gives way on the left, a segment at a time, because
+// the right slot carries the chip and the context fill.
 func (m *model) footerLine() string {
 	left, right := m.footerSlots()
-	leftLines := m.renderer.slot(left)
-	rightLines := m.renderer.slot(right)
-	lhs, rhs := "", ""
-	if len(leftLines) > 0 {
-		lhs = leftLines[0]
+	rhs := m.renderer.fitted(firstLine(right), m.width)
+	lhs := ""
+	if room := m.width - width(rhs) - 1; room > 0 {
+		lhs = m.renderer.fitted(firstLine(left), room)
 	}
-	if len(rightLines) > 0 {
-		rhs = rightLines[0]
+	return lhs + strings.Repeat(" ", max(0, m.width-width(lhs)-width(rhs))) + rhs
+}
+
+// firstLine is the line a one-row slot draws.
+func firstLine(slot protocol.Slot) protocol.Line {
+	if len(slot.Lines) == 0 {
+		return protocol.Line{}
 	}
-	// A footer wider than the terminal gives way on the left: the right slot
-	// carries the chip, which is the part worth the columns.
-	if width(lhs)+width(rhs) >= m.width {
-		lhs = ansi.Truncate(lhs, max(0, m.width-width(rhs)-1), ellipsis)
-	}
-	line := lhs + strings.Repeat(" ", max(1, m.width-width(lhs)-width(rhs))) + rhs
-	return ansi.Truncate(line, m.width, ellipsis)
+	return slot.Lines[0]
 }
 
 // footerSlots is the chrome the footer draws: the host's when it renders, and

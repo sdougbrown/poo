@@ -32,21 +32,28 @@ func chrome(state client.State) map[string]protocol.Slot {
 	}
 }
 
-// footerLeft is the directory, the branch and the model.
+// footerLeft is the directory, the branch and the model. A footer too narrow
+// for all three drops the directory first and the model last: what the
+// session talks to is the line's point, and the branch says more than the
+// directory it is checked out in.
 func footerLeft(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
 	if dir := state.Session.WorkingDir; dir != "" {
 		segs = append(segs, seg(" "+filepath.Base(dir)+" ", "ink", "green"))
 	}
 	if git := state.Git; git != nil && git.Branch != "" {
-		segs = append(segs, seg(" "+git.Branch+gitMarkers(*git)+" ", "ink", "gold"))
+		branch := seg(" "+git.Branch+gitMarkers(*git)+" ", "ink", "gold")
+		branch.Priority = 1
+		segs = append(segs, branch)
 	}
 	if model := state.Model.Chat; model != "" {
 		text := " " + model
 		if reasoning := state.Model.Reasoning; reasoning != "" {
 			text += " · " + reasoning
 		}
-		segs = append(segs, seg(text+" ", "fg", "raised"))
+		chat := seg(text+" ", "fg", "raised")
+		chat.Priority = 2
+		segs = append(segs, chat)
 	}
 	return segs
 }
