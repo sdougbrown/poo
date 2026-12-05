@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	umpire "github.com/umpire-tools/umpire-go"
 
@@ -264,8 +265,20 @@ func (h *Host) submitSession(p *projection, values map[string]any) (json.RawMess
 		return nil, formInvalid("%q is no chat model of the catalog's", model)
 	}
 	conditions := draftConditions(state, model)
+	declared := conditions["reasoning_levels"].([]string)
+	// A level's name compares without case, the way a catalog's names
+	// arrive: a level that matches a declared one only in case takes the
+	// declared name, so the judge and the routed configure see one level.
+	if level, ok := draft[fieldReasoning].(string); ok {
+		for _, name := range declared {
+			if strings.EqualFold(name, level) {
+				draft[fieldReasoning] = name
+				break
+			}
+		}
+	}
 	levels := []any{}
-	for _, level := range conditions["reasoning_levels"].([]string) {
+	for _, level := range declared {
 		levels = append(levels, level)
 	}
 	judged, err := sessionJudge.Check(map[string]any{fieldChatModel: model, fieldReasoning: draft[fieldReasoning]},

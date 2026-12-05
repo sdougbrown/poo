@@ -207,6 +207,35 @@ func TestASubmitRoutesToConfigureAndUpdatesTheState(t *testing.T) {
 	}
 }
 
+// TestASubmittedLevelComparesWithoutCase covers the level names' comparison:
+// a level that differs from a declared one only in case is judged fair and
+// routes the declared name, the way the reasoning.set intent reads it.
+func TestASubmittedLevelComparesWithoutCase(t *testing.T) {
+	var th *testHost
+	th = newFormHost(t, Options{}, func(params protocol.ConfigureParams) (json.RawMessage, *protocol.Error) {
+		th.src.publish(func(state *poo.LiveState) {
+			state.Model.Reasoning = params.Reasoning
+		})
+		return json.RawMessage(`{"reasoning":"high"}`), nil
+	}, nil)
+
+	if _, rerr := th.host.FormSubmit(protocol.FormSubmitParams{SessionID: "s1", Form: formSession,
+		Values: map[string]any{fieldReasoning: "High"}}); rerr != nil {
+		t.Fatalf("submitting a level in another case: %v", rerr)
+	}
+	routed := th.conn.routed()
+	if len(routed) != 1 {
+		t.Fatalf("the submit routed %v, want one session/configure", routed)
+	}
+	if !strings.Contains(string(routed[0].params), `"reasoning":"high"`) {
+		t.Errorf("the configure's params are %s, want the declared level's name", routed[0].params)
+	}
+	after := th.form(formSession)
+	if after.Values[fieldReasoning] != "high" {
+		t.Errorf("after the submit the form reads %v, want the declared name", after.Values)
+	}
+}
+
 // TestASubmitTheFormDoesNotAllowIsRefused covers the host's own judgement of
 // a draft: what the form does not name, offer or find fair answers
 // form_invalid, with the umpire's reason for an unfair level, and routes
