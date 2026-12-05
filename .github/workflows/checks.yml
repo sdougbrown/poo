@@ -78,7 +78,19 @@ jobs:
         run: go test -race $(./scripts/go-shard.sh ${{ matrix.shard }} $GO_TEST_SHARDS)
 
   go-conformance:
-    name: Go conformance
+    name: Go conformance (${{ matrix.shard }})
+    strategy:
+      # The conformance suite is ~2 minutes; each entry is one slow protocol
+      # test (the three that dominate) or the quick MCP pair, so the split is
+      # by duration, not test count.
+      # fail-fast stays off so one group's failure does not hide the other.
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: protocol, run: '^TestTheBinarySpeaksTheProtocol$' }
+          - { shard: extension, run: '^TestTheBinaryWithTheExtensionSpeaksTheProtocol$' }
+          - { shard: search-profile, run: '^TestTheBinarySpeaksTheProtocolWithTheSearchProfile$' }
+          - { shard: mcp, run: '^TestTheBinary(LinksTheMCPCallTheServersNeed|FindsAndCallsAnMCPTool)$' }
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -96,7 +108,7 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Conformance
-        run: go test -race -v -run TestTheBinary ./cmd/poo/
+        run: go test -race -v -run '${{ matrix.run }}' ./cmd/poo/
 
   go-staticcheck:
     name: Go staticcheck
