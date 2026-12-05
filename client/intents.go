@@ -16,6 +16,21 @@ import (
 // switches to.
 const OpChat = "chat"
 
+// ChatConfigure builds the session/configure a chat-model switch routes, and
+// says whether the model may take the chat role: the session's active model,
+// which the catalog may have stopped naming, or a catalog entry with the
+// chat operation. The model.select intent and the view host's session form
+// share it, so the two surfaces cannot answer the same switch differently.
+func ChatConfigure(sessionID string, state State, model string) (protocol.ConfigureParams, bool) {
+	if model != state.Model.Chat {
+		entry, ok := state.Catalog[model]
+		if !ok || !slices.Contains(entry.Ops, OpChat) {
+			return protocol.ConfigureParams{}, false
+		}
+	}
+	return protocol.ConfigureParams{SessionID: sessionID, Models: &protocol.ModelRoles{Chat: model}}, true
+}
+
 // IntentEvaluator judges the base intent table over a state's conditions.
 type IntentEvaluator struct {
 	engine *umpire.Umpire
@@ -198,15 +213,13 @@ var intentRoutes = map[string]func(r Router, raw json.RawMessage) (string, any, 
 		if rerr := decodeArgs(raw, &args); rerr != nil {
 			return "", nil, rerr
 		}
-		entry, ok := r.State.Catalog[args.Model]
-		if !ok || !slices.Contains(entry.Ops, OpChat) {
+		params, ok := ChatConfigure(r.SessionID, r.State, args.Model)
+		if !ok {
 			return "", nil, argsInvalid("model.select names %q, which is no chat model of the catalog's", args.Model)
 		}
-		return protocol.MethodSessionConfigure, protocol.ConfigureParams{
-			SessionID: r.SessionID,
-			Models:    &protocol.ModelRoles{Chat: args.Model},
-		}, nil
+		return protocol.MethodSessionConfigure, params, nil
 	},
+
 	"reasoning.set": func(r Router, raw json.RawMessage) (string, any, *protocol.Error) {
 		var args struct {
 			Level string `json:"level"`

@@ -9,6 +9,7 @@ import (
 	umpire "github.com/umpire-tools/umpire-go"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -233,6 +234,82 @@ func TestASubmittedLevelComparesWithoutCase(t *testing.T) {
 	after := th.form(formSession)
 	if after.Values[fieldReasoning] != "high" {
 		t.Errorf("after the submit the form reads %v, want the declared name", after.Values)
+	}
+}
+
+// TestTheSessionSchemaAgreesWithTheIntentTable covers the two places the
+// reasoning rules are written: the session form's schema and the base intent
+// table's reasoning.set rules. Both are judged in production, so a condition
+// the form names must be one the intent's contract declares, and where both
+// write a rule for one condition the reason must be the same — a one-sided
+// edit of the reasoning contract fails here.
+func TestTheSessionSchemaAgreesWithTheIntentTable(t *testing.T) {
+	var schema struct {
+		Conditions map[string]any `json:"conditions"`
+		Rules      []struct {
+			Field  string         `json:"field"`
+			When   map[string]any `json:"when"`
+			Reason string         `json:"reason"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(sessionSchema, &schema); err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Conditions map[string]any `json:"conditions"`
+		Rules      []struct {
+			Field  string         `json:"field"`
+			When   map[string]any `json:"when"`
+			Reason string         `json:"reason"`
+		} `json:"rules"`
+	}
+	if err := json.Unmarshal(base.Intents, &table); err != nil {
+		t.Fatal(err)
+	}
+
+	for condition := range schema.Conditions {
+		if _, ok := table.Conditions[condition]; !ok {
+			t.Errorf("the session form names the condition %q, which the intent table does not declare", condition)
+		}
+	}
+	settable := map[string]string{}
+	for _, rule := range table.Rules {
+		if rule.Field != "reasoning.set" {
+			continue
+		}
+		if condition, ok := rule.When["condition"].(string); ok {
+			settable[condition] = rule.Reason
+		}
+	}
+	// A form rule with no table counterpart is one the intent's route checks
+	// in code — the level's fairness, which reads the same condition the
+	// table declares. Each must be named here, so a renamed condition fails.
+	routed := map[string]bool{"reasoning_levels": true}
+	matched := 0
+	for _, rule := range schema.Rules {
+		condition, ok := rule.When["condition"].(string)
+		if !ok {
+			continue
+		}
+		if routed[condition] {
+			delete(routed, condition)
+			continue
+		}
+		reason, ok := settable[condition]
+		if !ok {
+			t.Errorf("the form judges %s, but the intent table's reasoning.set rules do not name it", condition)
+			continue
+		}
+		matched++
+		if reason != rule.Reason {
+			t.Errorf("the form's %s rule says %q, the intent's says %q", condition, rule.Reason, reason)
+		}
+	}
+	if len(routed) != 0 {
+		t.Errorf("the form judges conditions the intent contract does not name: %v", routed)
+	}
+	if matched == 0 {
+		t.Error("no rule of the session form matches one of the intent table's: the schemas have drifted")
 	}
 }
 

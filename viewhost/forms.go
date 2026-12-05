@@ -261,7 +261,8 @@ func (h *Host) submitSession(p *projection, values map[string]any) (json.RawMess
 	if model == "" {
 		model = state.Model.Chat
 	}
-	if !slices.Contains(chatModels(state), model) {
+	configure, ok := client.ChatConfigure(p.id, state, model)
+	if !ok {
 		return nil, formInvalid("%q is no chat model of the catalog's", model)
 	}
 	conditions := draftConditions(state, model)
@@ -294,10 +295,7 @@ func (h *Host) submitSession(p *projection, values map[string]any) (json.RawMess
 			return nil, formInvalid("%s: %s", name, status.Reason)
 		}
 	}
-	params := protocol.ConfigureParams{SessionID: p.id}
-	if chat, ok := draft[fieldChatModel].(string); ok {
-		params.Models = &protocol.ModelRoles{Chat: chat}
-	}
+	params := configure
 	params.Reasoning, _ = draft[fieldReasoning].(string)
 	return h.conn.Dispatch(protocol.MethodSessionConfigure, params)
 }
