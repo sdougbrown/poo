@@ -144,10 +144,21 @@ func TestLeaseACancelledCallerContextKeepsTheHeartbeatBeating(t *testing.T) {
 	default:
 		t.Error("the release did not stop the heartbeat")
 	}
-	// Step the clock and wait a few intervals: a tick that would
-	// follow does not renew.
+	// Step the clock: a tick that would follow does not renew. The
+	// release closed the heartbeat's stop channel before it returned,
+	// and the heartbeat renews only from its ticker's case, so no
+	// renewal can follow. The release removed the lease, so the wait is
+	// for one heartbeat interval to pass with the file still gone: a
+	// heartbeat that stopped listening would write it again.
 	clk.Advance(60 * time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
+	const interval = 20 * time.Millisecond
+	gone := time.Now().Add(interval * 3)
+	for time.Now().Before(gone) {
+		if _, err := readLease(LeasePath(dir, "s1")); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the released heartbeat wrote the lease again: %v", err)
+		}
+		time.Sleep(interval / 2)
+	}
 	after, err := readLease(LeasePath(dir, "s1"))
 	switch {
 	case err == nil:
