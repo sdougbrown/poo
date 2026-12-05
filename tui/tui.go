@@ -76,6 +76,9 @@ func Run(opts Options) int {
 	// that never answers overlaps the server's own start.
 	probed := make(chan *adapter, 1)
 	go func() { probed <- probeTerminal(in, out, os.Getenv, wallClock{}) }()
+	// The probe must finish before the tea program starts: both read the
+	// same stdin, and bytes the two readers steal from each other would
+	// eat typed keys or query answers.
 	sess, err := open(ctx, opts)
 	term := <-probed
 	term.mouse = opts.Mouse

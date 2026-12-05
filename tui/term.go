@@ -92,7 +92,10 @@ var startupQueries = []query{
 		seq:  ansi.RequestKittyKeyboard,
 		read: func(ev uv.Event) (string, bool, bool) {
 			flags, ok := ev.(uv.KeyboardEnhancementsEvent)
-			return fmt.Sprintf("flags %d", flags.Flags), true, ok
+			// Flags 0 is protocol recognized with none granted — the
+			// keys still arrive in the legacy encoding, so the answer
+			// does not confirm the feature.
+			return fmt.Sprintf("flags %d", flags.Flags), flags.Flags != 0, ok
 		},
 		feature:  "kitty keyboard protocol",
 		fallback: "legacy key encoding",
