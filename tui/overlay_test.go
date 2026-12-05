@@ -167,6 +167,63 @@ func TestAnUnavailablePaletteEntryCannotBeActivated(t *testing.T) {
 	}
 }
 
+// TestAFormSubmitSendsOnlyTheFieldsTheDraftHolds covers absence's meaning: a
+// field the draft holds no value for is neither sent nor judged, so a
+// model-only switch routes and leaves the level unchanged — the host reads
+// absence as "leave it alone", and the client does not answer for the field
+// it does not name.
+func TestAFormSubmitSendsOnlyTheFieldsTheDraftHolds(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Palette = []protocol.PaletteEntry{
+		{ID: "form.session", Title: "Switch the model", Intent: "form.open", Args: json.RawMessage(`{"form":"session"}`)},
+	}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot,
+		form: protocol.FormSnapshot{
+			Form: "session",
+			Schema: json.RawMessage(`{"version":1,
+				"fields":{"models.chat":{"isEmpty":"string"},"reasoning":{"isEmpty":"string"}},
+				"conditions":{"reasoning_levels":{"type":"string[]"}},
+				"rules":[{"type":"fairWhen","field":"reasoning","when":{"op":"fieldInCond","field":"reasoning","condition":"reasoning_levels"},"reason":"the chat model does not declare this level"}]}`),
+			Values: map[string]any{"models.chat": "gemma4"},
+			Fields: []protocol.FormField{
+				{Name: "models.chat", Label: "Model", Kind: "select", Options: []string{"gemma4", "deep"}},
+				{Name: "reasoning", Label: "Reasoning", Kind: "select", Options: []string{"low", "high"}},
+			},
+			Conditions: map[string]any{"reasoning_settable": true},
+			Derived: map[string]protocol.DerivedCondition{
+				"reasoning_levels": {From: "models.chat", Table: map[string]any{"gemma4": []string{"low"}, "deep": []string{"low", "high"}}},
+			},
+		}}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	press(t, m, "ctrl+p")
+	runCmd(t, m, press(t, m, "enter"))
+	// The reasoning field holds no draft value: no refusal names it.
+	if frame := screenText(m); strings.Contains(frame, "does not declare this level") {
+		t.Fatalf("the unpicked level's refusal is drawn:\n%s", frame)
+	}
+	// Switching only the model leaves the level absent, and submits.
+	press(t, m, "right")
+	runCmd(t, m, press(t, m, "enter"))
+
+	submits := server.submitsSent()
+	if len(submits) != 1 || submits[0].Form != "session" {
+		t.Fatalf("the submits are %+v, want the session form", submits)
+	}
+	if submits[0].Values["models.chat"] != "deep" {
+		t.Errorf("the submit's model is %v, want deep", submits[0].Values["models.chat"])
+	}
+	if reasoning, sent := submits[0].Values["reasoning"]; sent {
+		t.Errorf("the submit carries a reasoning level %v, want the absence the host reads as unchanged", reasoning)
+	}
+	// A submit the host accepts closes the overlay.
+	if frame := screenText(m); strings.Contains(frame, "session form") {
+		t.Errorf("the accepted submit left the form open:\n%s", frame)
+	}
+}
+
 // TestAFormShowsTheHostsRefusal covers a form's submit: the palette opens the
 // form the host sends, an arrow changes the draft, enter submits it through
 // view/form_submit, and the host's form_invalid reason stands on the form

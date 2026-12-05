@@ -130,16 +130,20 @@ func (f *formOverlay) cycle(delta int) error {
 
 // submission is what a submit sends — the drafted value of every field the
 // form draws — or why the client's judge refuses the draft, so a draft the
-// client already knows is unfair never reaches the host.
+// client already knows is unfair never reaches the host. A field the draft
+// holds no value for is not sent, and the host reads absence as "unchanged",
+// so it is judged like the host judges it: not at all.
 func (f *formOverlay) submission() (map[string]any, string) {
 	values := map[string]any{}
 	for _, field := range f.visible() {
+		value, ok := f.draft[field.Name]
+		if !ok {
+			continue
+		}
 		if status := f.judged[field.Name]; !status.Fair {
 			return nil, field.Label + ": " + status.Reason
 		}
-		if value, ok := f.draft[field.Name]; ok {
-			values[field.Name] = value
-		}
+		values[field.Name] = value
 	}
 	return values, ""
 }
@@ -166,8 +170,12 @@ func (f *formOverlay) lines() []protocol.Line {
 			text += "   (" + strings.Join(options, " · ") + ")"
 		}
 		lines = append(lines, overlayText(text, ""))
-		if status, ok := f.judged[field.Name]; ok && !status.Fair {
-			lines = append(lines, overlayText("     "+status.Reason, "warn"))
+		// A field the draft holds no value for is not sent — absence reads
+		// as "unchanged" — so no refusal names it either.
+		if _, drafted := f.draft[field.Name]; drafted {
+			if status, ok := f.judged[field.Name]; ok && !status.Fair {
+				lines = append(lines, overlayText("     "+status.Reason, "warn"))
+			}
 		}
 	}
 	if f.notice != "" {
