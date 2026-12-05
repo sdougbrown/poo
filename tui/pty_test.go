@@ -157,7 +157,7 @@ func TestAPromptCycleOnATerminal(t *testing.T) {
 // is ctrl+j, which breaks the draft's line rather than sending it.
 func TestTheJobsKeyAndTheLineBreakOnATerminal(t *testing.T) {
 	server := &fakeServer{t: t}
-	term, _ := runOnTerminal(t, server)
+	term, codes := runOnTerminal(t, server)
 
 	term.press(t, "first\nsecond\r")
 	server.waitFor("the prompt", func() bool { return len(server.promptsSent()) == 1 })
@@ -167,6 +167,22 @@ func TestTheJobsKeyAndTheLineBreakOnATerminal(t *testing.T) {
 
 	term.press(t, "\x1bj")
 	term.waitDrawn(t, "jobs and feeds")
+
+	// The program is down before the test returns: a live interface whose
+	// terminal the cleanup closes races its own renderer and reader into
+	// whatever test runs next.
+	for i := 0; i < 5; i++ {
+		term.press(t, "\x03")
+		select {
+		case code := <-codes:
+			if code != 0 {
+				t.Errorf("the interface exited %d, want 0", code)
+			}
+			return
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+	t.Fatal("the interface did not leave on Ctrl-C")
 }
 
 // runOnTerminal runs the interface on a real terminal against a fake server,
