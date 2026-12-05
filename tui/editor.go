@@ -7,7 +7,7 @@ import (
 )
 
 // promptMark is what the editor draws beside a draft.
-const promptMark = "💩❯ "
+const promptMark = "❯ "
 
 // editor is the draft the person writes: a multi-line text area with the
 // enter key taken, because enter sends; ctrl+j breaks a line instead, as it

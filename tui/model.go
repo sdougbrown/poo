@@ -889,7 +889,7 @@ func builtinFooterLeft(state client.State) protocol.Slot {
 		model = "no model"
 	}
 	segments := []protocol.Segment{
-		{Text: " 💩 " + model + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"), Bold: true},
+		{Text: " " + model + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"), Bold: true},
 	}
 	if level := state.Model.Reasoning; level != "" {
 		segments = append(segments, protocol.Segment{Text: " " + level + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("lifted")})
