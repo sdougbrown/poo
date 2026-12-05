@@ -1324,18 +1324,6 @@ func TestARunWithoutReportedUsageSettlesWithoutAUsageTotal(t *testing.T) {
 	}
 }
 
-// badBackgroundTool defines the reserved background argument, so its
-// registration fails.
-type badBackgroundTool struct{ echoTool }
-
-// Spec describes the bad tool.
-func (t *badBackgroundTool) Spec() poo.ToolSpec {
-	spec := t.echoTool.Spec()
-	spec.Background = poo.BackgroundAllowed
-	spec.Schema = json.RawMessage(`{"properties":{"background":{"type":"boolean"}},"additionalProperties":false}`)
-	return spec
-}
-
 // reporterGoroutines counts the event bus's reporter goroutines.
 func reporterGoroutines() int {
 	b := make([]byte, 1<<20)
