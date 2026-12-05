@@ -187,14 +187,13 @@ func sessionForm(state client.State) protocol.FormSnapshot {
 	if state.Model.Reasoning != "" {
 		values[fieldReasoning] = state.Model.Reasoning
 	}
-	current, _ := draftConditions(state, state.Model.Chat)["reasoning_levels"].([]string)
 	return protocol.FormSnapshot{
 		Form:   formSession,
 		Schema: sessionSchema,
 		Values: values,
 		Fields: []protocol.FormField{
 			{Name: fieldChatModel, Label: "Chat model", Kind: "select", Options: models},
-			{Name: fieldReasoning, Label: "Reasoning", Kind: "select", Options: current},
+			{Name: fieldReasoning, Label: "Reasoning", Kind: "select", Options: reasoningOptions(models, levels)},
 		},
 		Conditions: map[string]any{},
 		Derived: map[string]protocol.DerivedCondition{
@@ -202,6 +201,31 @@ func sessionForm(state client.State) protocol.FormSnapshot {
 			"reasoning_settable": {From: fieldChatModel, Table: settable},
 		},
 	}
+}
+
+// reasoningOptions are the levels the session form's reasoning field lists:
+// every level a chat model it offers declares, the named levels in poo's
+// order and the rest after them. Which of them is fair follows the drafted
+// model, through the derived table, so a client offers the drafted model's
+// levels without asking the host.
+func reasoningOptions(models []string, levels map[string]any) []string {
+	var options []string
+	for _, model := range models {
+		declared, _ := levels[model].([]string)
+		for _, level := range declared {
+			if !slices.Contains(options, level) {
+				options = append(options, level)
+			}
+		}
+	}
+	rank := func(level string) int {
+		if i := slices.Index(protocol.ReasoningLevelNames, level); i >= 0 {
+			return i
+		}
+		return len(protocol.ReasoningLevelNames)
+	}
+	slices.SortStableFunc(options, func(a, b string) int { return rank(a) - rank(b) })
+	return options
 }
 
 // chatModels are the models the session form offers: the catalog's chat

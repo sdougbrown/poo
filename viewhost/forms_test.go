@@ -9,6 +9,7 @@ import (
 	umpire "github.com/umpire-tools/umpire-go"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/config/schema"
@@ -67,41 +68,15 @@ func (th *testHost) form(name string) protocol.FormSnapshot {
 	return snapshot
 }
 
-// judge evaluates a draft the way a client does with its umpire port: the
-// snapshot's schema, its fixed conditions, and each derived condition looked
-// up for the draft's value of the field it follows.
-func judge(t *testing.T, snapshot protocol.FormSnapshot, draft map[string]any) umpire.AvailabilityMap {
+// judge evaluates a draft the way a client does: through the client's own
+// form judge, over the snapshot as the host serves it.
+func judge(t *testing.T, snapshot protocol.FormSnapshot, draft map[string]any) map[string]client.FieldJudgement {
 	t.Helper()
-	parsed, err := umpire.ParseSchema(snapshot.Schema)
-	if err != nil {
-		t.Fatalf("the %s form's schema does not parse: %v", snapshot.Form, err)
-	}
-	engine, err := umpire.NewFromSchema(parsed)
-	if err != nil {
-		t.Fatalf("the %s form's schema does not build: %v", snapshot.Form, err)
-	}
-	// The snapshot crosses the wire as JSON, so the client reads lists as
-	// JSON arrays.
-	var wire struct {
-		Conditions map[string]any                       `json:"conditions"`
-		Derived    map[string]protocol.DerivedCondition `json:"derived"`
-	}
-	encoded, err := json.Marshal(snapshot)
+	formJudge, err := client.NewFormJudge(snapshot)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(encoded, &wire); err != nil {
-		t.Fatal(err)
-	}
-	conditions := map[string]any{}
-	for name, value := range wire.Conditions {
-		conditions[name] = value
-	}
-	for name, derived := range wire.Derived {
-		key, _ := draft[derived.From].(string)
-		conditions[name] = derived.Table[key]
-	}
-	judged, err := engine.Check(draft, conditions, nil)
+	judged, err := formJudge.Judge(draft)
 	if err != nil {
 		t.Fatalf("judging %v: %v", draft, err)
 	}
@@ -139,6 +114,11 @@ func TestSwitchingTheDraftModelChangesTheFairLevels(t *testing.T) {
 	}
 	if models := snapshot.Fields[0].Options; !slices.Equal(models, []string{"budget", "deep", "fast", "plain"}) {
 		t.Errorf("the form offers %v, want the catalog's chat models", models)
+	}
+	// The reasoning field lists what any drafted model could take, so a
+	// client can offer a level the session's own model does not declare.
+	if levels := snapshot.Fields[1].Options; !slices.Equal(levels, []string{"minimal", "low", "high", "maximal"}) {
+		t.Errorf("the reasoning field lists %v, want every chat model's levels", levels)
 	}
 
 	for _, tc := range []struct {
