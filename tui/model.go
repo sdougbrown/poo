@@ -41,6 +41,16 @@ type (
 		method string
 		err    error
 	}
+	// formMsg carries a form's snapshot, or the refusal to open it.
+	formMsg struct {
+		snapshot protocol.FormSnapshot
+		err      error
+	}
+	// formSubmitMsg carries the host's answer to a form's submit.
+	formSubmitMsg struct {
+		form *formOverlay
+		err  error
+	}
 	// closedMsg says the connection ended.
 	closedMsg struct{}
 )
@@ -89,6 +99,8 @@ type model struct {
 	asks []client.Ask
 	// palette is the command palette's state.
 	palette paletteOverlay
+	// form is the open form, nil when none is.
+	form *formOverlay
 	// width and height are the terminal's size.
 	width, height int
 	// viewWidth and viewHeight are the size the host was last told.
@@ -187,6 +199,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.fail(msg.err.Error())
 		}
+		return m, nil
+	case formMsg:
+		m.openForm(msg.snapshot, msg.err)
+		return m, nil
+	case formSubmitMsg:
+		m.formSubmitted(msg.form, msg.err)
 		return m, nil
 	case closedMsg:
 		return m, tea.Quit
@@ -305,17 +323,21 @@ func (m *model) overlayKey(scope string, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch scope {
 	case scopeOverlayPalette:
 		return m.paletteKey(msg)
+	case scopeOverlayForm:
+		return m.formKey(msg)
 	}
 	return nil, false
 }
 
 // focus is the scope the keys resolve in first: an ask before every other
-// overlay, because it holds a run, then the open palette, then the focus
-// beneath them.
+// overlay, because it holds a run, then the open form or palette, then the
+// focus beneath them.
 func (m *model) focus() string {
 	switch {
 	case len(m.asks) > 0:
 		return scopeOverlayAsk
+	case m.form != nil:
+		return scopeOverlayForm
 	case m.palette.open:
 		return scopeOverlayPalette
 	}
@@ -333,17 +355,20 @@ func (m *model) base() string {
 
 // local runs a client-local action: one that changes no session state.
 //
-// Opening the jobs panel closes the palette it replaces, so one of them draws
-// at a time beneath an ask.
+// Opening a surface closes the palette or the form it replaces, so one of
+// them draws at a time beneath an ask.
 func (m *model) local(action string) {
 	switch action {
 	case "local.open_jobs":
-		m.palette = paletteOverlay{}
+		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
 	case "local.open_palette":
+		m.form = nil
 		m.palette = paletteOverlay{open: true}
 	case "local.close_overlay":
 		switch {
+		case m.form != nil:
+			m.form = nil
 		case m.palette.open:
 			m.palette = paletteOverlay{}
 		default:
@@ -409,7 +434,8 @@ func (m *model) intent(action string) tea.Cmd {
 // send sends an intent with its arguments, through the host when there is one
 // and through the wire method the intent names when there is not. Without a
 // host the client's one table — the one the view host routes from — names
-// the call, so an intent is offered or refused the same on both surfaces.
+// the call, so an intent is offered or refused the same on both surfaces. A
+// form's opening answers with the form, which the form overlay draws.
 func (m *model) send(action string, args json.RawMessage) tea.Cmd {
 	var method string
 	var params any = protocol.ViewIntentParams{SessionID: m.sessionID, Intent: action, Args: args}
@@ -422,6 +448,9 @@ func (m *model) send(action string, args json.RawMessage) tea.Cmd {
 			m.fail(rerr.Message)
 			return nil
 		}
+	}
+	if action == "form.open" {
+		return m.formCmd(method, params)
 	}
 	return m.callCmd(method, params)
 }
@@ -746,6 +775,8 @@ func (m *model) overlayLines() []string {
 	switch m.focus() {
 	case scopeOverlayAsk:
 		lines = m.askLines()
+	case scopeOverlayForm:
+		lines = m.form.lines()
 	case scopeOverlayPalette:
 		lines = m.paletteLines()
 	default:
@@ -884,6 +915,17 @@ func (m *model) pullCmd() tea.Cmd {
 	return func() tea.Msg {
 		state, err := conn.LiveState(ctx, session)
 		return stateMsg{state: state, err: err}
+	}
+}
+
+// formCmd sends the request a form's opening routes to, and reads the form
+// it answers with.
+func (m *model) formCmd(method string, params any) tea.Cmd {
+	conn := m.conn
+	return func() tea.Msg {
+		var snapshot protocol.FormSnapshot
+		err := conn.Call(method, params, &snapshot)
+		return formMsg{snapshot: snapshot, err: err}
 	}
 }
 

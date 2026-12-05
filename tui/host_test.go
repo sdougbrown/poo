@@ -1,0 +1,262 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/viewhost"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// hostFactory is a wire factory whose sessions talk to a scripted model that
+// calls a side-effecting tool the policy asks about, then answers. Its catalog
+// disagrees about reasoning, so the session form has levels to derive.
+type hostFactory struct {
+	mu         sync.Mutex
+	configures []protocol.ConfigureParams
+}
+
+func (f *hostFactory) Profiles() []protocol.ProfileInfo {
+	return []protocol.ProfileInfo{{Name: "code", Unmatched: string(perm.ActionAsk)}}
+}
+func (f *hostFactory) DefaultProfile() string { return "code" }
+func (f *hostFactory) Capabilities() protocol.Capabilities {
+	return protocol.Capabilities{LiveState: true, Persistence: []string{"ephemeral"}}
+}
+func (f *hostFactory) Roles() protocol.ModelRoles { return protocol.ModelRoles{Chat: "flash"} }
+
+func (f *hostFactory) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*poo.Session, *wire.Info, error) {
+	policy, err := perm.New(perm.Options{Unmatched: perm.ActionAsk, WorkingDir: params.WorkingDir,
+		Askers: []perm.Asker{perm.NewWireAsker(env.Client, 0)}})
+	if err != nil {
+		return nil, nil, err
+	}
+	sess, err := poo.New(poo.Options{
+		Transport: pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "touch", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		),
+		Tools:     map[string]poo.Tool{"touch": touchTool{}},
+		ToolOrder: []string{"touch"},
+		Sink:      pootest.NewSink(),
+		SessionID: "s1",
+		Model: poo.ModelInfo{Name: "flash", ModelID: "flash", API: poo.APIChatCompletions, Ops: []poo.Op{poo.OpChat}, ContextLimit: 8192,
+			Tools:           poo.ToolCalling{Mode: poo.ToolsNative},
+			Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+			ReasoningLevels: []string{"low", "medium", "high"}},
+		WorkingDir: params.WorkingDir,
+		ToolsMode:  "native",
+	}, poo.WithObserver(env.Observer), poo.WithPolicy(policy))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := sess.SetReasoning("medium"); err != nil {
+		return nil, nil, err
+	}
+	return sess, &wire.Info{Mode: "ephemeral", Models: f.Roles()}, nil
+}
+
+func (f *hostFactory) Load(context.Context, protocol.LoadParams, wire.FactoryEnv) (*poo.Session, *wire.Info, error) {
+	return nil, nil, errors.New("the test factory loads nothing")
+}
+
+func (f *hostFactory) Configure(ctx context.Context, sess *poo.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.configures = append(f.configures, params)
+	return protocol.ConfigureResult{Models: *params.Models, Reasoning: params.Reasoning}, nil
+}
+
+func (f *hostFactory) configured() []protocol.ConfigureParams {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]protocol.ConfigureParams(nil), f.configures...)
+}
+
+func (f *hostFactory) Models(context.Context, bool) ([]protocol.ModelInfo, error) {
+	return []protocol.ModelInfo{
+		{Name: "flash", Ops: []string{"chat"}, ReasoningMode: protocol.ReasoningModeEffort, ReasoningLevels: []string{"low", "medium", "high"}},
+		{Name: "pro", Ops: []string{"chat"}, ReasoningMode: protocol.ReasoningModeEffort, ReasoningLevels: []string{"low", "high"}},
+		{Name: "plain", Ops: []string{"chat"}, ReasoningMode: protocol.ReasoningModeNone},
+	}, nil
+}
+
+func (f *hostFactory) Settings(context.Context) (map[string]any, error) {
+	return map[string]any{"version": 1}, nil
+}
+
+// touchTool is a side-effecting tool, so the policy asks before it runs.
+type touchTool struct{}
+
+func (touchTool) Spec() poo.ToolSpec {
+	return poo.ToolSpec{Name: "touch", Description: "touches a file",
+		Schema: json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`), Class: poo.ClassSideEffecting}
+}
+func (touchTool) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+	return touchCall{}, nil
+}
+func (touchTool) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
+	return poo.ToolResult{Text: "touched"}, nil
+}
+
+type touchCall struct{}
+
+func (touchCall) Summary() string { return "touch the build stamp" }
+
+// loop runs the model the way the program does, one message at a time on the
+// test's goroutine, with each command's message coming back through msgs.
+type loop struct {
+	t    *testing.T
+	m    *model
+	ctx  context.Context
+	msgs chan tea.Msg
+}
+
+// do runs a command off the test's goroutine, a batch's commands each.
+func (l *loop) do(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	go func() {
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, cmd := range batch {
+				l.do(cmd)
+			}
+			return
+		}
+		if msg == nil {
+			return
+		}
+		select {
+		case l.msgs <- msg:
+		case <-l.ctx.Done():
+		}
+	}()
+}
+
+// press sends one key and runs what it asks for.
+func (l *loop) press(name string) tea.Cmd {
+	l.t.Helper()
+	cmd := press(l.t, l.m, name)
+	l.do(cmd)
+	return cmd
+}
+
+// until handles messages until the frame shows a text.
+func (l *loop) until(text string) {
+	l.t.Helper()
+	l.wait("the frame to show "+text, func() bool { return strings.Contains(screenText(l.m), text) })
+}
+
+// wait handles messages until cond holds.
+func (l *loop) wait(what string, cond func() bool) {
+	l.t.Helper()
+	deadline := time.After(10 * time.Second)
+	for !cond() {
+		select {
+		case msg := <-l.msgs:
+			_, cmd := l.m.Update(msg)
+			l.do(cmd)
+		case <-deadline:
+			l.t.Fatalf("timed out waiting for %s:\n%s", what, screenText(l.m))
+		}
+	}
+}
+
+// TestTheOverlaysAgainstTheViewHost covers the three overlays against the
+// view host a server links, over the wire: a prompt's tool call raises an ask
+// the overlay answers; the palette opens the session form through
+// view/intent; the form derives each drafted model's reasoning levels locally,
+// hides the level for a model without reasoning control, and submits a fair
+// draft that reaches session/configure.
+func TestTheOverlaysAgainstTheViewHost(t *testing.T) {
+	factory := &hostFactory{}
+	serverIn, clientOut := io.Pipe()
+	clientIn, serverOut := io.Pipe()
+	served := make(chan error, 1)
+	go func() {
+		served <- wire.Serve(wire.Options{In: serverIn, Out: serverOut, Factory: factory,
+			Build: protocol.Build{Name: "poo-test", Version: "0"}, View: viewhost.New(viewhost.Options{})})
+		_ = serverOut.Close()
+	}()
+	t.Cleanup(func() {
+		_ = clientOut.Close()
+		<-served
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	sess, err := open(ctx, Options{WorkingDir: t.TempDir(),
+		StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return clientOut, clientIn, func() error { return nil }, nil
+		}})
+	if err != nil {
+		t.Fatalf("opening the session: %v", err)
+	}
+	t.Cleanup(sess.close)
+	if !sess.host {
+		t.Fatal("the server did not negotiate the view surface")
+	}
+	l := &loop{t: t, m: newModel(ctx, sess), ctx: ctx, msgs: make(chan tea.Msg, 64)}
+	l.do(l.m.Init())
+	_, cmd := l.m.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	l.do(cmd)
+	// The host's footer is the view open: before it the client holds no
+	// availability to judge enter by.
+	l.until("ctx")
+
+	typeText(t, l.m, "touch it")
+	l.press("enter")
+	l.until("permission —")
+	if frame := screenText(l.m); !strings.Contains(frame, "touch the build stamp") {
+		t.Fatalf("the ask overlay does not show the call:\n%s", frame)
+	}
+	l.press("y")
+	l.until("the run settled")
+	if frame := screenText(l.m); !strings.Contains(frame, "touched") {
+		t.Errorf("the allowed call did not run:\n%s", frame)
+	}
+
+	l.press("ctrl+p")
+	typeText(t, l.m, "model")
+	l.press("enter")
+	l.until("Chat model: flash")
+	if frame := screenText(l.m); !strings.Contains(frame, "Reasoning: medium   (low · medium · high)") {
+		t.Fatalf("the form does not offer flash's levels:\n%s", frame)
+	}
+
+	// Each draft model's levels come from the derived table the form
+	// carried: the arrows ask the host nothing.
+	if cmd := l.press("right"); cmd != nil {
+		t.Fatal("drafting a model sent a request")
+	}
+	if frame := screenText(l.m); !strings.Contains(frame, "Chat model: plain") || strings.Contains(frame, "Reasoning:") {
+		t.Fatalf("a model without reasoning control still shows a level:\n%s", frame)
+	}
+	l.press("right")
+	frame := screenText(l.m)
+	if !strings.Contains(frame, "Reasoning: medium   (low · high)") || !strings.Contains(frame, "does not declare this level") {
+		t.Fatalf("pro's levels did not replace flash's:\n%s", frame)
+	}
+	l.press("down")
+	l.press("right")
+	l.press("enter")
+	// The form closes on the host's answer, which follows the configure.
+	l.wait("the form to close", func() bool { return !strings.Contains(screenText(l.m), "session form") })
+	configured := factory.configured()
+	if len(configured) != 1 || configured[0].Models == nil || configured[0].Models.Chat != "pro" || configured[0].Reasoning != "low" {
+		t.Fatalf("the session was configured with %+v, want pro at low", configured)
+	}
+}

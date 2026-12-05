@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -163,5 +164,48 @@ func TestAnUnavailablePaletteEntryCannotBeActivated(t *testing.T) {
 	}
 	if m.editor.text() != "" {
 		t.Errorf("the palette's filter reached the draft: %q", m.editor.text())
+	}
+}
+
+// TestAFormShowsTheHostsRefusal covers a form's submit: the palette opens the
+// form the host sends, an arrow changes the draft, enter submits it through
+// view/form_submit, and the host's form_invalid reason stands on the form
+// when its judge and the client's disagree.
+func TestAFormShowsTheHostsRefusal(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	snapshot.Palette = []protocol.PaletteEntry{
+		{ID: "form.size", Title: "Pick a size", Intent: "form.open", Args: json.RawMessage(`{"form":"size"}`)},
+	}
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot, submitRefusal: "the host has no large size",
+		form: protocol.FormSnapshot{
+			Form:       "size",
+			Schema:     json.RawMessage(`{"version":1,"fields":{"size":{"isEmpty":"string"}},"rules":[]}`),
+			Values:     map[string]any{"size": "small"},
+			Fields:     []protocol.FormField{{Name: "size", Label: "Size", Kind: "select", Options: []string{"small", "large"}}},
+			Conditions: map[string]any{},
+			Derived:    map[string]protocol.DerivedCondition{},
+		}}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	press(t, m, "ctrl+p")
+	runCmd(t, m, press(t, m, "enter"))
+	if frame := screenText(m); !strings.Contains(frame, "Size: small") {
+		t.Fatalf("the form is not drawn:\n%s", frame)
+	}
+	press(t, m, "right")
+	runCmd(t, m, press(t, m, "enter"))
+
+	submits := server.submitsSent()
+	if len(submits) != 1 || submits[0].Form != "size" || submits[0].Values["size"] != "large" {
+		t.Fatalf("the submits are %+v, want the size form at large", submits)
+	}
+	frame := screenText(m)
+	if !strings.Contains(frame, "the host has no large size") {
+		t.Errorf("the form does not show the host's reason:\n%s", frame)
+	}
+	if !strings.Contains(frame, "Size: large") {
+		t.Errorf("the refused form lost its draft:\n%s", frame)
 	}
 }

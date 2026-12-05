@@ -39,6 +39,11 @@ type fakeServer struct {
 	historyFails bool
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
+	// form is what a form.open intent answers with.
+	form protocol.FormSnapshot
+	// submitRefusal, when set, is the form_invalid reason every form
+	// submit is refused with.
+	submitRefusal string
 	// state is the live state the server holds, and rev its revision.
 	state protocol.LiveState
 	rev   int64
@@ -60,6 +65,8 @@ type fakeServer struct {
 	historyAsks []protocol.HistoryParams
 	// answers are the client's answers to permission asks, in order.
 	answers []recordedAnswer
+	// submits are the forms the client submitted.
+	submits []protocol.FormSubmitParams
 	opened  bool
 	closed  bool
 	// sig wakes a wait on a record landing.
@@ -292,6 +299,21 @@ func (s *fakeServer) line(line string) {
 		s.intents = append(s.intents, recordedIntent{intent: params.Intent, args: params.Args})
 		s.mu.Unlock()
 		s.signal()
+		if params.Intent == "form.open" {
+			s.reply(request.ID, s.form)
+			return
+		}
+		s.reply(request.ID, map[string]any{})
+	case protocol.MethodViewFormSubmit:
+		var params protocol.FormSubmitParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.submits = append(s.submits, params)
+		s.mu.Unlock()
+		if s.submitRefusal != "" {
+			s.fail(request.ID, protocol.DataFormInvalid, s.submitRefusal)
+			return
+		}
 		s.reply(request.ID, map[string]any{})
 	case protocol.MethodRunPrompt:
 		var params protocol.PromptParams
@@ -493,6 +515,13 @@ func (s *fakeServer) answersSent() []recordedAnswer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]recordedAnswer(nil), s.answers...)
+}
+
+// submitsSent returns the forms the client submitted.
+func (s *fakeServer) submitsSent() []protocol.FormSubmitParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]protocol.FormSubmitParams(nil), s.submits...)
 }
 
 // methodsSent returns the methods the client called, in order.
