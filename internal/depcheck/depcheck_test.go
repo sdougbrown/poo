@@ -187,6 +187,7 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/cli (does not exist yet)",
 		m + "/client (does not exist yet)",
 		m + "/client/base (does not exist yet)",
+		m + "/config/schema (does not exist yet)",
 		m + "/decide (does not exist yet)",
 		m + "/exec (does not exist yet)",
 		m + "/exec/bwrap (does not exist yet)",

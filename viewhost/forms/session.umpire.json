@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "fields": {
+    "models.chat": { "isEmpty": "string" },
+    "reasoning": { "isEmpty": "string" }
+  },
+  "conditions": {
+    "reasoning_settable": {
+      "type": "boolean",
+      "description": "the draft chat model controls its reasoning"
+    },
+    "reasoning_levels": {
+      "type": "string[]",
+      "description": "the draft chat model's declared levels, lowest first"
+    }
+  },
+  "rules": [
+    {
+      "type": "enabledWhen",
+      "field": "reasoning",
+      "when": { "op": "cond", "condition": "reasoning_settable" },
+      "reason": "the chat model does not control its reasoning: it has no level to set"
+    },
+    {
+      "type": "fairWhen",
+      "field": "reasoning",
+      "when": { "op": "fieldInCond", "field": "reasoning", "condition": "reasoning_levels" },
+      "reason": "the chat model does not declare this level"
+    }
+  ]
+}

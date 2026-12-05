@@ -23,7 +23,11 @@ func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 	if !srv.Capabilities().LiveState {
 		return nil
 	}
-	return viewhost.New(viewhost.Options{Git: gitRunner(srv.ProbeEnv()), Plugins: plugin.Load(pluginDir())})
+	return viewhost.New(viewhost.Options{
+		Git:             gitRunner(srv.ProbeEnv()),
+		Plugins:         plugin.Load(pluginDir()),
+		DisplaySettings: config.DisplaySettings,
+	})
 }
 
 // pluginDir is where the person's UI plugins live: the ui directory the

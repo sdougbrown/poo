@@ -17,10 +17,14 @@
 //     holds the intent table and the keymap every client reads as data
 //   - the viewhost package may import the standard library, the core
 //     package, the wire package, the wire/protocol package, the client and
-//     client/base packages and the umpire evaluator: it implements the
-//     wire's view seam over a session it reads in process. Its plugin
-//     package may add the Starlark interpreter, which runs the person's UI
-//     plugins
+//     client/base packages, the settings schema and the umpire evaluator:
+//     it implements the wire's view seam over a session it reads in
+//     process, and judges its forms with the evaluator the client holds.
+//     Its plugin package may add the Starlark interpreter, which runs the
+//     person's UI plugins
+//   - the config/schema package may import the standard library only, for
+//     it holds the settings schema as data a reader evaluates without
+//     linking the settings package
 //   - the provider/catalog package may import the standard library and the
 //     core package, and no transport
 //   - the perm package may import the standard library, the core package
@@ -161,13 +165,19 @@ func (c Checker) rules() []rule {
 		// language reads the same bytes, so nothing of the module comes with
 		// them.
 		{path: m + "/client/base"},
+		// The settings schema, embedded as data: a view host's settings
+		// form carries the same rules the settings check is generated
+		// from, without linking the settings package.
+		{path: m + "/config/schema"},
 		// The view host: it serves the view surface the wire links it
 		// for, from the session's live state and the client contract's
 		// own derivations, data and evaluator, and draws its chrome
 		// through the shared text filter. The wire and the core come in
 		// because the host implements the wire's seam and reads the
 		// session in process; nothing of the serving side beyond them
-		// does.
+		// does. Its forms embed the settings schema and the session
+		// form's, and judge a submit with the umpire evaluator; the
+		// settings themselves are read through the wire, never linked.
 		{
 			path: m + "/viewhost",
 			// The shared text filter is the doors' package's, and its
@@ -177,6 +187,7 @@ func (c Checker) rules() []rule {
 			// compiler and resolver behind them, and the system calls
 			// its integer representation maps memory with.
 			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize",
+				m + "/config/schema", "github.com/umpire-tools/umpire-go",
 				"github.com/charmbracelet/x/ansi", "github.com/charmbracelet/x/ansi/parser",
 				"github.com/clipperhouse/displaywidth", "github.com/clipperhouse/uax29/v2/graphemes",
 				"github.com/mattn/go-runewidth", "github.com/lucasb-eyer/go-colorful",

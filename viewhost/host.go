@@ -54,6 +54,10 @@ type Options struct {
 	// Plugins are the UI plugins the binary loaded when it started. Nil
 	// loads none, and the view is the built-in chrome.
 	Plugins *plugin.Set
+	// DisplaySettings reads the settings form's values and conditions
+	// from the document settings/get answers: config.DisplaySettings, in
+	// a binary that links the settings. Nil serves no settings form.
+	DisplaySettings func(document []byte) (values, conditions map[string]any, err error)
 }
 
 // Clock is the time source a host reads.
@@ -122,7 +126,7 @@ func newHost(conn wire.ViewConn, opts Options) *Host {
 	return &Host{
 		conn:        conn,
 		opts:        opts,
-		static:      newStaticView(opts.Plugins),
+		static:      newStaticView(opts.Plugins, opts.forms()),
 		projections: map[string]*projection{},
 	}
 }
@@ -196,17 +200,6 @@ func (h *Host) Intent(params protocol.ViewIntentParams) (json.RawMessage, *proto
 		return nil, sessionClosed(params.SessionID)
 	}
 	return h.intent(p, params)
-}
-
-// Form answers view/form. The host serves no form yet, so every name is one
-// it does not know.
-func (h *Host) Form(params protocol.FormParams) (protocol.FormSnapshot, *protocol.Error) {
-	return protocol.FormSnapshot{}, unknownForm(params.Form)
-}
-
-// FormSubmit answers view/form_submit, for no form yet.
-func (h *Host) FormSubmit(params protocol.FormSubmitParams) (json.RawMessage, *protocol.Error) {
-	return nil, unknownForm(params.Form)
 }
 
 // Close answers view/close.

@@ -48,6 +48,9 @@ type intent struct {
 	title string
 	// args is the JSON schema of the arguments, nil for none.
 	args json.RawMessage
+	// served says the host answers the intent itself: its route is the
+	// view's own method, which the server's dispatch never hands a host.
+	served bool
 }
 
 // intents are the intents the host presents, by id: what a client shows
@@ -86,11 +89,17 @@ var intents = map[string]intent{
 	"reasoning.cycle": {
 		title: "Cycle the reasoning level",
 	},
+	"form.open": {
+		title:  "Open a form",
+		args:   json.RawMessage(`{"type":"object","properties":{"form":{"type":"string"}},"required":["form"],"additionalProperties":false}`),
+		served: true,
+	},
 }
 
 // intent routes a view/intent: the intent is one the host routes, its
 // arguments are its own, it is available on the state as it stands, and the
-// call it builds goes through the server's own dispatch.
+// call it builds goes through the server's own dispatch — except the served
+// intents, whose routes the host answers itself.
 //
 // The routed call runs on the request that asked for it, off the owner: a
 // view that closes meanwhile does not wait for it, and its result changes
@@ -117,6 +126,27 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 	}
 	if availability := h.static.availability(state)[params.Intent]; !availability.Enabled {
 		return nil, unavailable(availability.Reason)
+	}
+	// A served intent's route is the view's own method, which the server's
+	// dispatch never hands a host: the host answers it itself, and the
+	// table's served flag names the intent so the exception is visible
+	// where the routes are read.
+	if intents[params.Intent].served {
+		form, ok := routed.(protocol.FormParams)
+		if !ok {
+			return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+				"%s is served by the view but routed no form", params.Intent)
+		}
+		snapshot, rerr := h.form(p, form.Form)
+		if rerr != nil {
+			return nil, rerr
+		}
+		encoded, err := json.Marshal(snapshot)
+		if err != nil {
+			return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+				"the form could not be encoded: %v", err)
+		}
+		return encoded, nil
 	}
 	return h.conn.Dispatch(method, routed)
 }
