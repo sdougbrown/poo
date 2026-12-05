@@ -11,6 +11,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/config/schema"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -398,6 +399,33 @@ func TestTheSettingsFormNeverCarriesFreeText(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), `"schema"`) {
 		t.Errorf("the settings form carries a schema: %s", encoded)
+	}
+}
+
+// TestTheUnmaskedTextNamesDeclaredLeaves holds the masking list to the
+// embedded schema: every name the form shows is a text leaf the schema
+// declares, so a leaf the schema renames or drops fails here instead of
+// silently masking an operator's value. The list's other direction — a
+// schema leaf that gains a closed vocabulary — is a human decision the
+// schema does not carry as data.
+func TestTheUnmaskedTextNamesDeclaredLeaves(t *testing.T) {
+	var declared struct {
+		Fields map[string]struct {
+			IsEmpty string `json:"isEmpty"`
+		} `json:"fields"`
+	}
+	if err := json.Unmarshal(schema.Settings, &declared); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range unmaskedText {
+		field, ok := declared.Fields[name]
+		if !ok {
+			t.Errorf("the unmasked list names %q, which the settings schema does not declare", name)
+			continue
+		}
+		if field.IsEmpty != string(umpire.EmptyString) {
+			t.Errorf("the unmasked list names %q, a %s leaf, want text", name, field.IsEmpty)
+		}
 	}
 }
 
