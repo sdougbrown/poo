@@ -45,7 +45,7 @@ A slot is a named region of the chrome. The built-in slots are `footer.left` and
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
 
 - `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, and `ui.asks`. `ui.git` is `None` outside a repository.
-- `ui.feeds`, the [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view) by name. Each row reads `value`, `status`, `last_error`, and `value_rev`; `value` is `None` until the feed publishes.
+- `ui.feeds`, the feed instances by name (a row appears for every feed, and the [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view) are the ones with values). Each row reads `value`, `status`, `last_error`, and `value_rev`; `value` is `None` until a feed publishes, and stays `None` for a feed that produces messages for the model.
 - `ui.model` and `ui.context` (including `percent`), `ui.usage`, `ui.rev`, `ui.admission`, `ui.width`, and `ui.height`.
 - `ui.pub`, the values plugins have published.
 
