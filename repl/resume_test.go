@@ -425,8 +425,13 @@ func TestTheReplayEchoesASteerTheWayTheLiveTranscriptDoes(t *testing.T) {
 	}
 }
 
-// echoLine returns the one line of the transcript that holds the text,
-// escape sequences and all.
+// echoLine returns the echo of the text: the one line of the transcript
+// that holds it, from the prompt mark on, escape sequences and all.
+//
+// The prompt stands earlier on the same row of a pipe, and the editor
+// draws it again on accept: which side of the echo it lands on is the
+// write order, not the echo. The mark is where the echo begins on both
+// paths.
 func echoLine(transcript, text string) (string, bool) {
 	found := ""
 	for _, line := range strings.Split(transcript, "\n") {
@@ -438,5 +443,11 @@ func echoLine(transcript, text string) (string, bool) {
 		}
 		found = line
 	}
-	return found, found != ""
+	if found == "" {
+		return "", false
+	}
+	if i := strings.Index(found, promptMark); i >= 0 {
+		found = found[i+len(promptMark):]
+	}
+	return found, true
 }
