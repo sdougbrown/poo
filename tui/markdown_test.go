@@ -70,9 +70,11 @@ func TestAReplyRendersItsMarkdown(t *testing.T) {
 }
 
 // TestAHostileReplyPaintsAsText covers the reply's sanitizing: an escape
-// sequence the reply carries, raw or written as character references the
-// renderer would decode, reaches the frame as text or not at all. The only
-// sequences a reply's rows carry are the styling the render painted.
+// sequence the reply carries, raw or written as a character reference,
+// reaches the frame as text or not at all. Glamour decodes no references, so
+// a reference renders as its literal digits; the pass in sanitize.Markdown
+// holds for a renderer that would decode, and its own test pins that. The
+// only sequences a reply's rows carry are the styling the render painted.
 func TestAHostileReplyPaintsAsText(t *testing.T) {
 	server := &fakeServer{t: t}
 	m, sess := openTestModel(t, server, nil)
@@ -152,7 +154,9 @@ func TestARefusedRenderDrawsThePlainText(t *testing.T) {
 	if strings.Contains(frame, "refused") {
 		t.Errorf("the renderer's failure reached the transcript:\n%s", frame)
 	}
-	for i, row := range screen(m) {
+	// The width reads the transcript's own lines: the viewport cuts a row
+	// to the frame's width, so a stale wide row would pass a screen check.
+	for i, row := range m.transcript.lines(m.width) {
 		if width(row) > 40 {
 			t.Errorf("row %d is %d cells wide, want at most 40: %q", i, width(row), row)
 		}
@@ -215,7 +219,9 @@ func TestResizeReflowsTheTranscript(t *testing.T) {
 	streamReply(t, server, sess, m, "m2", strings.Join(later, " ")+"\n")
 
 	frame := screen(m)
-	for i, row := range frame {
+	// The width reads the transcript's own lines: the viewport cuts a row
+	// to the frame's width, so a stale wide row would pass a screen check.
+	for i, row := range m.transcript.lines(m.width) {
 		if width(row) > 60 {
 			t.Errorf("row %d is %d cells wide, want at most 60: %q", i, width(row), ansi.Strip(row))
 		}

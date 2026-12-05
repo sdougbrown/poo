@@ -14,10 +14,12 @@ var characterReference = regexp.MustCompile(`&#(?:[xX]([0-9a-fA-F]{1,6})|([0-9]{
 // line goes through Line, and a numeric character reference that names a
 // control becomes U+FFFD.
 //
-// A renderer decodes the references in its text nodes, so a source written
-// &#27;[31m holds no escape for Line to strip and becomes one only in the
-// render, where it reads as styling Rendered keeps. Replacing the reference
-// before the render leaves the render's own styling the only styling there is.
+// Glamour renders references as literal text — its parser decodes none — so
+// the pre-pass is defensive rather than the control: the controls are Text
+// before the render and Rendered after it, which between them leave the
+// render's own styling the only styling there is. The pass keeps a hostile
+// reference from drawing as its raw digits, and holds if a renderer that
+// does decode ever takes this source.
 func Markdown(source string) string {
 	return characterReference.ReplaceAllStringFunc(Text(source), func(ref string) string {
 		match := characterReference.FindStringSubmatch(ref)

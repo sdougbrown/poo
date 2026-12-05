@@ -12,10 +12,11 @@ import (
 // newlines and tabs. Every other escape sequence goes, and so does every
 // C0 control, DEL and C1 control the text carries.
 //
-// It reads what a markdown renderer wrote, not the source it read: the
-// renderer decodes character references in its text nodes, so a source
-// written &#27; holds no escape for Line to strip, and becomes one only
-// when the reference is decoded.
+// It reads what a markdown renderer wrote, not the source it read. Glamour
+// renders character references as literal text, so a source written &#27;
+// never becomes an escape in the output — the SGR here is the render's own
+// styling, and Markdown's pre-pass keeps a decoding renderer honest if one
+// ever takes the source.
 func Rendered(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
