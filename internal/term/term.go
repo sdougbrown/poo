@@ -37,8 +37,11 @@ func IsTerminal(f any) bool {
 }
 
 // MakeRaw puts the terminal behind f in raw mode, so what it answers arrives
-// byte by byte and unechoed, and returns the call that puts it back.
-func MakeRaw(f any) (restore func(), err error) {
+// byte by byte and unechoed, and returns the call that puts it back. The
+// restore reports its error: a terminal that cannot be put back leaves the
+// person with a broken line discipline, and saying nothing would leave them
+// to guess why.
+func MakeRaw(f any) (restore func() error, err error) {
 	fd, ok := descriptor(f)
 	if !ok {
 		return nil, errors.New("term: the input names no descriptor, so nothing is a terminal")
@@ -47,7 +50,7 @@ func MakeRaw(f any) (restore func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	return func() { _ = term.Restore(fd, state) }, nil
+	return func() error { return term.Restore(fd, state) }, nil
 }
 
 // ReadPassword reads a line from the terminal behind f without echoing it.

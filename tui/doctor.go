@@ -13,8 +13,7 @@ import (
 // the answer.
 func Doctor(opts Options) int {
 	in, out := opts.streams()
-	a := probeTerminal(in, out, os.Getenv, wallClock{})
-	a.mouse = opts.Mouse
+	a := probeTerminal(in, out, os.Getenv, wallClock{}, opts.Mouse)
 	a.report(out)
 	return 0
 }

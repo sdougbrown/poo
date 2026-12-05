@@ -155,16 +155,17 @@ type cancelReader interface {
 }
 
 // newAdapter is the adapter for the terminal the environment names, before
-// anything is asked.
-func newAdapter(getenv func(string) string) *adapter {
-	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != ""}
+// anything is asked. Mouse says --mouse turned mouse capture on: the flag is
+// part of what the adapter is, so no entry point can forget to stamp it.
+func newAdapter(getenv func(string) string, mouse bool) *adapter {
+	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != "", mouse: mouse}
 }
 
 // probeTerminal asks the terminal behind in and out what the interface may
 // turn on, and records what it answered. Input or output that is not a
 // terminal is asked nothing, and every query falls back.
-func probeTerminal(in io.Reader, out io.Writer, getenv func(string) string, clk clock) *adapter {
-	a := newAdapter(getenv)
+func probeTerminal(in io.Reader, out io.Writer, getenv func(string) string, clk clock, mouse bool) *adapter {
+	a := newAdapter(getenv, mouse)
 	if !termpkg.IsTerminal(in) || !termpkg.IsTerminal(out) {
 		a.settle("input or output is not a terminal", nil, nil)
 		return a

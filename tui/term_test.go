@@ -161,11 +161,30 @@ func TestCopyingTheLastReplyGoesThroughTmux(t *testing.T) {
 	}
 }
 
+// TestCopyingWithNoReplyWritesNothing covers the copy's empty side: a
+// transcript with no assistant block writes no clipboard sequence — an empty
+// OSC 52 would overwrite the person's clipboard with nothing — and says so
+// instead.
+func TestCopyingWithNoReplyWritesNothing(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	m.term = &adapter{tmux: true}
+	m.transcript.user("a prompt with no answer yet")
+
+	press(t, m, "ctrl+p")
+	typeText(t, m, "copy")
+	if cmd := press(t, m, "enter"); cmd != nil {
+		t.Fatalf("copying with no reply returned %v, want nothing written", cmd)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "no reply to copy") {
+		t.Errorf("the screen does not say why nothing was copied:\n%s", frame)
+	}
+}
+
 // TestASilentTerminalFallsBackAtTheTimeout covers a terminal that never
 // answers: the queries wait out the timeout on the clock and not a moment
 // less, then every feature falls back.
 func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
-	a := newAdapter(env{"TERM": "xterm-256color"}.get)
+	a := newAdapter(env{"TERM": "xterm-256color"}.get, false)
 	term, clk := newFakeTerminal(""), newFakeClock()
 	done := make(chan struct{})
 	go func() {
@@ -202,12 +221,58 @@ func TestASilentTerminalFallsBackAtTheTimeout(t *testing.T) {
 	}
 }
 
+// TestTheTerminalThatConfirmsEverything covers the answers that turn features
+// on: a terminal that answers every query confirms all three, the report says
+// so for each, and the run loop is told what the renderer reads — the mode
+// report and the truecolor capability beside the title.
+func TestTheTerminalThatConfirmsEverything(t *testing.T) {
+	a := newAdapter(env{"TERM": "xterm-256color"}.get, false)
+	// Kitty grants flag 1, synchronized output is recognized and off, the
+	// termcap names RGB, and the device attributes end the wait.
+	term := newFakeTerminal("\x1b[?1u\x1b[?2026;2$y\x1bP1+r524742=31\x1b\\\x1b[?1;2;4c")
+	probe(t, a, term, newFakeClock())
+
+	var out bytes.Buffer
+	a.report(&out)
+	for _, want := range []string{
+		"on: kitty keyboard protocol",
+		"on: synchronized output",
+		"on: 24-bit color",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the report does not say %q:\n%s", want, out.String())
+		}
+	}
+
+	batch, ok := a.startup("poo")().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("startup is not a batch")
+	}
+	var told []tea.Msg
+	for _, cmd := range batch {
+		told = append(told, cmd())
+	}
+	wantTold := []tea.Msg{
+		tea.RawMsg{Msg: "\x1b]2;poo\x07"},
+		tea.ModeReportMsg{Mode: ansi.ModeSynchronizedOutput, Value: ansi.ModeReset},
+		tea.CapabilityMsg{Content: "RGB"},
+	}
+	if len(told) != len(wantTold) {
+		t.Fatalf("the run loop was told %#v, want %#v", told, wantTold)
+	}
+	for i := range told {
+		if told[i] != wantTold[i] {
+			t.Errorf("the run loop was told %#v, want %#v", told[i], wantTold[i])
+		}
+	}
+}
+
 // TestTheDoctorUnderTmux covers the report a person reads inside tmux, and the
 // run loop it describes: the device attributes answer ends the wait with the
 // clock never moving, the queries it overtook fall back, and the one answer
 // that confirmed a feature is the one the run loop is told.
 func TestTheDoctorUnderTmux(t *testing.T) {
-	a := newAdapter(env{"TERM": "tmux-256color", "TMUX": "/tmp/tmux-1000/default,1234,0"}.get)
+	a := newAdapter(env{"TERM": "tmux-256color", "TMUX": "/tmp/tmux-1000/default,1234,0"}.get, false)
 	// tmux reports synchronized output recognized and off, then its device
 	// attributes; it answers neither the keyboard nor the truecolor query.
 	term := newFakeTerminal("\x1b[?2026;2$y\x1b[?1;2;4c")
