@@ -17,6 +17,36 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+// TestAJobsWheelStepsOneRowWhereverThePointerIs covers the wheel's Y: it is
+// the pointer's row, not a distance — a tick at the top row and a tick at
+// row twenty move the selection one job alike, and the horizontal wheel
+// moves nothing.
+func TestAJobsWheelStepsOneRowWhereverThePointerIs(t *testing.T) {
+	state := baseState("s1")
+	state.Jobs = map[string]protocol.LiveJob{
+		"j1": {Tool: "bash", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+		"j2": {Tool: "grep", Status: "running", StartedAt: time.Now().Format(time.RFC3339)},
+		"j3": {Tool: "find", Status: "ended", StartedAt: time.Now().Format(time.RFC3339)},
+	}
+	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
+	m.term = &adapter{mouse: true}
+	size(t, m, 80, 24)
+	m.jobs.open = true
+
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 0})
+	if m.jobs.selected != 1 {
+		t.Errorf("a tick at row 0 moved the selection to %d, want one job down", m.jobs.selected)
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelDown, Y: 20})
+	if m.jobs.selected != 2 {
+		t.Errorf("a tick at row 20 moved the selection to %d, want one job down", m.jobs.selected)
+	}
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelLeft, Y: 5})
+	if m.jobs.selected != 2 {
+		t.Errorf("a horizontal tick moved the selection to %d, want it still", m.jobs.selected)
+	}
+}
+
 // TestTheMouseScrollsOnlyWhenCaptured covers --mouse: without it the view
 // captures nothing; with it the view captures cell motion and the wheel
 // scrolls the transcript both ways.

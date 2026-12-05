@@ -31,7 +31,7 @@ def markers(git):
 
 def left(self, ui):
     logo = LOGO[self.phase] if ui.run.active else "raised"
-    segs = [seg(" 🍦 ", fg = logo, bg = "lifted", bold = True),
+    segs = [seg(" p ", fg = logo, bg = "lifted", bold = True),
             seg(" " + ui.cwd.base + " ", fg = "ink", bg = "green")]
     # ui.git is None outside a repository.
     if ui.git:

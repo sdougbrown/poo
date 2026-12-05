@@ -175,16 +175,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case tea.MouseWheelMsg:
 		// The wheel scrolls what the body draws: with the jobs panel open
-		// that is the panel, the same surface the j/k keys move.
+		// that is the panel, the same surface the j/k keys move. A wheel
+		// tick is one row of movement: msg.Y is the pointer's row, not a
+		// distance, so the panel steps a fixed row per tick and ignores the
+		// horizontal wheel.
 		if m.jobs.open {
-			steps := msg.Y
-			if steps < 0 {
-				steps = -steps
-			}
-			if msg.Button == tea.MouseWheelDown {
-				m.jobs.move(1*steps, len(m.rows))
-			} else {
-				m.jobs.move(-1*steps, len(m.rows))
+			switch msg.Button {
+			case tea.MouseWheelDown:
+				m.jobs.move(1, len(m.rows))
+			case tea.MouseWheelUp:
+				m.jobs.move(-1, len(m.rows))
 			}
 			return m, nil
 		}
