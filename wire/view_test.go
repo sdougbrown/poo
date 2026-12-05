@@ -491,12 +491,15 @@ func TestTheHostHearsASessionsLifeInOrder(t *testing.T) {
 		}
 		return found[0]
 	}
-	firstEvent := slices.Index(calls, "event:"+first.SessionID)
-	if firstEvent < 0 {
+	if slices.Index(calls, "event:"+first.SessionID) < 0 {
 		t.Fatalf("the host heard none of the run's events: %v", calls)
 	}
-	order := []int{at("opened:" + first.SessionID), firstEvent, at("configured:" + first.SessionID), at("closed:" + first.SessionID), at("closed:" + second.SessionID), at("close_all")}
-	if !slices.IsSorted(order) || at("opened:"+second.SessionID) > order[4] {
+	// The events are not ordered against configure: requests are
+	// dispatched concurrently, so the configure answer can overtake
+	// the run's remaining events. What the connection orders is each
+	// session's own milestones: opened, configured, closed.
+	order := []int{at("opened:" + first.SessionID), at("configured:" + first.SessionID), at("closed:" + first.SessionID), at("closed:" + second.SessionID), at("close_all")}
+	if !slices.IsSorted(order) || at("opened:"+second.SessionID) > order[3] {
 		t.Errorf("the host heard the connection out of order: %v", calls)
 	}
 	if last := calls[len(calls)-1]; last != "close_all" {

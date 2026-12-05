@@ -48,8 +48,12 @@ func TestTheJobChainRunsOnceAtCompletionWithNoActiveRun(t *testing.T) {
 	tool.ReleaseAll()
 
 	waitFor(t, "the chain to run", func() bool { return hook.Calls() == 1 })
-	// The chain ran once, at the completion.
-	time.Sleep(20 * time.Millisecond)
+	// The chain ran once, at the completion. Its second run is not a
+	// race the sleep could win: completeJob takes the job under the
+	// lock, and a second caller finds it completing or ended. The
+	// records the chain wrote are the evidence, and job.ended is what
+	// follows them.
+	waitRecords(t, sink, "job.ended", 1)
 	if got := hook.Calls(); got != 1 {
 		t.Errorf("the chain ran %d time(s), want 1", got)
 	}
