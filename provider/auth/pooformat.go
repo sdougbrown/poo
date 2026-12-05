@@ -56,6 +56,9 @@ func (pooFormat) credentials(top map[string]json.RawMessage) (map[string]json.Ra
 	return entries, nil
 }
 
+// neverWritten is false: poo's own file is the one it reads and writes.
+func (pooFormat) neverWritten() bool { return false }
+
 // pooDocument is poo's file as it is written: the version first, and the
 // credentials under it.
 type pooDocument struct {

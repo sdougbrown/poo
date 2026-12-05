@@ -136,17 +136,19 @@ const promptLong = `The command prints the exact system prompt a session would s
 Pass --pretty to print each section under a header with skills summarized for reading.`
 
 // authImportLong is the help body of `poo auth import`.
-const authImportLong = `The command copies the Codex credential pi's auth.json holds into poo's own file,
-once. It reads the file --from names, then the one pi_auth_file names, then pi's own
-~/.pi/agent/auth.json, and it writes the file auth_file names, or poo's own.
+const authImportLong = `The command copies the Codex credential another harness's file holds into poo's
+own file, once. It reads the file --from names, then the one pi_auth_file names,
+then pi's own ~/.pi/agent/auth.json, then opencode's stores in its data
+directory, and it writes the file auth_file names, or poo's own.
 
 It is a one-way door, and it prints what it costs. A refresh rotates the refresh
-token, so two tools cannot both keep one credential alive: pi's copy is stale from
-poo's first refresh, and a refresh pi makes first would invalidate poo's. Run one
-of them.
+token, so two tools cannot both keep one credential alive: the other harness's
+copy is stale from poo's first refresh, and a refresh it makes first would
+invalidate poo's. Run one of them.
 
 An existing credential is not replaced without an explicit action: --force
-replaces it, and a terminal is asked first. Nothing pi's file holds is changed.`
+replaces it, and a terminal is asked first. Nothing the file read holds is
+changed.`
 
 const authRefreshLong = `Refresh the OpenAI Codex credential in the same file model requests use.
 By default, trade the refresh token only when the access token has five minutes
@@ -346,9 +348,9 @@ func authImportCommand(stdout io.Writer) *clicontract.Command {
 		Subcommands: []*clicontract.Command{
 			{
 				Name:  "pi",
-				Short: "Copy the Codex credential pi's auth.json holds",
+				Short: "Copy the Codex credential another harness's file holds",
 				Flags: []clicontract.Flag{
-					{Name: "from", Kind: clicontract.String, Usage: "The auth.json to copy out of (default: pi_auth_file, then pi's own)"},
+					{Name: "from", Kind: clicontract.String, Usage: "The auth file to copy out of (default: pi_auth_file, then pi's own, then opencode's)"},
 					{Name: "force", Kind: clicontract.Bool, Usage: "Replace a credential poo's file already holds, without asking"},
 				},
 				Handle: func(ctx context.Context, inv clicontract.Invocation, cmdStderr io.Writer) (any, error) {

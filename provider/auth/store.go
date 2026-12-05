@@ -3,11 +3,12 @@
 //
 // The file's shape and the store that keeps the credential alive are two things, and
 // they are two things here. The store owns the lock, the read, the refresh and the
-// write; a format owns what one file's bytes look like. There are three shapes:
+// write; a format owns what one file's bytes look like. There are five shapes:
 // poo's, which holds a version and the credentials under it, pi's auth.json, which
-// holds its providers at the top level, and the Codex CLI's own auth.json, which is
-// read and never written back. The file itself says which one it is, so a
-// caller hands over a path and nothing else.
+// holds its providers at the top level, and three that are read and never written
+// back: the Codex CLI's own auth.json, opencode 1.x's auth.json, and opencode 2.x's
+// SQLite database. The file itself says which one it is, so a caller hands over a
+// path and nothing else.
 //
 // pi's shape is the compat one: poo reads it and writes it back as it found it, so pi
 // keeps working with the same file, and the day poo's own import path is the only
@@ -113,7 +114,9 @@ const (
 	maxTokenResponse = 1 << 20
 )
 
-// The names a file's shape is reported by: pi's auth.json, and poo's own.
+// The names a file's shape is reported by. poo's, pi's and the Codex CLI's
+// are named here; the opencode stores' names are theirs, beside their own
+// formats.
 const (
 	// FormatPi is pi's auth.json: its providers at the file's top level.
 	FormatPi = "pi"
@@ -162,9 +165,10 @@ var (
 	// Refreshing the credential is the tool that owns the file's job.
 	ErrReadOnly = errors.New("auth: the credential file is read-only")
 
-	// ErrForeignFile means the file is another tool's: pi's, or the Codex CLI's, in the
-	// shape it was read as. poo writes its own, and a command that rewrote another tool's
-	// file would be changing a file that tool reads.
+	// ErrForeignFile means the file is another tool's: pi's, the Codex CLI's,
+	// or opencode's, in the shape it was read as. poo writes its own, and a
+	// command that rewrote another tool's file would be changing a file that
+	// tool reads.
 	ErrForeignFile = errors.New("auth: the auth file belongs to another tool")
 
 	// ErrExists means the file already holds a credential for the provider, and
@@ -260,6 +264,23 @@ func (c Credentials) Read(p Provider) (Credential, error) {
 	return stored.export(), nil
 }
 
+// ReadFormat returns the credential the file holds for the provider, and the
+// name of the shape the file was read as.
+//
+// It is the read a caller that copies a credential and reports on it makes:
+// one read answers for the entry and the shape, where a Status and a Read
+// would load the file twice.
+func (c Credentials) ReadFormat(p Provider) (Credential, string, error) {
+	if c.Path == "" {
+		return Credential{}, "", errors.New("auth: no auth.json path")
+	}
+	stored, doc, err := c.read(p)
+	if err != nil {
+		return Credential{}, "", err
+	}
+	return stored.export(), doc.format.name(), nil
+}
+
 // Set stores a credential under the provider.
 //
 // The write is a refresh's write — the same lock, the same file, every other entry
@@ -322,6 +343,10 @@ func (c Credentials) Delete(ctx context.Context, provider string) error {
 // own says the write is poo's: a sign-in, an import, a logout. Those refuse a file another tool
 // owns. A refresh is not one of them — it writes back the shape it read, which is how pi keeps
 // working with a credential poo refreshed — so it passes false.
+//
+// A SQLite document takes no lock: it is another tool's database, written under the database's
+// own locking, and a lock directory beside it would be one poo's runs alone keep. The write
+// that reaches one is refused before anything is written, by the rule the formats state.
 func (c Credentials) writeLocked(ctx context.Context, own bool, mutate func(document) (Status, bool, error)) (Status, error) {
 	if own && c.ReadOnly {
 		return Status{}, fmt.Errorf("%w: poo does not write its credential file", ErrReadOnly)
@@ -330,11 +355,16 @@ func (c Credentials) writeLocked(ctx context.Context, own bool, mutate func(docu
 		// Nothing was traded: the file could not be made ready to write.
 		return Status{}, fmt.Errorf("%w: %s: %w", ErrStorage, filepath.Dir(c.Path), err)
 	}
-	hold, err := acquire(ctx, c.Path, c.wait())
-	if err != nil {
-		return Status{}, err
+	takeLock := !isSQLiteFile(c.Path)
+	var hold *lock
+	if takeLock {
+		acquired, err := acquire(ctx, c.Path, c.wait())
+		if err != nil {
+			return Status{}, err
+		}
+		hold = acquired
+		defer hold.release()
 	}
-	defer hold.release()
 	doc, err := c.load()
 	if err != nil {
 		return Status{}, err
@@ -351,8 +381,10 @@ func (c Credentials) writeLocked(ctx context.Context, own bool, mutate func(docu
 	if !changed {
 		return status, nil
 	}
-	if err := hold.verify(); err != nil {
-		return Status{}, fmt.Errorf("%w: another writer took the lock before the write: %w", ErrPersist, err)
+	if takeLock {
+		if err := hold.verify(); err != nil {
+			return Status{}, fmt.Errorf("%w: another writer took the lock before the write: %w", ErrPersist, err)
+		}
 	}
 	if err := c.persist(doc); err != nil {
 		return Status{}, fmt.Errorf("%w: %w", ErrPersist, err)
@@ -391,8 +423,8 @@ func (c Credentials) status(doc document, p Provider, stored credential) Status 
 type Status struct {
 	// Path is the file the credential was read from.
 	Path string
-	// Format is the shape that file is written with: FormatPi, FormatPoo or
-	// FormatCodex.
+	// Format is the shape that file is written with: FormatPi, FormatPoo,
+	// FormatCodex, FormatOpencode or FormatOpencodeDB.
 	Format string
 	// Provider is the id the credential is stored under.
 	Provider string
@@ -414,9 +446,16 @@ type Status struct {
 //
 // The entry both files spell the same way is not the format's business: an
 // entry is decoded and encoded once, for both.
+//
+// neverWritten says whether the shape is one poo reads and never writes
+// back: the stores another tool owns and keeps alive. A refresh writes the
+// shape it read back, so a trade against one is refused before the token is
+// spent — and every format answers, so a new one cannot forget to.
 type format interface {
 	// name is the shape's own name, for a report to say which file it read.
 	name() string
+	// neverWritten reports whether the shape is one poo never writes back.
+	neverWritten() bool
 	// credentials returns the credentials the file's object holds, or what is
 	// wrong with the object.
 	credentials(top map[string]json.RawMessage) (map[string]json.RawMessage, error)
@@ -559,21 +598,28 @@ func (c Credentials) oauthToken(p Provider, stored credential) (Token, error) {
 // The read holds the lock even though nothing is written: the owner of the
 // file writes in place, and a read in that window would see a truncated file.
 // The lock is the owner's own, so the wait is the owner finishing its write,
-// not a trade poo could make. The credential is used until its access token
-// has expired, with no leeway — there is no refresh to front-run, and a token
-// the file holds is one to send. An expired one is the failure a caller
-// cannot get past on its own, reported as ErrReadOnly with the moment the
-// token stopped working.
+// not a trade poo could make. A SQLite document is the exception, and takes
+// no lock: its owner writes under the database's own locking. The credential
+// is used until its access token has expired, with no leeway — there is no
+// refresh to front-run, and a token the file holds is one to send. An expired
+// one is the failure a caller cannot get past on its own, reported as
+// ErrReadOnly with the moment the token stopped working.
 func (c Credentials) readOnlyToken(ctx context.Context, p Provider) (Token, error) {
 	// A file that is not there is not mid-write, and a lock guards nothing:
 	// the read answers no credential, the way every other path does, instead
 	// of a lock error about a directory that does not exist.
-	if _, err := os.Stat(c.Path); !errors.Is(err, fs.ErrNotExist) {
-		hold, err := acquire(ctx, c.Path, c.wait())
-		if err != nil {
-			return Token{}, err
+	//
+	// A SQLite document takes no lock at all: its owner writes under the
+	// database's own locking, so a lock directory beside it would be one
+	// poo's runs alone keep.
+	if !isSQLiteFile(c.Path) {
+		if _, err := os.Stat(c.Path); !errors.Is(err, fs.ErrNotExist) {
+			hold, err := acquire(ctx, c.Path, c.wait())
+			if err != nil {
+				return Token{}, err
+			}
+			defer hold.release()
 		}
-		defer hold.release()
 	}
 	stored, _, err := c.read(p)
 	if err != nil {
@@ -615,8 +661,8 @@ func (c Credentials) token(ctx context.Context, p Provider, force bool) (Token, 
 			// A file the format never writes back is refused before the trade, not
 			// after it: a trade the write cannot record would spend the refresh
 			// token and leave the file holding the spent one.
-			if _, isCodex := doc.format.(codexFormat); isCodex {
-				return Status{}, false, fmt.Errorf("%w: %s is the Codex CLI's auth.json, and poo does not refresh it: set auth_readonly to share the file, and let the CLI keep the credential alive", ErrForeignFile, doc.path)
+			if doc.format.neverWritten() {
+				return Status{}, false, fmt.Errorf("%w: %s is the %s credential store, and poo does not refresh it: set auth_readonly to share it, and let the tool that owns it keep the credential alive", ErrForeignFile, doc.path, doc.format.name())
 			}
 			refreshed, err := c.trade(ctx, p, stored)
 			if err != nil {
@@ -656,7 +702,7 @@ func (c Credentials) Status(p Provider) (Status, error) {
 	return c.status(doc, p, stored), nil
 }
 
-// Entries reads an auth file of either shape and encoding and returns the
+// Entries reads an auth file of any shape and encoding and returns the
 // credentials it holds, by provider id, as the bytes each entry carries.
 //
 // It is the reader for a caller that reads the file and is not the store: the
@@ -664,6 +710,13 @@ func (c Credentials) Status(p Provider) (Status, error) {
 // means one answer for which shape and which encoding the file is written with. A
 // file that is not there holds no credentials.
 func Entries(path string) (map[string]json.RawMessage, error) {
+	if isSQLiteFile(path) {
+		doc, err := opencodeDBDocument(path)
+		if err != nil {
+			return nil, err
+		}
+		return doc.entries, nil
+	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -697,9 +750,13 @@ func (c Credentials) read(p Provider) (credential, document, error) {
 // load reads the file and parses it with the shape it is written with.
 //
 // A file that is not there is a file without credentials, the way pi reads one,
-// and it is read as poo's own shape: that is the file poo creates.
+// and it is read as poo's own shape: that is the file poo creates. A SQLite
+// database is read as opencode's store, whose credentials are rows.
 func (c Credentials) load() (document, error) {
 	doc := document{path: c.Path, entries: map[string]json.RawMessage{}}
+	if isSQLiteFile(c.Path) {
+		return opencodeDBDocument(c.Path)
+	}
 	data, err := os.ReadFile(c.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		doc.format = pooFormat{}
@@ -730,15 +787,19 @@ func documentOf(path string, data []byte) (document, error) {
 
 // shapeOf returns the shape a file's object is written with.
 //
-// The file itself says which one it is: poo's own names a version, and pi's
-// holds its providers at the top level. A file that says neither is pi's,
-// which is the shape with nothing to name.
+// The file itself says which one it is: poo's own names a version, the Codex
+// CLI's carries the tokens object the CLI writes, opencode's names a
+// credential of the kind opencode spells, and pi's is the shape with nothing
+// to name.
 func shapeOf(top map[string]json.RawMessage) format {
 	if _, ok := top[versionField]; ok {
 		return pooFormat{}
 	}
 	if claimsCodexShape(top) {
 		return codexFormat{}
+	}
+	if claimsOpencodeShape(top) {
+		return opencodeFormat{}
 	}
 	return piFormat{}
 }

@@ -519,13 +519,16 @@ func TestTheImportKeepsTheClientTheSourceRecords(t *testing.T) {
 	}
 }
 
-// TestTheAuthImportSaysWhenPisFileIsNotThere covers the refusal: a home with no pi
-// credential is nothing to copy, and the command says so instead of writing an empty file.
+// TestTheAuthImportSaysWhenPisFileIsNotThere covers the refusal: a home with no
+// pi or opencode credential is nothing to copy, and the command says so instead
+// of writing an empty file.
 func TestTheAuthImportSaysWhenPisFileIsNotThere(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("XDG_DATA_HOME", filepath.Join(home, "data"))
 	t.Setenv("HOME", home)
 	t.Setenv("APPDATA", home)
+	t.Setenv("OPENCODE_DB", "")
 	dir := t.TempDir()
 	target := filepath.Join(dir, "auth.json")
 	settings := authSettings(t, dir, target)
@@ -534,8 +537,8 @@ func TestTheAuthImportSaysWhenPisFileIsNotThere(t *testing.T) {
 	if code != usageExitCode {
 		t.Errorf("the exit code is %d, want %d", code, usageExitCode)
 	}
-	if !strings.Contains(stderr, "not found") {
-		t.Errorf("the failure is %q, want it to say pi's file was not found", stderr)
+	if !strings.Contains(stderr, "no pi or opencode credential file was found") {
+		t.Errorf("the failure is %q, want it to say no credential file was found", stderr)
 	}
 	if _, err := os.Stat(target); err == nil {
 		t.Error("poo's credential file was written with nothing to copy")

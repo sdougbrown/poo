@@ -19,6 +19,10 @@ func (piFormat) credentials(top map[string]json.RawMessage) (map[string]json.Raw
 	return top, nil
 }
 
+// neverWritten is false: pi's file is the compat one, read and written back
+// as it was found.
+func (piFormat) neverWritten() bool { return false }
+
 // envelope returns the object to write. pi's file holds the credentials at its
 // top level, and nothing else.
 func (piFormat) envelope(entries map[string]json.RawMessage) (map[string]json.RawMessage, error) {
