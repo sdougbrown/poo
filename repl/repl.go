@@ -704,7 +704,7 @@ func (w *layoutStderr) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		w.l.write(filterRendered(w.held[:i+1]))
+		w.l.write(sanitize.Rendered(w.held[:i+1]))
 		w.held = w.held[i+1:]
 	}
 	return len(p), nil
@@ -717,7 +717,7 @@ func (w *layoutStderr) Flush() {
 	if w.held == "" {
 		return
 	}
-	w.l.write(filterRendered(w.held) + "\n")
+	w.l.write(sanitize.Rendered(w.held) + "\n")
 	w.held = ""
 }
 

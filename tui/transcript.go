@@ -2,11 +2,15 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // The kinds of block a transcript holds.
@@ -37,6 +41,23 @@ type block struct {
 	summary string
 	// outcome is a tool result's outcome.
 	outcome string
+	// laid is the block as the transcript last laid it out.
+	laid layout
+}
+
+// layout is a block's rows at one width, kept so that a frame that changed
+// nothing about the block lays nothing out again.
+type layout struct {
+	// width and size are the width the rows were laid out at and the length
+	// of the text they came from. A width of zero is a block never laid out.
+	width, size int
+	// rows are the block's rows, styled.
+	rows []string
+	// done is how much of a reply's source is committed: the paragraphs it
+	// finished, rendered once into committed. Only the block after them
+	// renders again as deltas land.
+	done      int
+	committed []string
 }
 
 // transcript is the conversation as the client shows it.
@@ -58,6 +79,8 @@ type transcript struct {
 	// The key is what makes the meeting safe: an item the history drew is not
 	// drawn again when its event lands behind it.
 	drawn map[string]bool
+	// md renders the replies' markdown.
+	md markdownRenderer
 }
 
 // user adds a line the person sent.
@@ -137,36 +160,149 @@ func (t *transcript) lastReply() (string, bool) {
 	return "", false
 }
 
-// plain renders the transcript as unstyled lines, sanitized.
-//
-// The viewport wraps them to its own width, so nothing here measures the
-// terminal: a wrapped line is the viewport's, not the transcript's.
-func (t *transcript) plain() []string {
-	var lines []string
-	for _, block := range t.blocks {
-		lines = append(lines, blockPlain(block)...)
+// setTheme paints the replies in a theme's colors, and reports whether that
+// changed them. A theme that changes them lays every block out again.
+func (t *transcript) setTheme(theme protocol.Theme) bool {
+	if !t.md.setTheme(theme) {
+		return false
 	}
-	return lines
+	for i := range t.blocks {
+		t.blocks[i].laid = layout{}
+	}
+	return true
 }
 
-// styled renders the transcript with the client's own styles.
-func (t *transcript) styled() []string {
+// lines lays the transcript out at a width: the replies as rendered markdown,
+// every other block as the plain lines it draws, each broken at its spaces to
+// fit.
+//
+// The transcript wraps its own rows because a reply's markdown wraps where
+// glamour lays it out, so the width is the transcript's to know. A block keeps
+// its rows until its text or the width changes: a resize lays every block out
+// again, and a delta lays out only the reply it extends.
+func (t *transcript) lines(width int) []string {
 	var lines []string
-	for _, block := range t.blocks {
-		plain := blockPlain(block)
-		if len(plain) == 0 {
+	for i := range t.blocks {
+		rows := t.blockRows(&t.blocks[i], width)
+		if len(rows) == 0 {
 			continue
 		}
-		style := blockStyle(block.kind)
-		for _, line := range plain {
-			lines = append(lines, style.Render(line))
-		}
+		lines = append(lines, rows...)
 		lines = append(lines, "")
 	}
 	return trimTrailingBlank(lines)
 }
 
-// blockPlain is one block's lines with the markers it draws, sanitized.
+// blockRows is a block's rows at a width, laid out again only when the
+// block's text or the width changed.
+func (t *transcript) blockRows(block *block, width int) []string {
+	if block.laid.width == width && block.laid.size == len(block.text) {
+		return block.laid.rows
+	}
+	var rows []string
+	if block.kind == blockAssistant {
+		rows = t.reply(block, width)
+	} else {
+		style, hang := blockStyle(block.kind), blockHang(block.kind)
+		for _, line := range blockPlain(*block) {
+			for _, row := range wrapRow(line, width, hang) {
+				rows = append(rows, style.Render(row))
+			}
+		}
+	}
+	block.laid.width, block.laid.size, block.laid.rows = width, len(block.text), rows
+	return rows
+}
+
+// reply lays a reply out as rendered markdown.
+//
+// The paragraphs a streaming reply finished render once and stay rendered;
+// the block after them renders again with each delta. A delta costs the block
+// still being written, not the reply so far. A width change renders the
+// committed paragraphs again, whole, at the new width.
+func (t *transcript) reply(block *block, width int) []string {
+	laid := &block.laid
+	if laid.width != width {
+		laid.committed = nil
+		if laid.done > 0 {
+			laid.committed = t.markdown(block.text[:laid.done], width)
+		}
+	}
+	if done, _ := markdown.SplitStream(block.text[laid.done:]); done != "" {
+		laid.committed = joinBlocks(laid.committed, t.markdown(done, width))
+		laid.done += len(done)
+	}
+	return joinBlocks(laid.committed, t.markdown(block.text[laid.done:], width))
+}
+
+// markdown renders a reply's source at a width. A source the renderer refused
+// is still the model's words: they draw as plain text, sanitized, rather than
+// not at all.
+//
+// A row glamour could not break — a line of code, a long URL — wraps where it
+// must, under its own indent, so every row fits the width.
+func (t *transcript) markdown(source string, width int) []string {
+	rows, ok := t.md.lines(source, width)
+	if !ok {
+		// The fallback takes the same pre-pass the rendered path does:
+		// one sanitizer, and a control reference reads as a replacement
+		// character on every door.
+		text := sanitize.Markdown(source)
+		if text == "" {
+			return nil
+		}
+		rows = strings.Split(text, "\n")
+	}
+	var fitted []string
+	for _, row := range rows {
+		plain := ansi.Strip(row)
+		indent := len(plain) - len(strings.TrimLeft(plain, " "))
+		fitted = append(fitted, wrapRow(row, width, indent)...)
+	}
+	return fitted
+}
+
+// joinBlocks puts two runs of rendered blocks one above the other, with the
+// blank row glamour leaves between blocks.
+func joinBlocks(above, below []string) []string {
+	switch {
+	case len(above) == 0:
+		return below
+	case len(below) == 0:
+		return above
+	}
+	return slices.Concat(above, []string{""}, below)
+}
+
+// wrapRow breaks a row wider than the width at its spaces, and indents the rows
+// it continues on by the hang, so a wrapped line stays clear of the marker it
+// started under. A word wider than the width breaks where it must. The wrap is
+// the shared one both front doors use.
+func wrapRow(row string, width, hang int) []string {
+	return markdown.Wrap(row, width, hang)
+}
+
+// blockMarker is the prefix a kind's first line draws, and the width its
+// wrapped rows continue under: one spelling, so a marker edit moves the hang
+// with it.
+func blockMarker(kind blockKind) string {
+	switch kind {
+	case blockTool:
+		return "  ⏺ "
+	case blockNotice:
+		return "· "
+	}
+	return "❯ "
+}
+
+// blockHang is the columns a kind's marker takes, where its wrapped rows
+// continue.
+func blockHang(kind blockKind) int {
+	return ansi.StringWidth(blockMarker(kind))
+}
+
+// blockPlain is the lines a block other than a reply draws, with its markers,
+// sanitized.
 func blockPlain(block block) []string {
 	switch block.kind {
 	case blockUser:
@@ -174,21 +310,15 @@ func blockPlain(block block) []string {
 		if text == "" {
 			return nil
 		}
-		out := strings.Split("❯ "+text, "\n")
+		out := strings.Split(blockMarker(blockUser)+text, "\n")
 		for i := 1; i < len(out); i++ {
-			out[i] = "  " + out[i]
+			out[i] = strings.Repeat(" ", blockHang(blockUser)) + out[i]
 		}
 		return out
-	case blockAssistant:
-		text := sanitize.Text(block.text)
-		if text == "" {
-			return nil
-		}
-		return strings.Split(text, "\n")
 	case blockTool:
 		tool := sanitize.Line(block.tool)
 		if block.outcome == "" {
-			return []string{strings.TrimRight("  ⏺ "+tool+" "+sanitize.Line(block.summary), " ")}
+			return []string{strings.TrimRight(blockMarker(blockTool)+tool+" "+sanitize.Line(block.summary), " ")}
 		}
 		head := strings.TrimRight("  ⚑ "+tool+" "+sanitize.Line(block.outcome), " ")
 		text := sanitize.Text(block.text)
@@ -207,7 +337,7 @@ func blockPlain(block block) []string {
 		}
 		out := strings.Split(text, "\n")
 		for i := range out {
-			out[i] = "· " + out[i]
+			out[i] = blockMarker(blockNotice) + out[i]
 		}
 		return out
 	}

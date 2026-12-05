@@ -199,7 +199,7 @@ func screen(m *model) []string {
 
 // screenText is the frame with the styles stripped.
 func screenText(m *model) string {
-	return strings.Join(screen(m), "\n")
+	return ansi.Strip(strings.Join(screen(m), "\n"))
 }
 
 // baseState is a live state with the collections a rendering state carries.

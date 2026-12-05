@@ -219,17 +219,11 @@ func (r *slotRenderer) color(value protocol.Color) (color.Color, bool) {
 		return nil, false
 	}
 	if name, ok := value.Token(); ok {
-		themeToken, known := r.theme[name]
+		text, known := tokenColor(r.theme, name)
 		if !known {
 			return nil, false
 		}
-		if themeToken.Index != nil {
-			return lipgloss.Color(indexString(*themeToken.Index)), true
-		}
-		if themeToken.RGB != "" {
-			return lipgloss.Color(themeToken.RGB), true
-		}
-		return nil, false
+		return lipgloss.Color(text), true
 	}
 	if index, ok := value.Index(); ok {
 		return lipgloss.Color(indexString(index)), true

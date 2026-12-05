@@ -688,6 +688,9 @@ func (m *model) applyView(update protocol.ViewUpdate) {
 	m.view.seen = true
 	m.view.generation, m.view.rev = update.View, update.Rev
 	m.renderer.setTheme(m.view.theme)
+	if m.transcript.setTheme(m.view.theme) {
+		m.refreshViewport()
+	}
 	if update.State != nil {
 		m.applyViewState(update.State)
 	}
@@ -772,7 +775,7 @@ func (m *model) fail(message string) {
 func (m *model) refreshViewport() {
 	m.viewport.SetWidth(m.width)
 	m.viewport.SetHeight(m.bodyHeight())
-	m.viewport.SetContent(strings.Join(m.transcript.styled(), "\n"))
+	m.viewport.SetContent(strings.Join(m.transcript.lines(m.width), "\n"))
 	m.viewport.GotoBottom()
 }
 

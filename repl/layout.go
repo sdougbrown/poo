@@ -11,7 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 
-	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/markdown"
 )
 
 // The cursor and screen controls the layout emits. They are standard
@@ -244,11 +244,7 @@ func (l *layout) write(s string) {
 // no boundary to break at, so the wrap leaves it whole and the hard
 // pass splits it, keeping every byte visible.
 func wrapRows(text string, width int) []string {
-	if width <= 0 {
-		return []string{text}
-	}
-	words := ansi.Wordwrap(sanitize.ExpandTabs(text), width, "")
-	return strings.Split(ansi.Hardwrap(words, width, true), "\n")
+	return markdown.Wrap(text, width, 0)
 }
 
 // textRows lays one transcript text out in rows. Each line wraps at the

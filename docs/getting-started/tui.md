@@ -23,6 +23,8 @@ While a run works, a spinner turns in place of the editor's `❯` mark. The clie
 
 The transcript is the client's own. It streams the run's assistant text as it arrives, and draws each tool call with its result below it. A resumed session's history is paged in before the editor takes a line. The conversation you left sits above the prompt you are about to write.
 
+Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines and tool output stay plain text. The transcript wraps to the terminal's width, and a resize wraps every block again.
+
 ## Keys
 
 | Key | Behavior |
