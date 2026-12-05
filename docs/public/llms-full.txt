@@ -786,6 +786,7 @@ The table below shows what poo sends for each combination of `reasoning.chat` (o
 | Backend / API | `mode` | `param` | Wire JSON sent |
 | :--- | :--- | :--- | :--- |
 | OpenAI-compatible Chat Completions | `effort` | `reasoning_effort` | `{"reasoning_effort": "medium"}` |
+| Ollama (model reports the `thinking` capability, no `enable_thinking` template) | `effort` | `reasoning_effort` | `{"reasoning_effort": "none"}` |
 | OpenAI Responses / Codex (`api: responses`) | `effort` | `reasoning_effort` | `{"reasoning": {"effort": "medium", "summary": "auto"}}` |
 | Local servers (llama.cpp, vLLM, SGLang) | `toggle` | `chat_template_kwargs.enable_thinking` | `{"chat_template_kwargs": {"enable_thinking": true}}` |
 | Anthropic Messages (adaptive effort) | `effort` | `output_config.effort` | `{"output_config": {"effort": "high"}, "thinking": {"type": "adaptive"}}` |
