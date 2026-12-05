@@ -43,14 +43,45 @@ jobs:
       - name: Prompt lint
         run: ./scripts/lint-prompts.sh
 
-      - name: Test
-        run: go test -race ./...
-
       - name: Conformance
         run: go test -race -v -run TestTheBinary ./cmd/poo/
 
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+
+  go-test:
+    name: Go test (race, shard ${{ matrix.shard }} of ${{ strategy.job-total }})
+    strategy:
+      # One runner per shard of the package list (scripts/go-shard.sh deals
+      # go list round-robin, so the shards are disjoint and together run every
+      # package). fail-fast stays off so one shard's failure does not hide the
+      # others' results.
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      GO_TEST_SHARDS: 4
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # The sandbox needs unprivileged user namespaces. Ubuntu 24.04
+          # restricts them for unprivileged binaries, and the knob is
+          # absent on the kernels that do not.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+
+      - name: Test
+        run: go test -race $(./scripts/go-shard.sh ${{ matrix.shard }} $GO_TEST_SHARDS)
 
   macos-settings:
     name: macOS settings discovery
