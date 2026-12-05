@@ -379,6 +379,98 @@ func TestEnterSteersThroughTheHost(t *testing.T) {
 	}
 }
 
+// TestTheSpinnerTurnsWhileARunWorks covers the run's activity: once a working
+// run's state lands, the editor's mark turns on the client's own ticks, with
+// no revision between frames, and the tick that finds the run over stops it
+// and puts the prompt's mark back. Each mode receives its state its own way.
+func TestTheSpinnerTurnsWhileARunWorks(t *testing.T) {
+	working := func(state *protocol.LiveState) { state.Run = &protocol.LiveRun{ID: "r1", Phase: "active"} }
+	settled := func(state *protocol.LiveState) { state.Run = nil }
+	for _, mode := range []struct {
+		name string
+		// open opens a model on a working run and returns the command the
+		// run's state asked for, and a func that lands the run's end.
+		open func(t *testing.T) (m *model, start tea.Cmd, end func())
+	}{
+		{
+			name: "hostless",
+			open: func(t *testing.T) (*model, tea.Cmd, func()) {
+				server := &fakeServer{t: t}
+				m, _ := openTestModel(t, server, nil)
+				size(t, m, 80, 24)
+				server.publish(working)
+				return m, feed(m, m.pullCmd()()), func() {
+					server.publish(settled)
+					feed(m, m.pullCmd()())
+				}
+			},
+		},
+		{
+			name: "host",
+			open: func(t *testing.T) (*model, tea.Cmd, func()) {
+				state := baseState("s1")
+				working(&state)
+				server := &fakeServer{t: t, host: true, state: state, snapshot: hostSnapshot(state, nil)}
+				m, sess := openTestModel(t, server, nil)
+				return m, feed(m, feed(m, tea.WindowSizeMsg{Width: 80, Height: 24})()), func() {
+					settled(&state)
+					raw, _ := json.Marshal(client.State{LiveState: state})
+					server.pushView(protocol.ViewUpdate{SessionID: sess.info.SessionID, View: 1, Rev: 2, State: raw})
+					select {
+					case <-sess.conn.ViewReady():
+					case <-time.After(5 * time.Second):
+						t.Fatal("the update never reached the connection")
+					}
+					feed(m, viewWakeMsg{})
+				}
+			},
+		},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			m, start, end := mode.open(t)
+			if start == nil {
+				t.Fatal("a working run started no spinner")
+			}
+			mark := func() string {
+				for _, line := range screen(m) {
+					if text := ansi.Strip(line); strings.Contains(text, "sk for something") {
+						return strings.Fields(text)[0]
+					}
+				}
+				t.Fatalf("the frame has no editor:\n%s", screenText(m))
+				return ""
+			}
+
+			msg := start()
+			frames := []string{mark()}
+			for range 3 {
+				next := feed(m, msg)
+				if next == nil {
+					t.Fatal("the spinner stopped while the run works")
+				}
+				frames = append(frames, mark())
+				msg = next()
+			}
+			for i, frame := range frames {
+				if frame == strings.TrimSpace(promptMark) {
+					t.Errorf("frame %d is the idle mark: %q", i, frames)
+				}
+				if i > 0 && frame == frames[i-1] {
+					t.Errorf("frames %d and %d are the same glyph: %q", i-1, i, frames)
+				}
+			}
+
+			end()
+			if got := mark(); got != strings.TrimSpace(promptMark) {
+				t.Errorf("with the run over the mark is %q, want the prompt's", got)
+			}
+			if next := feed(m, msg); next != nil {
+				t.Error("the tick after the run ended asked for another")
+			}
+		})
+	}
+}
+
 // TestTheViewResizeFollowsTheTerminal covers the size the host is told: the
 // first size opens the view, and a later one resizes it once.
 func TestTheViewResizeFollowsTheTerminal(t *testing.T) {

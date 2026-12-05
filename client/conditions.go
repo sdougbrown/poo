@@ -47,7 +47,7 @@ const ConditionAskOutstanding = "ask_outstanding"
 // still says what the session is doing, and a client that cannot see the calls
 // and jobs rows does not offer to move one.
 func Conditions(state State) map[string]any {
-	runActive := state.Run != nil && state.Run.Phase == runPhaseActive
+	runActive := RunActive(state)
 	entry, listed := state.Catalog[state.Model.Chat]
 	mode, levelList := reasoningOf(state, entry, listed)
 	return map[string]any{
@@ -78,6 +78,12 @@ func Conditions(state State) map[string]any {
 		// fall back to.
 		"reasoning_levels": levels(levelList),
 	}
+}
+
+// RunActive reports whether a run is under way: the run a steer and a cancel
+// aim at, and the work an interface shows as in progress.
+func RunActive(state State) bool {
+	return state.Run != nil && state.Run.Phase == runPhaseActive
 }
 
 // reasoningOf names how the chat model's reasoning is controlled, from the

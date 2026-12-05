@@ -19,6 +19,8 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
 
+While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
+
 The transcript is the client's own. It streams the run's assistant text as it arrives, and draws each tool call with its result below it. A resumed session's history is paged in before the editor takes a line. The conversation you left sits above the prompt you are about to write.
 
 ## Keys

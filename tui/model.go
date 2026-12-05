@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/spinner"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -86,6 +87,11 @@ type model struct {
 	transcript transcript
 	// editor is where the person writes.
 	editor *editor
+	// spinner turns in the editor's mark while a run works.
+	spinner spinner.Model
+	// spinning says a spinner tick is in flight, so a state change starts
+	// no second one.
+	spinning bool
 	// viewport scrolls the transcript.
 	viewport *viewport.Model
 	// renderer draws slots.
@@ -126,6 +132,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		engine:       intentEngine(),
 		transcript:   transcript{},
 		editor:       newEditor(),
+		spinner:      spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 		viewport:     &vp,
 		renderer:     newSlotRenderer(),
 		availability: map[string]protocol.Availability{},
@@ -155,7 +162,9 @@ func intentEngine() *client.IntentEvaluator {
 }
 
 // Init starts the connection read.
-func (m *model) Init() tea.Cmd { return tea.Batch(m.waitCmd(), m.term.startup("poo")) }
+func (m *model) Init() tea.Cmd {
+	return tea.Batch(m.waitCmd(), m.term.startup("poo"), m.animate())
+}
 
 // Update handles one message.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -197,7 +206,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(m.waitCmd(), m.pullCmd())
 	case viewWakeMsg:
 		m.takeView()
-		return m, m.waitCmd()
+		return m, tea.Batch(m.waitCmd(), m.animate())
 	case stateMsg:
 		if msg.err != nil {
 			// A pull that found nothing newer is the wake that covered a
@@ -208,14 +217,24 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.applyState(msg.state)
-		return m, nil
+		return m, m.animate()
 	case viewOpenMsg:
 		if msg.err != nil {
 			m.fail("the view could not be opened: " + msg.err.Error())
 			return m, nil
 		}
 		m.applySnapshot(msg.snapshot)
-		return m, nil
+		return m, m.animate()
+	case spinner.TickMsg:
+		// A tick that finds the run over ends the chain; the next run
+		// starts its own.
+		if !client.RunActive(m.state) {
+			m.spinning = false
+			return m, nil
+		}
+		var cmd tea.Cmd
+		m.spinner, cmd = m.spinner.Update(msg)
+		return m, cmd
 	case callDoneMsg:
 		if msg.err != nil {
 			m.fail(msg.err.Error())
@@ -241,6 +260,19 @@ func (m *model) View() tea.View {
 		view.MouseMode = tea.MouseModeCellMotion
 	}
 	return view
+}
+
+// animate starts the spinner when a run works and no tick is in flight.
+//
+// The ticks are the client's own, so the spinner turns between state
+// revisions: a run whose state is quiet while the model thinks still reads
+// as working.
+func (m *model) animate() tea.Cmd {
+	if m.spinning || !client.RunActive(m.state) {
+		return nil
+	}
+	m.spinning = true
+	return m.spinner.Tick
 }
 
 // resize applies the terminal's size, and tells a host about it once the view
@@ -775,6 +807,10 @@ func (m *model) aboveLines() []string {
 // render draws the whole interface.
 func (m *model) render() string {
 	m.renderer.width = m.width
+	m.editor.mark = promptMark
+	if client.RunActive(m.state) {
+		m.editor.mark = m.spinner.View() + " "
+	}
 	m.viewport.SetWidth(m.width)
 	m.viewport.SetHeight(m.bodyHeight())
 
