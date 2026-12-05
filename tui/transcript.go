@@ -282,13 +282,23 @@ func wrapRow(row string, width, hang int) []string {
 	return markdown.Wrap(row, width, hang)
 }
 
+// blockMarker is the prefix a kind's first line draws, and the width its
+// wrapped rows continue under: one spelling, so a marker edit moves the hang
+// with it.
+func blockMarker(kind blockKind) string {
+	switch kind {
+	case blockTool:
+		return "  ⏺ "
+	case blockNotice:
+		return "· "
+	}
+	return "❯ "
+}
+
 // blockHang is the columns a kind's marker takes, where its wrapped rows
 // continue.
 func blockHang(kind blockKind) int {
-	if kind == blockTool {
-		return 4
-	}
-	return 2
+	return ansi.StringWidth(blockMarker(kind))
 }
 
 // blockPlain is the lines a block other than a reply draws, with its markers,
@@ -300,15 +310,15 @@ func blockPlain(block block) []string {
 		if text == "" {
 			return nil
 		}
-		out := strings.Split("❯ "+text, "\n")
+		out := strings.Split(blockMarker(blockUser)+text, "\n")
 		for i := 1; i < len(out); i++ {
-			out[i] = "  " + out[i]
+			out[i] = strings.Repeat(" ", blockHang(blockUser)) + out[i]
 		}
 		return out
 	case blockTool:
 		tool := sanitize.Line(block.tool)
 		if block.outcome == "" {
-			return []string{strings.TrimRight("  ⏺ "+tool+" "+sanitize.Line(block.summary), " ")}
+			return []string{strings.TrimRight(blockMarker(blockTool)+tool+" "+sanitize.Line(block.summary), " ")}
 		}
 		head := strings.TrimRight("  ⚑ "+tool+" "+sanitize.Line(block.outcome), " ")
 		text := sanitize.Text(block.text)
@@ -327,7 +337,7 @@ func blockPlain(block block) []string {
 		}
 		out := strings.Split(text, "\n")
 		for i := range out {
-			out[i] = "· " + out[i]
+			out[i] = blockMarker(blockNotice) + out[i]
 		}
 		return out
 	}

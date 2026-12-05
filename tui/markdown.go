@@ -88,9 +88,9 @@ func (md *markdownRenderer) glamour(source string, width int) (string, error) {
 		if md.tokens == nil {
 			md.tokens = baseTheme().Tokens
 		}
-		// The 256-color palette is the floor the interface draws to; the
-		// run loop brings a color down further for a terminal that has
-		// fewer.
+		// The 256-color palette is the floor the interface draws to:
+		// glamour bakes its SGR strings in it, and the terminal that has
+		// fewer paints what it can of the same picture.
 		tr, err := glamour.NewTermRenderer(
 			glamour.WithStyles(themedStyle(md.tokens)),
 			glamour.WithWordWrap(width),
