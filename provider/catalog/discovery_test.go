@@ -835,6 +835,45 @@ func TestTheOllamaProbeReadsTheThinkingCapability(t *testing.T) {
 	}
 }
 
+// TestTheShowWithoutTheThinkingCapabilityControlsNothing covers the fall-
+// through the capability branch guards: a model whose template is empty and
+// whose capabilities name no thinking arrives with no reasoning control, the
+// answer the probe gave before the capability was read.
+func TestTheShowWithoutTheThinkingCapabilityControlsNothing(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/show", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"template":     "",
+			"model_info":   map[string]any{"gemma3.context_length": 131072},
+			"capabilities": []string{"completion", "tools"},
+		})
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	c := catalog.New(catalog.Options{
+		Settings: catalog.Settings{
+			Endpoints: map[string]catalog.EndpointSettings{
+				"cloud": {Endpoint: server.URL},
+			},
+			Models: map[string]catalog.ModelSettings{
+				"deepseek": {Endpoint: "cloud", ModelID: "deepseek-v4.1-flash"},
+			},
+		},
+		StateDir: t.TempDir(),
+	})
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatalf("the refresh: %v", err)
+	}
+	info, err := c.Resolve("deepseek")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Reasoning.Mode != "" {
+		t.Errorf("the reasoning control is %q, want none", info.Reasoning.Mode)
+	}
+}
+
 // TestTheTemplateControlsTheThinkingOverTheCapability covers a model that
 // both names the thinking in its capabilities and carries a template with
 // the enable_thinking switch: the template's own answer is the control the

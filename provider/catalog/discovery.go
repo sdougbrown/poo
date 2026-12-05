@@ -712,8 +712,8 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 				} else if hasCapability(show.Capabilities, "thinking") {
 					// The capability names a model that thinks. The OpenAI-
 					// compatible wire controls the thinking with the effort
-					// parameter, and the off word is none: the endpoint does
-					// not read the chat template's enable_thinking switch.
+					// parameter. Its off word is none: the endpoint does not
+					// read the chat template's enable_thinking switch.
 					model.Reasoning = &poo.ReasoningControl{
 						Mode:  poo.ReasoningEffort,
 						Param: poo.ReasoningPathEffort,
