@@ -168,11 +168,21 @@ func (s *Session) resumeGate(run *runState, plan *ContinuationPlan) []candidate 
 	// carries the view without it. Every other phase the gate serves is
 	// the run's next request, so the transition table is read from the
 	// requesting state, which is where the resumption installed the run.
-	if plan.Phase == StateStreaming {
-		s.transition(StateStreaming)
-	} else {
-		s.transition(StateRequesting)
+	s.raceHook("resume-gate")
+	// A run that was finalized while the resumption was scheduled starts
+	// no stream: the session's state belongs to the run that replaced
+	// it, so moving it here would describe that run as streaming. The
+	// check and the move are one step, because the finalization can
+	// begin between them.
+	s.mu.Lock()
+	if !run.finalizing && !run.committed {
+		if plan.Phase == StateStreaming {
+			s.transitionLocked(nil, StateStreaming)
+		} else {
+			s.transitionLocked(nil, StateRequesting)
+		}
 	}
+	s.mu.Unlock()
 	// The inputs a crash left queued are the user's messages, so they
 	// reach the model before its next request. A follow-up waits for a
 	// natural stop, which is what it was accepted for.

@@ -1370,3 +1370,65 @@ func TestASecondRunDoesNotRepeatTheSystemPrompt(t *testing.T) {
 		t.Errorf("the log holds %d system message records, want 1", systems)
 	}
 }
+
+// TestASettledRunsStreamDoesNotDescribeTheNextRun covers the move a
+// cancel and a wake can race: the request's stream opens, another
+// goroutine finalizes the run, and a new run is executing before the
+// settled run's goroutine moves the session. The move must not land on
+// the new run's state, which would read as executing -> streaming.
+func TestASettledRunsStreamDoesNotDescribeTheNextRun(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{text: "the answer"},
+		{calls: []poo.ToolCall{{CallID: "call_1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
+		{text: "done"},
+	})
+	tool := &echoTool{result: "echoed"}
+	executing := make(chan struct{})
+	toolRelease := make(chan struct{})
+	var calls int
+	tool.call = func(ctx context.Context) (poo.ToolResult, error) {
+		calls++
+		if calls == 1 {
+			// The second run is stably executing while its call runs.
+			close(executing)
+			<-toolRelease
+		}
+		return poo.ToolResult{Text: "echoed"}, nil
+	}
+	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{BeforeRequestStream: func() {
+		var first bool
+		once.Do(func() {
+			first = true
+			close(reached)
+		})
+		if first {
+			<-release
+		}
+	}})
+	defer restore()
+
+	go func() { _, _ = s.Prompt(context.Background(), "first") }()
+	<-reached
+	// The run is settled from another goroutine while its own request is
+	// in flight, and the next run reaches executing before the settled
+	// run's goroutine moves the session.
+	go func() { s.Cancel("cancel:test") }()
+	waitFor(t, "the first run to settle", func() bool { return s.State() == poo.StateSettled })
+	go func() { _, _ = s.Prompt(context.Background(), "second") }()
+	<-executing
+	close(release)
+	close(toolRelease)
+	s.Wait(context.Background())
+
+	from := poo.StateIdle
+	for _, to := range s.Transitions() {
+		if !poo.IsLegal(from, to) {
+			t.Errorf("the session moved %s -> %s, which the table does not list", from, to)
+		}
+		from = to
+	}
+}
