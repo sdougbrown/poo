@@ -600,19 +600,6 @@ func TestTheReasoningCycleOnAModelWithNoLevels(t *testing.T) {
 	}
 }
 
-// TestThePaletteKeySaysItIsNotBuiltYet covers ctrl+p before the palette's
-// overlay exists: the binding is honest about why nothing opens instead of
-// being consumed in silence.
-func TestThePaletteKeySaysItIsNotBuiltYet(t *testing.T) {
-	server := &fakeServer{t: t}
-	m, _ := openTestModel(t, server, nil)
-
-	m.local("local.open_palette")
-	if frame := screenText(m); !strings.Contains(frame, "palette is not built yet") {
-		t.Errorf("the palette key drew no notice:\n%s", frame)
-	}
-}
-
 // TestAServersDiagnosticDrawsAsARow covers the writer the server's stderr
 // lands in: a partial line waits for its newline, a line that lands before
 // the interface runs waits for it, and the text the server wrote is
