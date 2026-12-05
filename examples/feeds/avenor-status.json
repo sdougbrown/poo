@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "feeds": {
+    "avenor-status": {
+      "description": "Avenor runs bound to this session, for the footer.",
+      "command": ["avenor", "feed", "status"],
+      "kind": "state",
+      "target": "view",
+      "env": {
+        "AVENOR_BIND_HOST": "poo",
+        "AVENOR_BIND_SESSION": "session:id"
+      },
+      "restart": true
+    }
+  }
+}
