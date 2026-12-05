@@ -9,6 +9,18 @@ permissions:
 jobs:
   go:
     name: Go
+    strategy:
+      # The conformance suite is ~2 minutes; each entry is one slow protocol
+      # test (the three that dominate) or the quick MCP pair, so the split is
+      # by duration, not test count.
+      # fail-fast stays off so one group's failure does not hide the other.
+      fail-fast: false
+      matrix:
+        include:
+          - { shard: protocol, run: '^TestTheBinarySpeaksTheProtocol$' }
+          - { shard: extension, run: '^TestTheBinaryWithTheExtensionSpeaksTheProtocol$' }
+          - { shard: search-profile, run: '^TestTheBinarySpeaksTheProtocolWithTheSearchProfile$' }
+          - { shard: mcp, run: '^TestTheBinary(LinksTheMCPCallTheServersNeed|FindsAndCallsAnMCPTool)$' }
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -43,8 +55,8 @@ jobs:
       - name: Prompt lint
         run: ./scripts/lint-prompts.sh
 
-      - name: Conformance
-        run: go test -race -v -run TestTheBinary ./cmd/poo/
+      - name: Conformance (shard ${{ matrix.shard }})
+        run: go test -race -v -run '${{ matrix.run }}' ./cmd/poo/
 
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
