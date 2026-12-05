@@ -366,8 +366,6 @@ func TestAOnceSubscriptionCanBeArmedAgain(t *testing.T) {
 	tr := scripted([]fakeResponse{
 		{calls: []poo.ToolCall{subscribeWithEndCall("c1", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
 		{text: "the answer"},
-		{calls: []poo.ToolCall{subscribeWithEndCall("c2", "git-feedback", gitFeedbackScope(), map[string]any{"once": true})}},
-		{text: "the answer"},
 	})
 	sink := &recordingSink{}
 	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
@@ -377,21 +375,17 @@ func TestAOnceSubscriptionCanBeArmedAgain(t *testing.T) {
 	runSession(t, s, "tell me once")
 	waitRecords(t, sink, "input.delivered", 1)
 	waitRecords(t, sink, "feed.ended", 1)
-	// The input may have woken a run of its own, so the session settles
-	// again before the second call.
-	waitFor(t, "the session to settle", func() bool { return s.State() == poo.StateSettled })
 
 	// The second call repeats the subscription, and reaches a stopped
-	// instance rather than one that is still stopping.
-	runSession(t, s, "check in again")
+	// instance rather than one that is still stopping. It is made
+	// directly: the once input wakes a run of its own, and every run
+	// reads the one scripted turn list, so a model-run call could be
+	// served the woken run's answer instead of the subscribe turn.
+	_, started, err := poo.SubscribeFeedWithEnd(s, "git-feedback", gitFeedbackScope(), true, "")
+	if err != nil || !started {
+		t.Fatalf("the repeated call reports started=%v err=%v, want it to start the instance", started, err)
+	}
 	waitRecords(t, sink, "feed.started", 2)
-	results := waitSubscribeResults(t, sink, 2)
-	if len(results) != 2 || results[1].IsError {
-		t.Fatalf("the calls' results are %+v, want the two subscriptions", results)
-	}
-	if strings.Contains(results[1].Text, "already running") || !strings.Contains(results[1].Text, "is running") {
-		t.Errorf("the repeated call says %q, want it to report that it started the instance", results[1].Text)
-	}
 
 	// The second instance stops after its own first input, so the input
 	// arrives and the stop is recorded again.
