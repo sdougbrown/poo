@@ -46,6 +46,31 @@ func TestTextKeepsTheLines(t *testing.T) {
 	}
 }
 
+// TestExpandTabsAtCountsFromTheOffset covers the column-offset variant the
+// wrap reads: the count starts at the offset, a newline returns it there,
+// and the styling a rendered row carries passes through uncounted.
+func TestExpandTabsAtCountsFromTheOffset(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		at   int
+		want string
+	}{
+		{name: "a plain count from zero", in: "a\tb", at: 0, want: "a       b"},
+		{name: "a count from an offset", in: "\tb", at: 3, want: "     b"},
+		{name: "a newline returns to the offset", in: "1234567\tb\n\ta", at: 0, want: "1234567 b\n        a"},
+		{name: "styling has no width", in: "\x1b[31mab\x1b[0m\tc", at: 0, want: "\x1b[31mab\x1b[0m      c"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := ExpandTabsAt(c.in, c.at)
+			if got != c.want {
+				t.Errorf("ExpandTabsAt(%q, %d) is %q, want %q", c.in, c.at, got, c.want)
+			}
+		})
+	}
+}
+
 // TestMarkdownReplacesControlReferences covers the pre-pass a markdown source
 // takes: a reference naming a control becomes U+FFFD, one naming a printable
 // character stays, and a raw escape goes with the rest of the line's escapes.

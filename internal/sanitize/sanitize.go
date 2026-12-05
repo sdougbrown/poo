@@ -92,24 +92,41 @@ func Text(text string) string {
 // ExpandTabs puts the spaces a terminal's tab stops would, counting from
 // the start of the tab's own line.
 func ExpandTabs(text string) string {
+	return ExpandTabsAt(text, 0)
+}
+
+// ExpandTabsAt puts the spaces a terminal's tab stops would, counting from
+// the column at starts at, and from the start of the tab's own line — a
+// newline returns the count to at. The styling a rendered row carries has
+// no width, and passes through uncounted, so a tab beside styling aligns
+// beside the styling, not beside its bytes. It is the tab-stop rule both
+// front doors read.
+func ExpandTabsAt(text string, at int) string {
 	if !strings.ContainsRune(text, '\t') {
 		return text
 	}
-	var b strings.Builder
-	col := 0
-	for _, r := range text {
-		switch r {
-		case '\n':
-			b.WriteRune(r)
-			col = 0
-		case '\t':
-			n := 8 - col%8
-			b.WriteString(strings.Repeat(" ", n))
-			col += n
-		default:
-			b.WriteRune(r)
-			col += ansi.StringWidth(string(r))
-		}
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = expandTabs(line, at)
 	}
-	return b.String()
+	return strings.Join(lines, "\n")
+}
+
+// expandTabs puts one line's tabs at their stops, counting from the column
+// at starts at.
+func expandTabs(line string, at int) string {
+	var b strings.Builder
+	rest := line
+	for {
+		i := strings.IndexByte(rest, '\t')
+		if i < 0 {
+			b.WriteString(rest)
+			return b.String()
+		}
+		b.WriteString(rest[:i])
+		w := at + ansi.StringWidth(rest[:i])
+		b.WriteString(strings.Repeat(" ", 8-w%8))
+		at = w + 8 - w%8
+		rest = rest[i+1:]
+	}
 }
