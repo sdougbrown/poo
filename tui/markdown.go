@@ -126,8 +126,9 @@ func themedStyle(tokens map[string]protocol.ThemeToken) gansi.StyleConfig {
 }
 
 // tokenColor is a theme token's color the way glamour reads one: the palette
-// index when the token has one, as the slot renderer prefers, and its RGB
-// otherwise.
+// index when the token has one, its RGB otherwise. The slot renderer reads
+// the same precedence through this helper, so the two renderers cannot paint
+// a token differently.
 func tokenColor(tokens map[string]protocol.ThemeToken, name string) (string, bool) {
 	token, ok := tokens[name]
 	switch {

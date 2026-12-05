@@ -244,7 +244,10 @@ func (t *transcript) reply(block *block, width int) []string {
 func (t *transcript) markdown(source string, width int) []string {
 	rows, ok := t.md.lines(source, width)
 	if !ok {
-		text := sanitize.Text(source)
+		// The fallback takes the same pre-pass the rendered path does:
+		// one sanitizer, and a control reference reads as a replacement
+		// character on every door.
+		text := sanitize.Markdown(source)
 		if text == "" {
 			return nil
 		}
@@ -273,25 +276,10 @@ func joinBlocks(above, below []string) []string {
 
 // wrapRow breaks a row wider than the width at its spaces, and indents the rows
 // it continues on by the hang, so a wrapped line stays clear of the marker it
-// started under. A word wider than the width breaks where it must.
+// started under. A word wider than the width breaks where it must. The wrap is
+// the shared one both front doors use.
 func wrapRow(row string, width, hang int) []string {
-	if width <= 0 || ansi.StringWidth(row) <= width {
-		return []string{row}
-	}
-	if hang >= width {
-		hang = 0
-	}
-	head := ansi.Cut(row, 0, hang)
-	wrapped := strings.Split(ansi.Wrap(ansi.TruncateLeft(row, hang, ""), width-hang, ""), "\n")
-	rows := make([]string, len(wrapped))
-	for i, part := range wrapped {
-		if i == 0 {
-			rows[i] = head + part
-			continue
-		}
-		rows[i] = strings.Repeat(" ", hang) + part
-	}
-	return rows
+	return markdown.Wrap(row, width, hang)
 }
 
 // blockHang is the columns a kind's marker takes, where its wrapped rows

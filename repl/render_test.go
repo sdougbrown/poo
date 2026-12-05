@@ -431,8 +431,11 @@ func TestControlBytesStayOutOfTheRenderedText(t *testing.T) {
 		if got := controlBytes(out); len(got) > 0 {
 			t.Errorf("%s: the text carries the control byte(s) %v:\n%q", branch.name, got, out)
 		}
-		if !strings.Contains(out, "\t") {
-			t.Errorf("%s: the tab did not survive:\n%q", branch.name, out)
+		// A tab in the source renders expanded to its stop — the
+		// markdown pre-pass takes the whole line, tab included — so the
+		// gap the words straddle is spaces now, and the words survive it.
+		if !strings.Contains(plain(out), "one      two") {
+			t.Errorf("%s: the tab's gap did not survive the render:\n%q", branch.name, plain(out))
 		}
 		for _, want := range []string{"one", "seven"} {
 			if !strings.Contains(plain(out), want) {

@@ -741,16 +741,18 @@ func (r *renderer) reply(text string) {
 
 // markdown renders one markdown source for the terminal. What it hands
 // back is what the terminal will obey, so it carries the styling the
-// render drew and nothing else.
+// render drew and nothing else. The source takes the reference pre-pass
+// the fullscreen interface's renders take — one sanitizer, three doors.
 func (r *renderer) markdown(text string) string {
+	source := sanitize.Markdown(text)
 	if r.tr == nil {
-		return sanitize.Rendered(strings.TrimRight(text, "\n")) + "\n"
+		return sanitize.Rendered(strings.TrimRight(source, "\n")) + "\n"
 	}
-	out, err := r.tr.Render(text)
+	out, err := r.tr.Render(source)
 	if err != nil {
 		// A source glamour refused is still the model's words: they
 		// go out plain rather than not at all.
-		return sanitize.Rendered(strings.TrimRight(text, "\n")) + "\n"
+		return sanitize.Rendered(strings.TrimRight(source, "\n")) + "\n"
 	}
 	return sanitize.Rendered(out)
 }

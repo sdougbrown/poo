@@ -4,15 +4,48 @@
 package markdown
 
 import (
+	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
+
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // streamParser reads the block structure of the open source. It is the
 // same goldmark the markdown renderer depends on, so a stream commits on
 // the boundaries the render will use.
 var streamParser = goldmark.DefaultParser()
+
+// Wrap breaks text into rows no wider than width, at word boundaries where
+// the text has them and hard where a row has none, so a token longer than
+// the width stays whole and every byte remains visible. Rows after the
+// first carry a hang indent of hang spaces — the marker a line started
+// under — and a hang at or past the width folds to none.
+//
+// The repl and the fullscreen interface wrap by this one rule: a fix to the
+// wrap lands here for both doors.
+func Wrap(text string, width, hang int) []string {
+	if width <= 0 {
+		return []string{text}
+	}
+	if hang >= width {
+		hang = 0
+	}
+	head := ansi.Cut(text, 0, hang)
+	wrapped := strings.Split(ansi.Wrap(ansi.TruncateLeft(sanitize.ExpandTabs(text), hang, ""), width-hang, ""), "\n")
+	rows := make([]string, len(wrapped))
+	for i, part := range wrapped {
+		if i == 0 {
+			rows[i] = head + part
+			continue
+		}
+		rows[i] = strings.Repeat(" ", hang) + part
+	}
+	return rows
+}
 
 // SplitStream splits the open markdown source after its last completed
 // paragraph, when another top-level block follows it. A paragraph's
