@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // TestTheTranscriptKeepsTheConversationInOrder covers what the client draws
@@ -18,7 +20,7 @@ func TestTheTranscriptKeepsTheConversationInOrder(t *testing.T) {
 	transcript.delta("m2", "and another reply")
 	transcript.notice("the run settled: done")
 
-	lines := strings.Join(transcript.plain(), "\n")
+	lines := laidText(&transcript, 200)
 	for _, want := range []string{"❯ what is here?", "the answer", "⏺ bash ls", "⚑ bash ok", "    a.go", "and another reply", "the run settled: done"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("the transcript is missing %q:\n%s", want, lines)
@@ -39,7 +41,7 @@ func TestTheTranscriptKeepsTheConversationInOrder(t *testing.T) {
 func TestAToolNameIsUntrusted(t *testing.T) {
 	var transcript transcript
 	transcript.toolCall("r1", "h1", "bash", "run \x1b]52;c;ZQ==\x07 this")
-	lines := strings.Join(transcript.plain(), "\n")
+	lines := laidText(&transcript, 200)
 	if strings.Contains(lines, "ZQ==") || strings.Contains(lines, "\x07") {
 		t.Errorf("the tool's payload reached the transcript: %q", lines)
 	}
@@ -58,7 +60,7 @@ func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 	transcript.toolResult("r1", "h1", "bash", "ok", "a.go")
 	transcript.toolResult("r1", "h1", "bash", "ok", "a.go")
 
-	lines := strings.Join(transcript.plain(), "\n")
+	lines := laidText(&transcript, 200)
 	if got := strings.Count(lines, "⏺ bash"); got != 1 {
 		t.Errorf("the call is drawn %d times, want 1:\n%s", got, lines)
 	}
@@ -67,7 +69,12 @@ func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 	}
 	// A different run's call with the same handle is a different call.
 	transcript.toolCall("r2", "h1", "bash", "ls")
-	if got := strings.Count(strings.Join(transcript.plain(), "\n"), "⏺ bash"); got != 2 {
+	if got := strings.Count(laidText(&transcript, 200), "⏺ bash"); got != 2 {
 		t.Errorf("a second run's call is drawn %d times, want 2", got)
 	}
+}
+
+// laidText is the transcript laid out at a width, its styles stripped.
+func laidText(t *transcript, width int) string {
+	return ansi.Strip(strings.Join(t.lines(width), "\n"))
 }
