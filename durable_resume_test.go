@@ -1990,3 +1990,69 @@ func assertNoTransitions(t *testing.T, s *poo.Session) {
 		t.Errorf("the idle session moved through %v, want no move", got)
 	}
 }
+
+// TestASettledResumedRunDoesNotDescribeTheNextRun covers the gate's move
+// on the resumed path: the continuation reaches the gate, another
+// goroutine finalizes the run, and a new run is executing before the
+// settled run's goroutine moves the session. The move must not land on
+// the new run's state, which would read as executing -> streaming.
+func TestASettledResumedRunDoesNotDescribeTheNextRun(t *testing.T) {
+	tool := &resumeTool{name: "echo"}
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "carry the run on"),
+		// The crash cut a reply short, so the continuation resumes at
+		// the streaming phase, which is the move the gate makes.
+		&poo.MessageRecord{
+			RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+			RunID:      "r1",
+			Turn:       1,
+			Role:       poo.RoleAssistant,
+			MessageID:  "m1",
+			Partial:    true,
+			Content:    []poo.ContentBlock{{Kind: poo.ContentText, Text: "the reply that was cut"}},
+		},
+	)
+	store := resumeStore(t, dir)
+	// The resumed run makes no request: it is held at the gate and then
+	// finds its run settled. The next run reads the tool call first.
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{{CallID: "call_1", Name: "echo", Arguments: []byte(`{"text":"one"}`)}}},
+		{text: "the next answer"},
+	})
+	opts := resumeOptions(t, tr, tool)
+	executing := make(chan struct{})
+	toolRelease := make(chan struct{})
+	var calls int
+	tool.call = func(ctx context.Context) (poo.ToolResult, error) {
+		calls++
+		if calls == 1 {
+			close(executing)
+			<-toolRelease
+		}
+		return poo.ToolResult{Text: "echoed"}, nil
+	}
+	s := resumeDurable(t, store, opts).Session
+	reached := make(chan struct{})
+	release := make(chan struct{})
+	restore := s.SetJobRaceHooks(&poo.JobRaceHooks{BeforeResumeGate: func() {
+		close(reached)
+		<-release
+	}})
+	defer restore()
+
+	resumed := make(chan error, 1)
+	go func() {
+		_, err := s.ResumeRun(context.Background())
+		resumed <- err
+	}()
+	<-reached
+	go func() { s.Cancel("cancel:test") }()
+	waitFor(t, "the resumed run to finish", func() bool { return s.State() == poo.StateSettled && !s.Running() })
+	go func() { _, _ = s.Prompt(context.Background(), "next") }()
+	<-executing
+	close(release)
+	close(toolRelease)
+	s.Wait(context.Background())
+}

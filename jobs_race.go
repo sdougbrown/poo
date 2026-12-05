@@ -66,6 +66,11 @@ type JobRaceHooks struct {
 	// run here is the run a cancel can settle between the stream and
 	// the move: the move must not describe the run that replaced it.
 	BeforeRequestStream func()
+	// BeforeResumeGate is called when a continuation reaches the gate,
+	// before the session moves to the phase it resumes from. A hook
+	// that finalizes the run here is the same window on the resumed
+	// path.
+	BeforeResumeGate func()
 }
 
 // WaitForResult blocks until a job result is queued, and reports that
@@ -143,6 +148,10 @@ func (s *Session) raceHook(name string) {
 	case "request-stream":
 		if hooks.BeforeRequestStream != nil {
 			hooks.BeforeRequestStream()
+		}
+	case "resume-gate":
+		if hooks.BeforeResumeGate != nil {
+			hooks.BeforeResumeGate()
 		}
 	}
 }
