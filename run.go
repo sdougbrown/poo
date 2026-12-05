@@ -1794,7 +1794,17 @@ func (s *Session) requestOnce(run *runState, turn int, attemptBase, maxTokens in
 	}
 	defer reader.Close()
 
-	s.transition(StateStreaming)
+	s.raceHook("request-stream")
+	// A run that was finalized while the request was in flight starts no
+	// stream: the session's state belongs to the run that replaced it,
+	// so moving it here would describe that run as streaming. The check
+	// and the move are one step, because the finalization can begin
+	// between them.
+	s.mu.Lock()
+	if !run.finalizing && !run.committed {
+		s.transitionLocked(nil, StateStreaming)
+	}
+	s.mu.Unlock()
 	// The message id is assigned at the stream's first delta, before the
 	// message is recorded: a delivery note may name a message that is
 	// still streaming.
