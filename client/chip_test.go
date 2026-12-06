@@ -19,15 +19,15 @@ func TestTheJobChipCountsWorkAndWarningFeeds(t *testing.T) {
 		Feeds: map[string]protocol.LiveFeed{},
 	}}
 	text, warn, ok := JobChip(state)
-	if !ok || text != " bg 1 " || warn {
-		t.Fatalf("the chip is %q (warn=%v ok=%v), want \" bg 1 \" without a warning", text, warn, ok)
+	if !ok || text != "bg 1" || warn {
+		t.Fatalf("the chip is %q (warn=%v ok=%v), want \"bg 1\" without a warning", text, warn, ok)
 	}
 
 	state.Feeds = map[string]protocol.LiveFeed{
 		"ticker": {Name: "ticker", Status: "running", LastError: "the socket closed"},
 	}
 	text, warn, ok = JobChip(state)
-	if !ok || text != " bg 1 ! " || !warn {
+	if !ok || text != "bg 1 !" || !warn {
 		t.Fatalf("a feed with a last error did not warn: %q (warn=%v ok=%v)", text, warn, ok)
 	}
 
