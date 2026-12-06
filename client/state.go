@@ -86,10 +86,10 @@ func (s *State) ApplyGit(git Git) {
 
 // ApplyCatalog folds a models/list result into the catalog.
 //
-// The catalog does not change during a session, so the connection lists it
-// once. A later listing replaces the earlier one, and the entries' level lists
-// are copied rather than shared with the result: the state outlives the answer
-// it was built from.
+// A listing most often arrives once, but the catalog can change during a
+// session — a re-probe republishes it, and a later listing replaces the
+// earlier one. The entries' level lists are copied rather than shared with
+// the result: the state outlives the answer it was built from.
 func (s *State) ApplyCatalog(catalog protocol.ModelsResult) {
 	entries := make(map[string]CatalogEntry, len(catalog.Models))
 	for _, model := range catalog.Models {
