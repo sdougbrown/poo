@@ -1,0 +1,85 @@
+package tui
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"charm.land/lipgloss/v2"
+
+	"github.com/sdougbrown/poo/internal/configdir"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+func hostlessTheme() (protocol.Theme, error) {
+	var paths []string
+	if dir, err := configdir.User(); err == nil {
+		paths = append(paths, filepath.Join(dir, "theme.json"))
+	}
+	if dir, ok := configdir.DarwinFallback(); ok {
+		paths = append(paths, filepath.Join(dir, "theme.json"))
+	}
+	return loadTheme(paths...)
+}
+
+func loadTheme(paths ...string) (protocol.Theme, error) {
+	theme := baseTheme()
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return protocol.Theme{}, fmt.Errorf("reading theme %s: %w", path, err)
+		}
+		var overrides map[string]json.RawMessage
+		if err := json.Unmarshal(data, &overrides); err != nil {
+			return protocol.Theme{}, fmt.Errorf("invalid theme %s: %w", path, err)
+		}
+		if overrides == nil {
+			return protocol.Theme{}, fmt.Errorf("invalid theme %s: expected an object of color tokens", path)
+		}
+		for _, name := range slices.Sorted(maps.Keys(overrides)) {
+			if _, ok := theme.Tokens[name]; !ok {
+				return protocol.Theme{}, fmt.Errorf("invalid theme %s: unknown token %q", path, name)
+			}
+			var color protocol.Color
+			err := json.Unmarshal(overrides[name], &color)
+			index, indexed := color.Index()
+			rgb, hex := color.RGB()
+			switch {
+			case err == nil && indexed:
+				theme.Tokens[name] = protocol.ThemeToken{Index: &index}
+			case err == nil && hex:
+				theme.Tokens[name] = protocol.ThemeToken{RGB: rgb}
+			default:
+				return protocol.Theme{}, fmt.Errorf("invalid theme %s: token %q needs a 0–255 index or #rrggbb color", path, name)
+			}
+		}
+		return theme, nil
+	}
+	return theme, nil
+}
+
+func tokenStyle(tokens map[string]protocol.ThemeToken, name string) lipgloss.Style {
+	style := lipgloss.NewStyle()
+	if value, ok := tokenColor(tokens, name); ok {
+		style = style.Foreground(lipgloss.Color(value))
+	}
+	return style
+}
+
+func (m *model) setTheme(theme protocol.Theme) {
+	if len(theme.Tokens) == 0 {
+		return
+	}
+	m.renderer.setTheme(theme)
+	m.editor.setTheme(theme)
+	if m.transcript.setTheme(theme) {
+		m.refreshViewport()
+	}
+}

@@ -209,7 +209,7 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	if block.kind == blockAssistant {
 		rows = t.reply(block, width)
 	} else {
-		style, hang := blockStyle(block.kind), blockHang(block.kind)
+		style, hang := t.blockStyle(block.kind), blockHang(block.kind)
 		for _, line := range blockPlain(*block) {
 			for _, row := range wrapRow(line, width, hang) {
 				rows = append(rows, style.Render(row))
@@ -353,14 +353,14 @@ func blockPlain(block block) []string {
 }
 
 // blockStyle is the style a block's kind draws with.
-func blockStyle(kind blockKind) lipgloss.Style {
+func (t *transcript) blockStyle(kind blockKind) lipgloss.Style {
 	switch kind {
 	case blockUser, blockSteer:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(111)))
+		return tokenStyle(t.md.tokens, "accent")
 	case blockTool:
 		return lipgloss.NewStyle().Faint(true)
 	case blockNotice:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(250)))
+		return tokenStyle(t.md.tokens, "muted")
 	}
 	return lipgloss.NewStyle()
 }

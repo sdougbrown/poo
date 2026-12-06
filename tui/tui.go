@@ -126,7 +126,8 @@ type session struct {
 	init protocol.InitializeResult
 	// host says the server negotiated the view surface, so the chrome, the
 	// keymap and the availability come from it.
-	host bool
+	host  bool
+	theme protocol.Theme
 	// catalog is the models the connection listed once.
 	catalog protocol.ModelsResult
 	// state is what the client knows about the session: the live state it
@@ -183,6 +184,13 @@ func open(ctx context.Context, opts Options) (*session, error) {
 	}
 	sess.init = info
 	sess.host = info.Capabilities.View != nil
+	if !sess.host {
+		sess.theme, err = hostlessTheme()
+		if err != nil {
+			sess.close()
+			return nil, err
+		}
+	}
 
 	profile := opts.Profile
 	if profile == "" {

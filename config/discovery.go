@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
+
+	"github.com/sdougbrown/poo/internal/configdir"
 )
 
 const (
@@ -88,13 +89,7 @@ func findProjectSettings(workingDir string) (string, bool) {
 // UserConfigDir returns poo's directory under the platform's user config
 // directory. It holds the default instructions and is searched first for
 // user settings and credentials.
-func UserConfigDir() (string, error) {
-	dir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "poo"), nil
-}
+func UserConfigDir() (string, error) { return configdir.User() }
 
 // UIDir is where the person's UI plugins live: ui under poo's user config
 // directory, or the macOS fallback when that is where poo lives — a person
@@ -122,16 +117,7 @@ func UIDir() (string, error) {
 }
 
 // userConfigFallbackDir finds the macOS fallback without using a relative home.
-func userConfigFallbackDir() (string, bool) {
-	if runtime.GOOS != "darwin" {
-		return "", false
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) {
-		return "", false
-	}
-	return filepath.Join(home, ".config", "poo"), true
-}
+func userConfigFallbackDir() (string, bool) { return configdir.DarwinFallback() }
 
 // userSettings searches the native user directory before the macOS fallback.
 func userSettings() (string, bool) {

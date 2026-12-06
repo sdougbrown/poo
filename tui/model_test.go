@@ -934,32 +934,22 @@ func TestAHostIgnoresTheLiveStateHints(t *testing.T) {
 	}
 }
 
-// TestAPasteLandsInTheDraft covers a bracketed paste, which the terminal
-// delivers whole rather than as keys: it lands in the draft as though typed —
-// its lines, its indentation, a CRLF line end as one break — and the editor
-// draws it. Under an overlay that reads its own keys, it reaches no draft.
 func TestAPasteLandsInTheDraft(t *testing.T) {
-	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
 	typeText(t, m, "see: ")
-	feed(m, tea.PasteMsg{Content: "first line\n\tindented\r\nlast line"})
-
-	lines := strings.Split(m.editor.text(), "\n")
-	if len(lines) != 3 || lines[0] != "see: first line" || lines[2] != "last line" {
-		t.Fatalf("the draft is %q, want the typed text and the paste's three lines", m.editor.text())
+	feed(m, tea.PasteMsg{Content: "single line "})
+	feed(m, tea.PasteMsg{Content: "first line\n\tindented\r\nlast line "})
+	if frame := screenText(m); !strings.Contains(frame, "see: single line [Pasted 3 lines]") || strings.Contains(frame, "indented") {
+		t.Fatalf("the editor did not show the paste inline:\n%s", frame)
 	}
-	if indented := lines[1]; strings.TrimSpace(indented) != "indented" || !strings.HasPrefix(indented, " ") {
-		t.Errorf("the pasted tab lost its indentation: %q", indented)
-	}
-	frame := screenText(m)
-	for _, want := range []string{"see: first line", "indented", "last line"} {
-		if !strings.Contains(frame, want) {
-			t.Errorf("the editor does not draw %q:\n%s", want, frame)
-		}
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); !slices.Equal(got, []string{"see: single line first line\n\tindented\nlast line "}) {
+		t.Fatalf("the server got %q, want the pasted text and its whitespace", got)
 	}
 
-	m.editor.reset()
 	press(t, m, "ctrl+p")
 	if !m.palette.open {
 		t.Fatal("ctrl+p opened no palette")

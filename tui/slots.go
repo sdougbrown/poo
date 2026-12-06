@@ -92,7 +92,21 @@ func (r *slotRenderer) line(line protocol.Line) string {
 // transitions between them, and a mark where what still overflows is cut. A
 // room of zero is unbounded.
 func (r *slotRenderer) fitted(line protocol.Line, room int) string {
-	out := r.draw(line.Style, r.fit(line, room))
+	return r.fittedWith(line, room, func(segments []protocol.Segment) string { return r.draw(line.Style, segments) })
+}
+
+func (r *slotRenderer) fittedStatus(line protocol.Line, room int) string {
+	return r.fittedWith(line, room, func(segments []protocol.Segment) string {
+		texts := make([]string, 0, len(segments))
+		for _, segment := range segments {
+			texts = append(texts, r.segment(segment))
+		}
+		return strings.Join(texts, tokenStyle(r.theme, "muted").Render(" · "))
+	})
+}
+
+func (r *slotRenderer) fittedWith(line protocol.Line, room int, draw func([]protocol.Segment) string) string {
+	out := draw(r.fit(line, room, draw))
 	if room > 0 && ansi.StringWidth(out) > room {
 		out = ansi.Truncate(out, room, ellipsis)
 	}
@@ -108,7 +122,7 @@ func (r *slotRenderer) fitted(line protocol.Line, room int) string {
 // dropping is the client's, and the priority is how the host orders it. A
 // drop_below reads the room the line is fitted into, which for the footer's
 // left slot is narrower than the terminal the rest of the lines run at.
-func (r *slotRenderer) fit(line protocol.Line, room int) []protocol.Segment {
+func (r *slotRenderer) fit(line protocol.Line, room int, draw func([]protocol.Segment) string) []protocol.Segment {
 	kept := make([]protocol.Segment, 0, len(line.Segments))
 	for _, segment := range line.Segments {
 		if segment.DropBelow > 0 {
@@ -127,7 +141,7 @@ func (r *slotRenderer) fit(line protocol.Line, room int) []protocol.Segment {
 	}
 	// The last segment is never dropped for width: the line's own truncation
 	// cuts it with a mark, which says what a dropped segment would hide.
-	for ansi.StringWidth(r.draw(line.Style, kept)) > room && len(kept) > 1 {
+	for len(kept) > 1 && ansi.StringWidth(draw(kept)) > room {
 		drop := 0
 		for i := range kept {
 			if kept[i].Priority < kept[drop].Priority {

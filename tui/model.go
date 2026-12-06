@@ -154,6 +154,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		m.transcript.notice("older history is not shown")
 	}
 	m.editor.setWidth(m.width)
+	m.setTheme(sess.theme)
 	m.refresh()
 	return m
 }
@@ -378,8 +379,7 @@ func (m *model) paste(msg tea.PasteMsg) tea.Cmd {
 		if m.base() != scopeEditor {
 			return nil
 		}
-		msg.Content = strings.ReplaceAll(msg.Content, "\r\n", "\n")
-		return m.editor.update(msg)
+		return m.editor.paste(msg.Content)
 	}
 	return nil
 }
@@ -401,7 +401,7 @@ func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
 			continue
 		}
 		if scope == scopeEditor && (action == "prompt.submit" || action == "run.steer") {
-			if line := strings.TrimSpace(m.editor.text()); strings.HasPrefix(line, "/") {
+			if line := strings.TrimSpace(m.editor.area.Value()); strings.HasPrefix(line, "/") {
 				return m.command(line), true
 			}
 		}
@@ -595,9 +595,13 @@ func (m *model) send(action string, args json.RawMessage) tea.Cmd {
 func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 	switch action {
 	case "prompt.submit", "run.steer":
-		text := strings.TrimSpace(m.editor.text())
-		if text == "" {
+		text := m.editor.text()
+		trimmed := strings.TrimSpace(text)
+		if trimmed == "" {
 			return nil, false, nil
+		}
+		if len(m.editor.pastes) == 0 {
+			text = trimmed
 		}
 		m.editor.reset()
 		if action == "prompt.submit" {
@@ -755,10 +759,7 @@ func (m *model) applyView(update protocol.ViewUpdate) {
 	}
 	m.view.seen = true
 	m.view.generation, m.view.rev = update.View, update.Rev
-	m.renderer.setTheme(m.view.theme)
-	if m.transcript.setTheme(m.view.theme) {
-		m.refreshViewport()
-	}
+	m.setTheme(m.view.theme)
 	if update.State != nil {
 		m.applyViewState(update.State)
 	}
@@ -984,10 +985,14 @@ func overlayText(text, tone string) protocol.Line {
 // the right slot carries the chip and the context fill.
 func (m *model) footerLine() string {
 	left, right := m.footerSlots()
-	rhs := m.renderer.fitted(firstLine(right), m.width)
+	fitted := m.renderer.fitted
+	if !m.host {
+		fitted = m.renderer.fittedStatus
+	}
+	rhs := fitted(firstLine(right), m.width)
 	lhs := ""
 	if room := m.width - width(rhs) - 1; room > 0 {
-		lhs = m.renderer.fitted(firstLine(left), room)
+		lhs = fitted(firstLine(left), room)
 	}
 	return lhs + strings.Repeat(" ", max(0, m.width-width(lhs)-width(rhs))) + rhs
 }
@@ -1009,47 +1014,43 @@ func (m *model) footerSlots() (left, right protocol.Slot) {
 	return builtinFooterLeft(m.state), builtinFooterRight(m.state)
 }
 
-// builtinFooterLeft draws the model and the level a session runs at. The
-// model is the line's point, so it is the last segment to drop when the
-// terminal runs narrow — the level goes first.
 func builtinFooterLeft(state client.State) protocol.Slot {
 	model := state.Model.Chat
 	if model == "" {
 		model = "no model"
 	}
-	segments := []protocol.Segment{
-		{Text: " " + model + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"), Bold: true, Priority: 1},
-	}
+	segments := []protocol.Segment{{Text: model, Fg: protocol.ColorToken("accent"), Priority: 3}}
 	if level := state.Model.Reasoning; level != "" {
-		segments = append(segments, protocol.Segment{Text: " " + level + " ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("lifted")})
+		segments = append(segments, statusSegment(level, 2))
 	}
-	return protocol.Slot{Lines: []protocol.Line{{Style: "powerline", Segments: segments}}}
+	if cwd := state.Session.WorkingDir; cwd != "" {
+		segments = append(segments, statusSegment(cwd, 0))
+	}
+	if state.Git != nil && state.Git.Branch != "" {
+		segments = append(segments, statusSegment(state.Git.Branch, 1))
+	}
+	return protocol.Slot{Lines: []protocol.Line{{Segments: segments}}}
 }
 
-// builtinFooterRight draws what the session has spent, how full its context is
-// and the job and feed chip.
 func builtinFooterRight(state client.State) protocol.Slot {
-	segments := []protocol.Segment{}
+	var segments []protocol.Segment
 	if state.Usage.Input > 0 || state.Usage.Output > 0 {
-		segments = append(segments, protocol.Segment{
-			Text: fmt.Sprintf(" ↑%s ↓%s ", client.Tokens(state.Usage.Input), client.Tokens(state.Usage.Output)),
-			Fg:   protocol.ColorToken("muted"), Bg: protocol.ColorToken("raised"),
-		})
+		segments = append(segments, statusSegment(fmt.Sprintf("↑%s ↓%s", client.Tokens(state.Usage.Input), client.Tokens(state.Usage.Output)), 1))
 	}
 	if percent := state.ContextPercent(); percent > 0 {
-		segments = append(segments, protocol.Segment{
-			Text: fmt.Sprintf(" %s ", percentText(percent)),
-			Fg:   protocol.ColorToken("ink"), Bg: protocol.ColorToken("green"),
-		})
+		segments = append(segments, statusSegment(percentText(percent), 2))
 	}
-	if chip, warn, ok := client.JobChip(state); ok {
-		tone := protocol.ColorToken("raised")
-		if warn {
-			tone = protocol.ColorToken("alert")
-		}
-		segments = append(segments, protocol.Segment{Text: chip, Fg: protocol.ColorToken("muted"), Bg: tone})
+	if last := state.LastRequest; last != nil && last.Input != nil && *last.Input > 0 && last.CacheRead != nil {
+		segments = append(segments, statusSegment("cache "+percentText(100*state.CacheHitRate()), 0))
 	}
-	return protocol.Slot{Lines: []protocol.Line{{Style: "powerline", Align: "right", Segments: segments}}}
+	if jobs, _, ok := client.JobChip(state); ok {
+		segments = append(segments, statusSegment(strings.TrimSpace(jobs), 3))
+	}
+	return protocol.Slot{Lines: []protocol.Line{{Segments: segments}}}
+}
+
+func statusSegment(text string, priority int) protocol.Segment {
+	return protocol.Segment{Text: text, Fg: protocol.ColorToken("muted"), Priority: priority}
 }
 
 // percentText writes a context fill.
