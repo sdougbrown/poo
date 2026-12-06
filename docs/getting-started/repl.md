@@ -49,6 +49,8 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 
 Submitting a regular message (not a slash command) during an active run sends a **steer** message (`run/message`). The session queues it and delivers it to the model at the end of the current turn. Slash commands other than `/bg` wait until the run settles.
 
+At a terminal, a steer waits on a pending line above the prompt until the session delivers it. The transcript then echoes it with a `»` mark. If the run settles first, a notice names the steer so you can send it again.
+
 ## Slash Commands
 
 | Command | Description |

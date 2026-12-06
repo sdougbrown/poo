@@ -23,6 +23,8 @@ While a run works, a spinner turns in place of the editor's `❯` mark. The clie
 
 The transcript is the client's own. It streams the run's assistant text as it arrives, and draws each tool call with its result below it. A resumed session's history is paged in before the editor takes a line. The conversation you left sits above the prompt you are about to write.
 
+A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
+
 Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines and tool output stay plain text. The transcript wraps to the terminal's width, and a resize wraps every block again.
 
 ## Keys
@@ -32,7 +34,7 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
 | `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
-| `Shift-Tab` | Cycle the chat model's reasoning level, as in [the repl](/getting-started/repl). The key does nothing while a run is under way, or for a model with no levels to cycle. |
+| `Shift-Tab` | Cycle the chat model's reasoning level between runs. A notice explains when the model has no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
 | `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
@@ -46,14 +48,24 @@ The keymap is data (`client/base`). A host may send its own with a view, and the
 
 `Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
 
-The interface turns on bracketed paste, so a paste lands in the draft as text and triggers no binding. A terminal without bracketed paste types the paste key by key.
+Bracketed paste inserts a single line literally. A multiline paste appears inline as `[Pasted N lines]`. Submit to send the original text, or delete the label to remove the whole paste. Without bracketed paste, the terminal types the paste key by key.
+
+## Slash commands
+
+Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). The TUI shows a notice for an unknown slash command instead of sending it to the model. `/less` is available only in the REPL.
+
+Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
+
+`/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session.
 
 ## Two modes
 
 The interface asks the server for the view surface on the handshake. The server's answer decides the mode.
 
 - **Host mode.** A server that links a view host announces the `view` capability. The interface opens a view, draws the host's chrome, and resolves keys against the host's keymap. Each available action goes to the host as `view/intent`, and the host routes it.
-- **Base-intents mode.** A server with no view host announces no `view`. The interface draws its own footer: the chat model, its reasoning level, tokens spent, context fill, and the job and feed chip. It evaluates the base intent table against the live state it pulls. An intent routes to the wire method it names: `prompt.submit` is `run/prompt`, `run.steer` is `run/message` with mode `steer`, and `job.cancel` is `job/cancel`.
+- **Base-intents mode.** A server with no view host announces no `view`. The interface draws a plain footer from the live state. It evaluates the base intent table locally and routes each intent to its wire method.
+
+The built-in footer shows the chat model, reasoning level, working directory and branch when known. It also shows usage, context fill, cache hits when reported, and background work. On narrow terminals, the right slot takes precedence. The left slot drops the directory, branch and level first; the right drops cache hits, usage, then context before the job count. Customize its colors in [theme.json](/configuration/settings-discovery#tui-theme-discovery).
 
 Base-intents mode is the normal mode against a hostless server, not a fallback. Every action a host would route has a wire method behind it, and the same keys do the same thing in both modes.
 
@@ -67,7 +79,7 @@ Only the overlay's own keys answer an ask. A host's key binding, a plugin's pale
 
 ## Palette and forms
 
-`Ctrl-P` opens the command palette. It lists the host's entries and the client's own, such as the jobs panel and "Copy the last reply". Typing filters by title, and `Enter` runs the selected entry. An entry the session cannot run now is greyed with its reason and sends nothing.
+`Ctrl-P` lists the host's entries and local entries such as the jobs panel or "Copy the last reply". Without a host, it also lists model switching and backgrounding. Type to filter titles, then press `Enter` to run the selection. An unavailable entry shows its reason.
 
 A palette entry that opens a form, such as "Switch the model or reasoning", draws the form the host sends. The arrows change a select field, and the client judges each edit with the form's own rules. When the drafted model changes, the reasoning levels offered follow it without a request to the server. A model with no reasoning control hides the reasoning field. `Enter` submits the form, and the host judges it again before it routes the change. When the host refuses, the form stays open with the host's reason.
 
@@ -75,7 +87,7 @@ A palette entry that opens a form, such as "Switch the model or reasoning", draw
 
 The jobs panel lists one row per job, with its tool, status and age. It also lists one row per feed, with the feed's target and status. `x` on a job's row sends `job.cancel` for that job. A job whose row has ended cannot be cancelled.
 
-The footer's chip carries the running job count. It turns to the alert tone when a feed is restarting or faulted.
+The built-in footer shows the running job count. An exclamation mark signals a feed that needs attention. A host can draw its own indicator.
 
 ## Resuming
 

@@ -129,3 +129,15 @@ When optional companion keys are omitted, poo checks beside the settings file or
 ### UI Plugin Discovery
 
 The view host reads `*.star` UI plugins from `ui/` in the user config directory, at host start. On Linux that is `$XDG_CONFIG_HOME/poo/ui/`, with `~/.config/poo/ui/` as the fallback; on macOS the native directory, with `~/.config/poo/ui/` standing in when poo lives there. The directory, its builtins, and the faults a plugin can take are covered in [UI Plugins](/capabilities/ui-plugins).
+
+### TUI Theme Discovery
+
+Against a server with no view host, [the TUI](/getting-started/tui) reads an optional `theme.json` from the user config directory at startup. On Linux that is `$XDG_CONFIG_HOME/poo/theme.json`, with `~/.config/poo/` as the fallback. On macOS it is the native directory, with `~/.config/poo/theme.json` standing in when the native file is absent. A server with a view host draws the host's theme, and the TUI ignores the file.
+
+The file is a JSON object from token names to colors. A color is a 0–255 palette index or a `#rrggbb` string. Each token replaces the embedded base theme's color, and an omitted token keeps the base color:
+
+```json
+{"accent": 39, "muted": "#7a7a7a"}
+```
+
+The tokens are `fg`, `bg`, `ink`, `surface`, `raised`, `lifted`, `muted`, `accent`, `ok`, `warn`, `alert`, `blue`, `green`, `gold`, `orange` and `red`. An unknown token, a malformed color, or invalid JSON stops the TUI with an error that names the file.
