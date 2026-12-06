@@ -40,7 +40,8 @@ type adapter struct {
 	// tmux says $TMUX is set: the title and the clipboard go through tmux to
 	// the terminal outside it.
 	tmux bool
-	// mouse says --mouse turned mouse capture on.
+	// mouse says the interface captures the mouse: --mouse, on unless the
+	// line turns it off.
 	mouse bool
 	// unasked says why nothing was asked, and is empty when the queries went
 	// out. Unasked, every query falls back.
@@ -155,7 +156,7 @@ type cancelReader interface {
 }
 
 // newAdapter is the adapter for the terminal the environment names, before
-// anything is asked. Mouse says --mouse turned mouse capture on: the flag is
+// anything is asked. Mouse says the interface captures the mouse: the flag is
 // part of what the adapter is, so no entry point can forget to stamp it.
 func newAdapter(getenv func(string) string, mouse bool) *adapter {
 	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != "", mouse: mouse}

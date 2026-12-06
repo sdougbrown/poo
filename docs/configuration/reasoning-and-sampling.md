@@ -49,6 +49,7 @@ You can also set Part 2 per run or interactively:
 
 - **CLI (`poo run`)**: `--reasoning-effort medium`. When you pass a named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`) on `--reasoning-effort`, `poo run` forces `reasoning: { mode: effort, ... }` even if the model did not declare one, and the parameter follows the model's own wire: a model that already declares an effort path keeps it, a model on a Messages-API endpoint gets `output_config.effort`, and everything else gets `reasoning_effort`. Passing `default` or `off` preserves the model's own reasoning control.
 - **REPL**: press `Shift+Tab` or run `/thinking` to cycle levels, or run `/thinking medium` (or `/thinking <tokens>` for budget models). See [Interactive REPL](/getting-started/repl).
+- **TUI**: press `Shift+Tab` to cycle levels between runs. See [Fullscreen TUI](/getting-started/tui).
 
 Verify the merged control on any model with `poo models --explain <model>`.
 
@@ -109,7 +110,7 @@ When `reasoning_levels` is set:
 
 - **Validation**: poo rejects levels outside the list (except `default` and `off`) instead of sending a value the server would ignore or reject.
 - **Verbatim spelling**: declared levels are sent as spelled (including custom names such as `max` or `none`).
-- **REPL cycling**: `/thinking` and `Shift+Tab` cycle through the model's declared levels.
+- **REPL and TUI cycling**: `/thinking` and `Shift+Tab` cycle through the model's declared levels.
 - **`off` resolution on `effort` models**:
   1. If `reasoning_levels` contains `"off"` or `"none"`, poo sends that word verbatim (so an endpoint that spells off as `none` receives `"none"`).
   2. If `reasoning_levels` is non-empty but contains neither `"off"` nor `"none"`, poo sends the first (quietest) declared level (e.g. `"low"`).

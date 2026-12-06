@@ -352,7 +352,14 @@ func (s *fakeServer) line(line string) {
 		_ = json.Unmarshal(request.Params, &params)
 		s.mu.Lock()
 		s.configures = append(s.configures, params)
+		moved := params.Reasoning != "" && params.Reasoning != s.state.Model.Reasoning
 		s.mu.Unlock()
+		// The server publishes a level that moved before it answers, as
+		// session/configure does, so a pull after the answer reads it; a
+		// configure that changes nothing publishes nothing.
+		if moved {
+			s.publish(func(state *protocol.LiveState) { state.Model.Reasoning = params.Reasoning })
+		}
 		s.signal()
 		s.reply(request.ID, map[string]any{
 			"models":    map[string]any{"chat": s.chat},

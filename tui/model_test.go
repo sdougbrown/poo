@@ -176,6 +176,9 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 	// no text.
 	case "alt+j":
 		return feed(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModAlt})
+	// What a terminal's CSI Z decodes to.
+	case "shift+tab":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	case "up":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyUp})
 	case "down":
@@ -929,4 +932,178 @@ func TestAHostIgnoresTheLiveStateHints(t *testing.T) {
 	if asks := server.liveAsksSent(); asks != 0 {
 		t.Errorf("the host-mode wake pulled the live state %d time(s)", asks)
 	}
+}
+
+// TestAPasteLandsInTheDraft covers a bracketed paste, which the terminal
+// delivers whole rather than as keys: it lands in the draft as though typed —
+// its lines, its indentation, a CRLF line end as one break — and the editor
+// draws it. Under an overlay that reads its own keys, it reaches no draft.
+func TestAPasteLandsInTheDraft(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "see: ")
+	feed(m, tea.PasteMsg{Content: "first line\n\tindented\r\nlast line"})
+
+	lines := strings.Split(m.editor.text(), "\n")
+	if len(lines) != 3 || lines[0] != "see: first line" || lines[2] != "last line" {
+		t.Fatalf("the draft is %q, want the typed text and the paste's three lines", m.editor.text())
+	}
+	if indented := lines[1]; strings.TrimSpace(indented) != "indented" || !strings.HasPrefix(indented, " ") {
+		t.Errorf("the pasted tab lost its indentation: %q", indented)
+	}
+	frame := screenText(m)
+	for _, want := range []string{"see: first line", "indented", "last line"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the editor does not draw %q:\n%s", want, frame)
+		}
+	}
+
+	m.editor.reset()
+	press(t, m, "ctrl+p")
+	if !m.palette.open {
+		t.Fatal("ctrl+p opened no palette")
+	}
+	feed(m, tea.PasteMsg{Content: "into the palette"})
+	if got := m.editor.text(); got != "" {
+		t.Errorf("a paste under the palette reached the draft: %q", got)
+	}
+}
+
+// TestTheTranscriptHoldsWhereThePersonScrolled covers the viewport's follow:
+// at the bottom the newest line stays in view as lines land, scrolled up the
+// view holds still while they land, and back at the bottom it follows again.
+func TestTheTranscriptHoldsWhereThePersonScrolled(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	reply := func(id, text string) {
+		feed(m, eventMsg{event: protocol.Event{Type: "message.delta", Payload: map[string]any{"message_id": id, "text": text}}})
+	}
+	for i := range 40 {
+		reply(fmt.Sprintf("m%d", i), fmt.Sprintf("reply number %d", i))
+	}
+	if frame := screenText(m); !strings.Contains(frame, "reply number 39") {
+		t.Fatalf("the newest reply is out of view:\n%s", frame)
+	}
+
+	for range 3 {
+		feed(m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	}
+	held := m.viewport.YOffset()
+	reply("m40", "a reply that lands while reading")
+	if got := m.viewport.YOffset(); got != held {
+		t.Errorf("a reply moved the scrolled view from %d to %d", held, got)
+	}
+	if frame := screenText(m); strings.Contains(frame, "lands while reading") {
+		t.Errorf("a reply pulled the scrolled view to the bottom:\n%s", frame)
+	}
+
+	for range 10 {
+		feed(m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	}
+	reply("m41", "a reply after scrolling back")
+	if frame := screenText(m); !strings.Contains(frame, "after scrolling back") {
+		t.Errorf("back at the bottom the view does not follow:\n%s", frame)
+	}
+}
+
+// TestTheInputHasBlankRowsAroundIt covers the frame's spacing: a blank row
+// between the transcript's last row and the editor, and one between the
+// editor and the footer, with a transcript that fills the body too.
+func TestTheInputHasBlankRowsAroundIt(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t, state: baseState("s1")}, nil)
+	size(t, m, 80, 24)
+	for i := range 40 {
+		feed(m, eventMsg{event: protocol.Event{Type: "message.delta", Payload: map[string]any{
+			"message_id": fmt.Sprintf("m%d", i), "text": fmt.Sprintf("reply number %d", i),
+		}}})
+	}
+
+	rows := strings.Split(screenText(m), "\n")
+	if len(rows) != 24 {
+		t.Fatalf("the frame is %d rows, want the terminal's 24", len(rows))
+	}
+	editor := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, "ask for something") })
+	if editor < 1 {
+		t.Fatalf("the frame has no editor below the transcript:\n%s", strings.Join(rows, "\n"))
+	}
+	footer := len(rows) - 1
+	if !strings.Contains(rows[footer], "gemma4") {
+		t.Errorf("the last row is %q, want the footer", rows[footer])
+	}
+	if strings.TrimSpace(rows[editor-1]) != "" {
+		t.Errorf("the row above the editor is %q, want blank", rows[editor-1])
+	}
+	if !strings.Contains(rows[editor-2], "reply number 39") {
+		t.Errorf("the row above the gap is %q, want the newest transcript row", rows[editor-2])
+	}
+	if editor+2 != footer || strings.TrimSpace(rows[editor+1]) != "" {
+		t.Errorf("between the editor (row %d) and the footer (row %d) is %q, want one blank row", editor, footer, rows[editor+1:footer])
+	}
+}
+
+// TestShiftTabCyclesTheReasoningLevel covers the cycle on its key: shift+tab
+// configures the level after the session's, the footer's chip follows the
+// state the server publishes, a run under way takes the key without a
+// request, and a model with one level stays where it is.
+func TestShiftTabCyclesTheReasoningLevel(t *testing.T) {
+	levelled := func(levels ...string) protocol.LiveState {
+		state := baseState("s1")
+		state.Model = protocol.LiveModel{Chat: "gemma4", Reasoning: levels[0], ReasoningMode: protocol.ReasoningModeEffort, ReasoningLevels: levels}
+		return state
+	}
+	footer := func(m *model) string {
+		rows := screen(m)
+		return ansi.Strip(rows[len(rows)-1])
+	}
+
+	t.Run("levels", func(t *testing.T) {
+		server := &fakeServer{t: t, state: levelled("low", "medium", "high")}
+		m, _ := openTestModel(t, server, nil)
+		size(t, m, 80, 24)
+
+		runCmd(t, m, press(t, m, "shift+tab"))
+		if got := server.configuresSent(); !slices.Equal(got, []string{"medium"}) {
+			t.Fatalf("shift+tab configured %q, want [medium]", got)
+		}
+		feed(m, m.pullCmd()())
+		if got := footer(m); !strings.Contains(got, " medium ") {
+			t.Errorf("the footer is %q, want the medium chip", got)
+		}
+	})
+
+	t.Run("run under way", func(t *testing.T) {
+		state := levelled("low", "medium", "high")
+		state.Admission = "busy"
+		state.Run = &protocol.LiveRun{ID: "r1", Phase: "active"}
+		server := &fakeServer{t: t, state: state}
+		m, _ := openTestModel(t, server, nil)
+		size(t, m, 80, 24)
+
+		press(t, m, "shift+tab")
+		if got := m.editor.text(); got != "" {
+			t.Errorf("shift+tab during a run reached the draft: %q", got)
+		}
+		if got := footer(m); !strings.Contains(got, " low ") {
+			t.Errorf("the footer is %q, want the low chip still", got)
+		}
+	})
+
+	t.Run("one level", func(t *testing.T) {
+		server := &fakeServer{t: t, state: levelled("high")}
+		m, _ := openTestModel(t, server, nil)
+		size(t, m, 80, 24)
+
+		if cmd := press(t, m, "shift+tab"); cmd != nil {
+			runCmd(t, m, cmd)
+		}
+		for _, level := range server.configuresSent() {
+			if level != "high" {
+				t.Errorf("a one-level model's cycle configured %q", level)
+			}
+		}
+		if got := footer(m); !strings.Contains(got, " high ") {
+			t.Errorf("the footer is %q, want the high chip still", got)
+		}
+	})
 }

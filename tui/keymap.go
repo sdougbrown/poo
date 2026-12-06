@@ -17,7 +17,6 @@ import (
 const (
 	scopeGlobal         = "global"
 	scopeEditor         = "editor"
-	scopeTranscript     = "transcript"
 	scopeJobs           = "jobs"
 	scopeOverlayAsk     = "overlay.ask"
 	scopeOverlayPalette = "overlay.palette"
@@ -124,6 +123,9 @@ func keyName(msg tea.KeyPressMsg) string {
 	case tea.KeyEscape:
 		return "esc"
 	case tea.KeyTab:
+		if key.Mod.Contains(tea.ModShift) {
+			return "shift+tab"
+		}
 		return "tab"
 	case tea.KeySpace:
 		return "space"

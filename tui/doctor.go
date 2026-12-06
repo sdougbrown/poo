@@ -37,9 +37,9 @@ func (a *adapter) report(w io.Writer) {
 		fmt.Fprintln(w, "tmux: TMUX is unset: the title and the clipboard go to the terminal as they are")
 	}
 	if a.mouse {
-		fmt.Fprintln(w, "mouse: captured (--mouse)")
+		fmt.Fprintln(w, "mouse: captured; --mouse=false leaves it to the terminal")
 	} else {
-		fmt.Fprintln(w, "mouse: not captured; --mouse captures it")
+		fmt.Fprintln(w, "mouse: not captured (--mouse=false)")
 	}
 	fmt.Fprintf(w, "queries: each waits at most %s\n", queryTimeout)
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)

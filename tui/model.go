@@ -94,6 +94,10 @@ type model struct {
 	spinning bool
 	// viewport scrolls the transcript.
 	viewport *viewport.Model
+	// follow says the viewport keeps the transcript's newest line in view:
+	// true until the person scrolls up, and true again once they scroll back
+	// to the bottom.
+	follow bool
 	// renderer draws slots.
 	renderer *slotRenderer
 	// jobs is the jobs panel's state.
@@ -134,6 +138,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		editor:       newEditor(),
 		spinner:      spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 		viewport:     &vp,
+		follow:       true,
 		renderer:     newSlotRenderer(),
 		availability: map[string]protocol.Availability{},
 		width:        80,
@@ -173,6 +178,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.resize(msg.Width, msg.Height)
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
+	case tea.PasteMsg:
+		return m, m.paste(msg)
 	case tea.MouseWheelMsg:
 		// The wheel scrolls what the body draws: with the jobs panel open
 		// that is the panel, the same surface the j/k keys move. A wheel
@@ -189,6 +196,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		*m.viewport, _ = m.viewport.Update(msg)
+		m.scrolled()
 		return m, nil
 	case eventMsg:
 		m.event(msg.event)
@@ -348,6 +356,23 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	return m.scrollKey(msg)
 }
 
+// paste puts pasted text in the draft wherever a typed letter would land: the
+// editor, or the editor beneath an ask, which leaves the editor the keys it
+// does not bind. A paste is text, never keys, so nothing in it reaches a
+// binding. A CRLF line end is one break: the text area reads CR and LF each
+// as a break of its own.
+func (m *model) paste(msg tea.PasteMsg) tea.Cmd {
+	switch m.focus() {
+	case scopeEditor, scopeOverlayAsk:
+		if m.base() != scopeEditor {
+			return nil
+		}
+		msg.Content = strings.ReplaceAll(msg.Content, "\r\n", "\n")
+		return m.editor.update(msg)
+	}
+	return nil
+}
+
 // resolve runs the first available action a key's bindings name in a scope,
 // and reports whether one ran.
 func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
@@ -444,16 +469,20 @@ func (m *model) local(action string) tea.Cmd {
 			return nil
 		}
 		m.viewport.ScrollDown(1)
+		m.scrolled()
 	case "local.scroll_up":
 		if m.jobs.open {
 			m.jobs.move(-1, len(m.rows))
 			return nil
 		}
 		m.viewport.ScrollUp(1)
+		m.scrolled()
 	case "local.scroll_top":
 		m.viewport.SetYOffset(0)
+		m.scrolled()
 	case "local.scroll_bottom":
 		m.viewport.GotoBottom()
+		m.scrolled()
 	}
 	return nil
 }
@@ -469,8 +498,18 @@ func (m *model) scrollKey(msg tea.KeyPressMsg) tea.Cmd {
 		m.viewport.ScrollUp(1)
 	case tea.KeyDown:
 		m.viewport.ScrollDown(1)
+	default:
+		return nil
 	}
+	m.scrolled()
 	return nil
+}
+
+// scrolled takes a scroll the person made: at the bottom the transcript
+// follows its newest line again, and above it the view holds still while
+// new lines land.
+func (m *model) scrolled() {
+	m.follow = m.viewport.AtBottom()
 }
 
 // intent sends an intent, through the host when there is one and through the
@@ -773,18 +812,32 @@ func (m *model) fail(message string) {
 
 // refreshViewport puts the transcript back in the viewport at the current size.
 func (m *model) refreshViewport() {
-	m.viewport.SetWidth(m.width)
-	m.viewport.SetHeight(m.bodyHeight())
 	m.viewport.SetContent(strings.Join(m.transcript.lines(m.width), "\n"))
-	m.viewport.GotoBottom()
+	m.fitViewport()
 }
 
-// bodyHeight is the rows the transcript or the panel gets: what the chrome and
-// the editor leave of the terminal.
+// fitViewport sizes the viewport to the body and, while the transcript
+// follows, keeps its newest line in view: an editor that grows or shrinks
+// moves the body's bottom edge, and the newest line stays above it.
+func (m *model) fitViewport() {
+	m.viewport.SetWidth(m.width)
+	m.viewport.SetHeight(m.bodyHeight())
+	if m.follow {
+		m.viewport.GotoBottom()
+	}
+}
+
+// bodyHeight is the rows the transcript or the panel gets: what the chrome, the
+// editor and the blank rows around the editor leave of the terminal.
 func (m *model) bodyHeight() int {
-	used := len(m.headerLines()) + len(m.aboveLines()) + m.editorHeight() + 1
+	used := len(m.headerLines()) + len(m.aboveLines()) + m.editorHeight() + spacerRows + 1
 	return max(1, m.height-used)
 }
+
+// spacerRows are the blank rows the frame keeps around the input: one between
+// the body and what sits above the editor, and one between the editor and the
+// footer.
+const spacerRows = 2
 
 // editorHeight is the rows the editor draws in.
 func (m *model) editorHeight() int {
@@ -814,8 +867,7 @@ func (m *model) render() string {
 	if client.RunActive(m.state) {
 		m.editor.mark = m.spinner.View() + " "
 	}
-	m.viewport.SetWidth(m.width)
-	m.viewport.SetHeight(m.bodyHeight())
+	m.fitViewport()
 
 	rows := make([]string, 0, m.height)
 	rows = append(rows, m.headerLines()...)
@@ -826,9 +878,10 @@ func (m *model) render() string {
 		body = strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")
 	}
 	rows = append(rows, cover(body, m.overlayLines(), m.bodyHeight())...)
+	rows = append(rows, "")
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
-	rows = append(rows, m.footerLine())
+	rows = append(rows, "", m.footerLine())
 
 	// The frame is exactly the terminal's: a frame one row short leaves the
 	// last row of the previous one on the screen.

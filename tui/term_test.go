@@ -283,7 +283,7 @@ func TestTheDoctorUnderTmux(t *testing.T) {
 	want := `terminal: TERM=tmux-256color
 tmux: TMUX is set: the title and the clipboard go through tmux passthrough
   tmux drops them unless allow-passthrough is on
-mouse: not captured; --mouse captures it
+mouse: not captured (--mouse=false)
 queries: each waits at most 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding

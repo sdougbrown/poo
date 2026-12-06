@@ -371,7 +371,7 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Layout
 
-From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
@@ -386,6 +386,7 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
 | `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
+| `Shift-Tab` | Cycle the chat model's reasoning level, as in [the repl](/getting-started/repl). The key does nothing while a run is under way, or for a model with no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
 | `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
@@ -397,7 +398,9 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
 
-`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting. Pasted text that carries escape sequences can trigger an `Alt` binding — a paste is not filtered for them.
+`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
+
+The interface turns on bracketed paste, so a paste lands in the draft as text and triggers no binding. A terminal without bracketed paste types the paste key by key.
 
 ## Two modes
 
@@ -452,7 +455,7 @@ A device attributes request (DA1) follows the queries. A terminal answers in ord
 
 Every terminal receives a request for the keyboard protocol's basic disambiguation. A terminal that does not speak the protocol ignores it, as does a tmux without `extended-keys`. Keys then arrive in the legacy encoding.
 
-Mouse capture is off by default, so the terminal keeps its own text selection. `--mouse` turns capture on, and the wheel scrolls the transcript.
+The interface captures the mouse, so the wheel scrolls the transcript, or the jobs panel when it is open. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again. `--mouse=false` leaves the mouse to the terminal's own text selection. The wheel then scrolls the terminal, not the transcript.
 
 ### Title and clipboard through tmux
 
@@ -474,7 +477,7 @@ The interface wraps a sequence once, for the tmux it runs in. In nested tmux, th
 terminal: TERM=tmux-256color
 tmux: TMUX is set: the title and the clipboard go through tmux passthrough
   tmux drops them unless allow-passthrough is on
-mouse: not captured; --mouse captures it
+mouse: captured; --mouse=false leaves it to the terminal
 queries: each waits at most 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding
@@ -820,6 +823,7 @@ You can also set Part 2 per run or interactively:
 
 - **CLI (`poo run`)**: `--reasoning-effort medium`. When you pass a named effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`) on `--reasoning-effort`, `poo run` forces `reasoning: { mode: effort, ... }` even if the model did not declare one, and the parameter follows the model's own wire: a model that already declares an effort path keeps it, a model on a Messages-API endpoint gets `output_config.effort`, and everything else gets `reasoning_effort`. Passing `default` or `off` preserves the model's own reasoning control.
 - **REPL**: press `Shift+Tab` or run `/thinking` to cycle levels, or run `/thinking medium` (or `/thinking <tokens>` for budget models). See [Interactive REPL](/getting-started/repl).
+- **TUI**: press `Shift+Tab` to cycle levels between runs. See [Fullscreen TUI](/getting-started/tui).
 
 Verify the merged control on any model with `poo models --explain <model>`.
 
@@ -880,7 +884,7 @@ When `reasoning_levels` is set:
 
 - **Validation**: poo rejects levels outside the list (except `default` and `off`) instead of sending a value the server would ignore or reject.
 - **Verbatim spelling**: declared levels are sent as spelled (including custom names such as `max` or `none`).
-- **REPL cycling**: `/thinking` and `Shift+Tab` cycle through the model's declared levels.
+- **REPL and TUI cycling**: `/thinking` and `Shift+Tab` cycle through the model's declared levels.
 - **`off` resolution on `effort` models**:
   1. If `reasoning_levels` contains `"off"` or `"none"`, poo sends that word verbatim (so an endpoint that spells off as `none` receives `"none"`).
   2. If `reasoning_levels` is non-empty but contains neither `"off"` nor `"none"`, poo sends the first (quietest) declared level (e.g. `"low"`).
@@ -5398,7 +5402,7 @@ Against a server that links a view host, the interface draws the host's chrome, 
 | `--executor` | string | `local` | Bash tool executor: `local` or `bwrap`. |
 | `-c`, `--continue` | bool | `false` | Continue the most recent session in the working directory. |
 | `--resume` | string | — | Resume the session named by this ID. |
-| `--mouse` | bool | `false` | Capture the mouse, so the wheel scrolls the transcript. Without it, the terminal keeps its own text selection. |
+| `--mouse` | bool | `true` | Capture the mouse, so the wheel scrolls the transcript. `--mouse=false` leaves the mouse to the terminal's own text selection. |
 | `--doctor` | bool | `false` | Run the startup terminal queries, print what answered and what fell back, and exit 0. Starts no server and ignores the session flags. |
 
 ```bash
