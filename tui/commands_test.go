@@ -8,12 +8,15 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-func TestSlashHelpAndUnknownCommandsStayInTheTUI(t *testing.T) {
+func TestSlashHelpStaysInTheTUIAndAnUnknownLinePrompts(t *testing.T) {
 	server := &fakeServer{t: t}
 	m, _ := openTestModel(t, server, nil)
-	typeText(t, m, "/unknown")
-	if cmd := press(t, m, "enter"); cmd != nil || !strings.Contains(screenText(m), `unknown command "/unknown"`) {
-		t.Fatalf("an unknown command did not produce a local notice:\n%s", screenText(m))
+	// A line the vocabulary does not name is the model's to read, the
+	// repl's rule too: it submits as a prompt and no local notice fires.
+	typeText(t, m, "/unknown not a command")
+	runCmd(t, m, press(t, m, "enter"))
+	if !strings.Contains(strings.Join(server.promptsSent(), " "), "/unknown not a command") {
+		t.Fatalf("an unrecognized slash line did not prompt the model:\n%s", screenText(m))
 	}
 	typeText(t, m, "/help")
 	if cmd := press(t, m, "enter"); cmd != nil {

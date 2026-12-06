@@ -1,9 +1,11 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -52,5 +54,32 @@ func TestSettleResolvesPendingSteerWithoutAHistoryEcho(t *testing.T) {
 	runCmd(t, m, send)
 	if frame := screenText(m); !strings.Contains(frame, `before "did not go" was delivered; send it again`) || strings.Contains(frame, "pending:") || strings.Contains(frame, "» did not go") {
 		t.Fatalf("the settle did not resolve the pending steer:\n%s", frame)
+	}
+}
+
+// TestThePendingSteersFoldPastAFew covers the overflow line: with more
+// pending steers than the display holds, the last slot folds into a count
+// of the steers the frame does not show.
+func TestThePendingSteersFoldPastAFew(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 40, 9) // the display holds height/3 = 3 lines
+	for _, text := range []string{"one", "two", "three", "four"} {
+		m.steers.pending = append(m.steers.pending, &pendingSteer{text: text})
+	}
+	var got []string
+	for _, line := range m.steerLines() {
+		got = append(got, ansi.Strip(string(line)))
+	}
+	joined := strings.Join(got, "\n")
+	for _, want := range []string{"· pending: one", "· pending: two"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("the display is missing %q:\n%s", want, joined)
+		}
+	}
+	if !strings.Contains(joined, "· 2 more pending steers") {
+		t.Errorf("the fold line is not %q:\n%s", "· 2 more pending steers", joined)
+	}
+	if strings.Contains(joined, "· pending: three") || strings.Contains(joined, "· pending: four") {
+		t.Errorf("the display drew steers past its fold:\n%s", joined)
 	}
 }

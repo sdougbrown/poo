@@ -3,7 +3,6 @@ package tui
 import (
 	"encoding/json"
 	"slices"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -15,11 +14,6 @@ import (
 func (m *model) command(line string) tea.Cmd {
 	m.editor.reset()
 	command, arg := commands.Resolve(line)
-	if command.Name == "" {
-		m.transcript.notice("unknown command %q — /help lists the commands", strings.Fields(line)[0])
-		m.refreshViewport()
-		return nil
-	}
 	if !command.Available(commands.TUI) {
 		m.transcript.notice("%s is available only in the REPL", command.Name)
 		m.refreshViewport()

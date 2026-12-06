@@ -146,7 +146,10 @@ func (m *model) steerLines() []string {
 	lines := make([]protocol.Line, 0, limit)
 	for i, entry := range m.steers.pending[:limit] {
 		if i == limit-1 && limit < len(m.steers.pending) {
-			lines = append(lines, overlayText(fmt.Sprintf("· %d more pending steers", len(m.steers.pending)-i), "muted"))
+			// The slots above held limit-1 steers; the fold line counts
+			// every steer past them.
+			hidden := len(m.steers.pending) - (limit - 1)
+			lines = append(lines, overlayText(fmt.Sprintf("· %d more pending steers", hidden), "muted"))
 		} else {
 			lines = append(lines, overlayText("· pending: "+sanitize.Line(entry.text), "muted"))
 		}

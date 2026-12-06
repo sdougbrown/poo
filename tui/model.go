@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -406,7 +407,12 @@ func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
 		}
 		if scope == scopeEditor && (action == "prompt.submit" || action == "run.steer") {
 			if line := strings.TrimSpace(m.editor.area.Value()); strings.HasPrefix(line, "/") {
-				return m.command(line), true
+				// Only a line the shared vocabulary names is a command;
+				// an unrecognized "/"-prefixed line is the model's to
+				// read, the repl's rule too, and falls through.
+				if command, _ := commands.Resolve(line); command.Name != "" {
+					return m.command(line), true
+				}
 			}
 		}
 		if enabled, reason := m.enabled(action); !enabled {
