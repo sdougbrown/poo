@@ -30,8 +30,11 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 				// follow-up — is still a line the person wrote, and it reads
 				// as one. A line with no origin is a record older than the
 				// origin field, and it reads as the prompt it always did.
-				if item.Origin == "" || client.IsUserLine(item.Origin) {
+				switch item.Origin {
+				case "", client.OriginUser:
 					t.user(item.Text)
+				case client.OriginSteer, client.OriginInterrupt, client.OriginFollowUp:
+					t.steer(item.Text)
 				}
 			case "assistant":
 				t.delta(fmt.Sprintf("history:%d", item.Seq), item.Text)

@@ -761,9 +761,8 @@ func TestALineTypedDuringARunSteersTheRun(t *testing.T) {
 	if code, done := m.line(lineResult{line: "a second thought"}, in); done {
 		t.Fatalf("the line ended the session (code %d)", code)
 	}
-	drawn := out.String()
-	if !strings.Contains(drawn, "» a second thought") {
-		t.Errorf("the typed line is not on screen as a steer:\n%s", drawn)
+	if drawn := m.r.transcriptText(); strings.Contains(drawn, "a second thought") {
+		t.Errorf("the undelivered steer entered the transcript:\n%s", drawn)
 	}
 
 	// A settle that reports the input undelivered says what it was.

@@ -3,6 +3,7 @@ package tui
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -299,8 +300,12 @@ func (s *fakeServer) line(line string) {
 		s.intents = append(s.intents, recordedIntent{intent: params.Intent, args: params.Args})
 		s.mu.Unlock()
 		s.signal()
-		if params.Intent == "form.open" {
+		switch params.Intent {
+		case "form.open":
 			s.reply(request.ID, s.form)
+			return
+		case "run.steer":
+			s.reply(request.ID, protocol.MessageResult{InputID: "i1"})
 			return
 		}
 		s.reply(request.ID, map[string]any{})
@@ -328,9 +333,9 @@ func (s *fakeServer) line(line string) {
 		_ = json.Unmarshal(request.Params, &params)
 		s.mu.Lock()
 		s.steers = append(s.steers, params.Text)
+		id := fmt.Sprintf("i%d", len(s.steers))
 		s.mu.Unlock()
-		s.signal()
-		s.reply(request.ID, map[string]any{"input_id": "i1"})
+		s.reply(request.ID, protocol.MessageResult{InputID: id})
 	case protocol.MethodRunCancel:
 		var params protocol.CancelParams
 		_ = json.Unmarshal(request.Params, &params)

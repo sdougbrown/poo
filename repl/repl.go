@@ -152,11 +152,8 @@ type machine struct {
 	// not say what to stop.
 	runIDMu sync.Mutex
 	runID   string
-	// steers holds the lines this run accepted, by the input id the
-	// wire named: the settle reports undelivered inputs by id, and
-	// the transcript says what the person wrote. The map lives with
-	// the run: endRun drops it with the rest of the run's state.
-	steers map[string]string
+	// steers holds accepted lines in submission order until delivery or settle.
+	steers []pendingSteer
 	// lastMatches holds the models the last listing offered, in the
 	// order it numbered them: a bare number picks out of it. It is the
 	// only state a pick keeps, and a listing replaces it whole.
@@ -403,36 +400,11 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 			m.r.notice("the run is working — Esc stops it; %q was not sent", text)
 			return 0, false
 		}
-		return m.steer(text, input)
+		m.steer(text)
+		return 0, false
 	default:
 		return m.command(text, input)
 	}
-}
-
-// steer sends a line to the run that is working: run/message, mode
-// steer. The core queues it, and the run's next turn end delivers it
-// to the model.
-//
-// The line's echo leads with a mark the prompt's does not carry, so
-// the person can tell a steer from a prompt at a glance. A refusal
-// keeps the session: the run that could not take the message goes on,
-// and what was typed is said to have not gone.
-func (m *machine) steer(text string, input input) (int, bool) {
-	m.r.steerPrompt(text)
-	var res protocol.MessageResult
-	if err := m.conn.Call(protocol.MethodRunMessage, protocol.MessageParams{
-		SessionID: m.sessionID,
-		Text:      text,
-		Mode:      "steer",
-	}, &res); err != nil {
-		m.r.failure(err.Error())
-		return 0, false
-	}
-	if m.steers == nil {
-		m.steers = map[string]string{}
-	}
-	m.steers[res.InputID] = text
-	return 0, false
 }
 
 // prompt is the prompt the next read sits behind: the ask's when a
@@ -1077,7 +1049,10 @@ func (m *machine) endRun(input input) (int, bool) {
 	m.runID = ""
 	m.runIDMu.Unlock()
 	m.state = nil
-	m.steers = nil
+	if len(m.steers) > 0 {
+		m.steers = nil
+		m.paintSteers()
+	}
 	if m.ask != nil {
 		m.askMu.Lock()
 		m.ask = nil
@@ -1233,10 +1208,16 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 		}
 	case "turn.ended":
 		state.turns++
+	case "input.delivered":
+		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" && evt.Payload["run_id"] == runID {
+			if text, ok := m.takeSteer(id); ok {
+				m.r.steerPrompt(text)
+			}
+		}
 	case "run.settled":
 		if id, _ := evt.Payload["run_id"].(string); id != "" && id == runID {
 			reason, _ := evt.Payload["reason"].(string)
-			detail := settleDetail(evt.Payload)
+			detail := client.SettleDetail(evt.Payload)
 			// The settle's usage is the run's total, the sum of every
 			// request's count, and the settle line is where the run's own
 			// accounting belongs. The statusline is not: the usage events
@@ -1257,37 +1238,6 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 		}
 	}
 	return false
-}
-
-// reportUndelivered says what a settle dropped: the inputs it accepted
-// but never delivered, the ones that were queued when the run stopped
-// taking turns. The notice names what the person wrote, when the
-// acceptance's answer named the input.
-func (m *machine) reportUndelivered(dropped []protocol.UndeliveredInput) {
-	for _, u := range dropped {
-		said := u.InputID
-		if text, ok := m.steers[u.InputID]; ok {
-			said = fmt.Sprintf("%q", text)
-		}
-		m.r.notice("the run settled before %s was delivered; send it again", said)
-	}
-}
-
-// settleDetail reads a settle event's detail through the protocol's
-// own shape: the payload is re-encoded and decoded, so a field the
-// contract renames is a compile error here, not a settle line and a
-// delivery notice that silently read nothing.
-//
-// A detail that will not decode is the zero detail: the settle line
-// renders the reason alone, and no notice claims an input was dropped.
-func settleDetail(payload map[string]any) protocol.SettleDetail {
-	var detail protocol.SettleDetail
-	raw, err := json.Marshal(payload["detail"])
-	if err != nil {
-		return detail
-	}
-	json.Unmarshal(raw, &detail)
-	return detail
 }
 
 // flushPending renders what the deltas had buffered when the session

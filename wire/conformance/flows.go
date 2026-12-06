@@ -620,8 +620,19 @@ func (s *suite) steer() {
 
 	runID := s.prompt(c, sessionID, "do the thing")
 	s.waitToolCall(c, runID)
-	s.sendMessage(c, sessionID, "the steered message", "steer")
-	// The message is accepted, so the tool may see the marker and end.
+	first := s.sendMessage(c, sessionID, "the steered message", "steer")
+	second := s.sendMessage(c, sessionID, "another steer", "steer")
+	for _, id := range []string{first.InputID, second.InputID} {
+		c.waitEvent("the queued steer", func(e event) bool {
+			return e.Type == "input.queued" && e.Payload["run_id"] == runID && e.Payload["input_id"] == id
+		})
+	}
+	for _, e := range c.eventList() {
+		if e.Type == "input.delivered" && e.Payload["run_id"] == runID {
+			s.t.Fatalf("an input was delivered before the first turn ended: %+v", e)
+		}
+	}
+	// Both messages are accepted, so the tool may see the marker and end.
 	s.markMarker(marker)
 	// The tool confirms it saw the marker while its call was open, or the
 	// flow fails here instead of testing a post-tool-call message.
@@ -629,13 +640,26 @@ func (s *suite) steer() {
 
 	s.settled(c, sessionID, runID)
 
-	// The steered message is in the request the next turn made.
+	c.waitEvent("the run settled", func(e event) bool {
+		return e.Type == "run.settled" && e.Payload["run_id"] == runID
+	})
+	var delivered []any
+	for _, e := range c.eventList() {
+		if e.Type == "input.delivered" && e.Payload["run_id"] == runID && e.Payload["mode"] == "steer" {
+			delivered = append(delivered, e.Payload["input_id"])
+		}
+	}
+	if len(delivered) != 2 || delivered[0] != first.InputID || delivered[1] != second.InputID {
+		s.t.Errorf("the run delivered %v, want [%s %s]", delivered, first.InputID, second.InputID)
+	}
+
+	// Both steers are in the request the next turn made.
 	requests := c.requests()
 	if len(requests) < 2 {
 		s.t.Fatalf("the endpoint got %d requests, want 2", len(requests))
 	}
-	if !requestHolds(requests[1], "the steered message") {
-		s.t.Errorf("the second request does not carry the steered message: %v", requests[1])
+	if !requestHolds(requests[1], "the steered message") || !requestHolds(requests[1], "another steer") {
+		s.t.Errorf("the second request does not carry both steers: %v", requests[1])
 	}
 
 	// The history says who put each message there: the prompt is the

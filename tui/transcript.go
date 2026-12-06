@@ -19,6 +19,7 @@ type blockKind uint8
 const (
 	// blockUser is a line the person sent: a prompt or a steer.
 	blockUser blockKind = iota
+	blockSteer
 	// blockAssistant is a reply, streamed or replayed.
 	blockAssistant
 	// blockTool is a tool call and its result.
@@ -87,6 +88,11 @@ type transcript struct {
 func (t *transcript) user(text string) {
 	t.streaming = ""
 	t.blocks = append(t.blocks, block{kind: blockUser, text: text})
+}
+
+func (t *transcript) steer(text string) {
+	t.streaming = ""
+	t.blocks = append(t.blocks, block{kind: blockSteer, text: text})
 }
 
 // delta extends the reply the deltas belong to, starting it when the message
@@ -291,6 +297,8 @@ func blockMarker(kind blockKind) string {
 		return "  ⏺ "
 	case blockNotice:
 		return "· "
+	case blockSteer:
+		return "» "
 	}
 	return "❯ "
 }
@@ -305,14 +313,14 @@ func blockHang(kind blockKind) int {
 // sanitized.
 func blockPlain(block block) []string {
 	switch block.kind {
-	case blockUser:
+	case blockUser, blockSteer:
 		text := sanitize.Text(block.text)
 		if text == "" {
 			return nil
 		}
-		out := strings.Split(blockMarker(blockUser)+text, "\n")
+		out := strings.Split(blockMarker(block.kind)+text, "\n")
 		for i := 1; i < len(out); i++ {
-			out[i] = strings.Repeat(" ", blockHang(blockUser)) + out[i]
+			out[i] = strings.Repeat(" ", blockHang(block.kind)) + out[i]
 		}
 		return out
 	case blockTool:
@@ -347,7 +355,7 @@ func blockPlain(block block) []string {
 // blockStyle is the style a block's kind draws with.
 func blockStyle(kind blockKind) lipgloss.Style {
 	switch kind {
-	case blockUser:
+	case blockUser, blockSteer:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(111)))
 	case blockTool:
 		return lipgloss.NewStyle().Faint(true)

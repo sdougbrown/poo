@@ -85,6 +85,7 @@ type model struct {
 	availability map[string]protocol.Availability
 	// transcript is the conversation.
 	transcript transcript
+	steers     steerQueue
 	// editor is where the person writes.
 	editor *editor
 	// spinner turns in the editor's mark while a run works.
@@ -248,6 +249,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fail(msg.err.Error())
 		}
 		return m, nil
+	case steerResult:
+		return m, m.finishSteer(msg)
 	case formMsg:
 		m.openForm(msg.snapshot, msg.err)
 		return m, nil
@@ -553,8 +556,11 @@ func (m *model) send(action string, args json.RawMessage) tea.Cmd {
 			return nil
 		}
 	}
-	if action == "form.open" {
+	switch action {
+	case "form.open":
 		return m.formCmd(method, params)
+	case "run.steer":
+		return m.queueSteer(method, params, args)
 	}
 	return m.callCmd(method, params)
 }
@@ -573,8 +579,10 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 			return nil, false, nil
 		}
 		m.editor.reset()
-		m.transcript.user(text)
-		m.refreshViewport()
+		if action == "prompt.submit" {
+			m.transcript.user(text)
+			m.refreshViewport()
+		}
 		return map[string]any{"text": text}, true, nil
 	case "job.cancel":
 		row, ok := m.jobs.selectedRow(m.rows)
@@ -757,7 +765,7 @@ func (m *model) takeView() {
 
 // event renders one event of the session's run.
 func (m *model) event(evt protocol.Event) {
-	if evt.SessionID != "" && evt.SessionID != m.sessionID {
+	if (evt.SessionID != "" && evt.SessionID != m.sessionID) || m.steers.hold(evt) {
 		return
 	}
 	switch evt.Type {
@@ -785,9 +793,14 @@ func (m *model) event(evt protocol.Event) {
 		runID, handle := toolKey(evt)
 		m.transcript.toolResult(runID, handle, tool, outcome, text)
 		m.refreshViewport()
+	case "input.delivered":
+		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" {
+			m.deliverSteer(id)
+		}
 	case "run.settled":
 		reason, _ := evt.Payload["reason"].(string)
 		m.transcript.notice("the run settled: %s", reason)
+		m.dropSteers(evt)
 		m.refreshViewport()
 	case "model.output_limit":
 		message, _ := evt.Payload["message"].(string)
@@ -830,7 +843,7 @@ func (m *model) fitViewport() {
 // bodyHeight is the rows the transcript or the panel gets: what the chrome, the
 // editor and the blank rows around the editor leave of the terminal.
 func (m *model) bodyHeight() int {
-	used := len(m.headerLines()) + len(m.aboveLines()) + m.editorHeight() + spacerRows + 1
+	used := len(m.headerLines()) + len(m.aboveLines()) + len(m.steerLines()) + m.editorHeight() + spacerRows + 1
 	return max(1, m.height-used)
 }
 
@@ -880,6 +893,7 @@ func (m *model) render() string {
 	rows = append(rows, cover(body, m.overlayLines(), m.bodyHeight())...)
 	rows = append(rows, "")
 	rows = append(rows, m.aboveLines()...)
+	rows = append(rows, m.steerLines()...)
 	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
 	rows = append(rows, "", m.footerLine())
 
