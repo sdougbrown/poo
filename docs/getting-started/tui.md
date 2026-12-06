@@ -68,7 +68,7 @@ The interface asks the server for the view surface on the handshake. The server'
 - **Host mode.** A server that links a view host announces the `view` capability. The interface opens a view, draws the host's chrome, and resolves keys against the host's keymap. Each available action goes to the host as `view/intent`, and the host routes it.
 - **Base-intents mode.** A server with no view host announces no `view`. The interface draws a plain footer from the live state. It evaluates the base intent table locally and routes each intent to its wire method.
 
-The built-in footer shows the chat model, reasoning level, working directory and branch when known. It also shows usage, context fill, cache hits when reported, and background work. On narrow terminals, the right slot takes precedence. The left slot drops the directory and branch first, then the model with its level; the right drops cache hits, usage, then context before the job count. Customize its colors in [theme.json](/configuration/settings-discovery#tui-theme-discovery).
+The built-in footer shows the chat model, reasoning level, working directory and branch when known. It also shows usage, context fill, cache hits when reported, and background work. On narrow terminals, the right slot takes precedence. The left slot drops the directory and branch first, then the model with its level. The right drops cache hits, usage, then context before the job count. Customize its colors in [theme.json](/configuration/settings-discovery#tui-theme-discovery).
 
 Base-intents mode is the normal mode against a hostless server, not a fallback. Every action a host would route has a wire method behind it, and the same keys do the same thing in both modes.
 
