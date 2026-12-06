@@ -444,8 +444,9 @@ func TestAnAskWaitsForTheDecisionItWasGiven(t *testing.T) {
 
 // TestALineTypedDuringARunReachesTheServerAsASteer covers the whole
 // ride: the line typed while the run works goes out as run/message, the
-// server records it, and the transcript echoes it as a steer — the
-// mark that says the line rode the run instead of opening one.
+// server records it, and once the run delivers it the transcript echoes
+// it as a steer — the mark that says the line rode the run instead of
+// opening one.
 func TestALineTypedDuringARunReachesTheServerAsASteer(t *testing.T) {
 	hold := make(chan struct{})
 	server := &fakeServer{t: t, script: quietRun(hold)}
@@ -456,14 +457,15 @@ func TestALineTypedDuringARunReachesTheServerAsASteer(t *testing.T) {
 	// the anchor that says the run is working.
 	waitFor(t, out, "a find")
 	typeLine("also check the tests\n")
-	waitFor(t, out, "» also check the tests")
 
 	sent := server.waitMessages(t, 1)
 	if len(sent) != 1 || sent[0] != "also check the tests" {
 		t.Fatalf("the server got %v, want one steer", sent)
 	}
 
+	// The echo waits for the run to deliver the steer.
 	close(hold)
+	waitFor(t, out, "» also check the tests")
 	waitFor(t, out, "✓ end_turn")
 	typeLine("/quit\n")
 	if got := <-code; got != 0 {
