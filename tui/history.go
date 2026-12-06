@@ -26,15 +26,13 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 		case "message":
 			switch item.Role {
 			case "user":
-				// A line that rode a run — a steer, an interrupt, a
-				// follow-up — is still a line the person wrote, and it reads
-				// as one. A line with no origin is a record older than the
-				// origin field, and it reads as the prompt it always did.
-				switch item.Origin {
-				case "", client.OriginUser:
-					t.user(item.Text)
-				case client.OriginSteer, client.OriginInterrupt, client.OriginFollowUp:
+				// The origin says how the line reads: the person's own
+				// prompt, or a line that rode a run.
+				switch client.LineKindOf(item.Origin) {
+				case client.LineSteer:
 					t.steer(item.Text)
+				case client.LinePrompt:
+					t.user(item.Text)
 				}
 			case "assistant":
 				t.delta(fmt.Sprintf("history:%d", item.Seq), item.Text)

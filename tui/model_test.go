@@ -663,7 +663,7 @@ func TestTheLiveStateWakePullsANewSnapshot(t *testing.T) {
 // takes a line, the items a conversation is made of draw in their own shapes,
 // and the next line goes to the same session.
 func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
-	server := &fakeServer{t: t, historyBeforeSeq: 9, history: []protocol.HistoryItem{
+	server := &fakeServer{t: t, historyBeforeSeq: 12, history: []protocol.HistoryItem{
 		{Seq: 1, Type: "message", Role: "user", Origin: "user", Text: "earlier question"},
 		{Seq: 2, Type: "message", Role: "assistant", Text: "earlier answer"},
 		{Seq: 3, Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "list the files"},
@@ -672,7 +672,9 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 		{Seq: 6, Type: "message", Role: "user", Origin: "feed:ticker", Text: "a feed line no prompt is"},
 		{Seq: 7, Type: "message", Role: "user", Origin: "job", Text: "a job line no prompt is"},
 		{Seq: 8, Type: "message", Role: "user", Origin: "hook:lint", Text: "a hook line no prompt is"},
-		{Seq: 10, Type: "message", Role: "user", Text: "a record of the new opening"},
+		{Seq: 9, Type: "message", Role: "user", Origin: "steer", Text: "a line that rode the run"},
+		{Seq: 10, Type: "message", Role: "user", Origin: "follow_up", Text: "a line that followed up"},
+		{Seq: 12, Type: "message", Role: "user", Text: "a record of the new opening"},
 	}}
 	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
 	size(t, m, 80, 24)
@@ -695,6 +697,15 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if strings.Contains(frame, "a feed line no prompt is") || strings.Contains(frame, "a job line no prompt is") || strings.Contains(frame, "a hook line no prompt is") {
 		t.Errorf("the transcript drew a user-role record a job, feed or hook wrote:\n%s", frame)
 	}
+	// A line that rode a run draws with the steer mark, not the prompt's.
+	for _, want := range []string{"» a line that rode the run", "» a line that followed up"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the replayed transcript is missing %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "❯ a line that rode the run") {
+		t.Errorf("the replayed steer drew with the prompt mark:\n%s", frame)
+	}
 	if strings.Contains(frame, "a record of the new opening") {
 		t.Errorf("the transcript replayed a record the load's bound excludes:\n%s", frame)
 	}
@@ -702,8 +713,8 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if len(pages) == 0 {
 		t.Fatal("the history was never paged")
 	}
-	if pages[0].BeforeSeq != 9 {
-		t.Errorf("the first page starts before %d, want the load's bound 9", pages[0].BeforeSeq)
+	if pages[0].BeforeSeq != 12 {
+		t.Errorf("the first page starts before %d, want the load's bound 12", pages[0].BeforeSeq)
 	}
 
 	typeText(t, m, "next question")

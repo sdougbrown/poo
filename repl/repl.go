@@ -637,13 +637,13 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 // binary that does not report it, and it reads as the prompt it always
 // did.
 func (m *machine) replayUser(item protocol.HistoryItem) {
-	switch item.Origin {
-	case "":
-		m.r.userPrompt(sanitize.Text(item.Text))
-	case client.OriginUser:
-		m.r.userPrompt(sanitize.Text(item.Text))
-	case client.OriginSteer, client.OriginInterrupt, client.OriginFollowUp:
+	// The origin says how the line reads; the classifier owns the
+	// vocabulary, so a new person-typed origin edits one place.
+	switch client.LineKindOf(item.Origin) {
+	case client.LineSteer:
 		m.r.steerPrompt(sanitize.Text(item.Text))
+	case client.LinePrompt:
+		m.r.userPrompt(sanitize.Text(item.Text))
 	}
 }
 
