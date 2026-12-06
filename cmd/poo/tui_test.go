@@ -55,8 +55,8 @@ func TestTheTUIBindsTheReplsFlags(t *testing.T) {
 
 // TestTheDoctorStartsNothing covers poo tui --doctor: it prints the terminal
 // report and exits zero, resolving no session and starting no interface — a
-// --resume that names no session is not refused — and --mouse reaches the
-// report.
+// --resume that names no session is not refused — and the mouse capture
+// reaches the report: on by default, off only for --mouse=false.
 func TestTheDoctorStartsNothing(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("POO_SETTINGS", "")
@@ -72,14 +72,25 @@ func TestTheDoctorStartsNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { runDoctor, runTUI = restoreDoctor, restoreTUI })
 
-	code, stderr := runCLI(t, "tui", "--doctor", "--mouse", "--resume", "no-such-session")
-	if code != 0 {
-		t.Fatalf("poo tui --doctor exited %d: %s", code, stderr)
-	}
-	if doctored == nil {
-		t.Fatal("--doctor did not print the report")
-	}
-	if !doctored.Mouse {
-		t.Error("--mouse did not reach the report")
+	for _, tc := range []struct {
+		flags []string
+		mouse bool
+	}{
+		{nil, true},
+		{[]string{"--mouse"}, true},
+		{[]string{"--mouse=false"}, false},
+	} {
+		doctored = nil
+		args := append([]string{"tui", "--doctor", "--resume", "no-such-session"}, tc.flags...)
+		code, stderr := runCLI(t, args...)
+		if code != 0 {
+			t.Fatalf("poo %v exited %d: %s", args, code, stderr)
+		}
+		if doctored == nil {
+			t.Fatalf("poo %v did not print the report", args)
+		}
+		if doctored.Mouse != tc.mouse {
+			t.Errorf("poo %v reports mouse capture %v, want %v", args, doctored.Mouse, tc.mouse)
+		}
 	}
 }

@@ -17,7 +17,7 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Layout
 
-From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
@@ -32,6 +32,7 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
 | `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
+| `Shift-Tab` | Cycle the chat model's reasoning level, as in [the repl](/getting-started/repl). The key does nothing while a run is under way, or for a model with no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
 | `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
@@ -43,7 +44,9 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
 
-`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting. Pasted text that carries escape sequences can trigger an `Alt` binding — a paste is not filtered for them.
+`Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
+
+The interface turns on bracketed paste, so a paste lands in the draft as text and triggers no binding. A terminal without bracketed paste types the paste key by key.
 
 ## Two modes
 
@@ -98,7 +101,7 @@ A device attributes request (DA1) follows the queries. A terminal answers in ord
 
 Every terminal receives a request for the keyboard protocol's basic disambiguation. A terminal that does not speak the protocol ignores it, as does a tmux without `extended-keys`. Keys then arrive in the legacy encoding.
 
-Mouse capture is off by default, so the terminal keeps its own text selection. `--mouse` turns capture on, and the wheel scrolls the transcript.
+The interface captures the mouse, so the wheel scrolls the transcript, or the jobs panel when it is open. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again. `--mouse=false` leaves the mouse to the terminal's own text selection. The wheel then scrolls the terminal, not the transcript.
 
 ### Title and clipboard through tmux
 
@@ -120,7 +123,7 @@ The interface wraps a sequence once, for the tmux it runs in. In nested tmux, th
 terminal: TERM=tmux-256color
 tmux: TMUX is set: the title and the clipboard go through tmux passthrough
   tmux drops them unless allow-passthrough is on
-mouse: not captured; --mouse captures it
+mouse: captured; --mouse=false leaves it to the terminal
 queries: each waits at most 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding

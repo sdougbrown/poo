@@ -20,9 +20,10 @@ base intents itself, draws its own footer, and enter submits a prompt when the
 session is idle and steers a run when it is active. The settings' ui: tui makes
 this the interface a bare poo and poo -c launch.
 
-Mouse capture is off unless --mouse turns it on, so the terminal keeps its own
-selection. --doctor runs the interface's startup terminal queries, prints what
-answered and what falls back, and exits without starting a server.`
+The interface captures the mouse, so the wheel scrolls the transcript;
+--mouse=false leaves the mouse to the terminal's own selection. --doctor runs
+the interface's startup terminal queries, prints what answered and what falls
+back, and exits without starting a server.`
 
 // runTUI starts the fullscreen interface. The tests replace it to read the
 // session a line resolved without a terminal to draw on.
@@ -49,7 +50,7 @@ func tuiCommand(stdout io.Writer) *clicontract.Command {
 // it uses the terminal, so the server it starts never sees them.
 func tuiFlagSpecs() []clicontract.Flag {
 	return []clicontract.Flag{
-		{Name: "mouse", Kind: clicontract.Bool, Usage: "Capture the mouse, so the wheel scrolls the transcript"},
+		{Name: "mouse", Kind: clicontract.Bool, Default: true, Usage: "Capture the mouse, so the wheel scrolls the transcript; --mouse=false leaves it to the terminal"},
 		{Name: "doctor", Kind: clicontract.Bool, Usage: "Print what the terminal answered and what falls back, then exit"},
 	}
 }
@@ -64,7 +65,7 @@ func tuiFlagSpecs() []clicontract.Flag {
 // session flags are not resolved for it.
 func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 	if inv.Bools["doctor"] {
-		return exit{runDoctor(tui.Options{Mouse: inv.Bools["mouse"]})}
+		return exit{runDoctor(tui.Options{Mouse: mouseCapture(inv)})}
 	}
 	var o replOptions
 	o.bind(inv)
@@ -76,6 +77,11 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 		ServerArgs: session.serverArgs,
 		WorkingDir: session.workingDir,
 		ResumeID:   session.resumeID,
-		Mouse:      inv.Bools["mouse"],
+		Mouse:      mouseCapture(inv),
 	})}
+}
+
+// mouseCapture reads --mouse, which is on unless the line turns it off.
+func mouseCapture(inv clicontract.Invocation) bool {
+	return !inv.Supplied["mouse"] || inv.Bools["mouse"]
 }
