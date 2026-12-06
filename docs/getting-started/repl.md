@@ -5,7 +5,7 @@ description: Using poo repl — vi input mode, Bash Ctrl chords, slash commands,
 
 # Interactive REPL
 
-`poo repl` is poo's terminal interface. It accepts the same flags as `poo serve`, launches `poo serve` as a subprocess, and connects to it over the JSON-RPC wire protocol. Replies render as Markdown with syntax-highlighted code blocks, and tool calls and results render as decorated blocks.
+`poo repl` is poo's terminal interface. It accepts the same flags as `poo serve`, launches `poo serve` as a subprocess, and connects to it over the JSON-RPC wire protocol. Replies render as Markdown with syntax-highlighted code blocks. At a terminal, each tool call draws one line with its summary and outcome, and `Ctrl-O` inspects the latest call.
 
 ## Starting the REPL
 
@@ -36,6 +36,7 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 | `Esc` | Stop the active turn/run if working; switch to vi command mode (`vi-command`) when idle. |
 | `Ctrl-C` | Cancel the active run if working; clear the current draft if non-empty; exit the REPL (exit code `130`) when the prompt is empty. |
 | `Shift+Tab` | Cycle the chat model's reasoning level (same as `/thinking`). |
+| `Ctrl-O` | Show or hide the latest tool call's output in a strip above the prompt. |
 | `Ctrl-A` | Jump to the beginning of the line. |
 | `Ctrl-E` | Jump to the end of the line. |
 | `Ctrl-B` | Move cursor back one character. |
@@ -50,6 +51,10 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 Submitting a regular message (not a slash command) during an active run sends a **steer** message (`run/message`). The session queues it and delivers it to the model at the end of the current turn. Slash commands other than `/bg` wait until the run settles.
 
 At a terminal, a steer waits on a pending line above the prompt until the session delivers it. The transcript then echoes it with a `»` mark. If the run settles first, a notice names the steer so you can send it again.
+
+### Tool calls
+
+At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own. `Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows a script's source, the pretty-printed output, and one line per nested call. Press `Ctrl-O` again to close it. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
 
 ## Slash Commands
 

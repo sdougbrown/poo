@@ -16,6 +16,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -80,6 +81,11 @@ type renderer struct {
 	block streamBlock
 	// live is the message the deltas are streaming right now.
 	live streamLive
+
+	tools      toolview.Calls
+	openTools  []*toolview.Call
+	latestTool *toolview.Call
+	inspected  *toolview.Call
 }
 
 // streamBlock is what a live stream has standing on the terminal.
@@ -443,6 +449,7 @@ func (r *renderer) drainStall(width int) (string, []string) {
 // replayed rows never have to scroll to make room for the preview.
 func (r *renderer) resize(width, height, footer int) {
 	r.rewrap(width)
+	r.paintInspection()
 	committed, rows := r.drainStall(width)
 	r.layout.resize(width, height, footer, committed, rows)
 }

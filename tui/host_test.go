@@ -197,6 +197,7 @@ func TestTheOverlaysAgainstTheViewHost(t *testing.T) {
 	}
 	l.press("y")
 	l.until("the run settled")
+	l.press("ctrl+o")
 	if frame := screenText(l.m); !strings.Contains(frame, "touched") {
 		t.Errorf("the allowed call did not run:\n%s", frame)
 	}

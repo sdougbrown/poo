@@ -39,10 +39,8 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 			case "assistant":
 				t.delta(fmt.Sprintf("history:%d", item.Seq), item.Text)
 			}
-		case "tool_call":
-			t.toolCall(item.RunID, item.Handle, item.Tool, item.Summary)
-		case "tool_result":
-			t.toolResult(item.RunID, item.Handle, item.Tool, item.Outcome, item.Text)
+		case "tool_call", "tool_result":
+			t.toolItem(item)
 		case "compaction":
 			t.notice("the view was compacted: %s", item.Text)
 		}

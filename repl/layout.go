@@ -55,10 +55,11 @@ type layout struct {
 	width, height int
 	// footer is the rows reserved at the screen's bottom: the editor's
 	// rows plus the chrome's two.
-	footer int
-	steers string
-	// steerRows is the portion of footer reserved for waiting steers.
-	steerRows int
+	footer     int
+	steers     string
+	inspection []string
+	// pinned is the portion of footer reserved above the editor.
+	pinned int
 	// last is the row the last committed transcript row was written
 	// on. The next row goes just below it; a row below the region
 	// scrolls the region first. It is zero before the first row.
@@ -120,7 +121,7 @@ func (l *layout) regionBottom() int { return l.height - l.footer }
 
 // footerTop is the footer's first row; the editor starts below any steers.
 func (l *layout) footerTop() int { return l.regionBottom() + 1 }
-func (l *layout) promptTop() int { return l.footerTop() + l.steerRows }
+func (l *layout) promptTop() int { return l.footerTop() + l.pinned }
 
 // raw is the writer the editor draws through. Its own escape sequences
 // are left alone, but it shares the layout's lock. A redraw never splits
@@ -520,8 +521,21 @@ func (l *layout) setSteers(line string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.steers = line
+	l.refreshPinnedLocked()
+}
+
+func (l *layout) setInspection(lines []string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !slices.Equal(l.inspection, lines) {
+		l.inspection = lines
+		l.refreshPinnedLocked()
+	}
+}
+
+func (l *layout) refreshPinnedLocked() {
 	if _, _, changed := l.sizeChangedLocked(); l.active && !changed {
-		l.ensureLocked(l.footer - footerChrome - l.steerRows)
+		l.ensureLocked(l.footer - footerChrome - l.pinned)
 	}
 }
 
@@ -541,9 +555,18 @@ func (l *layout) paintChromeLocked(b *strings.Builder) {
 	b.WriteString(seqEraseLine + rule)
 	b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.height))
 	b.WriteString(seqEraseLine + l.statusRow())
-	if l.steerRows > 0 {
-		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.footerTop()))
+	n := l.pinned
+	if n > 0 && l.steers != "" {
+		n--
+		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.footerTop()+n))
 		b.WriteString(seqEraseLine + ansi.Truncate(l.steers, l.width, "…"))
+	}
+	for i, line := range l.inspection[:min(n, len(l.inspection))] {
+		if i == n-1 && len(l.inspection) > n {
+			line = "… more tool output"
+		}
+		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.footerTop()+i))
+		b.WriteString(seqEraseLine + ansi.Truncate(line, l.width, "…"))
 	}
 }
 
@@ -562,12 +585,14 @@ func (l *layout) ensure(footer int) bool {
 
 // clampFooter leaves at least one row for the transcript and gives the
 // editor precedence over the pending strip on short terminals.
-func (l *layout) clampFooter(rows int) (total, steers int) {
+func (l *layout) clampFooter(rows int) (total, pinned int) {
 	total = min(l.height-1, max(1, rows)+footerChrome)
-	if l.steers != "" && total < l.height-1 {
-		return total + 1, 1
+	pinned = min(len(l.inspection), l.height/2)
+	if l.steers != "" {
+		pinned++
 	}
-	return total, 0
+	pinned = min(pinned, l.height-1-total)
+	return total + pinned, pinned
 }
 
 // ensureLocked is the sizing half of a frame's preparation. It never
@@ -575,8 +600,8 @@ func (l *layout) clampFooter(rows int) (total, steers int) {
 // cursor reads from, and a delta computed from the engine's row model
 // is the arithmetic that stranded it.
 func (l *layout) ensureLocked(footer int) bool {
-	total, steerRows := l.clampFooter(footer)
-	if total == l.footer && steerRows == l.steerRows && !l.chromeStale {
+	total, pinned := l.clampFooter(footer)
+	if total == l.footer && pinned == l.pinned && !l.chromeStale {
 		// The editor's accepted-line handling erases below its input,
 		// and that wipe takes the chrome rows with it. Every
 		// preparation paints them again, the way the frames keep the
@@ -592,13 +617,15 @@ func (l *layout) ensureLocked(footer int) bool {
 	var b strings.Builder
 	l.clearPreviewLocked(&b)
 	b.WriteString(seqSaveCursor)
-	// Adding or removing only the pending strip leaves the editor at the
+	// Resizing only the pinned strip leaves the editor at the
 	// same absolute row. Do not erase an in-progress draft on delivery.
-	keepEditor := total-steerRows == l.footer-l.steerRows
+	keepEditor := total-pinned == l.footer-l.pinned
 	if !keepEditor {
 		b.WriteString(l.footerSeq())
-	} else if steerRows < l.steerRows {
-		b.WriteString(fmt.Sprintf("\x1b[%d;1H", l.footerTop()) + seqEraseLine)
+	} else {
+		for i := 0; i < l.pinned-pinned; i++ {
+			b.WriteString(fmt.Sprintf("\x1b[%d;1H", l.footerTop()+i) + seqEraseLine)
+		}
 	}
 	if total > l.footer {
 		// Only committed rows scroll. A pending preview row that left
@@ -612,7 +639,7 @@ func (l *layout) ensureLocked(footer int) bool {
 			b.WriteString(l.scrollSeq(k))
 		}
 	}
-	l.footer, l.steerRows = total, steerRows
+	l.footer, l.pinned = total, pinned
 	b.WriteString(l.regionSeq())
 	if !keepEditor {
 		b.WriteString(l.footerSeq())
@@ -625,7 +652,12 @@ func (l *layout) ensureLocked(footer int) bool {
 		l.last = l.regionTop() - 1
 	}
 	l.active = true
+	// The chrome is painted from the restored cursor and returns to it:
+	// a pinned strip that changes outside a frame has no anchor after it
+	// to put the cursor back on the editor.
+	b.WriteString(seqSaveCursor)
 	l.paintChromeLocked(&b)
+	b.WriteString(seqRestoreCursor)
 	l.chromeStale = false
 	l.paintPreviewLocked(&b, rows)
 	l.emit(b.String())
@@ -686,9 +718,9 @@ func (l *layout) resize(width, height, footer int, committed string, preview []s
 	l.transcript.WriteString(committed)
 	l.width, l.height = width, height
 	if footer == 0 {
-		footer = l.footer - footerChrome - l.steerRows
+		footer = l.footer - footerChrome - l.pinned
 	}
-	l.footer, l.steerRows = l.clampFooter(footer)
+	l.footer, l.pinned = l.clampFooter(footer)
 	l.preview, l.previewRows = 0, nil
 	if !l.active {
 		return

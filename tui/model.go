@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -182,6 +183,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case tea.PasteMsg:
 		return m, m.paste(msg)
+	case tea.MouseClickMsg:
+		m.clickTool(msg)
+		return m, nil
 	case tea.MouseWheelMsg:
 		// The wheel scrolls what the body draws: with the jobs panel open
 		// that is the panel, the same surface the j/k keys move. A wheel
@@ -468,6 +472,8 @@ func (m *model) local(action string) tea.Cmd {
 		m.refreshViewport()
 	case "local.insert_newline":
 		m.editor.newline()
+	case "local.toggle_tool":
+		m.toggleTool(m.transcript.latestTool)
 	case "local.open_jobs":
 		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
@@ -802,18 +808,8 @@ func (m *model) event(evt protocol.Event) {
 		text, _ := evt.Payload["text"].(string)
 		m.transcript.delta(id, text)
 		m.refreshViewport()
-	case "tool.call":
-		tool, _ := evt.Payload["tool"].(string)
-		summary, _ := evt.Payload["summary"].(string)
-		runID, handle := toolKey(evt)
-		m.transcript.toolCall(runID, handle, tool, summary)
-		m.refreshViewport()
-	case "tool.result":
-		tool, _ := evt.Payload["tool"].(string)
-		outcome, _ := evt.Payload["outcome"].(string)
-		text, _ := evt.Payload["text"].(string)
-		runID, handle := toolKey(evt)
-		m.transcript.toolResult(runID, handle, tool, outcome, text)
+	case "tool.call", "tool.result":
+		m.transcript.toolItem(toolview.FromEvent(evt))
 		m.refreshViewport()
 	case "input.delivered":
 		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" {
@@ -829,13 +825,6 @@ func (m *model) event(evt protocol.Event) {
 		m.transcript.notice("%s", message)
 		m.refreshViewport()
 	}
-}
-
-// toolKey is the run and handle an event names a tool item by.
-func toolKey(evt protocol.Event) (runID, handle string) {
-	runID, _ = evt.Payload["run_id"].(string)
-	handle, _ = evt.Payload["handle"].(string)
-	return runID, handle
 }
 
 // fail draws a failure the client hit itself, in the transcript, so it is not

@@ -21,7 +21,9 @@ From the top: the host's `header` slot, the transcript, the host's `widgets.abov
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
-The transcript is the client's own. It streams the run's assistant text as it arrives, and draws each tool call with its result below it. A resumed session's history is paged in before the editor takes a line. The conversation you left sits above the prompt you are about to write.
+The transcript streams assistant text as it arrives. A resumed session loads its history before the editor takes a line.
+
+A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expanded output shows JSON fields on separate lines and preserves plain text. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
@@ -36,6 +38,7 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
 | `Shift-Tab` | Cycle the chat model's reasoning level between runs. A notice explains when the model has no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
+| `Ctrl-O` | Expand or collapse the latest top-level tool call. |
 | `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
 | `j` / `k` | Move the jobs panel's selection when it is open. |

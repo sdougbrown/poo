@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // TestTheTranscriptKeepsTheConversationInOrder covers what the client draws
@@ -15,13 +17,13 @@ func TestTheTranscriptKeepsTheConversationInOrder(t *testing.T) {
 	transcript.user("what is here?")
 	transcript.delta("m1", "the ")
 	transcript.delta("m1", "answer")
-	transcript.toolCall("r1", "h1", "bash", "ls")
-	transcript.toolResult("r1", "h1", "bash", "ok", "a.go\nb.go")
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "ls"})
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "a.go\nb.go"})
 	transcript.delta("m2", "and another reply")
 	transcript.notice("the run settled: done")
 
 	lines := laidText(&transcript, 200)
-	for _, want := range []string{"❯ what is here?", "the answer", "⏺ bash ls", "⚑ bash ok", "    a.go", "and another reply", "the run settled: done"} {
+	for _, want := range []string{"❯ what is here?", "the answer", "⏺ bash ls · ⚑ ok", "and another reply", "the run settled: done"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("the transcript is missing %q:\n%s", want, lines)
 		}
@@ -40,7 +42,7 @@ func TestTheTranscriptKeepsTheConversationInOrder(t *testing.T) {
 // summary carrying an escape sequence paints as text.
 func TestAToolNameIsUntrusted(t *testing.T) {
 	var transcript transcript
-	transcript.toolCall("r1", "h1", "bash", "run \x1b]52;c;ZQ==\x07 this")
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "run \x1b]52;c;ZQ==\x07 this"})
 	lines := laidText(&transcript, 200)
 	if strings.Contains(lines, "ZQ==") || strings.Contains(lines, "\x07") {
 		t.Errorf("the tool's payload reached the transcript: %q", lines)
@@ -55,20 +57,23 @@ func TestAToolNameIsUntrusted(t *testing.T) {
 // is one call in the transcript.
 func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 	var transcript transcript
-	transcript.toolCall("r1", "h1", "bash", "ls")
-	transcript.toolCall("r1", "h1", "bash", "ls")
-	transcript.toolResult("r1", "h1", "bash", "ok", "a.go")
-	transcript.toolResult("r1", "h1", "bash", "ok", "a.go")
+	call := protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "ls"}
+	result := protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "a.go"}
+	transcript.toolItem(call)
+	transcript.toolItem(call)
+	transcript.toolItem(result)
+	transcript.toolItem(result)
 
 	lines := laidText(&transcript, 200)
 	if got := strings.Count(lines, "⏺ bash"); got != 1 {
 		t.Errorf("the call is drawn %d times, want 1:\n%s", got, lines)
 	}
-	if got := strings.Count(lines, "⚑ bash"); got != 1 {
+	if got := strings.Count(lines, "⚑ ok"); got != 1 {
 		t.Errorf("the result is drawn %d times, want 1:\n%s", got, lines)
 	}
 	// A different run's call with the same handle is a different call.
-	transcript.toolCall("r2", "h1", "bash", "ls")
+	call.RunID = "r2"
+	transcript.toolItem(call)
 	if got := strings.Count(laidText(&transcript, 200), "⏺ bash"); got != 2 {
 		t.Errorf("a second run's call is drawn %d times, want 2", got)
 	}

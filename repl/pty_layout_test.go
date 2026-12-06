@@ -170,7 +170,7 @@ func TestTheInputHoldsTheBottomRowThroughARun(t *testing.T) {
 
 	waitScreen(t, term, "allow bash?")
 	term.press("y\r")
-	waitScreen(t, term, "file one")
+	waitScreen(t, term, "ls -la · ⚑ ok")
 	waitScreen(t, term, "✓ end_turn")
 
 	// The transcript's last rows read above the input, and the input
@@ -213,18 +213,18 @@ func TestLongOutputScrollsAboveTheFooter(t *testing.T) {
 			s.event("run.settled", map[string]any{"run_id": "r1", "reason": "end_turn"})
 			return
 		}
-		// Ten results of three rows each: more rows than the screen,
-		// and under the transcript's own cap on one result.
-		for i := 0; i < 10; i++ {
+		// More collapsed results than fit in the scroll region.
+		for i := 0; i < 30; i++ {
+			handle := "h" + itoa(i)
 			s.event("tool.call", map[string]any{
-				"run_id": "r1", "handle": "h1", "tool": "bash", "summary": "row " + itoa(i),
+				"run_id": "r1", "handle": handle, "tool": "bash", "summary": "head " + itoa(i),
 			})
 			var text strings.Builder
 			for j := 0; j < 3; j++ {
 				text.WriteString("result " + itoa(i) + " row " + itoa(j) + "\n")
 			}
 			s.event("tool.result", map[string]any{
-				"run_id": "r1", "handle": "h1", "tool": "bash", "outcome": "ok",
+				"run_id": "r1", "handle": handle, "tool": "bash", "outcome": "ok",
 				"text": text.String(),
 			})
 		}
@@ -234,13 +234,13 @@ func TestLongOutputScrollsAboveTheFooter(t *testing.T) {
 	waitBottom(t, term)
 
 	term.press("go\r")
-	waitScreen(t, term, "result 9 row 2")
+	waitScreen(t, term, "head 29 · ⚑ ok")
 	waitScreen(t, term, "✓ end_turn")
 	waitBottom(t, term)
 
 	// The newest result row is above the settle, which is above the
 	// input; nothing of the transcript is below the input.
-	result, settled, prompt := term.rowOf("result 9 row 2"), term.rowOf("✓ end_turn"), term.rowOf("💩❯")
+	result, settled, prompt := term.rowOf("head 29 · ⚑ ok"), term.rowOf("✓ end_turn"), term.rowOf("💩❯")
 	if result < 0 || settled < 0 || prompt < 0 || !(result < settled && settled < prompt) {
 		t.Fatalf("the newest row, the settle and the prompt are out of order:\n%s", term.screen())
 	}
@@ -250,8 +250,8 @@ func TestLongOutputScrollsAboveTheFooter(t *testing.T) {
 	if rule < 0 || prompt > rule-1 {
 		t.Errorf("the prompt stands on row %d, want the footer's rows above the rule:\n%s", prompt, indexedRows(term))
 	}
-	if term.rowOf("result 0 row 0") >= 0 {
-		t.Errorf("the oldest row is still on the screen instead of the scrollback:\n%s", term.screen())
+	if term.rowOf("head 0 ·") >= 0 || term.rowOf("result 29 row 2") >= 0 {
+		t.Errorf("the oldest head or collapsed body is still on screen:\n%s", term.screen())
 	}
 
 	term.press("/quit\r")

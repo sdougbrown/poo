@@ -34,6 +34,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -147,7 +148,8 @@ type machine struct {
 	// The main goroutine owns it; nil when idle.
 	frame *time.Ticker
 	// esc carries the run an Escape asked to stop.
-	esc chan string
+	esc     chan string
+	inspect chan struct{}
 	// runID is the run the session is working on, empty when idle.
 	// The cancel names it: the wire refuses a run/cancel that does
 	// not say what to stop.
@@ -232,6 +234,7 @@ func (m *machine) run() int {
 	m.gate = make(chan struct{})
 	m.lines = make(chan lineResult)
 	m.esc = make(chan string, 1)
+	m.inspect = make(chan struct{}, 1)
 	defer m.disarmFrame()
 
 	resizes := make(chan os.Signal, 1)
@@ -317,6 +320,8 @@ func (m *machine) run() int {
 			}
 		case runID := <-m.esc:
 			m.cancelRun(runID)
+		case <-m.inspect:
+			m.r.toggleInspection()
 		case res := <-m.lines:
 			m.reading = false
 			if code, done := m.line(res, input); done {
@@ -588,6 +593,7 @@ func (m *machine) replay() {
 	for _, item := range items {
 		m.replayItem(item)
 	}
+	m.r.finishTools()
 }
 
 // replayItem renders one item of a resumed session's history.
@@ -611,10 +617,8 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 		case "assistant":
 			m.r.reply(ansi.Strip(item.Text))
 		}
-	case "tool_call":
-		m.r.toolCall(item.Tool, item.Summary)
-	case "tool_result":
-		m.r.toolResult(item.Tool, item.Outcome, item.Text, 0)
+	case "tool_call", "tool_result":
+		m.r.toolItem(item, false)
 	case "compaction":
 		m.r.notice("the view was compacted: %s", sanitize.Text(item.Text))
 	}
@@ -1126,34 +1130,20 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 		// block there.
 		m.r.streamDelta(id, kind, text)
 	case "tool.call":
-		// The call decorates the transcript below the message it
-		// interrupted; the call's own write settles that message first.
-		tool, _ := evt.Payload["tool"].(string)
-		summary, _ := evt.Payload["summary"].(string)
-		if id, _ := evt.Payload["run_id"].(string); id == runID && evt.Payload["backgroundable"] == true {
-			if handle, _ := evt.Payload["handle"].(string); handle != "" {
-				if state.liveCalls == nil {
-					state.liveCalls = make(map[string]struct{})
-				}
-				state.liveCalls[handle] = struct{}{}
+		item := toolview.FromEvent(evt)
+		if item.RunID == runID && item.Handle != "" && evt.Payload["backgroundable"] == true {
+			if state.liveCalls == nil {
+				state.liveCalls = make(map[string]struct{})
 			}
+			state.liveCalls[item.Handle] = struct{}{}
 		}
-		m.r.toolCall(tool, summary)
-		m.r.armSpinner(tool, summary)
+		m.r.toolItem(item, true)
 	case "tool.result":
-		if id, _ := evt.Payload["run_id"].(string); id == runID {
-			handle, _ := evt.Payload["handle"].(string)
-			delete(state.liveCalls, handle)
+		item := toolview.FromEvent(evt)
+		if item.RunID == runID {
+			delete(state.liveCalls, item.Handle)
 		}
-		tool, _ := evt.Payload["tool"].(string)
-		outcome, _ := evt.Payload["outcome"].(string)
-		text, _ := evt.Payload["text"].(string)
-		elided := 0
-		if n, ok := evt.Payload["elided_chars"].(float64); ok {
-			elided = int(n)
-		}
-		m.r.takeSpinner()
-		m.r.toolResult(tool, outcome, text, elided)
+		m.r.toolItem(item, true)
 	case "usage":
 		if raw, err := json.Marshal(evt.Payload); err == nil {
 			var usage protocol.UsageEvent
@@ -1194,6 +1184,7 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 			if detail.Usage != nil {
 				input, output = detail.Usage.InputTokens, detail.Usage.OutputTokens
 			}
+			m.r.finishTools()
 			m.r.settle(reason, state.turns, input, output, detail.Text)
 			m.reportUndelivered(detail.UndeliveredInput)
 			return true
@@ -1207,6 +1198,7 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 // ways out — a quit, a lost server, a failed read — all pass here.
 func (m *machine) flushPending() {
 	if m.state != nil {
+		m.r.finishTools()
 		m.r.finish()
 	}
 }

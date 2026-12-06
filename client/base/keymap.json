@@ -6,6 +6,7 @@
     { "scope": "global", "key": "alt+j", "do": ["local.open_jobs"] },
     { "scope": "editor", "key": "enter", "do": ["run.steer", "prompt.submit"] },
     { "scope": "editor", "key": "ctrl+j", "do": ["local.insert_newline"] },
+    { "scope": "editor", "key": "ctrl+o", "do": ["local.toggle_tool"] },
     { "scope": "editor", "key": "shift+tab", "do": ["reasoning.cycle"] },
     { "scope": "jobs", "key": "x", "do": ["job.cancel"] },
     { "scope": "jobs", "key": "j", "do": ["local.scroll_down"] },

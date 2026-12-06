@@ -172,6 +172,8 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: 0x01})
 	case "ctrl+p":
 		return feed(m, tea.KeyPressMsg{Code: 0x10})
+	case "ctrl+o":
+		return feed(m, tea.KeyPressMsg{Code: 0x0f})
 	// What a terminal's ESC j decodes to: the letter with the alt flag and
 	// no text.
 	case "alt+j":
@@ -679,9 +681,14 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if !strings.Contains(frame, "earlier question") || !strings.Contains(frame, "earlier answer") {
 		t.Fatalf("the replayed transcript is missing the prior conversation:\n%s", frame)
 	}
-	if !strings.Contains(frame, "list the files") || !strings.Contains(frame, "file one") {
-		t.Errorf("the replayed transcript is missing the tool call and its result:\n%s", frame)
+	if !strings.Contains(frame, "list the files · ⚑ ok") || strings.Contains(frame, "file one") {
+		t.Errorf("the replayed transcript did not collapse the tool result:\n%s", frame)
 	}
+	press(t, m, "ctrl+o")
+	if expanded := screenText(m); !strings.Contains(expanded, "file one") {
+		t.Errorf("the replayed tool did not expand:\n%s", expanded)
+	}
+	press(t, m, "ctrl+o")
 	if !strings.Contains(frame, "the view was compacted: the session was summarized") {
 		t.Errorf("the replayed transcript is missing the compaction line:\n%s", frame)
 	}

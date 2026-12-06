@@ -140,10 +140,18 @@ func newEditor(m *machine) *editorInput {
 		}
 	}
 
+	inspect := func() {
+		select {
+		case m.inspect <- struct{}{}:
+		default:
+		}
+	}
+
 	sh.Keymap.Register(map[string]func(){
 		"vi-movement-mode": escape,
 		"poo-newline":      newline,
 		"poo-cycle":        cycle,
+		"poo-inspect-tool": inspect,
 	})
 
 	// Escape: an exact bind is what makes the keymap engine dispatch
@@ -153,6 +161,7 @@ func newEditor(m *machine) *editorInput {
 	for _, keymapName := range []string{"emacs", "vi-insert", "vi-command"} {
 		sh.Config.Bind(keymapName, inputrc.Unescape(`\e`), "vi-movement-mode", false)
 		sh.Config.Bind(keymapName, inputrc.Unescape(`\e[Z`), "poo-cycle", false)
+		sh.Config.Bind(keymapName, inputrc.Unescape(`\C-o`), "poo-inspect-tool", false)
 	}
 
 	// Ctrl-J: a line break wherever Enter used to share the binding.

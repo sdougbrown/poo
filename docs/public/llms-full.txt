@@ -230,7 +230,7 @@ poo
 
 # Interactive REPL
 
-`poo repl` is poo's terminal interface. It accepts the same flags as `poo serve`, launches `poo serve` as a subprocess, and connects to it over the JSON-RPC wire protocol. Replies render as Markdown with syntax-highlighted code blocks, and tool calls and results render as decorated blocks.
+`poo repl` is poo's terminal interface. It accepts the same flags as `poo serve`, launches `poo serve` as a subprocess, and connects to it over the JSON-RPC wire protocol. Replies render as Markdown with syntax-highlighted code blocks. At a terminal, each tool call draws one line with its summary and outcome, and `Ctrl-O` inspects the latest call.
 
 ## Starting the REPL
 
@@ -261,6 +261,7 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 | `Esc` | Stop the active turn/run if working; switch to vi command mode (`vi-command`) when idle. |
 | `Ctrl-C` | Cancel the active run if working; clear the current draft if non-empty; exit the REPL (exit code `130`) when the prompt is empty. |
 | `Shift+Tab` | Cycle the chat model's reasoning level (same as `/thinking`). |
+| `Ctrl-O` | Show or hide the latest tool call's output in a strip above the prompt. |
 | `Ctrl-A` | Jump to the beginning of the line. |
 | `Ctrl-E` | Jump to the end of the line. |
 | `Ctrl-B` | Move cursor back one character. |
@@ -275,6 +276,10 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 Submitting a regular message (not a slash command) during an active run sends a **steer** message (`run/message`). The session queues it and delivers it to the model at the end of the current turn. Slash commands other than `/bg` wait until the run settles.
 
 At a terminal, a steer waits on a pending line above the prompt until the session delivers it. The transcript then echoes it with a `»` mark. If the run settles first, a notice names the steer so you can send it again.
+
+### Tool calls
+
+At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own. `Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows a script's source, the pretty-printed output, and one line per nested call. Press `Ctrl-O` again to close it. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
 
 ## Slash Commands
 
@@ -377,7 +382,9 @@ From the top: the host's `header` slot, the transcript, the host's `widgets.abov
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
-The transcript is the client's own. It streams the run's assistant text as it arrives, and draws each tool call with its result below it. A resumed session's history is paged in before the editor takes a line. The conversation you left sits above the prompt you are about to write.
+The transcript streams assistant text as it arrives. A resumed session loads its history before the editor takes a line.
+
+A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expanded output shows JSON fields on separate lines and preserves plain text. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
@@ -392,6 +399,7 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
 | `Shift-Tab` | Cycle the chat model's reasoning level between runs. A notice explains when the model has no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
+| `Ctrl-O` | Expand or collapse the latest top-level tool call. |
 | `Alt-J` | Open the jobs panel. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
 | `j` / `k` | Move the jobs panel's selection when it is open. |
@@ -4953,7 +4961,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
 | `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
-| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. |
+| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
 | `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
 
@@ -5063,6 +5071,8 @@ Event types cover the full lifecycle:
 - **Inputs**: `input.queued`, `input.delivered`, `input.dropped`, `input.held`
 - **Tools & permissions**: tool call/result events and permission ask/decision events
 - **Jobs & feeds**: `job.started`, `job.ended`, `feed.started`, `feed.ended`
+
+A `tool.call` event carries the call's `arguments` as the same capped text its `session/history` item holds, so a live client and a replay draw the call alike. A nested call's event names its parent call's handle in `parent`.
 
 Clients should ignore unknown event types for forward compatibility within protocol version 1.
 
