@@ -443,9 +443,7 @@ func (s *server) modelsList(raw json.RawMessage) (any, *protocol.Error) {
 	}
 	result := protocol.ModelsResult{Models: models}
 	if params.Refresh && s.viewEnabled() {
-		if host, ok := s.host.(interface{ CatalogRefreshed(protocol.ModelsResult) }); ok {
-			host.CatalogRefreshed(result)
-		}
+		s.host.CatalogRefreshed(result)
 	}
 	return result, nil
 }

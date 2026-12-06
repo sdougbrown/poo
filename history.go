@@ -211,7 +211,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Tool = r.Tool
 			item.Summary = r.Summary
 			item.Parent = r.Parent
-			item.Text = historyArguments(r.Arguments)
+			item.Text = CapSummary(string(r.Arguments))
 		case *ToolResultRecord:
 			item.Type = HistoryToolResult
 			item.RunID = r.RunID
@@ -261,12 +261,6 @@ func historyItems(records []Record) []HistoryItem {
 		items = append(items, item)
 	}
 	return items
-}
-
-// historyArguments is the text a tool call's arguments show as, in its
-// history item and its tool.call event alike: capped like a summary.
-func historyArguments(raw json.RawMessage) string {
-	return CapSummary(string(raw))
 }
 
 // messageText returns the visible text a message's blocks hold.

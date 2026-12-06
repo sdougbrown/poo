@@ -47,6 +47,10 @@ type ViewHost interface {
 	// SessionClosed says the session closed, once per session. The view
 	// lines the host sends for it from here on are refused.
 	SessionClosed(sessionID string)
+	// CatalogRefreshed says a models/list refresh republished the model
+	// catalog, so a host caching models for its view can re-read it. The
+	// result is what models/list answered with.
+	CatalogRefreshed(result protocol.ModelsResult)
 	// CloseAll says the connection ended, once, after every session's
 	// SessionClosed.
 	CloseAll()

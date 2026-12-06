@@ -113,6 +113,10 @@ func (f *fakeHost) Close(params protocol.ViewCloseParams) *protocol.Error { retu
 
 func (f *fakeHost) SessionClosed(sessionID string) { f.record("closed:" + sessionID) }
 
+func (f *fakeHost) CatalogRefreshed(result protocol.ModelsResult) {
+	f.record("catalog_refreshed")
+}
+
 func (f *fakeHost) CloseAll() { f.record("close_all") }
 
 // viewCaps are the capabilities a view client declares.
