@@ -105,6 +105,17 @@ func (r *slotRenderer) fittedStatus(line protocol.Line, room int) string {
 	})
 }
 
+// fittedFooter renders a footer line into room columns by the line's own
+// style: a powerline line keeps its transitions, and a plain one reads
+// with the muted separator's company. The footer is the one slot a plain
+// style reads this way — the style dispatch lives here, beside draw.
+func (r *slotRenderer) fittedFooter(line protocol.Line, room int) string {
+	if line.Style == "powerline" {
+		return r.fitted(line, room)
+	}
+	return r.fittedStatus(line, room)
+}
+
 func (r *slotRenderer) fittedWith(line protocol.Line, room int, draw func([]protocol.Segment) string) string {
 	out := draw(r.fit(line, room, draw))
 	if room > 0 && ansi.StringWidth(out) > room {

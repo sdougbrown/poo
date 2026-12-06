@@ -15,6 +15,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/commands"
+	"github.com/sdougbrown/poo/internal/footer"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -980,14 +981,10 @@ func overlayText(text, tone string) protocol.Line {
 // the right slot carries the chip and the context fill.
 func (m *model) footerLine() string {
 	left, right := m.footerSlots()
-	fitted := m.renderer.fitted
-	if !m.host {
-		fitted = m.renderer.fittedStatus
-	}
-	rhs := fitted(firstLine(right), m.width)
+	rhs := m.renderer.fittedFooter(firstLine(right), m.width)
 	lhs := ""
 	if room := m.width - width(rhs) - 1; room > 0 {
-		lhs = fitted(firstLine(left), room)
+		lhs = m.renderer.fittedFooter(firstLine(left), room)
 	}
 	return lhs + strings.Repeat(" ", max(0, m.width-width(lhs)-width(rhs))) + rhs
 }
@@ -1001,56 +998,13 @@ func firstLine(slot protocol.Slot) protocol.Line {
 }
 
 // footerSlots is the chrome the footer draws: the host's when it renders, and
-// the client's own otherwise.
+// the client package's shared segments otherwise — one footer, both doors.
 func (m *model) footerSlots() (left, right protocol.Slot) {
 	if m.host {
 		return m.view.slots[slotFooterLeft], m.view.slots[slotFooterRight]
 	}
-	return builtinFooterLeft(m.state), builtinFooterRight(m.state)
-}
-
-func builtinFooterLeft(state client.State) protocol.Slot {
-	model := state.Model.Chat
-	if model == "" {
-		model = "no model"
-	}
-	segments := []protocol.Segment{{Text: model, Fg: protocol.ColorToken("accent"), Priority: 3}}
-	if level := state.Model.Reasoning; level != "" {
-		segments = append(segments, statusSegment(level, 2))
-	}
-	if cwd := state.Session.WorkingDir; cwd != "" {
-		segments = append(segments, statusSegment(cwd, 0))
-	}
-	if state.Git != nil && state.Git.Branch != "" {
-		segments = append(segments, statusSegment(state.Git.Branch, 1))
-	}
-	return protocol.Slot{Lines: []protocol.Line{{Segments: segments}}}
-}
-
-func builtinFooterRight(state client.State) protocol.Slot {
-	var segments []protocol.Segment
-	if state.Usage.Input > 0 || state.Usage.Output > 0 {
-		segments = append(segments, statusSegment(fmt.Sprintf("↑%s ↓%s", client.Tokens(state.Usage.Input), client.Tokens(state.Usage.Output)), 1))
-	}
-	if percent := state.ContextPercent(); percent > 0 {
-		segments = append(segments, statusSegment(percentText(percent), 2))
-	}
-	if last := state.LastRequest; last != nil && last.Input != nil && *last.Input > 0 && last.CacheRead != nil {
-		segments = append(segments, statusSegment("cache "+percentText(100*state.CacheHitRate()), 0))
-	}
-	if jobs, _, ok := client.JobChip(state); ok {
-		segments = append(segments, statusSegment(strings.TrimSpace(jobs), 3))
-	}
-	return protocol.Slot{Lines: []protocol.Line{{Segments: segments}}}
-}
-
-func statusSegment(text string, priority int) protocol.Segment {
-	return protocol.Segment{Text: text, Fg: protocol.ColorToken("muted"), Priority: priority}
-}
-
-// percentText writes a context fill.
-func percentText(percent float64) string {
-	return fmt.Sprintf("%.0f%%", percent)
+	return protocol.Slot{Lines: []protocol.Line{{Segments: footer.FooterLeft(m.state)}}},
+		protocol.Slot{Lines: []protocol.Line{{Segments: footer.FooterRight(m.state)}}}
 }
 
 // width is a string's terminal width.

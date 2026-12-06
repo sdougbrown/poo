@@ -87,7 +87,7 @@ func TestBuiltinFooterRetainsItsDataAndDropsSecondarySegmentsFirst(t *testing.T)
 	if strings.Contains(footer, powerlineTransition) || strings.Contains(footer, "\x1b[48;") {
 		t.Errorf("the built-in footer still draws chips: %q", footer)
 	}
-	for _, want := range []string{"gemma4 · low", "/work", "main", "↑10k ↓1.0k", "35%", "bg 1", "cache 50%"} {
+	for _, want := range []string{"gemma4 · low", "work", "main", "↑10k ↓1.0k", "ctx 350/1.0k 35%", "bg 1", "cache 50%"} {
 		if !strings.Contains(ansi.Strip(footer), want) {
 			t.Errorf("the footer lost %q: %q", want, footer)
 		}
@@ -95,7 +95,7 @@ func TestBuiltinFooterRetainsItsDataAndDropsSecondarySegmentsFirst(t *testing.T)
 	for _, tc := range []struct {
 		width        int
 		want, absent string
-	}{{32, "gemma4", "/work"}, {16, "35%", "↑10k"}, {6, "bg 1", "35%"}} {
+	}{{32, "gemma4", "work"}, {16, "bg 1", "↑10k"}, {6, "bg 1", "35%"}} {
 		m.width = tc.width
 		row := ansi.Strip(m.footerLine())
 		if !strings.Contains(row, tc.want) || strings.Contains(row, tc.absent) {

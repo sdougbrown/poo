@@ -437,10 +437,52 @@ func TestTheFooterRendersTheRepositoryItRead(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(left, " main ") {
+	if !strings.Contains(left, "main") {
 		t.Errorf("the footer does not name the branch it read:\n%s", left)
 	}
 	if !strings.Contains(left, "?+!↑2↓1") {
 		t.Errorf("the footer does not carry the worktree's markers:\n%s", left)
+	}
+}
+
+// TestTheBuiltInFooterDrawsPlain covers the footer's styling: the built-in
+// chrome's footer slots are plain — no powerline style, no segment carries
+// a background — and they carry the state's own words, so the default
+// footer is text in token foregrounds and the powerline look stays with
+// the plugins that ask for it. The slots ride the view/open snapshot: an
+// open stores the rendering as the baseline a later partial compares
+// against, and sends nothing by itself.
+func TestTheBuiltInFooterDrawsPlain(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	snapshot := th.open()
+
+	left, ok := snapshot.Slots[slotFooterLeft]
+	if !ok {
+		t.Fatal("the snapshot does not carry footer.left")
+	}
+	right, ok := snapshot.Slots[slotFooterRight]
+	if !ok {
+		t.Fatal("the snapshot does not carry footer.right")
+	}
+	for name, slot := range map[string]protocol.Slot{"footer.left": left, "footer.right": right} {
+		for _, line := range slot.Lines {
+			if line.Style == "powerline" {
+				t.Errorf("%s drew a powerline line: %+v", name, line)
+			}
+			for _, segment := range line.Segments {
+				if !segment.Bg.IsZero() {
+					t.Errorf("%s drew a segment with a background: %+v", name, segment)
+				}
+			}
+		}
+	}
+	var leftText string
+	for _, line := range left.Lines {
+		for _, segment := range line.Segments {
+			leftText += segment.Text
+		}
+	}
+	if model := idleState().Model.Chat; model != "" && !strings.Contains(leftText, model) {
+		t.Errorf("the footer does not name the model: %q", leftText)
 	}
 }

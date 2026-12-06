@@ -255,13 +255,13 @@ func TestTheFooterShowsTheModelLineAgainstTheViewHost(t *testing.T) {
 		if got := strings.Contains(text, filepath.Base(dir)); got != c.dir {
 			t.Errorf("at width %d the directory is shown=%t, want %t: %q", c.width, got, c.dir, text)
 		}
-		for _, want := range []string{"flash · medium ", "↑0 ↓0 ", " ctx 8.2k " + powerlineTransition} {
+		for _, want := range []string{"flash · medium", "↑0 ↓0", "ctx 8.2k"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("at width %d the footer does not show %q whole: %q", c.width, want, text)
 			}
 		}
-		if !strings.HasSuffix(text, powerlineTransition) {
-			t.Errorf("at width %d the right slot does not end the row: %q", c.width, text)
+		if strings.Contains(text, powerlineTransition) {
+			t.Errorf("at width %d the footer drew a powerline transition: %q", c.width, text)
 		}
 		if got := ansi.StringWidth(footer); got != c.width {
 			t.Errorf("at width %d the footer is %d wide: %q", c.width, got, text)

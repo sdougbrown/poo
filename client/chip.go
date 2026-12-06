@@ -27,9 +27,9 @@ func JobChip(state State) (text string, warn bool, ok bool) {
 	if running == 0 && !warn {
 		return "", false, false
 	}
-	text = fmt.Sprintf(" bg %d ", running)
+	text = fmt.Sprintf("bg %d", running)
 	if warn {
-		text += "! "
+		text += " !"
 	}
 	return text, warn, true
 }

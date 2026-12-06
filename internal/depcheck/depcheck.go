@@ -182,11 +182,12 @@ func (c Checker) rules() []rule {
 			path: m + "/viewhost",
 			// The shared text filter is the doors' package's, and its
 			// terminal-width reading pulls the width modules it needs.
-			// The plugin runtime brings the Starlark interpreter: the
-			// language, its json module and its struct type, the
+			// The footer's segments are the shared builder the doors
+			// read. The plugin runtime brings the Starlark interpreter:
+			// the language, its json module and its struct type, the
 			// compiler and resolver behind them, and the system calls
 			// its integer representation maps memory with.
-			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize",
+			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize", m + "/internal/footer",
 				m + "/config/schema", "github.com/umpire-tools/umpire-go",
 				"github.com/charmbracelet/x/ansi", "github.com/charmbracelet/x/ansi/parser",
 				"github.com/clipperhouse/displaywidth", "github.com/clipperhouse/uax29/v2/graphemes",
