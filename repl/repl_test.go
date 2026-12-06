@@ -476,7 +476,8 @@ func TestALineTypedDuringARunReachesTheServerAsASteer(t *testing.T) {
 
 // TestARefusedSteerFailsTheLineNotTheSession covers a run/message the
 // server refused — a run that cannot take the message: the refusal is
-// a failure line, and the session goes on.
+// a failure line, the line never enters the transcript as a steer, and
+// the session goes on.
 func TestARefusedSteerFailsTheLineNotTheSession(t *testing.T) {
 	hold := make(chan struct{})
 	server := &fakeServer{t: t, refuseMessage: true, script: quietRun(hold)}
@@ -485,11 +486,13 @@ func TestARefusedSteerFailsTheLineNotTheSession(t *testing.T) {
 	typeLine("work on it\n")
 	waitFor(t, out, "a find")
 	typeLine("a line too late\n")
-	waitFor(t, out, "» a line too late")
-	waitFor(t, out, "✗")
+	waitFor(t, out, "✗ \"a line too late\" did not go")
 
 	close(hold)
 	waitFor(t, out, "✓ end_turn")
+	if strings.Contains(out.String(), "» a line too late") {
+		t.Errorf("the refused steer entered the transcript:\n%s", out.String())
+	}
 	typeLine("/quit\n")
 	if got := <-code; got != 0 {
 		t.Fatalf("the repl exited %d, want 0", got)

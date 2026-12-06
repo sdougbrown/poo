@@ -397,8 +397,10 @@ func TestTheReplayEchoesASteerTheWayTheLiveTranscriptDoes(t *testing.T) {
 	typeLine("work on it\n")
 	waitFor(t, out, "a find")
 	typeLine("also check the tests\n")
-	waitFor(t, out, "» also check the tests")
+	server.waitMessages(t, 1)
+	// The steer enters the transcript when the run delivers it.
 	close(hold)
+	waitFor(t, out, "» also check the tests")
 	waitFor(t, out, "✓ end_turn")
 	typeLine("/quit\n")
 	if got := <-code; got != 0 {
