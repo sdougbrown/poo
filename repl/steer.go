@@ -12,21 +12,26 @@ import (
 type pendingSteer struct{ id, text string }
 
 func (m *machine) steer(text string) {
+	index := len(m.steers)
+	m.steers = append(m.steers, pendingSteer{text: text})
+	m.paintSteers()
 	var res protocol.MessageResult
-	if err := m.conn.Call(protocol.MethodRunMessage, protocol.MessageParams{
+	err := m.conn.Call(protocol.MethodRunMessage, protocol.MessageParams{
 		SessionID: m.sessionID,
 		Text:      text,
 		Mode:      "steer",
-	}, &res); err != nil {
-		m.r.failure(fmt.Sprintf("%q did not go: %s", text, sanitize.Line(err.Error())))
+	}, &res)
+	if err == nil && res.InputID != "" {
+		m.steers[index].id = res.InputID
 		return
 	}
-	if res.InputID == "" {
-		m.r.failure(fmt.Sprintf("%q was not acknowledged: the server sent no input id", text))
-		return
-	}
-	m.steers = append(m.steers, pendingSteer{id: res.InputID, text: text})
+	m.steers = slices.Delete(m.steers, index, index+1)
 	m.paintSteers()
+	if err != nil {
+		m.r.failure(fmt.Sprintf("%q did not go: %s", text, sanitize.Line(err.Error())))
+	} else {
+		m.r.failure(fmt.Sprintf("%q was not acknowledged: the server sent no input id", text))
+	}
 }
 
 func (m *machine) takeSteer(id string) (string, bool) {
