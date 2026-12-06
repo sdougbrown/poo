@@ -270,6 +270,46 @@ func TestNestedResultsNeverReachTheHistory(t *testing.T) {
 	}
 }
 
+// TestAClientDrawsANestedCallTheSameLiveAndReplayed covers what a
+// client groups nested calls by: each nested call's history item names
+// its parent, and a call's tool.call event carries the same arguments
+// text its history item does, so a live view and a replay agree.
+func TestAClientDrawsANestedCallTheSameLiveAndReplayed(t *testing.T) {
+	nest := &nestedTool{script: []string{
+		`reader {"text":"one"}`,
+		`reader {"text":"two"}`,
+	}}
+	sink := &recordingSink{}
+	s := nestedSession(t, nest, map[string]poo.Tool{"reader": &echoTool{result: "the file's text"}}, sink)
+	runSession(t, s, "hello")
+
+	live := map[string]any{}
+	for _, ev := range s.Events() {
+		if ev.Name == poo.EventToolCall {
+			handle, _ := ev.Payload["handle"].(string)
+			live[handle] = ev.Payload["arguments"]
+		}
+	}
+	var parents []string
+	for _, item := range poo.ProjectHistory(sink.allRecords(), 0, 100).Items {
+		if item.Type != poo.HistoryToolCall {
+			continue
+		}
+		if live[item.Handle] != item.Text {
+			t.Errorf("the %s call's event arguments are %q, and its history text %q", item.Handle, live[item.Handle], item.Text)
+		}
+		if item.Tool == "reader" {
+			parents = append(parents, item.Parent)
+		}
+	}
+	if len(parents) != 2 || parents[0] != "r1" || parents[1] != "r1" {
+		t.Errorf("the nested calls' history items name the parents %q, want r1 twice", parents)
+	}
+	if live["r1"] != "{}" {
+		t.Errorf("the nest call's event arguments are %q, want {}", live["r1"])
+	}
+}
+
 // TestNestedCallsShareThePermissionEngine covers refusals: a denial of
 // a nested call is data to the script, and the run carries on.
 func TestNestedCallsShareThePermissionEngine(t *testing.T) {

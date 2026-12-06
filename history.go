@@ -80,6 +80,11 @@ type HistoryItem struct {
 	Tool string `json:"tool,omitempty"`
 	// Summary is the call's human-facing summary, for a tool call.
 	Summary string `json:"summary,omitempty"`
+	// Parent is the handle of the call that made this nested call.
+	Parent string `json:"parent,omitempty"`
+	// ElidedChars is how many characters a nested call's result text
+	// left out.
+	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome Outcome `json:"outcome,omitempty"`
 	// Decision is the permission answer's decision.
@@ -205,7 +210,8 @@ func historyItems(records []Record) []HistoryItem {
 			item.Handle = r.Handle
 			item.Tool = r.Tool
 			item.Summary = r.Summary
-			item.Text = CapSummary(string(r.Arguments))
+			item.Parent = r.Parent
+			item.Text = historyArguments(r.Arguments)
 		case *ToolResultRecord:
 			item.Type = HistoryToolResult
 			item.RunID = r.RunID
@@ -214,6 +220,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Tool = r.Tool
 			item.Outcome = r.Outcome
 			item.Text = r.Text
+			item.ElidedChars = r.ElidedChars
 		case *PermissionAskedRecord:
 			item.Type = HistoryPermission
 			item.RunID = r.RunID
@@ -254,6 +261,12 @@ func historyItems(records []Record) []HistoryItem {
 		items = append(items, item)
 	}
 	return items
+}
+
+// historyArguments is the text a tool call's arguments show as, in its
+// history item and its tool.call event alike: capped like a summary.
+func historyArguments(raw json.RawMessage) string {
+	return CapSummary(string(raw))
 }
 
 // messageText returns the visible text a message's blocks hold.

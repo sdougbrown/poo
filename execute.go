@@ -683,6 +683,9 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if plan.summary != "" {
 		payload["summary"] = plan.summary
 	}
+	// The arguments are the history's projection of the call record's
+	// arguments, so a live client and a replay draw the same call.
+	payload["arguments"] = historyArguments(recordArgs(call.Arguments))
 	if plan.parent != "" {
 		// The parent's presence is what says the call is nested.
 		payload["parent"] = plan.parent

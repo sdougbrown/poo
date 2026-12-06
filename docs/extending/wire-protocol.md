@@ -48,7 +48,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
 | `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
-| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. |
+| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
 | `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
 
@@ -158,6 +158,8 @@ Event types cover the full lifecycle:
 - **Inputs**: `input.queued`, `input.delivered`, `input.dropped`, `input.held`
 - **Tools & permissions**: tool call/result events and permission ask/decision events
 - **Jobs & feeds**: `job.started`, `job.ended`, `feed.started`, `feed.ended`
+
+A `tool.call` event carries the call's `arguments` as the same capped text its `session/history` item holds, so a live client and a replay draw the call alike. A nested call's event names its parent call's handle in `parent`.
 
 Clients should ignore unknown event types for forward compatibility within protocol version 1.
 

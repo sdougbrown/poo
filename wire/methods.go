@@ -378,20 +378,22 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 	items := make([]protocol.HistoryItem, 0, len(page.Items))
 	for _, item := range page.Items {
 		entryItem := protocol.HistoryItem{
-			Seq:      item.Seq,
-			Type:     item.Type,
-			RunID:    item.RunID,
-			Turn:     item.Turn,
-			Role:     string(item.Role),
-			Origin:   string(item.Origin),
-			Text:     item.Text,
-			Handle:   item.Handle,
-			Tool:     item.Tool,
-			Summary:  item.Summary,
-			Outcome:  string(item.Outcome),
-			Decision: item.Decision,
-			Reason:   string(item.Reason),
-			At:       item.At,
+			Seq:         item.Seq,
+			Type:        item.Type,
+			RunID:       item.RunID,
+			Turn:        item.Turn,
+			Role:        string(item.Role),
+			Origin:      string(item.Origin),
+			Text:        item.Text,
+			Handle:      item.Handle,
+			Tool:        item.Tool,
+			Summary:     item.Summary,
+			Parent:      item.Parent,
+			ElidedChars: item.ElidedChars,
+			Outcome:     string(item.Outcome),
+			Decision:    item.Decision,
+			Reason:      string(item.Reason),
+			At:          item.At,
 		}
 		if negotiated {
 			entryItem.AskID = item.AskID
