@@ -49,8 +49,9 @@ type projection struct {
 	// gitKick asks for a repository read now; drain says the queue lost the
 	// view's line. Both are one token deep: a second signal before the owner
 	// wakes adds nothing.
-	gitKick chan struct{}
-	drain   chan struct{}
+	gitKick     chan struct{}
+	drain       chan struct{}
+	catalogKick chan struct{}
 	// gitResults carries finished repository reads back to the owner.
 	gitResults chan gitResult
 	// done is closed when the projection retires; exited when the owner
@@ -61,8 +62,9 @@ type projection struct {
 
 	// state is the session as the host renders it. read says the live
 	// state has been read at least once.
-	state client.State
-	read  bool
+	state   client.State
+	read    bool
+	catalog *protocol.ModelsResult
 	// generations counts the views this session has opened on the
 	// connection.
 	generations int64
@@ -112,16 +114,17 @@ type gitResult struct {
 
 func newProjection(h *Host, id string, src liveSource) *projection {
 	return &projection{
-		host:       h,
-		id:         id,
-		src:        src,
-		cmds:       make(chan func()),
-		gitKick:    make(chan struct{}, 1),
-		drain:      make(chan struct{}, 1),
-		gitResults: make(chan gitResult),
-		done:       make(chan struct{}),
-		exited:     make(chan struct{}),
-		plugins:    h.opts.Plugins.Session(),
+		host:        h,
+		id:          id,
+		src:         src,
+		cmds:        make(chan func()),
+		gitKick:     make(chan struct{}, 1),
+		drain:       make(chan struct{}, 1),
+		catalogKick: make(chan struct{}, 1),
+		gitResults:  make(chan gitResult),
+		done:        make(chan struct{}),
+		exited:      make(chan struct{}),
+		plugins:     h.opts.Plugins.Session(),
 	}
 }
 
@@ -183,6 +186,7 @@ func (p *projection) run() {
 		case fn := <-p.cmds:
 			fn()
 		case <-changed:
+		case <-p.catalogKick:
 		case <-p.gitKick:
 			p.kickGit()
 		case <-p.drain:
@@ -233,13 +237,19 @@ func (p *projection) refresh() {
 	if p.view == nil && p.read {
 		return
 	}
-	rev, _ := p.src.LiveStateChanged()
-	if p.read && rev == p.state.Rev {
-		return
+	catalog := p.host.catalog.Load()
+	catalogChanged := catalog != nil && catalog != p.catalog
+	if catalogChanged {
+		p.catalog = catalog
+		p.state.ApplyCatalog(*catalog)
 	}
-	p.state.LiveState = wire.LiveStateOf(p.src.LiveState())
-	p.read = true
-	if p.view != nil {
+	rev, _ := p.src.LiveStateChanged()
+	liveChanged := !p.read || rev != p.state.Rev
+	if liveChanged {
+		p.state.LiveState = wire.LiveStateOf(p.src.LiveState())
+		p.read = true
+	}
+	if p.view != nil && (catalogChanged || liveChanged) {
 		p.view.stale = true
 	}
 }
@@ -293,16 +303,13 @@ func (p *projection) deadline() <-chan time.Time {
 // discarded. An open that raced the session's close answers session_closed
 // and starts nothing: the check runs after the state is read, the last
 // moment before the view would begin.
-func (p *projection) open(width, height int, catalog *protocol.ModelsResult) (protocol.ViewSnapshot, *protocol.Error) {
+func (p *projection) open(width, height int) (protocol.ViewSnapshot, *protocol.Error) {
 	var (
 		snapshot protocol.ViewSnapshot
 		rerr     *protocol.Error
 	)
 	if err := p.call(func() {
 		p.retireView()
-		if catalog != nil && p.state.Catalog == nil {
-			p.state.ApplyCatalog(*catalog)
-		}
 		p.read = false
 		p.refresh()
 		if hook := p.afterOpenRead; hook != nil {

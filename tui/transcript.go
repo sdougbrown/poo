@@ -10,6 +10,7 @@ import (
 
 	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -19,6 +20,7 @@ type blockKind uint8
 const (
 	// blockUser is a line the person sent: a prompt or a steer.
 	blockUser blockKind = iota
+	blockSteer
 	// blockAssistant is a reply, streamed or replayed.
 	blockAssistant
 	// blockTool is a tool call and its result.
@@ -35,12 +37,8 @@ type block struct {
 	// transcript renders it, so an escape sequence split across two streamed
 	// deltas is still stripped as one sequence.
 	text string
-	// tool is the tool a tool block names.
-	tool string
-	// summary is a tool call's description.
-	summary string
-	// outcome is a tool result's outcome.
-	outcome string
+	// call is a tool block's call, with its result and nested calls.
+	call *toolview.Call
 	// laid is the block as the transcript last laid it out.
 	laid layout
 }
@@ -53,6 +51,9 @@ type layout struct {
 	width, size int
 	// rows are the block's rows, styled.
 	rows []string
+	// heads are a tool block's head rows, by row, with the call each
+	// toggles.
+	heads map[int]*toolview.Call
 	// done is how much of a reply's source is committed: the paragraphs it
 	// finished, rendered once into committed. Only the block after them
 	// renders again as deltas land.
@@ -71,14 +72,15 @@ type transcript struct {
 	// streaming names the assistant message the next delta extends, and is
 	// empty when no message is streaming.
 	streaming string
-	// drawn holds the tool items the transcript already shows, by the run and
-	// handle the wire identifies them with.
-	//
-	// A resumed session pages its history up to the load's bound and then
-	// streams the events from there, so the two sources meet at the boundary.
-	// The key is what makes the meeting safe: an item the history drew is not
-	// drawn again when its event lands behind it.
-	drawn map[string]bool
+	// tools are the calls the transcript drew, by run and handle. A resumed
+	// session's history and the events behind it meet at the load's bound,
+	// and an item seen on both sides is drawn once.
+	tools toolview.Calls
+	// latestTool is the newest call the model made, the one Ctrl-O toggles.
+	latestTool *toolview.Call
+	// toolHeads are the laid-out lines that are tool heads, by line, for a
+	// click to toggle.
+	toolHeads map[int]*toolview.Call
 	// md renders the replies' markdown.
 	md markdownRenderer
 }
@@ -87,6 +89,11 @@ type transcript struct {
 func (t *transcript) user(text string) {
 	t.streaming = ""
 	t.blocks = append(t.blocks, block{kind: blockUser, text: text})
+}
+
+func (t *transcript) steer(text string) {
+	t.streaming = ""
+	t.blocks = append(t.blocks, block{kind: blockSteer, text: text})
 }
 
 // delta extends the reply the deltas belong to, starting it when the message
@@ -103,45 +110,15 @@ func (t *transcript) delta(messageID, text string) {
 	t.blocks[len(t.blocks)-1].text += text
 }
 
-// toolCall adds a tool call, once per run and handle.
-//
-// A pair the transcript already drew is the same call seen twice — the end of a
-// resumed session's history and the start of the events behind it — and the
-// second sighting adds nothing.
-func (t *transcript) toolCall(runID, handle, tool, summary string) {
-	if !t.first("call", runID, handle) {
-		return
+// toolItem adds a tool call or result. A call the model made opens a block;
+// a result and a nested call change the block they belong to.
+func (t *transcript) toolItem(item protocol.HistoryItem) {
+	call, added := t.tools.Add(item)
+	if added && call.Parent == nil {
+		t.streaming = ""
+		t.latestTool = call
+		t.blocks = append(t.blocks, block{kind: blockTool, call: call})
 	}
-	t.streaming = ""
-	t.blocks = append(t.blocks, block{kind: blockTool, tool: tool, summary: summary})
-}
-
-// toolResult adds a tool's result below the call it belongs to, once per run
-// and handle.
-func (t *transcript) toolResult(runID, handle, tool, outcome, text string) {
-	if !t.first("result", runID, handle) {
-		return
-	}
-	t.streaming = ""
-	t.blocks = append(t.blocks, block{kind: blockTool, tool: tool, outcome: outcome, text: text})
-}
-
-// first reports whether this is the first sighting of a tool item, and records
-// it. An item the wire gives no handle for cannot be identified, so every
-// sighting of one is drawn.
-func (t *transcript) first(kind, runID, handle string) bool {
-	if handle == "" {
-		return true
-	}
-	if t.drawn == nil {
-		t.drawn = map[string]bool{}
-	}
-	key := kind + ":" + runID + "/" + handle
-	if t.drawn[key] {
-		return false
-	}
-	t.drawn[key] = true
-	return true
 }
 
 // notice adds a line the client draws itself.
@@ -182,10 +159,18 @@ func (t *transcript) setTheme(theme protocol.Theme) bool {
 // again, and a delta lays out only the reply it extends.
 func (t *transcript) lines(width int) []string {
 	var lines []string
+	clear(t.toolHeads)
 	for i := range t.blocks {
-		rows := t.blockRows(&t.blocks[i], width)
+		block := &t.blocks[i]
+		rows := t.blockRows(block, width)
 		if len(rows) == 0 {
 			continue
+		}
+		for index, head := range block.laid.heads {
+			if t.toolHeads == nil {
+				t.toolHeads = make(map[int]*toolview.Call)
+			}
+			t.toolHeads[len(lines)+index] = head
 		}
 		lines = append(lines, rows...)
 		lines = append(lines, "")
@@ -196,21 +181,35 @@ func (t *transcript) lines(width int) []string {
 // blockRows is a block's rows at a width, laid out again only when the
 // block's text or the width changed.
 func (t *transcript) blockRows(block *block, width int) []string {
-	if block.laid.width == width && block.laid.size == len(block.text) {
+	size := len(block.text)
+	if block.call != nil {
+		size = block.call.Revision
+	}
+	if block.laid.width == width && block.laid.size == size {
 		return block.laid.rows
 	}
 	var rows []string
-	if block.kind == blockAssistant {
+	switch block.kind {
+	case blockAssistant:
 		rows = t.reply(block, width)
-	} else {
-		style, hang := blockStyle(block.kind), blockHang(block.kind)
+	case blockTool:
+		block.laid.heads = make(map[int]*toolview.Call)
+		style := t.blockStyle(blockTool)
+		for i, row := range block.call.Rows(width, "⏺ ") {
+			if row.Head != nil {
+				block.laid.heads[i] = row.Head
+			}
+			rows = append(rows, style.Render(row.Text))
+		}
+	default:
+		style, hang := t.blockStyle(block.kind), blockHang(block.kind)
 		for _, line := range blockPlain(*block) {
 			for _, row := range wrapRow(line, width, hang) {
 				rows = append(rows, style.Render(row))
 			}
 		}
 	}
-	block.laid.width, block.laid.size, block.laid.rows = width, len(block.text), rows
+	block.laid.width, block.laid.size, block.laid.rows = width, size, rows
 	return rows
 }
 
@@ -287,10 +286,10 @@ func wrapRow(row string, width, hang int) []string {
 // with it.
 func blockMarker(kind blockKind) string {
 	switch kind {
-	case blockTool:
-		return "  ⏺ "
 	case blockNotice:
 		return "· "
+	case blockSteer:
+		return "» "
 	}
 	return "❯ "
 }
@@ -305,29 +304,14 @@ func blockHang(kind blockKind) int {
 // sanitized.
 func blockPlain(block block) []string {
 	switch block.kind {
-	case blockUser:
+	case blockUser, blockSteer:
 		text := sanitize.Text(block.text)
 		if text == "" {
 			return nil
 		}
-		out := strings.Split(blockMarker(blockUser)+text, "\n")
+		out := strings.Split(blockMarker(block.kind)+text, "\n")
 		for i := 1; i < len(out); i++ {
-			out[i] = strings.Repeat(" ", blockHang(blockUser)) + out[i]
-		}
-		return out
-	case blockTool:
-		tool := sanitize.Line(block.tool)
-		if block.outcome == "" {
-			return []string{strings.TrimRight(blockMarker(blockTool)+tool+" "+sanitize.Line(block.summary), " ")}
-		}
-		head := strings.TrimRight("  ⚑ "+tool+" "+sanitize.Line(block.outcome), " ")
-		text := sanitize.Text(block.text)
-		if text == "" {
-			return []string{head}
-		}
-		out := []string{head}
-		for _, line := range strings.Split(text, "\n") {
-			out = append(out, "    "+line)
+			out[i] = strings.Repeat(" ", blockHang(block.kind)) + out[i]
 		}
 		return out
 	case blockNotice:
@@ -345,14 +329,14 @@ func blockPlain(block block) []string {
 }
 
 // blockStyle is the style a block's kind draws with.
-func blockStyle(kind blockKind) lipgloss.Style {
+func (t *transcript) blockStyle(kind blockKind) lipgloss.Style {
 	switch kind {
-	case blockUser:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(111)))
+	case blockUser, blockSteer:
+		return tokenStyle(t.md.tokens, "accent")
 	case blockTool:
 		return lipgloss.NewStyle().Faint(true)
 	case blockNotice:
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(250)))
+		return tokenStyle(t.md.tokens, "muted")
 	}
 	return lipgloss.NewStyle()
 }

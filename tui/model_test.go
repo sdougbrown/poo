@@ -172,6 +172,8 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 		return feed(m, tea.KeyPressMsg{Code: 0x01})
 	case "ctrl+p":
 		return feed(m, tea.KeyPressMsg{Code: 0x10})
+	case "ctrl+o":
+		return feed(m, tea.KeyPressMsg{Code: 0x0f})
 	// What a terminal's ESC j decodes to: the letter with the alt flag and
 	// no text.
 	case "alt+j":
@@ -661,7 +663,7 @@ func TestTheLiveStateWakePullsANewSnapshot(t *testing.T) {
 // takes a line, the items a conversation is made of draw in their own shapes,
 // and the next line goes to the same session.
 func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
-	server := &fakeServer{t: t, historyBeforeSeq: 9, history: []protocol.HistoryItem{
+	server := &fakeServer{t: t, historyBeforeSeq: 12, history: []protocol.HistoryItem{
 		{Seq: 1, Type: "message", Role: "user", Origin: "user", Text: "earlier question"},
 		{Seq: 2, Type: "message", Role: "assistant", Text: "earlier answer"},
 		{Seq: 3, Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "list the files"},
@@ -670,7 +672,9 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 		{Seq: 6, Type: "message", Role: "user", Origin: "feed:ticker", Text: "a feed line no prompt is"},
 		{Seq: 7, Type: "message", Role: "user", Origin: "job", Text: "a job line no prompt is"},
 		{Seq: 8, Type: "message", Role: "user", Origin: "hook:lint", Text: "a hook line no prompt is"},
-		{Seq: 10, Type: "message", Role: "user", Text: "a record of the new opening"},
+		{Seq: 9, Type: "message", Role: "user", Origin: "steer", Text: "a line that rode the run"},
+		{Seq: 10, Type: "message", Role: "user", Origin: "follow_up", Text: "a line that followed up"},
+		{Seq: 12, Type: "message", Role: "user", Text: "a record of the new opening"},
 	}}
 	m, _ := openTestModel(t, server, func(opts *Options) { opts.ResumeID = "s9" })
 	size(t, m, 80, 24)
@@ -679,14 +683,28 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if !strings.Contains(frame, "earlier question") || !strings.Contains(frame, "earlier answer") {
 		t.Fatalf("the replayed transcript is missing the prior conversation:\n%s", frame)
 	}
-	if !strings.Contains(frame, "list the files") || !strings.Contains(frame, "file one") {
-		t.Errorf("the replayed transcript is missing the tool call and its result:\n%s", frame)
+	if !strings.Contains(frame, "list the files · ⚑ ok") || strings.Contains(frame, "file one") {
+		t.Errorf("the replayed transcript did not collapse the tool result:\n%s", frame)
 	}
+	press(t, m, "ctrl+o")
+	if expanded := screenText(m); !strings.Contains(expanded, "file one") {
+		t.Errorf("the replayed tool did not expand:\n%s", expanded)
+	}
+	press(t, m, "ctrl+o")
 	if !strings.Contains(frame, "the view was compacted: the session was summarized") {
 		t.Errorf("the replayed transcript is missing the compaction line:\n%s", frame)
 	}
 	if strings.Contains(frame, "a feed line no prompt is") || strings.Contains(frame, "a job line no prompt is") || strings.Contains(frame, "a hook line no prompt is") {
 		t.Errorf("the transcript drew a user-role record a job, feed or hook wrote:\n%s", frame)
+	}
+	// A line that rode a run draws with the steer mark, not the prompt's.
+	for _, want := range []string{"» a line that rode the run", "» a line that followed up"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the replayed transcript is missing %q:\n%s", want, frame)
+		}
+	}
+	if strings.Contains(frame, "❯ a line that rode the run") {
+		t.Errorf("the replayed steer drew with the prompt mark:\n%s", frame)
 	}
 	if strings.Contains(frame, "a record of the new opening") {
 		t.Errorf("the transcript replayed a record the load's bound excludes:\n%s", frame)
@@ -695,8 +713,8 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	if len(pages) == 0 {
 		t.Fatal("the history was never paged")
 	}
-	if pages[0].BeforeSeq != 9 {
-		t.Errorf("the first page starts before %d, want the load's bound 9", pages[0].BeforeSeq)
+	if pages[0].BeforeSeq != 12 {
+		t.Errorf("the first page starts before %d, want the load's bound 12", pages[0].BeforeSeq)
 	}
 
 	typeText(t, m, "next question")
@@ -934,32 +952,22 @@ func TestAHostIgnoresTheLiveStateHints(t *testing.T) {
 	}
 }
 
-// TestAPasteLandsInTheDraft covers a bracketed paste, which the terminal
-// delivers whole rather than as keys: it lands in the draft as though typed —
-// its lines, its indentation, a CRLF line end as one break — and the editor
-// draws it. Under an overlay that reads its own keys, it reaches no draft.
 func TestAPasteLandsInTheDraft(t *testing.T) {
-	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
 	typeText(t, m, "see: ")
-	feed(m, tea.PasteMsg{Content: "first line\n\tindented\r\nlast line"})
-
-	lines := strings.Split(m.editor.text(), "\n")
-	if len(lines) != 3 || lines[0] != "see: first line" || lines[2] != "last line" {
-		t.Fatalf("the draft is %q, want the typed text and the paste's three lines", m.editor.text())
+	feed(m, tea.PasteMsg{Content: "single line "})
+	feed(m, tea.PasteMsg{Content: "first line\n\tindented\r\nlast line "})
+	if frame := screenText(m); !strings.Contains(frame, "see: single line [Pasted 3 lines]") || strings.Contains(frame, "indented") {
+		t.Fatalf("the editor did not show the paste inline:\n%s", frame)
 	}
-	if indented := lines[1]; strings.TrimSpace(indented) != "indented" || !strings.HasPrefix(indented, " ") {
-		t.Errorf("the pasted tab lost its indentation: %q", indented)
-	}
-	frame := screenText(m)
-	for _, want := range []string{"see: first line", "indented", "last line"} {
-		if !strings.Contains(frame, want) {
-			t.Errorf("the editor does not draw %q:\n%s", want, frame)
-		}
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); !slices.Equal(got, []string{"see: single line first line\n\tindented\nlast line "}) {
+		t.Fatalf("the server got %q, want the pasted text and its whitespace", got)
 	}
 
-	m.editor.reset()
 	press(t, m, "ctrl+p")
 	if !m.palette.open {
 		t.Fatal("ctrl+p opened no palette")

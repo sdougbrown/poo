@@ -444,8 +444,9 @@ func TestAnAskWaitsForTheDecisionItWasGiven(t *testing.T) {
 
 // TestALineTypedDuringARunReachesTheServerAsASteer covers the whole
 // ride: the line typed while the run works goes out as run/message, the
-// server records it, and the transcript echoes it as a steer — the
-// mark that says the line rode the run instead of opening one.
+// server records it, and once the run delivers it the transcript echoes
+// it as a steer — the mark that says the line rode the run instead of
+// opening one.
 func TestALineTypedDuringARunReachesTheServerAsASteer(t *testing.T) {
 	hold := make(chan struct{})
 	server := &fakeServer{t: t, script: quietRun(hold)}
@@ -456,14 +457,15 @@ func TestALineTypedDuringARunReachesTheServerAsASteer(t *testing.T) {
 	// the anchor that says the run is working.
 	waitFor(t, out, "a find")
 	typeLine("also check the tests\n")
-	waitFor(t, out, "» also check the tests")
 
 	sent := server.waitMessages(t, 1)
 	if len(sent) != 1 || sent[0] != "also check the tests" {
 		t.Fatalf("the server got %v, want one steer", sent)
 	}
 
+	// The echo waits for the run to deliver the steer.
 	close(hold)
+	waitFor(t, out, "» also check the tests")
 	waitFor(t, out, "✓ end_turn")
 	typeLine("/quit\n")
 	if got := <-code; got != 0 {
@@ -476,7 +478,8 @@ func TestALineTypedDuringARunReachesTheServerAsASteer(t *testing.T) {
 
 // TestARefusedSteerFailsTheLineNotTheSession covers a run/message the
 // server refused — a run that cannot take the message: the refusal is
-// a failure line, and the session goes on.
+// a failure line, the line never enters the transcript as a steer, and
+// the session goes on.
 func TestARefusedSteerFailsTheLineNotTheSession(t *testing.T) {
 	hold := make(chan struct{})
 	server := &fakeServer{t: t, refuseMessage: true, script: quietRun(hold)}
@@ -485,11 +488,13 @@ func TestARefusedSteerFailsTheLineNotTheSession(t *testing.T) {
 	typeLine("work on it\n")
 	waitFor(t, out, "a find")
 	typeLine("a line too late\n")
-	waitFor(t, out, "» a line too late")
-	waitFor(t, out, "✗")
+	waitFor(t, out, "✗ \"a line too late\" did not go")
 
 	close(hold)
 	waitFor(t, out, "✓ end_turn")
+	if strings.Contains(out.String(), "» a line too late") {
+		t.Errorf("the refused steer entered the transcript:\n%s", out.String())
+	}
 	typeLine("/quit\n")
 	if got := <-code; got != 0 {
 		t.Fatalf("the repl exited %d, want 0", got)
@@ -761,9 +766,8 @@ func TestALineTypedDuringARunSteersTheRun(t *testing.T) {
 	if code, done := m.line(lineResult{line: "a second thought"}, in); done {
 		t.Fatalf("the line ended the session (code %d)", code)
 	}
-	drawn := out.String()
-	if !strings.Contains(drawn, "» a second thought") {
-		t.Errorf("the typed line is not on screen as a steer:\n%s", drawn)
+	if drawn := m.r.transcriptText(); strings.Contains(drawn, "a second thought") {
+		t.Errorf("the undelivered steer entered the transcript:\n%s", drawn)
 	}
 
 	// A settle that reports the input undelivered says what it was.

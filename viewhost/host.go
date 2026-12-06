@@ -21,6 +21,7 @@ package viewhost
 import (
 	"encoding/json"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sdougbrown/poo"
@@ -108,11 +109,10 @@ type Host struct {
 	// keymap, the intents and the palette, the plugins' additions included.
 	static staticView
 
-	// catalogMu guards catalog, the connection's models/list answer, listed
-	// at the first view/open and kept: the catalog does not change during a
-	// session.
+	// catalog is the latest models/list result. catalogMu serializes the
+	// first listing if it has not yet been populated by a refresh.
 	catalogMu sync.Mutex
-	catalog   *protocol.ModelsResult
+	catalog   atomic.Pointer[protocol.ModelsResult]
 
 	// mu guards the projections and closed.
 	mu          sync.Mutex
@@ -181,7 +181,8 @@ func (h *Host) Open(params protocol.ViewOpenParams) (protocol.ViewSnapshot, *pro
 	if p == nil {
 		return protocol.ViewSnapshot{}, sessionClosed(params.SessionID)
 	}
-	return p.open(params.Width, params.Height, h.listCatalog())
+	h.ensureCatalog()
+	return p.open(params.Width, params.Height)
 }
 
 // Resize answers view/resize.
@@ -253,29 +254,31 @@ func (h *Host) projection(sessionID string) *projection {
 	return h.projections[sessionID]
 }
 
-// listCatalog returns the connection's catalog, listing it the first time a
-// view opens.
-//
-// It runs on the request that opens the view, never on a path the wire
-// forbids calling back from. A listing that fails leaves the catalog unknown
-// and is tried again at the next open: the conditions fall back to the
-// snapshot's own model row meanwhile.
-func (h *Host) listCatalog() *protocol.ModelsResult {
+// ensureCatalog lists models on the first view/open if they are not yet known.
+func (h *Host) ensureCatalog() {
 	h.catalogMu.Lock()
 	defer h.catalogMu.Unlock()
-	if h.catalog != nil {
-		return h.catalog
+	if h.catalog.Load() != nil {
+		return
 	}
 	raw, rerr := h.conn.Dispatch(protocol.MethodModelsList, protocol.ModelsParams{})
 	if rerr != nil {
-		return nil
+		return
 	}
 	var result protocol.ModelsResult
-	if err := json.Unmarshal(raw, &result); err != nil {
-		return nil
+	if json.Unmarshal(raw, &result) == nil {
+		h.catalog.CompareAndSwap(nil, &result)
 	}
-	h.catalog = &result
-	return h.catalog
+}
+
+// CatalogRefreshed publishes an explicit models/list refresh to each view.
+func (h *Host) CatalogRefreshed(result protocol.ModelsResult) {
+	h.catalog.Store(&result)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.projections {
+		p.signal(p.catalogKick)
+	}
 }
 
 // sessionClosed is the refusal for a session the host no longer serves.

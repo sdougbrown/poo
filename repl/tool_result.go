@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/toolview"
 )
 
 // The repl reads a bash result's observation off the wire by the
@@ -63,7 +64,7 @@ type bashObservation struct {
 // sanitized. A result that does not decode is never guessed at: its
 // text is what the model saw, so its text is what the person sees.
 func previewResult(text string, elided, width, rows int) resultPreview {
-	handle, rest := splitHandle(text)
+	handle, rest := toolview.SplitHandle(text)
 	obs, ok := decodeBashObservation(rest)
 	if !ok {
 		return textPreview(text, elided, width, rows)
@@ -103,16 +104,6 @@ func textPreview(text string, elided, width, rows int) resultPreview {
 		p.body = p.body[:rows]
 	}
 	return p
-}
-
-// splitHandle takes the "[r1 · bash]" line off a result, when the
-// result opens with one, so the envelope below it can be decoded.
-func splitHandle(text string) (handle, rest string) {
-	line, body, found := strings.Cut(text, "\n")
-	if !found || !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") || !strings.Contains(line, " · ") {
-		return "", text
-	}
-	return line, body
 }
 
 // decodeBashObservation reads a bash result's envelope. The envelope

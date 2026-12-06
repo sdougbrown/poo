@@ -118,11 +118,12 @@ func TestAHostileReplyPaintsAsText(t *testing.T) {
 func TestUserAndToolLinesStayPlain(t *testing.T) {
 	var transcript transcript
 	transcript.user("make **this** a `test`")
-	transcript.toolCall("r1", "h1", "bash", "# not a heading")
-	transcript.toolResult("r1", "h1", "bash", "ok", "- not a list")
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "# not a heading"})
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "- not a list"})
+	transcript.latestTool.Toggle()
 
 	text := laidText(&transcript, 80)
-	for _, want := range []string{"❯ make **this** a `test`", "⏺ bash # not a heading", "    - not a list"} {
+	for _, want := range []string{"❯ make **this** a `test`", "⏺ bash # not a heading", "  - not a list"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the transcript is missing the plain line %q:\n%s", want, text)
 		}

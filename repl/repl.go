@@ -32,7 +32,9 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -146,17 +148,15 @@ type machine struct {
 	// The main goroutine owns it; nil when idle.
 	frame *time.Ticker
 	// esc carries the run an Escape asked to stop.
-	esc chan string
+	esc     chan string
+	inspect chan struct{}
 	// runID is the run the session is working on, empty when idle.
 	// The cancel names it: the wire refuses a run/cancel that does
 	// not say what to stop.
 	runIDMu sync.Mutex
 	runID   string
-	// steers holds the lines this run accepted, by the input id the
-	// wire named: the settle reports undelivered inputs by id, and
-	// the transcript says what the person wrote. The map lives with
-	// the run: endRun drops it with the rest of the run's state.
-	steers map[string]string
+	// steers holds accepted lines in submission order until delivery or settle.
+	steers []pendingSteer
 	// lastMatches holds the models the last listing offered, in the
 	// order it numbered them: a bare number picks out of it. It is the
 	// only state a pick keeps, and a listing replaces it whole.
@@ -234,6 +234,7 @@ func (m *machine) run() int {
 	m.gate = make(chan struct{})
 	m.lines = make(chan lineResult)
 	m.esc = make(chan string, 1)
+	m.inspect = make(chan struct{}, 1)
 	defer m.disarmFrame()
 
 	resizes := make(chan os.Signal, 1)
@@ -319,6 +320,8 @@ func (m *machine) run() int {
 			}
 		case runID := <-m.esc:
 			m.cancelRun(runID)
+		case <-m.inspect:
+			m.r.toggleInspection()
 		case res := <-m.lines:
 			m.reading = false
 			if code, done := m.line(res, input); done {
@@ -384,13 +387,14 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		return 0, true
 	}
 	text := strings.TrimSpace(res.line)
+	command, arg := commands.Resolve(text)
 	switch {
 	case m.ask != nil:
 		m.answer(text, input)
 		return 0, false
 	case text == "":
 		return 0, false
-	case text == "/bg":
+	case command.Name == commands.BG:
 		m.backgroundCall()
 		return 0, false
 	case m.activeRun() != "":
@@ -399,40 +403,15 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		// is a steer: it rides the active run and reaches the model at
 		// the run's next turn end. A command still waits — the run is
 		// working, and the transcript says so, the way it always has.
-		if name, _ := commandName(text); name != "" {
+		if command.Available(commands.REPL) {
 			m.r.notice("the run is working — Esc stops it; %q was not sent", text)
 			return 0, false
 		}
-		return m.steer(text, input)
-	default:
-		return m.command(text, input)
-	}
-}
-
-// steer sends a line to the run that is working: run/message, mode
-// steer. The core queues it, and the run's next turn end delivers it
-// to the model.
-//
-// The line's echo leads with a mark the prompt's does not carry, so
-// the person can tell a steer from a prompt at a glance. A refusal
-// keeps the session: the run that could not take the message goes on,
-// and what was typed is said to have not gone.
-func (m *machine) steer(text string, input input) (int, bool) {
-	m.r.steerPrompt(text)
-	var res protocol.MessageResult
-	if err := m.conn.Call(protocol.MethodRunMessage, protocol.MessageParams{
-		SessionID: m.sessionID,
-		Text:      text,
-		Mode:      "steer",
-	}, &res); err != nil {
-		m.r.failure(err.Error())
+		m.steer(text)
 		return 0, false
+	default:
+		return m.command(text, command, arg)
 	}
-	if m.steers == nil {
-		m.steers = map[string]string{}
-	}
-	m.steers[res.InputID] = text
-	return 0, false
 }
 
 // prompt is the prompt the next read sits behind: the ask's when a
@@ -614,6 +593,7 @@ func (m *machine) replay() {
 	for _, item := range items {
 		m.replayItem(item)
 	}
+	m.r.finishTools()
 }
 
 // replayItem renders one item of a resumed session's history.
@@ -637,10 +617,8 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 		case "assistant":
 			m.r.reply(ansi.Strip(item.Text))
 		}
-	case "tool_call":
-		m.r.toolCall(item.Tool, item.Summary)
-	case "tool_result":
-		m.r.toolResult(item.Tool, item.Outcome, item.Text, 0)
+	case "tool_call", "tool_result":
+		m.r.toolItem(item, false)
 	case "compaction":
 		m.r.notice("the view was compacted: %s", sanitize.Text(item.Text))
 	}
@@ -659,13 +637,13 @@ func (m *machine) replayItem(item protocol.HistoryItem) {
 // binary that does not report it, and it reads as the prompt it always
 // did.
 func (m *machine) replayUser(item protocol.HistoryItem) {
-	switch item.Origin {
-	case "":
-		m.r.userPrompt(sanitize.Text(item.Text))
-	case client.OriginUser:
-		m.r.userPrompt(sanitize.Text(item.Text))
-	case client.OriginSteer, client.OriginInterrupt, client.OriginFollowUp:
+	// The origin says how the line reads; the classifier owns the
+	// vocabulary, so a new person-typed origin edits one place.
+	switch client.LineKindOf(item.Origin) {
+	case client.LineSteer:
 		m.r.steerPrompt(sanitize.Text(item.Text))
+	case client.LinePrompt:
+		m.r.userPrompt(sanitize.Text(item.Text))
 	}
 }
 
@@ -750,68 +728,28 @@ func (m *machine) greet() {
 	m.r.notice("poo repl — /help for the commands, /quit to leave")
 }
 
-// commandName returns the command a line names and its argument, or an
-// empty name when the line is a prompt. A command is one of the names
-// the repl knows, whole, or one of the names that takes an argument and
-// a space after it.
-//
-// One reader decides what a command is: the dispatcher below and the
-// line typed while a run works agree, so a line that would be a prompt
-// on an idle session steers a working one.
-func commandName(line string) (name, arg string) {
-	if strings.HasPrefix(line, "/model ") {
-		return "/model", strings.TrimSpace(strings.TrimPrefix(line, "/model "))
-	}
-	if strings.HasPrefix(line, "/models ") {
-		return "/models", strings.TrimSpace(strings.TrimPrefix(line, "/models "))
-	}
-	if strings.HasPrefix(line, "/thinking ") {
-		return "/thinking", strings.TrimSpace(strings.TrimPrefix(line, "/thinking "))
-	}
-	switch line {
-	case "/quit", "/q", "/exit", "/help", "/h", "?", "/less", "/model", "/models", "/cancel", "/thinking", "/bg":
-		return line, ""
-	}
-	return "", ""
-}
-
 // command runs one input line. The bool says the repl is done, and
 // the code is the exit code it takes.
-func (m *machine) command(line string, input input) (int, bool) {
-	name, arg := commandName(line)
-	switch name {
-	case "/quit", "/q", "/exit":
+func (m *machine) command(line string, command commands.Command, arg string) (int, bool) {
+	switch command.Name {
+	case commands.Quit:
 		return 0, true
-	case "/help", "/h", "?":
-		m.r.notice(`/quit            leave the repl
-/less            read the transcript again in less
-/model           list the session's models, numbered
-/model <text>    switch to the model the text matches: one match switches,
-                 several list ranked and numbered
-/model <number>  switch to a number of the last list
-/models          ask the endpoints what they serve now, and list it
-/models <text>   switch to a model of that fresh list
-/thinking        cycle the reasoning level (Shift+Tab)
-/thinking <lvl>  set the reasoning level: default, minimal, low, medium,
-                 high, xhigh, max, off or a token budget
-Esc              stop the running turn
-/bg              move the running call to a job
-/help            this list
-anything else    a prompt for the session`)
+	case commands.HelpList:
+		m.r.notice("%s\nanything else     a prompt for the session", commands.Help(commands.REPL))
 		return 0, false
-	case "/less":
+	case commands.Less:
 		if err := m.r.page(m.in); err != nil {
 			m.r.failure(err.Error())
 		}
 		return 0, false
-	case "/model":
+	case commands.Model:
 		if arg == "" {
 			m.listModels(m.catalogNames(), "/model <text> filters this list, /model <number> picks from it")
 			return 0, false
 		}
 		m.switchModel(arg)
 		return 0, false
-	case "/models":
+	case commands.Models:
 		// The command's own name is the ask: the endpoints are probed, and the
 		// list is what they say now, so a model a provider added since the
 		// session opened is one it can switch to.
@@ -822,10 +760,10 @@ anything else    a prompt for the session`)
 		}
 		m.listModels(m.catalogNames(), "/models lists what the endpoints say now — /models <text> filters it, /models <number> picks from it")
 		return 0, false
-	case "/cancel":
+	case commands.Cancel:
 		m.cancelRun(m.activeRun())
 		return 0, false
-	case "/thinking":
+	case commands.Thinking:
 		m.thinking(arg)
 		return 0, false
 	}
@@ -1077,7 +1015,10 @@ func (m *machine) endRun(input input) (int, bool) {
 	m.runID = ""
 	m.runIDMu.Unlock()
 	m.state = nil
-	m.steers = nil
+	if len(m.steers) > 0 {
+		m.steers = nil
+		m.paintSteers()
+	}
 	if m.ask != nil {
 		m.askMu.Lock()
 		m.ask = nil
@@ -1189,34 +1130,20 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 		// block there.
 		m.r.streamDelta(id, kind, text)
 	case "tool.call":
-		// The call decorates the transcript below the message it
-		// interrupted; the call's own write settles that message first.
-		tool, _ := evt.Payload["tool"].(string)
-		summary, _ := evt.Payload["summary"].(string)
-		if id, _ := evt.Payload["run_id"].(string); id == runID && evt.Payload["backgroundable"] == true {
-			if handle, _ := evt.Payload["handle"].(string); handle != "" {
-				if state.liveCalls == nil {
-					state.liveCalls = make(map[string]struct{})
-				}
-				state.liveCalls[handle] = struct{}{}
+		item := toolview.FromEvent(evt)
+		if item.RunID == runID && item.Handle != "" && evt.Payload["backgroundable"] == true {
+			if state.liveCalls == nil {
+				state.liveCalls = make(map[string]struct{})
 			}
+			state.liveCalls[item.Handle] = struct{}{}
 		}
-		m.r.toolCall(tool, summary)
-		m.r.armSpinner(tool, summary)
+		m.r.toolItem(item, true)
 	case "tool.result":
-		if id, _ := evt.Payload["run_id"].(string); id == runID {
-			handle, _ := evt.Payload["handle"].(string)
-			delete(state.liveCalls, handle)
+		item := toolview.FromEvent(evt)
+		if item.RunID == runID {
+			delete(state.liveCalls, item.Handle)
 		}
-		tool, _ := evt.Payload["tool"].(string)
-		outcome, _ := evt.Payload["outcome"].(string)
-		text, _ := evt.Payload["text"].(string)
-		elided := 0
-		if n, ok := evt.Payload["elided_chars"].(float64); ok {
-			elided = int(n)
-		}
-		m.r.takeSpinner()
-		m.r.toolResult(tool, outcome, text, elided)
+		m.r.toolItem(item, true)
 	case "usage":
 		if raw, err := json.Marshal(evt.Payload); err == nil {
 			var usage protocol.UsageEvent
@@ -1233,10 +1160,16 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 		}
 	case "turn.ended":
 		state.turns++
+	case "input.delivered":
+		if id, _ := evt.Payload["input_id"].(string); evt.Payload["mode"] == "steer" && evt.Payload["run_id"] == runID {
+			if text, ok := m.takeSteer(id); ok {
+				m.r.steerPrompt(text)
+			}
+		}
 	case "run.settled":
 		if id, _ := evt.Payload["run_id"].(string); id != "" && id == runID {
 			reason, _ := evt.Payload["reason"].(string)
-			detail := settleDetail(evt.Payload)
+			detail := client.SettleDetail(evt.Payload)
 			// The settle's usage is the run's total, the sum of every
 			// request's count, and the settle line is where the run's own
 			// accounting belongs. The statusline is not: the usage events
@@ -1251,6 +1184,7 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 			if detail.Usage != nil {
 				input, output = detail.Usage.InputTokens, detail.Usage.OutputTokens
 			}
+			m.r.finishTools()
 			m.r.settle(reason, state.turns, input, output, detail.Text)
 			m.reportUndelivered(detail.UndeliveredInput)
 			return true
@@ -1259,42 +1193,12 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 	return false
 }
 
-// reportUndelivered says what a settle dropped: the inputs it accepted
-// but never delivered, the ones that were queued when the run stopped
-// taking turns. The notice names what the person wrote, when the
-// acceptance's answer named the input.
-func (m *machine) reportUndelivered(dropped []protocol.UndeliveredInput) {
-	for _, u := range dropped {
-		said := u.InputID
-		if text, ok := m.steers[u.InputID]; ok {
-			said = fmt.Sprintf("%q", text)
-		}
-		m.r.notice("the run settled before %s was delivered; send it again", said)
-	}
-}
-
-// settleDetail reads a settle event's detail through the protocol's
-// own shape: the payload is re-encoded and decoded, so a field the
-// contract renames is a compile error here, not a settle line and a
-// delivery notice that silently read nothing.
-//
-// A detail that will not decode is the zero detail: the settle line
-// renders the reason alone, and no notice claims an input was dropped.
-func settleDetail(payload map[string]any) protocol.SettleDetail {
-	var detail protocol.SettleDetail
-	raw, err := json.Marshal(payload["detail"])
-	if err != nil {
-		return detail
-	}
-	json.Unmarshal(raw, &detail)
-	return detail
-}
-
 // flushPending renders what the deltas had buffered when the session
 // ends, so a run cut off mid-message still leaves its reply: the loop's
 // ways out — a quit, a lost server, a failed read — all pass here.
 func (m *machine) flushPending() {
 	if m.state != nil {
+		m.r.finishTools()
 		m.r.finish()
 	}
 }

@@ -564,6 +564,14 @@ func quietRun(hold chan struct{}) func(*fakeServer) {
 				return
 			}
 		}
+		// The session drains a steer it accepted at the turn boundary, as
+		// the real one does before its next request.
+		s.mu.Lock()
+		accepted := len(s.messages) > 0 && !s.refuseMessage
+		s.mu.Unlock()
+		if accepted {
+			s.event("input.delivered", map[string]any{"run_id": "r1", "input_id": "i1", "mode": "steer"})
+		}
 		s.event("usage", map[string]any{
 			"run_id": "r1", "turn": 2, "request": 2,
 			"input_tokens": 12300, "output_tokens": 600,

@@ -275,6 +275,9 @@ func (c Checker) rules() []rule {
 				// the question a session's points ask.
 				m + "/hook",
 				m + "/internal/caps",
+				// The per-user directory the settings discovery and the
+				// TUI's theme override share, without loading settings.
+				m + "/internal/configdir",
 				// The mcp manifests the settings load: the declarations a
 				// session's servers are selected from.
 				m + "/mcp/manifest",

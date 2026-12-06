@@ -113,6 +113,10 @@ func (f *fakeHost) Close(params protocol.ViewCloseParams) *protocol.Error { retu
 
 func (f *fakeHost) SessionClosed(sessionID string) { f.record("closed:" + sessionID) }
 
+func (f *fakeHost) CatalogRefreshed(result protocol.ModelsResult) {
+	f.record("catalog_refreshed")
+}
+
 func (f *fakeHost) CloseAll() { f.record("close_all") }
 
 // viewCaps are the capabilities a view client declares.
@@ -247,6 +251,30 @@ func TestViewNegotiation(t *testing.T) {
 				t.Errorf("the host heard of the session: %v, want %v", opened, tt.announce)
 			}
 		})
+	}
+}
+
+// TestAModelsRefreshTellsTheHost covers the push side of models/list: a
+// refresh on a view-negotiated connection republishes the catalog to the
+// host, and a plain catalog read leaves the host alone.
+func TestAModelsRefreshTellsTheHost(t *testing.T) {
+	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	host := newFakeHost()
+	h, _ := newControlledHarnessWithView(t, factory, wire.Bounds{}, wire.HintHooks{}, host.build)
+	h.initializeWithCaps(viewCaps)
+
+	if _, rerr := h.call(protocol.MethodModelsList, protocol.ModelsParams{}); rerr != nil {
+		t.Fatalf("the catalog read was refused: %v", rerr)
+	}
+	if got := slices.Contains(host.recorded(), "catalog_refreshed"); got {
+		t.Errorf("the host heard a refresh for a plain catalog read: %v", host.recorded())
+	}
+
+	if _, rerr := h.call(protocol.MethodModelsList, protocol.ModelsParams{Refresh: true}); rerr != nil {
+		t.Fatalf("the refresh was refused: %v", rerr)
+	}
+	if got := slices.Contains(host.recorded(), "catalog_refreshed"); !got {
+		t.Errorf("the host did not hear the refresh: %v", host.recorded())
 	}
 }
 

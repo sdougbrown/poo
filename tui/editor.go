@@ -1,9 +1,13 @@
 package tui
 
 import (
+	"strings"
+
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // promptMark is what the editor draws beside a draft's first line.
@@ -14,7 +18,8 @@ const promptMark = "❯ "
 // does in the repl.
 type editor struct {
 	// area is the text area the keys and the value live in.
-	area textarea.Model
+	area   textarea.Model
+	pastes []paste
 	// mark is what the prompt draws beside the first line: promptMark, or
 	// a spinner's frame while a run works. A later line draws none.
 	mark string
@@ -39,11 +44,17 @@ func newEditor() *editor {
 	styles := textarea.DefaultDarkStyles()
 	styles.Focused.CursorLine = lipgloss.NewStyle()
 	styles.Focused.Text = lipgloss.NewStyle()
-	styles.Focused.Prompt = lipgloss.NewStyle().Foreground(lipgloss.Color(indexString(111)))
 	area.SetStyles(styles)
 	area.Focus()
 	e.area = area
+	e.setTheme(baseTheme())
 	return e
+}
+
+func (e *editor) setTheme(theme protocol.Theme) {
+	styles := e.area.Styles()
+	styles.Focused.Prompt = tokenStyle(theme.Tokens, "accent")
+	e.area.SetStyles(styles)
 }
 
 // setWidth sizes the editor to the terminal, holding back the prompt's own
@@ -54,23 +65,38 @@ func (e *editor) setWidth(width int) {
 
 // update passes a key to the text area.
 func (e *editor) update(msg tea.Msg) tea.Cmd {
-	area, cmd := e.area.Update(msg)
-	e.area = area
-	return cmd
+	return e.edit(func() tea.Cmd {
+		area, cmd := e.area.Update(msg)
+		e.area = area
+		return cmd
+	})
 }
 
-// text is the draft, without the trailing newline a text area keeps.
+// text expands the textarea's labels into the text to send on the wire.
 func (e *editor) text() string {
-	return e.area.Value()
+	if len(e.pastes) == 0 {
+		return e.area.Value()
+	}
+	draft := []rune(e.area.Value())
+	var text strings.Builder
+	start := 0
+	for _, paste := range e.pastes {
+		text.WriteString(string(draft[start:paste.start]))
+		text.WriteString(paste.text)
+		start = paste.end
+	}
+	text.WriteString(string(draft[start:]))
+	return text.String()
 }
 
 // newline breaks the draft's line at the cursor.
 func (e *editor) newline() {
-	e.area.InsertRune('\n')
+	e.update(tea.PasteMsg{Content: "\n"})
 }
 
 // reset empties the editor, after a line has been sent.
 func (e *editor) reset() {
+	e.pastes = nil
 	e.area.Reset()
 	e.area.Focus()
 }

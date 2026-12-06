@@ -80,6 +80,11 @@ type HistoryItem struct {
 	Tool string `json:"tool,omitempty"`
 	// Summary is the call's human-facing summary, for a tool call.
 	Summary string `json:"summary,omitempty"`
+	// Parent is the handle of the call that made this nested call.
+	Parent string `json:"parent,omitempty"`
+	// ElidedChars is how many characters a nested call's result text
+	// left out.
+	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome Outcome `json:"outcome,omitempty"`
 	// Decision is the permission answer's decision.
@@ -205,6 +210,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Handle = r.Handle
 			item.Tool = r.Tool
 			item.Summary = r.Summary
+			item.Parent = r.Parent
 			item.Text = CapSummary(string(r.Arguments))
 		case *ToolResultRecord:
 			item.Type = HistoryToolResult
@@ -214,6 +220,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Tool = r.Tool
 			item.Outcome = r.Outcome
 			item.Text = r.Text
+			item.ElidedChars = r.ElidedChars
 		case *PermissionAskedRecord:
 			item.Type = HistoryPermission
 			item.RunID = r.RunID
