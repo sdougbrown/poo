@@ -32,6 +32,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -381,13 +382,14 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		return 0, true
 	}
 	text := strings.TrimSpace(res.line)
+	command, arg := commands.Resolve(text)
 	switch {
 	case m.ask != nil:
 		m.answer(text, input)
 		return 0, false
 	case text == "":
 		return 0, false
-	case text == "/bg":
+	case command.Name == commands.BG:
 		m.backgroundCall()
 		return 0, false
 	case m.activeRun() != "":
@@ -396,14 +398,14 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		// is a steer: it rides the active run and reaches the model at
 		// the run's next turn end. A command still waits — the run is
 		// working, and the transcript says so, the way it always has.
-		if name, _ := commandName(text); name != "" {
+		if command.Available(commands.REPL) {
 			m.r.notice("the run is working — Esc stops it; %q was not sent", text)
 			return 0, false
 		}
 		m.steer(text)
 		return 0, false
 	default:
-		return m.command(text, input)
+		return m.command(text, command, arg)
 	}
 }
 
@@ -722,68 +724,28 @@ func (m *machine) greet() {
 	m.r.notice("poo repl — /help for the commands, /quit to leave")
 }
 
-// commandName returns the command a line names and its argument, or an
-// empty name when the line is a prompt. A command is one of the names
-// the repl knows, whole, or one of the names that takes an argument and
-// a space after it.
-//
-// One reader decides what a command is: the dispatcher below and the
-// line typed while a run works agree, so a line that would be a prompt
-// on an idle session steers a working one.
-func commandName(line string) (name, arg string) {
-	if strings.HasPrefix(line, "/model ") {
-		return "/model", strings.TrimSpace(strings.TrimPrefix(line, "/model "))
-	}
-	if strings.HasPrefix(line, "/models ") {
-		return "/models", strings.TrimSpace(strings.TrimPrefix(line, "/models "))
-	}
-	if strings.HasPrefix(line, "/thinking ") {
-		return "/thinking", strings.TrimSpace(strings.TrimPrefix(line, "/thinking "))
-	}
-	switch line {
-	case "/quit", "/q", "/exit", "/help", "/h", "?", "/less", "/model", "/models", "/cancel", "/thinking", "/bg":
-		return line, ""
-	}
-	return "", ""
-}
-
 // command runs one input line. The bool says the repl is done, and
 // the code is the exit code it takes.
-func (m *machine) command(line string, input input) (int, bool) {
-	name, arg := commandName(line)
-	switch name {
-	case "/quit", "/q", "/exit":
+func (m *machine) command(line string, command commands.Command, arg string) (int, bool) {
+	switch command.Name {
+	case commands.Quit:
 		return 0, true
-	case "/help", "/h", "?":
-		m.r.notice(`/quit            leave the repl
-/less            read the transcript again in less
-/model           list the session's models, numbered
-/model <text>    switch to the model the text matches: one match switches,
-                 several list ranked and numbered
-/model <number>  switch to a number of the last list
-/models          ask the endpoints what they serve now, and list it
-/models <text>   switch to a model of that fresh list
-/thinking        cycle the reasoning level (Shift+Tab)
-/thinking <lvl>  set the reasoning level: default, minimal, low, medium,
-                 high, xhigh, max, off or a token budget
-Esc              stop the running turn
-/bg              move the running call to a job
-/help            this list
-anything else    a prompt for the session`)
+	case commands.HelpList:
+		m.r.notice("%s\nanything else     a prompt for the session", commands.Help(commands.REPL))
 		return 0, false
-	case "/less":
+	case commands.Less:
 		if err := m.r.page(m.in); err != nil {
 			m.r.failure(err.Error())
 		}
 		return 0, false
-	case "/model":
+	case commands.Model:
 		if arg == "" {
 			m.listModels(m.catalogNames(), "/model <text> filters this list, /model <number> picks from it")
 			return 0, false
 		}
 		m.switchModel(arg)
 		return 0, false
-	case "/models":
+	case commands.Models:
 		// The command's own name is the ask: the endpoints are probed, and the
 		// list is what they say now, so a model a provider added since the
 		// session opened is one it can switch to.
@@ -794,10 +756,10 @@ anything else    a prompt for the session`)
 		}
 		m.listModels(m.catalogNames(), "/models lists what the endpoints say now — /models <text> filters it, /models <number> picks from it")
 		return 0, false
-	case "/cancel":
+	case commands.Cancel:
 		m.cancelRun(m.activeRun())
 		return 0, false
-	case "/thinking":
+	case commands.Thinking:
 		m.thinking(arg)
 		return 0, false
 	}

@@ -251,6 +251,14 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case steerResult:
 		return m, m.finishSteer(msg)
+	case catalogMsg:
+		if msg.err != nil {
+			m.fail("the endpoints could not be asked what they serve: " + msg.err.Error())
+			return m, nil
+		}
+		m.state.ApplyCatalog(msg.catalog)
+		m.refresh()
+		return m, m.chooseModel(msg.filter)
 	case formMsg:
 		m.openForm(msg.snapshot, msg.err)
 		return m, nil
@@ -392,7 +400,16 @@ func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
 			}
 			continue
 		}
-		if enabled, _ := m.enabled(action); !enabled {
+		if scope == scopeEditor && (action == "prompt.submit" || action == "run.steer") {
+			if line := strings.TrimSpace(m.editor.text()); strings.HasPrefix(line, "/") {
+				return m.command(line), true
+			}
+		}
+		if enabled, reason := m.enabled(action); !enabled {
+			if action == "reasoning.cycle" && !client.RunActive(m.state) {
+				m.fail(reason)
+				return nil, true
+			}
 			continue
 		}
 		return m.intent(action), true
@@ -526,6 +543,10 @@ func (m *model) intent(action string) tea.Cmd {
 	if !send {
 		return nil
 	}
+	return m.sendArgs(action, args)
+}
+
+func (m *model) sendArgs(action string, args map[string]any) tea.Cmd {
 	var raw json.RawMessage
 	if len(args) > 0 {
 		encoded, err := json.Marshal(args)

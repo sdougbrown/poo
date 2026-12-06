@@ -30,7 +30,8 @@ type fakeServer struct {
 	// chat is the model the session talks to.
 	chat string
 	// models is the catalog the server lists.
-	models []protocol.ModelInfo
+	models          []protocol.ModelInfo
+	refreshedModels []protocol.ModelInfo
 	// history is what session/history pages, oldest first.
 	history []protocol.HistoryItem
 	// historyBeforeSeq is the bound a load reports.
@@ -51,14 +52,15 @@ type fakeServer struct {
 	// opening is the registration number the session answers with.
 	opening int64
 
-	mu         sync.Mutex
-	handshake  protocol.InitializeParams
-	methods    []string
-	prompts    []string
-	steers     []string
-	cancels    []string
-	jobs       []string
-	configures []protocol.ConfigureParams
+	mu          sync.Mutex
+	handshake   protocol.InitializeParams
+	methods     []string
+	prompts     []string
+	steers      []string
+	cancels     []string
+	backgrounds []protocol.BackgroundParams
+	jobs        []string
+	configures  []protocol.ConfigureParams
 	// liveAsks counts the session/live_state pulls the client made.
 	liveAsks    int
 	intents     []recordedIntent
@@ -268,7 +270,12 @@ func (s *fakeServer) line(line string) {
 		}
 		s.reply(request.ID, map[string]any{"items": page, "has_more": hasMore})
 	case protocol.MethodModelsList:
-		s.reply(request.ID, map[string]any{"models": s.models})
+		var params protocol.ModelsParams
+		_ = json.Unmarshal(request.Params, &params)
+		if params.Refresh && s.refreshedModels != nil {
+			s.models = s.refreshedModels
+		}
+		s.reply(request.ID, protocol.ModelsResult{Models: s.models})
 	case protocol.MethodSessionLiveState:
 		s.mu.Lock()
 		s.liveAsks++
@@ -344,6 +351,13 @@ func (s *fakeServer) line(line string) {
 		s.mu.Unlock()
 		s.signal()
 		s.reply(request.ID, map[string]any{})
+	case protocol.MethodRunBackground:
+		var params protocol.BackgroundParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.backgrounds = append(s.backgrounds, params)
+		s.mu.Unlock()
+		s.reply(request.ID, protocol.BackgroundResult{})
 	case protocol.MethodJobCancel:
 		var params protocol.JobCancelParams
 		_ = json.Unmarshal(request.Params, &params)
@@ -358,12 +372,20 @@ func (s *fakeServer) line(line string) {
 		s.mu.Lock()
 		s.configures = append(s.configures, params)
 		moved := params.Reasoning != "" && params.Reasoning != s.state.Model.Reasoning
+		moved = moved || (params.Models != nil && params.Models.Chat != s.state.Model.Chat)
 		s.mu.Unlock()
 		// The server publishes a level that moved before it answers, as
 		// session/configure does, so a pull after the answer reads it; a
 		// configure that changes nothing publishes nothing.
 		if moved {
-			s.publish(func(state *protocol.LiveState) { state.Model.Reasoning = params.Reasoning })
+			s.publish(func(state *protocol.LiveState) {
+				if params.Models != nil {
+					s.chat, state.Model.Chat = params.Models.Chat, params.Models.Chat
+				}
+				if params.Reasoning != "" {
+					state.Model.Reasoning = params.Reasoning
+				}
+			})
 		}
 		s.signal()
 		s.reply(request.ID, map[string]any{

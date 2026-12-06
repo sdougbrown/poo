@@ -185,6 +185,20 @@ func TestIntentsRouteWithTheViewsOwnSessionAndRun(t *testing.T) {
 	}
 }
 
+func TestModelSelectReadsTheRefreshedCatalogBeforeTheNextLiveRevision(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	th.open()
+	th.host.CatalogRefreshed(protocol.ModelsResult{Models: []protocol.ModelInfo{{Name: "fresh", Ops: []string{"chat"}}}})
+	if _, err := th.intent("model.select", `{"model":"fresh"}`); err != nil {
+		t.Fatal(err)
+	}
+	if routed := th.conn.routed(); len(routed) != 1 {
+		t.Fatalf("the refreshed model did not route: %v", routed)
+	} else {
+		assertRouted(t, routed[0], protocol.MethodSessionConfigure, `{"session_id":"s1","models":{"chat":"fresh"}}`)
+	}
+}
+
 // assertRouted compares a routed call with the method and params it should be.
 func assertRouted(t *testing.T, got dispatched, method, params string) {
 	t.Helper()

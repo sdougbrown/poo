@@ -439,7 +439,13 @@ func (s *server) modelsList(raw json.RawMessage) (any, *protocol.Error) {
 	if models == nil {
 		models = []protocol.ModelInfo{}
 	}
-	return protocol.ModelsResult{Models: models}, nil
+	result := protocol.ModelsResult{Models: models}
+	if params.Refresh && s.viewEnabled() {
+		if host, ok := s.host.(interface{ CatalogRefreshed(protocol.ModelsResult) }); ok {
+			host.CatalogRefreshed(result)
+		}
+	}
+	return result, nil
 }
 
 // configGet returns the effective settings.

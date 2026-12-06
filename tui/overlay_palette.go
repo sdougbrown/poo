@@ -18,6 +18,7 @@ const paletteRows = 10
 // the person tried did not run.
 type paletteOverlay struct {
 	open     bool
+	models   bool
 	filter   string
 	selected int
 	notice   string
@@ -30,12 +31,25 @@ var localCommands = []protocol.PaletteEntry{
 	{ID: "local.copy_reply", Title: "Copy the last reply", Intent: "local.copy_reply"},
 }
 
-// paletteEntries are the entries the palette lists, under its filter: the
-// host's, then the client's own.
+var builtinCommands = []protocol.PaletteEntry{
+	{ID: "model.select", Title: "Switch the chat model", Intent: "model.select"},
+	{ID: "run.background", Title: "Move the call to the background", Intent: "run.background"},
+}
+
+// paletteEntries are the entries the palette lists under its filter.
 func (m *model) paletteEntries() []protocol.PaletteEntry {
+	var entries []protocol.PaletteEntry
+	switch {
+	case m.palette.models:
+		entries = m.modelEntries()
+	case m.host:
+		entries = slices.Concat(m.view.palette, localCommands)
+	default:
+		entries = slices.Concat(builtinCommands, localCommands)
+	}
 	filter := strings.ToLower(m.palette.filter)
 	var out []protocol.PaletteEntry
-	for _, entry := range append(slices.Clone(m.view.palette), localCommands...) {
+	for _, entry := range entries {
 		if strings.Contains(strings.ToLower(entry.Title), filter) {
 			out = append(out, entry)
 		}
@@ -97,6 +111,9 @@ func (m *model) activate(entry protocol.PaletteEntry) tea.Cmd {
 	if isLocal(entry.Intent) {
 		return m.local(entry.Intent)
 	}
+	if !m.host && entry.ID == "model.select" && len(entry.Args) == 0 {
+		return m.chooseModel("")
+	}
 	return m.send(entry.Intent, entry.Args)
 }
 
@@ -104,8 +121,12 @@ func (m *model) activate(entry protocol.PaletteEntry) tea.Cmd {
 // the unavailable ones greyed beside their reason, and the last refusal.
 func (m *model) paletteLines() []protocol.Line {
 	entries := m.paletteEntries()
+	heading := " commands — type to filter, enter runs, esc closes "
+	if m.palette.models {
+		heading = " models — type to filter, enter selects, esc closes "
+	}
 	lines := []protocol.Line{
-		overlayHeading(" commands — type to filter, enter runs, esc closes "),
+		overlayHeading(heading),
 		overlayText(" › "+m.palette.filter, ""),
 	}
 	if len(entries) == 0 {
