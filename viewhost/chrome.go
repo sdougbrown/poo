@@ -24,11 +24,13 @@ const cacheDropBelow = 55
 // and what it talks to on the left, what it has spent and is running on the
 // right. Every value is the state's own; a field the state does not carry
 // (a fitted snapshot's rows, a repository the host could not read) is left
-// out rather than guessed.
+// out rather than guessed. The footer draws plain: text in theme-token
+// foregrounds, the powerline look living only in the plugins that opt into
+// it.
 func chrome(state client.State) map[string]protocol.Slot {
 	return map[string]protocol.Slot{
-		slotFooterLeft:  {Lines: []protocol.Line{{Style: "powerline", Align: "left", Segments: footerLeft(state)}}},
-		slotFooterRight: {Lines: []protocol.Line{{Style: "powerline", Align: "right", Segments: footerRight(state)}}},
+		slotFooterLeft:  {Lines: []protocol.Line{{Style: "plain", Align: "left", Segments: footerLeft(state)}}},
+		slotFooterRight: {Lines: []protocol.Line{{Style: "plain", Align: "right", Segments: footerRight(state)}}},
 	}
 }
 
@@ -39,19 +41,19 @@ func chrome(state client.State) map[string]protocol.Slot {
 func footerLeft(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
 	if dir := state.Session.WorkingDir; dir != "" {
-		segs = append(segs, seg(" "+filepath.Base(dir)+" ", "ink", "green"))
+		segs = append(segs, seg(filepath.Base(dir), "muted", ""))
 	}
 	if git := state.Git; git != nil && git.Branch != "" {
-		branch := seg(" "+git.Branch+gitMarkers(*git)+" ", "ink", "gold")
+		branch := seg(git.Branch+gitMarkers(*git), "muted", "")
 		branch.Priority = 1
 		segs = append(segs, branch)
 	}
 	if model := state.Model.Chat; model != "" {
-		text := " " + model
+		text := model
 		if reasoning := state.Model.Reasoning; reasoning != "" {
 			text += " · " + reasoning
 		}
-		chat := seg(text+" ", "fg", "raised")
+		chat := seg(text, "accent", "")
 		chat.Priority = 2
 		segs = append(segs, chat)
 	}
@@ -89,9 +91,9 @@ func footerRight(state client.State) []protocol.Segment {
 		segs = append(segs, chip)
 	}
 	usage := state.Usage
-	segs = append(segs, seg(" ↑"+client.Tokens(usage.Input)+" ↓"+client.Tokens(usage.Output)+" ", "muted", "raised"))
+	segs = append(segs, seg("↑"+client.Tokens(usage.Input)+" ↓"+client.Tokens(usage.Output), "muted", ""))
 	if last := state.LastRequest; last != nil && last.CacheRead != nil && *last.CacheRead > 0 {
-		cache := seg(fmt.Sprintf(" cache %.0f%% ", 100*state.CacheHitRate()), "muted", "raised")
+		cache := seg(fmt.Sprintf("cache %.0f%%", 100*state.CacheHitRate()), "muted", "")
 		cache.DropBelow = cacheDropBelow
 		segs = append(segs, cache)
 	}
@@ -101,18 +103,18 @@ func footerRight(state client.State) []protocol.Segment {
 	return segs
 }
 
-// jobChip is the footer's job chip, in the chrome's colors: muted while the
-// work runs, in the warning tone when a feed wants attention — a feed the
-// person relies on has stopped delivering.
+// jobChip is the footer's job chip: muted while the work runs, in the
+// warning tone when a feed wants attention — a feed the person relies on
+// has stopped delivering.
 func jobChip(state client.State) (protocol.Segment, bool) {
 	text, warn, ok := client.JobChip(state)
 	if !ok {
 		return protocol.Segment{}, false
 	}
 	if warn {
-		return seg(text, "ink", "warn"), true
+		return seg(text, "warn", ""), true
 	}
-	return seg(text, "muted", "raised"), true
+	return seg(text, "muted", ""), true
 }
 
 // contextSegment says how full the context is. A count that is a
@@ -124,14 +126,14 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 		return protocol.Segment{}, false
 	}
 	if state.Context.InputTokens == nil {
-		return seg(" ctx "+client.Tokens(limit)+" ", "ink", "green"), true
+		return seg("ctx "+client.Tokens(limit), "muted", ""), true
 	}
 	mark := ""
 	if state.Context.Estimated {
 		mark = "~"
 	}
-	text := fmt.Sprintf(" ctx %s%s/%s %s%.0f%% ", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
-	segment := seg(text, "ink", "green")
+	text := fmt.Sprintf("ctx %s%s/%s %s%.0f%%", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
+	segment := seg(text, "muted", "")
 	segment.Italic = state.Context.Estimated
 	return segment, true
 }
@@ -140,5 +142,11 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 // filter every surface draws untrusted text through, so a hardening fix to
 // it is a fix to the host's chrome and the doors' transcript alike.
 func seg(text, fg, bg string) protocol.Segment {
-	return protocol.Segment{Text: sanitize.Line(text), Fg: protocol.ColorToken(fg), Bg: protocol.ColorToken(bg)}
+	s := protocol.Segment{Text: sanitize.Line(text), Fg: protocol.ColorToken(fg)}
+	// An unset background stays a zero color: an empty token would
+	// encode as "" and the client refuses to read one.
+	if bg != "" {
+		s.Bg = protocol.ColorToken(bg)
+	}
+	return s
 }

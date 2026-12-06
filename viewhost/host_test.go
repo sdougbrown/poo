@@ -437,10 +437,39 @@ func TestTheFooterRendersTheRepositoryItRead(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(left, " main ") {
+	if !strings.Contains(left, "main") {
 		t.Errorf("the footer does not name the branch it read:\n%s", left)
 	}
 	if !strings.Contains(left, "?+!↑2↓1") {
 		t.Errorf("the footer does not carry the worktree's markers:\n%s", left)
+	}
+}
+
+// TestTheBuiltInFooterDrawsPlain covers the footer's styling: the built-in
+// chrome's lines are plain — no powerline style, no segment carries a
+// background — so the default footer is text in token foregrounds and the
+// powerline look stays with the plugins that ask for it.
+func TestTheBuiltInFooterDrawsPlain(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	th.open()
+	th.flush()
+
+	for _, update := range th.conn.updates() {
+		for _, name := range []string{"footer.left", "footer.right"} {
+			slot, ok := update.Slots[name]
+			if !ok {
+				continue
+			}
+			for _, line := range slot.Lines {
+				if line.Style == "powerline" {
+					t.Errorf("%s drew a powerline line: %+v", name, line)
+				}
+				for _, segment := range line.Segments {
+					if !segment.Bg.IsZero() {
+						t.Errorf("%s drew a segment with a background: %+v", name, segment)
+					}
+				}
+			}
+		}
 	}
 }
