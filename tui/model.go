@@ -980,19 +980,10 @@ func overlayText(text, tone string) protocol.Line {
 // the right slot carries the chip and the context fill.
 func (m *model) footerLine() string {
 	left, right := m.footerSlots()
-	// The line's own style chooses the draw: a powerline line keeps its
-	// transitions, and a plain one reads as text in the muted separator's
-	// company.
-	fitted := func(line protocol.Line, room int) string {
-		if line.Style == "powerline" {
-			return m.renderer.fitted(line, room)
-		}
-		return m.renderer.fittedStatus(line, room)
-	}
-	rhs := fitted(firstLine(right), m.width)
+	rhs := m.renderer.fittedFooter(firstLine(right), m.width)
 	lhs := ""
 	if room := m.width - width(rhs) - 1; room > 0 {
-		lhs = fitted(firstLine(left), room)
+		lhs = m.renderer.fittedFooter(firstLine(left), room)
 	}
 	return lhs + strings.Repeat(" ", max(0, m.width-width(lhs)-width(rhs))) + rhs
 }
