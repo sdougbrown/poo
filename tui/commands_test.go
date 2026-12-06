@@ -57,6 +57,24 @@ func TestSlashModelsReprobesAndOffersTheNewCatalog(t *testing.T) {
 	}
 }
 
+// TestASlashModelsThatCannotReprobeDrawsTheFailure covers the re-probe's
+// failure branch: the endpoints not answering draws the failure in the
+// transcript, and the model picker never opens on a catalog it cannot
+// trust.
+func TestASlashModelsThatCannotReprobeDrawsTheFailure(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1"), refuseRefresh: true}
+	m, _ := openTestModel(t, server, nil)
+	typeText(t, m, "/models")
+	runCmd(t, m, press(t, m, "enter"))
+	frame := screenText(m)
+	if !strings.Contains(frame, "the endpoints could not be asked what they serve") {
+		t.Errorf("the failed re-probe did not draw its failure:\n%s", frame)
+	}
+	if strings.Contains(frame, "/models") && (strings.Contains(frame, "pick a model") || strings.Contains(frame, "select a model")) {
+		t.Errorf("the failed re-probe opened the model picker:\n%s", frame)
+	}
+}
+
 func TestSlashAndPaletteBackgroundTheEligibleCall(t *testing.T) {
 	for _, via := range []string{"slash", "palette"} {
 		t.Run(via, func(t *testing.T) {

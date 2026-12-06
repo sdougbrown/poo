@@ -39,6 +39,9 @@ type fakeServer struct {
 	// historyFails makes every session/history call refuse, the way a
 	// store hiccup does.
 	historyFails bool
+	// refuseRefresh makes every models/list refresh refuse, the way an
+	// unreachable endpoint registry does.
+	refuseRefresh bool
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
 	// form is what a form.open intent answers with.
@@ -272,6 +275,10 @@ func (s *fakeServer) line(line string) {
 	case protocol.MethodModelsList:
 		var params protocol.ModelsParams
 		_ = json.Unmarshal(request.Params, &params)
+		if params.Refresh && s.refuseRefresh {
+			s.fail(request.ID, "endpoints_unavailable", "the endpoints are not answering")
+			return
+		}
 		if params.Refresh && s.refreshedModels != nil {
 			s.models = s.refreshedModels
 		}
