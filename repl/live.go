@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/footer"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -170,16 +169,6 @@ func contextText(state client.State) string {
 	return fmt.Sprintf("ctx %s%s/%s %s%.0f%%", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
 }
 
-// spendTexts renders the spend line's segments as plain text.
-func spendTexts(state client.State) []string {
-	var texts []string
-	for _, line := range footer.FooterRight(state) {
-		for _, seg := range line.Segments {
-			texts = append(texts, seg.Text)
-		}
-	}
-	return texts
-}
 
 // applyModel folds a configure answer's model row into the held
 // state. The wire's answer is authoritative, and the repl's lines read
@@ -208,11 +197,3 @@ func (l *live) reasoning() string {
 	return l.state.Model.Reasoning
 }
 
-// promptLimit returns the largest prompt the model takes: the smaller
-// of its window and its endpoint's input cap. Zero says the state does
-// not know it.
-func (l *live) promptLimit() int {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return poo.PromptLimitOf(l.state.Model.ContextLimit, l.state.Model.InputLimit)
-}

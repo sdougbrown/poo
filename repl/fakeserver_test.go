@@ -824,26 +824,6 @@ func (s *fakeServer) publishLocked(mutate func(*protocol.LiveState)) {
 	})
 }
 
-// publish mutates the live state and tells the client its revision
-// moved, the way the server pushes a snapshot's invalidation.
-func (s *fakeServer) publish(mutate func(*protocol.LiveState)) {
-	s.mu.Lock()
-	s.rev++
-	if mutate != nil {
-		mutate(&s.state)
-	}
-	rev, opening := s.rev, s.openingNum()
-	s.mu.Unlock()
-	s.write(map[string]any{
-		"jsonrpc": "2.0",
-		"method":  protocol.MethodSessionLiveStateChanged,
-		"params": map[string]any{
-			"session_id": "s1",
-			"opening":    opening,
-			"rev":        rev,
-		},
-	})
-}
 
 // methodsSoFar returns the request methods the client has sent, in
 // order.
