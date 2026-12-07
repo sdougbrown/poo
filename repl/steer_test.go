@@ -14,13 +14,12 @@ func TestPendingSteerStaysAboveTheDraftUntilItIsDelivered(t *testing.T) {
 	vt := vt10x.New(vt10x.WithSize(80, 18))
 	m.r.layout = aLayout(t, vt, 80, 18)
 	showPrompt(m.r.layout, promptMark+"keep this draft")
-	draft := lastRow(vt, "keep this draft")
 	m.line(lineResult{line: "a pending thought"}, input)
 	// The accepted line takes its footer rows with it — the echo the
 	// transcript writes must not read twice — so the editor's next
 	// frame repaints the draft. The frame stands in for it here.
 	showPrompt(m.r.layout, promptMark+"keep this draft")
-	draft = lastRow(vt, "keep this draft")
+	draft := lastRow(vt, "keep this draft")
 	if row := lastRow(vt, "pending: a pending thought"); row != draft-1 || row < 0 || strings.Contains(m.r.transcriptText(), "a pending thought") {
 		t.Fatalf("the steer is not pinned outside the transcript:\n%s", vt.String())
 	}
