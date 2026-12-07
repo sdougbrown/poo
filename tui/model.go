@@ -401,8 +401,13 @@ func (m *model) paste(msg tea.PasteMsg) tea.Cmd {
 		if m.base() != scopeEditor {
 			return nil
 		}
-		if source, ok := fileReference(msg.Content); ok {
-			return m.attach(source, msg.Content)
+		// Over ssh, a pasted path names a file on the machine the person
+		// sits at, not this one — a path that happens to exist here is
+		// not theirs to attach, so it stays text.
+		if !m.term.ssh {
+			if source, ok := fileReference(msg.Content); ok {
+				return m.attach(source, msg.Content)
+			}
 		}
 		return m.editor.paste(msg.Content)
 	}

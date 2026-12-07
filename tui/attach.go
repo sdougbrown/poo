@@ -13,6 +13,8 @@ import (
 	"unicode"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/sdougbrown/poo/internal/fileio"
 )
 
 // attachmentsDir is where a pasted file lands, under the session's working
@@ -90,10 +92,10 @@ func land(workingDir, source string) (string, error) {
 		return rel, nil
 	}
 	dir := filepath.Join(workingDir, attachmentsDir)
-	if err := os.Mkdir(dir, 0o777); err == nil {
+	if err := os.Mkdir(dir, fileio.DirMode); err == nil {
 		// A directory the interface made ignores itself, so the copies never
 		// show in the repository's status or reach a commit.
-		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o666); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), fileio.FileMode); err != nil {
 			return "", err
 		}
 	} else if !errors.Is(err, fs.ErrExist) {
@@ -130,7 +132,7 @@ func createUnique(dir, name string) (*os.File, error) {
 		if n > 0 {
 			candidate = stem + "-" + strconv.Itoa(n) + ext
 		}
-		f, err := os.OpenFile(filepath.Join(dir, candidate), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+		f, err := os.OpenFile(filepath.Join(dir, candidate), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileio.FileMode)
 		if !errors.Is(err, fs.ErrExist) {
 			return f, err
 		}

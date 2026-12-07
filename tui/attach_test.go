@@ -80,23 +80,28 @@ func TestAPasteThatNamesAFileAttachesIt(t *testing.T) {
 	escaped := (&url.URL{Path: file}).EscapedPath()
 	for _, c := range []struct {
 		name, paste string
+		ssh         bool
 		attaches    bool
 	}{
-		{"an absolute path", file, true},
-		{"a file URI", "file://" + escaped, true},
-		{"a localhost file URI", "file://localhost" + escaped, true},
-		{"a quoted path with the drag's line break", "'" + file + "'\n", true},
-		{"a double-quoted path with a CRLF", "\"" + file + "\"\r\n", true},
-		{"a backslash-escaped path with a trailing space", strings.ReplaceAll(file, " ", "\\ ") + " ", true},
-		{"plain text", "see the screenshot", false},
-		{"a relative path", "my shot.png", false},
-		{"a path that names nothing", filepath.Join(src, "gone.png"), false},
-		{"a directory", folder, false},
-		{"another host's file URI", "file://elsewhere" + escaped, false},
-		{"two paths", file + "\n" + file, false},
+		{"an absolute path", file, false, true},
+		{"a file URI", "file://" + escaped, false, true},
+		{"a localhost file URI", "file://localhost" + escaped, false, true},
+		{"a quoted path with the drag's line break", "'" + file + "'\n", false, true},
+		{"a double-quoted path with a CRLF", "\"" + file + "\"\r\n", false, true},
+		{"a backslash-escaped path with a trailing space", strings.ReplaceAll(file, " ", "\\ ") + " ", false, true},
+		{"plain text", "see the screenshot", false, false},
+		{"a relative path", "my shot.png", false, false},
+		{"a path that names nothing", filepath.Join(src, "gone.png"), false, false},
+		{"a directory", folder, false, false},
+		{"another host's file URI", "file://elsewhere" + escaped, false, false},
+		{"two paths", file + "\n" + file, false, false},
+		// Over ssh, a pasted path names a file on the machine the person
+		// sits at: even a path that exists here stays text.
+		{"a remote path over ssh", file, true, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := openAttachModel(t, t.TempDir())
+			m.term.ssh = c.ssh
 			feed(m, tea.PasteMsg{Content: c.paste})
 			frame := screenText(m)
 			if attaching := strings.Contains(frame, "[Attaching my shot.png…]"); attaching != c.attaches {
