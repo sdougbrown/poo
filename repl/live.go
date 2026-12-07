@@ -169,7 +169,6 @@ func contextText(state client.State) string {
 	return fmt.Sprintf("ctx %s%s/%s %s%.0f%%", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
 }
 
-
 // applyModel folds a configure answer's model row into the held
 // state. The wire's answer is authoritative, and the repl's lines read
 // it back synchronously — a pull that confirms it lands behind the
@@ -196,4 +195,3 @@ func (l *live) reasoning() string {
 	defer l.mu.Unlock()
 	return l.state.Model.Reasoning
 }
-

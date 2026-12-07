@@ -110,12 +110,12 @@ func Run(opts Options) int {
 // machine is one repl session: the connection, the session on it, the
 // renderer and the status.
 type machine struct {
-	opts   Options
+	opts Options
 	// ctx bounds the live-state pulls.
-	ctx    context.Context
-	out    io.Writer
-	in     io.Reader
-	r      *renderer
+	ctx context.Context
+	out io.Writer
+	in  io.Reader
+	r   *renderer
 	// live is the state the shared footer renders.
 	live *live
 

@@ -824,7 +824,6 @@ func (s *fakeServer) publishLocked(mutate func(*protocol.LiveState)) {
 	})
 }
 
-
 // methodsSoFar returns the request methods the client has sent, in
 // order.
 func (s *fakeServer) methodsSoFar() []string {

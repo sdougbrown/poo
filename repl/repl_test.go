@@ -1354,7 +1354,7 @@ func TestTheFooterNamesTheLevelTheSessionOpenedAt(t *testing.T) {
 // order, and wraps from off back to default.
 func TestTheLevellessModelClimbsTheProtocolLevels(t *testing.T) {
 	m := &machine{
-		r:      newRenderer(io.Discard),
+		r:    newRenderer(io.Discard),
 		live: &live{},
 		catalog: map[string]protocol.ModelInfo{
 			"plain": {Name: "plain"},
