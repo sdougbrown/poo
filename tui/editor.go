@@ -20,6 +20,9 @@ type editor struct {
 	// area is the text area the keys and the value live in.
 	area   textarea.Model
 	pastes []paste
+	// lastAttachment is the id of the newest attaching chip. Ids never
+	// repeat, so a landing finds only its own chip, even after a send.
+	lastAttachment int
 	// mark is what the prompt draws beside the first line: promptMark, or
 	// a spinner's frame while a run works. A later line draws none.
 	mark string

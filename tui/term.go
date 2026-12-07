@@ -40,6 +40,9 @@ type adapter struct {
 	// tmux says $TMUX is set: the title and the clipboard go through tmux to
 	// the terminal outside it.
 	tmux bool
+	// ssh says $SSH_CONNECTION is set: a file dragged in from the machine
+	// the person sits at is not on this one.
+	ssh bool
 	// mouse says the interface captures the mouse: --mouse, on unless the
 	// line turns it off.
 	mouse bool
@@ -159,7 +162,7 @@ type cancelReader interface {
 // anything is asked. Mouse says the interface captures the mouse: the flag is
 // part of what the adapter is, so no entry point can forget to stamp it.
 func newAdapter(getenv func(string) string, mouse bool) *adapter {
-	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != "", mouse: mouse}
+	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != "", ssh: getenv("SSH_CONNECTION") != "", mouse: mouse}
 }
 
 // probeTerminal asks the terminal behind in and out what the interface may
