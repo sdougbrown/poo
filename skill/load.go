@@ -96,17 +96,6 @@ func read(dir string) (Skill, bool, error) {
 	}, true, nil
 }
 
-// body is a SKILL.md's guidance: the text after its front matter.
-func body(data []byte) string {
-	text := strings.TrimPrefix(string(data), "---")
-	if _, rest, ok := strings.Cut(text, "\n---"); ok {
-		// The closing marker's line ends where the guidance begins.
-		_, rest, _ = strings.Cut(rest, "\n")
-		return strings.TrimSpace(rest)
-	}
-	return strings.TrimSpace(string(data))
-}
-
 // parseFrontMatter reads the YAML between the leading --- markers.
 //
 // The second return value says the file carries front matter at all. A
@@ -118,21 +107,34 @@ func body(data []byte) string {
 // one stray file in a collection shared across harnesses is not worth
 // failing a session over.
 func parseFrontMatter(data []byte) (frontMatter, bool, error) {
+	text, _, ok := splitFrontMatter(data)
+	if !ok {
+		return frontMatter{}, false, nil
+	}
+	var front frontMatter
+	if err := yaml.Unmarshal([]byte(text), &front); err != nil {
+		return frontMatter{}, false, fmt.Errorf("the front matter does not parse: %w", err)
+	}
+	return front, true, nil
+}
+
+// splitFrontMatter cuts a SKILL.md at its front matter's markers: the YAML
+// between them, the guidance after the closing one, and whether the file
+// carries front matter at all.
+func splitFrontMatter(data []byte) (front, guidance string, ok bool) {
 	text := string(data)
 	if !strings.HasPrefix(text, "---") {
-		return frontMatter{}, false, nil
+		return "", "", false
 	}
 	rest := strings.TrimPrefix(text, "---")
 	rest = strings.TrimPrefix(rest, "\r")
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
-		return frontMatter{}, false, nil
+		return "", "", false
 	}
-	var front frontMatter
-	if err := yaml.Unmarshal([]byte(rest[:end]), &front); err != nil {
-		return frontMatter{}, false, fmt.Errorf("the front matter does not parse: %w", err)
-	}
-	return front, true, nil
+	// The closing marker's line ends where the guidance begins.
+	_, after, _ := strings.Cut(rest[end+1:], "\n")
+	return rest[:end], strings.TrimSpace(after), true
 }
 
 // oneLine keeps a description to the one line the catalog shows.

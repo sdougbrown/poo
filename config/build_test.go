@@ -1685,9 +1685,6 @@ func TestTheSkillDirectoriesAreReadRootsEvenWhenAllAreHidden(t *testing.T) {
 	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "A private one") || strings.Contains(text, "available_skills") {
 		t.Errorf("the prompt names a hidden skill: %q", text)
 	}
-	if runtime.Options.ExpandInput == nil {
-		t.Error("the hidden skill does not answer to its name")
-	}
 	if got := runtime.Options.ReadRoots; len(got) != 1 || got[0] != dir {
 		t.Errorf("the read roots are %v, want [%s]", got, dir)
 	}

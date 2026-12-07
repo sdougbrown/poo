@@ -160,11 +160,17 @@ func (s *Set) Expand(text string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("the skill %s cannot be read: %w", skill.Name, err)
 	}
+	// A file edited out of its front matter since the load is still the
+	// skill the person named: its whole text is the guidance.
+	_, guidance, ok := splitFrontMatter(data)
+	if !ok {
+		guidance = strings.TrimSpace(string(data))
+	}
 	var b strings.Builder
 	b.WriteString(text)
 	fmt.Fprintf(&b, "\n\n<skill name=%q location=%q>\n", skill.Name, skill.Path)
 	fmt.Fprintf(&b, "The person invoked this skill by name for the request above. Follow its guidance. Resolve a relative path in it against %s, the skill's directory.\n\n", filepath.Dir(skill.Path))
-	b.WriteString(body(data))
+	b.WriteString(guidance)
 	b.WriteString("\n</skill>")
 	return b.String(), nil
 }
