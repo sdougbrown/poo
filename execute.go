@@ -222,7 +222,11 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	if p.shorthand != nil {
 		nearArgs = p.shorthand
 	}
-	near := nearKeyOf(p.call.Name, primary, nearArgs, p.invalid)
+	var fallback string
+	if _, ok := p.prepared.(CanonicalKeyer); ok {
+		fallback = exact
+	}
+	near := nearKeyOf(p.call.Name, primary, nearArgs, fallback, p.invalid)
 	if p.invalid {
 		exact = "invalid:" + p.call.Name
 	}
@@ -1855,9 +1859,9 @@ func canonicalPrepared(prepared Prepared) (string, bool) {
 
 // nearKeyOf returns the near repeat key of a call.
 //
-// The key is the tool plus its primary argument. A call that failed its
-// validation has no valid primary argument, and the key says so.
-func nearKeyOf(name, primary string, args json.RawMessage, invalid bool) string {
+// The key is the tool plus its primary argument. A valid call with an
+// optional primary argument can fall back to its canonical key.
+func nearKeyOf(name, primary string, args json.RawMessage, fallback string, invalid bool) string {
 	if invalid {
 		if primary == "" {
 			return name + ":invalid"
@@ -1872,6 +1876,9 @@ func nearKeyOf(name, primary string, args json.RawMessage, invalid bool) string 
 		return name
 	}
 	value, ok := primaryArgValue(args, primary)
+	if fallback != "" && (!ok || strings.TrimSpace(value) == "") {
+		return "canonical:" + fallback
+	}
 	if !ok {
 		return name
 	}

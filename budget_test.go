@@ -3,12 +3,15 @@ package poo_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
 // The context budget: the estimator with its calibration, the prompt limit,
@@ -221,6 +224,32 @@ func TestTheRepeatCountsCoverTheExactAndNearKeys(t *testing.T) {
 	}
 	if third.Near != 3 {
 		t.Errorf("the third call's near count is %d, want 3", third.Near)
+	}
+}
+
+func TestCodegraphBrowseCountsRepeatsByPath(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{
+			{CallID: "call_1", Name: "codegraph", Arguments: []byte(`{"verb":"defs","path":"first.go"}`)},
+			{CallID: "call_2", Name: "codegraph", Arguments: []byte(`{"verb":"defs","path":"second.go"}`)},
+			{CallID: "call_3", Name: "codegraph", Arguments: []byte(`{"verb":"defs","path":"./second.go","symbol":" "}`)},
+		}},
+		{text: "the answer"},
+	})
+	opts := testOptions(t, tr, nil, &recordingSink{})
+	opts.Tools = map[string]poo.Tool{"codegraph": codegraph.New()}
+	opts.ToolOrder = []string{"codegraph"}
+	for _, file := range []string{"first.go", "second.go"} {
+		if err := os.WriteFile(filepath.Join(opts.WorkingDir, file), []byte("package app\nfunc Target() {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newTestSession(t, opts)
+	runSession(t, s, "browse declarations")
+	for i, want := range []poo.RepeatCounts{{Exact: 1, Near: 1}, {Exact: 1, Near: 1}, {Exact: 2, Near: 2}} {
+		if got := s.RepeatCountsFor(fmt.Sprintf("r%d", i+1)); got != want {
+			t.Errorf("call %d: got %+v, want %+v", i+1, got, want)
+		}
 	}
 }
 
