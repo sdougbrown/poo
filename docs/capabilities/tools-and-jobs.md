@@ -178,7 +178,7 @@ To browse declarations in a directory and its subdirectories, use `defs` with `p
 
 Rows match by name. Go answers are resolved with the parser; the other languages' rows come from parse-tree walks, and the result header states how far a row is resolved. Verify a surprising row with [`read`](#read) before building on it.
 
-The search skips `.git`, `node_modules` and `vendor`, and reads source files of at most 1 MiB. Rows beyond the display cap are cut, and the header reports the cut.
+The search skips dot-directories such as `.git`, plus `node_modules` and `vendor`. It reads source files of at most 1 MiB. Rows beyond the display cap are cut, and the header reports the cut.
 
 | Language | `defs` | `refs` and `callers` |
 |---|---|---|

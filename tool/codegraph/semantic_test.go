@@ -63,6 +63,26 @@ func TestCodegraphSemanticReranksByEmbedding(t *testing.T) {
 	}
 }
 
+func TestCodegraphSemanticSkipsDotDirectories(t *testing.T) {
+	dir := t.TempDir()
+	hidden := filepath.Join(dir, ".cache")
+	if err := os.Mkdir(hidden, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source(t, dir, "visible.go", "package app\n// rate limits the requests\n")
+	source(t, hidden, "cached.go", "package app\n// rate limits the requests\n")
+	env := poo.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(&fakeEmbedder{high: "rate limits"})
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"rate limits"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, poo.ToolEnv{PrepareEnv: env})
+	if err != nil || r.IsError || !strings.Contains(r.Text, "visible.go") || strings.Contains(r.Text, "cached.go") {
+		t.Fatalf("semantic search should exclude dot-directories: %q, %v", r.Text, err)
+	}
+}
+
 func TestCodegraphSemanticWithoutEmbedderRefuses(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package app\n"), 0o600); err != nil {

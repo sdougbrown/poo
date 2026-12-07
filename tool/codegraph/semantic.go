@@ -86,8 +86,7 @@ func collectCandidates(p prepared, base, query string) ([]semanticText, error) {
 			return nil
 		}
 		if d.IsDir() {
-			switch d.Name() {
-			case ".git", "node_modules", "vendor":
+			if skipDir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
