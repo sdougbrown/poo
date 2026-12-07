@@ -133,6 +133,10 @@ func (e *editor) atEdge(msg tea.KeyPressMsg) bool {
 	case tea.KeyUp, tea.KeyPgUp:
 		return e.area.Line() == 0 && line.RowOffset == 0
 	case tea.KeyDown, tea.KeyPgDown:
+		// The line info reads the cursor's own line: its wrapped rows
+		// and how far into them the cursor sits. The draft's bottom is
+		// the cursor's row at the last line's end — the cursor is on the
+		// last line, scrolled to that line's last row.
 		return e.area.Line() == e.area.LineCount()-1 && line.RowOffset >= line.Height-1
 	}
 	return false
@@ -170,6 +174,9 @@ func (e *editor) view(skills []string) string {
 	prompts, starts := make([]int, len(rows)), make([]int, len(rows))
 	for i, row := range rows {
 		plain := ansi.Strip(row)
+		// Every drawn row carries a prompt-width prefix: the mark on the
+		// draft's first row, and the empty prompt's padding on the rows a
+		// newline or a wrap drew after it.
 		prompts[i] = len(ansi.Truncate(plain, lipgloss.Width(promptMark), ""))
 		starts[i] = drawn.Len()
 		drawn.WriteString(plain[prompts[i]:])
@@ -200,7 +207,7 @@ func (e *editor) view(skills []string) string {
 // through, and the style is drawn again after each one, so a reset inside a
 // range, as the cursor's, does not end the mark.
 func markRow(row string, marks [][2]int, style ansi.Style) string {
-	on, off := style.String(), ansi.NewStyle().Underline(false).ForegroundColor(nil).String()
+	on, off := style.String(), ansi.NewStyle().Underline(false).String()+"\x1b[39m"
 	var out strings.Builder
 	at, marking := 0, false
 	var state byte

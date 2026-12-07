@@ -238,3 +238,54 @@ func TestTheDraftMarksTheSkillsItMentions(t *testing.T) {
 		t.Errorf("a skill's slash name marks %q, want it whole", got)
 	}
 }
+
+// TestTheDraftMarksANameARowStarts covers a skill name a draft's second row
+// begins with: the row reads as its own text, the name marks whole, a name
+// with letters glued in front does not, and the mark's end returns the text
+// to its own color.
+func TestTheDraftMarksANameARowStarts(t *testing.T) {
+	m, _ := openTestModel(t, skillServer(t), nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "hello")
+	press(t, m, "ctrl+j")
+	typeText(t, m, "force-tags now")
+	rows := screen(m)
+	second := -1
+	for i := len(rows) - 1; i >= 0; i-- {
+		if strings.Contains(ansi.Strip(rows[i]), "force-tags") {
+			second = i
+			break
+		}
+	}
+	if second < 0 {
+		t.Fatalf("the frame has no continuation row holding the name:\n%s", screen(m))
+	}
+	if got := underlined(rows[second]); !slices.Equal(got, []string{"force-tags"}) {
+		t.Errorf("a name at a continuation row's start marks %q, want the name alone:\n%q", got, rows[second])
+	}
+	if !strings.Contains(rows[second], "\x1b[39m") {
+		t.Errorf("the mark leaves the accent foreground on past the name:\n%q", rows[second])
+	}
+	// A name with letters glued in front is a word of its own, not the
+	// skill: the cursor walks back to the row's start and xx lands
+	// before the name.
+	for range len("force-tags now") {
+		press(t, m, "left")
+	}
+	typeText(t, m, "xx")
+	rows = screen(m)
+	kept := -1
+	for i := len(rows) - 1; i >= 0; i-- {
+		if strings.Contains(ansi.Strip(rows[i]), "force-tags") {
+			kept = i
+			break
+		}
+	}
+	if kept < 0 {
+		t.Fatal("the frame lost the continuation row after typing")
+	}
+	if got := underlined(rows[kept]); len(got) != 0 {
+		t.Errorf("a name a row merely contains marks %q, want nothing:\n%q", got, rows[kept])
+	}
+}

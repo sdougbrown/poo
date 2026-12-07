@@ -102,6 +102,37 @@ func TestTheMouseScrollsOnlyWhenCaptured(t *testing.T) {
 // TestTheMouseToggleHandsTheMouseToTheTerminal covers the capture toggle: the
 // palette's entry and alt+m flip the view's mouse mode between frames, each
 // with a notice, and with capture off a click no longer expands a tool call.
+// TestTheEdgeRowIsTheDraftsLastRowWhateverItsHeight covers the draft's own
+// scrolling: down past the draft's last row reaches the transcript whatever
+// the number of rows the draft takes, since the window's height adapts to
+// the draft and a fixed row count away from the offset is not the bottom.
+func TestTheEdgeRowIsTheDraftsLastRowWhateverItsHeight(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	for lines := 2; lines <= 7; lines++ {
+		m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+		m.term = &adapter{mouse: true}
+		size(t, m, 80, 24)
+		typeText(t, m, "row")
+		for i := 1; i < lines; i++ {
+			press(t, m, "ctrl+j")
+			typeText(t, m, "row")
+		}
+		if !m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyDown}) {
+			info := m.editor.area.LineInfo()
+			t.Errorf("a %d-line draft: down on its last row is not past the draft (line=%d rowoff=%d height=%d count=%d)", lines, m.editor.area.Line(), info.RowOffset, info.Height, m.editor.area.LineCount())
+		}
+		if m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyPgDown}) != m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyDown}) {
+			t.Errorf("a %d-line draft: pgdown disagrees with down at the last row", lines)
+		}
+	}
+	// On a mid-draft row the key belongs to the editor: the cursor moves
+	// a row and nothing scrolls.
+	if m.editor.area.Line() != 0 && m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyUp}) {
+		t.Error("up on a middle row read as the draft's edge")
+	}
+}
+
 func TestTheMouseToggleHandsTheMouseToTheTerminal(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, func(opts *Options) { opts.Mouse = true })
 	size(t, m, 80, 24)
