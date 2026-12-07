@@ -18,6 +18,10 @@ import (
 // identifier at once, and the run goes on in the background until it
 // settles.
 func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) (string, error) {
+	text, err := s.expandInput(text)
+	if err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	if err := s.admissionErrLocked(); err != nil {
 		s.mu.Unlock()
@@ -59,6 +63,16 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 		return "", err
 	}
 	return runID, nil
+}
+
+// expandInput applies the session's ExpandInput to a person's input, before
+// any lock is taken: an expansion reads files, and the session's state does
+// not wait on them.
+func (s *Session) expandInput(text string) (string, error) {
+	if s.opts.ExpandInput == nil {
+		return text, nil
+	}
+	return s.opts.ExpandInput(text)
 }
 
 // disposeStartupBatch retires the results a run claimed at install when its

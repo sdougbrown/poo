@@ -213,6 +213,7 @@ func (s *server) sessionInfoOf(entry *session) protocol.SessionInfo {
 		SessionID: entry.id,
 		Mode:      entry.info.Mode,
 		Tools:     entry.info.Tools,
+		Skills:    entry.info.Skills,
 		Models:    entry.info.Models,
 	}
 	if s.liveStateEnabled() {

@@ -100,6 +100,14 @@ type ToolInfo struct {
 	Background string `json:"background"`
 }
 
+// SkillInfo describes one skill a person can invoke by name.
+type SkillInfo struct {
+	// Name is the skill's name: "/" and the name invoke it.
+	Name string `json:"name"`
+	// Description is the skill's one line, as its front matter says.
+	Description string `json:"description"`
+}
+
 // ProfileInfo describes one profile the binary offers.
 //
 // A profile is a named tool set with its own defaults.
@@ -275,6 +283,12 @@ type SessionInfo struct {
 	SessionDir string `json:"session_dir,omitempty"`
 	// Tools are the tools the session offers.
 	Tools []ToolInfo `json:"tools"`
+	// Skills are the skills a person can invoke by name in the session:
+	// a prompt whose first word is "/" and a skill's name reaches the
+	// model with the skill's guidance. Hidden skills are listed too —
+	// the model's catalog leaves them out, and the person's invocation
+	// is how they are followed. Absent when the session offers none.
+	Skills []SkillInfo `json:"skills,omitempty"`
 	// Models are the models the session talks to.
 	Models ModelRoles `json:"models"`
 	// RecoveredTail says the load truncated a torn tail.

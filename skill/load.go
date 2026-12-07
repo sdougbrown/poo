@@ -19,8 +19,8 @@ type frontMatter struct {
 	// Description is what the skill does, in the author's words.
 	Description string `yaml:"description"`
 	// DisableModelInvocation keeps the skill out of the model's
-	// catalog: the person can still ask for it, and the model is never
-	// told it exists.
+	// catalog: the person can still invoke it by name, and the model is
+	// never told it exists.
 	DisableModelInvocation bool `yaml:"disable-model-invocation"`
 }
 
@@ -85,17 +85,26 @@ func read(dir string) (Skill, bool, error) {
 	if err != nil {
 		return Skill{}, false, fmt.Errorf("reading %s: %w", path, err)
 	}
-	if !ok || front.DisableModelInvocation {
-		return Skill{}, false, nil
-	}
-	if strings.TrimSpace(front.Description) == "" {
+	if !ok || strings.TrimSpace(front.Description) == "" {
 		return Skill{}, false, nil
 	}
 	return Skill{
 		Name:        dirName(dir),
 		Description: oneLine(front.Description),
 		Path:        path,
+		Hidden:      front.DisableModelInvocation,
 	}, true, nil
+}
+
+// body is a SKILL.md's guidance: the text after its front matter.
+func body(data []byte) string {
+	text := strings.TrimPrefix(string(data), "---")
+	if _, rest, ok := strings.Cut(text, "\n---"); ok {
+		// The closing marker's line ends where the guidance begins.
+		_, rest, _ = strings.Cut(rest, "\n")
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(string(data))
 }
 
 // parseFrontMatter reads the YAML between the leading --- markers.

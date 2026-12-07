@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1516,6 +1517,40 @@ func TestCreateWithAPromptThatDoesNotRender(t *testing.T) {
 			}
 			if got := len(transport.Requests()); got != 0 {
 				t.Errorf("the endpoint got %d requests, want none", got)
+			}
+		})
+	}
+}
+
+// TestCreateListsTheSkillsAPersonCanInvoke covers the skills on the
+// session's answer: the names and lines a client completes a "/" line
+// against ride session/create, and a session that offers none leaves the
+// field out.
+func TestCreateListsTheSkillsAPersonCanInvoke(t *testing.T) {
+	skills := []protocol.SkillInfo{{Name: "review", Description: "Reviews a diff."}}
+	for _, tc := range []struct {
+		name   string
+		skills []protocol.SkillInfo
+	}{{"skills", skills}, {"none", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+			factory.skills = tc.skills
+			h := newHarness(t, factory, wire.Bounds{})
+			h.initialize()
+
+			result, rerr := h.call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: factory.dir})
+			if rerr != nil {
+				t.Fatalf("session/create: %v", rerr)
+			}
+			var info protocol.SessionInfo
+			if err := json.Unmarshal(result, &info); err != nil {
+				t.Fatalf("decoding the session info: %v", err)
+			}
+			if !slices.Equal(info.Skills, tc.skills) {
+				t.Errorf("the session lists %+v, want %+v", info.Skills, tc.skills)
+			}
+			if tc.skills == nil && strings.Contains(string(result), `"skills"`) {
+				t.Errorf("a session with no skills answered %s", result)
 			}
 		})
 	}

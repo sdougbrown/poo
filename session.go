@@ -731,6 +731,13 @@ type Options struct {
 	// When RestrictRead is off, the read tool may reach any path and
 	// the roots add nothing.
 	ReadRoots []string
+	// ExpandInput rewrites a person's input before the session takes it:
+	// a prompt's text, or a message's to the running run, becomes what
+	// it returns, and the records and the model read the result. A
+	// session that offers skills expands an invocation by name into the
+	// skill's guidance here. An error refuses the input. Nil takes input
+	// as it was sent.
+	ExpandInput func(text string) (string, error)
 	// RestrictRead, RestrictGrep, RestrictEdit and RestrictWrite
 	// confine the named tools to the working directory.
 	RestrictRead  bool

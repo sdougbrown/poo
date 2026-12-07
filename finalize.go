@@ -889,6 +889,10 @@ func (s *Session) awaitResult(ctx context.Context, ch chan Result) (Result, erro
 // The call returns the input's identifier. The input's fate is exactly
 // one of delivered or dropped, and both are recorded.
 func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string, error) {
+	text, err := s.expandInput(text)
+	if err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()

@@ -66,8 +66,11 @@ func TestLoadHidesASkillTheModelMayNotInvoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the skills: %v", err)
 	}
-	if got := set.Skills(); len(got) != 1 || got[0].Name != "shown" {
-		t.Errorf("the skills are %v, want only shown", got)
+	if got := set.Catalog(); len(got) != 1 || got[0].Name != "shown" {
+		t.Errorf("the catalog is %v, want only shown", got)
+	}
+	if got := set.Skills(); len(got) != 2 || !got[0].Hidden || got[0].Name != "hidden" || got[1].Hidden {
+		t.Errorf("the skills are %v, want hidden marked beside shown", got)
 	}
 	if section := set.Section(); strings.Contains(section, "a secret") {
 		t.Errorf("the catalog names a skill the model may not invoke:\n%s", section)
@@ -262,5 +265,42 @@ func TestSetSummaryRendersCompactListWithoutXML(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("Summary() missing %q:\n%s", want, got)
 		}
+	}
+}
+
+// TestExpandCarriesTheInvokedSkillsGuidance covers an invocation by name: the
+// input keeps its words and gains the guidance past the front matter with the
+// skill's directory, a name that only starts like a skill's is not one, and a
+// skill whose file is gone refuses the input rather than reaching the model
+// as a bare line.
+func TestExpandCarriesTheInvokedSkillsGuidance(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "review", front("description: Reviews a diff\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatalf("loading the skills: %v", err)
+	}
+	got, err := set.Expand("/review\nthe last commit")
+	if err != nil {
+		t.Fatalf("expanding: %v", err)
+	}
+	for _, want := range []string{"/review\nthe last commit\n\n<skill name=\"review\"", "against " + filepath.Join(dir, "review"), "The guidance.\n</skill>"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the expansion %q lacks %q", got, want)
+		}
+	}
+	if strings.Contains(got, "description:") {
+		t.Errorf("the expansion carries the front matter: %q", got)
+	}
+	for _, text := range []string{"/reviewer", "review", " /review", "/"} {
+		if got, err := set.Expand(text); err != nil || got != text {
+			t.Errorf("%q expanded to %q, %v; want it as sent", text, got, err)
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "review")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := set.Expand("/review"); err == nil || !strings.Contains(err.Error(), "review") {
+		t.Errorf("a skill whose file is gone expanded with %v, want a refusal naming it", err)
 	}
 }

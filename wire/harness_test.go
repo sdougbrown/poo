@@ -580,6 +580,8 @@ type testFactory struct {
 	toolClass poo.ToolKind
 	// disableLiveState turns off Capabilities().LiveState when set.
 	disableLiveState bool
+	// skills are the skills the factory's sessions list.
+	skills []protocol.SkillInfo
 	// reasoningLevels overrides the test model's reasoning levels when non-empty.
 	reasoningLevels []string
 	// settings returns the settings the factory reports, when it is
@@ -726,6 +728,7 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	info := &wire.Info{
 		Mode:    mode,
 		Tools:   f.toolInfos(),
+		Skills:  f.skills,
 		Models:  f.Roles(),
 		Records: recorder.Records,
 		Release: func() error {

@@ -26,6 +26,7 @@ import (
 	"github.com/sdougbrown/poo/perm"
 	"github.com/sdougbrown/poo/profile"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/skill"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -568,6 +569,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	info := &wire.Info{
 		Mode:   mode,
 		Tools:  toolInfos(runtime.Profile.Tools),
+		Skills: skillInfos(runtime.Skills),
 		Models: rolesOf(sess, runtime),
 		// The records are the session's, and the store is what holds
 		// the session's lock.
@@ -686,6 +688,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		Mode:             string(loaded.Metadata.Mode),
 		SessionDir:       session.StoreDir(store),
 		Tools:            toolInfos(runtime.Profile.Tools),
+		Skills:           skillInfos(runtime.Skills),
 		Models:           rolesOf(resumed.Session, runtime),
 		RecoveredTail:    loaded.RecoveredTail,
 		InterruptedRuns:  resumed.Restored.Interrupted,
@@ -913,6 +916,16 @@ func toolInfos(tools []poo.ToolInfo) []protocol.ToolInfo {
 			Class:      string(tool.Class),
 			Background: string(tool.Background),
 		})
+	}
+	return out
+}
+
+// skillInfos lists the skills a person can invoke by name, hidden ones
+// included.
+func skillInfos(set *skill.Set) []protocol.SkillInfo {
+	var out []protocol.SkillInfo
+	for _, s := range set.Skills() {
+		out = append(out, protocol.SkillInfo{Name: s.Name, Description: s.Description})
 	}
 	return out
 }

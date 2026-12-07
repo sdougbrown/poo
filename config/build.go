@@ -350,8 +350,8 @@ type Runtime struct {
 	// earns no catalog leaves it as the manifests loaded it, and no tool or
 	// prompt section reads it.
 	Registry *cli.Catalog
-	// Skills are the skills the session offers, or nil when it offers
-	// none.
+	// Skills are the skills the session offers — the catalog's and the
+	// hidden ones, each invocable by name — or nil when it offers none.
 	Skills *skill.Set
 	// loaded is the registry as the manifests loaded it, before availability
 	// narrows what a profile offers. The profiles the binary lists are judged
@@ -1096,7 +1096,13 @@ func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 	if set.Len() == 0 {
 		return nil
 	}
+	// Every skill answers to its name, hidden or not: the person's
+	// invocation is how a skill the catalog leaves out is followed.
 	r.Skills = set
+	r.Options.ExpandInput = set.Expand
+	if len(set.Catalog()) == 0 {
+		return nil
+	}
 	r.Prompt = append(r.Prompt, func(b *prompt.Builder) {
 		b.SetTemplate(skill.SectionName, set.Template())
 	})
