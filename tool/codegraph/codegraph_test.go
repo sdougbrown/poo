@@ -118,7 +118,7 @@ func TestCodegraphBrowseDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	source(t, dir, "outside.go", "package app\nfunc Outside() {}\n")
-	source(t, module, "view.go", "package tui\nvar Width, Height int\nfunc Draw() {}\n")
+	source(t, module, "view.go", "package tui\nvar Width, Height int\nfunc Draw() {}\ntype View struct{}\n")
 	source(t, module, "private.go", "package tui\nfunc Private() {}\n")
 	source(t, filepath.Join(module, "widgets"), "view.ts", "export function layout() {}\n")
 	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(module, "private.go")}}
@@ -128,7 +128,7 @@ func TestCodegraphBrowseDirectory(t *testing.T) {
 		t.Fatalf("directory lookup did not suggest browsing: %q", got.Text)
 	}
 	got = query(t, env, `{"verb":"defs","path":"tui"}`)
-	for _, want := range []string{"tui/view.go:2-2 var Width", "var Height", "func Draw", "tui/widgets/view.ts:1-1 function layout"} {
+	for _, want := range []string{"tui/view.go:2-2 var Width", "var Height", "func Draw", "tui/view.go:4-4 type View", "tui/widgets/view.ts:1-1 function layout"} {
 		if got.IsError || !strings.Contains(got.Text, want) {
 			t.Fatalf("directory listing missing %q: %q", want, got.Text)
 		}
