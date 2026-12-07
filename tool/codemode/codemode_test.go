@@ -115,7 +115,7 @@ func (feedbackNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.Nes
 type signaledNested struct{}
 
 func (signaledNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
-	payload, _ := json.Marshal(map[string]any{"signal": strings.Repeat("oversized signal\n", 1000)})
+	payload, _ := json.Marshal(map[string]any{"returncode": nil, "timed_out": false, "output": "", "signal": strings.Repeat("oversized signal\n", 1000)})
 	results := make([]poo.NestedResult, len(calls))
 	for i := range results {
 		results[i] = poo.NestedResult{Handle: fmt.Sprintf("r%d", i), Tool: "bash", Outcome: poo.OutcomeError, IsError: true, Structured: payload}

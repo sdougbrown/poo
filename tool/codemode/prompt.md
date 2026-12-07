@@ -31,7 +31,7 @@ For a file, a URL or a command, call the tool that reaches it, such as
 - `json.decode(text)` and `json.encode(value)` convert between JSON
   text and values; `json.decode` reads a `structured` payload that is
   not an object.
-- Check `r["ok"]` for success. It is false for a failed call or a nonzero `bash` exit. The run summarizes nested failures even when you print nothing.
+- Check `r["ok"]` for success. It is false for a failed call or a nonzero command exit. The run summarizes nested failures even when you print nothing.
 - `print(x)` keeps a line for the result you will see.
 - `exit(value)` ends the script with a value; the value comes back as
   JSON. A script without `exit` returns nothing but its printed lines.

@@ -25,20 +25,28 @@ func (f *Feedback) Record(r poo.NestedResult) bool {
 }
 
 func failure(r poo.NestedResult) string {
-	if r.Tool == "bash" && (r.Outcome == poo.OutcomeOK || r.Outcome == poo.OutcomeError) {
+	if r.Outcome == poo.OutcomeOK || r.Outcome == poo.OutcomeError {
 		var status struct {
-			ExitCode *int   `json:"returncode"`
-			TimedOut bool   `json:"timed_out"`
-			Signal   string `json:"signal"`
+			Returncode json.RawMessage `json:"returncode"`
+			TimedOut   *bool           `json:"timed_out"`
+			Signal     string          `json:"signal"`
+			Output     *string         `json:"output"`
+			OutputHead *string         `json:"output_head"`
+			OutputTail *string         `json:"output_tail"`
 		}
-		if json.Unmarshal(r.Structured, &status) == nil {
+		var code *int
+		if json.Unmarshal(r.Structured, &status) == nil && status.TimedOut != nil &&
+			(status.Output != nil || status.OutputHead != nil || status.OutputTail != nil) &&
+			json.Unmarshal(status.Returncode, &code) == nil {
 			switch {
-			case status.TimedOut:
+			case *status.TimedOut:
 				return "timed out"
 			case status.Signal != "":
 				return "terminated by signal"
-			case status.ExitCode != nil && *status.ExitCode != 0:
-				return fmt.Sprintf("exit %d", *status.ExitCode)
+			case code == nil:
+				return "no exit status (killed)"
+			case *code != 0:
+				return fmt.Sprintf("exit %d", *code)
 			}
 		}
 	}

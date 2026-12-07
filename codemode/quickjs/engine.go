@@ -322,8 +322,8 @@ const wrapper = `((NAMES) => async (source) => {
     const show = (line) => print(line.replaceAll("\0", "\\0"));
     if (typeof value === "string") return show(value);
     if (typeof value?.text !== "string") throw new TypeError("text expects a string or tool result");
-    if (value.tool !== "bash" || (value.outcome !== "ok" && value.outcome !== "error")) return show(value.text);
-    const header = "[" + value.handle + " · bash]\n";
+    if (value.outcome !== "ok" && value.outcome !== "error") return show(value.text);
+    const header = "[" + value.handle + " · " + value.tool + "]\n";
     const recorded = value.text.startsWith(header) ? value.text.slice(header.length) : value.text;
     const newline = recorded.indexOf("\n");
     let s;
@@ -332,14 +332,17 @@ const wrapper = `((NAMES) => async (source) => {
     } catch (_) {
       return show(value.text);
     }
-    if (typeof s?.timed_out !== "boolean") return show(value.text);
+    if (typeof s?.timed_out !== "boolean" || (s.returncode !== null && !Number.isInteger(s.returncode)) ||
+        ![s.output, s.output_head, s.output_tail].some((part) => typeof part === "string")) return show(value.text);
     const lines = [];
-    if (s.timed_out) lines.push("[bash timed out]");
-    else if (s.signal) lines.push("[bash terminated by " + s.signal + "]");
-    else if (typeof s.returncode === "number" && s.returncode !== 0) lines.push("[bash exit " + s.returncode + "]");
+    const notice = (message) => lines.push("[" + value.tool + " " + message + "]");
+    if (s.timed_out) notice("timed out");
+    else if (typeof s.signal === "string" && s.signal) notice("terminated by signal");
+    else if (s.returncode === null) notice("no exit status (killed)");
+    else if (s.returncode !== 0) notice("exit " + s.returncode);
     else if (!value.ok) return show(value.text);
-    if (s.truncated) lines.push("[bash output truncated]");
-    if (s.elided_chars) lines.push("[bash elided " + s.elided_chars + " characters]");
+    if (s.truncated) notice("output truncated");
+    if (s.elided_chars) notice("elided " + s.elided_chars + " characters");
     if (s.hint) lines.push(s.hint);
     const stream = (key) => s[key] ?? (s[key + "_head"] ?? "") +
       (s[key + "_tail"] === undefined ? "" : "\n…\n" + s[key + "_tail"]);
