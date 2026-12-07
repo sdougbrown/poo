@@ -4,8 +4,11 @@
 //     decide and scopeschema packages
 //   - the prompt, prompt/agentsmd, decide and wire/protocol packages may
 //     import the standard library only
-//   - the skill package may import the standard library, the prompt package
-//     and the YAML decoder, and no other package of this module
+//   - the skill package may import the standard library, the prompt package,
+//     the skill/mention package and the YAML decoder, and no other package
+//     of this module
+//   - the skill/mention package may import the standard library only, for
+//     a client marks the mentions in a draft by the rule the session reads
 //   - the wire package may import the core package, the permission
 //     package, the session package and the wire/protocol package
 //   - the wire/conformance package may import the standard library and
@@ -150,7 +153,8 @@ func (c Checker) rules() []rule {
 		{path: m, allowed: []string{m + "/prompt", m + "/decide", m + "/internal/schematext", m + "/scopeschema", "github.com/sdougbrown/cli-registry/schema"}},
 		{path: m + "/prompt"},
 		{path: m + "/prompt/agentsmd"},
-		{path: m + "/skill", allowed: []string{m + "/prompt"}, external: true},
+		{path: m + "/skill", allowed: []string{m + "/prompt", m + "/skill/mention"}, external: true},
+		{path: m + "/skill/mention"},
 		{path: m + "/decide"},
 		{path: m + "/wire/protocol"},
 		{path: m + "/wire", allowed: []string{m, m + "/perm", m + "/session", m + "/wire/protocol"}},

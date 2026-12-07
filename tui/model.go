@@ -933,7 +933,7 @@ const spacerRows = 2
 
 // editorHeight is the rows the editor draws in.
 func (m *model) editorHeight() int {
-	return max(1, strings.Count(m.editor.view(), "\n")+1)
+	return max(1, strings.Count(m.editor.view(nil), "\n")+1)
 }
 
 // headerLines draws the header slot.
@@ -973,7 +973,7 @@ func (m *model) render() string {
 	rows = append(rows, "")
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, m.steerLines()...)
-	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
+	rows = append(rows, strings.Split(m.editor.view(m.skillNames()), "\n")...)
 	rows = append(rows, "")
 	rows = append(rows, m.footerLines()...)
 

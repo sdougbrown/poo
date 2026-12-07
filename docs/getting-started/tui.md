@@ -72,6 +72,8 @@ A draft that starts with `/` opens a completion popup over the bottom of the tra
 
 A `/` line that names a skill invokes it: the session hands the model the skill's guidance. A line that names neither a command nor a skill reaches the model as you typed it.
 
+A skill's name anywhere in the draft is a [mention](/capabilities/skills#mentioning-a-skill): the session points the model at the skill's file. The draft underlines each mention in the theme's accent color, `/name` included. A quoted name, or one in backticks, stays plain, and the model gets no pointer for it.
+
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 
 `/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session.

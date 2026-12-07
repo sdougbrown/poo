@@ -25,6 +25,7 @@ import (
 	"unicode"
 
 	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/skill/mention"
 )
 
 // SectionName is the name of the prompt section that lists the skills.
@@ -142,37 +143,74 @@ type skillsData struct {
 	Skills []Skill
 }
 
-// Expand reads a person's input for a skill's invocation: a "/" and a
-// skill's name as the input's first word. It returns the input with the
-// skill's guidance after it — the SKILL.md's text past its front matter,
-// with the directory its relative paths resolve against — so the model
-// follows a skill it was never told about. A hidden skill expands the same
-// way: the person named it. Any other input comes back as it was sent.
+// Expand reads a person's input for the skills it names.
 //
-// The file is read at the invocation, so an edit to a skill reaches the
-// next one; a file that can no longer be read refuses the input.
+// An invocation — a "/" and a skill's name as the input's first word —
+// returns the input with the skill's guidance after it: the SKILL.md's text
+// past its front matter, with the directory its relative paths resolve
+// against, so the model follows a skill it was never told about. A hidden
+// skill expands the same way: the person named it.
+//
+// A mention of another skill's name anywhere in the input (see the mention
+// package for what counts) adds a note after the input that links each
+// mentioned skill's SKILL.md, so the model can read one that bears on the
+// request rather than answer that it knows no such skill. The note leaves the
+// person's words as they were typed: a link written into them would rewrite
+// a code block or a path that happens to hold a name. An input that invokes
+// and mentions nothing comes back as it was sent.
+//
+// An invoked skill's file is read at the invocation, so an edit to a skill
+// reaches the next one; a file that can no longer be read refuses the input.
 func (s *Set) Expand(text string) (string, error) {
-	skill, ok := s.invoked(text)
-	if !ok {
-		return text, nil
-	}
-	data, err := os.ReadFile(skill.Path)
-	if err != nil {
-		return "", fmt.Errorf("the skill %s cannot be read: %w", skill.Name, err)
-	}
-	// A file edited out of its front matter since the load is still the
-	// skill the person named: its whole text is the guidance.
-	_, guidance, ok := splitFrontMatter(data)
-	if !ok {
-		guidance = strings.TrimSpace(string(data))
-	}
 	var b strings.Builder
 	b.WriteString(text)
-	fmt.Fprintf(&b, "\n\n<skill name=%q location=%q>\n", skill.Name, skill.Path)
-	fmt.Fprintf(&b, "The person invoked this skill by name for the request above. Follow its guidance. Resolve a relative path in it against %s, the skill's directory.\n\n", filepath.Dir(skill.Path))
-	b.WriteString(guidance)
-	b.WriteString("\n</skill>")
+	skill, invoked := s.invoked(text)
+	if invoked {
+		data, err := os.ReadFile(skill.Path)
+		if err != nil {
+			return "", fmt.Errorf("the skill %s cannot be read: %w", skill.Name, err)
+		}
+		// A file edited out of its front matter since the load is still the
+		// skill the person named: its whole text is the guidance.
+		_, guidance, ok := splitFrontMatter(data)
+		if !ok {
+			guidance = strings.TrimSpace(string(data))
+		}
+		fmt.Fprintf(&b, "\n\n<skill name=%q location=%q>\n", skill.Name, skill.Path)
+		fmt.Fprintf(&b, "The person invoked this skill by name for the request above. Follow its guidance. Resolve a relative path in it against %s, the skill's directory.\n\n", filepath.Dir(skill.Path))
+		b.WriteString(guidance)
+		b.WriteString("\n</skill>")
+	}
+	if mentioned := s.mentioned(text, skill.Name); len(mentioned) > 0 {
+		b.WriteString("\n\n<mentioned_skills>\n")
+		b.WriteString("The person's message above names these skills. A name is not an invocation: each line links the skill's SKILL.md, for you to read when the skill bears on the request.\n")
+		for _, m := range mentioned {
+			fmt.Fprintf(&b, "- [%s](%s)\n", m.Name, m.Path)
+		}
+		b.WriteString("</mentioned_skills>")
+	}
 	return b.String(), nil
+}
+
+// mentioned returns the skills an input mentions, in the order it first names
+// them, but the one it invokes: that one's guidance is already there.
+func (s *Set) mentioned(text, invoked string) []Skill {
+	skills := s.Skills()
+	byName := make(map[string]Skill, len(skills))
+	names := make([]string, 0, len(skills))
+	for _, skill := range skills {
+		byName[skill.Name] = skill
+		names = append(names, skill.Name)
+	}
+	var out []Skill
+	seen := map[string]bool{invoked: true}
+	for _, span := range mention.Find(text, names) {
+		if !seen[span.Name] {
+			seen[span.Name] = true
+			out = append(out, byName[span.Name])
+		}
+	}
+	return out
 }
 
 // invoked returns the skill an input names: its first word is "/" and the

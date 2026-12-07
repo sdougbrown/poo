@@ -779,8 +779,8 @@ type Options struct {
 	// a prompt's text, or a message's to the running run, becomes what
 	// it returns, and the records and the model read the result. A
 	// session that offers skills expands an invocation by name into the
-	// skill's guidance here. An error refuses the input. Nil takes input
-	// as it was sent.
+	// skill's guidance here, and links the skills the input mentions. An
+	// error refuses the input. Nil takes input as it was sent.
 	ExpandInput func(text string) (string, error)
 	// SessionStart runs once when the session is built.
 	SessionStart []SessionStartHook

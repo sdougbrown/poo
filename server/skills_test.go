@@ -19,9 +19,10 @@ import (
 // name: the session lists every skill a person can invoke, hidden ones
 // included; a prompt whose first word names one reaches the model with the
 // skill's guidance and the directory its relative paths resolve against,
-// whether or not the catalog names it; and a slash line that names no skill
-// reaches the model as it was typed. The hidden skill never reaches the
-// system prompt.
+// whether or not the catalog names it; a slash line that names no skill
+// reaches the model as it was typed; and a prompt that mentions a hidden
+// skill reaches the model with a link to its SKILL.md. The hidden skill never
+// reaches the system prompt.
 func TestAServedSessionExpandsTheSkillAPersonInvokes(t *testing.T) {
 	dir := t.TempDir()
 	writeServedSkill(t, dir, "release-checklist", "---\ndescription: Run the release checklist.\n---\n\nRun ./scripts/check.sh first.\n")
@@ -54,6 +55,7 @@ func TestAServedSessionExpandsTheSkillAPersonInvokes(t *testing.T) {
 		pootest.Turn{Text: "ok", Finish: "stop"},
 		pootest.Turn{Text: "ok", Finish: "stop"},
 		pootest.Turn{Text: "ok", Finish: "stop"},
+		pootest.Turn{Text: "ok", Finish: "stop"},
 	)
 	model := poo.ModelInfo{
 		Name: "chat-model", ModelID: "chat-model", API: poo.APIChatCompletions,
@@ -74,6 +76,10 @@ func TestAServedSessionExpandsTheSkillAPersonInvokes(t *testing.T) {
 		}},
 		{"a hidden skill", "/force-tags", []string{"Force-push the tags.", filepath.Join(dir, "force-tags")}},
 		{"an unknown name", "/release fix the tags", []string{"/release fix the tags"}},
+		{"a mention of a hidden skill", "should force-tags run?", []string{
+			"should force-tags run?\n\n<mentioned_skills>",
+			"- [force-tags](" + filepath.Join(dir, "force-tags", "SKILL.md") + ")",
+		}},
 	} {
 		if _, err := sess.Prompt(ctx, tc.text); err != nil {
 			t.Fatalf("%s: the prompt failed: %v", tc.name, err)

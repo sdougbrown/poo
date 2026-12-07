@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -153,5 +154,87 @@ func TestEscDismissesTheSlashPopup(t *testing.T) {
 	}
 	if methods := server.methodsSent(); slices.Contains(methods, protocol.MethodRunCancel) {
 		t.Errorf("esc on the popup sent %v", methods)
+	}
+}
+
+// underlined returns the words of a row drawn underlined, whatever escape
+// sequences split them: an SGR 4 starts an underline, and 24 or a reset ends
+// it.
+func underlined(row string) []string {
+	var mask strings.Builder
+	on := false
+	for row != "" {
+		if rest, ok := strings.CutPrefix(row, "\x1b["); ok {
+			end := strings.IndexByte(rest, 'm')
+			params := strings.Split(rest[:end], ";")
+			for i := 0; i < len(params); i++ {
+				switch p := params[i]; {
+				case p == "" || p == "0" || p == "24":
+					on = false
+				case p == "4" || strings.HasPrefix(p, "4:") && p != "4:0":
+					on = true
+				case (p == "38" || p == "48" || p == "58") && i+1 < len(params):
+					// A color's own numbers are no attributes.
+					if params[i+1] == "5" {
+						i += 2
+					} else {
+						i += 4
+					}
+				}
+			}
+			row = rest[end+1:]
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(row)
+		if on {
+			mask.WriteRune(r)
+		} else {
+			mask.WriteByte(' ')
+		}
+		row = row[size:]
+	}
+	return strings.Fields(mask.String())
+}
+
+// TestTheDraftMarksTheSkillsItMentions covers the draft's mark: a session
+// skill's name is drawn underlined, a quoted one is not, and a "/" name that
+// resolves to a skill is marked "/" and all, while the draft, the cursor and
+// the line sent keep what was typed.
+func TestTheDraftMarksTheSkillsItMentions(t *testing.T) {
+	server := skillServer(t)
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	draft := `run release-checklist, not "force-tags" or a release`
+	typeText(t, m, draft)
+	row := screen(m)[editorRow(t, m, "run")]
+	if got := underlined(row); !slices.Equal(got, []string{"release-checklist"}) {
+		t.Errorf("the draft marks %q, want the unquoted skill alone:\n%q", got, row)
+	}
+	if got := strings.TrimRight(ansi.Strip(row), " "); got != "❯ "+draft {
+		t.Errorf("the marked row reads %q, want the draft as typed", got)
+	}
+
+	// The cursor inside the name draws its own style there, and the mark
+	// holds across it.
+	for range len(draft) - len("run release-che") {
+		press(t, m, "left")
+	}
+	column := m.editor.area.Column()
+	row = screen(m)[editorRow(t, m, "run")]
+	if got := underlined(row); !slices.Equal(got, []string{"release-checklist"}) {
+		t.Errorf("with the cursor in the name the draft marks %q:\n%q", got, row)
+	}
+	if m.editor.text() != draft || m.editor.area.Column() != column {
+		t.Errorf("drawing the mark changed the draft to %q or the cursor to %d", m.editor.text(), m.editor.area.Column())
+	}
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); !slices.Equal(got, []string{draft}) {
+		t.Errorf("the marked draft sent %q, want it as typed", got)
+	}
+
+	typeText(t, m, "/force-tags now")
+	if got := underlined(screen(m)[editorRow(t, m, "/force")]); !slices.Equal(got, []string{"/force-tags"}) {
+		t.Errorf("a skill's slash name marks %q, want it whole", got)
 	}
 }

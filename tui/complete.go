@@ -61,6 +61,16 @@ func (m *model) completionEntries() []completionEntry {
 	return entries
 }
 
+// skillNames are the names of the session's skills: the ones a draft
+// mentions.
+func (m *model) skillNames() []string {
+	names := make([]string, len(m.skills))
+	for i, skill := range m.skills {
+		names[i] = skill.Name
+	}
+	return names
+}
+
 // completions are the entries the popup shows, and the word they match: the
 // names the draft's first word starts, while the draft starts with "/" and
 // the editor has the focus. The popup is gone once esc dismissed it, and once
