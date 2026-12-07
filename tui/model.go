@@ -1047,7 +1047,7 @@ func lastLine(slot protocol.Slot) protocol.Line {
 }
 
 // footerSlots is the chrome the footer draws: the host's when it renders, and
-// the client package's shared segments otherwise — one footer, both doors.
+// the footer package's shared lines otherwise — one footer, both doors.
 func (m *model) footerSlots() (left, right protocol.Slot) {
 	if m.host {
 		return m.view.slots[slotFooterLeft], m.view.slots[slotFooterRight]
