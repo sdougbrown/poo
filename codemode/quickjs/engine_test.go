@@ -90,7 +90,7 @@ return [first.tool, second.tool, second.text];
 func TestTextShowsBashOutputAndKeepsDiagnostics(t *testing.T) {
 	seven, zero := 7, 0
 	observations := []bash.Observation{
-		{ExitCode: &zero, Output: "plain output"},
+		{ExitCode: &zero, Output: "left\x00right", Stderr: "stderr remains"},
 		{ExitCode: &seven, Output: "leftxxxxright", Stderr: "oops", Cap: 8, Truncated: true},
 		{TimedOut: true, Output: "partial"},
 	}
@@ -116,7 +116,7 @@ text("selected line");`,
 			return []poo.NestedResult{{Tool: "bash", Outcome: outcome, Text: text, Structured: payload, IsError: o.TimedOut}}, nil
 		}),
 	})
-	if err != nil || len(res.Output) != 5 || res.Output[0] != "plain output" || res.Output[4] != "selected line" {
+	if err != nil || len(res.Output) != 5 || res.Output[0] != "left\\0right\n[stderr]\nstderr remains" || res.Output[4] != "selected line" {
 		t.Fatalf("unexpected output: %q, %v", res.Output, err)
 	}
 	joined := strings.Join(res.Output, "\n")

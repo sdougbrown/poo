@@ -319,16 +319,17 @@ const wrapper = `((NAMES) => async (source) => {
   };
   const print = (value) => { if (active) log(stringify(value)); };
   const text = (value) => {
-    if (typeof value === "string") return print(value);
+    const show = (line) => print(line.replaceAll("\0", "\\0"));
+    if (typeof value === "string") return show(value);
     if (typeof value?.text !== "string") throw new TypeError("text expects a string or tool result");
     const s = value.structured;
     if (value.tool !== "bash" || (value.outcome !== "ok" && value.outcome !== "error") ||
-        typeof s?.timed_out !== "boolean") return print(value.text);
+        typeof s?.timed_out !== "boolean") return show(value.text);
     const lines = [];
     if (s.timed_out) lines.push("[bash timed out]");
     else if (s.signal) lines.push("[bash terminated by " + s.signal + "]");
     else if (typeof s.returncode === "number" && s.returncode !== 0) lines.push("[bash exit " + s.returncode + "]");
-    else if (!value.ok) return print(value.text);
+    else if (!value.ok) return show(value.text);
     if (s.truncated) lines.push("[bash output truncated]");
     if (s.elided_chars) lines.push("[bash elided " + s.elided_chars + " characters]");
     if (s.hint) lines.push(s.hint);
@@ -337,7 +338,7 @@ const wrapper = `((NAMES) => async (source) => {
     const out = stream("output"), err = stream("stderr");
     if (out) lines.push(out);
     if (err) lines.push("[stderr]\n" + err);
-    if (lines.length) print(lines.join("\n"));
+    if (lines.length) show(lines.join("\n"));
   };
   const compile = asyncPrototype.constructor;
   const program = compile("call", "parallel", "print", "text", "tools", '"use strict";\n' + source);
