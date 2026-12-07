@@ -138,7 +138,7 @@ Against a server that links a view host, the interface draws the host's chrome, 
 | `--executor` | string | `local` | Bash tool executor: `local` or `bwrap`. |
 | `-c`, `--continue` | bool | `false` | Continue the most recent session in the working directory. |
 | `--resume` | string | — | Resume the session named by this ID. |
-| `--mouse` | bool | `true` | Capture the mouse, so the wheel scrolls the transcript. `--mouse=false` leaves the mouse to the terminal's own text selection. |
+| `--mouse` | bool | `true` | Capture the mouse at startup, so the wheel scrolls the transcript. `--mouse=false` leaves the mouse to the terminal's own text selection. `Alt-M` toggles capture while the interface runs. |
 | `--doctor` | bool | `false` | Run the startup terminal queries, print what answered and what fell back, say which pasted files attach, and exit 0. Starts no server and ignores the session flags. |
 
 ```bash

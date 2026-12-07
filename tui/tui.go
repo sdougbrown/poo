@@ -52,8 +52,9 @@ type Options struct {
 	// In and draws to Out.
 	In  io.Reader
 	Out io.Writer
-	// Mouse captures the mouse, so the wheel scrolls the transcript. Off
-	// (--mouse=false), the terminal keeps the mouse for its own selection.
+	// Mouse starts the interface capturing the mouse, so the wheel scrolls
+	// the transcript. Off (--mouse=false), the terminal keeps the mouse for
+	// its own selection. Alt-M or the palette toggles it while it runs.
 	Mouse bool
 	// StartServer starts the poo server. It returns the server's input, its
 	// output, and the wait for its exit. The default runs this binary with the

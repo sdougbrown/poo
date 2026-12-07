@@ -112,6 +112,22 @@ func (e *editor) text() string {
 	return text.String()
 }
 
+// atEdge reports whether a key would move the cursor past the draft: up or
+// page up on its first row, down or page down on its last.
+func (e *editor) atEdge(msg tea.KeyPressMsg) bool {
+	if msg.Mod != 0 {
+		return false
+	}
+	line := e.area.LineInfo()
+	switch msg.Code {
+	case tea.KeyUp, tea.KeyPgUp:
+		return e.area.Line() == 0 && line.RowOffset == 0
+	case tea.KeyDown, tea.KeyPgDown:
+		return e.area.Line() == e.area.LineCount()-1 && line.RowOffset >= line.Height-1
+	}
+	return false
+}
+
 // newline breaks the draft's line at the cursor.
 func (e *editor) newline() {
 	e.update(tea.PasteMsg{Content: "\n"})

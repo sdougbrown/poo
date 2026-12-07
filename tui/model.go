@@ -127,6 +127,10 @@ type model struct {
 	// term is the terminal adapter: what the terminal confirmed, and the
 	// writer of the title and the clipboard.
 	term *adapter
+	// mouse says the interface captures the mouse, so the wheel scrolls and
+	// a click expands a tool call: the terminal adapter's startup choice
+	// until the person toggles it.
+	mouse bool
 }
 
 // newModel returns the interface over a session.
@@ -152,6 +156,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		width:        80,
 		height:       24,
 		term:         term,
+		mouse:        term.mouse,
 	}
 	m.transcript.replay(sess.resumeItems)
 	if sess.resumeErr != nil {
@@ -289,7 +294,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *model) View() tea.View {
 	view := tea.NewView(m.render())
 	view.AltScreen = true
-	if m.term.mouse {
+	if m.mouse {
 		view.MouseMode = tea.MouseModeCellMotion
 	}
 	return view
@@ -383,7 +388,7 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if cmd, ok := m.resolve(base, m.keys.actions(base, name)); ok {
 		return cmd
 	}
-	if base == scopeEditor {
+	if base == scopeEditor && !m.editor.atEdge(msg) {
 		return m.editor.update(msg)
 	}
 	return m.scrollKey(msg)
@@ -505,6 +510,14 @@ func (m *model) local(action string) tea.Cmd {
 		m.editor.newline()
 	case "local.toggle_tool":
 		m.toggleTool(m.transcript.latestTool)
+	case "local.toggle_mouse":
+		m.mouse = !m.mouse
+		if m.mouse {
+			m.transcript.notice("mouse capture on — the wheel scrolls and a click expands a tool call; hold shift to select")
+		} else {
+			m.transcript.notice("mouse capture off — the terminal selects, and a click no longer expands a tool call")
+		}
+		m.refreshViewport()
 	case "local.open_jobs":
 		m.palette, m.form = paletteOverlay{}, nil
 		m.jobs.open = true
@@ -544,7 +557,10 @@ func (m *model) local(action string) tea.Cmd {
 	return nil
 }
 
-// scrollKey scrolls the transcript with the keys no scope binds.
+// scrollKey scrolls the transcript with the keys no scope binds: in the
+// editor, the ones that would move the cursor past the draft's edge. A
+// terminal that leaves the wheel to itself sends these keys for it in the
+// alternate screen, so they scroll with mouse capture off.
 func (m *model) scrollKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.Code {
 	case tea.KeyPgUp:
