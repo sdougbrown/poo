@@ -405,8 +405,8 @@ func (m *model) paste(msg tea.PasteMsg) tea.Cmd {
 		// sits at, not this one — a path that happens to exist here is
 		// not theirs to attach, so it stays text.
 		if !m.term.ssh {
-			if source, ok := fileReference(msg.Content); ok {
-				return m.attach(source, msg.Content)
+			if candidate, ok := fileCandidate(msg.Content); ok {
+				return m.attach(candidate, msg.Content)
 			}
 		}
 		return m.editor.paste(msg.Content)

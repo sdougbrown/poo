@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"github.com/charmbracelet/x/ansi"
+
 	"net/url"
 	"os"
 	"path/filepath"
@@ -102,10 +104,25 @@ func TestAPasteThatNamesAFileAttachesIt(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			m, _ := openAttachModel(t, t.TempDir())
 			m.term.ssh = c.ssh
-			feed(m, tea.PasteMsg{Content: c.paste})
+			// The attach command is a batch: the paste's own message and
+			// the landing's, each of which the loop would process.
+			for _, sub := range expand(feed(m, tea.PasteMsg{Content: c.paste})) {
+				if msg := sub(); msg != nil {
+					m.Update(msg)
+				}
+			}
 			frame := screenText(m)
-			if attaching := strings.Contains(frame, "[Attaching my shot.png…]"); attaching != c.attaches {
-				t.Errorf("the paste %q attaching=%v, want %v:\n%s", c.paste, attaching, c.attaches, frame)
+			if strings.Contains(frame, "[Attaching") {
+				t.Errorf("the paste %q left a chip attaching:\n%s", c.paste, frame)
+			}
+			landed := strings.Contains(frame, "[Pasted file: attachments/")
+			if landed != c.attaches {
+				t.Errorf("the paste %q attached=%v, want %v:\n%s", c.paste, landed, c.attaches, frame)
+			}
+			// A paste that stays text keeps its words, except a
+			// multi-line one, which the draft holds as its placeholder.
+			if !c.attaches && !strings.Contains(c.paste, "\n") && !strings.Contains(ansi.Strip(frame), strings.TrimSpace(c.paste)) {
+				t.Errorf("the paste %q did not stay as text:\n%s", c.paste, frame)
 			}
 		})
 	}
@@ -224,4 +241,21 @@ func TestAPastedFileAttachesAgainstTheViewHost(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(work, attachmentsDir, "report.txt")); err != nil || string(got) != "report" {
 		t.Fatalf("the file did not land in the working directory: %q (%v)", got, err)
 	}
+}
+
+// expand flattens a command the loop would run: a batch into its own
+// commands, anything else into itself.
+func expand(cmd tea.Cmd) []tea.Cmd {
+	if cmd == nil {
+		return nil
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		var flat []tea.Cmd
+		for _, sub := range batch {
+			flat = append(flat, expand(sub)...)
+		}
+		return flat
+	}
+	return []tea.Cmd{func() tea.Msg { return msg }}
 }
