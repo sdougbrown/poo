@@ -189,6 +189,9 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case tea.PasteMsg:
 		return m, m.paste(msg)
+	case attachmentMsg:
+		m.attached(msg)
+		return m, nil
 	case tea.MouseClickMsg:
 		m.clickTool(msg)
 		return m, nil
@@ -390,12 +393,21 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 // editor, or the editor beneath an ask, which leaves the editor the keys it
 // does not bind. A paste is text, never keys, so nothing in it reaches a
 // binding. A CRLF line end is one break: the text area reads CR and LF each
-// as a break of its own.
+// as a break of its own. A paste that names a file on this machine attaches
+// the file instead.
 func (m *model) paste(msg tea.PasteMsg) tea.Cmd {
 	switch m.focus() {
 	case scopeEditor, scopeOverlayAsk:
 		if m.base() != scopeEditor {
 			return nil
+		}
+		// Over ssh, a pasted path names a file on the machine the person
+		// sits at, not this one — a path that happens to exist here is
+		// not theirs to attach, so it stays text.
+		if !m.term.ssh {
+			if candidate, ok := fileCandidate(msg.Content); ok {
+				return m.attach(candidate, msg.Content)
+			}
 		}
 		return m.editor.paste(msg.Content)
 	}
@@ -623,6 +635,10 @@ func (m *model) intentArgs(action string) (map[string]any, bool, error) {
 		text := m.editor.text()
 		trimmed := strings.TrimSpace(text)
 		if trimmed == "" {
+			return nil, false, nil
+		}
+		if m.editor.attaching() {
+			m.fail("a pasted file is still being attached; enter sends once its path shows")
 			return nil, false, nil
 		}
 		if len(m.editor.pastes) == 0 {

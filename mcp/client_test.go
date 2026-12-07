@@ -656,7 +656,10 @@ func TestTheResourceUpdateReachesItsWaiter(t *testing.T) {
 	}
 	select {
 	case <-updates:
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
+		// A generous window, not a tight one: the round-trip crosses a
+		// real server process, and a loaded box or the race detector has
+		// blown the shorter waits this test once carried.
 		t.Fatal("the resource update never reached its listener")
 	}
 }

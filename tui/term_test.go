@@ -267,12 +267,12 @@ func TestTheTerminalThatConfirmsEverything(t *testing.T) {
 	}
 }
 
-// TestTheDoctorUnderTmux covers the report a person reads inside tmux, and the
-// run loop it describes: the device attributes answer ends the wait with the
-// clock never moving, the queries it overtook fall back, and the one answer
-// that confirmed a feature is the one the run loop is told.
+// TestTheDoctorUnderTmux covers the report a person reads inside tmux over
+// ssh, and the run loop it describes: the device attributes answer ends the
+// wait with the clock never moving, the queries it overtook fall back, and the
+// one answer that confirmed a feature is the one the run loop is told.
 func TestTheDoctorUnderTmux(t *testing.T) {
-	a := newAdapter(env{"TERM": "tmux-256color", "TMUX": "/tmp/tmux-1000/default,1234,0"}.get, false)
+	a := newAdapter(env{"TERM": "tmux-256color", "TMUX": "/tmp/tmux-1000/default,1234,0", "SSH_CONNECTION": "192.0.2.1 50000 192.0.2.2 22"}.get, false)
 	// tmux reports synchronized output recognized and off, then its device
 	// attributes; it answers neither the keyboard nor the truecolor query.
 	term := newFakeTerminal("\x1b[?2026;2$y\x1b[?1;2;4c")
@@ -284,6 +284,8 @@ func TestTheDoctorUnderTmux(t *testing.T) {
 tmux: TMUX is set: the title and the clipboard go through tmux passthrough
   tmux drops them unless allow-passthrough is on
 mouse: not captured (--mouse=false)
+attachments: a pasted path to a file on this machine attaches it; one outside the working directory is copied into attachments/
+  SSH_CONNECTION is set: a file dragged in from the machine you ssh from is not here, so its path pastes as text
 queries: each waits at most 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding

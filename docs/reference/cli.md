@@ -139,7 +139,7 @@ Against a server that links a view host, the interface draws the host's chrome, 
 | `-c`, `--continue` | bool | `false` | Continue the most recent session in the working directory. |
 | `--resume` | string | — | Resume the session named by this ID. |
 | `--mouse` | bool | `true` | Capture the mouse, so the wheel scrolls the transcript. `--mouse=false` leaves the mouse to the terminal's own text selection. |
-| `--doctor` | bool | `false` | Run the startup terminal queries, print what answered and what fell back, and exit 0. Starts no server and ignores the session flags. |
+| `--doctor` | bool | `false` | Run the startup terminal queries, print what answered and what fell back, say which pasted files attach, and exit 0. Starts no server and ignores the session flags. |
 
 ```bash
 poo tui --working-dir ./my-repo

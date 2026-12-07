@@ -53,6 +53,16 @@ The keymap is data (`client/base`). A host may send its own with a view, and the
 
 Bracketed paste inserts a single line literally. A multiline paste appears inline as `[Pasted N lines]`. Submit to send the original text, or delete the label to remove the whole paste. Without bracketed paste, the terminal types the paste key by key.
 
+## Pasted files
+
+A paste that names one file on this machine attaches the file instead of inserting text. Dragging a file into the terminal usually pastes such a reference. The interface accepts an absolute path or a `file://` URI, quoted or not, with the space or line break a drag adds. A paste that names a directory, a missing file, or another host's file stays text.
+
+The interface copies the file into `attachments/` under the session's working directory. A [restricted `read`](/operations/permissions-and-safety#restrict-to-working-directory) can therefore reach it. While the copy runs, the draft shows `[Attaching <name>…]`, and `Enter` waits for it. A second file with the same name gets a number, such as `shot-1.png`. A file already under the working directory is not copied. When the interface creates `attachments/`, it adds a `.gitignore` that ignores the whole directory, so copies stay out of the repository.
+
+Once the file lands, the chip reads `[Pasted file: attachments/<name>]`. The model and the transcript receive that text as written, so the model learns that you pasted a file and where it is. The model reads the file with its own tools. One draft can hold several pasted files. Deleting a chip deletes the reference, and the copy stays in `attachments/`. When the copy fails, the draft keeps the path as text, and the transcript says why.
+
+Over ssh, a file dragged in from your local machine is not on the remote one, so its path stays text. `--doctor` says so when `SSH_CONNECTION` is set. The [REPL](/getting-started/repl) does not attach files: its editor keeps a pasted path as text.
+
 ## Slash commands
 
 Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL.
@@ -138,13 +148,14 @@ The interface wraps a sequence once, for the tmux it runs in. In nested tmux, th
 
 ### Check a terminal with `--doctor`
 
-`poo tui --doctor` runs the startup queries and prints what it asked, what answered, and what fell back. It then exits 0 without starting a server. Inside tmux, the output looks like this:
+`poo tui --doctor` runs the startup queries and prints what it asked, what answered, and what fell back. It also says which [pasted files](#pasted-files) attach. It then exits 0 without starting a server. Inside tmux, the output looks like this:
 
 ```
 terminal: TERM=tmux-256color
 tmux: TMUX is set: the title and the clipboard go through tmux passthrough
   tmux drops them unless allow-passthrough is on
 mouse: captured; --mouse=false leaves it to the terminal
+attachments: a pasted path to a file on this machine attaches it; one outside the working directory is copied into attachments/
 queries: each waits at most 150ms
   query                asked                  answer  result
   keyboard protocol    "\x1b[?u"              none    fallback: legacy key encoding
