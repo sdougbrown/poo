@@ -38,7 +38,7 @@ Segment and measure builtins build render output: `seg`, `line`, `trunc`, `token
 
 ## Slots
 
-A slot is a named region of the chrome. The built-in slots are `footer.left` and `footer.right`. A plugin that renders a slot replaces the built-in chrome for it. This holds when the plugin faulted too: the slot renders empty, so the break is visible instead of hidden by a fallback.
+A slot is a named region of the chrome. The built-in slots are `footer.left` and `footer.right`. The [TUI](/getting-started/tui#layout) draws the last line of `footer.left` beside the first line of `footer.right`. A line before the last in `footer.left` takes the row above, and the built-in chrome puts the folder and branch there. A plugin that renders a slot replaces the built-in chrome for it. This holds when the plugin faulted too: the slot renders empty, so the break is visible instead of hidden by a fallback.
 
 ## What a plugin reads
 

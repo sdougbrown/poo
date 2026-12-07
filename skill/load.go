@@ -19,8 +19,8 @@ type frontMatter struct {
 	// Description is what the skill does, in the author's words.
 	Description string `yaml:"description"`
 	// DisableModelInvocation keeps the skill out of the model's
-	// catalog: the person can still ask for it, and the model is never
-	// told it exists.
+	// catalog: the person can still invoke it by name, and the model is
+	// never told it exists.
 	DisableModelInvocation bool `yaml:"disable-model-invocation"`
 }
 
@@ -85,16 +85,14 @@ func read(dir string) (Skill, bool, error) {
 	if err != nil {
 		return Skill{}, false, fmt.Errorf("reading %s: %w", path, err)
 	}
-	if !ok || front.DisableModelInvocation {
-		return Skill{}, false, nil
-	}
-	if strings.TrimSpace(front.Description) == "" {
+	if !ok || strings.TrimSpace(front.Description) == "" {
 		return Skill{}, false, nil
 	}
 	return Skill{
 		Name:        dirName(dir),
 		Description: oneLine(front.Description),
 		Path:        path,
+		Hidden:      front.DisableModelInvocation,
 	}, true, nil
 }
 
@@ -109,21 +107,34 @@ func read(dir string) (Skill, bool, error) {
 // one stray file in a collection shared across harnesses is not worth
 // failing a session over.
 func parseFrontMatter(data []byte) (frontMatter, bool, error) {
+	text, _, ok := splitFrontMatter(data)
+	if !ok {
+		return frontMatter{}, false, nil
+	}
+	var front frontMatter
+	if err := yaml.Unmarshal([]byte(text), &front); err != nil {
+		return frontMatter{}, false, fmt.Errorf("the front matter does not parse: %w", err)
+	}
+	return front, true, nil
+}
+
+// splitFrontMatter cuts a SKILL.md at its front matter's markers: the YAML
+// between them, the guidance after the closing one, and whether the file
+// carries front matter at all.
+func splitFrontMatter(data []byte) (front, guidance string, ok bool) {
 	text := string(data)
 	if !strings.HasPrefix(text, "---") {
-		return frontMatter{}, false, nil
+		return "", "", false
 	}
 	rest := strings.TrimPrefix(text, "---")
 	rest = strings.TrimPrefix(rest, "\r")
 	end := strings.Index(rest, "\n---")
 	if end < 0 {
-		return frontMatter{}, false, nil
+		return "", "", false
 	}
-	var front frontMatter
-	if err := yaml.Unmarshal([]byte(rest[:end]), &front); err != nil {
-		return frontMatter{}, false, fmt.Errorf("the front matter does not parse: %w", err)
-	}
-	return front, true, nil
+	// The closing marker's line ends where the guidance begins.
+	_, after, _ := strings.Cut(rest[end+1:], "\n")
+	return rest[:end], strings.TrimSpace(after), true
 }
 
 // oneLine keeps a description to the one line the catalog shows.

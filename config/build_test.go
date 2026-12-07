@@ -1662,8 +1662,8 @@ func TestAHomeThatCannotBeResolvedFailsTheNamedFiles(t *testing.T) {
 
 // TestTheSkillDirectoriesAreReadRootsEvenWhenAllAreHidden covers the
 // person's own path: a directory whose every skill sets
-// disable-model-invocation shows no catalog, and the read tool still
-// reaches the files, so the person can ask the model to follow one.
+// disable-model-invocation shows no catalog, the skills still answer to
+// their names, and the read tool still reaches the files.
 func TestTheSkillDirectoriesAreReadRootsEvenWhenAllAreHidden(t *testing.T) {
 	dir := t.TempDir()
 	hidden := filepath.Join(dir, "private")
@@ -1679,8 +1679,11 @@ func TestTheSkillDirectoriesAreReadRootsEvenWhenAllAreHidden(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 	runtime := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
-	if runtime.Skills != nil {
-		t.Errorf("the runtime offers %v skills, want none in the catalog", runtime.Skills)
+	if runtime.Skills == nil || runtime.Skills.Len() != 1 || len(runtime.Skills.Catalog()) != 0 {
+		t.Errorf("the runtime offers %v skills, want the hidden one outside the catalog", runtime.Skills)
+	}
+	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "A private one") || strings.Contains(text, "available_skills") {
+		t.Errorf("the prompt names a hidden skill: %q", text)
 	}
 	if got := runtime.Options.ReadRoots; len(got) != 1 || got[0] != dir {
 		t.Errorf("the read roots are %v, want [%s]", got, dir)

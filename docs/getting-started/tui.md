@@ -17,7 +17,7 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Layout
 
-From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer draws two slots side by side. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
@@ -33,8 +33,8 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 
 | Key | Behavior |
 |---|---|
-| `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
-| `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
+| `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. With the [slash popup](#slash-commands) open, complete the selected name first. |
+| `Esc` | Close the slash popup, or the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
 | `Shift-Tab` | Cycle the chat model's reasoning level between runs. A notice explains when the model has no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
@@ -55,7 +55,11 @@ Bracketed paste inserts a single line literally. A multiline paste appears inlin
 
 ## Slash commands
 
-Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). The TUI shows a notice for an unknown slash command instead of sending it to the model. `/less` is available only in the REPL.
+Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL.
+
+A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`. A draft that does not start with `/` never opens the popup.
+
+A `/` line that names a skill invokes it: the session hands the model the skill's guidance. A line that names neither a command nor a skill reaches the model as you typed it.
 
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 
@@ -68,7 +72,9 @@ The interface asks the server for the view surface on the handshake. The server'
 - **Host mode.** A server that links a view host announces the `view` capability. The interface opens a view, draws the host's chrome, and resolves keys against the host's keymap. Each available action goes to the host as `view/intent`, and the host routes it.
 - **Base-intents mode.** A server with no view host announces no `view`. The interface draws a plain footer from the live state. It evaluates the base intent table locally and routes each intent to its wire method.
 
-The built-in footer shows the chat model, reasoning level, working directory and branch when known. It also shows usage, context fill, cache hits when reported, and background work. On narrow terminals, the right slot takes precedence. The left slot drops the directory and branch first, then the model with its level. The right drops cache hits, usage, then context before the job count. Customize its colors in [theme.json](/configuration/settings-discovery#tui-theme-discovery).
+The built-in footer has two rows. The top row shows the working directory's folder after `⌂` and the branch after `⎇`, as the [REPL statusline](/getting-started/repl) does. Base-intents mode reads no repository, so its top row shows the folder only. The bottom row shows the chat model and reasoning level on the left. Usage, context fill, cache hits when reported, and background work sit on the right.
+
+On narrow terminals, the top row drops the branch, then cuts the folder short. On the bottom row, the right slot takes precedence, and the model gives way to it. The right slot drops cache hits, usage, then context before the job count. On a terminal too short for the transcript and both rows, the top row goes first. Customize its colors in [theme.json](/configuration/settings-discovery#tui-theme-discovery).
 
 Base-intents mode is the normal mode against a hostless server, not a fallback. Every action a host would route has a wire method behind it, and the same keys do the same thing in both modes.
 

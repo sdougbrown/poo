@@ -235,10 +235,11 @@ func TestTheOverlaysAgainstTheViewHost(t *testing.T) {
 }
 
 // TestTheFooterShowsTheModelLineAgainstTheViewHost covers the footer a
-// linked view host renders: the left slot's directory and model with its
-// level share the bottom row with the right slot's spend and context, each
-// whole, at the terminal's width. A terminal too narrow for both gives way on
-// the left a segment at a time, the directory before the model.
+// linked view host renders: the left slot's place — the directory — on the
+// row above, and its model with its level sharing the bottom row with the
+// right slot's spend and context, each whole, at the terminal's width. A
+// terminal too narrow for the directory cuts it with a mark, and one too short
+// for the body and both rows gives up the place row.
 func TestTheFooterShowsTheModelLineAgainstTheViewHost(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "a-rather-long-working-directory")
 	if err := os.Mkdir(dir, 0o755); err != nil {
@@ -247,14 +248,17 @@ func TestTheFooterShowsTheModelLineAgainstTheViewHost(t *testing.T) {
 	l := openHostLoop(t, &hostFactory{}, dir, 100, 30)
 	for _, c := range []struct {
 		width int
-		dir   bool
-	}{{width: 100, dir: true}, {width: 80, dir: true}, {width: 60, dir: false}} {
+		place string
+	}{{100, "⌂ " + filepath.Base(dir)}, {60, "⌂ " + filepath.Base(dir)}, {20, "⌂ a-rather-long-wor…"}} {
 		size(t, l.m, c.width, 30)
+		if place := strings.TrimRight(ansi.Strip(screen(l.m)[28]), " "); place != c.place {
+			t.Errorf("at width %d the place row is %q, want %q", c.width, place, c.place)
+		}
+		if c.width < 60 {
+			continue
+		}
 		footer := screen(l.m)[29]
 		text := ansi.Strip(footer)
-		if got := strings.Contains(text, filepath.Base(dir)); got != c.dir {
-			t.Errorf("at width %d the directory is shown=%t, want %t: %q", c.width, got, c.dir, text)
-		}
 		for _, want := range []string{"flash · medium", "↑0 ↓0", "ctx 8.2k"} {
 			if !strings.Contains(text, want) {
 				t.Errorf("at width %d the footer does not show %q whole: %q", c.width, want, text)
@@ -266,6 +270,10 @@ func TestTheFooterShowsTheModelLineAgainstTheViewHost(t *testing.T) {
 		if got := ansi.StringWidth(footer); got != c.width {
 			t.Errorf("at width %d the footer is %d wide: %q", c.width, got, text)
 		}
+	}
+	size(t, l.m, 100, 5)
+	if rows := screen(l.m); strings.Contains(screenText(l.m), filepath.Base(dir)) || !strings.HasPrefix(ansi.Strip(rows[4]), "flash · medium") {
+		t.Errorf("a short terminal kept the place row or lost the model:\n%s", screenText(l.m))
 	}
 }
 

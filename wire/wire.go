@@ -196,6 +196,8 @@ type Info struct {
 	SessionDir string
 	// Tools are the tools the session offers.
 	Tools []protocol.ToolInfo
+	// Skills are the skills a person can invoke by name in the session.
+	Skills []protocol.SkillInfo
 	// Models are the models the session talks to.
 	Models protocol.ModelRoles
 	// RecoveredTail says the load truncated a torn tail.

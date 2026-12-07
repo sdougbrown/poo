@@ -23,6 +23,8 @@ type editor struct {
 	// mark is what the prompt draws beside the first line: promptMark, or
 	// a spinner's frame while a run works. A later line draws none.
 	mark string
+	// complete is the slash popup's state for this draft.
+	complete completion
 }
 
 // newEditor returns an empty editor.
@@ -63,13 +65,31 @@ func (e *editor) setWidth(width int) {
 	e.area.SetWidth(max(1, width-lipgloss.Width(promptMark)))
 }
 
-// update passes a key to the text area.
+// update passes a key to the text area. A draft that no longer starts with
+// "/" ends the slash popup's state, so the next "/" opens it afresh.
 func (e *editor) update(msg tea.Msg) tea.Cmd {
-	return e.edit(func() tea.Cmd {
+	cmd := e.edit(func() tea.Cmd {
 		area, cmd := e.area.Update(msg)
 		e.area = area
 		return cmd
 	})
+	if !strings.HasPrefix(e.area.Value(), "/") {
+		e.complete = completion{}
+	}
+	return cmd
+}
+
+// completeWord replaces the draft's first word with a completed name,
+// keeping what follows it; a paste after the word moves with its text.
+func (e *editor) completeWord(word, name string) {
+	value := e.area.Value()
+	delta := len([]rune(name)) - len([]rune(word))
+	for i := range e.pastes {
+		e.pastes[i].start += delta
+		e.pastes[i].end += delta
+	}
+	e.area.SetValue(name + strings.TrimPrefix(value, word))
+	e.complete = completion{}
 }
 
 // text expands the textarea's labels into the text to send on the wire.
@@ -97,6 +117,7 @@ func (e *editor) newline() {
 // reset empties the editor, after a line has been sent.
 func (e *editor) reset() {
 	e.pastes = nil
+	e.complete = completion{}
 	e.area.Reset()
 	e.area.Focus()
 }

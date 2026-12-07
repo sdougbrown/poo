@@ -76,7 +76,25 @@ disable-model-invocation: true
 ---
 ```
 
-The model is never told the skill exists and will not proactively invoke it. A user can still explicitly ask the model to read and follow that `SKILL.md` file when needed.
+The model is never told the skill exists and will not proactively invoke it. You can still [invoke it by name](#invoking-a-skill-by-name).
+
+A hidden skill still takes its name: when a hidden skill and a catalog skill share a name, the first directory still wins.
+
+## Invoking a skill by name
+
+Start a prompt with `/` and a skill's name to hand the model that skill's guidance:
+
+```text
+/release-checklist fix the tags
+```
+
+The session expands the invocation before the model reads it. The model receives your line, then the `SKILL.md` text after its front matter. A note tells the model to resolve relative paths against the skill's directory. The file is read at each invocation, so an edit reaches the next one. A skill whose file can no longer be read refuses the prompt.
+
+Invocation works for every loaded skill, including hidden ones. A hidden skill reaches the model only through your invocation. A steer sent while a run works expands the same way. A `/` line that names no skill reaches the model as you typed it.
+
+The expansion happens in the session, so the [TUI](/getting-started/tui#slash-commands), the [REPL](/getting-started/repl) and `poo run` all accept it. The session's `session/create` and `session/load` answers list each skill's name and description in `skills`, hidden ones included. The TUI completes `/` lines against that list.
+
+The recorded message is what the model read: the line followed by the skill's text. A resumed transcript shows both.
 
 ## Interaction with restricted `read`
 

@@ -29,6 +29,8 @@ type fakeServer struct {
 	sessionID string
 	// chat is the model the session talks to.
 	chat string
+	// skills are the skills create answers with.
+	skills []protocol.SkillInfo
 	// models is the catalog the server lists.
 	models          []protocol.ModelInfo
 	refreshedModels []protocol.ModelInfo
@@ -228,6 +230,7 @@ func (s *fakeServer) line(line string) {
 			"mode":       "logged",
 			"tools":      []any{},
 			"models":     map[string]any{"chat": s.chat},
+			"skills":     s.skills,
 			"opening":    s.opening,
 		})
 	case protocol.MethodSessionLoad:

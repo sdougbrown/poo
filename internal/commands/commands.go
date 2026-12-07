@@ -29,25 +29,46 @@ const (
 )
 
 type Command struct {
-	Name    Name
+	Name Name
+	// Help is the command's line in /help and in the TUI's completion.
+	Help    string
 	arg     string
-	help    string
 	doors   Door
 	aliases []string
 }
 
 var table = []Command{
-	{Name: Quit, help: "leave the session", doors: both, aliases: []string{"/q", "/exit"}},
-	{Name: Less, help: "read the transcript again in less", doors: REPL},
-	{Name: Model, arg: "model", help: "list or switch chat models", doors: both},
-	{Name: Models, arg: "model", help: "re-probe endpoints, then list or switch chat models", doors: both},
-	{Name: Thinking, arg: "level", help: "cycle or set the reasoning level (Shift+Tab cycles)", doors: both},
-	{Name: Cancel, help: "stop the running turn (Esc)", doors: both},
-	{Name: BG, help: "move the running call to a job", doors: both},
-	{Name: HelpList, help: "show this list", doors: both, aliases: []string{"/h", "?"}},
+	{Name: Quit, Help: "leave the session", doors: both, aliases: []string{"/q", "/exit"}},
+	{Name: Less, Help: "read the transcript again in less", doors: REPL},
+	{Name: Model, arg: "model", Help: "list or switch chat models", doors: both},
+	{Name: Models, arg: "model", Help: "re-probe endpoints, then list or switch chat models", doors: both},
+	{Name: Thinking, arg: "level", Help: "cycle or set the reasoning level (Shift+Tab cycles)", doors: both},
+	{Name: Cancel, Help: "stop the running turn (Esc)", doors: both},
+	{Name: BG, Help: "move the running call to a job", doors: both},
+	{Name: HelpList, Help: "show this list", doors: both, aliases: []string{"/h", "?"}},
 }
 
 func (c Command) Available(door Door) bool { return c.doors&door != 0 }
+
+// Usage is how the command is typed: its name, and its argument in brackets
+// when it takes one.
+func (c Command) Usage() string {
+	if c.arg == "" {
+		return string(c.Name)
+	}
+	return string(c.Name) + " [" + c.arg + "]"
+}
+
+// Offered returns the commands a door runs, in the table's order.
+func Offered(door Door) []Command {
+	var out []Command
+	for _, entry := range table {
+		if entry.Available(door) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
 
 // Resolve recognizes a bare command or a command followed by a space and an
 // argument. A line that is not a command returns the zero value.
@@ -67,10 +88,7 @@ func Resolve(line string) (Command, string) {
 func Help(door Door) string {
 	var lines []string
 	for _, entry := range table {
-		usage, help := string(entry.Name), entry.help
-		if entry.arg != "" {
-			usage += " [" + entry.arg + "]"
-		}
+		usage, help := entry.Usage(), entry.Help
 		if !entry.Available(door) {
 			help += " (REPL only)"
 		}
