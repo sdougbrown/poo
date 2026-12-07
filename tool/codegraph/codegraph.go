@@ -49,14 +49,14 @@ func (t *Tool) WithEmbedder(c embed.Client) *Tool {
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Pairs with outline, which lists one file's declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Use defs with an explicit path and no symbol to browse declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
-  "required": ["verb", "symbol"],
+  "required": ["verb"],
   "additionalProperties": false,
   "properties": {
     "verb": {"type": "string", "enum": ["defs", "refs", "callers", "semantic"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method."},
-    "symbol": {"type": "string", "description": "The identifier to look up."},
+    "symbol": {"type": "string", "description": "The identifier to look up. Omit only with defs and an explicit path to list declarations."},
     "path": {"type": "string", "description": "Restrict the search to this file or directory. Omit for the whole working directory."}
   }
 }`),
@@ -66,7 +66,7 @@ func (*Tool) Spec() poo.ToolSpec {
 // args are the tool's arguments, as the model writes them.
 type args struct {
 	Verb   string `json:"verb"`
-	Symbol string `json:"symbol"`
+	Symbol string `json:"symbol,omitempty"`
 	Path   string `json:"path"`
 }
 
@@ -85,6 +85,9 @@ func (p prepared) Summary() string {
 	where := p.path
 	if where == "" {
 		where = "."
+	}
+	if p.symbol == "" {
+		return Name + " " + p.verb + " in " + where
 	}
 	return Name + " " + p.verb + " " + p.symbol + " in " + where
 }
@@ -122,13 +125,24 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
 		return nil, poo.InvalidArgsf("%s: %v", Name, err)
 	}
+	p, err := prepare(a, env)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func prepare(a args, env poo.PrepareEnv) (prepared, error) {
 	if strings.TrimSpace(a.Symbol) == "" {
-		return nil, poo.InvalidArgsf("%s: symbol is required", Name)
+		if a.Verb != "defs" || a.Path == "" {
+			return prepared{}, poo.InvalidArgsf("%s: symbol is required", Name)
+		}
+		a.Symbol = ""
 	}
 	switch a.Verb {
 	case "defs", "refs", "callers", "semantic":
 	default:
-		return nil, poo.InvalidArgsf("%s: verb must be defs, refs or callers", Name)
+		return prepared{}, poo.InvalidArgsf("%s: verb must be defs, refs, callers or semantic", Name)
 	}
 	root := env.WorkingDir
 	if a.Path != "" {
@@ -136,23 +150,22 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 	}
 	abs := protect.Resolve(root)
 	if env.RestrictRead && !reachable(env, abs) {
-		return nil, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
+		return prepared{}, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
 	if err != nil {
-		return nil, poo.InvalidArgsf("%s: %v", Name, err)
+		return prepared{}, poo.InvalidArgsf("%s: %v", Name, err)
 	}
 	if protected {
-		return nil, poo.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
+		return prepared{}, poo.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return nil, poo.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
+		return prepared{}, poo.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
 	}
 	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs}
 	if !info.IsDir() {
-		// A single file is a one-file search: walk its directory and keep
-		// only this file's rows.
+		// A single-file search reads only this file.
 		p.file = abs
 		p.abs = filepath.Dir(abs)
 	}
@@ -197,7 +210,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		}
 		return rows[i].kind < rows[j].kind
 	})
-	shown := make([]string, 0, len(rows))
+	shown := make([]string, 0, min(len(rows), maxRows))
 	for i, r := range rows {
 		if i == maxRows {
 			break
@@ -224,7 +237,11 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			break
 		}
 	}
-	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, p.symbol, len(rows), scanned)
+	target := p.symbol
+	if target == "" {
+		target = "in " + p.path
+	}
+	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, target, len(rows), scanned)
 	if failed > 0 {
 		header += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
 	}
@@ -240,6 +257,13 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			word = "file"
 		}
 		header += fmt.Sprintf(" · %d protected %s skipped", skipped, word)
+	}
+	if len(rows) == 0 && p.verb == "defs" && p.path == "" && filepath.IsLocal(p.symbol) {
+		browse := args{Verb: "defs", Path: p.symbol}
+		if scope, err := prepare(browse, env.PrepareEnv); err == nil && scope.file == "" {
+			call, _ := json.Marshal(browse)
+			shown = append(shown, "To browse declarations in this directory, call codegraph with "+string(call)+".")
+		}
 	}
 	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
@@ -454,28 +478,28 @@ func goSearch(path, symbol, verb, base string) (found []row, errOut error) {
 		}
 		switch node := n.(type) {
 		case *ast.FuncDecl:
-			if node.Name.Name != symbol {
+			if symbol != "" && node.Name.Name != symbol {
 				return true
 			}
 			kind := "func"
 			if node.Recv != nil {
 				kind = "method"
 			}
-			rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: kind, name: symbol})
+			rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: kind, name: node.Name.Name})
 		case *ast.TypeSpec:
-			if node.Name.Name == symbol {
-				rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: "type", name: symbol})
+			if symbol == "" || node.Name.Name == symbol {
+				rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: "type", name: node.Name.Name})
 			}
 		case *ast.ValueSpec:
 			for _, name := range node.Names {
-				if name.Name != symbol {
+				if symbol != "" && name.Name != symbol {
 					continue
 				}
 				kind := "var"
 				if constPos[name.Pos()] {
 					kind = "const"
 				}
-				rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: kind, name: symbol})
+				rows = append(rows, row{path: rel, first: line(fset, node.Pos()), last: line(fset, node.End()), kind: kind, name: name.Name})
 			}
 		}
 		return true
@@ -709,9 +733,9 @@ func treeDefs(ctx context.Context, path, ext, symbol, base string) ([]row, error
 		if !isIdentType(nameNode.Type(lang)) {
 			name = treeIdentText(nameNode, lang, data)
 		}
-		if name == symbol {
+		if name != "" && (symbol == "" || name == symbol) {
 			span := node.Range()
-			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: symbol})
+			rows = append(rows, row{path: rel, first: int(span.StartPoint.Row) + 1, last: int(span.EndPoint.Row) + 1, kind: kind, name: name})
 		}
 	}
 	if analyzed.Partial() {

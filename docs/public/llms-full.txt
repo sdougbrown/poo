@@ -3621,8 +3621,10 @@ The tool reads the current file on each call, at the same reach as [`read`](#rea
 Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it. The tool parses on every call and holds no index, so an answer is as fresh as the tree. Use [`outline`](#outline) to read one file's shape, and `codegraph` to trace a name across the tree.
 
 - `verb` (string, required): `defs` lists declarations, `refs` lists uses, `callers` lists uses in call position inside a function or method.
-- `symbol` (string, required): The identifier to look up.
+- `symbol` (string): The identifier to look up. Omit it only with `defs` and an explicit `path`.
 - `path` (string, optional): Restrict the search to one file or directory. The default is the working directory.
+
+To browse declarations in a directory and its subdirectories, use `defs` with `path` and omit `symbol`. For example, `{"verb":"defs","path":"tui"}` lists declarations under `tui`. If an unscoped `defs` lookup finds no symbol and the name matches a directory, the tool suggests the directory call.
 
 ```json
 {"verb": "callers", "symbol": "Start", "path": "server"}

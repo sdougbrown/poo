@@ -111,6 +111,51 @@ func TestCodegraphPathNarrowsToOneFile(t *testing.T) {
 	}
 }
 
+func TestCodegraphBrowseDirectory(t *testing.T) {
+	dir := t.TempDir()
+	module := filepath.Join(dir, "tui")
+	if err := os.MkdirAll(filepath.Join(module, "widgets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source(t, dir, "outside.go", "package app\nfunc Outside() {}\n")
+	source(t, module, "view.go", "package tui\nvar Width, Height int\nfunc Draw() {}\n")
+	source(t, module, "private.go", "package tui\nfunc Private() {}\n")
+	source(t, filepath.Join(module, "widgets"), "view.ts", "export function layout() {}\n")
+	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(module, "private.go")}}
+
+	got := query(t, env, `{"verb":"defs","symbol":"tui"}`)
+	if got.IsError || !strings.Contains(got.Text, `{"verb":"defs","path":"tui"}`) {
+		t.Fatalf("directory lookup did not suggest browsing: %q", got.Text)
+	}
+	got = query(t, env, `{"verb":"defs","path":"tui"}`)
+	for _, want := range []string{"tui/view.go:2-2 var Width", "var Height", "func Draw", "tui/widgets/view.ts:1-1 function layout"} {
+		if got.IsError || !strings.Contains(got.Text, want) {
+			t.Fatalf("directory listing missing %q: %q", want, got.Text)
+		}
+	}
+	if strings.Contains(got.Text, "Outside") || strings.Contains(got.Text, "Private") {
+		t.Fatalf("directory listing leaked out-of-scope declarations: %q", got.Text)
+	}
+
+	source(t, dir, "exact.go", "package app\nfunc tui() {}\n")
+	got = query(t, env, `{"verb":"defs","symbol":"tui"}`)
+	if got.IsError || !strings.Contains(got.Text, "func tui") || strings.Contains(got.Text, "func Draw") {
+		t.Fatalf("exact lookup did not take precedence: %q", got.Text)
+	}
+}
+
+func TestCodegraphRequiresSymbolWithoutExplicitDefsScope(t *testing.T) {
+	env := poo.PrepareEnv{WorkingDir: t.TempDir()}
+	for _, args := range []string{
+		`{"verb":"defs"}`, `{"verb":"refs","path":"."}`,
+		`{"verb":"callers","path":"."}`, `{"verb":"semantic","path":"."}`,
+	} {
+		if got := query(t, env, args); !got.IsError || !strings.Contains(got.Text, "symbol is required") {
+			t.Errorf("%s should require a symbol: %q", args, got.Text)
+		}
+	}
+}
+
 func TestCodegraphPreparesLikeTheFileTools(t *testing.T) {
 	dir := t.TempDir()
 	source(t, dir, "secret.go", "package app\n\nfunc Hidden() {}\n")
