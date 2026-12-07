@@ -144,6 +144,19 @@ func TestCodegraphBrowseDirectory(t *testing.T) {
 	}
 }
 
+func TestCodegraphDoesNotSuggestSkippedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	vendor := filepath.Join(dir, "vendor")
+	if err := os.Mkdir(vendor, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	source(t, vendor, "pkg.go", "package pkg\nfunc Skipped() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"vendor"}`)
+	if got.IsError || strings.Contains(got.Text, `"path":"vendor"`) {
+		t.Fatalf("lookup suggested browsing a skipped directory: %q", got.Text)
+	}
+}
+
 func TestCodegraphRequiresSymbolWithoutExplicitDefsScope(t *testing.T) {
 	env := poo.PrepareEnv{WorkingDir: t.TempDir()}
 	for _, args := range []string{

@@ -260,7 +260,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}
 	if len(rows) == 0 && p.verb == "defs" && p.path == "" && filepath.IsLocal(p.symbol) {
 		browse := args{Verb: "defs", Path: p.symbol}
-		if scope, err := prepare(browse, env.PrepareEnv); err == nil && scope.file == "" {
+		if scope, err := prepare(browse, env.PrepareEnv); err == nil && scope.file == "" && !skipDir(filepath.Base(scope.abs)) {
 			call, _ := json.Marshal(browse)
 			shown = append(shown, "To browse declarations in this directory, call codegraph with "+string(call)+".")
 		}
@@ -337,14 +337,7 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			return err
 		}
 		if d.IsDir() {
-			// Every dot-directory is skipped, matching grep's walker: a
-			// dot-directory of source files (.venv, site-packages) is not
-			// code the session works with.
-			if strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
-			}
-			switch d.Name() {
-			case "node_modules", "vendor":
+			if skipDir(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -370,7 +363,9 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 	return rows, scanned, protectedSkipped, failed, err
 }
 
-// goSearch answers all three verbs for one Go file with the parser.
+func skipDir(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "node_modules" || name == "vendor"
+}
 
 // treeRows answers the verb for one tree-language file: declaration
 // queries for defs, the name-based walk for refs and callers.
