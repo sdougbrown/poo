@@ -112,14 +112,14 @@ text("selected line");`,
 			observations = observations[1:]
 			text, payload := bash.Envelope(o)
 			outcome := poo.OutcomeOK
-			if o.ExitCode == nil {
+			if o.ExitCode == nil || calls[0].Tool == "registered" {
 				outcome = poo.OutcomeError
 			}
 			if o.TimedOut {
 				text += "\nnotice from an after-tool hook"
 			}
 			tool := calls[0].Tool
-			return []poo.NestedResult{{Handle: "r2", Tool: tool, Outcome: outcome, Text: poo.HandleLine("r2", tool) + "\n" + text, Structured: payload, IsError: o.ExitCode == nil}}, nil
+			return []poo.NestedResult{{Handle: "r2", Tool: tool, Outcome: outcome, Text: poo.HandleLine("r2", tool) + "\n" + text, Structured: payload, IsError: outcome == poo.OutcomeError}}, nil
 		}),
 	})
 	if err != nil || len(res.Output) != 6 || res.Output[0] != "left\\0right\n[stderr]\nstderr remains" || res.Output[5] != "selected line" {
@@ -141,16 +141,36 @@ text("selected line");`,
 	}
 }
 
-func TestTextKeepsJSONWithoutACommandEnvelope(t *testing.T) {
-	const raw = `{"returncode":7,"timed_out":false,"items":[1,2]}`
+func TestRegisteredCommandCanSucceedWithNonzeroExit(t *testing.T) {
+	code := 3
+	recorded, payload := bash.Envelope(bash.Observation{ExitCode: &code, Output: "accepted"})
 	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
-		Script: `const r = await tools.lookup({}); text(r); return r.ok;`,
-		Tools:  []poo.ToolInfo{{Name: "lookup"}},
+		Script: `const r = await tools.registered({}); text(r); return r.ok;`,
+		Tools:  []poo.ToolInfo{{Name: "registered"}},
 		Nested: nested(func(_ context.Context, _ []poo.NestedCall) ([]poo.NestedResult, error) {
-			return []poo.NestedResult{{Tool: "lookup", Outcome: poo.OutcomeOK, Text: raw, Structured: json.RawMessage(raw)}}, nil
+			return []poo.NestedResult{{Tool: "registered", Outcome: poo.OutcomeOK, Text: recorded, Structured: payload}}, nil
 		}),
 	})
-	if err != nil || !slices.Equal(res.Output, []string{raw}) || string(res.Value) != "true" || res.FailedCalls != 0 {
+	if err != nil || !slices.Equal(res.Output, []string{"accepted"}) || string(res.Value) != "true" || res.FailedCalls != 0 {
+		t.Fatalf("registered command success should be preserved: %+v, %v", res, err)
+	}
+}
+
+func TestTextKeepsJSONWithoutACommandEnvelope(t *testing.T) {
+	const raw = `{"returncode":7,"timed_out":false,"output":"ready","items":[1,2]}`
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `const a = await tools.lookup({}); const b = await tools.lookup({fail: true}); text(a); text(b); return [a.ok, b.ok];`,
+		Tools:  []poo.ToolInfo{{Name: "lookup"}},
+		Nested: nested(func(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+			outcome := poo.OutcomeOK
+			if strings.Contains(string(calls[0].Arguments), "fail") {
+				outcome = poo.OutcomeError
+			}
+			return []poo.NestedResult{{Handle: "r1", Tool: "lookup", Outcome: outcome, Text: raw, Structured: json.RawMessage(raw)}}, nil
+		}),
+	})
+	if err != nil || !slices.Equal(res.Output, []string{raw, raw}) || string(res.Value) != "[true,false]" ||
+		res.FailedCalls != 1 || !slices.Equal(res.FailureSamples, []string{"r1 lookup: error"}) {
 		t.Fatalf("ordinary JSON should stay unchanged: %+v, %v", res, err)
 	}
 }

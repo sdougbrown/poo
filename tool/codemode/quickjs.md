@@ -50,9 +50,9 @@ return files.map(r => !r.ok ? r.text : r.text.split("\n")[0]);
   one returns `is_error` with `structured` containing
   `{"code":"edit_conflict"}`. Re-read the file before retrying. Poo
   does not detect shell command conflicts or roll back a batch.
-- Check `r.ok` for success. It is false for a failed call or a nonzero command exit. The run summarizes nested failures even when you print nothing.
+- Check `r.ok` for success. It is false for a failed call or a failed `bash` command, including a nonzero exit. The run summarizes nested failures even when you print nothing.
 - Use `await tools.bash({command: "git status --short"}).then(text)` to show readable output.
-- For large JSON results, slice arrays or pick object fields before calling `text`.
+- For large JSON results, select the data you need. Return it as JSON or pass its `JSON.stringify` output to `text`.
 - `print(value)` keeps a line. `return value` reports a JSON value.
 - A bash payload holds the command's stdout in `output`. When the
   output is too long to show whole, `output_head` and `output_tail`

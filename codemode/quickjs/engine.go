@@ -318,6 +318,8 @@ const wrapper = `((NAMES) => async (source) => {
     return runBatch(raw, false)[0];
   };
   const print = (value) => { if (active) log(stringify(value)); };
+  const commandFields = new Set(["returncode", "timed_out", "signal", "output", "output_head", "output_tail",
+    "stderr", "stderr_head", "stderr_tail", "elided_chars", "hint", "truncated"]);
   const text = (value) => {
     const show = (line) => print(line.replaceAll("\0", "\\0"));
     if (typeof value === "string") return show(value);
@@ -333,14 +335,17 @@ const wrapper = `((NAMES) => async (source) => {
       return show(value.text);
     }
     if (typeof s?.timed_out !== "boolean" || (s.returncode !== null && !Number.isInteger(s.returncode)) ||
-        ![s.output, s.output_head, s.output_tail].some((part) => typeof part === "string")) return show(value.text);
+        ![s.output, s.output_head, s.output_tail].some((part) => typeof part === "string") ||
+        Object.keys(s).some((key) => !commandFields.has(key))) return show(value.text);
     const lines = [];
     const notice = (message) => lines.push("[" + value.tool + " " + message + "]");
-    if (s.timed_out) notice("timed out");
-    else if (typeof s.signal === "string" && s.signal) notice("terminated by signal");
-    else if (s.returncode === null) notice("no exit status (killed)");
-    else if (s.returncode !== 0) notice("exit " + s.returncode);
-    else if (!value.ok) return show(value.text);
+    if (!value.ok) {
+      if (s.timed_out) notice("timed out");
+      else if (typeof s.signal === "string" && s.signal) notice("terminated by signal");
+      else if (s.returncode === null) notice("no exit status (killed)");
+      else if (s.returncode !== 0) notice("exit " + s.returncode);
+      else return show(value.text);
+    }
     if (s.truncated) notice("output truncated");
     if (s.elided_chars) notice("elided " + s.elided_chars + " characters");
     if (s.hint) lines.push(s.hint);

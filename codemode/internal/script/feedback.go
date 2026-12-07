@@ -1,6 +1,7 @@
 package script
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 
@@ -25,7 +26,7 @@ func (f *Feedback) Record(r poo.NestedResult) bool {
 }
 
 func failure(r poo.NestedResult) string {
-	if r.Outcome == poo.OutcomeOK || r.Outcome == poo.OutcomeError {
+	if r.Outcome == poo.OutcomeError || (r.Outcome == poo.OutcomeOK && (r.IsError || r.Tool == "bash")) {
 		var status struct {
 			Returncode json.RawMessage `json:"returncode"`
 			TimedOut   *bool           `json:"timed_out"`
@@ -33,9 +34,17 @@ func failure(r poo.NestedResult) string {
 			Output     *string         `json:"output"`
 			OutputHead *string         `json:"output_head"`
 			OutputTail *string         `json:"output_tail"`
+			Stderr     *string         `json:"stderr"`
+			StderrHead *string         `json:"stderr_head"`
+			StderrTail *string         `json:"stderr_tail"`
+			Elided     *int            `json:"elided_chars"`
+			Hint       *string         `json:"hint"`
+			Truncated  *bool           `json:"truncated"`
 		}
+		dec := json.NewDecoder(bytes.NewReader(r.Structured))
+		dec.DisallowUnknownFields()
 		var code *int
-		if json.Unmarshal(r.Structured, &status) == nil && status.TimedOut != nil &&
+		if json.Valid(r.Structured) && dec.Decode(&status) == nil && status.TimedOut != nil &&
 			(status.Output != nil || status.OutputHead != nil || status.OutputTail != nil) &&
 			json.Unmarshal(status.Returncode, &code) == nil {
 			switch {
