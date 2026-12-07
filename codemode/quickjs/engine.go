@@ -318,8 +318,12 @@ const wrapper = `((NAMES) => async (source) => {
     return runBatch(raw, false)[0];
   };
   const print = (value) => { if (active) log(stringify(value)); };
-  const commandFields = new Set(["returncode", "timed_out", "signal", "output", "output_head", "output_tail",
-    "stderr", "stderr_head", "stderr_tail", "elided_chars", "hint", "truncated"]);
+  const commandFields = new Map([
+    ["returncode", Number.isInteger], ["elided_chars", Number.isInteger],
+    ["timed_out", (v) => typeof v === "boolean"], ["truncated", (v) => typeof v === "boolean"],
+    ...["signal", "output", "output_head", "output_tail", "stderr", "stderr_head", "stderr_tail", "hint"]
+      .map((field) => [field, (v) => typeof v === "string"]),
+  ]);
   const text = (value) => {
     const show = (line) => print(line.replaceAll("\0", "\\0"));
     if (typeof value === "string") return show(value);
@@ -336,7 +340,7 @@ const wrapper = `((NAMES) => async (source) => {
     }
     if (typeof s?.timed_out !== "boolean" || (s.returncode !== null && !Number.isInteger(s.returncode)) ||
         ![s.output, s.output_head, s.output_tail].some((part) => typeof part === "string") ||
-        Object.keys(s).some((key) => !commandFields.has(key))) return show(value.text);
+        Object.entries(s).some(([key, v]) => !commandFields.has(key) || (v !== null && !commandFields.get(key)(v)))) return show(value.text);
     const lines = [];
     const notice = (message) => lines.push("[" + value.tool + " " + message + "]");
     if (!value.ok) {

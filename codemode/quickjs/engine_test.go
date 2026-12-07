@@ -157,20 +157,24 @@ func TestRegisteredCommandCanSucceedWithNonzeroExit(t *testing.T) {
 }
 
 func TestTextKeepsJSONWithoutACommandEnvelope(t *testing.T) {
-	const raw = `{"returncode":7,"timed_out":false,"output":"ready","items":[1,2]}`
+	const extra = `{"returncode":7,"timed_out":false,"output":"ready","items":[1,2]}`
+	const malformed = `{"returncode":7,"timed_out":false,"output":"ready","stderr":{"detail":"x"}}`
 	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
-		Script: `const a = await tools.lookup({}); const b = await tools.lookup({fail: true}); text(a); text(b); return [a.ok, b.ok];`,
+		Script: `const a = await tools.lookup({}); const b = await tools.lookup({fail: true}); const c = await tools.lookup({fail: true, malformed: true}); text(a); text(b); text(c); return [a.ok, b.ok, c.ok];`,
 		Tools:  []poo.ToolInfo{{Name: "lookup"}},
 		Nested: nested(func(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
-			outcome := poo.OutcomeOK
+			outcome, raw := poo.OutcomeOK, extra
 			if strings.Contains(string(calls[0].Arguments), "fail") {
 				outcome = poo.OutcomeError
+			}
+			if strings.Contains(string(calls[0].Arguments), "malformed") {
+				raw = malformed
 			}
 			return []poo.NestedResult{{Handle: "r1", Tool: "lookup", Outcome: outcome, Text: raw, Structured: json.RawMessage(raw)}}, nil
 		}),
 	})
-	if err != nil || !slices.Equal(res.Output, []string{raw, raw}) || string(res.Value) != "[true,false]" ||
-		res.FailedCalls != 1 || !slices.Equal(res.FailureSamples, []string{"r1 lookup: error"}) {
+	if err != nil || !slices.Equal(res.Output, []string{extra, extra, malformed}) || string(res.Value) != "[true,false,false]" ||
+		res.FailedCalls != 2 || !slices.Equal(res.FailureSamples, []string{"r1 lookup: error", "r1 lookup: error"}) {
 		t.Fatalf("ordinary JSON should stay unchanged: %+v, %v", res, err)
 	}
 }
