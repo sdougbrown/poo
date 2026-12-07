@@ -55,7 +55,12 @@ Key primitives:
   If two `poo` writes overlap on the same resolved path in one process, one returns `is_error: true` with `structured: { code: "edit_conflict" }`. `poo` does not detect shell command conflicts or roll back a batch.
 - `r.ok` is false for a failed or denied call, or for a `bash` command that exits nonzero. The raw fields are unchanged.
 - `text(result)` shows a tool result. For `bash`, it shows the output without the JSON wrapper and keeps failure and truncation notices.
-  Use `await tools.bash({ command: "git status --short" }).then(text)` or pass selected text to `text(string)`.
+  Use `await tools.bash({ command: "git status --short" }).then(text)` for a short result.
+  For large JSON results, slice arrays or pick object fields before calling `text`. If `r.structured` is an array, show its first five items:
+
+  ```js
+  text(JSON.stringify(r.structured.slice(0, 5)));
+  ```
 - `print(value)` appends a line to the script's output; `return value` returns a JSON value.
 - Batches run in submission order, with at most 16 calls per batch.
 
