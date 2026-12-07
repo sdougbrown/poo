@@ -3,6 +3,7 @@ package codemode_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -109,6 +110,28 @@ func (feedbackNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.Nes
 		}[call.Tool]
 	}
 	return results, nil
+}
+
+type signaledNested struct{}
+
+func (signaledNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+	payload, _ := json.Marshal(map[string]any{"signal": strings.Repeat("oversized signal\n", 1000)})
+	results := make([]poo.NestedResult, len(calls))
+	for i := range results {
+		results[i] = poo.NestedResult{Handle: fmt.Sprintf("r%d", i), Tool: "bash", Outcome: poo.OutcomeError, IsError: true, Structured: payload}
+	}
+	return results, nil
+}
+
+func TestFailureSummaryKeepsOnlyBoundedDiagnostics(t *testing.T) {
+	script := `await Promise.all(Array.from({length: 7}, () => tools.bash({}))); text("kept output");`
+	res, err := toolcodemode.New(quickjs.New()).Call(t.Context(), prepare(t, script), env(signaledNested{}, poo.ToolSettings{ObservationCapChars: 500}, poo.ToolInfo{Name: "bash"}))
+	if err != nil || res.IsError || !strings.Contains(res.Text, "7 nested calls failed") || !strings.Contains(res.Text, "+2 more") || !strings.Contains(res.Text, "kept output") {
+		t.Fatalf("unexpected summary: %+v, %v", res, err)
+	}
+	if strings.Contains(res.Text, "oversized signal") || strings.Count(res.Text, "terminated by signal") != 5 {
+		t.Fatalf("summary did not bound its diagnostics: %q", res.Text)
+	}
 }
 
 func TestNestedFailuresAreVisibleWithoutPrintingTheirOutput(t *testing.T) {

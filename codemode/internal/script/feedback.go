@@ -36,7 +36,7 @@ func failure(r poo.NestedResult) string {
 			case status.TimedOut:
 				return "timed out"
 			case status.Signal != "":
-				return "terminated by " + status.Signal
+				return "terminated by signal"
 			case status.ExitCode != nil && *status.ExitCode != 0:
 				return fmt.Sprintf("exit %d", *status.ExitCode)
 			}
