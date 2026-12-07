@@ -40,6 +40,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(limits.TimeoutS)*time.Second)
 	defer cancel()
 	var output script.Output
+	var feedback script.Feedback
 	// qjs panics when a WASM call traps, including after wazero closes a
 	// cancelled guest. The trap itself stays out of the reported error: a
 	// qjs panic embeds the host's Go stack, which the model must not see.
@@ -48,6 +49,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 		trap := recover()
 		cause := runCtx.Err()
 		result.Output, result.Truncated = output.Lines, output.Truncated
+		result.FailedCalls, result.FailureSamples = feedback.Count, feedback.Samples
 		switch {
 		case err != nil:
 		case trap == nil:
@@ -91,7 +93,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 			return nil, fmt.Errorf("asked for %d calls and got %d results", len(calls), len(results))
 		}
 		result.Calls += len(results)
-		data, err := encodeResults(results)
+		data, err := encodeResults(results, &feedback)
 		if err != nil {
 			return nil, err
 		}
@@ -205,7 +207,7 @@ const wrapper = `((NAMES) => async (source) => {
     "gc", "eval"]) {
     if (!delete globalThis[name]) throw new Error("could not remove " + name);
   }
-  const encode = JSON.stringify, decode = JSON.parse, text = String, ToolPromise = Promise;
+  const encode = JSON.stringify, decode = JSON.parse, stringify = String, ToolPromise = Promise;
   const all = ToolPromise.all.bind(ToolPromise), rejected = ToolPromise.reject.bind(ToolPromise);
   const observe = Function.prototype.call.bind(ToolPromise.prototype.then);
   const isArray = Array.isArray, prototypeOf = Object.getPrototypeOf;
@@ -315,12 +317,33 @@ const wrapper = `((NAMES) => async (source) => {
     if (pending) flush();
     return runBatch(raw, false)[0];
   };
-  const print = (value) => { if (active) log(text(value)); };
+  const print = (value) => { if (active) log(stringify(value)); };
+  const text = (value) => {
+    if (typeof value === "string") return print(value);
+    if (typeof value?.text !== "string") throw new TypeError("text expects a string or tool result");
+    const s = value.structured;
+    if (value.tool !== "bash" || (value.outcome !== "ok" && value.outcome !== "error") ||
+        typeof s?.timed_out !== "boolean") return print(value.text);
+    const lines = [];
+    if (s.timed_out) lines.push("[bash timed out]");
+    else if (s.signal) lines.push("[bash terminated by " + s.signal + "]");
+    else if (typeof s.returncode === "number" && s.returncode !== 0) lines.push("[bash exit " + s.returncode + "]");
+    else if (!value.ok) return print(value.text);
+    if (s.truncated) lines.push("[bash output truncated]");
+    if (s.elided_chars) lines.push("[bash elided " + s.elided_chars + " characters]");
+    if (s.hint) lines.push(s.hint);
+    const stream = (key) => s[key] ?? (s[key + "_head"] ?? "") +
+      (s[key + "_tail"] === undefined ? "" : "\n…\n" + s[key + "_tail"]);
+    const out = stream("output"), err = stream("stderr");
+    if (out) lines.push(out);
+    if (err) lines.push("[stderr]\n" + err);
+    if (lines.length) print(lines.join("\n"));
+  };
   const compile = asyncPrototype.constructor;
-  const program = compile("call", "parallel", "print", "tools", '"use strict";\n' + source);
+  const program = compile("call", "parallel", "print", "text", "tools", '"use strict";\n' + source);
   active = true;
   try {
-    const value = await program(call, parallel, print, named);
+    const value = await program(call, parallel, print, text, named);
     active = false;
     // A script that returns nothing is a clean no-value result, like a
     // Starlark script that never exits: undefined passes to the host.
@@ -368,13 +391,14 @@ func decodeBatch(raw string) ([]poo.NestedCall, error) {
 	return calls, nil
 }
 
-func encodeResults(results []poo.NestedResult) ([]byte, error) {
+func encodeResults(results []poo.NestedResult, feedback *script.Feedback) ([]byte, error) {
 	type toolResult struct {
 		Handle     string          `json:"handle"`
 		Tool       string          `json:"tool"`
 		Outcome    string          `json:"outcome"`
 		Text       string          `json:"text"`
 		IsError    bool            `json:"is_error"`
+		OK         bool            `json:"ok"`
 		Structured json.RawMessage `json:"structured"`
 	}
 	values := make([]toolResult, len(results))
@@ -387,7 +411,7 @@ func encodeResults(results []poo.NestedResult) ([]byte, error) {
 			encoded, _ := json.Marshal(string(structured))
 			structured = encoded
 		}
-		values[i] = toolResult{Handle: r.Handle, Tool: r.Tool, Outcome: string(r.Outcome), Text: r.Text, IsError: r.IsError, Structured: structured}
+		values[i] = toolResult{Handle: r.Handle, Tool: r.Tool, Outcome: string(r.Outcome), Text: r.Text, IsError: r.IsError, OK: feedback.Record(r), Structured: structured}
 	}
 	return json.Marshal(values)
 }

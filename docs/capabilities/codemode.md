@@ -5,7 +5,7 @@ description: Execute model-written QuickJS or Starlark scripts through poo's nes
 
 # Codemode
 
-Codemode lets the model write a short script to orchestrate tool calls instead of issuing them one turn at a time. Intermediate tool outputs stay inside the script, and only what the script prints and returns enters the conversation context.
+Codemode lets the model write a short script to orchestrate tool calls instead of issuing them one turn at a time. Intermediate tool outputs stay inside the script. The model sees the script’s output, return value, and a summary of nested failures.
 
 In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s nested-call seam (`poo.NestedCaller`). Every tool call a script makes passes through the same permission engine and session log as a direct call from the model. The doom loop counts only the calls the model makes.
 
@@ -14,11 +14,11 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 1. The model invokes the `codemode` tool with a `script` argument.
 2. `poo` runs the script inside a sandboxed engine (`poo/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
 3. Each tool call the script makes is dispatched through `poo.NestedCaller`:
-   - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`) rather than crashing the run.
+   - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.
    - **Doom-loop detection:** A script's calls do not count toward the session's doom-loop thresholds; a runaway script is bounded by its own `exec_steps` and timeout instead.
    - **Session logging:** Each nested call is recorded in the [session log](/reference/session-log-v0) with mode `"nested"` and the parent `codemode` call's handle.
    - **Single-level nesting:** A script cannot invoke `codemode` itself.
-4. Nested tool calls keep up to 1,000,000 characters of output internally so the script can filter or summarize large results. Only the script's printed lines and final return value are sent back to the model, bounded by `output_cap_chars` and the session's observation cap.
+4. Nested tool calls keep up to 1,000,000 characters of output internally so the script can filter or summarize large results. The result lists the total number of failures and up to five handles with reasons. This summary does not include the tools’ output or make the script fail. The script’s displayed output remains subject to `output_cap_chars` and the session’s observation cap.
 5. If a script fails or times out partway through, `poo` still reports the call count and prior printed output. The model can then see what already ran.
 
 ## Engines
@@ -36,12 +36,12 @@ const files = await Promise.all([
   tools.read({ path: "README.md" }),
   tools.read({ path: "go.mod" }),
 ]);
-return files.map((r) => (r.is_error ? r.text : r.text.split("\n")[0]));
+return files.map((r) => (!r.ok ? r.text : r.text.split("\n")[0]));
 ```
 
 Key primitives:
 
-- `await tools.<name>(args)` invokes a session tool and resolves to `{ handle, tool, outcome, text, is_error, structured }`. `structured` is a native JSON value (or `null` when absent; invalid JSON remains a string).
+- `await tools.<name>(args)` invokes a session tool and resolves to `{ handle, tool, outcome, text, is_error, ok, structured }`. `structured` is a native JSON value (or `null` when absent; invalid JSON remains a string).
 - `Promise.all([...])` batches calls together. A batch executes concurrently when every call in it is read-only; otherwise calls run in submission order.
 - `await parallel(() => [...])` overlaps independent calls, including writes. Tool promises must be created synchronously inside the callback and returned once each:
 
@@ -53,6 +53,9 @@ Key primitives:
   ```
 
   If two `poo` writes overlap on the same resolved path in one process, one returns `is_error: true` with `structured: { code: "edit_conflict" }`. `poo` does not detect shell command conflicts or roll back a batch.
+- `r.ok` is false for a failed or denied call, or for a `bash` command that exits nonzero. The raw fields are unchanged.
+- `text(result)` shows a tool result. For `bash`, it shows the output without the JSON wrapper and keeps failure and truncation notices.
+  Use `await tools.bash({ command: "git status --short" }).then(text)` or pass selected text to `text(string)`.
 - `print(value)` appends a line to the script's output; `return value` returns a JSON value.
 - Batches run in submission order, with at most 16 calls per batch.
 
@@ -71,7 +74,7 @@ tools:
 
 Starlark builtins:
 
-- `call(name, args)` runs one tool call and returns a dict with `handle`, `tool`, `outcome`, `text`, `is_error`, and `structured`.
+- `call(name, args)` runs one tool call and returns a dict with `handle`, `tool`, `outcome`, `text`, `is_error`, `ok`, and `structured`.
 - `gather([(name, args), ...])` runs a batch of up to 16 calls in list order (concurrently when all calls are read-only, sequentially otherwise).
 - `json.decode(text)` and `json.encode(value)` convert between JSON strings and Starlark values.
 - `print(x)` records an output line.

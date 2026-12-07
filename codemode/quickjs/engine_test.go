@@ -12,6 +12,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/codemode"
 	"github.com/sdougbrown/poo/codemode/quickjs"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 type nested func(context.Context, []poo.NestedCall) ([]poo.NestedResult, error)
@@ -83,6 +84,49 @@ return [first.tool, second.tool, second.text];
 	if len(batches) != 2 || batches[0][0].Tool != "read" || batches[1][0].Tool != "grep" ||
 		string(batches[1][0].Arguments) != `{"word":1}` {
 		t.Fatalf("nested batches = %+v", batches)
+	}
+}
+
+func TestTextShowsBashOutputAndKeepsDiagnostics(t *testing.T) {
+	seven, zero := 7, 0
+	observations := []bash.Observation{
+		{ExitCode: &zero, Output: "plain output"},
+		{ExitCode: &seven, Output: "leftxxxxright", Stderr: "oops", Cap: 8, Truncated: true},
+		{TimedOut: true, Output: "partial"},
+	}
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `
+await tools.bash({}).then(text);
+await tools.bash({}).then(text);
+await tools.bash({}).then(text);
+await tools.bash({}).then(text);
+text("selected line");`,
+		Tools: []poo.ToolInfo{{Name: "bash"}},
+		Nested: nested(func(_ context.Context, _ []poo.NestedCall) ([]poo.NestedResult, error) {
+			if len(observations) == 0 {
+				return []poo.NestedResult{{Tool: "bash", Outcome: poo.OutcomeDenied, Text: "denied by policy"}}, nil
+			}
+			o := observations[0]
+			observations = observations[1:]
+			text, payload := bash.Envelope(o)
+			outcome := poo.OutcomeOK
+			if o.TimedOut {
+				outcome = poo.OutcomeError
+			}
+			return []poo.NestedResult{{Tool: "bash", Outcome: outcome, Text: text, Structured: payload, IsError: o.TimedOut}}, nil
+		}),
+	})
+	if err != nil || len(res.Output) != 5 || res.Output[0] != "plain output" || res.Output[4] != "selected line" {
+		t.Fatalf("unexpected output: %q, %v", res.Output, err)
+	}
+	joined := strings.Join(res.Output, "\n")
+	for _, want := range []string{"[bash exit 7]", "truncated", "elided", "[stderr]\noops", "timed out", "partial", "denied by policy"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, `"returncode"`) {
+		t.Errorf("bash envelope leaked into output: %q", joined)
 	}
 }
 

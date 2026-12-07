@@ -1,8 +1,8 @@
 Codemode:
 Codemode runs a short script whose only capability is calling your other
 tools. Reach for it when a tool returns far more text than you need to
-act on. The script reads the bulk, and only what it prints and returns
-comes back. Its calls keep up to a million characters of output, far
+act on. The script reads the bulk and returns selected output with a
+failure summary. Its calls keep up to a million characters of output, far
 more than your own calls show you.
 
 It also chains calls: one call's result decides the next, without a
@@ -19,7 +19,7 @@ For a file, a URL or a command, call the tool that reaches it, such as
 `call("bash", {"command": "curl -sL URL"})`. The builtins:
 
 - `call(name, args)` runs one tool call and returns a dict with
-  `handle`, `tool`, `outcome`, `text`, `is_error` and `structured`.
+  `handle`, `tool`, `outcome`, `text`, `is_error`, `ok`, and `structured`.
   `text` starts with the handle line, `[r1 · read]`, followed by the
   tool's own text. `structured` holds the call's JSON payload: a dict
   when the payload is a JSON object, its text when it is not, or
@@ -31,6 +31,7 @@ For a file, a URL or a command, call the tool that reaches it, such as
 - `json.decode(text)` and `json.encode(value)` convert between JSON
   text and values; `json.decode` reads a `structured` payload that is
   not an object.
+- Check `r["ok"]` for success. It is false for a failed call or a nonzero `bash` exit. The run summarizes nested failures even when you print nothing.
 - `print(x)` keeps a line for the result you will see.
 - `exit(value)` ends the script with a value; the value comes back as
   JSON. A script without `exit` returns nothing but its printed lines.

@@ -54,12 +54,13 @@ func (*Engine) ScriptLanguage() string { return "starlark" }
 // nothing. Every builtin runs on the interpreter's own goroutine: the
 // seam does the fan-out, so the state needs no lock.
 type state struct {
-	nested poo.NestedCaller
-	ctx    context.Context
-	output script.Output
-	calls  int
-	exited bool
-	value  json.RawMessage
+	nested   poo.NestedCaller
+	ctx      context.Context
+	output   script.Output
+	feedback script.Feedback
+	calls    int
+	exited   bool
+	value    json.RawMessage
 }
 
 // Run executes one script.
@@ -118,10 +119,12 @@ func (e *Engine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.Ru
 	_, err = starlark.ExecFileOptions(fileOpts, thread, "script.star", opts.Script, predeclared)
 
 	result := codemode.RunResult{
-		Output:    st.output.Lines,
-		Truncated: st.output.Truncated,
-		Value:     st.value,
-		Calls:     st.calls,
+		Output:         st.output.Lines,
+		Truncated:      st.output.Truncated,
+		Value:          st.value,
+		Calls:          st.calls,
+		FailedCalls:    st.feedback.Count,
+		FailureSamples: st.feedback.Samples,
 	}
 	if st.exited {
 		return result, nil
@@ -160,7 +163,7 @@ func (st *state) call(thread *starlark.Thread, name string, value starlark.Value
 		return nil, fmt.Errorf("the %s call came back with %d results", name, len(results))
 	}
 	st.calls++
-	return nestedToStarlark(thread, results[0]), nil
+	return nestedToStarlark(thread, results[0], st.feedback.Record(results[0])), nil
 }
 
 // gatherBuiltin fans out: `gather([("read", {...}), ("grep", {...})])`.
@@ -209,7 +212,7 @@ func (st *state) gatherBuiltin(thread *starlark.Thread, b *starlark.Builtin, arg
 	st.calls += len(results)
 	values := make([]starlark.Value, len(results))
 	for i, res := range results {
-		values[i] = nestedToStarlark(thread, res)
+		values[i] = nestedToStarlark(thread, res, st.feedback.Record(res))
 	}
 	return starlark.NewList(values), nil
 }
@@ -251,8 +254,9 @@ func marshal(thread *starlark.Thread, value starlark.Value) (json.RawMessage, er
 // string otherwise, so a script reads fields directly and falls back to
 // json.decode for arrays and scalars. The engine does not make a second
 // schema round trip.
-func nestedToStarlark(thread *starlark.Thread, res poo.NestedResult) starlark.Value {
-	dict := starlark.NewDict(6)
+func nestedToStarlark(thread *starlark.Thread, res poo.NestedResult, ok bool) starlark.Value {
+	dict := starlark.NewDict(7)
+	_ = dict.SetKey(starlark.String("ok"), starlark.Bool(ok))
 	_ = dict.SetKey(starlark.String("handle"), starlark.String(res.Handle))
 	_ = dict.SetKey(starlark.String("tool"), starlark.String(res.Tool))
 	_ = dict.SetKey(starlark.String("outcome"), starlark.String(string(res.Outcome)))

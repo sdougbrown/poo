@@ -1,6 +1,6 @@
 // Package codemode implements the codemode tool: the model writes one
-// script, the script makes the tool calls, and only the script's output
-// and return value reach the model.
+// script. The script's output, return value, and a summary of nested
+// failures reach the model.
 //
 // The engine is the sandbox; the tool is the seam between the session
 // and the engine. The script's calls go through the nested-call seam,
@@ -67,12 +67,12 @@ func (t *Tool) language() string {
 func (t *Tool) Spec() poo.ToolSpec {
 	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), print(x) and exit(value)."`
 	if t.language() == "quickjs" {
-		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args). Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use print(value) to output, and return a JSON value."`
+		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args). Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
 	}
 	return poo.ToolSpec{
 		Name: "codemode",
 		Description: "Run a short script whose only capability is calling your other tools. " +
-			"Use it when one call's result decides the next call, or when many calls would flood the conversation: the script's intermediate results stay out of the context, and only what it prints and returns comes back.",
+			"Use it when one call's result decides the next call, or when many calls would flood the conversation: The script's output and a compact failure summary come back; intermediate tool results stay out of context.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -171,6 +171,17 @@ const noSeamText = "codemode runs only as a call the model makes: a script canno
 func resultText(result codemode.RunResult, err error) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "the script made %d call(s)\n", result.Calls)
+	if result.FailedCalls > 0 {
+		label := "nested calls failed"
+		if result.FailedCalls == 1 {
+			label = "nested call failed"
+		}
+		fmt.Fprintf(&b, "%d %s: %s", result.FailedCalls, label, strings.Join(result.FailureSamples, "; "))
+		if more := result.FailedCalls - len(result.FailureSamples); more > 0 {
+			fmt.Fprintf(&b, "; +%d more", more)
+		}
+		b.WriteByte('\n')
+	}
 	for _, line := range result.Output {
 		b.WriteString(line)
 		b.WriteByte('\n')

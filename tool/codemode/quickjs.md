@@ -1,7 +1,7 @@
 Codemode:
 Use codemode when one tool result decides the next call or when you need
 only a small part of a large result. Intermediate results stay out of the
-conversation. Only what you print and return comes back. A call the
+conversation. What you print and return comes back with a failure summary. A call the
 script makes keeps up to a million characters of output, far more than a
 call of your own shows you.
 
@@ -20,11 +20,11 @@ const files = await Promise.all([
   tools.read({path: "README.md"}),
   tools.read({path: "go.mod"}),
 ]);
-return files.map(r => r.is_error ? r.text : r.text.split("\n")[0]);
+return files.map(r => !r.ok ? r.text : r.text.split("\n")[0]);
 ```
 
 - `await tools.<name>(args)` returns an object with `handle`, `tool`,
-  `outcome`, `text`, `is_error`, and `structured`. The `structured`
+  `outcome`, `text`, `is_error`, `ok`, and `structured`. The `structured`
   payload is a native JSON value, or `null` when absent. Invalid JSON
   stays a string. A refused or failed tool call comes back as data in
   `outcome`.
@@ -50,6 +50,8 @@ return files.map(r => r.is_error ? r.text : r.text.split("\n")[0]);
   one returns `is_error` with `structured` containing
   `{"code":"edit_conflict"}`. Re-read the file before retrying. Poo
   does not detect shell command conflicts or roll back a batch.
+- Check `r.ok` for success. It is false for a failed call or a nonzero `bash` exit. The run summarizes nested failures even when you print nothing.
+- Use `await tools.bash({command: "git status --short"}).then(text)` to show readable output. Use `text(string)` to show only what you selected.
 - `print(value)` keeps a line. `return value` reports a JSON value.
 - A bash payload holds the command's stdout in `output`. When the
   output is too long to show whole, `output_head` and `output_tail`

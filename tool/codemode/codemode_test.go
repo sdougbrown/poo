@@ -97,6 +97,47 @@ func TestTheToolRunsTheScriptOnItsEngine(t *testing.T) {
 	}
 }
 
+type feedbackNested struct{}
+
+func (feedbackNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+	results := make([]poo.NestedResult, len(calls))
+	for i, call := range calls {
+		results[i] = map[string]poo.NestedResult{
+			"read": {Handle: "r8", Tool: "read", Outcome: poo.OutcomeOK, Text: "unprinted success"},
+			"edit": {Handle: "r9", Tool: "edit", Outcome: poo.OutcomeDenied, Text: "unprinted denial"},
+			"bash": {Handle: "r10", Tool: "bash", Outcome: poo.OutcomeOK, Text: "unprinted command output", Structured: json.RawMessage(`{"returncode":7,"timed_out":false,"output":"body"}`)},
+		}[call.Tool]
+	}
+	return results, nil
+}
+
+func TestNestedFailuresAreVisibleWithoutPrintingTheirOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		engine codemode.Engine
+		script string
+	}{
+		{"quickjs", quickjs.New(), `const r = await Promise.all([tools.read({}), tools.edit({}), tools.bash({})]); return r.map(x => x.ok);`},
+		{"starlark", starlark.New(), `exit([r["ok"] for r in gather([("read", {}), ("edit", {}), ("bash", {})])])`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := toolcodemode.New(tc.engine).Call(t.Context(), prepare(t, tc.script), env(feedbackNested{}, poo.ToolSettings{},
+				poo.ToolInfo{Name: "read"}, poo.ToolInfo{Name: "edit"}, poo.ToolInfo{Name: "bash"}))
+			if err != nil || res.IsError {
+				t.Fatalf("a nested failure should not fail the script: %+v, %v", res, err)
+			}
+			for _, want := range []string{"2 nested calls failed", "r9 edit: denied", "r10 bash: exit 7", "[true,false,false]"} {
+				if !strings.Contains(res.Text, want) {
+					t.Errorf("missing %q in %q", want, res.Text)
+				}
+			}
+			if strings.Contains(res.Text, "unprinted") || strings.Contains(res.Text, "r8") {
+				t.Errorf("the summary includes intermediate output: %q", res.Text)
+			}
+		})
+	}
+}
+
 // TestTheToolLimitsComeFromTheSettings covers the settings: an unset
 // limit takes the session's, and the tool's own wins over both.
 func TestTheToolLimitsComeFromTheSettings(t *testing.T) {

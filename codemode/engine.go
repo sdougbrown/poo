@@ -4,8 +4,8 @@
 // calling the session's tools. The nested-call seam (poo.NestedCaller)
 // makes the calls, so the permission engine and the doom loop judge
 // every one of them, and the script's intermediate results never enter
-// the model's history: only the script's output and its return value
-// come back.
+// the model's history. The engine reports the script's output, return
+// value, and a summary of nested failures.
 //
 // An engine is linked by the binary that wants it, like a tool or an
 // executor is: what the binary leaves out is not reachable at runtime.
@@ -71,4 +71,8 @@ type RunResult struct {
 	Value json.RawMessage
 	// Calls is how many tool calls the script made.
 	Calls int
+	// FailedCalls counts nested failures, including those the script handled.
+	FailedCalls int
+	// FailureSamples lists the first failures without their tool output.
+	FailureSamples []string
 }
