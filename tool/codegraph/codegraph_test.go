@@ -139,7 +139,7 @@ func TestCodegraphBrowseDirectory(t *testing.T) {
 
 	source(t, dir, "exact.go", "package app\nfunc tui() {}\n")
 	got = query(t, env, `{"verb":"defs","symbol":"tui"}`)
-	if got.IsError || !strings.Contains(got.Text, "func tui") || strings.Contains(got.Text, "func Draw") {
+	if got.IsError || !strings.Contains(got.Text, "func tui") || strings.Contains(got.Text, `"path":"tui"`) {
 		t.Fatalf("exact lookup did not take precedence: %q", got.Text)
 	}
 }
