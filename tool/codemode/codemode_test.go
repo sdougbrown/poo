@@ -3,6 +3,7 @@ package codemode_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -94,6 +95,69 @@ func TestTheToolRunsTheScriptOnItsEngine(t *testing.T) {
 	}
 	if len(engine.opts.Tools) != 1 || engine.opts.Tools[0].Name != "read" {
 		t.Errorf("the engine got the tools %+v, want the session's read tool", engine.opts.Tools)
+	}
+}
+
+type feedbackNested struct{}
+
+func (feedbackNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+	results := make([]poo.NestedResult, len(calls))
+	for i, call := range calls {
+		results[i] = map[string]poo.NestedResult{
+			"read": {Handle: "r8", Tool: "read", Outcome: poo.OutcomeOK, Text: "unprinted success"},
+			"edit": {Handle: "r9", Tool: "edit", Outcome: poo.OutcomeDenied, Text: "unprinted denial"},
+			"bash": {Handle: "r10", Tool: "bash", Outcome: poo.OutcomeOK, Text: "unprinted command output", Structured: json.RawMessage(`{"returncode":7,"timed_out":false,"output":"body"}`)},
+		}[call.Tool]
+	}
+	return results, nil
+}
+
+type signaledNested struct{}
+
+func (signaledNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+	payload, _ := json.Marshal(map[string]any{"returncode": nil, "timed_out": false, "output": "", "signal": strings.Repeat("oversized signal\n", 1000)})
+	results := make([]poo.NestedResult, len(calls))
+	for i := range results {
+		results[i] = poo.NestedResult{Handle: fmt.Sprintf("r%d", i), Tool: "bash", Outcome: poo.OutcomeError, IsError: true, Structured: payload}
+	}
+	return results, nil
+}
+
+func TestFailureSummaryKeepsOnlyBoundedDiagnostics(t *testing.T) {
+	script := `await Promise.all(Array.from({length: 7}, () => tools.bash({}))); text("kept output");`
+	res, err := toolcodemode.New(quickjs.New()).Call(t.Context(), prepare(t, script), env(signaledNested{}, poo.ToolSettings{ObservationCapChars: 500}, poo.ToolInfo{Name: "bash"}))
+	if err != nil || res.IsError || !strings.Contains(res.Text, "7 nested calls failed") || !strings.Contains(res.Text, "+2 more") || !strings.Contains(res.Text, "kept output") {
+		t.Fatalf("unexpected summary: %+v, %v", res, err)
+	}
+	if strings.Contains(res.Text, "oversized signal") || strings.Count(res.Text, "terminated by signal") != 5 {
+		t.Fatalf("summary did not bound its diagnostics: %q", res.Text)
+	}
+}
+
+func TestNestedFailuresAreVisibleWithoutPrintingTheirOutput(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		engine codemode.Engine
+		script string
+	}{
+		{"quickjs", quickjs.New(), `const r = await Promise.all([tools.read({}), tools.edit({}), tools.bash({})]); return r.map(x => x.ok);`},
+		{"starlark", starlark.New(), `exit([r["ok"] for r in gather([("read", {}), ("edit", {}), ("bash", {})])])`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := toolcodemode.New(tc.engine).Call(t.Context(), prepare(t, tc.script), env(feedbackNested{}, poo.ToolSettings{},
+				poo.ToolInfo{Name: "read"}, poo.ToolInfo{Name: "edit"}, poo.ToolInfo{Name: "bash"}))
+			if err != nil || res.IsError {
+				t.Fatalf("a nested failure should not fail the script: %+v, %v", res, err)
+			}
+			for _, want := range []string{"2 nested calls failed", "r9 edit: denied", "r10 bash: exit 7", "[true,false,false]"} {
+				if !strings.Contains(res.Text, want) {
+					t.Errorf("missing %q in %q", want, res.Text)
+				}
+			}
+			if strings.Contains(res.Text, "unprinted") || strings.Contains(res.Text, "r8") {
+				t.Errorf("the summary includes intermediate output: %q", res.Text)
+			}
+		})
 	}
 }
 

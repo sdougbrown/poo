@@ -40,6 +40,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 	runCtx, cancel := context.WithTimeout(ctx, time.Duration(limits.TimeoutS)*time.Second)
 	defer cancel()
 	var output script.Output
+	var feedback script.Feedback
 	// qjs panics when a WASM call traps, including after wazero closes a
 	// cancelled guest. The trap itself stays out of the reported error: a
 	// qjs panic embeds the host's Go stack, which the model must not see.
@@ -48,6 +49,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 		trap := recover()
 		cause := runCtx.Err()
 		result.Output, result.Truncated = output.Lines, output.Truncated
+		result.FailedCalls, result.FailureSamples = feedback.Count, feedback.Samples
 		switch {
 		case err != nil:
 		case trap == nil:
@@ -91,7 +93,7 @@ func (*Engine) Run(ctx context.Context, opts codemode.RunOptions) (result codemo
 			return nil, fmt.Errorf("asked for %d calls and got %d results", len(calls), len(results))
 		}
 		result.Calls += len(results)
-		data, err := encodeResults(results)
+		data, err := encodeResults(results, &feedback)
 		if err != nil {
 			return nil, err
 		}
@@ -205,7 +207,7 @@ const wrapper = `((NAMES) => async (source) => {
     "gc", "eval"]) {
     if (!delete globalThis[name]) throw new Error("could not remove " + name);
   }
-  const encode = JSON.stringify, decode = JSON.parse, text = String, ToolPromise = Promise;
+  const encode = JSON.stringify, decode = JSON.parse, stringify = String, ToolPromise = Promise;
   const all = ToolPromise.all.bind(ToolPromise), rejected = ToolPromise.reject.bind(ToolPromise);
   const observe = Function.prototype.call.bind(ToolPromise.prototype.then);
   const isArray = Array.isArray, prototypeOf = Object.getPrototypeOf;
@@ -315,12 +317,55 @@ const wrapper = `((NAMES) => async (source) => {
     if (pending) flush();
     return runBatch(raw, false)[0];
   };
-  const print = (value) => { if (active) log(text(value)); };
+  const print = (value) => { if (active) log(stringify(value)); };
+  const commandFields = new Map([
+    ["returncode", Number.isInteger], ["elided_chars", Number.isInteger],
+    ["timed_out", (v) => typeof v === "boolean"], ["truncated", (v) => typeof v === "boolean"],
+    ...["signal", "output", "output_head", "output_tail", "stderr", "stderr_head", "stderr_tail", "hint"]
+      .map((field) => [field, (v) => typeof v === "string"]),
+  ]);
+  const text = (value) => {
+    const show = (line) => print(line.replaceAll("\0", "\\0"));
+    if (typeof value === "string") return show(value);
+    if (typeof value?.text !== "string") throw new TypeError("text expects a string or tool result");
+    if (value.outcome !== "ok" && value.outcome !== "error") return show(value.text);
+    const header = "[" + value.handle + " · " + value.tool + "]\n";
+    const recorded = value.text.startsWith(header) ? value.text.slice(header.length) : value.text;
+    const newline = recorded.indexOf("\n");
+    let s;
+    try {
+      s = decode(newline === -1 ? recorded : recorded.slice(0, newline));
+    } catch (_) {
+      return show(value.text);
+    }
+    if (typeof s?.timed_out !== "boolean" || (s.returncode !== null && !Number.isInteger(s.returncode)) ||
+        ![s.output, s.output_head, s.output_tail].some((part) => typeof part === "string") ||
+        Object.entries(s).some(([key, v]) => !commandFields.has(key) || (v !== null && !commandFields.get(key)(v)))) return show(value.text);
+    const lines = [];
+    const notice = (message) => lines.push("[" + value.tool + " " + message + "]");
+    if (!value.ok) {
+      if (s.timed_out) notice("timed out");
+      else if (typeof s.signal === "string" && s.signal) notice("terminated by signal");
+      else if (s.returncode === null) notice("no exit status (killed)");
+      else if (s.returncode !== 0) notice("exit " + s.returncode);
+      else return show(value.text);
+    }
+    if (s.truncated) notice("output truncated");
+    if (s.elided_chars) notice("elided " + s.elided_chars + " characters");
+    if (s.hint) lines.push(s.hint);
+    const stream = (key) => s[key] ?? (s[key + "_head"] ?? "") +
+      (s[key + "_tail"] === undefined ? "" : "\n…\n" + s[key + "_tail"]);
+    const out = stream("output"), err = stream("stderr");
+    if (out) lines.push(out);
+    if (err) lines.push("[stderr]\n" + err);
+    if (newline !== -1) lines.push(recorded.slice(newline + 1));
+    if (lines.length) show(lines.join("\n"));
+  };
   const compile = asyncPrototype.constructor;
-  const program = compile("call", "parallel", "print", "tools", '"use strict";\n' + source);
+  const program = compile("call", "parallel", "print", "text", "tools", '"use strict";\n' + source);
   active = true;
   try {
-    const value = await program(call, parallel, print, named);
+    const value = await program(call, parallel, print, text, named);
     active = false;
     // A script that returns nothing is a clean no-value result, like a
     // Starlark script that never exits: undefined passes to the host.
@@ -368,13 +413,14 @@ func decodeBatch(raw string) ([]poo.NestedCall, error) {
 	return calls, nil
 }
 
-func encodeResults(results []poo.NestedResult) ([]byte, error) {
+func encodeResults(results []poo.NestedResult, feedback *script.Feedback) ([]byte, error) {
 	type toolResult struct {
 		Handle     string          `json:"handle"`
 		Tool       string          `json:"tool"`
 		Outcome    string          `json:"outcome"`
 		Text       string          `json:"text"`
 		IsError    bool            `json:"is_error"`
+		OK         bool            `json:"ok"`
 		Structured json.RawMessage `json:"structured"`
 	}
 	values := make([]toolResult, len(results))
@@ -387,7 +433,7 @@ func encodeResults(results []poo.NestedResult) ([]byte, error) {
 			encoded, _ := json.Marshal(string(structured))
 			structured = encoded
 		}
-		values[i] = toolResult{Handle: r.Handle, Tool: r.Tool, Outcome: string(r.Outcome), Text: r.Text, IsError: r.IsError, Structured: structured}
+		values[i] = toolResult{Handle: r.Handle, Tool: r.Tool, Outcome: string(r.Outcome), Text: r.Text, IsError: r.IsError, OK: feedback.Record(r), Structured: structured}
 	}
 	return json.Marshal(values)
 }

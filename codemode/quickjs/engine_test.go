@@ -12,6 +12,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/codemode"
 	"github.com/sdougbrown/poo/codemode/quickjs"
+	"github.com/sdougbrown/poo/tool/bash"
 )
 
 type nested func(context.Context, []poo.NestedCall) ([]poo.NestedResult, error)
@@ -83,6 +84,98 @@ return [first.tool, second.tool, second.text];
 	if len(batches) != 2 || batches[0][0].Tool != "read" || batches[1][0].Tool != "grep" ||
 		string(batches[1][0].Arguments) != `{"word":1}` {
 		t.Fatalf("nested batches = %+v", batches)
+	}
+}
+
+func TestTextShowsBashOutputAndKeepsDiagnostics(t *testing.T) {
+	seven, zero := 7, 0
+	observations := []bash.Observation{
+		{ExitCode: &zero, Output: "left\x00right", Stderr: "stderr remains"},
+		{ExitCode: &seven, Output: "leftxxxxright", Stderr: "oops", Cap: 8, Truncated: true},
+		{TimedOut: true, Output: "partial"},
+		{Signal: "SIGTERM", Output: "interrupted"},
+	}
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `
+await tools.bash({}).then(text);
+await tools.registered({}).then(text);
+await tools.bash({}).then(text);
+await tools.bash({}).then(text);
+await tools.bash({}).then(text);
+text("selected line");`,
+		Tools: []poo.ToolInfo{{Name: "bash"}, {Name: "registered"}},
+		Nested: nested(func(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+			if len(observations) == 0 {
+				return []poo.NestedResult{{Tool: "bash", Outcome: poo.OutcomeDenied, Text: "denied by policy"}}, nil
+			}
+			o := observations[0]
+			observations = observations[1:]
+			text, payload := bash.Envelope(o)
+			outcome := poo.OutcomeOK
+			if o.ExitCode == nil || calls[0].Tool == "registered" {
+				outcome = poo.OutcomeError
+			}
+			if o.TimedOut {
+				text += "\nnotice from an after-tool hook"
+			}
+			tool := calls[0].Tool
+			return []poo.NestedResult{{Handle: "r2", Tool: tool, Outcome: outcome, Text: poo.HandleLine("r2", tool) + "\n" + text, Structured: payload, IsError: outcome == poo.OutcomeError}}, nil
+		}),
+	})
+	if err != nil || len(res.Output) != 6 || res.Output[0] != "left\\0right\n[stderr]\nstderr remains" || res.Output[5] != "selected line" {
+		t.Fatalf("unexpected output: %q, %v", res.Output, err)
+	}
+	for i, cause := range []string{"exit 7", "timed out", "terminated by signal"} {
+		if len(res.FailureSamples) != 4 || !strings.HasSuffix(res.FailureSamples[i], ": "+cause) || !strings.Contains(res.Output[i+1], " "+cause+"]") {
+			t.Errorf("cause %q: printed %q, summary %q", cause, res.Output[i+1], res.FailureSamples)
+		}
+	}
+	joined := strings.Join(res.Output, "\n")
+	for _, want := range []string{"[registered exit 7]", "truncated", "elided", "[stderr]\noops", "timed out", "partial", "notice from an after-tool hook", "denied by policy"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing %q in %q", want, joined)
+		}
+	}
+	if strings.Contains(joined, `"returncode"`) {
+		t.Errorf("bash envelope leaked into output: %q", joined)
+	}
+}
+
+func TestRegisteredCommandCanSucceedWithNonzeroExit(t *testing.T) {
+	code := 3
+	recorded, payload := bash.Envelope(bash.Observation{ExitCode: &code, Output: "accepted"})
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `const r = await tools.registered({}); text(r); return r.ok;`,
+		Tools:  []poo.ToolInfo{{Name: "registered"}},
+		Nested: nested(func(_ context.Context, _ []poo.NestedCall) ([]poo.NestedResult, error) {
+			return []poo.NestedResult{{Tool: "registered", Outcome: poo.OutcomeOK, Text: recorded, Structured: payload}}, nil
+		}),
+	})
+	if err != nil || !slices.Equal(res.Output, []string{"accepted"}) || string(res.Value) != "true" || res.FailedCalls != 0 {
+		t.Fatalf("registered command success should be preserved: %+v, %v", res, err)
+	}
+}
+
+func TestTextKeepsJSONWithoutACommandEnvelope(t *testing.T) {
+	const extra = `{"returncode":7,"timed_out":false,"output":"ready","items":[1,2]}`
+	const malformed = `{"returncode":7,"timed_out":false,"output":"ready","stderr":{"detail":"x"}}`
+	res, err := quickjs.New().Run(t.Context(), codemode.RunOptions{
+		Script: `const a = await tools.lookup({}); const b = await tools.lookup({fail: true}); const c = await tools.lookup({fail: true, malformed: true}); text(a); text(b); text(c); return [a.ok, b.ok, c.ok];`,
+		Tools:  []poo.ToolInfo{{Name: "lookup"}},
+		Nested: nested(func(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+			outcome, raw := poo.OutcomeOK, extra
+			if strings.Contains(string(calls[0].Arguments), "fail") {
+				outcome = poo.OutcomeError
+			}
+			if strings.Contains(string(calls[0].Arguments), "malformed") {
+				raw = malformed
+			}
+			return []poo.NestedResult{{Handle: "r1", Tool: "lookup", Outcome: outcome, Text: raw, Structured: json.RawMessage(raw)}}, nil
+		}),
+	})
+	if err != nil || !slices.Equal(res.Output, []string{extra, extra, malformed}) || string(res.Value) != "[true,false,false]" ||
+		res.FailedCalls != 2 || !slices.Equal(res.FailureSamples, []string{"r1 lookup: error", "r1 lookup: error"}) {
+		t.Fatalf("ordinary JSON should stay unchanged: %+v, %v", res, err)
 	}
 }
 
