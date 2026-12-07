@@ -33,8 +33,8 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 
 | Key | Behavior |
 |---|---|
-| `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. |
-| `Esc` | Close the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
+| `Enter` | Submit the draft. An idle session takes it as a prompt, and a run under way takes it as a steer. With the [slash popup](#slash-commands) open, complete the selected name first. |
+| `Esc` | Close the slash popup, or the open form, palette or jobs panel. Cancel the run when one is active and none of them is open. |
 | `Ctrl-J` | Insert a newline into the draft without submitting. |
 | `Shift-Tab` | Cycle the chat model's reasoning level between runs. A notice explains when the model has no levels to cycle. |
 | `Ctrl-P` | Open the command palette. |
@@ -55,7 +55,11 @@ Bracketed paste inserts a single line literally. A multiline paste appears inlin
 
 ## Slash commands
 
-Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). The TUI shows a notice for an unknown slash command instead of sending it to the model. `/less` is available only in the REPL.
+Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL.
+
+A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`. A draft that does not start with `/` never opens the popup.
+
+A `/` line that names a skill invokes it: the session hands the model the skill's guidance. A line that names neither a command nor a skill reaches the model as you typed it.
 
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 

@@ -113,6 +113,9 @@ type model struct {
 	asks []client.Ask
 	// palette is the command palette's state.
 	palette paletteOverlay
+	// skills are the session's skills a "/" line invokes by name: the slash
+	// popup completes against them beside the commands.
+	skills []protocol.SkillInfo
 	// form is the open form, nil when none is.
 	form *formOverlay
 	// width and height are the terminal's size.
@@ -140,6 +143,7 @@ func newModel(ctx context.Context, sess *session, term *adapter) *model {
 		engine:       intentEngine(),
 		transcript:   transcript{},
 		editor:       newEditor(),
+		skills:       sess.info.Skills,
 		spinner:      spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 		viewport:     &vp,
 		follow:       true,
@@ -362,6 +366,14 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 		if cmd, ok := m.overlayKey(scope, msg); ok {
+			return cmd
+		}
+	}
+	// The slash popup reads its keys before the editor's bindings: while it
+	// shows, esc dismisses it rather than cancelling a run, and enter
+	// completes a name it has not yet been given.
+	if scope == scopeEditor {
+		if cmd, ok := m.completionKey(msg); ok {
 			return cmd
 		}
 	}
@@ -944,7 +956,8 @@ func (m *model) render() string {
 	return strings.Join(rows, "\n")
 }
 
-// overlayLines draws the overlay on top, nil when none is open.
+// overlayLines draws the overlay on top, nil when none is open: an overlay
+// with the focus, or else the slash popup while the draft calls for it.
 func (m *model) overlayLines() []string {
 	var lines []protocol.Line
 	switch m.focus() {
@@ -955,6 +968,9 @@ func (m *model) overlayLines() []string {
 	case scopeOverlayPalette:
 		lines = m.paletteLines()
 	default:
+		lines = m.completionLines()
+	}
+	if len(lines) == 0 {
 		return nil
 	}
 	return m.renderer.slot(protocol.Slot{Lines: lines})
