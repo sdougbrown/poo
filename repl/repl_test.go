@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/reeflective/readline"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/footer"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -299,23 +300,54 @@ func (s *fakeServer) waitCancels(t *testing.T, want int) []string {
 	}
 }
 
+// statusOf builds a machine whose live state names the fill the
+// footer renders.
+func statusOf(limit int, input int) *machine {
+	tokens := input
+	state := protocol.LiveState{}
+	state.Model.ContextLimit = limit
+	state.Context.Limit = limit
+	state.Context.InputTokens = &tokens
+	l := &live{state: client.State{LiveState: state}}
+	return &machine{live: l}
+}
+
 func TestUsageUpdatesTheStatus(t *testing.T) {
-	m := &machine{status: &status{promptLimit: 262144}}
-	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "r1", "input_tokens": 12300}}, "r1", &runState{})
-	if line := m.status.line(); !strings.Contains(line, "ctx 12k/262k") {
-		t.Fatalf("the statusline lacks the run's usage: %s", line)
+	m := statusOf(262144, 12300)
+	if line := m.live.line(); !strings.Contains(line, "ctx 12k/262k") {
+		t.Fatalf("the statusline lacks the context fill: %s", line)
+	}
+}
+
+// TestTheFooterRendersTheSharedSpend covers the state's spend: the
+// shared footer's right line — the one the other doors draw — names the
+// usage and the context fill from the state the repl holds.
+func TestTheFooterRendersTheSharedSpend(t *testing.T) {
+	m := statusOf(262144, 12300)
+	m.live.state.Usage = protocol.LiveUsage{Input: 40000, Output: 2000}
+	var texts []string
+	for _, line := range footer.FooterRight(m.live.state) {
+		for _, seg := range line.Segments {
+			texts = append(texts, seg.Text)
+		}
+	}
+	joined := strings.Join(texts, " ")
+	for _, want := range []string{"↑40k ↓2.0k", "ctx 12k/262k 5%"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the shared footer's spend lacks %q:\n%s", want, joined)
+		}
 	}
 }
 
 // TestTheSettleDoesNotStealTheStatusline covers the run.settled feed:
 // the settle's usage is the run's total, the sum of every request, and
-// a statusline that read it for the snapshot would show a context
-// fuller than the window. The snapshot comes from the usage events;
-// the settle leaves it alone.
+// a footer that read it for the snapshot would show a context fuller
+// than the window. The fill comes from the context row; the settle
+// leaves it alone.
 func TestTheSettleDoesNotStealTheStatusline(t *testing.T) {
 	var out bytes.Buffer
-	m := &machine{status: &status{promptLimit: 262144}, r: newRenderer(&out)}
-	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "r1", "input_tokens": 12300}}, "r1", &runState{})
+	m := statusOf(262144, 12300)
+	m.r = newRenderer(&out)
 	m.event(protocol.Event{
 		Type: "run.settled",
 		Payload: map[string]any{"run_id": "r1", "reason": "end_turn", "turns": 2,
@@ -323,21 +355,8 @@ func TestTheSettleDoesNotStealTheStatusline(t *testing.T) {
 				"usage": map[string]any{"input_tokens": 20300, "output_tokens": 1100},
 			}},
 	}, "r1", &runState{})
-	if line := m.status.line(); !strings.Contains(line, "ctx 12k/262k") {
+	if line := m.live.line(); !strings.Contains(line, "ctx 12k/262k") {
 		t.Errorf("the statusline does not hold the last request's fill: %s", line)
-	}
-}
-
-// TestAnotherRunsUsageLeavesTheStatuslineAlone covers the filter: a
-// background job's request rides the session's own connection, and its
-// count is not the conversation's fill.
-func TestAnotherRunsUsageLeavesTheStatuslineAlone(t *testing.T) {
-	var out bytes.Buffer
-	m := &machine{status: &status{promptLimit: 262144}, r: newRenderer(&out)}
-	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "r1", "input_tokens": 12300}}, "r1", &runState{})
-	m.event(protocol.Event{Type: "usage", Payload: map[string]any{"run_id": "job-7", "input_tokens": 99000}}, "r1", &runState{})
-	if line := m.status.line(); !strings.Contains(line, "ctx 12k/262k") {
-		t.Errorf("another run's request took the statusline: %s", line)
 	}
 }
 
@@ -535,7 +554,7 @@ func TestAnAskPromptSanitizesTheTool(t *testing.T) {
 func TestAnAskSanitizesTheToolAndSummaryItShows(t *testing.T) {
 	out := &bytes.Buffer{}
 	var prompt string
-	m := &machine{r: newRenderer(out), status: newStatus("")}
+	m := &machine{r: newRenderer(out), live: &live{}}
 	in := &plainInput{write: func(s string) { prompt = s }}
 
 	m.openAsk(client.Ask{Params: protocol.AskParams{
@@ -727,7 +746,7 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 func TestALineTypedDuringARunSteersTheRun(t *testing.T) {
 	var out bytes.Buffer
 	lw := &lineWriter{lines: make(chan string, 8)}
-	m := &machine{r: newRenderer(&out), status: newStatus(""), sessionID: "s1"}
+	m := &machine{r: newRenderer(&out), live: &live{}, sessionID: "s1"}
 	server := newServerConn(t, lw)
 	m.conn = server.conn
 	m.runIDMu.Lock()
@@ -832,7 +851,7 @@ func TestALineTheDispatcherWouldRunAsAPromptSteers(t *testing.T) {
 // back, so the notice names the id the server reported.
 func TestAnUndeliveredInputTheReplNeverSentNamesItsId(t *testing.T) {
 	out := &bytes.Buffer{}
-	m := &machine{r: newRenderer(out), status: newStatus(""), sessionID: "s1"}
+	m := &machine{r: newRenderer(out), live: &live{}, sessionID: "s1"}
 	m.event(protocol.Event{
 		Type: "run.settled",
 		Payload: map[string]any{"run_id": "r1", "reason": "cancelled", "turns": 1,
@@ -854,7 +873,7 @@ func steering(t *testing.T, sent chan string) (*machine, *bytes.Buffer, input) {
 	t.Helper()
 	out := &bytes.Buffer{}
 	lw := &lineWriter{lines: make(chan string, 8)}
-	m := &machine{r: newRenderer(out), status: newStatus(""), sessionID: "s1"}
+	m := &machine{r: newRenderer(out), live: &live{}, sessionID: "s1"}
 	server := newServerConn(t, lw)
 	m.conn = server.conn
 	m.runIDMu.Lock()
@@ -1307,14 +1326,26 @@ func TestAModelSwitchFallsBackToOff(t *testing.T) {
 	}
 }
 
-// TestTheStatuslineNamesTheLevelTheSessionOpenedAt covers the level's
-// own rendering: 🧠 <level> in the status the footer's bottom row
-// carries. The session-open read-back from the wire is not exercised
-// here.
-func TestTheStatuslineNamesTheLevelTheSessionOpenedAt(t *testing.T) {
-	s := &status{level: "high"}
-	if line := s.line(); !strings.Contains(line, "🧠 high") {
-		t.Errorf("the statusline names no level:\n%s", line)
+// TestTheFooterNamesTheLevelTheSessionOpenedAt covers the level's own
+// place: the footer's model line names the reasoning the session runs
+// at, the way the other doors read the state's model row.
+func TestTheFooterNamesTheLevelTheSessionOpenedAt(t *testing.T) {
+	l := &live{}
+	l.state.Model.Chat = "gemma4"
+	l.state.Model.Reasoning = "high"
+	var lines []string
+	for _, line := range footer.FooterLeft(l.state) {
+		var texts []string
+		for _, seg := range line.Segments {
+			texts = append(texts, seg.Text)
+		}
+		lines = append(lines, strings.Join(texts, " "))
+	}
+	joined := strings.Join(lines, " | ")
+	for _, want := range []string{"gemma4", "high"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("the footer's model line lacks %q:\n%s", want, joined)
+		}
 	}
 }
 
@@ -1324,29 +1355,29 @@ func TestTheStatuslineNamesTheLevelTheSessionOpenedAt(t *testing.T) {
 func TestTheLevellessModelClimbsTheProtocolLevels(t *testing.T) {
 	m := &machine{
 		r:      newRenderer(io.Discard),
-		status: newStatus(""),
+		live: &live{},
 		catalog: map[string]protocol.ModelInfo{
 			"plain": {Name: "plain"},
 		},
 	}
-	m.status.model = "plain"
+	m.live.state.Model.Chat = "plain"
 
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "default" {
 		t.Errorf("the first level is %q (ok %v), want default", got, ok)
 	}
-	m.status.level = "default"
+	m.live.state.Model.Reasoning = "default"
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "minimal" {
 		t.Errorf("the level after default is %q (ok %v), want minimal", got, ok)
 	}
-	m.status.level = "xhigh"
+	m.live.state.Model.Reasoning = "xhigh"
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "max" {
 		t.Errorf("the level after xhigh is %q (ok %v), want max", got, ok)
 	}
-	m.status.level = "max"
+	m.live.state.Model.Reasoning = "max"
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "off" {
 		t.Errorf("the level after max is %q (ok %v), want off", got, ok)
 	}
-	m.status.level = "off"
+	m.live.state.Model.Reasoning = "off"
 	if got, ok, _ := m.nextThinkingLevel(); !ok || got != "default" {
 		t.Errorf("the level after off is %q (ok %v), want default", got, ok)
 	}
@@ -1426,24 +1457,28 @@ func TestAnOutOfRangeNumberThatNamesAModelSwitches(t *testing.T) {
 	}
 }
 
-// TestTheReplHandshakeAsksForNoLiveState covers the repl's traffic: its
-// connection declares permission_answers and nothing else, so the session sends
-// the events and asks the repl has always read, and no live-state hint the repl
-// never pulls.
-func TestTheReplHandshakeAsksForNoLiveState(t *testing.T) {
+// TestTheReplHandshakeDeclaresLiveState covers the repl's traffic: its
+// connection declares permission_answers and live_state, so the session
+// sends the events and asks the repl has always read, and the hints the
+// footer's pulls follow.
+func TestTheReplHandshakeDeclaresLiveState(t *testing.T) {
 	_, server := startRepl(t, "/quit\n")
 
 	server.mu.Lock()
 	defer server.mu.Unlock()
-	if server.handshake.Client.Capabilities.LiveState {
-		t.Error("the handshake declared live_state")
+	if !server.handshake.Client.Capabilities.LiveState {
+		t.Error("the handshake did not declare live_state")
 	}
 	if !server.handshake.Client.Capabilities.PermissionAnswers {
 		t.Error("the handshake lost permission_answers")
 	}
+	pulled := false
 	for _, method := range server.methods {
 		if method == protocol.MethodSessionLiveState {
-			t.Error("the repl pulled a live state")
+			pulled = true
 		}
+	}
+	if !pulled {
+		t.Error("the repl never pulled a live state")
 	}
 }

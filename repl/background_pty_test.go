@@ -28,7 +28,7 @@ type backgroundFactory struct {
 
 func (f backgroundFactory) Profiles() []protocol.ProfileInfo    { return nil }
 func (f backgroundFactory) DefaultProfile() string              { return "test" }
-func (f backgroundFactory) Capabilities() protocol.Capabilities { return protocol.Capabilities{} }
+func (f backgroundFactory) Capabilities() protocol.Capabilities { return protocol.Capabilities{LiveState: true} }
 func (f backgroundFactory) Roles() protocol.ModelRoles {
 	return protocol.ModelRoles{Chat: f.model.ModelID}
 }

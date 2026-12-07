@@ -243,7 +243,7 @@ func TestAStderrOnlyResultSkipsItsLabel(t *testing.T) {
 // characters rather than calling the count lines.
 func TestAWireElidedCountReadsAsCharacters(t *testing.T) {
 	var out bytes.Buffer
-	m := &machine{out: &out, r: newRenderer(&out), status: newStatus("")}
+	m := &machine{out: &out, r: newRenderer(&out), live: &live{}}
 	m.event(protocol.Event{Type: "tool.result", Payload: map[string]any{
 		"run_id": "r1", "tool": "bash", "outcome": "ok",
 		"text": "one line\n", "elided_chars": float64(250),
@@ -263,7 +263,7 @@ func TestAWireElidedCountReadsAsCharacters(t *testing.T) {
 // what it elided twice.
 func TestTheElidedCountsSum(t *testing.T) {
 	var out bytes.Buffer
-	m := &machine{out: &out, r: newRenderer(&out), status: newStatus("")}
+	m := &machine{out: &out, r: newRenderer(&out), live: &live{}}
 	m.event(protocol.Event{Type: "tool.result", Payload: map[string]any{
 		"run_id": "r1", "tool": "bash", "outcome": "ok",
 		"text": aBashObservation(t, map[string]any{

@@ -239,14 +239,14 @@ func TestAStatuslineWiderThanTheScreenClipsToTheRow(t *testing.T) {
 	l := aLayout(t, vt, 12, 12)
 	// The payload is the real dim-wrapped shape the statusline paints:
 	// the clip must not leave the terminal styling unbalanced.
-	s := &status{dir: "/home/me/Code/a-really-long-folder-name", model: "gemma4", promptLimit: 262144}
-	s.setTokens(12300)
-	l.setStatus(s.line())
+	sep := ansiDim + " │ " + ansiReset
+	line := ansiDim + "⌂ a-really-long-folder-name" + sep + "↑12k" + sep + "ctx 12k/262k" + ansiReset
+	l.setStatus(line)
 	l.ensure(1)
 
 	rows := screenRows(vt)
 	last := rows[len(rows)-1]
-	if !strings.Contains(last, "a-really-l") || strings.Contains(last, "gemma4") {
+	if !strings.Contains(last, "a-really-l") || strings.Contains(last, "ctx") {
 		t.Errorf("the bottom row is not the clipped statusline: %q", last)
 	}
 	// The clip leaves the dim balanced: the row keeps its opening dim
