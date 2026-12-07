@@ -43,8 +43,8 @@ type adapter struct {
 	// ssh says $SSH_CONNECTION is set: a file dragged in from the machine
 	// the person sits at is not on this one.
 	ssh bool
-	// mouse says the interface captures the mouse: --mouse, on unless the
-	// line turns it off.
+	// mouse says the interface starts capturing the mouse: --mouse, on
+	// unless the line turns it off. The person toggles it from there.
 	mouse bool
 	// unasked says why nothing was asked, and is empty when the queries went
 	// out. Unasked, every query falls back.
@@ -159,8 +159,9 @@ type cancelReader interface {
 }
 
 // newAdapter is the adapter for the terminal the environment names, before
-// anything is asked. Mouse says the interface captures the mouse: the flag is
-// part of what the adapter is, so no entry point can forget to stamp it.
+// anything is asked. Mouse says the interface starts capturing the mouse:
+// the flag is part of what the adapter is, so no entry point can forget to
+// stamp it.
 func newAdapter(getenv func(string) string, mouse bool) *adapter {
 	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != "", ssh: getenv("SSH_CONNECTION") != "", mouse: mouse}
 }

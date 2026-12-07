@@ -40,12 +40,13 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `Ctrl-P` | Open the command palette. |
 | `Ctrl-O` | Expand or collapse the latest top-level tool call. |
 | `Alt-J` | Open the jobs panel. |
+| `Alt-M` | Turn [mouse capture](#mouse-and-selection) off or back on. |
 | `y` / `n` | Allow or deny the permission ask the ask overlay shows. `Esc` denies it too. |
 | `j` / `k` | Move the jobs panel's selection when it is open. |
 | `x` | Cancel the selected job in the jobs panel. |
 | `↑` / `↓`, `←` / `→` | Move through the palette's entries, or through a form's fields and a field's options. |
 | `Ctrl-C` | Clear a non-empty draft, and quit when the draft is empty. |
-| `PgUp` / `PgDn`, `↑` / `↓` | Scroll the transcript while the jobs panel is open; the editor keeps them for its own editing until a transcript focus exists. |
+| `PgUp` / `PgDn`, `↑` / `↓` | Move through a multiline draft. Past the draft's first or last row, or while the jobs panel is open, scroll the transcript. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
 
@@ -70,6 +71,8 @@ Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash
 A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`. A draft that does not start with `/` never opens the popup.
 
 A `/` line that names a skill invokes it: the session hands the model the skill's guidance. A line that names neither a command nor a skill reaches the model as you typed it.
+
+A skill's name anywhere in the draft is a [mention](/capabilities/skills#mentioning-a-skill): the session points the model at the skill's file. The draft underlines each mention in the theme's accent color, `/name` included. A quoted name, or one in backticks, stays plain, and the model gets no pointer for it.
 
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 
@@ -132,7 +135,22 @@ A device attributes request (DA1) follows the queries. A terminal answers in ord
 
 Every terminal receives a request for the keyboard protocol's basic disambiguation. A terminal that does not speak the protocol ignores it, as does a tmux without `extended-keys`. Keys then arrive in the legacy encoding.
 
-The interface captures the mouse, so the wheel scrolls the transcript, or the jobs panel when it is open. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again. `--mouse=false` leaves the mouse to the terminal's own text selection. The wheel then scrolls the terminal, not the transcript.
+### Mouse and selection
+
+The interface captures the mouse. The wheel scrolls the transcript, or the jobs panel when it is open, and a click expands a tool call. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again.
+
+To select text while the interface captures the mouse, hold `Shift` while you drag. The terminal handles a shifted drag itself, so neither tmux nor the interface sees it. iTerm2 uses `Option` instead. The selection covers the terminal's whole screen, so in a split tmux window it crosses panes.
+
+`Alt-M` or the palette's "Toggle mouse capture" entry turns capture off, and on again. `--mouse=false` starts with capture off. With capture off, a drag selects as it does in a shell, and a click no longer expands a tool call. Inside tmux with `mouse on`, the drag selects in tmux's copy mode, within the pane.
+
+With capture off, most terminals send `↑` and `↓` for the wheel in the alternate screen. Those keys scroll the transcript once the cursor is on the draft's edge row. tmux with `mouse on` drops the wheel instead. These bindings send the arrow keys to a pane that takes no mouse, and pass the wheel to one that does:
+
+```
+bind -n WheelUpPane if -F '#{mouse_any_flag}' { send -M } { if -F '#{alternate_on}' { send -N 3 Up } { copy-mode -e } }
+bind -n WheelDownPane if -F '#{mouse_any_flag}' { send -M } { if -F '#{alternate_on}' { send -N 3 Down } }
+```
+
+In nested tmux, add them to each tmux that turns `mouse on`.
 
 ### Title and clipboard through tmux
 

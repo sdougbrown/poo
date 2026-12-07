@@ -96,6 +96,20 @@ The expansion happens in the session, so the [TUI](/getting-started/tui#slash-co
 
 The recorded message is what the model read: the line followed by the skill's text. A resumed transcript shows both.
 
+## Mentioning a skill
+
+A prompt that names a skill without invoking it gives the model a pointer, not the guidance. The session adds a note after your words that links each mentioned skill's `SKILL.md`, hidden skills included. The model reads a linked file when the skill bears on the request. Your words reach the model as you typed them.
+
+A mention is the skill's exact name as a whole word, and a hyphen belongs to the word, so `code-review` does not mention `review`. These stay literal and get no pointer:
+
+- A name inside a path or a file name, such as `docs/review` or `review.md`.
+- A quoted name, such as `"review"` or `'review'`.
+- A name in backticks or in a fenced code block.
+
+A `/name` later in the line is a mention too. A prompt can invoke one skill and mention another: the model gets the invoked skill's guidance and a link to the other. A steer is read the same way.
+
+The [TUI](/getting-started/tui#slash-commands) underlines each mention in the draft, by the same rule.
+
 ## Interaction with restricted `read`
 
 When `tools.read.restrict_to_working_dir: true` confines the `read` tool to the session's working directory (see [Permissions & Safety](/operations/permissions-and-safety)), skill files typically live outside that directory (such as `~/.agents/skills`).

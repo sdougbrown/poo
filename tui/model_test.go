@@ -29,7 +29,7 @@ func TestAJobsWheelStepsOneRowWhereverThePointerIs(t *testing.T) {
 		"j3": {Tool: "find", Status: "ended", StartedAt: time.Now().Format(time.RFC3339)},
 	}
 	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
-	m.term = &adapter{mouse: true}
+	m.mouse = true
 	size(t, m, 80, 24)
 	m.jobs.open = true
 
@@ -57,7 +57,7 @@ func TestTheMouseScrollsOnlyWhenCaptured(t *testing.T) {
 		"j2": {Tool: "grep", Status: "ended", StartedAt: time.Now().Format(time.RFC3339)},
 	}
 	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
-	m.term = &adapter{mouse: true}
+	m.mouse = true
 	size(t, m, 80, 24)
 	for i := range 40 {
 		m.transcript.delta(fmt.Sprintf("m%d", i), strings.Repeat("a line of reply ", 4))
@@ -93,9 +93,114 @@ func TestTheMouseScrollsOnlyWhenCaptured(t *testing.T) {
 		t.Errorf("after scrolling back up the offset is %d, want the top", m.viewport.YOffset())
 	}
 
-	m.term = &adapter{}
+	m.mouse = false
 	if mode := m.View().MouseMode; mode != 0 {
 		t.Errorf("without --mouse the view captures mouse mode %v", mode)
+	}
+}
+
+// TestTheMouseToggleHandsTheMouseToTheTerminal covers the capture toggle: the
+// palette's entry and alt+m flip the view's mouse mode between frames, each
+// with a notice, and with capture off a click no longer expands a tool call.
+// TestTheEdgeRowIsTheDraftsLastRowWhateverItsHeight covers the draft's own
+// scrolling: down past the draft's last row reaches the transcript whatever
+// the number of rows the draft takes, since the window's height adapts to
+// the draft and a fixed row count away from the offset is not the bottom.
+func TestTheEdgeRowIsTheDraftsLastRowWhateverItsHeight(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	for lines := 2; lines <= 7; lines++ {
+		m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+		m.term = &adapter{mouse: true}
+		size(t, m, 80, 24)
+		typeText(t, m, "row")
+		for i := 1; i < lines; i++ {
+			press(t, m, "ctrl+j")
+			typeText(t, m, "row")
+		}
+		if !m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyDown}) {
+			info := m.editor.area.LineInfo()
+			t.Errorf("a %d-line draft: down on its last row is not past the draft (line=%d rowoff=%d height=%d count=%d)", lines, m.editor.area.Line(), info.RowOffset, info.Height, m.editor.area.LineCount())
+		}
+		if m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyPgDown}) != m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyDown}) {
+			t.Errorf("a %d-line draft: pgdown disagrees with down at the last row", lines)
+		}
+	}
+	// On a mid-draft row the key belongs to the editor: the cursor moves
+	// a row and nothing scrolls.
+	if m.editor.area.Line() != 0 && m.editor.atEdge(tea.KeyPressMsg{Code: tea.KeyUp}) {
+		t.Error("up on a middle row read as the draft's edge")
+	}
+}
+
+func TestTheMouseToggleHandsTheMouseToTheTerminal(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, func(opts *Options) { opts.Mouse = true })
+	size(t, m, 80, 24)
+	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "bash", "summary": "show files"})
+	toolEvent(m, "tool.result", map[string]any{"handle": "h1", "tool": "bash", "outcome": "ok", "text": "the listing"})
+	if mode := m.View().MouseMode; mode != tea.MouseModeCellMotion {
+		t.Fatalf("with --mouse the view captures %v, want cell motion", mode)
+	}
+
+	press(t, m, "ctrl+p")
+	typeText(t, m, "mouse")
+	press(t, m, "enter")
+	if mode := m.View().MouseMode; mode != tea.MouseModeNone {
+		t.Errorf("the palette's toggle left the view capturing %v", mode)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "mouse capture off") {
+		t.Errorf("turning capture off drew no notice:\n%s", frame)
+	}
+	clickHead(t, m, "bash")
+	if strings.Contains(screenText(m), "the listing") {
+		t.Error("with capture off a click expanded the tool call")
+	}
+
+	press(t, m, "alt+m")
+	if mode := m.View().MouseMode; mode != tea.MouseModeCellMotion {
+		t.Errorf("alt+m left the view capturing %v, want cell motion", mode)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "mouse capture on") {
+		t.Errorf("turning capture on drew no notice:\n%s", frame)
+	}
+	clickHead(t, m, "bash")
+	if !strings.Contains(screenText(m), "the listing") {
+		t.Error("with capture back on a click did not expand the tool call")
+	}
+}
+
+// TestTheArrowsScrollPastTheDraftsEdge covers the keys a terminal sends for
+// the wheel when it keeps the mouse: up on the draft's first row and down on
+// its last scroll the transcript, and inside a draft of several lines they
+// move the cursor and leave the transcript where it was.
+func TestTheArrowsScrollPastTheDraftsEdge(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	for i := range 40 {
+		m.transcript.delta(fmt.Sprintf("m%d", i), fmt.Sprintf("reply number %d", i))
+	}
+	m.refreshViewport()
+	bottom := m.viewport.YOffset()
+
+	press(t, m, "up")
+	if got := m.viewport.YOffset(); got != bottom-1 {
+		t.Fatalf("up on an empty draft scrolled to %d, want %d", got, bottom-1)
+	}
+	press(t, m, "down")
+	if got := m.viewport.YOffset(); got != bottom || !m.follow {
+		t.Errorf("down back to the bottom scrolled to %d, following %v", got, m.follow)
+	}
+
+	typeText(t, m, "one")
+	press(t, m, "ctrl+j")
+	typeText(t, m, "two")
+	press(t, m, "up")
+	if m.editor.area.Line() != 0 || m.viewport.YOffset() != bottom {
+		t.Errorf("up from the draft's second line moved to line %d and scrolled to %d", m.editor.area.Line(), m.viewport.YOffset())
+	}
+	press(t, m, "up")
+	if got := m.viewport.YOffset(); got != bottom-1 || m.editor.text() != "one\ntwo" {
+		t.Errorf("up on the draft's first line scrolled to %d with the draft %q", got, m.editor.text())
 	}
 }
 
@@ -120,7 +225,7 @@ func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*mo
 		t.Fatalf("opening the session: %v", err)
 	}
 	t.Cleanup(sess.close)
-	return newModel(ctx, sess, &adapter{}), sess
+	return newModel(ctx, sess, &adapter{mouse: opts.Mouse}), sess
 }
 
 // size feeds the model a terminal size and runs the command it returns.
@@ -178,6 +283,8 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 	// no text.
 	case "alt+j":
 		return feed(m, tea.KeyPressMsg{Code: 'j', Mod: tea.ModAlt})
+	case "alt+m":
+		return feed(m, tea.KeyPressMsg{Code: 'm', Mod: tea.ModAlt})
 	// What a terminal's CSI Z decodes to.
 	case "shift+tab":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})

@@ -28,7 +28,7 @@ func clickHead(t *testing.T, m *model, name string) {
 
 func TestStreamedToolsCollapseAndToggleIndependently(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
-	m.term.mouse = true
+	m.mouse = true
 	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "bash", "summary": "show files"})
 	toolEvent(m, "tool.result", map[string]any{"handle": "h1", "tool": "bash", "outcome": "ok",
 		"text": "[r1 · bash]\n" + `{"returncode":0,"timed_out":false,"output":"one line\ntwo lines\u001b]52;c;BAD\u0007"}`})
@@ -67,7 +67,7 @@ func TestStreamedToolsCollapseAndToggleIndependently(t *testing.T) {
 
 func TestNestedToolHeadsStayUnderTheParentInArrivalOrder(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
-	m.term.mouse = true
+	m.mouse = true
 	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "codemode", "summary": "two lookups", "arguments": `{"script":"print(5)\nprint(6)"}`})
 	toolEvent(m, "tool.call", map[string]any{"handle": "h2", "parent": "h1", "tool": "read", "summary": "first lookup"})
 	toolEvent(m, "tool.call", map[string]any{"handle": "h3", "parent": "h1", "tool": "grep", "summary": "second lookup"})

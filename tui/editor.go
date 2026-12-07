@@ -1,12 +1,15 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sdougbrown/poo/skill/mention"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -28,6 +31,9 @@ type editor struct {
 	mark string
 	// complete is the slash popup's state for this draft.
 	complete completion
+	// mention is the style that marks a skill's name in the draft: the
+	// theme's accent, underlined.
+	mention ansi.Style
 }
 
 // newEditor returns an empty editor.
@@ -60,6 +66,10 @@ func (e *editor) setTheme(theme protocol.Theme) {
 	styles := e.area.Styles()
 	styles.Focused.Prompt = tokenStyle(theme.Tokens, "accent")
 	e.area.SetStyles(styles)
+	e.mention = ansi.NewStyle().Underline(true)
+	if value, ok := tokenColor(theme.Tokens, "accent"); ok {
+		e.mention = e.mention.ForegroundColor(lipgloss.Color(value))
+	}
 }
 
 // setWidth sizes the editor to the terminal, holding back the prompt's own
@@ -112,6 +122,26 @@ func (e *editor) text() string {
 	return text.String()
 }
 
+// atEdge reports whether a key would move the cursor past the draft: up or
+// page up on its first row, down or page down on its last.
+func (e *editor) atEdge(msg tea.KeyPressMsg) bool {
+	if msg.Mod != 0 {
+		return false
+	}
+	line := e.area.LineInfo()
+	switch msg.Code {
+	case tea.KeyUp, tea.KeyPgUp:
+		return e.area.Line() == 0 && line.RowOffset == 0
+	case tea.KeyDown, tea.KeyPgDown:
+		// The line info reads the cursor's own line: its wrapped rows
+		// and how far into them the cursor sits. The draft's bottom is
+		// the cursor's row at the last line's end — the cursor is on the
+		// last line, scrolled to that line's last row.
+		return e.area.Line() == e.area.LineCount()-1 && line.RowOffset >= line.Height-1
+	}
+	return false
+}
+
 // newline breaks the draft's line at the cursor.
 func (e *editor) newline() {
 	e.update(tea.PasteMsg{Content: "\n"})
@@ -125,7 +155,85 @@ func (e *editor) reset() {
 	e.area.Focus()
 }
 
-// view draws the editor.
-func (e *editor) view() string {
-	return e.area.View()
+// view draws the editor, with the skills the draft mentions marked.
+//
+// The mark is drawn, never typed: the draft's text and the cursor are the
+// text area's, and the rows are read back as drawn, so a mark lands where
+// the name shows whatever the wrapping. A name the session would not point
+// the model at — quoted, in backticks, part of a path — goes unmarked, by the
+// rule the session reads.
+func (e *editor) view(skills []string) string {
+	view := e.area.View()
+	if len(skills) == 0 || e.area.Value() == "" {
+		return view
+	}
+	rows := strings.Split(view, "\n")
+	// The draft as drawn: each row past the prompt's columns, one per line,
+	// and where each row's text starts in the row and in the draft.
+	var drawn strings.Builder
+	prompts, starts := make([]int, len(rows)), make([]int, len(rows))
+	for i, row := range rows {
+		plain := ansi.Strip(row)
+		// Every drawn row carries a prompt-width prefix: the mark on the
+		// draft's first row, and the empty prompt's padding on the rows a
+		// newline or a wrap drew after it.
+		prompts[i] = len(ansi.Truncate(plain, lipgloss.Width(promptMark), ""))
+		starts[i] = drawn.Len()
+		drawn.WriteString(plain[prompts[i]:])
+		drawn.WriteByte('\n')
+	}
+	spans := mention.Find(drawn.String(), skills)
+	if len(spans) == 0 {
+		return view
+	}
+	for i, row := range rows {
+		end := starts[i] + len(ansi.Strip(row)) - prompts[i]
+		var marks [][2]int
+		for _, span := range spans {
+			if span.Start < end && starts[i] < span.End {
+				from, to := max(span.Start, starts[i]), min(span.End, end)
+				marks = append(marks, [2]int{from - starts[i] + prompts[i], to - starts[i] + prompts[i]})
+			}
+		}
+		if len(marks) > 0 {
+			rows[i] = markRow(row, marks, e.mention)
+		}
+	}
+	return strings.Join(rows, "\n")
+}
+
+// markRow draws a row with the byte ranges of its text — the row with its
+// escape sequences stripped — in a style. The row's own sequences pass
+// through, and the style is drawn again after each one, so a reset inside a
+// range, as the cursor's, does not end the mark.
+func markRow(row string, marks [][2]int, style ansi.Style) string {
+	on, off := style.String(), ansi.NewStyle().Underline(false).String()+"\x1b[39m"
+	var out strings.Builder
+	at, marking := 0, false
+	var state byte
+	for len(row) > 0 {
+		seq, width, n, next := ansi.DecodeSequence(row, state, nil)
+		state, row = next, row[n:]
+		if width == 0 && seq[0] < ' ' {
+			out.WriteString(seq)
+			if marking {
+				out.WriteString(on)
+			}
+			continue
+		}
+		inside := slices.ContainsFunc(marks, func(mark [2]int) bool { return mark[0] <= at && at < mark[1] })
+		switch {
+		case inside && !marking:
+			out.WriteString(on)
+		case !inside && marking:
+			out.WriteString(off)
+		}
+		marking = inside
+		out.WriteString(seq)
+		at += len(seq)
+	}
+	if marking {
+		out.WriteString(off)
+	}
+	return out.String()
 }

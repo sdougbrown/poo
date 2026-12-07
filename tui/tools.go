@@ -10,7 +10,7 @@ import (
 // A click on output, on an overlay or with the jobs panel open does
 // nothing.
 func (m *model) clickTool(msg tea.MouseClickMsg) {
-	if !m.term.mouse || msg.Button != tea.MouseLeft || m.jobs.open || msg.X < 0 || msg.X >= m.width {
+	if !m.mouse || msg.Button != tea.MouseLeft || m.jobs.open || msg.X < 0 || msg.X >= m.width {
 		return
 	}
 	y := msg.Y - len(m.headerLines())

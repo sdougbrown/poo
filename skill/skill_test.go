@@ -292,7 +292,7 @@ func TestExpandCarriesTheInvokedSkillsGuidance(t *testing.T) {
 	if strings.Contains(got, "description:") {
 		t.Errorf("the expansion carries the front matter: %q", got)
 	}
-	for _, text := range []string{"/reviewer", "review", " /review", "/"} {
+	for _, text := range []string{"/reviewer", "reviewer", "/"} {
 		if got, err := set.Expand(text); err != nil || got != text {
 			t.Errorf("%q expanded to %q, %v; want it as sent", text, got, err)
 		}
@@ -302,5 +302,58 @@ func TestExpandCarriesTheInvokedSkillsGuidance(t *testing.T) {
 	}
 	if _, err := set.Expand("/review"); err == nil || !strings.Contains(err.Error(), "review") {
 		t.Errorf("a skill whose file is gone expanded with %v, want a refusal naming it", err)
+	}
+}
+
+// TestExpandPointsAtTheSkillsTheInputMentions covers a mention: a skill named
+// anywhere in the input, hidden ones included, reaches the model as a link to
+// its SKILL.md after the person's words, which stay as typed, and without its
+// guidance; a quoted name and one in backticks stay literal; and a mention
+// beside an invocation links the mentioned skill while the invoked one keeps
+// its guidance and no link.
+func TestExpandPointsAtTheSkillsTheInputMentions(t *testing.T) {
+	dir := t.TempDir()
+	writeSkill(t, dir, "review", front("description: Reviews a diff\n"))
+	writeSkill(t, dir, "force-tags", front("description: Rewrites tags\ndisable-model-invocation: true\n"))
+	set, err := skill.Load(dir)
+	if err != nil {
+		t.Fatalf("loading the skills: %v", err)
+	}
+	link := func(name string) string {
+		return "- [" + name + "](" + filepath.Join(dir, name, skill.SkillFileName) + ")"
+	}
+
+	text := "run force-tags, then review the diff"
+	got, err := set.Expand(text)
+	if err != nil {
+		t.Fatalf("expanding: %v", err)
+	}
+	if !strings.HasPrefix(got, text+"\n\n<mentioned_skills>") {
+		t.Errorf("the mention does not follow the words as typed: %q", got)
+	}
+	if first, second := strings.Index(got, link("force-tags")), strings.Index(got, link("review")); first < 0 || second < first {
+		t.Errorf("the note does not link both skills in the order named: %q", got)
+	}
+	if strings.Contains(got, "The guidance.") {
+		t.Errorf("a mention carried the guidance: %q", got)
+	}
+
+	for _, text := range []string{
+		"what does \"review\" do?",
+		"what does 'review' do?",
+		"what does `review` do?",
+		"```\nreview\n```",
+	} {
+		if got, err := set.Expand(text); err != nil || got != text {
+			t.Errorf("%q expanded to %q, %v; want it as sent", text, got, err)
+		}
+	}
+
+	got, err = set.Expand("/review and force-tags")
+	if err != nil {
+		t.Fatalf("expanding: %v", err)
+	}
+	if !strings.Contains(got, "The guidance.\n</skill>") || !strings.Contains(got, link("force-tags")) || strings.Contains(got, link("review")) {
+		t.Errorf("an invocation beside a mention expanded to %q", got)
 	}
 }
