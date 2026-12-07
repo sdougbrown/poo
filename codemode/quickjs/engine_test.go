@@ -113,14 +113,17 @@ text("selected line");`,
 			if o.TimedOut {
 				outcome = poo.OutcomeError
 			}
-			return []poo.NestedResult{{Tool: "bash", Outcome: outcome, Text: text, Structured: payload, IsError: o.TimedOut}}, nil
+			if o.TimedOut {
+				text += "\nnotice from an after-tool hook"
+			}
+			return []poo.NestedResult{{Handle: "r2", Tool: "bash", Outcome: outcome, Text: poo.HandleLine("r2", "bash") + "\n" + text, Structured: payload, IsError: o.TimedOut}}, nil
 		}),
 	})
 	if err != nil || len(res.Output) != 5 || res.Output[0] != "left\\0right\n[stderr]\nstderr remains" || res.Output[4] != "selected line" {
 		t.Fatalf("unexpected output: %q, %v", res.Output, err)
 	}
 	joined := strings.Join(res.Output, "\n")
-	for _, want := range []string{"[bash exit 7]", "truncated", "elided", "[stderr]\noops", "timed out", "partial", "denied by policy"} {
+	for _, want := range []string{"[bash exit 7]", "truncated", "elided", "[stderr]\noops", "timed out", "partial", "notice from an after-tool hook", "denied by policy"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing %q in %q", want, joined)
 		}

@@ -322,9 +322,17 @@ const wrapper = `((NAMES) => async (source) => {
     const show = (line) => print(line.replaceAll("\0", "\\0"));
     if (typeof value === "string") return show(value);
     if (typeof value?.text !== "string") throw new TypeError("text expects a string or tool result");
-    const s = value.structured;
-    if (value.tool !== "bash" || (value.outcome !== "ok" && value.outcome !== "error") ||
-        typeof s?.timed_out !== "boolean") return show(value.text);
+    if (value.tool !== "bash" || (value.outcome !== "ok" && value.outcome !== "error")) return show(value.text);
+    const header = "[" + value.handle + " · bash]\n";
+    const recorded = value.text.startsWith(header) ? value.text.slice(header.length) : value.text;
+    const newline = recorded.indexOf("\n");
+    let s;
+    try {
+      s = decode(newline === -1 ? recorded : recorded.slice(0, newline));
+    } catch (_) {
+      return show(value.text);
+    }
+    if (typeof s?.timed_out !== "boolean") return show(value.text);
     const lines = [];
     if (s.timed_out) lines.push("[bash timed out]");
     else if (s.signal) lines.push("[bash terminated by " + s.signal + "]");
@@ -338,6 +346,7 @@ const wrapper = `((NAMES) => async (source) => {
     const out = stream("output"), err = stream("stderr");
     if (out) lines.push(out);
     if (err) lines.push("[stderr]\n" + err);
+    if (newline !== -1) lines.push(recorded.slice(newline + 1));
     if (lines.length) show(lines.join("\n"));
   };
   const compile = asyncPrototype.constructor;
