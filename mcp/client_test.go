@@ -638,7 +638,10 @@ func TestTheResourceUpdateReachesItsWaiter(t *testing.T) {
 
 	// The update reaches a subscribed session, so the subscription is
 	// the test's own: the listener answers the notification the bump
-	// sends.
+	// sends. The waiter for the acknowledgement goes in before the
+	// subscribe round trip, so the acknowledgement lands in it.
+	ack, stopAck := state.current.waiters.waitAck(counterURI)
+	defer stopAck()
 	if err := state.current.session.Subscribe(context.Background(), &sdkmcp.SubscribeParams{URI: counterURI}); err != nil {
 		t.Fatalf("subscribing to the counter: %v", err)
 	}
@@ -650,6 +653,20 @@ func TestTheResourceUpdateReachesItsWaiter(t *testing.T) {
 		}
 	})
 	defer stopUpdates()
+	// Subscribe returns once the listen request is written, not once it is
+	// granted: the server registers the subscription while handling that
+	// request, and the SDK dispatches requests concurrently. A bump sent
+	// before the registration is a bump with no subscriber, and the update
+	// is never sent at all. Wait for the acknowledgement, the server's
+	// word that the subscription exists.
+	select {
+	case granted := <-ack:
+		if !granted {
+			t.Fatalf("the acknowledgement refused the URI the server granted")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the subscription acknowledgement never reached its waiter")
+	}
 
 	if _, err := g.CallTool(context.Background(), "fixture/bump", json.RawMessage(`{}`)); err != nil {
 		t.Fatalf("bumping the counter: %v", err)
