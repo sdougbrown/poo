@@ -3,6 +3,7 @@ package viewhost
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -429,19 +430,20 @@ func TestTheFooterRendersTheRepositoryItRead(t *testing.T) {
 	awaitValue(t, applied, "the footer's repository read")
 	th.flush()
 
-	var left string
-	for _, update := range th.conn.updates() {
-		for _, line := range update.Slots["footer.left"].Lines {
-			for _, segment := range line.Segments {
-				left += segment.Text
-			}
-		}
+	updates := th.conn.updates()
+	lines := updates[len(updates)-1].Slots["footer.left"].Lines
+	if len(lines) != 2 {
+		t.Fatalf("footer.left carries %d lines, want the place above the model: %+v", len(lines), lines)
 	}
-	if !strings.Contains(left, "main") {
-		t.Errorf("the footer does not name the branch it read:\n%s", left)
+	var place []string
+	for _, segment := range lines[0].Segments {
+		place = append(place, segment.Text)
 	}
-	if !strings.Contains(left, "?+!↑2↓1") {
-		t.Errorf("the footer does not carry the worktree's markers:\n%s", left)
+	if want := []string{"⌂ poo", "⎇ main ?+!↑2↓1"}; !slices.Equal(place, want) {
+		t.Errorf("the place line is %q, want the folder and the branch it read with its markers %q", place, want)
+	}
+	if model := lines[1].Segments[0].Text; !strings.Contains(model, idleState().Model.Chat) {
+		t.Errorf("the line below the place is %q, want the model", model)
 	}
 }
 

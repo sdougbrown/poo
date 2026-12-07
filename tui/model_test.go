@@ -1035,9 +1035,9 @@ func TestTheInputHasBlankRowsAroundIt(t *testing.T) {
 	if editor < 1 {
 		t.Fatalf("the frame has no editor below the transcript:\n%s", strings.Join(rows, "\n"))
 	}
-	footer := len(rows) - 1
-	if !strings.Contains(rows[footer], "gemma4") {
-		t.Errorf("the last row is %q, want the footer", rows[footer])
+	footer := len(rows) - 2
+	if !strings.Contains(rows[footer], "⌂ work") || !strings.Contains(rows[footer+1], "gemma4") {
+		t.Errorf("the last rows are %q, want the footer's two", rows[footer:])
 	}
 	if strings.TrimSpace(rows[editor-1]) != "" {
 		t.Errorf("the row above the editor is %q, want blank", rows[editor-1])

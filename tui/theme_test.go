@@ -83,23 +83,92 @@ func TestBuiltinFooterRetainsItsDataAndDropsSecondarySegmentsFirst(t *testing.T)
 	state.Jobs["j1"] = protocol.LiveJob{Status: "running"}
 	m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
 	m.state.Git = &client.Git{Branch: "main"}
-	footer := m.footerLine()
-	if strings.Contains(footer, powerlineTransition) || strings.Contains(footer, "\x1b[48;") {
-		t.Errorf("the built-in footer still draws chips: %q", footer)
+	rows := m.footerLines()
+	if len(rows) != 2 {
+		t.Fatalf("the footer drew %d rows, want the place above the model: %q", len(rows), rows)
 	}
-	for _, want := range []string{"gemma4 · low", "work", "main", "↑10k ↓1.0k", "ctx 350/1.0k 35%", "bg 1", "cache 50%"} {
-		if !strings.Contains(ansi.Strip(footer), want) {
-			t.Errorf("the footer lost %q: %q", want, footer)
+	for _, row := range rows {
+		if strings.Contains(row, powerlineTransition) || strings.Contains(row, "\x1b[48;") {
+			t.Errorf("the built-in footer still draws chips: %q", row)
+		}
+	}
+	if got := ansi.Strip(rows[0]); !strings.HasPrefix(got, "⌂ work · ⎇ main") {
+		t.Errorf("the place row is %q, want the folder and the branch", got)
+	}
+	for _, want := range []string{"gemma4 · low", "↑10k ↓1.0k", "ctx 350/1.0k 35%", "bg 1", "cache 50%"} {
+		if !strings.Contains(ansi.Strip(rows[1]), want) {
+			t.Errorf("the bottom row lost %q: %q", want, rows[1])
 		}
 	}
 	for _, tc := range []struct {
-		width        int
-		want, absent string
-	}{{32, "gemma4", "work"}, {16, "bg 1", "↑10k"}, {6, "bg 1", "35%"}} {
+		width                int
+		place, placeAbsent   string
+		bottom, bottomAbsent string
+	}{
+		{32, "⎇ main", "", "gemma4", "↑10k"},
+		{12, "⌂ work", "main", "bg 1", "↑10k"},
+		{6, "⌂ wo", "main", "bg 1", "35%"},
+	} {
 		m.width = tc.width
-		row := ansi.Strip(m.footerLine())
-		if !strings.Contains(row, tc.want) || strings.Contains(row, tc.absent) {
-			t.Errorf("width %d drew %q; wanted %q without %q", tc.width, row, tc.want, tc.absent)
+		rows := m.footerLines()
+		place, bottom := ansi.Strip(rows[0]), ansi.Strip(rows[1])
+		if !strings.Contains(place, tc.place) || (tc.placeAbsent != "" && strings.Contains(place, tc.placeAbsent)) {
+			t.Errorf("width %d drew the place %q; wanted %q without %q", tc.width, place, tc.place, tc.placeAbsent)
 		}
+		if !strings.Contains(bottom, tc.bottom) || strings.Contains(bottom, tc.bottomAbsent) {
+			t.Errorf("width %d drew the bottom %q; wanted %q without %q", tc.width, bottom, tc.bottom, tc.bottomAbsent)
+		}
+	}
+}
+
+// TestTheBuiltinFooterDrawsThePlaceAboveTheModel covers the hostless footer's
+// rows at a fixed size: the folder and the branch above the model, which
+// shares the bottom row with the right slot. A state that knows neither gives
+// the body the row back, and a terminal too short for the body and both rows
+// gives up the place row before the model's.
+func TestTheBuiltinFooterDrawsThePlaceAboveTheModel(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		dir   string
+		git   *client.Git
+		place string
+	}{
+		{"a repository", "/work", &client.Git{Branch: "main", Staged: 1}, "⌂ work · ⎇ main +"},
+		{"a detached head", "/work", &client.Git{}, "⌂ work"},
+		{"no repository", "/work", nil, "⌂ work"},
+		{"a branch with no directory", "", &client.Git{Branch: "main"}, "⎇ main"},
+		{"neither", "", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := baseState("s1")
+			state.Session.WorkingDir = tc.dir
+			m, _ := openTestModel(t, &fakeServer{t: t, state: state}, nil)
+			m.state.Git = tc.git
+			size(t, m, 80, 24)
+			rows := screen(m)
+			if bottom := ansi.Strip(rows[23]); !strings.HasPrefix(bottom, "gemma4 · low") || !strings.Contains(bottom, "ctx 1.0k") {
+				t.Errorf("the bottom row is %q, want the model beside the right slot", bottom)
+			}
+			above := strings.TrimRight(ansi.Strip(rows[22]), " ")
+			if above != tc.place {
+				t.Errorf("the row above the model is %q, want %q", above, tc.place)
+			}
+			wantBody := 24 - 3 - 2
+			if tc.place == "" {
+				wantBody++
+			}
+			if got := m.bodyHeight(); got != wantBody {
+				t.Errorf("the body is %d rows, want %d", got, wantBody)
+			}
+
+			size(t, m, 80, 5)
+			short := screen(m)
+			if !strings.HasPrefix(ansi.Strip(short[4]), "gemma4") {
+				t.Errorf("a short terminal's last row is %q, want the model", short[4])
+			}
+			if tc.place != "" && strings.Contains(screenText(m), tc.place) {
+				t.Errorf("a short terminal kept the place row:\n%s", screenText(m))
+			}
+		})
 	}
 }

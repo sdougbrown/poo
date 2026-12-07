@@ -19,17 +19,16 @@ import (
 // drops: the first thing to go.
 const footerCacheDropBelow = 55
 
-// FooterLeft is what the session talks to: the model with its reasoning
-// level, the branch with the worktree's markers, and the working
-// directory. A footer too narrow for all three drops the directory first
-// and the model last — the model is the line's point.
-func FooterLeft(state client.State) []protocol.Segment {
-	var segs []protocol.Segment
-	if dir := state.Session.WorkingDir; dir != "" {
-		segs = append(segs, footerSegment(filepath.Base(dir), "muted", 0))
-	}
-	if git := state.Git; git != nil && git.Branch != "" {
-		segs = append(segs, footerSegment(git.Branch+gitMarkers(*git), "muted", 1))
+// FooterLeft is where the session works and what it talks to, a line each:
+// the place — the working directory's folder and the branch with the
+// worktree's markers, in the repl statusline's glyphs — above the model with
+// its reasoning level. A state that knows neither a directory nor a branch has
+// no place line. The place line drops the branch before the folder; the model
+// line is the slot's last, the one a footer keeps when it gives up a row.
+func FooterLeft(state client.State) []protocol.Line {
+	var lines []protocol.Line
+	if place := footerPlace(state); len(place) > 0 {
+		lines = append(lines, footerLine("left", place))
 	}
 	model := state.Model.Chat
 	if model == "" {
@@ -38,7 +37,18 @@ func FooterLeft(state client.State) []protocol.Segment {
 	if level := state.Model.Reasoning; level != "" {
 		model += " · " + level
 	}
-	segs = append(segs, footerSegment(model, "accent", 3))
+	return append(lines, footerLine("left", []protocol.Segment{footerSegment(model, "accent", 3)}))
+}
+
+// footerPlace is the place line's segments: the folder, then the branch.
+func footerPlace(state client.State) []protocol.Segment {
+	var segs []protocol.Segment
+	if dir := state.Session.WorkingDir; dir != "" {
+		segs = append(segs, footerSegment("⌂ "+filepath.Base(dir), "muted", 1))
+	}
+	if git := state.Git; git != nil && git.Branch != "" {
+		segs = append(segs, footerSegment("⎇ "+git.Branch+gitMarkers(*git), "muted", 0))
+	}
 	return segs
 }
 
@@ -66,9 +76,14 @@ func gitMarkers(git client.Git) string {
 	return " " + b.String()
 }
 
-// FooterRight is what the session spends and runs: the job chip, the
-// usage, the cache rate and the context fill.
-func FooterRight(state client.State) []protocol.Segment {
+// FooterRight is what the session spends and runs, on one line: the job
+// chip, the usage, the cache rate and the context fill.
+func FooterRight(state client.State) []protocol.Line {
+	return []protocol.Line{footerLine("right", footerSpend(state))}
+}
+
+// footerSpend is the right line's segments.
+func footerSpend(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
 	if text, warn, ok := client.JobChip(state); ok {
 		tone := "muted"
@@ -109,6 +124,11 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 	segment := footerSegment(text, "muted", 2)
 	segment.Italic = state.Context.Estimated
 	return segment, true
+}
+
+// footerLine is one footer line, drawn plain.
+func footerLine(align string, segs []protocol.Segment) protocol.Line {
+	return protocol.Line{Style: "plain", Align: align, Segments: segs}
 }
 
 // footerSegment is one footer segment: plain text in a token foreground.

@@ -859,10 +859,27 @@ func (m *model) fitViewport() {
 }
 
 // bodyHeight is the rows the transcript or the panel gets: what the chrome, the
-// editor and the blank rows around the editor leave of the terminal.
+// editor, the blank rows around the editor and the footer leave of the
+// terminal.
 func (m *model) bodyHeight() int {
-	used := len(m.headerLines()) + len(m.aboveLines()) + len(m.steerLines()) + m.editorHeight() + spacerRows + 1
-	return max(1, m.height-used)
+	return max(1, m.height-m.frameRows()-m.footerRows())
+}
+
+// frameRows are the rows everything but the body and the footer takes.
+func (m *model) frameRows() int {
+	return len(m.headerLines()) + len(m.aboveLines()) + len(m.steerLines()) + m.editorHeight() + spacerRows
+}
+
+// footerRows is the rows the footer draws in: two when the left slot carries a
+// line above its last and the terminal leaves the body a row beside them, and
+// one otherwise. The row above is the first the footer gives up — the bottom
+// row carries the model and the right slot.
+func (m *model) footerRows() int {
+	left, _ := m.footerSlots()
+	if len(left.Lines) > 1 && m.height-m.frameRows()-2 >= 1 {
+		return 2
+	}
+	return 1
 }
 
 // spacerRows are the blank rows the frame keeps around the input: one between
@@ -913,7 +930,8 @@ func (m *model) render() string {
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, m.steerLines()...)
 	rows = append(rows, strings.Split(m.editor.view(), "\n")...)
-	rows = append(rows, "", m.footerLine())
+	rows = append(rows, "")
+	rows = append(rows, m.footerLines()...)
 
 	// The frame is exactly the terminal's: a frame one row short leaves the
 	// last row of the previous one on the screen.
@@ -971,30 +989,45 @@ func overlayText(text, tone string) protocol.Line {
 	return protocol.Line{Segments: []protocol.Segment{segment}}
 }
 
-// footerLine draws the footer: the host's two slots, or the built-in footer a
-// hostless server leaves the client, on one row.
+// footerLines draws the footer: the host's two slots, or the built-in footer a
+// hostless server leaves the client, in footerRows rows.
 //
 // The footer places the slots itself, the left one at the left edge and the
-// right one at the right, so neither renders its own alignment. The right one
-// renders first, at its own width, and the left one has what remains: a footer
-// wider than the terminal gives way on the left, a segment at a time, because
-// the right slot carries the chip and the context fill.
-func (m *model) footerLine() string {
+// right one at the right, so neither renders its own alignment. The bottom row
+// carries the left slot's last line and the right slot's first: the right one
+// renders first, at its own width, and the left one has what remains, so a
+// footer wider than the terminal gives way on the left, a segment at a time,
+// because the right slot carries the chip and the context fill. A two-row
+// footer draws the left slot's line before its last on the row above, at the
+// terminal's whole width.
+func (m *model) footerLines() []string {
 	left, right := m.footerSlots()
+	var rows []string
+	if m.footerRows() == 2 {
+		rows = append(rows, m.renderer.fittedFooter(left.Lines[len(left.Lines)-2], m.width))
+	}
 	rhs := m.renderer.fittedFooter(firstLine(right), m.width)
 	lhs := ""
 	if room := m.width - width(rhs) - 1; room > 0 {
-		lhs = m.renderer.fittedFooter(firstLine(left), room)
+		lhs = m.renderer.fittedFooter(lastLine(left), room)
 	}
-	return lhs + strings.Repeat(" ", max(0, m.width-width(lhs)-width(rhs))) + rhs
+	return append(rows, lhs+strings.Repeat(" ", max(0, m.width-width(lhs)-width(rhs)))+rhs)
 }
 
-// firstLine is the line a one-row slot draws.
+// firstLine is a slot's first line.
 func firstLine(slot protocol.Slot) protocol.Line {
 	if len(slot.Lines) == 0 {
 		return protocol.Line{}
 	}
 	return slot.Lines[0]
+}
+
+// lastLine is a slot's last line.
+func lastLine(slot protocol.Slot) protocol.Line {
+	if len(slot.Lines) == 0 {
+		return protocol.Line{}
+	}
+	return slot.Lines[len(slot.Lines)-1]
 }
 
 // footerSlots is the chrome the footer draws: the host's when it renders, and
@@ -1003,8 +1036,7 @@ func (m *model) footerSlots() (left, right protocol.Slot) {
 	if m.host {
 		return m.view.slots[slotFooterLeft], m.view.slots[slotFooterRight]
 	}
-	return protocol.Slot{Lines: []protocol.Line{{Segments: footer.FooterLeft(m.state)}}},
-		protocol.Slot{Lines: []protocol.Line{{Segments: footer.FooterRight(m.state)}}}
+	return protocol.Slot{Lines: footer.FooterLeft(m.state)}, protocol.Slot{Lines: footer.FooterRight(m.state)}
 }
 
 // width is a string's terminal width.
