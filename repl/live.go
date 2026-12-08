@@ -56,7 +56,10 @@ func execGit(ctx context.Context, dir string, argv []string) ([]byte, error) {
 
 // applyGit reads the repository at dir into the state through the shared
 // git reader. A directory that is not a repository leaves the state's
-// git nil, which the footer renders as no branch.
+// git nil, which the footer renders as no branch. It runs before newLive
+// returns, while the live is still unshared — no other goroutine can
+// reach the state yet, so it writes without taking the lock its
+// siblings hold.
 func (l *live) applyGit(ctx context.Context, dir string) {
 	if dir == "" {
 		return

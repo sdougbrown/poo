@@ -33,6 +33,11 @@ func TestPorcelainCountsEachSideOfAnEntry(t *testing.T) {
 	if detached.Branch != "" {
 		t.Errorf("a detached head reads as the branch %q", detached.Branch)
 	}
+
+	spaced := Parse([]byte("# branch.oid 1234\n# branch.head main wip\n"))
+	if spaced.Branch != "main wip" {
+		t.Errorf("a branch name with an interior space read as %q, want the full name", spaced.Branch)
+	}
 }
 
 // TestReadNamesADetachedHeadByItsCommit covers the read's fallback: a

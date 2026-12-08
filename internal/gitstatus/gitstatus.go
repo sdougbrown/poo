@@ -69,12 +69,20 @@ func Parse(out []byte) client.Git {
 		}
 		switch fields[0] {
 		case "#":
-			switch {
-			case fields[1] == "branch.head" && len(fields) > 2 && fields[2] != "(detached)":
-				git.Branch = fields[2]
-			case fields[1] == "branch.ab" && len(fields) > 3:
-				git.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[2], "+"))
-				git.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[3], "-"))
+			switch fields[1] {
+			case "branch.head":
+				// A branch name may hold spaces, so the name is
+				// everything after the header — a Fields split would
+				// keep only its first word.
+				name := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "# branch.head "))
+				if name != "" && name != "(detached)" {
+					git.Branch = name
+				}
+			case "branch.ab":
+				if len(fields) > 3 {
+					git.Ahead, _ = strconv.Atoi(strings.TrimPrefix(fields[2], "+"))
+					git.Behind, _ = strconv.Atoi(strings.TrimPrefix(fields[3], "-"))
+				}
 			}
 		case "1", "2":
 			xy := fields[1]
