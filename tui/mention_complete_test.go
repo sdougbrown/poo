@@ -59,6 +59,60 @@ func TestTabCompletesInlineSkillsAsDeliberateMentions(t *testing.T) {
 	}
 }
 
+// TestTheInlinePopupOffersWhatCommandsShadow covers the skill a command
+// answers to: command mode skips it beside the command, and the inline popup
+// offers it, where Tab completes the slash-led mention.
+func TestTheInlinePopupOffersWhatCommandsShadow(t *testing.T) {
+	server := skillServer(t)
+	server.skills = append(server.skills, protocol.SkillInfo{Name: "cancel", Description: "Undo the running turn."})
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	typeText(t, m, "/ca")
+	frame := screenText(m)
+	if !strings.Contains(frame, "stop the running turn") || strings.Contains(frame, "Undo the running turn.") {
+		t.Fatalf("command mode did not shadow the skill:\n%s", frame)
+	}
+
+	// The inline half runs on its own server: a second session on one
+	// fake server strands the first session's close.
+	server2 := skillServer(t)
+	server2.skills = append(server2.skills, protocol.SkillInfo{Name: "cancel", Description: "Undo the running turn."})
+	m2, _ := openTestModel(t, server2, nil)
+	size(t, m2, 80, 24)
+	typeText(t, m2, "x /ca")
+	feed(m2, tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := underlined(screen(m2)[editorRow(t, m2, "x /cancel")]); !slices.Equal(got, []string{"/cancel"}) {
+		t.Fatalf("the inline popup did not offer the shadowed skill: %q", got)
+	}
+}
+
+// TestTheInlinePopupSelectionMovesAndResets covers the arrows and the start
+// gate in inline mode: an up from the first entry wraps to the last, and Tab
+// completes the selected one; a second fragment at a different start resets
+// the selection to the first entry, so the carried selection completes
+// nothing.
+func TestTheInlinePopupSelectionMovesAndResets(t *testing.T) {
+	server := skillServer(t)
+	server.skills = append(server.skills, protocol.SkillInfo{Name: "release-notes", Description: "Draft release notes."})
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	typeText(t, m, "say /re")
+	// Up from the first of the two matches wraps to the last.
+	press(t, m, "up")
+	feed(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := m.editor.text(); got != "say /release-notes" {
+		t.Fatalf("the wrapped selection completed %q, want the last match", got)
+	}
+	// A new fragment at a different start resets the selection: though the
+	// earlier popup's selection was the last match, Tab on the fresh
+	// fragment completes the first match.
+	typeText(t, m, " and /re")
+	feed(m, tea.KeyPressMsg{Code: tea.KeyTab})
+	if got := m.editor.text(); got != "say /release-notes and /release-checklist" {
+		t.Fatalf("the reset selection completed %q, want the first match", got)
+	}
+}
+
 func TestInlineSkillPopupDismissesWithoutChangingEnter(t *testing.T) {
 	server := skillServer(t)
 	m, _ := openTestModel(t, server, nil)
