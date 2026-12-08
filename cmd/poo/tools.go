@@ -19,6 +19,7 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
+	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/tool/codegraph"
 	"github.com/sdougbrown/poo/tool/codemode"
 	"github.com/sdougbrown/poo/tool/edit"
@@ -263,6 +264,23 @@ func offersTool(names []string, name string) bool {
 // explicit reference may reintroduce a variable the session scrubbed —
 // the operator's choice, and the one the launcher is told the scrub
 // rule for.
+// linkedLSPLauncher builds the locator a live session resolves
+// through. The manifest's ${NAME} resolves against the host
+// environment the same way an MCP server's does — an explicit
+// reference may reintroduce a variable the session scrubbed, the
+// operator's choice — and ${session:id} resolves to the session the
+// locator serves. The locator starts nothing here: a server launches
+// on the first codegraph call that needs it, and the session's close
+// stops what launched.
+func linkedLSPLauncher() config.LSPLauncher {
+	hostEnv := exec.Lookup(os.Environ())
+	return func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
+		locator := lsp.NewLocator(launch.Set, launch.Scrub)
+		locator.HostEnv = hostEnv
+		return locator, nil
+	}
+}
+
 func linkedMCPLauncher() config.MCPLauncher {
 	version := buildVersion().String()
 	hostEnv := exec.Lookup(os.Environ())

@@ -173,6 +173,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		DefaultProfile: defaultProfile,
 		UserPromptFile: defaultUserPromptFile(),
 		Tools:          linkedTools(),
+		LSPLauncher:    linkedLSPLauncher(),
 		MCPLauncher:    linkedMCPLauncher(),
 		Profiles:       linkedProfiles(),
 		Executors:      executorRegistry(),

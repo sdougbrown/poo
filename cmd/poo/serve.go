@@ -89,6 +89,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		DefaultProfile: defaultProfile,
 		UserPromptFile: defaultUserPromptFile(),
 		Tools:          linkedTools(),
+		LSPLauncher:    linkedLSPLauncher(),
 		MCPLauncher:    linkedMCPLauncher(),
 		Executors:      executorRegistry(),
 		Profiles:       linkedProfiles(),

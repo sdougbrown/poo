@@ -96,7 +96,8 @@ lsp:
 
 ## Process lifecycle and trust
 
-- **Lazily started, self-stopping**: A server starts on the first `codegraph` call that needs it, in the session's working directory. It stops after five minutes without a call. A build starts no server; a session with no `codegraph` call starts none.
+- **Session-owned**: The servers a profile selects attach to the session the way the MCP servers do. They run for the session that started them, and they stop when the session ends. A build starts no server; a session with no `codegraph` call starts none.
+- **Lazily launched within the session**: A server's process starts on the first `codegraph` call that needs it, in the session's working directory. The locator exists from the session's construction; the process is the call's.
 - **Unsandboxed host process**: Servers start directly on the host, not through the session's executor or sandbox, and run as the user running `poo`. They inherit the host environment minus `tools.env.scrub`. Select a server with the same trust boundary as installing a program.
 - **One workspace root**: A server answers for the directory the session works in. A locator whose session moves to a different working directory restarts its servers at the new root.
 

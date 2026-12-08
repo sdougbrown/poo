@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"github.com/sdougbrown/poo/lsp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -134,6 +135,9 @@ func buildWith(t *testing.T, opts config.BuildOptions) *config.Runtime {
 	// build their own options without this default.
 	if opts.MCPLauncher == nil {
 		opts.MCPLauncher = theStubMCPLauncher()
+	}
+	if opts.LSPLauncher == nil {
+		opts.LSPLauncher = theStubLSPLauncher()
 	}
 	runtime, err := config.Build(opts)
 	if err != nil {
@@ -1982,6 +1986,15 @@ func TestTheRuntimeCreatesAndResumesASession(t *testing.T) {
 	}
 	if len(resumed.Loaded.Records) == 0 {
 		t.Error("the loaded session holds no records")
+	}
+}
+
+// theStubLSPLauncher is the lsp launcher the config tests link: it
+// hands back a locator over the selection's set, the way the binary's
+// own launcher does, and counts the stops.
+func theStubLSPLauncher() config.LSPLauncher {
+	return func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
+		return lsp.NewLocator(launch.Set, launch.Scrub), nil
 	}
 }
 

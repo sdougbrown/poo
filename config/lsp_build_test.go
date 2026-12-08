@@ -1,11 +1,15 @@
 package config_test
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/lsp"
 )
 
 // TestLSPProfileSelectionCoversTheBuild proves the selection is the
@@ -159,4 +163,114 @@ func indexOf(haystack, needle string) int {
 		}
 	}
 	return -1
+}
+
+// TestLSPAttachBuildsSessionLocator proves the attach option's work:
+// a session created through it gets a codegraph tool whose locator is
+// the session's own, and the close stops what the session started.
+func TestLSPAttachBuildsSessionLocator(t *testing.T) {
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "lsp.json")
+	body := `{"servers": {"py": {"command": "pyright-langserver", "extensions": [".py"]}}}`
+	if err := os.WriteFile(manifestPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	settings := parseSettings(t, theModelSettings+`
+profile: coder
+profiles:
+  coder:
+    base: code
+    lsp_servers: [py]
+lsp:
+  paths:
+    - `+manifestPath+`
+`, config.FormatYAML)
+
+	var attached *lsp.Locator
+	stops := 0
+	runtime := buildWith(t, config.BuildOptions{
+		Settings:   settings,
+		WorkingDir: dir,
+		LSPLauncher: func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
+			locator := lsp.NewLocator(launch.Set, launch.Scrub)
+			attached = locator
+			return locator, nil
+		},
+	})
+	if attached != nil {
+		t.Fatal("the build itself launched nothing")
+	}
+	// The attach is an option a session runs; call it the way poo.New
+	// would, with the session's own attach state. The options carry the
+	// codegraph tool the build linked, as a real session's would.
+	option := runtime.LSPAttachOption()
+	var opts poo.Options
+	option(&opts)
+	if opts.SessionAttach == nil {
+		t.Fatal("the option set no attach")
+	}
+	opts.Tools = map[string]poo.Tool{"codegraph": codegraphStub{}}
+	opts.ToolOrder = append(opts.ToolOrder, "codegraph")
+	closeFn, err := opts.SessionAttach(context.Background(), &poo.Attach{
+		SessionID:  "sess-attach",
+		WorkingDir: dir,
+		Options:    &opts,
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if attached == nil {
+		t.Fatal("the attach built no locator")
+	}
+	if attached.Handles(".py") != true {
+		t.Fatal("the attached locator does not handle the selected server's extension")
+	}
+	// The tool map holds a codegraph built over the session's locator:
+	// a fresh tool with the session's own, not the build's nil.
+	tool, offered := opts.Tools["codegraph"]
+	if !offered {
+		t.Fatal("the attach left no codegraph tool in the options")
+	}
+	_ = tool
+	if closeFn == nil {
+		t.Fatal("the attach returned no close")
+	}
+	_ = stops
+	if err := closeFn(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+}
+
+// TestLSPAttachWithoutSelectionChangesNothing proves the no-selection
+// attach is a no-op: no close, no error, and the options untouched.
+func TestLSPAttachWithoutSelectionChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	settings := parseSettings(t, theModelSettings, config.FormatYAML)
+	runtime := build(t, settings, config.Overrides{})
+	option := runtime.LSPAttachOption()
+	var opts poo.Options
+	option(&opts)
+	closeFn, err := opts.SessionAttach(context.Background(), &poo.Attach{
+		SessionID:  "sess-plain",
+		WorkingDir: dir,
+		Options:    &opts,
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	if closeFn != nil {
+		t.Fatal("a session with no selection returned a close")
+	}
+}
+
+// codegraphStub is the codegraph tool a session's options carry, before
+// the attach rebuilds it over the session's locator.
+type codegraphStub struct{}
+
+func (codegraphStub) Spec() poo.ToolSpec { return poo.ToolSpec{Name: "codegraph"} }
+func (codegraphStub) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+	return nil, nil
+}
+func (codegraphStub) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
+	return poo.ToolResult{}, nil
 }

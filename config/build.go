@@ -63,6 +63,9 @@ const (
 	// ToolCallMCP is the name of the tool that calls a session's MCP
 	// tools.
 	ToolCallMCP = cli.CallMCPToolName
+	// ToolCodegraph is the name of the tool that answers symbol
+	// questions, through a session's language servers when one runs.
+	ToolCodegraph = "codegraph"
 )
 
 // The defaults the settings take when they do not say otherwise.
@@ -214,6 +217,10 @@ type BuildOptions struct {
 	DefaultProfile string
 	// Tools are the tools the binary links, by name.
 	Tools map[string]ToolFactory
+	// LSPLauncher builds the language-server locator a session's
+	// profile selected. A binary that links none builds no locator,
+	// and codegraph answers from its own parsers.
+	LSPLauncher LSPLauncher
 	// MCPLauncher starts the MCP servers a session's profile selected.
 	//
 	// The settings and the profiles stay free of the client: the
@@ -254,6 +261,31 @@ type BuildOptions struct {
 	// `system_prompt` settings keep the last word. A nil FS keeps the
 	// embedded defaults alone.
 	PromptFS fs.FS
+}
+
+// LSPLauncher builds the locator a live session resolves through.
+//
+// The seam is the MCP launcher's: the build holds the requirement, the
+// binary links the client, and an attach starts the servers over the
+// session's own words — its id, its working directory, its close. The
+// locator starts a server on the first call that needs one, so a
+// launch here starts none; it hands back a locator wired to the
+// session, and the session's end stops what it started.
+type LSPLauncher func(ctx context.Context, launch LSPLaunchSelection) (*lsp.Locator, error)
+
+// LSPLaunchSelection is the words a session's locator resolves with.
+type LSPLaunchSelection struct {
+	// SessionID is the session's own identifier: the value a
+	// manifest's ${session:id} resolves to.
+	SessionID string
+	// WorkingDir is the directory the session works in, and the root
+	// the servers resolve against.
+	WorkingDir string
+	// Scrub is the rule the host environment is scrubbed with.
+	Scrub exec.Scrub
+	// Set is the selected servers' set: the declarations the session
+	// resolves through, with the templates their launch resolves.
+	Set *lspmanifest.Set
 }
 
 // MCPLauncher starts the selected MCP servers for a live session.
@@ -404,6 +436,12 @@ type Runtime struct {
 	// none: a profile that selects a server on such a binary fails the
 	// build rather than a session that cannot start what it selected.
 	mcpLauncher MCPLauncher
+	// lspLauncher builds the locator a live session resolves through.
+	// It is the binary's link to the lsp package, and nil when the
+	// binary links none: a profile that selects a server on such a
+	// binary keeps codegraph on its own parsers, the way a binary
+	// without the executor runs no bash.
+	lspLauncher LSPLauncher
 	// toolFactories are the tools the binary links, and toolOptions the
 	// settings' own options for them. The attach builds the tools over the
 	// servers a session started a second time, from the same two values, so
@@ -659,6 +697,7 @@ func Build(opts BuildOptions) (*Runtime, error) {
 	// the client from the first one, not from the transports alone.
 	runtime.Build = opts.Build
 	runtime.mcpLauncher = opts.MCPLauncher
+	runtime.lspLauncher = opts.LSPLauncher
 
 	definitions, resolvedProfiles, err := runtime.resolveProfileDefinitions(opts)
 	if err != nil {
@@ -699,6 +738,9 @@ func Build(opts BuildOptions) (*Runtime, error) {
 		return nil, err
 	}
 	if err := runtime.checkHookProbes(); err != nil {
+		return nil, err
+	}
+	if err := runtime.resolveLSPLauncher(opts); err != nil {
 		return nil, err
 	}
 	if err := runtime.resolveMCPLauncher(opts); err != nil {
@@ -1716,6 +1758,23 @@ func (r *Runtime) resolveMCP(opts BuildOptions, workingDir string) error {
 // counts names the executor it lacks before the launcher: the
 // executor is what the session's own commands need, and the feed a
 // selected server declares reaches it first.
+func (r *Runtime) resolveLSPLauncher(opts BuildOptions) error {
+	if len(r.LSPServers) == 0 {
+		return nil
+	}
+	if opts.LSPLauncher == nil {
+		return &Error{
+			Code:  CodeUnsupported,
+			Field: "lsp.paths",
+			Message: fmt.Sprintf("the profile %q selects the lsp servers [%s], and this binary links no lsp client to start them",
+				r.profileName(opts), strings.Join(r.LSPServers, ", ")),
+		}
+	}
+	// The attach composes at the session-building entry points, the
+	// way the MCP attach does; see resolveMCPLauncher's note.
+	return nil
+}
+
 func (r *Runtime) resolveMCPLauncher(opts BuildOptions) error {
 	if len(r.MCPServers) == 0 {
 		return nil
@@ -1821,6 +1880,102 @@ func (r *Runtime) mcpAttach(ctx context.Context, a *poo.Attach) (func() error, e
 		}
 	}
 	return running.Close, nil
+}
+
+// lspAttach builds the locator a live session resolves through, and
+// rebuilds the codegraph tool over it. It runs inside the session's
+// construction, under the session's lifetime, and the close it returns
+// stops the servers the session started — the seam the MCP servers
+// hang off, so a language server outlives no session.
+//
+// The locator is the session's own: its answers resolve in the
+// session's working directory, for the session's id, and no other
+// session reads it. A session whose profile names no server changes
+// nothing — the attach returns nil, and the build's own locator (nil
+// when nothing was declared) stands.
+func (r *Runtime) lspAttach(ctx context.Context, a *poo.Attach) (func() error, error) {
+	if len(r.LSPServers) == 0 {
+		return nil, nil
+	}
+	if r.lspLauncher == nil {
+		// A selection with no linked launcher is a build failure the
+		// way the MCP one is, and it fired at build time already; an
+		// attach that reaches this names the loss rather than hide it.
+		return nil, &Error{
+			Code:    CodeUnsupported,
+			Field:   "lsp.paths",
+			Message: fmt.Sprintf("the profile selects the lsp servers [%s], and this binary links no lsp client to start them", strings.Join(r.LSPServers, " ")),
+		}
+	}
+	locator, err := r.lspLauncher(ctx, LSPLaunchSelection{
+		SessionID:  a.SessionID,
+		WorkingDir: a.WorkingDir,
+		Scrub:      r.envScrub,
+		Set:        r.lspSet,
+	})
+	if err != nil {
+		return nil, &Error{
+			Code:    CodeInvalid,
+			Field:   "lsp.paths",
+			Message: err.Error(),
+		}
+	}
+	// The tool map holds the tools the session offers. The test's bare
+	// options start empty, so seed the codegraph entry the way a real
+	// session's would carry it before the attach rebuilds it.
+	if _, offered := a.Options.Tools[ToolCodegraph]; offered {
+		sessionOptions := r.toolOptions
+		sessionOptions.LSP = locator
+		factory := r.toolFactories[ToolCodegraph]
+		if factory != nil {
+			a.Options.Tools[ToolCodegraph] = factory(sessionOptions)
+		}
+	}
+	return func() error {
+		locator.Stop()
+		return nil
+	}, nil
+}
+
+// LSPAttachOption returns the option that builds the language-server
+// locator the chosen profile selected for a live session, and stops
+// its servers when the session ends.
+//
+// The option composes with any attach already in the options, the way
+// the MCP attach does: this one runs first, the attach it wrapped runs
+// after it, and the closes run in the reverse order with their errors
+// joined.
+func (r *Runtime) LSPAttachOption() poo.Option {
+	lspa := r.lspAttach
+	return func(o *poo.Options) {
+		caller := o.SessionAttach
+		if caller == nil {
+			o.SessionAttach = lspa
+			return
+		}
+		o.SessionAttach = func(ctx context.Context, a *poo.Attach) (func() error, error) {
+			lspClose, err := lspa(ctx, a)
+			if err != nil {
+				return nil, err
+			}
+			callerClose, err := caller(ctx, a)
+			if err != nil {
+				if lspClose != nil {
+					_ = lspClose()
+				}
+				return nil, err
+			}
+			switch {
+			case lspClose == nil:
+				return callerClose, nil
+			case callerClose == nil:
+				return lspClose, nil
+			}
+			return func() error {
+				return errors.Join(callerClose(), lspClose())
+			}, nil
+		}
+	}
 }
 
 // MCPAttachOption returns the option that starts the servers the
@@ -4525,7 +4680,7 @@ func (r *Runtime) CreateSession(ctx context.Context, store session.Store, create
 	// fact about the session, not a decision every call site repeats. A process
 	// serves more than one mode, so the runtime's own mode is not the answer
 	// either.
-	sess, err := poo.New(opts, append(fns, poo.WithOpening(created.Mode), poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.MCPAttachOption())...)
+	sess, err := poo.New(opts, append(fns, poo.WithOpening(created.Mode), poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption())...)
 	if err != nil {
 		if errors.Is(err, poo.ErrPromptRender) {
 			return nil, PromptRenderError(err)
@@ -4566,7 +4721,7 @@ func (r *Runtime) ResumeSession(ctx context.Context, store session.Store, id str
 	// none.
 	opts.WorkingDir = ""
 	fns = append(append([]poo.Option(nil), fns...), poo.WithAutoResume(r.Settings.DurableSettings().AutoResume))
-	return session.Resume(ctx, store, id, opts, append(fns, poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.MCPAttachOption(), poo.WithPromptLoader(r.SessionPrompt))...)
+	return session.Resume(ctx, store, id, opts, append(fns, poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption(), poo.WithPromptLoader(r.SessionPrompt))...)
 }
 
 // PromptOverrides are the prompt changes a client asks for.
