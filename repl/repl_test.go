@@ -337,9 +337,10 @@ func TestUsageUpdatesTheStatus(t *testing.T) {
 
 // TestTheGitReadFoldsTheRealRepository covers the repository read
 // against real git: the shared reader's one status call produces the
-// facts the statusline renders, and a detached head names itself by its
-// commit — the contract a fake runner cannot pin, since the argv and
-// the porcelain it feeds the parser are the drift a real git exposes.
+// facts the statusline renders, the unborn branch reads as its name,
+// and a detached head reads exactly the short hash git itself answers
+// — the contract a fake runner cannot pin, since the argv and the
+// porcelain it feeds the parser are the drift a real git exposes.
 func TestTheGitReadFoldsTheRealRepository(t *testing.T) {
 	dir := t.TempDir()
 	git := func(argv ...string) {
@@ -356,10 +357,14 @@ func TestTheGitReadFoldsTheRealRepository(t *testing.T) {
 	}
 	git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "one")
 	git("checkout", "--detach", "HEAD")
+	want, err := exec.Command("git", "-C", dir, "rev-parse", "--short", "HEAD").Output()
+	if err != nil {
+		t.Fatalf("git rev-parse: %v", err)
+	}
 	l2 := &live{}
 	l2.applyGit(context.Background(), dir)
-	if l2.state.Git == nil || l2.state.Git.Branch == "" || l2.state.Git.Branch == "main" {
-		t.Errorf("a detached head read as %+v, want the commit's short hash", l2.state.Git)
+	if l2.state.Git == nil || l2.state.Git.Branch != strings.TrimSpace(string(want)) {
+		t.Errorf("a detached head read as %+v, want the commit's short hash %q", l2.state.Git, strings.TrimSpace(string(want)))
 	}
 	l2.state.Model.Chat = "gemma4"
 	if line := l2.line(); !strings.Contains(line, l2.state.Git.Branch) || !strings.Contains(line, "gemma4") {
