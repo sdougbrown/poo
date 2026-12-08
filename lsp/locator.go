@@ -207,9 +207,6 @@ func (l *Locator) ClaimedExtensions() map[string]bool {
 	return exts
 }
 
-// client returns the running server for the extension, starting it on
-// first use. ok is false when no server claims the extension or the
-// start failed; the error names the failure when one did.
 // Stop shuts every server the locator started. A session calls it when
 // its work ends; the locator is not usable after.
 func (l *Locator) Stop() {

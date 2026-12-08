@@ -86,6 +86,16 @@ func TestClientRoundTrip(t *testing.T) {
 	if len(refs) != 2 {
 		t.Fatalf("refs = %+v, want 2 rows", refs)
 	}
+	// The ranges decoded: a zero range would mean the fixture's shape
+	// and the protocol's diverged again.
+	for _, ref := range refs {
+		if ref.Range.Start.Line == 0 && ref.Range.Start.Character == 0 && ref.Range.End.Line == 0 {
+			t.Fatalf("a ref decoded to a zero range: %+v", ref)
+		}
+	}
+	if refs[0].Range.Start.Line != 11 && refs[1].Range.Start.Line != 11 {
+		t.Fatalf("no ref carries the fixture's line 11: %+v", refs)
+	}
 	sites, err := client.IncomingCalls(callCtx, defs[0].Loc)
 	if err != nil {
 		t.Fatalf("IncomingCalls: %v", err)

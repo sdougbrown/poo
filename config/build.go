@@ -479,14 +479,11 @@ type Runtime struct {
 	embedClient embed.Client
 	embedErr    error
 	embedOnce   sync.Once
-	// lspSet is the manifest set the lsp manifests loaded, held until
-	// the scrub rule exists to build the locator with.
+	// lspSet is the manifest set the lsp manifests loaded: the
+	// declarations a session's locator resolves through. No locator is
+	// built here — the attach builds it per session, the way the MCP
+	// launcher builds per-session handles.
 	lspSet *lspmanifest.Set
-	// lspLocator is the language-server locator the codegraph tool
-	// reads, built once from the manifests the settings load. It is
-	// nil when no manifest loaded; the servers start on a tool call
-	// and stop themselves after an idle spell.
-	lspLocator *lsp.Locator
 	// Policy is the permission policy.
 	Policy *perm.Policy
 	// Askers are the asker chain, in order.
@@ -647,11 +644,11 @@ type ToolOptions struct {
 	// server; the attach the build set rebuilds the tools over the
 	// servers with the session's own.
 	Offered cli.Offerings
-	// LSP is the language-server locator the codegraph tool reads. It
-	// is nil when no lsp manifest loaded, and the tool then answers
-	// entirely from its own parsers. The locator starts a server on
-	// the first call that needs one and stops it after an idle spell;
-	// a build starts no server.
+	// LSP is the language-server locator the codegraph tool reads. The
+	// build carries none: the session's attach builds one and rebuilds
+	// this tool over it, the way the MCP attach does over its running
+	// servers. A session with no selection keeps the nil locator, and
+	// the tool answers entirely from its own parsers.
 	LSP *lsp.Locator
 	// MCP are the MCP servers a live session started, in selection order:
 	// the handles the binary's own launcher returned, which the binary's own
@@ -1637,11 +1634,11 @@ func (r *Runtime) resolveFeeds(opts BuildOptions, workingDir string) error {
 }
 
 // resolveLSP loads the lsp.json manifests the defaults word selects and
-// builds the locator the codegraph tool reads.
+// holds the servers the profile selected.
 //
-// There is no profile selection yet: every server a manifest declares
-// loads. Nothing starts here — a build starts no server, and the
-// locator launches one on the first call that needs it.
+// A selection narrows the set to the named servers, the way the MCP
+// selection does; nothing starts here — a build starts no server, and
+// a session's attach launches one on the first call that needs it.
 func (r *Runtime) resolveLSP(opts BuildOptions, workingDir string) error {
 	paths, fromDefaultsOnly, err := LSPManifestPaths(r.Settings, workingDir, opts.Overrides.LSPPaths,
 		LSPDefaultsOn(r.Settings.LSP.Defaults))
@@ -3184,12 +3181,6 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	// explicit reference, which resolves through the host lookup rather than
 	// this rule.
 	r.envScrub = credentialScrub
-	// The locator reads the scrub rule the tools' children and the
-	// session's servers launch under, so a language server inherits
-	// nothing the session's own children do not.
-	if r.lspSet != nil {
-		r.lspLocator = lsp.NewLocator(r.lspSet, r.envScrub)
-	}
 
 	executorName := configuredExecutorName(settings)
 	// A settings file cannot set up a tool the binary lacks: every bash
@@ -3288,7 +3279,6 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		// default, the same engine the settings check judges limits by.
 		CodemodeEngine: DefaultCodemodeEngine,
 		Embedder:       r.Embedder(),
-		LSP:            r.lspLocator,
 		ToolNames:      offered,
 	}
 	if settings.Tools.Codemode.Engine != nil {

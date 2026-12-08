@@ -82,9 +82,13 @@ func main() {
 			}
 			reply(frame.ID, rows)
 		case "textDocument/references":
+			// References are spec-shaped: top-level uri and range.
 			rows := []map[string]any{}
 			for _, ref := range ans.Refs {
-				rows = append(rows, row(ref, root, ""))
+				rows = append(rows, map[string]any{
+					"uri":   fileURI(root, ref.URI),
+					"range": rangeAt(ref.Line),
+				})
 			}
 			reply(frame.ID, rows)
 		case "textDocument/prepareCallHierarchy":

@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
@@ -55,15 +58,12 @@ lsp:
     - `+manifestPath+`
 `, config.FormatYAML)
 	runtime = build(t, settings, config.Overrides{})
-	if runtime.LSPLocator() == nil {
-		t.Fatal("the selection resolved no locator")
-	}
-	names := runtime.LSPLocator().Set.Names()
+	names := runtime.LSPServerNames()
 	if len(names) != 1 || names[0] != "py" {
 		t.Fatalf("selected set = %v, want [py]", names)
 	}
-	if !runtime.LSPLocator().Handles(".py") || runtime.LSPLocator().Handles(".rs") {
-		t.Fatalf("handles = %v, %v; want only .py", runtime.LSPLocator().Handles(".py"), runtime.LSPLocator().Handles(".rs"))
+	if runtime.LSPLocator() != nil {
+		t.Fatal("the build built a locator; only a session's attach does")
 	}
 	if len(runtime.LSPServers) != 1 || runtime.LSPServers[0] != "py" {
 		t.Fatalf("LSPServers = %v", runtime.LSPServers)
@@ -82,8 +82,8 @@ lsp:
     - `+manifestPath+`
 `, config.FormatYAML)
 	runtime = build(t, settings, config.Overrides{})
-	if runtime.LSPLocator() == nil || len(runtime.LSPLocator().Set.Names()) != 1 {
-		t.Fatalf("the ghost selection changed the set: %+v", runtime.LSPLocator())
+	if len(runtime.LSPServerNames()) != 1 {
+		t.Fatalf("the ghost selection changed the set: %v", runtime.LSPServerNames())
 	}
 	if !contains(runtime.Warning, "ghost") {
 		t.Fatalf("the unloaded selection produced no warning: %q", runtime.Warning)
@@ -123,15 +123,15 @@ lsp:
 	// missing variable with no default is a launch failure, not a load
 	// failure, so the build carries the set and says nothing.
 	runtime := build(t, settings, config.Overrides{})
-	if runtime.LSPLocator() == nil {
-		t.Fatal("the templated manifest did not load")
+	if len(runtime.LSPServerNames()) != 1 {
+		t.Fatalf("the templated manifest did not load: %v", runtime.LSPServerNames())
 	}
 
-	// The resolution: with the variable set and a session id, the
+	// The resolution: with the host's word and a session id, the
 	// command and the ${session:id} arg resolve to the launch's words.
 	// This exercises the same Resolve the launch runs, on the same
 	// manifest values the build kept.
-	server, ok := runtime.LSPLocator().Set.Lookup("templated")
+	server, ok := runtime.LSPSetLookup("templated")
 	if !ok {
 		t.Fatal("the selected server is not in the set")
 	}
@@ -167,11 +167,21 @@ func indexOf(haystack, needle string) int {
 
 // TestLSPAttachBuildsSessionLocator proves the attach option's work:
 // a session created through it gets a codegraph tool whose locator is
-// the session's own, and the close stops what the session started.
+// the session's own, the locator starts the fixture's server on the
+// first call through it, and the close leaves no process behind.
 func TestLSPAttachBuildsSessionLocator(t *testing.T) {
 	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "pid")
+	answers := filepath.Join(dir, "answers.json")
+	if err := os.WriteFile(answers, []byte(
+		`{"defs": [{"uri": "pkg/app.py", "line": 3, "name": "run"}], "refs": [], "calls": []}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LSP_FIXTURE_PIDFILE", pidfile)
+	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
+	binary := buildFixtureBinary(t)
 	manifestPath := filepath.Join(dir, "lsp.json")
-	body := `{"servers": {"py": {"command": "pyright-langserver", "extensions": [".py"]}}}`
+	body := `{"servers": {"py": {"command": "` + binary + `", "extensions": [".py"]}}}`
 	if err := os.WriteFile(manifestPath, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -187,12 +197,12 @@ lsp:
 `, config.FormatYAML)
 
 	var attached *lsp.Locator
-	stops := 0
 	runtime := buildWith(t, config.BuildOptions{
 		Settings:   settings,
 		WorkingDir: dir,
 		LSPLauncher: func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
 			locator := lsp.NewLocator(launch.Set, launch.Scrub)
+			locator.HostEnv = os.LookupEnv
 			attached = locator
 			return locator, nil
 		},
@@ -231,14 +241,48 @@ lsp:
 	if !offered {
 		t.Fatal("the attach left no codegraph tool in the options")
 	}
-	_ = tool
 	if closeFn == nil {
 		t.Fatal("the attach returned no close")
 	}
-	_ = stops
+	// A call through the rebuilt tool starts the fixture's server: the
+	// locator the attach built is the one the tool holds.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if attached.Handles(".py") == false {
+		t.Fatal("attached locator lost its claim")
+	}
+	t.Logf("attached locator set: %v", attached.Set.Names())
+	env := poo.PrepareEnv{WorkingDir: dir}
+	prepared, err := tool.Prepare([]byte(`{"verb":"defs","symbol":"run"}`), env)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	result, err := tool.Call(ctx, prepared, poo.ToolEnv{PrepareEnv: env})
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	t.Logf("tool result: %s", result.Text)
+	// The close stops the server the call started: the pid file names a
+	// process that is gone.
 	if err := closeFn(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		data, err := os.ReadFile(pidfile)
+		if err != nil {
+			t.Fatalf("the server wrote no pid file: %v", err)
+		}
+		var pid int
+		if json.Unmarshal(data, &pid) == nil {
+			check := osexec.Command("kill", "-0", strconv.Itoa(pid))
+			if check.Run() != nil {
+				return // the process is gone
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the server survived the session's close")
 }
 
 // TestLSPAttachWithoutSelectionChangesNothing proves the no-selection
@@ -273,4 +317,17 @@ func (codegraphStub) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, err
 }
 func (codegraphStub) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
 	return poo.ToolResult{}, nil
+}
+
+// buildFixtureBinary builds the lsp package's fixture server for the
+// attach test: the same fixture the lsp package's own tests launch.
+func buildFixtureBinary(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "lsp-fixture")
+	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "lsp", "testdata", "server"))
+	cmd.Env = os.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building the fixture: %v\n%s", err, out)
+	}
+	return binary
 }

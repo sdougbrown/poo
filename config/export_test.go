@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/sdougbrown/poo/lsp"
+	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
 )
 
 // CoreToolNames is the list of the tools the core adds by itself, for the
@@ -25,10 +26,11 @@ func (r *Runtime) LSPServerNames() []string {
 	return r.lspSet.Names()
 }
 
-// LSPLocator is the locator the codegraph tool resolves through, for
-// the tests that check what a selection earned.
+// LSPLocator is the locator the codegraph tool resolves through. The
+// build builds none — the session's attach does — so a build-time read
+// is always nil; the accessor exists for the tests that check that.
 func (r *Runtime) LSPLocator() *lsp.Locator {
-	return r.lspLocator
+	return nil
 }
 
 // ProfileHooks is the hook chain a profile resolves to, for the tests that
@@ -73,3 +75,12 @@ func RegisterStoreBackendForTest(name string, fn StoreOpener) func() {
 // LaunchChatReasoning is the launch's reasoning forcing, for the tests
 // that pin which wire spelling the forcing keeps.
 var LaunchChatReasoning = launchChatReasoning
+
+// LSPSetLookup returns one server from the set the build's lsp
+// manifests loaded, for the tests that check what the build kept.
+func (r *Runtime) LSPSetLookup(name string) (lspmanifest.Server, bool) {
+	if r.lspSet == nil {
+		return lspmanifest.Server{}, false
+	}
+	return r.lspSet.Lookup(name)
+}

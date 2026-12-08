@@ -36,6 +36,7 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
+	codegraphtool "github.com/sdougbrown/poo/tool/codegraph"
 	toolcodemode "github.com/sdougbrown/poo/tool/codemode"
 	"github.com/sdougbrown/poo/tool/edit"
 	fetchtool "github.com/sdougbrown/poo/tool/fetch"
@@ -58,7 +59,10 @@ func theTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read":     func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"codegraph": func(opts config.ToolOptions) poo.Tool {
+			return codegraphtool.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
+		},
 		"grep":     func(config.ToolOptions) poo.Tool { return grep.New() },
 		"history":  func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":     func(config.ToolOptions) poo.Tool { return edit.New() },

@@ -103,6 +103,11 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 				return nil, nil, &Error{Code: CodeInvalid, Field: field + ".mcp_servers", Message: "a selected server name cannot be empty"}
 			}
 		}
+		for _, server := range definition.LSPServers {
+			if server == "" {
+				return nil, nil, &Error{Code: CodeInvalid, Field: field + ".lsp_servers", Message: "a selected server name cannot be empty"}
+			}
+		}
 		if err := r.checkProfileHooks(field, definition); err != nil {
 			return nil, nil, err
 		}
