@@ -189,6 +189,22 @@ func (e *editor) view(skills []string) string {
 	}
 	spans := mention.Find(drawn.String(), skills)
 
+	// The pastes' spans are rune offsets in the draft, and the rows hold
+	// that draft's runes in order: a rune index maps to its byte offset
+	// here, so a chip marks by position rather than by searching for its
+	// label — a label a wrap split or text that reads the same cannot
+	// steal.
+	runes := make([]int, drawn.Len()+1)
+	{
+		at := 0
+		for i, row := range rows {
+			for b := range ansi.Strip(row)[prompts[i]:] {
+				runes[at] = starts[i] + b
+				at++
+			}
+		}
+	}
+
 	for i, row := range rows {
 		end := starts[i] + len(ansi.Strip(row)) - prompts[i]
 		var marks [][2]int
@@ -201,15 +217,14 @@ func (e *editor) view(skills []string) string {
 		if len(marks) > 0 {
 			rows[i] = markRow(row, marks, e.mention)
 		}
-		plain := ansi.Strip(row)
 		marks = marks[:0]
 		for _, p := range e.pastes {
-			if p.reference == "" {
+			if p.reference == "" || p.end >= len(runes) {
 				continue
 			}
-			if at := strings.Index(plain[prompts[i]:], p.reference); at >= 0 {
-				at += prompts[i]
-				marks = append(marks, [2]int{at, at + len(p.reference)})
+			from, to := runes[p.start], runes[p.end]
+			if to > starts[i] && from < end {
+				marks = append(marks, [2]int{max(from, starts[i]) - starts[i] + prompts[i], min(to, end) - starts[i] + prompts[i]})
 			}
 		}
 		if len(marks) > 0 {

@@ -260,6 +260,69 @@ func expand(cmd tea.Cmd) []tea.Cmd {
 	return []tea.Cmd{func() tea.Msg { return msg }}
 }
 
+// marked reads the runs a style marks on a row: the text between the
+// style's own sequence and the reset that ends it, escapes inside
+// stripped away.
+func marked(row string, on string) []string {
+	var out []string
+	for {
+		at := strings.Index(row, on)
+		if at < 0 {
+			return out
+		}
+		rest := row[at+len(on):]
+		end := strings.Index(rest, "\x1b[24m\x1b[39m")
+		if end < 0 {
+			return out
+		}
+		out = append(out, ansi.Strip(rest[:end]))
+		row = rest[end:]
+	}
+}
+
+// TestTheReferenceMarkSurvivesWrappingAndLookalikes covers how a chip's
+// reference is found: by the paste's own span, not by searching for the
+// label's text — so a reference a wrap splits still marks whole, and a
+// typed copy that reads the same never steals the mark.
+func TestTheReferenceMarkSurvivesWrappingAndLookalikes(t *testing.T) {
+	m, _ := openAttachModel(t, t.TempDir())
+	// A reference longer than the draft's rows: neither row holds the
+	// whole label, yet the mark covers it whole.
+	id, _ := m.editor.attach("a-really-long-attachment-name.pdf", "/a-really-long-attachment-name.pdf")
+	feed(m, attachmentMsg{id: id, path: "attachments/a-really-long-attachment-name.pdf"})
+	size(t, m, 30, 24)
+	var wrapped strings.Builder
+	for _, row := range screen(m) {
+		for _, run := range marked(row, m.editor.reference.String()) {
+			wrapped.WriteString(run)
+		}
+	}
+	if got := wrapped.String(); got != "[a-really-long-attachment-name.pdf]" {
+		t.Errorf("the wrapped reference marked %q, want the whole label", got)
+	}
+
+	// A typed copy that reads exactly like the reference, earlier in the
+	// draft: the mark lands on the chip, and the lookalike stays plain.
+	m2, _ := openAttachModel(t, t.TempDir())
+	typeText(t, m2, "[x.pdf] and then ")
+	id2, _ := m2.editor.attach("x.pdf", "/x.pdf")
+	feed(m2, attachmentMsg{id: id2, path: "attachments/x.pdf"})
+	on := m2.editor.reference.String()
+	for _, row := range screen(m2) {
+		marks := marked(row, on)
+		if len(marks) == 0 {
+			continue
+		}
+		if len(marks) != 1 || marks[0] != "[x.pdf]" {
+			t.Fatalf("the reference marked %q, want one [x.pdf] on the chip", marks)
+		}
+		prefix := ansi.Strip(row[:strings.Index(row, on)])
+		if !strings.Contains(prefix, " and then ") {
+			t.Errorf("the mark stole the typed lookalike: %q marked at %q", marks[0], prefix)
+		}
+	}
+}
+
 func TestAttachmentReferenceDeletesAsAChunk(t *testing.T) {
 	m, _ := openAttachModel(t, t.TempDir())
 	typeText(t, m, "keep ")
