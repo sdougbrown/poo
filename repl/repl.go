@@ -387,6 +387,17 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 		return 0, true
 	}
 	text := strings.TrimSpace(res.line)
+	// An accepted line leaves the editor's frame standing on the footer
+	// rows: the editor clears only below the line it held. The echo the
+	// transcript is about to write would read twice — once from the
+	// frame, once from the region — so the rows go first. A line with
+	// nothing on it writes no echo, and the standing frame is the next
+	// prompt's own, so the erase would open the blank window a frame's
+	// preparation never does. The next prompt repaints the rows through
+	// prepare.
+	if res.err == nil && text != "" && m.r.layout != nil {
+		m.r.layout.takeEditor()
+	}
 	command, arg := commands.Resolve(text)
 	switch {
 	case m.ask != nil:

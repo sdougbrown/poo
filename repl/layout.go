@@ -699,6 +699,39 @@ func (l *layout) anchorLocked() {
 	l.emit(b.String())
 }
 
+// takeEditor erases the rows the editor's frame stood on, below the
+// region. The editor's accepted-line handling clears only below the
+// line it held, so the line keeps standing on its rows — and the echo
+// the transcript writes for the same line would then read twice, once
+// from the footer's last frame and once from the region. The next
+// prompt repaints the rows through prepare, so the erase costs the
+// frames nothing.
+func (l *layout) takeEditor() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.active {
+		return
+	}
+	if _, _, changed := l.sizeChangedLocked(); changed {
+		// The geometry the frame stood on is stale: the rebuild the
+		// resize drives repaints the tail and the chrome, and an erase
+		// from the old rows would wipe transcript rows a grow moved
+		// into them.
+		l.chromeStale = true
+		return
+	}
+	top := l.promptTop()
+	rows := l.footer - footerChrome - l.pinned
+	var b strings.Builder
+	b.WriteString(seqSaveCursor)
+	for row := top; row < top+rows && row <= l.height; row++ {
+		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", row))
+		b.WriteString(seqEraseLine)
+	}
+	b.WriteString(seqRestoreCursor)
+	l.emit(b.String())
+}
+
 // cols is the terminal's width now.
 func (l *layout) cols() int {
 	l.mu.Lock()
