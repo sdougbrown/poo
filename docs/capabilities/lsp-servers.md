@@ -5,7 +5,7 @@ description: Configure lsp.json manifests so codegraph resolves symbols through 
 
 # Language Servers
 
-`poo` can run [LSP](https://microsoft.github.io/language-server-protocol/) language servers as session-owned stdio child processes and answer `codegraph`'s symbol questions through them. An `lsp.json` manifest **declares** which servers exist. The first `codegraph` call that needs one **starts** it; the server stops itself after an idle spell.
+`poo` can run [LSP](https://microsoft.github.io/language-server-protocol/) language servers as session-owned stdio child processes and answer `codegraph`'s symbol questions through them. An `lsp.json` manifest **declares** which servers exist. The first `codegraph` call that requires a server starts it; the server stops itself after an idle spell.
 
 The model never names a server. The `codegraph` tool keeps its name-addressed contract (`defs`, `refs`, `callers`), and the header says which tier answered.
 
@@ -21,7 +21,7 @@ profiles:
 profile: coder
 ```
 
-The selection adds to the base profile's, deduplicated in order of first appearance. Selecting a server name that no loaded manifest defines produces a warning and skips it. A session whose profile names no server keeps codegraph entirely on its own parsers, whatever the manifests declare.
+The selection adds server names to the base profile's list, deduplicated in order of first appearance. Selecting a server name that no loaded manifest defines produces a warning and skips it. A session whose profile names no server keeps codegraph entirely on its own parsers, whatever the manifests declare.
 
 ## Resolution tiers
 
@@ -53,7 +53,7 @@ lsp:
 
 - Top-level `servers` is required and must not be empty. Each key is the server name: letters, digits, `-`, and `_`.
 - Each entry reads `command` (required), `args`, and `extensions` (required, at least one). Every other key fails the load. The file is poo's own shape, so an unknown field is a typo to name, not a field to skip.
-- Two servers claiming one extension fail the load, and a server name two files define fails it too: a file has to mean one server.
+- Two servers claiming one extension fail the load. The same goes for a server name defined in two files: a file has to mean one server.
 
 ```json
 {
@@ -73,7 +73,7 @@ lsp:
 
 ## Launch template variables
 
-`command` and each element of `args` support template expansion, resolved **at server launch** (not when the manifest loads), with the same grammar the MCP manifests keep:
+`command` and each element of `args` support template expansion, resolved **at server launch** (not when the manifest loads), with the template grammar the MCP manifests also parse:
 
 | Syntax | Resolution |
 |---|---|
@@ -97,9 +97,9 @@ lsp:
 ## Process lifecycle and trust
 
 - **Session-owned**: The servers a profile selects attach to the session the way the MCP servers do. They run for the session that started them, and they stop when the session ends. A build starts no server; a session with no `codegraph` call starts none.
-- **Lazily launched within the session**: A server's process starts on the first `codegraph` call that needs it, in the session's working directory. The locator exists from the session's construction; the process is the call's.
+- **Lazily launched within the session**: A server's process starts on the first `codegraph` call that needs it, in the session's working directory. The locator exists from the session's construction; the process starts with the call.
 - **Unsandboxed host process**: Servers start directly on the host, not through the session's executor or sandbox, and run as the user running `poo`. They inherit the host environment minus `tools.env.scrub`. Select a server with the same trust boundary as installing a program.
-- **One workspace root**: A server answers for the directory the session works in. A locator whose session moves to a different working directory restarts its servers at the new root.
+- **One workspace root**: A server answers for the directory the session works in. If a session moves to a different working directory, the locator restarts its servers at the new root.
 
 ## What the model sees
 
@@ -116,7 +116,7 @@ A binary that links `codegraph` but not the `lsp` package answers entirely from 
 
 - **`refs` and `callers` need a definition anchor.** The tool resolves the symbol's declaration sites first, with `workspace/symbol`. The verb's query then fans out from each one. A symbol the server cannot locate yields no server rows.
 - **Rows outside the walked tree are dropped.** A reference to a symbol in another repository's checkout does not appear. The tool reports the tree it walked.
-- **The `semantic` verb never touches a server.** It stays the embed role's own.
+- **The `semantic` verb stays embed-only.** Language servers never answer it; it still resolves through the embed role.
 
 ## See also
 

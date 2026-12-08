@@ -331,9 +331,9 @@ See [MCP Servers](/capabilities/mcp-servers) for startup timeouts, relaunch budg
 
 ## Language-server manifests (`lsp.json`)
 
-`lsp.json` is poo's own format: a top-level `servers` object keyed by server name, each entry naming the process to run and the file extensions it answers for. The servers back `codegraph`'s resolution; nothing starts until a call needs one, and nothing resolves without a profile's `lsp_servers` selection.
+`lsp.json` is poo's own format: a top-level `servers` object keyed by server name, each entry naming the process to run and the file extensions it answers for. The servers back `codegraph`'s resolution. Nothing starts until a call needs one, and nothing resolves without a profile's `lsp_servers` selection.
 
-`command` and each `args` element carry the same launch templates the MCP manifests do: `${NAME}`, `${NAME:-default}`, `${session:id}`, and `$$`. See [Launch-time templates](#launch-time-templates).
+`command` and each `args` element carry the same launch templates the MCP manifests do: `${NAME}`, `${NAME:-default}`, `${session:id}`, and `$$`. See [Launch-time templates](#launch-time-templates). The forms resolve when the server launches, never when the manifest loads.
 
 ```json
 {
@@ -358,7 +358,7 @@ Path: `servers.<name>`
 Validation rules:
 
 - `<name>` must match `^[A-Za-z0-9_-]+$` and be unique across all files.
-- Unknown fields fail the load everywhere: the file is poo's own shape, and an unknown key is a typo to name.
+- Unknown fields fail the load everywhere. The file is poo's own shape, so an unknown key is a typo to name.
 - `servers` must be present and hold at least one entry.
 
 See [Language Servers](/capabilities/lsp-servers) for the resolution tiers, the lifecycle, and what the `codegraph` header reports.

@@ -524,7 +524,7 @@ cli_registry:
 | `lsp.paths` | `string[]` | Empty | `lsp.json` manifest files or directories declaring the language servers `codegraph` resolves symbols through. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
 | `lsp.defaults` | `bool` | `true` | Load manifests from poo's default `lsp` directory under the user config directory. Set `false` to isolate. |
 
-| `profiles.<name>.lsp_servers` | `string[]` | Inherits base | Language server names the profile's sessions resolve through. Appends to the base profile's list (deduplicated, preserving first appearance). Missing servers warn and are skipped. |
+| `profiles.<name>.lsp_servers` | `string[]` | Inherits base | Language server names the profile's sessions resolve through. Appends to the base profile's list, deduplicated in order of first appearance. A name no manifest defines warns and is skipped. |
 
 See [Language Servers](/capabilities/lsp-servers) for the manifest shape, the selection, and the resolution tiers.
 
