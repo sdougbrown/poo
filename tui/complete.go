@@ -19,6 +19,7 @@ const completionRows = 9
 // selection, the first word it was made among, and whether esc dismissed the
 // popup. The editor holds it, so a sent or cleared draft starts over.
 type completion struct {
+	start     int
 	word      string
 	selected  int
 	dismissed bool
@@ -30,31 +31,22 @@ type completionEntry struct {
 	name, usage, help string
 }
 
-// slashWord reads a draft that starts with "/": its first word, and what
-// follows it.
-func slashWord(draft string) (word, rest string, ok bool) {
-	if !strings.HasPrefix(draft, "/") {
-		return "", "", false
-	}
-	end := strings.IndexFunc(draft, unicode.IsSpace)
-	if end < 0 {
-		return draft, "", true
-	}
-	return draft[:end], draft[end:], true
-}
-
 // completionEntries are every name a "/" line completes to: the commands
 // this interface runs, in the table's order, then the session's skills. A
 // skill whose name a command already answers to is the command's.
-func (m *model) completionEntries() []completionEntry {
+func (m *model) completionEntries(inline bool) []completionEntry {
 	var entries []completionEntry
-	for _, command := range commands.Offered(commands.TUI) {
-		entries = append(entries, completionEntry{name: string(command.Name), usage: command.Usage(), help: command.Help})
+	if !inline {
+		for _, command := range commands.Offered(commands.TUI) {
+			entries = append(entries, completionEntry{name: string(command.Name), usage: command.Usage(), help: command.Help})
+		}
 	}
 	for _, skill := range m.skills {
 		name := "/" + skill.Name
-		if command, _ := commands.Resolve(name); command.Name != "" {
-			continue
+		if !inline {
+			if command, _ := commands.Resolve(name); command.Name != "" {
+				continue
+			}
 		}
 		entries = append(entries, completionEntry{name: name, usage: name, help: skill.Description})
 	}
@@ -71,42 +63,82 @@ func (m *model) skillNames() []string {
 	return names
 }
 
-// completions are the entries the popup shows, and the word they match: the
-// names the draft's first word starts, while the draft starts with "/" and
-// the editor has the focus. The popup is gone once esc dismissed it, and once
-// the person has typed a whole name and gone on past it.
-func (m *model) completions() ([]completionEntry, string) {
-	word, rest, ok := slashWord(m.editor.area.Value())
-	if !ok || m.editor.complete.dismissed || m.focus() != scopeEditor {
-		return nil, ""
+// completionWord identifies the fragment being matched and the rune span
+// that acceptance replaces. Start zero is the command position.
+type completionWord struct {
+	prefix     string
+	start, end int
+}
+
+func (e *editor) completionWord() completionWord {
+	draft := e.area.Value()
+	value := []rune(draft)
+	cursor := e.offset(value)
+	start := cursor
+	for start > 0 && !unicode.IsSpace(value[start-1]) {
+		start--
 	}
-	var matched []completionEntry
-	exact := false
-	for _, entry := range m.completionEntries() {
-		if strings.HasPrefix(entry.name, word) {
-			matched = append(matched, entry)
-			exact = exact || entry.name == word
+	word := completionWord{start: start, end: cursor}
+	if start > 0 && start < cursor && value[start] == '/' {
+		word.prefix = string(value[start:cursor])
+		for word.end < len(value) {
+			r := value[word.end]
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
+				break
+			}
+			word.end++
+		}
+	} else if strings.HasPrefix(draft, "/") {
+		end := strings.IndexFunc(draft, unicode.IsSpace)
+		if end < 0 {
+			end = len(draft)
+		}
+		word = completionWord{prefix: draft[:end], end: len([]rune(draft[:end]))}
+	} else {
+		return completionWord{}
+	}
+	for _, p := range e.pastes {
+		if (p.start < cursor && cursor < p.end) || (p.start < word.end && word.start < p.end) {
+			return completionWord{}
 		}
 	}
-	if exact && rest != "" {
-		return nil, ""
+	return word
+}
+
+func (m *model) completions() ([]completionEntry, completionWord) {
+	if m.focus() != scopeEditor {
+		return nil, completionWord{}
+	}
+	word := m.editor.completionWord()
+	state := m.editor.complete
+	inline := word.start != 0
+	if word.prefix == "" || (inline && len([]rune(word.prefix)) < 3) || (state.dismissed && state.start == word.start) {
+		return nil, word
+	}
+	var matched []completionEntry
+	for _, entry := range m.completionEntries(inline) {
+		if strings.HasPrefix(entry.name, word.prefix) {
+			if !inline && entry.name == word.prefix && m.editor.area.Value() != word.prefix {
+				return nil, word
+			}
+			matched = append(matched, entry)
+		}
 	}
 	return matched, word
 }
 
 // completionSelected is the selection among n entries for word: a word that
 // changed since the selection moved starts it over at the first.
-func (m *model) completionSelected(word string, n int) int {
-	if m.editor.complete.word != word {
+func (m *model) completionSelected(word completionWord, n int) int {
+	if m.editor.complete.start != word.start || m.editor.complete.word != word.prefix {
 		return 0
 	}
 	return min(m.editor.complete.selected, n-1)
 }
 
-// completionKey reads the keys the popup takes while it shows: the arrows
-// move the selection, esc dismisses it, and enter completes the draft's
-// first word to the selected name. An enter whose selection is the word
-// already is the draft's to submit, as it would be with no popup.
+// completionKey handles selection and dismissal in both popup modes.
+// Tab accepts an inline skill; Enter only completes the first word, and
+// only when the selection would change it.
 func (m *model) completionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	entries, word := m.completions()
 	if len(entries) == 0 {
@@ -119,13 +151,20 @@ func (m *model) completionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		if keyName(msg) == "up" {
 			delta = -1
 		}
-		m.editor.complete.word, m.editor.complete.selected = word, step(selected, delta, len(entries))
+		m.editor.complete = completion{start: word.start, word: word.prefix, selected: step(selected, delta, len(entries))}
 		return nil, true
 	case "esc":
-		m.editor.complete.dismissed = true
+		m.editor.complete = completion{start: word.start, dismissed: true}
+		return nil, true
+	case "tab":
+		if word.start == 0 {
+			return nil, false
+		}
+		m.editor.completeWord(word, entries[selected].name)
+		m.editor.complete = completion{start: word.start, dismissed: true}
 		return nil, true
 	case "enter":
-		if entries[selected].name == word {
+		if word.start != 0 || entries[selected].name == word.prefix {
 			return nil, false
 		}
 		m.editor.completeWord(word, entries[selected].name)

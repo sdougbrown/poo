@@ -396,9 +396,8 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 			return cmd
 		}
 	}
-	// The slash popup reads its keys before the editor's bindings: while it
-	// shows, esc dismisses it rather than cancelling a run, and enter
-	// completes a name it has not yet been given.
+	// The slash popup reads its keys before the editor's bindings, so esc
+	// dismisses it rather than cancelling a run.
 	if scope == scopeEditor {
 		if cmd, ok := m.completionKey(msg); ok {
 			return cmd

@@ -435,7 +435,11 @@ The palette's **Toggle experimental drag receive** entry also lets tssh start an
 
 Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL.
 
-A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`. A draft that does not start with `/` never opens the popup.
+A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
+
+Elsewhere in the draft, type `/` followed by at least two characters of a skill name, such as `/co` for `/code-review`. The popup lists matching skills and their help, not commands. Ordinary prose never opens it.
+
+Use `↑` and `↓` to choose a skill and `Tab` to insert its full name with the slash. `Esc` closes the popup without changing the draft. `Enter` still sends the draft without completing the name.
 
 A `/` line that names a skill invokes it: the session hands the model the skill's guidance. A line that names neither a command nor a skill reaches the model as you typed it.
 
@@ -3389,7 +3393,7 @@ The recorded message is what the model read: the line followed by the skill's te
 
 A prompt that names a skill without invoking it gives the model a pointer, not the guidance. The session adds a note after your words that links each mentioned skill's `SKILL.md`, hidden skills included. The model reads a linked file when the skill bears on the request. Your words reach the model as you typed them.
 
-A bare name mentions only when it carries a separator — `code-review`, `release_checklist` — since a single plain word reads as the word itself: a skill named `how` rides in ordinary prose. Name such a skill with the slash instead (`/how`), mid-sentence or at the start; a quoted or backticked name stays literal either way.
+A bare name mentions only when it carries a separator — `code-review`, `release_checklist`. A single plain word reads as the word itself, so a skill named `how` rides in ordinary prose. Name such a skill with the slash instead: `/how`, mid-sentence or at the start. A quoted or backticked name stays literal either way.
 
 A mention is the skill's exact name as a whole word, and a hyphen belongs to the word, so `code-review` does not mention `review`. These stay literal and get no pointer:
 
