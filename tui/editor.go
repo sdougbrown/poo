@@ -83,30 +83,39 @@ func (e *editor) setWidth(width int) {
 	e.area.SetWidth(max(1, width-lipgloss.Width(promptMark)))
 }
 
-// update passes a key to the text area. A draft that no longer starts with
-// "/" ends the slash popup's state, so the next "/" opens it afresh.
+// update passes a key to the text area and clears completion state when
+// the draft leaves its slash word.
 func (e *editor) update(msg tea.Msg) tea.Cmd {
 	cmd := e.edit(func() tea.Cmd {
 		area, cmd := e.area.Update(msg)
 		e.area = area
 		return cmd
 	})
-	if !strings.HasPrefix(e.area.Value(), "/") {
-		e.complete = completion{}
+	if e.complete != (completion{}) {
+		word := e.completionWord()
+		if word.prefix == "" || word.start != e.complete.start {
+			e.complete = completion{}
+		}
 	}
 	return cmd
 }
 
-// completeWord replaces the draft's first word with a completed name,
-// keeping what follows it; a paste after the word moves with its text.
-func (e *editor) completeWord(word, name string) {
-	value := e.area.Value()
-	delta := len([]rune(name)) - len([]rune(word))
+// completeWord replaces the selected span and moves subsequent paste spans.
+func (e *editor) completeWord(word completionWord, name string) {
+	value, replacement := []rune(e.area.Value()), []rune(name)
+	end := word.start + len(replacement)
 	for i := range e.pastes {
-		e.pastes[i].start += delta
-		e.pastes[i].end += delta
+		if e.pastes[i].start >= word.end {
+			e.pastes[i].start += end - word.end
+			e.pastes[i].end += end - word.end
+		}
 	}
-	e.area.SetValue(name + strings.TrimPrefix(value, word))
+	next := slices.Concat(value[:word.start], replacement, value[word.end:])
+	if word.start == 0 {
+		e.area.SetValue(string(next))
+	} else {
+		e.replace(next, end)
+	}
 	e.complete = completion{}
 }
 
