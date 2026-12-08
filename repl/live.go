@@ -2,6 +2,7 @@ package repl
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"sync"
@@ -36,19 +37,13 @@ type live struct {
 func newLive(ctx context.Context, conn *client.Conn, session string, dir string) (*live, error) {
 	l := &live{}
 	state, err := conn.LiveState(ctx, session)
-	if err != nil && !errorsIsNoNewState(err) {
+	if err != nil && !errors.Is(err, client.ErrNoNewState) {
 		return nil, err
 	}
 	l.state = client.State{LiveState: state}
 	l.state.Session.WorkingDir = dir
 	l.applyGit(ctx, dir)
 	return l, nil
-}
-
-// errorsIsNoNewState says an error is the pull's nothing-newer answer,
-// which leaves the state the connection already holds.
-func errorsIsNoNewState(err error) bool {
-	return err != nil && strings.Contains(err.Error(), client.ErrNoNewState.Error())
 }
 
 // execGit runs git the plain way: the repl reads the terminal's own
