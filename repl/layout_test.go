@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/chubin/vt10x"
+	"github.com/sdougbrown/poo/client"
 )
 
 // showPrompt draws the prompt the way the editor does: its own row,
@@ -237,16 +239,23 @@ func TestTheFooterGrowsForAWrappedDraftAndShrinksBack(t *testing.T) {
 func TestAStatuslineWiderThanTheScreenClipsToTheRow(t *testing.T) {
 	vt := vt10x.New(vt10x.WithSize(12, 12))
 	l := aLayout(t, vt, 12, 12)
-	// The payload is the real dim-wrapped shape the statusline paints:
-	// the clip must not leave the terminal styling unbalanced.
-	s := &status{dir: "/home/me/Code/a-really-long-folder-name", model: "gemma4", promptLimit: 262144}
-	s.setTokens(12300)
-	l.setStatus(s.line())
+	// The payload rides the real producer — the row the statusline
+	// paints, from the state's own segments — so a shape regression in
+	// the line itself fails here: the clip must not leave the terminal
+	// styling unbalanced.
+	lv := &live{}
+	lv.state.Session.WorkingDir = "a-really-long-folder-name"
+	lv.state.ApplyGit(client.Git{Branch: "a-really-long-branch-name"})
+	lv.state.Model.Chat = "a-really-long-model-name"
+	tokens := 12300
+	lv.state.Context.Limit = 262144
+	lv.state.Context.InputTokens = &tokens
+	l.setStatus(lv.line())
 	l.ensure(1)
 
 	rows := screenRows(vt)
 	last := rows[len(rows)-1]
-	if !strings.Contains(last, "a-really-l") || strings.Contains(last, "gemma4") {
+	if !strings.Contains(last, "a-really-l") || strings.Contains(last, "ctx") {
 		t.Errorf("the bottom row is not the clipped statusline: %q", last)
 	}
 	// The clip leaves the dim balanced: the row keeps its opening dim

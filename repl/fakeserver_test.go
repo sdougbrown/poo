@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -31,6 +33,9 @@ type fakeServer struct {
 	levels []string
 	// closed says the client closed the session.
 	closed bool
+	// noNewState makes the session's live-state pulls answer nothing
+	// newer, the way a connection that already holds the revision sees.
+	noNewState bool
 	// beforeClose runs before the server answers session/close.
 	beforeClose func()
 	// methods are the request methods the client sent, in order.
@@ -89,6 +94,11 @@ type fakeServer struct {
 	warnings []string
 	// chat is the model the session talks to.
 	chat string
+	// state is the live state the server holds, and rev its revision;
+	// opening is the registration number the session answers with.
+	state   protocol.LiveState
+	rev     int64
+	opening int64
 	// level is the reasoning level the session runs at.
 	level string
 	// refreshes counts the model lists the client asked the server to reprobe
@@ -176,18 +186,26 @@ func (s *fakeServer) line(line []byte) {
 			"build":            map[string]any{"name": "poo-test"},
 			"profiles":         []any{},
 			"models":           map[string]any{},
-			"capabilities":     map[string]any{},
+			"capabilities":     map[string]any{"live_state": true},
 		})
 	case protocol.MethodSessionCreate:
 		s.mu.Lock()
 		s.closed = false
 		chat := s.chat
+		s.publishLocked(func(state *protocol.LiveState) {
+			state.Model.Chat = chat
+			state.Model.Reasoning = s.level
+			state.Model.ContextLimit = s.windowOf(chat)
+			state.Model.InputLimit = s.inputOf(chat)
+			state.Context.Limit = poo.PromptLimitOf(state.Model.ContextLimit, state.Model.InputLimit)
+		})
 		s.mu.Unlock()
 		response := map[string]any{
 			"session_id": "s1",
 			"mode":       "logged",
 			"tools":      []any{},
 			"models":     map[string]any{"chat": chat},
+			"opening":    s.openingNum(),
 		}
 		if len(s.warnings) > 0 {
 			response["warnings"] = s.warnings
@@ -202,11 +220,19 @@ func (s *fakeServer) line(line []byte) {
 		json.Unmarshal(req.Params, &params)
 		s.mu.Lock()
 		s.closed = false
+		s.publishLocked(func(state *protocol.LiveState) {
+			state.Model.Chat = s.chat
+			state.Model.Reasoning = s.level
+			state.Model.ContextLimit = s.windowOf(s.chat)
+			state.Model.InputLimit = s.inputOf(s.chat)
+			state.Context.Limit = poo.PromptLimitOf(state.Model.ContextLimit, state.Model.InputLimit)
+		})
 		response := map[string]any{
 			"session_id": params.SessionID,
 			"mode":       "logged",
 			"tools":      []any{},
 			"models":     map[string]any{"chat": s.chat},
+			"opening":    s.openingNum(),
 		}
 		if len(s.warnings) > 0 {
 			response["warnings"] = s.warnings
@@ -320,10 +346,37 @@ func (s *fakeServer) line(line []byte) {
 		if s.replyAs != "" {
 			chat = s.replyAs
 		}
+		// The state's model row follows the configure, the way the
+		// server's does: the repl renders from the pulls, so a state
+		// the configure left behind would show the old model and level.
+		s.publishLocked(func(state *protocol.LiveState) {
+			state.Model.Chat = chat
+			state.Model.Reasoning = s.level
+			// A name the catalog describes takes its own limits; one it
+			// does not keeps the last model's, the way a client that
+			// cannot describe the answer invents nothing.
+			if window := s.windowOf(chat); window > 0 {
+				state.Model.ContextLimit = window
+				state.Model.InputLimit = s.inputOf(chat)
+				state.Context.Limit = poo.PromptLimitOf(window, state.Model.InputLimit)
+			}
+		})
 		s.reply(req.ID, map[string]any{
 			"models":    map[string]any{"chat": chat},
 			"reasoning": s.level,
 		})
+	case protocol.MethodSessionLiveState:
+		s.mu.Lock()
+		if s.noNewState {
+			s.mu.Unlock()
+			s.fail(req.ID, "", client.ErrNoNewState.Error())
+			return
+		}
+		state := s.state
+		state.Rev = s.rev
+		opening := s.openingNum()
+		s.mu.Unlock()
+		s.reply(req.ID, map[string]any{"opening": opening, "state": state})
 	case protocol.MethodRunPrompt:
 		var params protocol.PromptParams
 		json.Unmarshal(req.Params, &params)
@@ -685,6 +738,17 @@ func (s *fakeServer) request(method string, params any) json.RawMessage {
 func (s *fakeServer) event(name string, payload map[string]any) {
 	payload["type"] = name
 	payload["session_id"] = "s1"
+	if name == "usage" {
+		if input, ok := payload["input_tokens"].(int); ok && payload["run_id"] == "r1" {
+			s.mu.Lock()
+			tokens := input
+			s.publishLocked(func(state *protocol.LiveState) {
+				state.Context.InputTokens = &tokens
+				state.Context.Limit = poo.PromptLimitOf(state.Model.ContextLimit, state.Model.InputLimit)
+			})
+			s.mu.Unlock()
+		}
+	}
 	s.write(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  protocol.MethodEvent,
@@ -720,6 +784,53 @@ func (s *fakeServer) answer(line []byte) {
 	s.decisions = append(s.decisions, msg.Result.Decision)
 	s.mu.Unlock()
 	s.signal()
+}
+
+// windowOf returns the catalog's context window for a model name.
+func (s *fakeServer) windowOf(name string) int {
+	for _, model := range s.catalog() {
+		if model.name == name {
+			return model.window
+		}
+	}
+	return 0
+}
+
+// inputOf returns the catalog's input cap for a model name.
+func (s *fakeServer) inputOf(name string) int {
+	for _, model := range s.catalog() {
+		if model.name == name {
+			return model.input
+		}
+	}
+	return 0
+}
+
+// openingNum is the registration number the session answers with.
+func (s *fakeServer) openingNum() int64 {
+	if s.opening == 0 {
+		s.opening = 1
+	}
+	return s.opening
+}
+
+// publishLocked mutates the live state under the held lock and tells
+// the client its revision moved.
+func (s *fakeServer) publishLocked(mutate func(*protocol.LiveState)) {
+	s.rev++
+	if mutate != nil {
+		mutate(&s.state)
+	}
+	rev, opening := s.rev, s.openingNum()
+	s.write(map[string]any{
+		"jsonrpc": "2.0",
+		"method":  protocol.MethodSessionLiveStateChanged,
+		"params": map[string]any{
+			"session_id": "s1",
+			"opening":    opening,
+			"rev":        rev,
+		},
+	})
 }
 
 // methodsSoFar returns the request methods the client has sent, in

@@ -190,7 +190,7 @@ func TestTheLiveStreamRendersASplitFence(t *testing.T) {
 func TestThinkingStreamsAsMarkdown(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{r: r, status: newStatus("")}
+	m := &machine{r: r, live: &live{}}
 	state := &runState{}
 
 	m.event(deltaEvent("m1", "thinking", "I will inspect **the source**."), "r1", state)
@@ -222,7 +222,7 @@ func TestThinkingStreamsAsMarkdown(t *testing.T) {
 func TestThinkingAndReplyKeepTheirArrivalOrder(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{r: r, status: newStatus("")}
+	m := &machine{r: r, live: &live{}}
 	state := &runState{}
 
 	m.event(deltaEvent("m1", "thinking", "first thought"), "r1", state)
@@ -297,7 +297,7 @@ func TestASplitFenceCommitsAsOneBlock(t *testing.T) {
 func TestAThinkingBlockEndsAboveAToolCall(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{r: r, status: newStatus("")}
+	m := &machine{r: r, live: &live{}}
 	state := &runState{}
 
 	m.event(deltaEvent("m1", "thinking", "weighing it"), "r1", state)
@@ -325,7 +325,7 @@ func TestAThinkingBlockEndsAboveAToolCall(t *testing.T) {
 // question, whole, and the question asks below it.
 func TestAnAskFlushesTheThinkingAboveIt(t *testing.T) {
 	var out bytes.Buffer
-	m := &machine{r: aTerminal(t, &out, 40), status: newStatus("")}
+	m := &machine{r: aTerminal(t, &out, 40), live: &live{}}
 	server := newServerConn(t, io.Discard)
 	m.conn = server.conn
 	m.runIDMu.Lock()
@@ -495,7 +495,7 @@ func TestAnUnrelatedLineEndsTheOpenBlockFirst(t *testing.T) {
 func TestTwoMessageIDsReadAsSeparateParagraphs(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{r: r, status: newStatus("")}
+	m := &machine{r: r, live: &live{}}
 	state := &runState{}
 
 	m.event(deltaEvent("m1", "text", "alpha"), "r1", state)

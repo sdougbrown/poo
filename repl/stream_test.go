@@ -161,7 +161,7 @@ func TestTheStreamPathFiltersTheDecodedEscape(t *testing.T) {
 func TestAToolCallRendersTheStreamedMessageAboveItself(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{out: &out, r: r, status: newStatus("")}
+	m := &machine{out: &out, r: r, live: &live{}}
 	state := &runState{}
 
 	m.event(deltaEvent("m1", "text", "Let me look. "), "r1", state)
@@ -202,7 +202,7 @@ func TestAToolCallRendersTheStreamedMessageAboveItself(t *testing.T) {
 func TestTwoMessagesReadInOrder(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{out: &out, r: r, status: newStatus("")}
+	m := &machine{out: &out, r: r, live: &live{}}
 	state := &runState{}
 
 	m.event(deltaEvent("m1", "text", "First."), "r1", state)
@@ -222,7 +222,7 @@ func TestTwoMessagesReadInOrder(t *testing.T) {
 
 func TestAnAskRendersTheDeltasThatArrivedBeforeIt(t *testing.T) {
 	var out bytes.Buffer
-	m := &machine{r: newRenderer(&out), status: newStatus("")}
+	m := &machine{r: newRenderer(&out), live: &live{}}
 	server := newServerConn(t, io.Discard)
 	m.conn = server.conn
 	m.runIDMu.Lock()
@@ -250,7 +250,7 @@ func TestAnAskRendersTheDeltasThatArrivedBeforeIt(t *testing.T) {
 // way, and the ask still opens behind its prompt.
 func TestAnAskAfterTheSettleEndsTheRunAndStillOpens(t *testing.T) {
 	var out bytes.Buffer
-	m := &machine{r: newRenderer(&out), status: newStatus("")}
+	m := &machine{r: newRenderer(&out), live: &live{}}
 	server := newServerConn(t, io.Discard)
 	m.conn = server.conn
 	m.runIDMu.Lock()
@@ -313,7 +313,7 @@ func TestATerminalWithoutEditorRendersOnce(t *testing.T) {
 func TestASessionThatEndsMidMessageRendersTheReply(t *testing.T) {
 	var out bytes.Buffer
 	r := aTerminal(t, &out, 40)
-	m := &machine{r: r, status: newStatus("")}
+	m := &machine{r: r, live: &live{}}
 	m.state = &runState{}
 	m.r.streamDelta("m1", "text", "Half a sentence")
 
@@ -385,7 +385,7 @@ func TestAServerThatDiesMidMessageEndsTheSession(t *testing.T) {
 // the session with the failure code instead of blocking on a channel
 // nothing will write again.
 func TestAnAskWhoseWireDiesEndsTheSession(t *testing.T) {
-	m := &machine{r: newRenderer(&bytes.Buffer{}), status: newStatus("")}
+	m := &machine{r: newRenderer(&bytes.Buffer{}), live: &live{}}
 	server := newServerConn(t, io.Discard)
 	m.conn = server.conn
 	// The server's output ends, and the reader ends the connection with it:

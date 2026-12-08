@@ -10,12 +10,12 @@
 package repl
 
 import (
+	"context"
 	"golang.org/x/term"
 
 	termpkg "github.com/sdougbrown/poo/internal/term"
 
 	"bufio"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -99,11 +99,11 @@ func Run(opts Options) int {
 		r.layout = newLayout(out)
 	}
 	m := &machine{
-		opts:   opts,
-		out:    out,
-		in:     in,
-		r:      r,
-		status: newStatus(opts.WorkingDir),
+		opts: opts,
+		out:  out,
+		in:   in,
+		r:    r,
+		ctx:  context.Background(),
 	}
 	return m.run()
 }
@@ -111,11 +111,14 @@ func Run(opts Options) int {
 // machine is one repl session: the connection, the session on it, the
 // renderer and the status.
 type machine struct {
-	opts   Options
-	out    io.Writer
-	in     io.Reader
-	r      *renderer
-	status *status
+	opts Options
+	// ctx bounds the live-state pulls.
+	ctx context.Context
+	out io.Writer
+	in  io.Reader
+	r   *renderer
+	// live is the state the shared footer renders.
+	live *live
 
 	conn        *client.Conn
 	sessionID   string
@@ -284,6 +287,11 @@ func (m *machine) run() int {
 		select {
 		case open <- struct{}{}:
 			m.reading = true
+		case session := <-m.conn.LiveReady():
+			if session == m.sessionID {
+				m.live.pull(m.ctx, m.conn, m.sessionID)
+				m.repaintFooter()
+			}
 		case evt, ok := <-m.conn.Events():
 			if !ok {
 				return m.gone()
@@ -437,19 +445,17 @@ func (m *machine) prompt() string {
 		return askPrompt(ask.Params)
 	}
 	if m.r == nil || m.r.layout == nil {
-		if line := m.status.line(); line != "" {
+		if line := m.live.line(); line != "" {
 			return line + " " + promptMark
 		}
 	}
 	return promptMark
 }
 
-// mutateStatus applies fn to the status and repaints the footer's
-// statusline row. The status's changes funnel through here, so a
-// change and its paint cannot separate: a writer that skips it leaves
-// the row standing on the last pushed line.
-func (m *machine) mutateStatus(fn func(*status)) {
-	m.status.mutate(fn)
+// repaintFooter sends the state's footer row down. The state's
+// changes funnel through the pull, and the paint follows it, so a
+// change and its paint cannot separate.
+func (m *machine) repaintFooter() {
 	m.paintStatusline()
 }
 
@@ -460,7 +466,7 @@ func (m *machine) paintStatusline() {
 	if m.r == nil || m.r.layout == nil {
 		return
 	}
-	m.r.layout.setStatus(m.status.line())
+	m.r.layout.setStatus(m.live.line())
 }
 
 // askPrompt is the line a permission decision is typed behind.
@@ -485,7 +491,7 @@ func (m *machine) start() error {
 	if err != nil {
 		return err
 	}
-	m.conn = client.Start(stdout, stdin)
+	m.conn = client.Start(stdout, stdin, client.WithLiveState())
 	m.wait = wait
 	m.serverStdin = stdin
 
@@ -526,7 +532,17 @@ func (m *machine) start() error {
 		return err
 	}
 	m.sessionID = session.SessionID
-	m.mutateStatus(func(s *status) { s.model = session.Models.Chat })
+	// The shared footer renders the live state: the model row, the
+	// reasoning and the context's fill are the snapshot's to answer,
+	// where the repl's own status fields stood. A server that does not
+	// serve live state — a documented configuration — rides the session
+	// answer's model row instead, and pulls stop for it.
+	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir, info.Capabilities.LiveState, session.Models.Chat)
+	if err != nil {
+		return err
+	}
+	m.live = l
+	m.repaintFooter()
 	for _, warning := range session.Warnings {
 		m.r.warning(warning)
 	}
@@ -544,15 +560,6 @@ func (m *machine) start() error {
 	}
 	m.installCatalog(catalog.Models, session.Models.Chat)
 
-	// The session's state names the reasoning level it runs at, so
-	// the statusline names the level a session opened with. The read
-	// is the protocol's own read, not a configure that changes
-	// nothing.
-	var current protocol.GetResult
-	if err := m.conn.Call(protocol.MethodSessionGet, protocol.GetParams{SessionID: m.sessionID}, &current); err != nil {
-		return err
-	}
-	m.mutateStatus(func(s *status) { s.level = current.Reasoning })
 	if m.opts.ResumeID != "" {
 		m.replay()
 	}
@@ -814,7 +821,7 @@ func (m *machine) switchModel(fragment string) {
 		m.configureModel(fragment)
 		return
 	}
-	matches := rankModels(m.catalogNames(), fragment, m.status.chatModel())
+	matches := rankModels(m.catalogNames(), fragment, m.live.chatModel())
 	switch len(matches) {
 	case 0:
 		m.lastMatches = nil
@@ -856,7 +863,7 @@ func (m *machine) listModels(names []string, hint string) {
 	m.lastMatches = names
 	for i, name := range names {
 		shown := name
-		if name == m.status.chatModel() {
+		if name == m.live.chatModel() {
 			shown += " ←"
 		}
 		m.r.notice("%d. %s · %s", i+1, shown, m.catalog[name].ModelID)
@@ -882,19 +889,22 @@ func (m *machine) configureModel(name string) {
 		m.r.failure(err.Error())
 		return
 	}
-	m.mutateStatus(func(s *status) { s.model = res.Models.Chat })
-	if info, ok := m.catalog[res.Models.Chat]; ok {
-		limit := poo.PromptLimitOf(info.ContextLimit, info.InputLimit)
-		m.mutateStatus(func(s *status) { s.setPromptLimit(limit) })
-	}
-	m.r.notice("model → %s", res.Models.Chat)
 	// The level is the new model's to take, so the wire says where the
 	// session runs now: a model that cannot take the level it had takes
 	// the session to another one, and the repl says so.
-	if res.Reasoning != m.status.reasoning() {
+	fallback := res.Reasoning != m.live.reasoning()
+	m.live.applyModel(res.Models.Chat, res.Reasoning)
+	// The fill reads the new model's window now: the catalog names the
+	// limit, and waiting for the confirming pull would leave the old
+	// model's limit beside the new name on the row.
+	if info, ok := m.catalog[res.Models.Chat]; ok {
+		m.live.applyLimit(poo.PromptLimitOf(info.ContextLimit, info.InputLimit))
+	}
+	m.repaintFooter()
+	m.r.notice("model → %s", res.Models.Chat)
+	if fallback {
 		m.r.notice("thinking → %s", levelName(res.Reasoning))
 	}
-	m.mutateStatus(func(s *status) { s.level = res.Reasoning })
 }
 
 // thinking sets the session's reasoning level, or takes the next one when
@@ -915,7 +925,7 @@ func (m *machine) thinking(level string) {
 		m.r.failure(err.Error())
 		return
 	}
-	m.r.notice("thinking → %s", levelName(m.status.reasoning()))
+	m.r.notice("thinking → %s", levelName(m.live.reasoning()))
 }
 
 // nextThinkingLevel returns the level after the session's, wrapping at the
@@ -929,10 +939,10 @@ func (m *machine) thinking(level string) {
 func (m *machine) nextThinkingLevel() (level string, ok bool, notice string) {
 	var declared []string
 	mode := ""
-	if info, ok := m.catalog[m.status.chatModel()]; ok {
+	if info, ok := m.catalog[m.live.chatModel()]; ok {
 		declared, mode = info.ReasoningLevels, info.ReasoningMode
 	}
-	level, ok = client.NextReasoningLevel(declared, m.status.reasoning(), mode)
+	level, ok = client.NextReasoningLevel(declared, m.live.reasoning(), mode)
 	switch {
 	case ok:
 		return level, true, ""
@@ -953,7 +963,8 @@ func (m *machine) setThinking(level string) error {
 	}, &res); err != nil {
 		return err
 	}
-	m.mutateStatus(func(s *status) { s.level = res.Reasoning })
+	m.live.applyModel("", res.Reasoning)
+	m.repaintFooter()
 	return nil
 }
 
@@ -1058,22 +1069,16 @@ func (m *machine) refreshCatalog() {
 		m.r.failure(fmt.Sprintf("the endpoints could not be asked what they serve: %v", err))
 		return
 	}
-	m.installCatalog(catalog.Models, m.status.chatModel())
+	m.installCatalog(catalog.Models, m.live.chatModel())
 }
 
-// installCatalog holds the models a session may switch to.
-//
-// It is the one place a catalog answer becomes the session's: the opening list and a
-// refresh both land here, so a field either path maintains — the window the statusline
-// bounds the prompt fill by — cannot be maintained by one of them and not the other.
+// installCatalog holds the models a session may switch to. The
+// window the footer bounds the fill by rides the live state's model
+// row, so a catalog answer has no field of the repl's to maintain.
 func (m *machine) installCatalog(models []protocol.ModelInfo, chat string) {
 	m.catalog = make(map[string]protocol.ModelInfo, len(models))
 	for _, model := range models {
 		m.catalog[model.Name] = model
-		if model.Name == chat {
-			limit := poo.PromptLimitOf(model.ContextLimit, model.InputLimit)
-			m.mutateStatus(func(s *status) { s.setPromptLimit(limit) })
-		}
 	}
 }
 
@@ -1156,15 +1161,10 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 		}
 		m.r.toolItem(item, true)
 	case "usage":
-		if raw, err := json.Marshal(evt.Payload); err == nil {
-			var usage protocol.UsageEvent
-			// The run's own requests are the ones the statusline
-			// reports: a background job's request rides the same
-			// connection and counts against its own fill.
-			if json.Unmarshal(raw, &usage) == nil && usage.RunID == runID {
-				m.mutateStatus(func(s *status) { s.setTokens(usage.InputTokens) })
-			}
-		}
+		// The live state's context row is the fill the footer renders:
+		// the pull that follows the wake takes the snapshot's answer,
+		// and the repl reads no count of its own here.
+		m.repaintFooter()
 	case "model.output_limit":
 		if message, _ := evt.Payload["message"].(string); message != "" {
 			m.r.warning(message)
@@ -1183,9 +1183,10 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 			detail := client.SettleDetail(evt.Payload)
 			// The settle's usage is the run's total, the sum of every
 			// request's count, and the settle line is where the run's own
-			// accounting belongs. The statusline is not: the usage events
-			// already put the last request's fill there, and feeding the
-			// sum in would show a context fuller than the window.
+			// accounting belongs. The statusline is not: the live state's
+			// context row already carries the last request's fill, and
+			// feeding the sum in would show a context fuller than the
+			// window.
 			//
 			// A run whose endpoint reported no usage emits no usage
 			// event either, so the statusline keeps the last fill it
@@ -1244,6 +1245,11 @@ func (m *machine) handleEvent(evt protocol.Event, input input) (int, bool) {
 func (m *machine) handleAsk(req client.Ask, input input) (int, bool) {
 	for {
 		select {
+		case session := <-m.conn.LiveReady():
+			if session == m.sessionID {
+				m.live.pull(m.ctx, m.conn, m.sessionID)
+				m.repaintFooter()
+			}
 		case evt, ok := <-m.conn.Events():
 			if !ok {
 				return m.gone(), true

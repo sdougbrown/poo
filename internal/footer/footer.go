@@ -27,7 +27,7 @@ const footerCacheDropBelow = 55
 // line is the slot's last, the one a footer keeps when it gives up a row.
 func FooterLeft(state client.State) []protocol.Line {
 	var lines []protocol.Line
-	if place := footerPlace(state); len(place) > 0 {
+	if place := FooterPlace(state); len(place) > 0 {
 		lines = append(lines, footerLine("left", place))
 	}
 	model := state.Model.Chat
@@ -40,8 +40,11 @@ func FooterLeft(state client.State) []protocol.Line {
 	return append(lines, footerLine("left", []protocol.Segment{footerSegment(model, "accent", 3)}))
 }
 
-// footerPlace is the place line's segments: the folder, then the branch.
-func footerPlace(state client.State) []protocol.Segment {
+// FooterPlace is the place line's segments: the folder, then the branch.
+// It is the shared renderer the doors that draw the place line themselves
+// read, so the row's segments come from the footer's own layout instead
+// of a copy of it.
+func FooterPlace(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
 	if dir := state.Session.WorkingDir; dir != "" {
 		segs = append(segs, footerSegment("⌂ "+filepath.Base(dir), "muted", 1))
@@ -124,6 +127,15 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 	segment := footerSegment(text, "muted", 2)
 	segment.Italic = state.Context.Estimated
 	return segment, true
+}
+
+// ContextText is the context fill's plain text, for a door that draws the
+// row itself: the tokens against the window and the fill they leave, with
+// the guess's mark when the count is an estimate. A state with no limit
+// has no fill to report.
+func ContextText(state client.State) (string, bool) {
+	segment, ok := contextSegment(state)
+	return segment.Text, ok
 }
 
 // footerLine is one footer line, drawn plain.
