@@ -57,10 +57,35 @@ type Client struct {
 	lastUse time.Time // the last call or start, for the idle stop
 }
 
+// LaunchOptions are the words a launch resolves: the session's own
+// id, for a template's ${session:id}, and the host environment a
+// ${NAME} reads. A nil HostEnv resolves no reference, so a manifest
+// that names one fails the launch.
+type LaunchOptions struct {
+	// SessionID is the session the server runs for.
+	SessionID string
+	// HostEnv looks a variable up in the host environment. It is the
+	// same lookup the MCP servers' templates read.
+	HostEnv func(string) (string, bool)
+}
+
 // New starts the named server the manifest declares, in dir, with the
-// scrubbed host environment.
-func New(ctx context.Context, server manifest.Server, dir string, scrub exec.Scrub) (*Client, error) {
-	cmd := osexec.Command(server.Command, server.Args...)
+// scrubbed host environment. The manifest's templates resolve here,
+// at launch, against the options' session and host.
+func New(ctx context.Context, server manifest.Server, dir string, scrub exec.Scrub, launch LaunchOptions) (*Client, error) {
+	command, err := server.Command.Resolve(launch.HostEnv, launch.SessionID)
+	if err != nil {
+		return nil, fmt.Errorf("lsp %s: %w", server.Name, err)
+	}
+	args := make([]string, 0, len(server.Args))
+	for _, arg := range server.Args {
+		resolved, err := arg.Resolve(launch.HostEnv, launch.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("lsp %s: %w", server.Name, err)
+		}
+		args = append(args, resolved)
+	}
+	cmd := osexec.Command(command, args...)
 	cmd.Dir = dir
 	cmd.Env = exec.ScrubEnv(nil, scrub)
 	stdin, err := cmd.StdinPipe()

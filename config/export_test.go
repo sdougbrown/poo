@@ -1,6 +1,10 @@
 package config
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/sdougbrown/poo/lsp"
+)
 
 // CoreToolNames is the list of the tools the core adds by itself, for the
 // tests that check the settings refuse to disable one.
@@ -19,6 +23,12 @@ func (r *Runtime) LSPServerNames() []string {
 		return nil
 	}
 	return r.lspSet.Names()
+}
+
+// LSPLocator is the locator the codegraph tool resolves through, for
+// the tests that check what a selection earned.
+func (r *Runtime) LSPLocator() *lsp.Locator {
+	return r.lspLocator
 }
 
 // ProfileHooks is the hook chain a profile resolves to, for the tests that

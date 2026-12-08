@@ -216,7 +216,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	var lspNote string
 	lspAnswered := false
 	if t.locator != nil && p.symbol != "" {
-		answers, answered, note := t.locator.SymbolAnswers(ctx, p.verb, p.symbol, p.abs, env.WorkingDir)
+		answers, answered, note := t.locator.SymbolAnswers(ctx, p.verb, p.symbol, p.abs, env.WorkingDir, env.SessionID)
 		lspAnswered = answered
 		lspNote = note
 		for _, a := range answers {

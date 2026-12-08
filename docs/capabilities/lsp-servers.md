@@ -9,6 +9,20 @@ description: Configure lsp.json manifests so codegraph resolves symbols through 
 
 The model never names a server. The `codegraph` tool keeps its name-addressed contract (`defs`, `refs`, `callers`), and the header says which tier answered.
 
+## Profile opt-in (`lsp_servers`)
+
+Loading a manifest starts nothing and resolves nothing. A session resolves through only the servers its profile's `lsp_servers` list names, the way MCP servers start only the ones `mcp_servers` names:
+
+```yaml
+profiles:
+  coder:
+    base: code
+    lsp_servers: [pyright]
+profile: coder
+```
+
+The selection adds to the base profile's, deduplicated in order of first appearance. Selecting a server name that no loaded manifest defines produces a warning and skips it. A session whose profile names no server keeps codegraph entirely on its own parsers, whatever the manifests declare.
+
 ## Resolution tiers
 
 `codegraph` answers each verb from the first tier that claims the file:
@@ -57,6 +71,29 @@ lsp:
 }
 ```
 
+## Launch template variables
+
+`command` and each element of `args` support template expansion, resolved **at server launch** (not when the manifest loads), with the same grammar the MCP manifests keep:
+
+| Syntax | Resolution |
+|---|---|
+| `${NAME}` | Host environment variable `NAME`. Missing variable fails the launch, naming the server and variable. |
+| `${NAME:-default}` | Host environment variable `NAME`, or `default` if unset. |
+| `${session:id}` | The session's own ID (stable across session resume). Cannot take a default. |
+| `$$` | Literal `$`. |
+
+```json
+{
+  "servers": {
+    "pyright": {
+      "command": "pyright-langserver",
+      "args": ["--stdio", "--cancellationReceive", "${session:id}"],
+      "extensions": [".py"]
+    }
+  }
+}
+```
+
 ## Process lifecycle and trust
 
 - **Lazily started, self-stopping**: A server starts on the first `codegraph` call that needs it, in the session's working directory. It stops after five minutes without a call. A build starts no server; a session with no `codegraph` call starts none.
@@ -72,7 +109,7 @@ The tool's contract does not change: `defs`, `refs`, `callers`, and `semantic` m
 
 ## Binary capability
 
-A binary that links `codegraph` but not the `lsp` package answers entirely from its own parsers; a manifest on disk changes nothing for it. A binary that links both reads the manifests the settings load, the way it reads the MCP and CLI-registry ones.
+A binary that links `codegraph` but not the `lsp` package answers entirely from its own parsers; a manifest on disk changes nothing for it. A binary that links both reads the manifests the settings load, and a session resolves through only the servers its profile selects.
 
 ## Limitations
 

@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"strings"
 	"context"
 	"encoding/json"
 	"os"
@@ -32,10 +33,13 @@ func buildFixture(t *testing.T) string {
 // it over, with the pid file the close asserts through.
 func fixtureServer(t *testing.T, binary, pidfile string) manifest.Server {
 	t.Helper()
+	command, err := manifest.ParseTemplate(binary)
+	if err != nil {
+		t.Fatalf("parsing the command: %v", err)
+	}
 	return manifest.Server{
 		Name:       "fixture",
-		Command:    binary,
-		Args:       []string{},
+		Command:    command,
 		Extensions: []string{".py"},
 	}
 }
@@ -60,7 +64,7 @@ func TestClientRoundTrip(t *testing.T) {
 	// setting instead.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client, err := New(ctx, server, dir, exec.Scrub{})
+	client, err := New(ctx, server, dir, exec.Scrub{}, LaunchOptions{HostEnv: os.LookupEnv})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -120,27 +124,19 @@ func TestLocatorSymbolAnswers(t *testing.T) {
 			{"uri": "/etc/leak.py", "line": 7},
 		},
 	})
-	server := manifest.Server{Name: "fixture", Command: binary, Extensions: []string{".py"}}
 	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
 
-	locator := NewLocator(&manifest.Set{}, exec.Scrub{})
-	set, err := manifest.Load() // empty; the test builds the set by hand
-	if err == nil && set != nil {
-		locator = NewLocator(set, exec.Scrub{})
-	}
-	// Build the set the way a manifest load would: one server, claiming
-	// .py. The constructor is not exported, so the locator reads the
-	// loaded set through the manifest package's own constructor.
-	full, err := manifest.Load(writeManifest(t, dir, server))
+	full, err := manifest.Load(writeManifest(t, dir, binary))
 	if err != nil {
 		t.Fatalf("manifest load: %v", err)
 	}
-	locator = NewLocator(full, exec.Scrub{})
+	locator := NewLocator(full, exec.Scrub{})
+	locator.HostEnv = os.LookupEnv
 	// The fixture reads its answers from the environment; the locator's
 	// scrub keeps it, so the launch carries it.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	rows, answered, note := locator.SymbolAnswers(ctx, "refs", "helper", dir, dir)
+	rows, answered, note := locator.SymbolAnswers(ctx, "refs", "helper", dir, dir, "test-session")
 	if !answered {
 		t.Fatalf("SymbolAnswers answered nothing; note = %q", note)
 	}
@@ -162,22 +158,76 @@ func TestLocatorSymbolAnswers(t *testing.T) {
 	locator.Stop()
 }
 
+func TestClientResolvesTemplatesAtLaunch(t *testing.T) {
+	dir := t.TempDir()
+	manifestPath := filepath.Join(dir, "lsp.json")
+	// The command carries a default whose value names nothing runnable,
+	// and an arg carries the session id. The launch resolves both: the
+	// command becomes the default's path, so the failure is the exec's,
+	// not a template error.
+	body := `{"servers": {"fixture": {"command": "${LSP_TEMPLATE_BIN:-/lsp/nowhere/run}", "args": ["--stdio", "${session:id}"], "extensions": [".py"]}}}`
+	if err := os.WriteFile(manifestPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set, err := manifest.Load(manifestPath)
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	server, ok := set.Lookup("fixture")
+	if !ok {
+		t.Fatal("the manifest loaded no fixture server")
+	}
+	// A nil host resolves the default: the reference reads the
+	// environment, finds nothing, and takes the manifest's fallback.
+	command, err := server.Command.Resolve(nil, "")
+	if err != nil {
+		t.Fatalf("the command did not resolve: %v", err)
+	}
+	if command != "/lsp/nowhere/run" {
+		t.Fatalf("command = %q, want the manifest's default", command)
+	}
+	// With a host and a session, the launch runs the resolved command:
+	// it names nothing runnable, so the start fails with the exec's
+	// error, proving the template went through the launcher.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err = New(ctx, server, dir, exec.Scrub{}, LaunchOptions{SessionID: "sess-9", HostEnv: os.LookupEnv})
+	if err == nil {
+		t.Fatal("a launch of a missing binary succeeded")
+	}
+	if !containsAll(err.Error(), []string{"lsp fixture"}) {
+		t.Fatalf("the launch error does not name the server: %v", err)
+	}
+}
+
+// containsAll reports whether the text holds every substring.
+func containsAll(text string, subs []string) bool {
+	for _, sub := range subs {
+		if !strings.Contains(text, sub) {
+			return false
+		}
+	}
+	return true
+}
+
 func TestLocatorNoManifestIsNoAnswers(t *testing.T) {
 	var locator *Locator
 	if locator.Handles(".py") {
 		t.Fatal("a nil locator handles nothing")
 	}
-	rows, answered, _ := locator.SymbolAnswers(context.Background(), "refs", "x", ".", ".")
+	rows, answered, _ := locator.SymbolAnswers(context.Background(), "refs", "x", ".", ".", "")
 	if answered || rows != nil {
 		t.Fatalf("nil locator answered: %v %v", rows, answered)
 	}
 }
 
 // writeManifest writes the one-server manifest and returns its path.
-func writeManifest(t *testing.T, dir string, server manifest.Server) string {
+// The command's source is what the manifest wrote; ParseTemplate keeps
+// it, so the file spells it back out.
+func writeManifest(t *testing.T, dir, command string) string {
 	t.Helper()
 	path := filepath.Join(dir, "lsp.json")
-	content := `{"servers": {"fixture": {"command": "` + server.Command + `", "extensions": [".py"]}}}`
+	content := `{"servers": {"fixture": {"command": "` + command + `", "extensions": [".py"]}}}`
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatalf("writing the manifest: %v", err)
 	}

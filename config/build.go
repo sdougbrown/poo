@@ -390,6 +390,11 @@ type Runtime struct {
 	// selection order. Nothing starts without one: the manifests load
 	// the declarations, and the selection is what a session starts.
 	MCPServers []string
+	// LSPServers are the language servers the chosen profile selects,
+	// in selection order. Nothing resolves without one: the manifests
+	// load the declarations, and the selection is what a codegraph
+	// call resolves through.
+	LSPServers []string
 	// mcpSet are the MCP servers the manifests declare, or nil when the
 	// settings name no manifest. The selection reads it, and a session
 	// starts the servers its profile selects from it.
@@ -1624,8 +1629,39 @@ func (r *Runtime) resolveLSP(opts BuildOptions, workingDir string) error {
 	for _, warning := range set.Warnings() {
 		r.warn(warning)
 	}
-	r.lspSet = set
+	// The profile's selection, like the mcp servers': nothing resolves
+	// without one, and a name the manifests do not load is skipped with
+	// a warning, the way a selected mcp server the manifests do not
+	// load is one.
+	profile := r.profileName(opts)
+	r.LSPServers = append([]string(nil), r.chosenProfile(opts).lspServers...)
+	for _, server := range r.LSPServers {
+		if _, ok := set.Lookup(server); !ok {
+			r.warn(missingLSPServerWarning(profile, server))
+		}
+	}
+	if len(r.LSPServers) == 0 {
+		// Nothing resolves without a selection, the way nothing starts
+		// without one for the mcp servers: the manifests load, a
+		// selection the manifests do not load warns, and a manifest no
+		// profile selects stays declared.
+		return nil
+	}
+	// A selection names the servers a session may resolve through: the
+	// set keeps only those, so a manifest entry no profile selects
+	// never starts.
+	keep := map[string]bool{}
+	for _, server := range r.LSPServers {
+		keep[server] = true
+	}
+	r.lspSet = set.Select(keep)
 	return nil
+}
+
+// missingLSPServerWarning is what the build says when a profile selects
+// a language server the manifests do not load.
+func missingLSPServerWarning(profile, server string) string {
+	return fmt.Sprintf("the profile %q selects the lsp server %q, and the settings load no server by that name", profile, server)
 }
 
 // resolveMCP loads the mcp.json manifests the kind's word on the defaults

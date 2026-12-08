@@ -22,8 +22,16 @@ func TestLoadSingleFile(t *testing.T) {
 	if !ok {
 		t.Fatal("Lookup(pyright) came back empty")
 	}
-	if server.Command != "pyright-langserver" || len(server.Args) != 1 || server.Args[0] != "--stdio" {
-		t.Fatalf("server = %+v", server)
+	command, err := server.Command.Resolve(nil, "")
+	if err != nil {
+		t.Fatalf("command resolve: %v", err)
+	}
+	if command != "pyright-langserver" || len(server.Args) != 1 {
+		t.Fatalf("server command = %q, args = %d", command, len(server.Args))
+	}
+	arg, err := server.Args[0].Resolve(nil, "")
+	if err != nil || arg != "--stdio" {
+		t.Fatalf("arg = %q, %v", arg, err)
 	}
 	// The extension normalizes: claimed as "pyi", answered as ".pyi".
 	if _, ok := set.ForExtension(".py"); !ok {

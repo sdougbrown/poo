@@ -21,7 +21,18 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	mcptemplate "github.com/sdougbrown/poo/mcp/manifest"
 )
+
+// Template is one manifest value with its references parsed: the
+// command, one of its arguments. The type is the MCP manifests' own —
+// one template grammar across the manifest families — aliased here so
+// a reader does not chase the package for the spelling.
+type Template = mcptemplate.Template
+
+// ParseTemplate parses one manifest value into the pieces it resolves.
+var ParseTemplate = mcptemplate.ParseTemplate
 
 // serverNamePattern is the shape of a server's name: the entry's key,
 // and the name a header reports a row answered by.
@@ -32,11 +43,12 @@ var serverNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 type Server struct {
 	// Name is the name the server answers to: the entry's key.
 	Name string
-	// Command is the process the server runs.
-	Command string
+	// Command is the process the server runs. Its references resolve
+	// when the server launches, never when the manifest loads.
+	Command Template
 	// Args are the command's arguments, in the order the entry gives
-	// them.
-	Args []string
+	// them. Each resolves when the server launches.
+	Args []Template
 	// Extensions are the file extensions the server answers for, each
 	// lowercased with its leading dot. Two servers claiming one
 	// extension fail the load: a file has to mean one server.
@@ -94,12 +106,29 @@ func (s *Set) ForExtension(ext string) (Server, bool) {
 	return s.Lookup(name)
 }
 
+// Select returns a set keeping only the named servers, with their
+// extension claims. A name the set does not declare is absent from the
+// result; the warnings carry over unchanged.
+func (s *Set) Select(keep map[string]bool) *Set {
+	out := &Set{byExt: map[string]string{}, warnings: append([]string(nil), s.warnings...)}
+	for _, server := range s.servers {
+		if !keep[server.Name] {
+			continue
+		}
+		out.servers = append(out.servers, server)
+		for _, ext := range server.Extensions {
+			out.byExt[ext] = server.Name
+		}
+	}
+	return out
+}
+
 // Warnings returns the entries poo does not start, in load order.
 func (s *Set) Warnings() []string {
 	return append([]string(nil), s.warnings...)
 }
 
-// entry is one server's declaration.
+// entry is one server's declaration, as the manifest wrote it.
 type entry struct {
 	Command    string   `json:"command"`
 	Args       []string `json:"args,omitempty"`
@@ -240,7 +269,19 @@ func loadFile(set *Set, path string, seen map[string]string) error {
 				return fmt.Errorf("%s and %s both claim %s files: %q and %q", seen[holder], base, ext, holder, name)
 			}
 		}
-		server := Server{Name: name, Command: entry.Command, Args: append([]string(nil), entry.Args...), Extensions: exts}
+		command, err := ParseTemplate(entry.Command)
+		if err != nil {
+			return fmt.Errorf("%s: server %q command: %w", base, name, err)
+		}
+		args := make([]Template, 0, len(entry.Args))
+		for i, arg := range entry.Args {
+			parsed, err := ParseTemplate(arg)
+			if err != nil {
+				return fmt.Errorf("%s: server %q arg %d: %w", base, name, i, err)
+			}
+			args = append(args, parsed)
+		}
+		server := Server{Name: name, Command: command, Args: args, Extensions: exts}
 		set.servers = append(set.servers, server)
 		for _, ext := range exts {
 			set.byExt[ext] = name

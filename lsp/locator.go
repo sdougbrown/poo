@@ -30,6 +30,10 @@ type Locator struct {
 	Set *manifest.Set
 	// Scrub is the host environment's scrub rule, applied at launch.
 	Scrub exec.Scrub
+	// HostEnv looks a variable up in the host environment, for a
+	// manifest's ${NAME} references. A nil HostEnv resolves none, so
+	// a manifest that names one fails its launch.
+	HostEnv func(string) (string, bool)
 
 	mu      sync.Mutex
 	clients map[string]*Client
@@ -60,7 +64,7 @@ type Answer struct {
 // A defs verb resolves to the declaration sites themselves; the tool
 // skips its own walk for the extensions the servers claim, so the two
 // resolutions do not double-report one file.
-func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir string) (rows []Answer, answered bool, note string) {
+func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) (rows []Answer, answered bool, note string) {
 	if l == nil || l.Set == nil || symbol == "" {
 		return nil, false, ""
 	}
@@ -75,7 +79,7 @@ func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir str
 		rows = append(rows, Answer{Loc: loc, Kind: kind, Name: name, Server: server})
 	}
 	for _, name := range l.Set.Names() {
-		client, err := l.clientByName(name, dir)
+		client, err := l.clientByName(name, dir, sessionID)
 		if err != nil {
 			notes = append(notes, name+": "+err.Error())
 			continue
@@ -129,10 +133,10 @@ func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir str
 }
 
 // clientByName returns the running server for a manifest name,
-// starting it on first use in dir. A server already running for
-// another directory is stopped and restarted: one session's root is
-// the root its answers resolve against.
-func (l *Locator) clientByName(name, dir string) (*Client, error) {
+// starting it on first use in dir for the session. A server already
+// running for another directory is stopped and restarted: one
+// session's root is the root its answers resolve against.
+func (l *Locator) clientByName(name, dir, sessionID string) (*Client, error) {
 	if dir == "" {
 		dir = "."
 	}
@@ -151,7 +155,7 @@ func (l *Locator) clientByName(name, dir string) (*Client, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	client, err := New(ctx, server, dir, l.Scrub)
+	client, err := New(ctx, server, dir, l.Scrub, LaunchOptions{SessionID: sessionID, HostEnv: l.HostEnv})
 	if err != nil {
 		return nil, err
 	}

@@ -40,6 +40,10 @@ type resolvedProfile struct {
 	// mcpDefaults is the profile's word on the default mcp directory, or
 	// nil when the chain names none.
 	mcpDefaults *bool
+	// lspServers are the language servers the profile selects: its base
+	// chain's selection followed by its own, each name once, in the
+	// order of first appearance.
+	lspServers []string
 	// hooks are the hooks the profile runs: its base chain's hooks
 	// followed by its own, each name once, in the order of first
 	// appearance, with the names the profile turned off removed.
@@ -180,6 +184,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			DisabledTools:        slices.Clone(parent.DisabledTools),
 			mcpServers:           slices.Clone(parent.mcpServers),
 			mcpDefaults:          parent.mcpDefaults,
+			lspServers:           slices.Clone(parent.lspServers),
 			hooks:                slices.Clone(parent.hooks),
 			permissionUnmatched:  cloneAction(parent.permissionUnmatched),
 			permissionRules:      cloneRules(parent.permissionRules),
@@ -225,6 +230,14 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		for _, server := range definition.MCPServers {
 			if !slices.Contains(merged.mcpServers, server) {
 				merged.mcpServers = append(merged.mcpServers, server)
+			}
+		}
+		// The language servers the profile names add to the base chain's
+		// selection the way the mcp servers do: a specialization starts
+		// at least the servers its base starts.
+		for _, server := range definition.LSPServers {
+			if !slices.Contains(merged.lspServers, server) {
+				merged.lspServers = append(merged.lspServers, server)
 			}
 		}
 		// The hooks a profile names add to its base chain's, the way the

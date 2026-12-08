@@ -358,6 +358,13 @@ type ProfileSettings struct {
 	// not load is skipped with a warning. Nothing starts without a
 	// selection.
 	MCPServers []string `json:"mcp_servers,omitempty"`
+	// LSPServers are the language servers the profile's sessions may
+	// resolve through, by server name. They add to the base's
+	// selection, kept once each, in the order of first appearance. The
+	// settings' lsp.paths still control which servers load, and a
+	// selected server the settings do not load is skipped with a
+	// warning. Nothing resolves without a selection.
+	LSPServers []string `json:"lsp_servers,omitempty"`
 	// Feeds are the feeds the profile declares it needs, by manifest
 	// name. They add to the base's declared feeds, kept once each.
 	// The settings' feeds.paths still control which feeds load, and
