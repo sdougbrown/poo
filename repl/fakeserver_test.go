@@ -186,7 +186,7 @@ func (s *fakeServer) line(line []byte) {
 			"build":            map[string]any{"name": "poo-test"},
 			"profiles":         []any{},
 			"models":           map[string]any{},
-			"capabilities":     map[string]any{},
+			"capabilities":     map[string]any{"live_state": true},
 		})
 	case protocol.MethodSessionCreate:
 		s.mu.Lock()
