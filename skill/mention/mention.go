@@ -43,14 +43,14 @@ func Find(text string, names []string) []Span {
 	var out []Span
 	for i := 0; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
-		if !isWord(r) {
+		if !IsWord(r) {
 			i += size
 			continue
 		}
 		start, end := i, i
 		for end < len(text) {
 			r, size := utf8.DecodeRuneInString(text[end:])
-			if !isWord(r) {
+			if !IsWord(r) {
 				break
 			}
 			end += size
@@ -60,7 +60,7 @@ func Find(text string, names []string) []Span {
 		if !known[name] {
 			continue
 		}
-		start, ok := wordStart(text, start)
+		start, ok := WordStart(text, start)
 		if !ok || !wordEnd(text, end) || quoted(text, start, end) || inside(code, start) {
 			continue
 		}
@@ -84,9 +84,9 @@ func separated(name string) bool {
 	return strings.ContainsAny(name, "-_")
 }
 
-// isWord reports whether a rune continues a word: a skill's name is a
+// IsWord reports whether a rune continues a word: a skill's name is a
 // directory's, and its hyphens and underscores join its parts.
-func isWord(r rune) bool {
+func IsWord(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_'
 }
 
@@ -95,10 +95,10 @@ func isPath(r rune) bool {
 	return r == '/' || r == '.' || r == '\\' || r == '~'
 }
 
-// wordStart reports whether a name at start stands as a word, and where the
+// WordStart reports whether a name at start stands as a word, and where the
 // mention starts: at a "/" before the name when that "/" starts a word itself,
 // and at the name when nothing joins it to what comes before.
-func wordStart(text string, start int) (int, bool) {
+func WordStart(text string, start int) (int, bool) {
 	before, size := utf8.DecodeLastRuneInString(text[:start])
 	switch {
 	case start == 0:
@@ -108,7 +108,7 @@ func wordStart(text string, start int) (int, bool) {
 		if slash == 0 {
 			return slash, true
 		}
-		if r, _ := utf8.DecodeLastRuneInString(text[:slash]); !isWord(r) && !isPath(r) {
+		if r, _ := utf8.DecodeLastRuneInString(text[:slash]); !IsWord(r) && !isPath(r) {
 			return slash, true
 		}
 		return start, false
@@ -128,7 +128,7 @@ func wordEnd(text string, end int) bool {
 		return false
 	case after == '.':
 		next, _ := utf8.DecodeRuneInString(text[end+size:])
-		return !isWord(next)
+		return !IsWord(next)
 	}
 	return true
 }

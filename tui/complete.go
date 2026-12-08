@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/internal/commands"
+	"github.com/sdougbrown/poo/skill/mention"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -15,9 +16,11 @@ import (
 // window scrolls to keep the selection in it.
 const completionRows = 9
 
-// completion is the slash popup's state in the draft it serves: the
-// selection, the first word it was made among, and whether esc dismissed the
-// popup. The editor holds it, so a sent or cleared draft starts over.
+// completion is the popup's state in the draft it serves: the selection,
+// where the fragment begins — the draft-start command's position, or a
+// mention's slash mid-draft — the matched fragment prefix, and whether esc
+// dismissed the popup. The editor holds it, so a sent or cleared draft
+// starts over.
 type completion struct {
 	start     int
 	word      string
@@ -74,27 +77,45 @@ func (e *editor) completionWord() completionWord {
 	draft := e.area.Value()
 	value := []rune(draft)
 	cursor := e.offset(value)
+	// The fragment behind the cursor: the name's own runes, then where
+	// mention's rule starts the mention before them — the slash that a
+	// "(", an em dash or a space may precede. The popup opens exactly
+	// where the draft's own underline marks.
 	start := cursor
-	for start > 0 && !unicode.IsSpace(value[start-1]) {
+	for start > 0 && mention.IsWord(value[start-1]) {
 		start--
 	}
-	word := completionWord{start: start, end: cursor}
-	if start > 0 && start < cursor && value[start] == '/' {
-		word.prefix = string(value[start:cursor])
-		for word.end < len(value) {
-			r := value[word.end]
-			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
-				break
-			}
-			word.end++
+	word := completionWord{start: cursor, end: cursor}
+	if start > 0 {
+		// The boundary test reads a string, so it gets the draft's runes
+		// behind the name as their own text: its answer is a byte offset
+		// in that text, converted back to the value's runes.
+		before := string(value[:start])
+		at, ok := mention.WordStart(before, len(before))
+		if ok {
+			at = len([]rune(before[:at]))
 		}
-	} else if strings.HasPrefix(draft, "/") {
+		if ok && at < start && value[at] == '/' {
+			word = completionWord{start: at, end: cursor}
+			word.prefix = string(value[at:cursor])
+			for word.end < len(value) {
+				if !mention.IsWord(value[word.end]) {
+					break
+				}
+				word.end++
+			}
+		}
+	}
+	if word.prefix == "" && strings.HasPrefix(draft, "/") {
+		// The draft's first word drives the command popup, wherever the
+		// cursor sits among the draft.
 		end := strings.IndexFunc(draft, unicode.IsSpace)
 		if end < 0 {
 			end = len(draft)
 		}
 		word = completionWord{prefix: draft[:end], end: len([]rune(draft[:end]))}
-	} else {
+	}
+	if word.prefix == "" {
 		return completionWord{}
 	}
 	for _, p := range e.pastes {
