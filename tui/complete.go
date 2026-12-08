@@ -13,7 +13,7 @@ import (
 
 // completionRows is the most entries the slash popup draws at once; the
 // window scrolls to keep the selection in it.
-const completionRows = 8
+const completionRows = 9
 
 // completion is the slash popup's state in the draft it serves: the
 // selection, the first word it was made among, and whether esc dismissed the

@@ -16,6 +16,7 @@ type paste struct {
 	start, end int
 	text       string
 	pending    int
+	reference  string
 }
 
 func (e *editor) paste(text string) tea.Cmd {
@@ -48,24 +49,25 @@ func (e *editor) insert(label string, p paste) tea.Cmd {
 	return cmd
 }
 
-// settle ends the chip an attachment's landing names. A landed file's label
-// stays a span, sent as it reads; with no label the chip turns back into the
-// text as pasted, and the draft holds it as typed text. A chip the person
-// deleted, or a draft already sent, leaves nothing to settle.
-func (e *editor) settle(id int, label string) {
+// settle replaces a pending chip with a display label and its submission
+// text. Without a label, it restores ordinary text. Deleted chips are ignored.
+func (e *editor) settle(id int, label, text string) {
 	i := slices.IndexFunc(e.pastes, func(p paste) bool { return p.pending == id })
 	if i < 0 {
 		return
 	}
 	p := e.pastes[i]
-	text := label
-	if text == "" {
-		text = p.text
+	display := label
+	if display == "" {
+		display = text
+		if display == "" {
+			display = p.text
+		}
 	}
 	value := []rune(e.area.Value())
 	cursor := e.offset(value)
-	next := slices.Concat(value[:p.start], []rune(text), value[p.end:])
-	delta := len([]rune(text)) - (p.end - p.start)
+	next := slices.Concat(value[:p.start], []rune(display), value[p.end:])
+	delta := len([]rune(display)) - (p.end - p.start)
 	if cursor >= p.end {
 		cursor += delta
 	}
@@ -78,7 +80,7 @@ func (e *editor) settle(id int, label string) {
 	if label == "" {
 		e.pastes = slices.Delete(e.pastes, i, i+1)
 	} else {
-		e.pastes[i] = paste{start: p.start, end: p.end + delta, text: label}
+		e.pastes[i] = paste{start: p.start, end: p.end + delta, text: text, reference: label}
 	}
 	e.replace(next, cursor)
 }

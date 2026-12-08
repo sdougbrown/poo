@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // attachmentsDir is where a pasted file lands, under the session's working
@@ -100,14 +101,8 @@ func land(workingDir, source string) (string, error) {
 	if rel, err := filepath.Rel(workingDir, source); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return rel, nil
 	}
-	dir := filepath.Join(workingDir, attachmentsDir)
-	if err := os.Mkdir(dir, fileio.DirMode); err == nil {
-		// A directory the interface made ignores itself, so the copies never
-		// show in the repository's status or reach a commit.
-		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), fileio.FileMode); err != nil {
-			return "", err
-		}
-	} else if !errors.Is(err, fs.ErrExist) {
+	dir, err := ensureAttachments(workingDir)
+	if err != nil {
 		return "", err
 	}
 	in, err := os.Open(source)
@@ -131,6 +126,27 @@ func land(workingDir, source string) (string, error) {
 	return filepath.Join(attachmentsDir, filepath.Base(out.Name())), nil
 }
 
+func ensureAttachments(workingDir string) (string, error) {
+	dir := filepath.Join(workingDir, attachmentsDir)
+	if err := os.Mkdir(dir, fileio.DirMode); err == nil {
+		// A directory the interface made ignores itself, so the copies never
+		// show in the repository's status or reach a commit.
+		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), fileio.FileMode); err != nil {
+			return "", err
+		}
+	} else if !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("not an attachment directory: %s", dir)
+	}
+	return dir, nil
+}
+
 // createUnique creates a new file in dir named name, or name with -1, -2 and
 // so on before its extension when the name is taken.
 func createUnique(dir, name string) (*os.File, error) {
@@ -148,7 +164,7 @@ func createUnique(dir, name string) (*os.File, error) {
 	}
 }
 
-// attachedLabel is what the draft, the transcript and the model read for a
+// attachedLabel is what the transcript and the model read for a
 // landed file: that the person pasted it, and where it now is.
 func attachedLabel(path string) string {
 	return fmt.Sprintf("[Pasted file: %s]", path)
@@ -180,11 +196,11 @@ func (m *model) attached(msg attachmentMsg) {
 	case msg.text != "":
 		// The candidate named no file here: the paste was text all
 		// along, and the chip dissolves back into it.
-		m.editor.settle(msg.id, msg.text)
+		m.editor.settle(msg.id, "", msg.text)
 	case msg.err != nil:
-		m.editor.settle(msg.id, "")
+		m.editor.settle(msg.id, "", "")
 		m.fail(fmt.Sprintf("the pasted file was not attached, so the draft keeps its path as text: %v", msg.err))
 	default:
-		m.editor.settle(msg.id, attachedLabel(msg.path))
+		m.editor.settle(msg.id, "["+sanitize.Line(filepath.Base(msg.path))+"]", attachedLabel(msg.path))
 	}
 }

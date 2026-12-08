@@ -20,6 +20,11 @@ func (m *model) command(line string) tea.Cmd {
 		return nil
 	}
 	switch command.Name {
+	case commands.Attach:
+		if arg != "" {
+			return tea.Batch(m.editor.paste(arg+" "), m.receive(false))
+		}
+		return m.receive(false)
 	case commands.Quit:
 		return tea.Quit
 	case commands.HelpList:

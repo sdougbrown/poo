@@ -749,6 +749,10 @@ func (m *machine) greet() {
 // command runs one input line. The bool says the repl is done, and
 // the code is the exit code it takes.
 func (m *machine) command(line string, command commands.Command, arg string) (int, bool) {
+	if command.Name != "" && !command.Available(commands.REPL) {
+		m.r.notice("%s is available only in the TUI", command.Name)
+		return 0, false
+	}
 	switch command.Name {
 	case commands.Quit:
 		return 0, true

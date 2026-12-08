@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/footer"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -131,6 +133,7 @@ type model struct {
 	// a click expands a tool call: the terminal adapter's startup choice
 	// until the person toggles it.
 	mouse bool
+	drag  dragRouter
 }
 
 // newModel returns the interface over a session.
@@ -190,10 +193,21 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		return m, m.resize(msg.Width, msg.Height)
-	case tea.KeyPressMsg:
-		return m, m.key(msg)
-	case tea.PasteMsg:
-		return m, m.paste(msg)
+	case tea.KeyPressMsg, tea.PasteMsg, dragDeadline:
+		return m, m.routeDrag(msg)
+	case receiveResult:
+		if msg.err != nil {
+			m.fail(fmt.Sprintf("receive files: %v", msg.err))
+			return m, nil
+		}
+		var cmds []tea.Cmd
+		for _, file := range msg.files {
+			id, cmd := m.editor.attach(sanitize.Line(filepath.Base(file.path)), file.path)
+			file.id = id
+			m.attached(file)
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
 	case attachmentMsg:
 		m.attached(msg)
 		return m, nil
@@ -345,19 +359,24 @@ func (m *model) resize(width, height int) tea.Cmd {
 	})
 }
 
-// key resolves one key press through the keymap.
-//
-// An open overlay takes the key first: its scope's bindings, then the keys
-// its own widget reads. What it leaves falls through to the focus beneath it,
-// whose scope's bindings come first and the global ones after them, and the
+// interruptKey says a key press is the interrupt: the terminal's Ctrl-C,
+// whether it arrived as the ETX byte or the modified key.
+func interruptKey(k tea.KeyPressMsg) bool { return k.Code == 3 || keyName(k) == "ctrl+c" }
+
+func (m *model) interruptQuits() bool { return strings.TrimSpace(m.editor.text()) == "" }
+
+// key resolves one key press through the keymap. An open overlay takes
+// the key first: its scope's bindings, then the keys its own widget
+// reads. What it leaves falls through to the focus beneath it, whose
+// scope's bindings come first and the global ones after them, and the
 // first action that is available wins. A key no action claims is the
 // editor's, so typing reaches the draft.
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// Ctrl-C is the process's own interrupt whether the terminal delivers it
 	// as ETX or as a modified key, and either way an empty draft quits: a
 	// draft that is not empty is the editor's to clear, which Ctrl-C does.
-	if msg.Code == 3 || keyName(msg) == "ctrl+c" {
-		if strings.TrimSpace(m.editor.text()) == "" {
+	if interruptKey(msg) {
+		if m.interruptQuits() {
 			return tea.Quit
 		}
 		m.editor.reset()
@@ -510,6 +529,17 @@ func (m *model) local(action string) tea.Cmd {
 		m.editor.newline()
 	case "local.toggle_tool":
 		m.toggleTool(m.transcript.latestTool)
+	case "local.toggle_receive":
+		m.drag.enabled = !m.drag.enabled
+		state := "off"
+		if m.drag.enabled {
+			state = "on"
+		}
+		m.transcript.notice("experimental drag receive %s", state)
+		m.refreshViewport()
+		if !m.drag.enabled {
+			return m.replayDrag(m.drag.take())
+		}
 	case "local.toggle_mouse":
 		m.mouse = !m.mouse
 		if m.mouse {

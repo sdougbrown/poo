@@ -60,9 +60,15 @@ A paste that names one file on this machine attaches the file instead of inserti
 
 The interface copies the file into `attachments/` under the session's working directory. A [restricted `read`](/operations/permissions-and-safety#restrict-to-working-directory) can therefore reach it. While the copy runs, the draft shows `[Attaching <name>…]`, and `Enter` waits for it. A second file with the same name gets a number, such as `shot-1.png`. A file already under the working directory is not copied. When the interface creates `attachments/`, it adds a `.gitignore` that ignores the whole directory, so copies stay out of the repository.
 
-Once the file lands, the chip reads `[Pasted file: attachments/<name>]`. The model and the transcript receive that text as written, so the model learns that you pasted a file and where it is. The model reads the file with its own tools. One draft can hold several pasted files. Deleting a chip deletes the reference, and the copy stays in `attachments/`. When the copy fails, the draft keeps the path as text, and the transcript says why.
+Once the file lands, the draft shows `[name]`. On submit, the model and transcript receive `[Pasted file: attachments/<name>]` (or the original relative path if the file was already in the working directory). The model reads the file with its own tools. One draft can hold several pasted files. Deleting a chip deletes the reference, and the copy stays in `attachments/`. When the copy fails, the draft keeps the path as text, and the transcript says why.
 
-Over ssh, a file dragged in from your local machine is not on the remote one, so its path stays text. `--doctor` says so when `SSH_CONNECTION` is set. The [REPL](/getting-started/repl) does not attach files: its editor keeps a pasted path as text.
+Over ordinary SSH, a local path stays text because the file is not on the remote machine. The [REPL](/getting-started/repl) also keeps paths as text.
+
+### Upload through tssh
+
+Connect with `tssh` and run `/attach` (or `/attach [note]`) to open its local file chooser. If your tssh configuration selects an allowed auto-upload location, it can use that location instead. This command does not send an interrupt. Completed files land together under `attachments/upload-*/` in the session's working directory and appear in the draft as bracketed references. The note, if supplied, stays in the draft. The prompt contains only paths and the pasted-file marking, not the file contents.
+
+The palette's **Toggle experimental drag receive** entry also lets tssh start an upload when you drag files or folders onto its terminal. This is off by default. When enabled, a bare Ctrl-C may wait about 300 ms (600 ms inside tmux); sender timing varies. If typing or a bracketed paste breaks the upload prefix, the interface immediately handles the Ctrl-C and that input in order. Two Ctrl-Cs on a nonempty draft clear it and then quit, rather than merging into one. When the mode is off, Ctrl-C has its usual behavior.
 
 ## Slash commands
 

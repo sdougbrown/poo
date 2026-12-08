@@ -33,7 +33,8 @@ type editor struct {
 	complete completion
 	// mention is the style that marks a skill's name in the draft: the
 	// theme's accent, underlined.
-	mention ansi.Style
+	mention   ansi.Style
+	reference ansi.Style
 }
 
 // newEditor returns an empty editor.
@@ -67,6 +68,10 @@ func (e *editor) setTheme(theme protocol.Theme) {
 	styles.Focused.Prompt = tokenStyle(theme.Tokens, "accent")
 	e.area.SetStyles(styles)
 	e.mention = ansi.NewStyle().Underline(true)
+	e.reference = ansi.NewStyle()
+	if value, ok := tokenColor(theme.Tokens, "muted"); ok {
+		e.reference = e.reference.ForegroundColor(lipgloss.Color(value))
+	}
 	if value, ok := tokenColor(theme.Tokens, "accent"); ok {
 		e.mention = e.mention.ForegroundColor(lipgloss.Color(value))
 	}
@@ -164,7 +169,7 @@ func (e *editor) reset() {
 // rule the session reads.
 func (e *editor) view(skills []string) string {
 	view := e.area.View()
-	if len(skills) == 0 || e.area.Value() == "" {
+	if (len(skills) == 0 && len(e.pastes) == 0) || e.area.Value() == "" {
 		return view
 	}
 	rows := strings.Split(view, "\n")
@@ -183,9 +188,23 @@ func (e *editor) view(skills []string) string {
 		drawn.WriteByte('\n')
 	}
 	spans := mention.Find(drawn.String(), skills)
-	if len(spans) == 0 {
-		return view
+
+	// The pastes' spans are rune offsets in the draft, and the rows hold
+	// that draft's runes in order: a rune index maps to its byte offset
+	// here, so a chip marks by position rather than by searching for its
+	// label — a label a wrap split or text that reads the same cannot
+	// steal.
+	runes := make([]int, drawn.Len()+1)
+	{
+		at := 0
+		for i, row := range rows {
+			for b := range ansi.Strip(row)[prompts[i]:] {
+				runes[at] = starts[i] + b
+				at++
+			}
+		}
 	}
+
 	for i, row := range rows {
 		end := starts[i] + len(ansi.Strip(row)) - prompts[i]
 		var marks [][2]int
@@ -197,6 +216,19 @@ func (e *editor) view(skills []string) string {
 		}
 		if len(marks) > 0 {
 			rows[i] = markRow(row, marks, e.mention)
+		}
+		marks = marks[:0]
+		for _, p := range e.pastes {
+			if p.reference == "" || p.end >= len(runes) {
+				continue
+			}
+			from, to := runes[p.start], runes[p.end]
+			if to > starts[i] && from < end {
+				marks = append(marks, [2]int{max(from, starts[i]) - starts[i] + prompts[i], min(to, end) - starts[i] + prompts[i]})
+			}
+		}
+		if len(marks) > 0 {
+			rows[i] = markRow(rows[i], marks, e.reference)
 		}
 	}
 	return strings.Join(rows, "\n")

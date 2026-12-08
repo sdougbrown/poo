@@ -42,7 +42,8 @@ type adapter struct {
 	tmux bool
 	// ssh says $SSH_CONNECTION is set: a file dragged in from the machine
 	// the person sits at is not on this one.
-	ssh bool
+	ssh         bool
+	interactive bool
 	// mouse says the interface starts capturing the mouse: --mouse, on
 	// unless the line turns it off. The person toggles it from there.
 	mouse bool
@@ -175,6 +176,7 @@ func probeTerminal(in io.Reader, out io.Writer, getenv func(string) string, clk 
 		a.settle("input or output is not a terminal", nil, nil)
 		return a
 	}
+	a.interactive = true
 	restore, err := termpkg.MakeRaw(in)
 	if err != nil {
 		a.settle(fmt.Sprintf("the terminal refused raw mode: %v", err), nil, nil)

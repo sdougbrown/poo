@@ -115,7 +115,7 @@ func TestAPasteThatNamesAFileAttachesIt(t *testing.T) {
 			if strings.Contains(frame, "[Attaching") {
 				t.Errorf("the paste %q left a chip attaching:\n%s", c.paste, frame)
 			}
-			landed := strings.Contains(frame, "[Pasted file: attachments/")
+			landed := strings.Contains(frame, "[my shot.png]")
 			if landed != c.attaches {
 				t.Errorf("the paste %q attached=%v, want %v:\n%s", c.paste, landed, c.attaches, frame)
 			}
@@ -158,7 +158,7 @@ func TestAttachmentsLandAndThePromptPointsAtThem(t *testing.T) {
 	feed(m, landing(t, landSecond))
 	feed(m, landing(t, landFirst))
 	want := "compare [Pasted file: attachments/shot-1.png] with [Pasted file: attachments/shot.png]"
-	if frame := screenText(m); !strings.Contains(frame, want) {
+	if frame := screenText(m); !strings.Contains(frame, "compare [shot-1.png] with [shot.png]") {
 		t.Fatalf("the draft does not show where each file landed:\n%s", frame)
 	}
 	for name, content := range map[string]string{"shot.png": "second", "shot-1.png": "first"} {
@@ -186,7 +186,7 @@ func TestAFileInTheWorkingDirectoryIsNotCopied(t *testing.T) {
 	notes := writeFile(t, filepath.Join(work, "docs", "notes.txt"), "notes")
 	m, _ := openAttachModel(t, work)
 	feed(m, landing(t, feed(m, tea.PasteMsg{Content: notes})))
-	if frame := screenText(m); !strings.Contains(frame, "[Pasted file: "+filepath.Join("docs", "notes.txt")+"]") {
+	if frame := screenText(m); !strings.Contains(frame, "[notes.txt]") {
 		t.Fatalf("the draft does not point at the file where it is:\n%s", frame)
 	}
 	if _, err := os.Stat(filepath.Join(work, attachmentsDir)); !os.IsNotExist(err) {
@@ -237,7 +237,7 @@ func TestAPastedFileAttachesAgainstTheViewHost(t *testing.T) {
 	l := openHostLoop(t, &hostFactory{}, work, 100, 30)
 	report := writeFile(t, filepath.Join(t.TempDir(), "report.txt"), "report")
 	l.do(feed(l.m, tea.PasteMsg{Content: "file://" + report}))
-	l.until("[Pasted file: attachments/report.txt]")
+	l.until("[report.txt]")
 	if got, err := os.ReadFile(filepath.Join(work, attachmentsDir, "report.txt")); err != nil || string(got) != "report" {
 		t.Fatalf("the file did not land in the working directory: %q (%v)", got, err)
 	}
@@ -258,4 +258,84 @@ func expand(cmd tea.Cmd) []tea.Cmd {
 		return flat
 	}
 	return []tea.Cmd{func() tea.Msg { return msg }}
+}
+
+// marked reads the runs a style marks on a row: the text between the
+// style's own sequence and the reset that ends it, escapes inside
+// stripped away.
+func marked(row string, on string) []string {
+	var out []string
+	for {
+		at := strings.Index(row, on)
+		if at < 0 {
+			return out
+		}
+		rest := row[at+len(on):]
+		end := strings.Index(rest, "\x1b[24m\x1b[39m")
+		if end < 0 {
+			return out
+		}
+		out = append(out, ansi.Strip(rest[:end]))
+		row = rest[end:]
+	}
+}
+
+// TestTheReferenceMarkSurvivesWrappingAndLookalikes covers how a chip's
+// reference is found: by the paste's own span, not by searching for the
+// label's text — so a reference a wrap splits still marks whole, and a
+// typed copy that reads the same never steals the mark.
+func TestTheReferenceMarkSurvivesWrappingAndLookalikes(t *testing.T) {
+	m, _ := openAttachModel(t, t.TempDir())
+	// A reference longer than the draft's rows: neither row holds the
+	// whole label, yet the mark covers it whole.
+	id, _ := m.editor.attach("a-really-long-attachment-name.pdf", "/a-really-long-attachment-name.pdf")
+	feed(m, attachmentMsg{id: id, path: "attachments/a-really-long-attachment-name.pdf"})
+	size(t, m, 30, 24)
+	var wrapped strings.Builder
+	for _, row := range screen(m) {
+		for _, run := range marked(row, m.editor.reference.String()) {
+			wrapped.WriteString(run)
+		}
+	}
+	if got := wrapped.String(); got != "[a-really-long-attachment-name.pdf]" {
+		t.Errorf("the wrapped reference marked %q, want the whole label", got)
+	}
+
+	// A typed copy that reads exactly like the reference, earlier in the
+	// draft: the mark lands on the chip, and the lookalike stays plain.
+	m2, _ := openAttachModel(t, t.TempDir())
+	typeText(t, m2, "[x.pdf] and then ")
+	id2, _ := m2.editor.attach("x.pdf", "/x.pdf")
+	feed(m2, attachmentMsg{id: id2, path: "attachments/x.pdf"})
+	on := m2.editor.reference.String()
+	for _, row := range screen(m2) {
+		marks := marked(row, on)
+		if len(marks) == 0 {
+			continue
+		}
+		if len(marks) != 1 || marks[0] != "[x.pdf]" {
+			t.Fatalf("the reference marked %q, want one [x.pdf] on the chip", marks)
+		}
+		prefix := ansi.Strip(row[:strings.Index(row, on)])
+		if !strings.Contains(prefix, " and then ") {
+			t.Errorf("the mark stole the typed lookalike: %q marked at %q", marks[0], prefix)
+		}
+	}
+}
+
+func TestAttachmentReferenceDeletesAsAChunk(t *testing.T) {
+	m, _ := openAttachModel(t, t.TempDir())
+	typeText(t, m, "keep ")
+	id, _ := m.editor.attach("name.pdf", "/name.pdf")
+	feed(m, attachmentMsg{id: id, path: "attachments/name.pdf"})
+	if got := screenText(m); !strings.Contains(got, "keep [name.pdf]") {
+		t.Fatalf("no display reference: %q", got)
+	}
+	if got := m.editor.text(); got != "keep [Pasted file: attachments/name.pdf]" {
+		t.Fatalf("submit text = %q", got)
+	}
+	feed(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got := m.editor.text(); got != "keep " {
+		t.Fatalf("delete left %q", got)
+	}
 }
