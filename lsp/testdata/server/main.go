@@ -124,7 +124,6 @@ func main() {
 	}
 }
 
-
 func row(loc location, root, nameField string) map[string]any {
 	out := map[string]any{
 		"uri": fileURI(root, loc.URI),

@@ -229,7 +229,8 @@ func (c *Client) Definitions(ctx context.Context, symbol string) ([]Location, er
 
 // References returns the references to the location, with the
 // declaration included when includeDecl says so.
-func (c *Client) References(ctx context.Context, loc Location, includeDecl bool) ([]Location, error) {	params := map[string]any{
+func (c *Client) References(ctx context.Context, loc Location, includeDecl bool) ([]Location, error) {
+	params := map[string]any{
 		"context":      map[string]any{"includeDeclaration": includeDecl},
 		"textDocument": map[string]any{"uri": loc.URI},
 		"position":     loc.Range.Start,

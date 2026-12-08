@@ -1,12 +1,12 @@
 package lsp
 
 import (
-	"strings"
 	"context"
 	"encoding/json"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 

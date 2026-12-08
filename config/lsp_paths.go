@@ -55,4 +55,3 @@ func LSPManifestDir() (string, error) {
 func LSPDefaultsOn(settingsDefault *bool) bool {
 	return defaultsOn(settingsDefault, nil)
 }
-

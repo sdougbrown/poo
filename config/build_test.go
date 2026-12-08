@@ -1,11 +1,11 @@
 package config_test
 
 import (
-	"github.com/sdougbrown/poo/lsp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sdougbrown/poo/lsp"
 	"os"
 	"path/filepath"
 	"slices"

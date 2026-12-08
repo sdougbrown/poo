@@ -11,6 +11,7 @@ import (
 	codemodestarlark "github.com/sdougbrown/poo/codemode/starlark"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/mcp"
 	"github.com/sdougbrown/poo/profile"
 	"github.com/sdougbrown/poo/profile/base"
@@ -19,7 +20,6 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
-	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/tool/codegraph"
 	"github.com/sdougbrown/poo/tool/codemode"
 	"github.com/sdougbrown/poo/tool/edit"
@@ -92,8 +92,8 @@ func linkedTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read":       func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"grep":       func(config.ToolOptions) poo.Tool { return grep.New() },
+		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
 		"codegraph": func(opts config.ToolOptions) poo.Tool {
 			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
 		},
