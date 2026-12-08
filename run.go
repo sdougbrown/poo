@@ -963,13 +963,22 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 		return turnOutcome{}
 	}
 
-	// Step 7: the response was a natural stop.
+	// Step 7: the response ended without a call the run could use.
 	//
 	// A truncated response with no complete call is a natural stop with
-	// the truncated reason.
+	// the truncated reason. A refusal is not a natural stop: the endpoint
+	// declined the request, so the run records why instead of reporting
+	// an answer it never got.
 	natural := ReasonEndTurn
 	naturalDetail := SettleDetail{Source: string(natural)}
-	if resp.truncated() {
+	switch {
+	case resp.finish == FinishRefusal:
+		natural = ReasonRefusal
+		naturalDetail = SettleDetail{
+			Source: string(natural),
+			Text:   "the provider declined the request; the run produced no answer",
+		}
+	case resp.truncated():
 		natural = ReasonOutputTruncated
 		naturalDetail = resp.truncation
 	}

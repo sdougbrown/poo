@@ -40,6 +40,11 @@ const (
 	// calls did not parse, for as many consecutive turns as the run
 	// allows. It is a failure, not a natural stop.
 	ReasonInvalidTurns Reason = "invalid_turns"
+	// ReasonRefusal means the provider declined the request instead of
+	// answering it, as a safety classifier does. The run did not do the
+	// work, so it is not a natural stop, and the same prompt is not
+	// expected to succeed on a retry.
+	ReasonRefusal Reason = "refusal"
 	// ReasonFinished means the model called the finish tool with a
 	// valid result.
 	ReasonFinished Reason = "finished"
@@ -71,7 +76,9 @@ const (
 // last, so a real failure is not obscured by a natural stop.
 //
 // provider_limit and provider_error share a level, because a single
-// failed request produces only one of them.
+// failed request produces only one of them. invalid_turns and refusal share
+// one for the same reason: both are non-completion outcomes, and one run
+// produces at most one of them.
 var reasonPrecedence = map[Reason]int{
 	ReasonCancelled:         1,
 	ReasonStoreError:        2,
@@ -84,6 +91,7 @@ var reasonPrecedence = map[Reason]int{
 	ReasonMaxTurns:          8,
 	ReasonBudgetExhausted:   9,
 	ReasonInvalidTurns:      10,
+	ReasonRefusal:           10,
 	ReasonFinished:          11,
 	ReasonStopRequested:     12,
 	ReasonOutputTruncated:   13,
@@ -131,6 +139,8 @@ func ExitCode(r Reason) int {
 		return 14
 	case ReasonInvalidTurns:
 		return 15
+	case ReasonRefusal:
+		return 16
 	case ReasonToolFatal:
 		return 21
 	case ReasonHookError:

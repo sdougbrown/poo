@@ -239,6 +239,31 @@ func TestPromptCachingCanBeTurnedOff(t *testing.T) {
 	}
 }
 
+// TestARefusalStreamReportsItsOwnFinish covers the endpoint's refusal: the
+// run has to know the request was declined, not answered.
+func TestARefusalStreamReportsItsOwnFinish(t *testing.T) {
+	body := frame(`{"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":0}}`) +
+		frame(`{"type":"message_stop"}`)
+	srv := newSSEServer(t, body)
+	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()})
+
+	reader, _, err := tr.Stream(context.Background(), request(""))
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	var finish poo.FinishReason
+	for _, ev := range read(t, reader) {
+		if ev.Kind == "finish" {
+			finish = ev.FinishReason
+		}
+	}
+	_ = reader.Close()
+
+	if finish != poo.FinishRefusal {
+		t.Errorf("the finish reason is %q, want refusal", finish)
+	}
+}
+
 func TestAnEffortLevelRidesTheOutputConfig(t *testing.T) {
 	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
 	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()})

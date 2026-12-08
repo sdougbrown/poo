@@ -861,6 +861,7 @@ commit point.
 | 8 | `max_turns` | 11 | The run hit its turn limit. |
 | 8b | `budget_exhausted` | 14 | The run hit a token or time budget. |
 | 8c | `invalid_turns` | 15 | The model kept producing turns the run could not use: it asked for tool calls and sent none, or its calls did not parse, for as many consecutive turns as the run allows. |
+| 8d | `refusal` | 16 | The provider declined the request instead of answering it; the run did not produce an answer. |
 | 9 | `finished` | 0 | The model called the `finish` tool with a valid result. |
 | 9b | `stop_requested` | 0 | A hook or a stop condition asked the run to stop. |
 | 10 | `output_truncated` | 10 | The provider stopped on the output-token limit. |
@@ -878,6 +879,7 @@ before the model finished, and both settle `cancelled`.
 | Source | Meaning |
 |---|---|
 | `end_turn` | The model stopped on its own. |
+| `refusal` | The provider declined the request instead of answering it. |
 | `output_truncated:default` | The provider stopped on the output-token limit, and the request carried poo's default for the model's context window, because the model declares no `max_output`. The detail's text names the `max_tokens` the request carried and the setting that raises it. |
 | `output_truncated:model` | The provider stopped on the output-token limit, and the request carried the model's own `max_output`. |
 | `output_truncated:context` | The provider stopped on the output-token limit, and the request carried the room the context window had left, which was under the model's output limit. The detail's text gives the estimated prompt size and the window. |
