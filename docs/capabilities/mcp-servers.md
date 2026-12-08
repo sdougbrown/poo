@@ -142,6 +142,28 @@ How resource feeds run:
 - Feed names must be lowercase letters, digits, `-`, and `_`, and must be unique across all MCP servers and configured command feeds. Two feeds cannot subscribe to the same server resource.
 - Running resource feeds appear in `jobs` as `feed:<name>` and can be stopped with `cancel_job`.
 
+## Claude Channel feeds
+
+Register the stdio [Claude Channel](https://code.claude.com/docs/en/channels-reference) server in `mcp.json` and select it in your profile's `mcp_servers`. In the same `mcp.json`, declare a channel feed instead of a resource URI:
+
+```json
+{
+  "mcpServers": {
+    "ci": { "command": "/path/to/ci-channel" }
+  },
+  "poo": {
+    "servers": {
+      "ci": { "feeds": { "ci-alerts": { "channel": true, "on_idle": "wake" } } }
+    }
+  }
+}
+```
+
+- The server must advertise `experimental["claude/channel"]` at startup. If it loses the capability after a relaunch, the feed suspends and the server's tools remain available. Selecting a server alone does not enable its notifications.
+- Each `notifications/claude/channel` notification supplies the feed's text. The configured server name supplies `from`. Poo ignores `meta` and does not relay permissions.
+- Channel feeds use the same filters, idle policy, and job controls as resource feeds. Only enable servers and inbound sources you trust to wake the session.
+- Delivery is best effort. Poo buffers up to 16 messages per connection, including during startup, and drops new messages when the buffer fills. Poo ignores decoded notifications with missing, invalid, empty, or over-1 MiB `content`. The feed logs counts of invalid notifications and buffer overflows. Invalid or oversized JSON-RPC frames can still end the connection. A relaunch starts with a fresh buffer and does not replay missed events.
+
 ## Bounded auto-relaunch
 
 If a running MCP server exits unexpectedly during a session, `poo` relaunches it automatically:

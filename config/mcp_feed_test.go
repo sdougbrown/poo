@@ -3,6 +3,7 @@ package config_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,11 @@ func theFeedSettings(t *testing.T, path string) string {
 // started group comes back so the test can push to the resource.
 func feedSession(t *testing.T, manifest string, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
 	t.Helper()
+	return feedSessionWithLogger(t, manifest, nil, turns...)
+}
+
+func feedSessionWithLogger(t *testing.T, manifest string, logger *slog.Logger, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
+	t.Helper()
 	settings, err := config.Parse([]byte(theFeedSettings(t, manifest)), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -72,6 +78,7 @@ func feedSession(t *testing.T, manifest string, turns ...pootest.Turn) (*poo.Ses
 	t.Cleanup(func() { _ = runtime.Store.Close() })
 	transport := pootest.NewTransport(turns...)
 	runtime.Options.Transport = transport
+	runtime.Options.Logger = logger
 
 	workDir := t.TempDir()
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, theCreatedRecord("picky", workDir))
@@ -166,6 +173,69 @@ func TestMCPFeedWakesAnIdleSession(t *testing.T) {
 	// the server sends.
 	push(t, group, "and a second one")
 	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "and a second one"))
+}
+
+func TestMCPChannelFeedDeliversStartupNotification(t *testing.T) {
+	server := filepath.Join(t.TempDir(), "channel")
+	if err := os.WriteFile(server, []byte(`#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+        *'"server/discover"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"not found"}}\n' "$id" ;;
+        *'"initialize"'*)
+            printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":42}}' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":"build failed","meta":{"from":"not the server"}}}'
+            n=0
+            while [ "$n" -lt 16 ]; do
+                printf '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":"alert %s"}}\n' "$n"
+                n=$((n + 1))
+            done
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"channel","version":"1"},"capabilities":{"experimental":{"claude/channel":{}}}}}\n' "$id" ;;
+        *'"tools/list"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no tools"}}\n' "$id" ;;
+    esac
+done
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := mcpFeedManifest(t, server, map[string]any{
+		"inbox": map[string]any{"channel": true, "on_idle": "wake"},
+	})
+	capture := &warnCapture{}
+	turns := make([]pootest.Turn, 16)
+	for i := range turns {
+		turns[i] = pootest.Turn{Text: "ack"}
+	}
+	_, transport, _, _ := feedSessionWithLogger(t, path, slog.New(capture), turns...)
+	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "build failed"))
+	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "alert 14"))
+	if theFeedWasRead(transport, theFeedMessage("inbox", "alert 15")) {
+		t.Fatal("the overflowing notification reached the model")
+	}
+	waitUntil(t, "invalid and overflowing notifications to be counted in the feed log", func() bool {
+		capture.mu.Lock()
+		defer capture.mu.Unlock()
+		for _, record := range capture.records {
+			if record.Level != slog.LevelWarn || record.Message != "discarded channel notifications" {
+				continue
+			}
+			var server string
+			var invalid, overflow uint64
+			record.Attrs(func(attr slog.Attr) bool {
+				switch attr.Key {
+				case "server":
+					server = attr.Value.String()
+				case "invalid":
+					invalid = attr.Value.Uint64()
+				case "overflow":
+					overflow = attr.Value.Uint64()
+				}
+				return true
+			})
+			return server == "fixture" && invalid == 1 && overflow == 1
+		}
+		return false
+	})
 }
 
 // TestMCPResourceFeedHoldsAnIdleSession covers the other idle word: a

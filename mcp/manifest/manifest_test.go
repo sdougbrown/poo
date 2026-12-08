@@ -490,6 +490,8 @@ func TestTheResourceFeedsAreValidated(t *testing.T) {
 	}{
 		{name: "bad name", feed: map[string]any{"Inbox": map[string]any{"resource": "avenor://inbox"}}, want: "not a valid feed name"},
 		{name: "no resource", feed: map[string]any{"inbox": map[string]any{"description": "nothing"}}, want: "names no resource"},
+		{name: "both sources", feed: map[string]any{"inbox": map[string]any{"resource": "avenor://inbox", "channel": true}}, want: "cannot name both"},
+		{name: "two channels", feed: map[string]any{"inbox": map[string]any{"channel": true}, "other": map[string]any{"channel": true}}, want: "only one is allowed"},
 		{name: "bad on_idle", feed: map[string]any{"inbox": map[string]any{"resource": "avenor://inbox", "on_idle": "sleep"}}, want: "sleep"},
 		{name: "empty filter", feed: map[string]any{"inbox": map[string]any{"resource": "avenor://inbox", "filter": map[string]any{}}}, want: "filter.command or a filter.question"},
 	}

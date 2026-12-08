@@ -313,7 +313,8 @@ Path: `poo.servers.<server>.feeds.<feed>`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `resource` | `string` | Yes | MCP resource URI to subscribe to. Unique per server. |
+| `resource` | `string` | Unless `channel` is `true` | MCP resource URI to subscribe to. Unique per server. |
+| `channel` | `boolean` | No | Set `true` to receive Claude Channel notifications instead of subscribing to a resource. |
 | `description` | `string` | No | Description rendered in the jobs prompt. |
 | `on_idle` | `"wake" \| "hold"` | No | Idle delivery policy; inherits `jobs.on_idle` when omitted. |
 | `filter` | `Filter` | No | Same `command` or `question` filter schema as [Feed manifests](#feed-manifests). |
@@ -322,6 +323,8 @@ Validation rules:
 
 - `<server>` must be defined in the same file's `mcpServers` and use the `stdio` transport.
 - `<feed>` must match `^[a-z0-9][a-z0-9_-]*$` and be unique across all MCP resource feeds and all loaded `feeds` manifests.
+- Set exactly one source: a nonempty `resource` or `channel: true`.
 - Two feeds on the same server cannot subscribe to the same `resource` URI.
+- A server can declare at most one channel feed.
 
 See [MCP Servers](/capabilities/mcp-servers) for startup timeouts, relaunch budgets, and `call_mcp`.

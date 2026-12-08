@@ -204,6 +204,49 @@ func TestLaunchTimesOutAServerThatNeverSpeaks(t *testing.T) {
 	pootest.WaitGone(t, "hung fixture", pootest.FixturePid(t, pidfile))
 }
 
+func TestLaunchRejectsChannelWithoutCapabilityAndReapsProcess(t *testing.T) {
+	binary := buildFixture(t, "server")
+	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "fixture.pid")
+	priorPIDFile := filepath.Join(dir, "prior.pid")
+
+	g, err := Launch(context.Background(), LaunchOptions{
+		SessionID: "s-42",
+		Dir:       dir,
+		HostEnv:   exec.Lookup(os.Environ()),
+		Servers: []manifest.Server{{
+			Name:    "prior",
+			Command: template(t, binary),
+			Env: map[string]manifest.Template{
+				"POO_FIXTURE_PIDFILE": template(t, priorPIDFile),
+			},
+		}, {
+			Name:    "fixture",
+			Command: template(t, binary),
+			Channel: true,
+			Env: map[string]manifest.Template{
+				"POO_FIXTURE_PIDFILE": template(t, pidfile),
+			},
+		}},
+	})
+	if err == nil {
+		g.Close()
+		t.Fatal("the launch accepted a server that does not advertise the capability its channel feed needs")
+	}
+	var launchErr *LaunchError
+	if !errors.As(err, &launchErr) || launchErr.Server != "fixture" {
+		t.Fatalf("the failure is %v, want the server fixture named", err)
+	}
+	if !strings.Contains(err.Error(), "claude/channel") {
+		t.Errorf("the failure is %v, want the capability the server does not advertise named", err)
+	}
+	if g != nil {
+		t.Errorf("the failed launch returned the group %v, want nil", g)
+	}
+	pootest.WaitGone(t, "rejected fixture", pootest.FixturePid(t, pidfile))
+	pootest.WaitGone(t, "previously started fixture", pootest.FixturePid(t, priorPIDFile))
+}
+
 // TestCallToolRoutesItsAnswersAndErrors covers the call contract: an
 // unknown server, tool or shape is ErrUnknownTool; a server that is
 // down is ErrServerDown; a transport failure mid-call is returned, not

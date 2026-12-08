@@ -36,6 +36,7 @@ type relaunchLaunch struct {
 	// resource subscriptions: zero keeps every generation granting,
 	// and a relaunch past it runs a server the feed cannot subscribe.
 	dropSubscribeAfter int
+	dropChannelAfter   int
 }
 
 // fixtureStampTool is the fixture's generation-carrying tool.
@@ -74,6 +75,9 @@ func launchRelaunch(t *testing.T, launch relaunchLaunch) *relaunchFixture {
 	if launch.dropSubscribeAfter > 0 {
 		env["POO_FIXTURE_DROP_SUBSCRIBE"] = template(t, strconv.Itoa(launch.dropSubscribeAfter))
 	}
+	if launch.dropChannelAfter > 0 {
+		env["POO_FIXTURE_DROP_CHANNEL"] = template(t, strconv.Itoa(launch.dropChannelAfter))
+	}
 	g, err := Launch(context.Background(), LaunchOptions{
 		SessionID: "s-42",
 		Dir:       dir,
@@ -89,6 +93,7 @@ func launchRelaunch(t *testing.T, launch relaunchLaunch) *relaunchFixture {
 			Name:    "fixture",
 			Command: template(t, "${FIXTURE}"),
 			Env:     env,
+			Channel: launch.dropChannelAfter > 0,
 		}},
 	})
 	if err != nil {
@@ -652,6 +657,26 @@ func TestAResourceFeedOnARelaunchedGenerationWithoutSubscriptionsFaults(t *testi
 	want := `server "fixture" advertises no resource subscriptions`
 	if fault.Message != want {
 		t.Errorf("the feed fault's message is %q, want %q", fault.Message, want)
+	}
+}
+
+func TestRelaunchWithoutChannelCapabilityKeepsTools(t *testing.T) {
+	f := launchRelaunch(t, relaunchLaunch{backoff: 20 * time.Millisecond, dropChannelAfter: 2})
+	old := f.pid(t)
+	f.kill(t)
+	f.waitGeneration(t, 2)
+	pootest.WaitGone(t, "initial channel fixture", old)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, io, _ := newFeedIO()
+	err := ChannelFeed(f.group, "fixture")(ctx, io)
+	var fault *poo.FeedFault
+	if !errors.As(err, &fault) || fault.Code != poo.FeedFaultServer || !strings.Contains(fault.Message, "claude/channel") {
+		t.Fatalf("feed attempt returned %v, want a server fault naming claude/channel", err)
+	}
+	if _, err := f.group.CallTool(ctx, "fixture/echo", json.RawMessage(`{"text":"still here"}`)); err != nil {
+		t.Fatalf("calling the relaunched server's tool: %v", err)
 	}
 }
 

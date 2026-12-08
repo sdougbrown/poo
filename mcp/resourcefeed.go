@@ -69,6 +69,12 @@ const unsubscribeWait = 5 * time.Second
 // ends — cancelled, failed, its grant refused — takes its
 // registrations with it, and the next attempt registers its own.
 func ResourceFeed(g *Group, server, uri string) poo.FeedRunner {
+	return generationFeed(g, server, func(ctx context.Context, io poo.FeedIO, snap serverSnapshot) error {
+		return runResourceFeed(ctx, io, server, snap, uri)
+	})
+}
+
+func generationFeed(g *Group, server string, run func(context.Context, poo.FeedIO, serverSnapshot) error) poo.FeedRunner {
 	return func(ctx context.Context, io poo.FeedIO) error {
 		s := g.state(server)
 		if s == nil {
@@ -109,7 +115,10 @@ func ResourceFeed(g *Group, server, uri string) poo.FeedRunner {
 			// runs then.
 			return fmt.Errorf("%w: %s", ErrServerDown, server)
 		}
-		return runResourceFeed(ctx, io, server, snap, uri)
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		defer context.AfterFunc(snap.gen.ctx, cancel)()
+		return run(ctx, io, snap)
 	}
 }
 
@@ -121,16 +130,6 @@ func ResourceFeed(g *Group, server, uri string) poo.FeedRunner {
 // another's reads.
 func runResourceFeed(ctx context.Context, io poo.FeedIO, server string, snap serverSnapshot, uri string) error {
 	gen := snap.gen
-	// The attempt ends with its generation: the context is merged with
-	// the generation's own, so a server that exits takes the attempt
-	// with it — the feed's restart policy brings the next attempt, on
-	// the generation the group runs then — and the session's
-	// cancellation ends it the way it ends every feed.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if stop := context.AfterFunc(gen.ctx, cancel); stop != nil {
-		defer stop()
-	}
 	// The attempt's own registrations go in before the subscribe round
 	// trip, so a notification that races it still reaches the attempt
 	// it belongs to. Both come off when the attempt ends: a late

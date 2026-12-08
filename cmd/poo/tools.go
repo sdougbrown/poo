@@ -180,6 +180,10 @@ func (h *mcpSession) ResourceFeed(server, uri string) poo.FeedRunner {
 	return mcp.ResourceFeed(h.group, server, uri)
 }
 
+func (h *mcpSession) ChannelFeed(server string) poo.FeedRunner {
+	return mcp.ChannelFeed(h.group, server)
+}
+
 // mcpServer is one MCP server the launcher started, as the tools over it see
 // it: the server's own name, the tools it listed, and a call that qualifies the
 // tool with that name.

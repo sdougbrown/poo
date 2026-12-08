@@ -1723,7 +1723,7 @@ Most agent harnesses only move when a user types a prompt. `poo` can also run **
 A feed is a source that runs beside a session and emits messages into it. Feeds come in three forms:
 
 - **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor. Their stdout carries one JSON message per line.
-- **MCP resource feeds** (declared in `mcp.json`'s `poo` block): subscriptions to an MCP server's `resources/subscribe` URI. They drain updates into the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for server setup and relaunch behavior.
+- **MCP feeds** (declared in `mcp.json`'s `poo` block): resource subscriptions or Claude Channel notifications. Both use the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for setup and relaunch behavior.
 - **[Timer feed](#timer-feed-timer)** (built into the core): an optional feed the model starts with `subscribe_feed`. It is driven by a cron expression or a Go duration instead of a process.
 
 Every feed input is delivered to the model as untrusted outside input wrapped in a `<feed>` XML element:
@@ -3144,6 +3144,28 @@ How resource feeds run:
 - Feed names must be lowercase letters, digits, `-`, and `_`, and must be unique across all MCP servers and configured command feeds. Two feeds cannot subscribe to the same server resource.
 - Running resource feeds appear in `jobs` as `feed:<name>` and can be stopped with `cancel_job`.
 
+## Claude Channel feeds
+
+Register the stdio [Claude Channel](https://code.claude.com/docs/en/channels-reference) server in `mcp.json` and select it in your profile's `mcp_servers`. In the same `mcp.json`, declare a channel feed instead of a resource URI:
+
+```json
+{
+  "mcpServers": {
+    "ci": { "command": "/path/to/ci-channel" }
+  },
+  "poo": {
+    "servers": {
+      "ci": { "feeds": { "ci-alerts": { "channel": true, "on_idle": "wake" } } }
+    }
+  }
+}
+```
+
+- The server must advertise `experimental["claude/channel"]` at startup. If it loses the capability after a relaunch, the feed suspends and the server's tools remain available. Selecting a server alone does not enable its notifications.
+- Each `notifications/claude/channel` notification supplies the feed's text. The configured server name supplies `from`. Poo ignores `meta` and does not relay permissions.
+- Channel feeds use the same filters, idle policy, and job controls as resource feeds. Only enable servers and inbound sources you trust to wake the session.
+- Delivery is best effort. Poo buffers up to 16 messages per connection, including during startup, and drops new messages when the buffer fills. Poo ignores decoded notifications with missing, invalid, empty, or over-1 MiB `content`. The feed logs counts of invalid notifications and buffer overflows. Invalid or oversized JSON-RPC frames can still end the connection. A relaunch starts with a fresh buffer and does not replay missed events.
+
 ## Bounded auto-relaunch
 
 If a running MCP server exits unexpectedly during a session, `poo` relaunches it automatically:
@@ -3389,7 +3411,7 @@ The recorded message is what the model read: the line followed by the skill's te
 
 A prompt that names a skill without invoking it gives the model a pointer, not the guidance. The session adds a note after your words that links each mentioned skill's `SKILL.md`, hidden skills included. The model reads a linked file when the skill bears on the request. Your words reach the model as you typed them.
 
-A bare name mentions only when it carries a separator — `code-review`, `release_checklist` — since a single plain word reads as the word itself: a skill named `how` rides in ordinary prose. Name such a skill with the slash instead (`/how`), mid-sentence or at the start; a quoted or backticked name stays literal either way.
+A bare name mentions only when it carries a separator — `code-review`, `release_checklist`. A single plain word reads as the word itself, so a skill named `how` rides in ordinary prose. Name such a skill with the slash instead: `/how`, mid-sentence or at the start. A quoted or backticked name stays literal either way.
 
 A mention is the skill's exact name as a whole word, and a hyphen belongs to the word, so `code-review` does not mention `review`. These stay literal and get no pointer:
 
@@ -6783,7 +6805,8 @@ Path: `poo.servers.<server>.feeds.<feed>`
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `resource` | `string` | Yes | MCP resource URI to subscribe to. Unique per server. |
+| `resource` | `string` | Unless `channel` is `true` | MCP resource URI to subscribe to. Unique per server. |
+| `channel` | `boolean` | No | Set `true` to receive Claude Channel notifications instead of subscribing to a resource. |
 | `description` | `string` | No | Description rendered in the jobs prompt. |
 | `on_idle` | `"wake" \| "hold"` | No | Idle delivery policy; inherits `jobs.on_idle` when omitted. |
 | `filter` | `Filter` | No | Same `command` or `question` filter schema as [Feed manifests](#feed-manifests). |
@@ -6792,7 +6815,9 @@ Validation rules:
 
 - `<server>` must be defined in the same file's `mcpServers` and use the `stdio` transport.
 - `<feed>` must match `^[a-z0-9][a-z0-9_-]*$` and be unique across all MCP resource feeds and all loaded `feeds` manifests.
+- Set exactly one source: a nonempty `resource` or `channel: true`.
 - Two feeds on the same server cannot subscribe to the same `resource` URI.
+- A server can declare at most one channel feed.
 
 See [MCP Servers](/capabilities/mcp-servers) for startup timeouts, relaunch budgets, and `call_mcp`.
 

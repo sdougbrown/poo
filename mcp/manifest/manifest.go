@@ -64,18 +64,20 @@ type Server struct {
 	// Env are the environment entries the entry declares, by name,
 	// unresolved. They add to the scrubbed host environment.
 	Env map[string]Template
+	// Channel enables Claude Channel notifications for a declared feed.
+	Channel bool
 }
 
-// ResourceFeedDecl is one resource feed a manifest's `poo` block
-// declares: a resource a session may subscribe to, and what the feed's
-// inputs do when the session is idle.
+// ResourceFeedDecl is an MCP feed declared in a manifest's `poo` block.
 type ResourceFeedDecl struct {
 	// Name is the feed's name. It is unique across the set, and a feed
 	// manifest's feed may not hold the same one.
 	Name string
 	// Resource is the URI the feed reads.
 	Resource string
-	// Description is what the resource carries, as the manifest says.
+	// Channel selects Claude Channel notifications instead of a resource.
+	Channel bool
+	// Description is what the feed carries, as the manifest says.
 	Description string
 	// OnIdle is the feed's idle policy, or the empty string to inherit
 	// the session's.
@@ -213,7 +215,7 @@ func (s *Set) Warnings() []string {
 	return append([]string(nil), s.warnings...)
 }
 
-// Feeds returns the resource feeds the manifests declare for the named
+// Feeds returns the feeds the manifests declare for the named
 // server, in name order. A server whose manifests declare none has none.
 //
 // The declarations are copies, including each filter's command.
@@ -269,6 +271,7 @@ type pooServer struct {
 // resourceFeed is one resource feed the `poo` block declares.
 type resourceFeed struct {
 	Resource    string       `json:"resource"`
+	Channel     bool         `json:"channel"`
 	Description string       `json:"description"`
 	OnIdle      string       `json:"on_idle"`
 	Filter      *feed.Filter `json:"filter"`
@@ -312,6 +315,13 @@ func readFile(path string) (loaded, error) {
 	content.feeds, err = readPoo(path, env.Poo, env.MCPServers, skipped)
 	if err != nil {
 		return loaded{}, err
+	}
+	for i, server := range content.servers {
+		for _, decl := range content.feeds[server.Name] {
+			if decl.Channel {
+				content.servers[i].Channel = true
+			}
+		}
 	}
 	return content, nil
 }
@@ -483,6 +493,7 @@ func readPoo(path string, block *pooBlock, entries map[string]json.RawMessage, s
 		}
 		declared := block.Servers[server].Feeds
 		resources := make(map[string]string, len(declared))
+		var channel string
 		decls := make([]ResourceFeedDecl, 0, len(declared))
 		for _, name := range sortedKeys(declared) {
 			decl, err := readResourceFeed(path, server, name, declared[name])
@@ -492,11 +503,18 @@ func readPoo(path string, block *pooBlock, entries map[string]json.RawMessage, s
 			if first, dup := feeds[name]; dup {
 				return nil, fmt.Errorf("mcp manifest %s: the resource feed %q is declared by both the servers %q and %q", path, name, first, server)
 			}
-			if first, dup := resources[decl.Resource]; dup {
+			if decl.Channel {
+				if channel != "" {
+					return nil, fmt.Errorf("mcp manifest %s: the server %q declares channel feeds %q and %q; only one is allowed", path, server, channel, name)
+				}
+				channel = name
+			} else if first, dup := resources[decl.Resource]; dup {
 				return nil, fmt.Errorf("mcp manifest %s: the server %q subscribes the resource %q with both the feeds %q and %q, and a drained read has one reader", path, server, decl.Resource, first, name)
 			}
 			feeds[name] = server
-			resources[decl.Resource] = name
+			if !decl.Channel {
+				resources[decl.Resource] = name
+			}
 			decls = append(decls, decl)
 		}
 		out[server] = decls
@@ -509,7 +527,10 @@ func readResourceFeed(path, server, name string, declared resourceFeed) (Resourc
 	if err := feed.ValidName(name); err != nil {
 		return ResourceFeedDecl{}, fmt.Errorf("mcp manifest %s: the server %q: %w", path, server, err)
 	}
-	if declared.Resource == "" {
+	if declared.Channel && declared.Resource != "" {
+		return ResourceFeedDecl{}, fmt.Errorf("mcp manifest %s: the server %q: the feed %q cannot name both a resource and a channel", path, server, name)
+	}
+	if !declared.Channel && declared.Resource == "" {
 		return ResourceFeedDecl{}, fmt.Errorf("mcp manifest %s: the server %q: the resource feed %q names no resource", path, server, name)
 	}
 	switch declared.OnIdle {
@@ -523,6 +544,7 @@ func readResourceFeed(path, server, name string, declared resourceFeed) (Resourc
 	return ResourceFeedDecl{
 		Name:        name,
 		Resource:    declared.Resource,
+		Channel:     declared.Channel,
 		Description: declared.Description,
 		OnIdle:      declared.OnIdle,
 		Filter:      declared.Filter,

@@ -312,30 +312,29 @@ func acknowledgementID(meta sdkmcp.Meta) string {
 	return ""
 }
 
-// listenStreamsTransport records the listen streams the client opens,
-// so an acknowledgement names the stream it answers.
-type listenStreamsTransport struct {
+// serverTransport wraps a generation's MCP connection for wire-level routing.
+type serverTransport struct {
 	transport sdkmcp.Transport
 	waiters   *resourceWaiters
+	channel   *channelInbox
 }
 
-func (t *listenStreamsTransport) Connect(ctx context.Context) (sdkmcp.Connection, error) {
+func (t *serverTransport) Connect(ctx context.Context) (sdkmcp.Connection, error) {
 	conn, err := t.transport.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &listenStreamsConnection{Connection: conn, waiters: t.waiters}, nil
+	return &serverConnection{Connection: conn, waiters: t.waiters, channel: t.channel}, nil
 }
 
-// listenStreamsConnection observes the listen requests the client
-// writes: each names the URI its stream asks for, and the ID the
-// stream's acknowledgement will answer by.
-type listenStreamsConnection struct {
+// serverConnection records outgoing listen requests and intercepts channel notifications.
+type serverConnection struct {
 	sdkmcp.Connection
 	waiters *resourceWaiters
+	channel *channelInbox
 }
 
-func (c *listenStreamsConnection) Write(ctx context.Context, msg sdkjsonrpc.Message) error {
+func (c *serverConnection) Write(ctx context.Context, msg sdkjsonrpc.Message) error {
 	if req, ok := msg.(*sdkjsonrpc.Request); ok && req.Method == listenMethod && req.ID.IsValid() {
 		var params struct {
 			Notifications struct {

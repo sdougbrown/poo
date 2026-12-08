@@ -1682,7 +1682,7 @@ func (r *Runtime) mcpAttach(ctx context.Context, a *poo.Attach) (func() error, e
 	// declared a feed but advertised no resource subscriptions cannot
 	// run it, and the session is not built: whatever started stops
 	// first, the way a launch that failed does.
-	feeds, err := r.resourceFeedSpecs(servers, running)
+	feeds, err := r.mcpFeedSpecs(servers, running)
 	if err != nil {
 		_ = running.Close()
 		return nil, err
@@ -1841,19 +1841,9 @@ func (r *Runtime) attachHooks(a *poo.Attach) {
 	a.Options.BeforeSettle = beforeSettle
 }
 
-// resourceFeedSpecs builds the feed specs the selected servers'
-// declared resource feeds become.
-//
-// The runner is the started server's own, and the wrapper around its
-// emits is the filter stage every feed's records pass: the declared
-// filter shapes and fans what the resource read returned, and it runs
-// the way a command feed's filter does — the same executor and
-// directory — with the environment a command feed that declares no env
-// gets, for the synthesized spec carries none. A server that declared
-// a feed but advertised no resource subscriptions can never grant the
-// subscription the feed runs on, and the failure names the server and
-// the feed the way a server that did not start does.
-func (r *Runtime) resourceFeedSpecs(servers []manifest.Server, running MCPRunning) ([]poo.FeedSpec, error) {
+// mcpFeedSpecs wraps each selected server's runner in the same filter
+// stage command feeds use, with no feed-specific environment.
+func (r *Runtime) mcpFeedSpecs(servers []manifest.Server, running MCPRunning) ([]poo.FeedSpec, error) {
 	var specs []poo.FeedSpec
 	if r.mcpSet == nil {
 		return nil, nil
@@ -1861,25 +1851,30 @@ func (r *Runtime) resourceFeedSpecs(servers []manifest.Server, running MCPRunnin
 	for _, server := range servers {
 		name := server.Name
 		for _, decl := range r.mcpSet.Feeds(name) {
-			if !running.Subscribes(name) {
+			var run poo.FeedRunner
+			if decl.Channel {
+				channels, ok := running.(interface{ ChannelFeed(string) poo.FeedRunner })
+				if !ok {
+					return nil, &Error{Code: CodeInvalid, Field: "mcp.paths", Message: fmt.Sprintf("the mcp launcher does not support the channel feed %q of server %q", decl.Name, name)}
+				}
+				run = channels.ChannelFeed(name)
+			} else if !running.Subscribes(name) {
 				return nil, &Error{
 					Code:    CodeInvalid,
 					Field:   "mcp.paths",
 					Message: fmt.Sprintf("the mcp server %q advertises no resource subscriptions, and the resource feed %q needs one", name, decl.Name),
 				}
+			} else {
+				run = running.ResourceFeed(name, decl.Resource)
 			}
-			onIdle, err := feedOnIdle(decl.OnIdle, "mcp.paths", fmt.Sprintf("the resource feed %q of the mcp server %q does not say when it may wake a run", decl.Name, name))
+			onIdle, err := feedOnIdle(decl.OnIdle, "mcp.paths", fmt.Sprintf("the feed %q of the mcp server %q does not say when it may wake a run", decl.Name, name))
 			if err != nil {
 				return nil, err
 			}
-			run := running.ResourceFeed(name, decl.Resource)
 			specs = append(specs, poo.FeedSpec{
 				Name:        decl.Name,
 				Description: decl.Description,
-				// A resource feed's source is the session's own server: an
-				// attempt that ends — a failed read, a refused emit — is
-				// one the session brings back, and the restart policy is
-				// how it does.
+				// A restarted feed attaches to the server's current generation.
 				Restart: true,
 				OnIdle:  onIdle,
 				// A feed's filter is one of the two kinds, and the core
