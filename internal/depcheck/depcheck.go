@@ -77,10 +77,18 @@
 //     mcp manifests, the wire vocabulary and the SDK it wraps: it is the
 //     one package that imports the go-sdk, so a binary that links no
 //     launcher for it never links the SDK at all
+//   - the lsp/manifest package may import the standard library, the exec
+//     package and the mcp manifests' template grammar: an lsp manifest's
+//     launch resolves the same ${NAME} and ${session:id} an mcp
+//     manifest's does, one grammar across the manifest families
+//   - the lsp package, the client itself, may import the standard
+//     library, the exec package and the lsp manifests: it launches the
+//     declared servers with the environment the exec package's rules
+//     scrub, and holds no SDK
 //   - the server package may import the packages it composes: the core,
 //     the settings, the profiles, the hooks, the executors, the
-//     permission policy, the sessions, the catalogs, the feeds and the
-//     wire
+//     permission policy, the sessions, the catalogs, the feeds, the lsp
+//     client and the wire
 //   - the exec package may import the standard library only, and the
 //     exec/bwrap package may import the exec package
 //   - the protect package may import the standard library only
@@ -245,6 +253,15 @@ func (c Checker) rules() []rule {
 		// An mcp manifest's resource feed carries a feed's filter, and its
 		// templates carry the session reference the exec package validates.
 		{path: m + "/mcp/manifest", allowed: []string{m + "/exec", m + "/feed"}, external: true},
+		// An lsp manifest's launch resolves the same templates an mcp
+		// manifest's does, through the same grammar — which reaches the
+		// cli-registry manifest scanner and the TOML decoder beside it.
+		{path: m + "/lsp/manifest", allowed: []string{m + "/exec", m + "/mcp/manifest", "github.com/sdougbrown/cli-registry", "github.com/sdougbrown/cli-registry/manifest", "github.com/sdougbrown/cli-registry/schema", "github.com/umpire-tools/umpire-go", "github.com/pelletier/go-toml/v2"}, external: true},
+		// The lsp client: it launches the declared servers with the
+		// environment the exec package's rules scrub, and it holds no
+		// SDK — the protocol is hand-rolled on the standard library.
+		// Its closure carries the manifest grammar's external packages.
+		{path: m + "/lsp", allowed: []string{m + "/exec", m + "/lsp/manifest"}, external: true},
 		// The vocabulary a server's tools and answers travel in: the
 		// standard library alone, so a reader of the tools names them
 		// without linking the client that speaks the protocol.
@@ -288,6 +305,10 @@ func (c Checker) rules() []rule {
 				// The mcp manifests the settings load: the declarations a
 				// session's servers are selected from.
 				m + "/mcp/manifest",
+				// The lsp client and manifests: the locator a session's
+				// codegraph tool resolves through.
+				m + "/lsp",
+				m + "/lsp/manifest",
 				// The vocabulary a server's tools and answers travel in: the
 				// per-server views the settings read name it, so the snapshot
 				// and the dispatch read the same views.
