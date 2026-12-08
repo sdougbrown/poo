@@ -157,6 +157,20 @@ func TestEscDismissesTheSlashPopup(t *testing.T) {
 	}
 }
 
+// TestThePopupKeepsTheNameWhenTheRowOverflows covers a row wider than the
+// terminal: the name survives and the description is what gives way, so the
+// rows stay completable when a skill's description runs long.
+func TestThePopupKeepsTheNameWhenTheRowOverflows(t *testing.T) {
+	server := skillServer(t)
+	server.skills = append(server.skills, protocol.SkillInfo{Name: "address-pr", Description: strings.Repeat("Fetch the review threads, triage them, fix, and loop. ", 3)})
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	typeText(t, m, "/addr")
+	if got := screenText(m); !strings.Contains(got, "/address-pr") {
+		t.Fatalf("a long description pushed the name out of the row:\n%s", got)
+	}
+}
+
 // underlined returns the words of a row drawn underlined, whatever escape
 // sequences split them: an SGR 4 starts an underline, and 24 or a reset ends
 // it.
