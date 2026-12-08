@@ -37,8 +37,6 @@ func dragKey(k tea.KeyPressMsg) string {
 	return k.Text
 }
 
-func interruptKey(k tea.KeyPressMsg) bool { return k.Code == 3 || keyName(k) == "ctrl+c" }
-
 func (m *model) routeDrag(msg tea.Msg) tea.Cmd {
 	r := &m.drag
 	if expired, ok := msg.(dragDeadline); ok {
@@ -91,7 +89,7 @@ func (m *model) replayDrag(msgs []tea.Msg) tea.Cmd {
 	for _, msg := range msgs {
 		switch msg := msg.(type) {
 		case tea.KeyPressMsg:
-			quit := interruptKey(msg) && strings.TrimSpace(m.editor.text()) == ""
+			quit := interruptKey(msg) && m.interruptQuits()
 			cmds = append(cmds, m.key(msg))
 			if quit {
 				return tea.Sequence(cmds...)

@@ -754,6 +754,20 @@ func TestTheCommandsDoWhatTheirHelpSays(t *testing.T) {
 // TestAnUnknownCommandIsAPromptNotAFailure covers a line the repl does
 // not answer to: it goes to the session like any other prompt, and the
 // failure the server makes of it reads without ending the session.
+func TestTheREPLRefusesAttachWithoutSendingAPrompt(t *testing.T) {
+	out, server := startRepl(t, "/help\n/attach a note\n/quit\n")
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.prompts) != 0 {
+		t.Errorf("the server got prompts %q", server.prompts)
+	}
+	for _, want := range []string{"/attach is available only in the TUI", "upload files through tssh (TUI only)"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output does not contain %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestAnUnknownCommandIsAPromptNotAFailure(t *testing.T) {
 	out, server := startRepl(t, "/frobnicate\n/quit\n")
 

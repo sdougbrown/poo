@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/trzsz/trzsz-go/trzsz"
@@ -59,16 +58,14 @@ func (r *receiver) Run() error {
 	}
 	defer os.RemoveAll(stage)
 
-	// The upstream action (file chooser) has no timeout. Bound ownership of
-	// the terminal even if the client does not recognize the trigger at all.
-	ctx, cancel := context.WithTimeout(r.ctx, 10*time.Minute)
-	defer cancel()
-	args := []string{receiverArg}
+	// trzsz starts a fresh timeout per protocol read, including tunnel traffic.
+	// The chooser precedes those reads and has no transfer deadline.
+	args := []string{receiverArg, "-t", "600"}
 	if r.directory {
 		args = append(args, "-d")
 	}
 	args = append(args, "--", stage)
-	cmd := exec.CommandContext(ctx, r.executable, args...)
+	cmd := exec.CommandContext(r.ctx, r.executable, args...)
 	cmd.Stdin, cmd.Stderr = r.in, r.stderr
 	receipt := &receiveReceipt{stage: stage}
 	cmd.Stdout = io.MultiWriter(r.out, receipt)
@@ -123,7 +120,7 @@ func (r *receiveReceipt) Write(p []byte) (int, error) {
 			}
 		}
 	}
-	r.tail = append(r.tail[:0], data[max(0, len(data)-len(r.stage)-128):]...)
+	r.tail = append(r.tail[:0], data[max(0, len(data)-2*len(r.stage)-512):]...)
 	return len(p), nil
 }
 

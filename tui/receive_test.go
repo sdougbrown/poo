@@ -31,6 +31,16 @@ func encodedFrame(payload []byte) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
+func TestReceiveReceiptRecognizesSplitLongSave(t *testing.T) {
+	r := receiveReceipt{stage: "/tmp/" + strings.Repeat("stage/", 30) + "upload"}
+	name := strings.Repeat("x", 255)
+	_, _ = r.Write([]byte("\x1b[u\x1b[0JSaved " + r.stage + "/" + name + " to "))
+	_, _ = r.Write([]byte(r.stage + "\r\n"))
+	if !r.saved {
+		t.Fatal("split save receipt was not recognized")
+	}
+}
+
 func TestReceiveTrzszFrames(t *testing.T) {
 	for _, tc := range []struct {
 		name                 string

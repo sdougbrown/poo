@@ -360,7 +360,10 @@ func (m *model) resize(width, height int) tea.Cmd {
 }
 
 // key resolves one key press through the keymap.
-//
+func interruptKey(k tea.KeyPressMsg) bool { return k.Code == 3 || keyName(k) == "ctrl+c" }
+
+func (m *model) interruptQuits() bool { return strings.TrimSpace(m.editor.text()) == "" }
+
 // An open overlay takes the key first: its scope's bindings, then the keys
 // its own widget reads. What it leaves falls through to the focus beneath it,
 // whose scope's bindings come first and the global ones after them, and the
@@ -370,8 +373,8 @@ func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	// Ctrl-C is the process's own interrupt whether the terminal delivers it
 	// as ETX or as a modified key, and either way an empty draft quits: a
 	// draft that is not empty is the editor's to clear, which Ctrl-C does.
-	if msg.Code == 3 || keyName(msg) == "ctrl+c" {
-		if strings.TrimSpace(m.editor.text()) == "" {
+	if interruptKey(msg) {
+		if m.interruptQuits() {
 			return tea.Quit
 		}
 		m.editor.reset()

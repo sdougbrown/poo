@@ -92,7 +92,12 @@ func Help(door Door) string {
 	for _, entry := range table {
 		usage, help := entry.Usage(), entry.Help
 		if !entry.Available(door) {
-			help += " (REPL only)"
+			switch entry.doors {
+			case REPL:
+				help += " (REPL only)"
+			case TUI:
+				help += " (TUI only)"
+			}
 		}
 		lines = append(lines, fmt.Sprintf("%-18s%s", usage, help))
 	}

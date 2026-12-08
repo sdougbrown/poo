@@ -176,6 +176,7 @@ func probeTerminal(in io.Reader, out io.Writer, getenv func(string) string, clk 
 		a.settle("input or output is not a terminal", nil, nil)
 		return a
 	}
+	a.interactive = true
 	restore, err := termpkg.MakeRaw(in)
 	if err != nil {
 		a.settle(fmt.Sprintf("the terminal refused raw mode: %v", err), nil, nil)
