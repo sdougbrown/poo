@@ -112,7 +112,9 @@ func (r *receiveReceipt) Write(p []byte) (int, error) {
 	data := append(r.tail, p...)
 	for _, line := range bytes.Split(data, []byte("\r\n")) {
 		if _, msg, ok := bytes.Cut(line, []byte(reset)); ok {
-			if bytes.Equal(msg, []byte("Cancelled")) {
+			// Upstream prints "Interrupted" when the transfer is
+			// cancelled — the spelling its own sender writes.
+			if bytes.Equal(msg, []byte("Interrupted")) {
 				r.cancelled = true
 			}
 			if bytes.HasPrefix(msg, []byte("Saved ")) && bytes.HasSuffix(msg, []byte(" to "+r.stage)) {

@@ -359,14 +359,16 @@ func (m *model) resize(width, height int) tea.Cmd {
 	})
 }
 
-// key resolves one key press through the keymap.
+// interruptKey says a key press is the interrupt: the terminal's Ctrl-C,
+// whether it arrived as the ETX byte or the modified key.
 func interruptKey(k tea.KeyPressMsg) bool { return k.Code == 3 || keyName(k) == "ctrl+c" }
 
 func (m *model) interruptQuits() bool { return strings.TrimSpace(m.editor.text()) == "" }
 
-// An open overlay takes the key first: its scope's bindings, then the keys
-// its own widget reads. What it leaves falls through to the focus beneath it,
-// whose scope's bindings come first and the global ones after them, and the
+// key resolves one key press through the keymap. An open overlay takes
+// the key first: its scope's bindings, then the keys its own widget
+// reads. What it leaves falls through to the focus beneath it, whose
+// scope's bindings come first and the global ones after them, and the
 // first action that is available wins. A key no action claims is the
 // editor's, so typing reaches the draft.
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {

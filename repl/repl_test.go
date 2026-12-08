@@ -751,9 +751,9 @@ func TestTheCommandsDoWhatTheirHelpSays(t *testing.T) {
 	}
 }
 
-// TestAnUnknownCommandIsAPromptNotAFailure covers a line the repl does
-// not answer to: it goes to the session like any other prompt, and the
-// failure the server makes of it reads without ending the session.
+// TestTheREPLRefusesAttachWithoutSendingAPrompt covers the repl's
+// refusal of a TUI-only command: the notice draws, and no prompt
+// reaches the session.
 func TestTheREPLRefusesAttachWithoutSendingAPrompt(t *testing.T) {
 	out, server := startRepl(t, "/help\n/attach a note\n/quit\n")
 	server.mu.Lock()
@@ -768,6 +768,9 @@ func TestTheREPLRefusesAttachWithoutSendingAPrompt(t *testing.T) {
 	}
 }
 
+// TestAnUnknownCommandIsAPromptNotAFailure covers a line the repl does
+// not answer to: it goes to the session like any other prompt, and the
+// failure the server makes of it reads without ending the session.
 func TestAnUnknownCommandIsAPromptNotAFailure(t *testing.T) {
 	out, server := startRepl(t, "/frobnicate\n/quit\n")
 

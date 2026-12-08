@@ -41,12 +41,27 @@ func TestReceiveReceiptRecognizesSplitLongSave(t *testing.T) {
 	}
 }
 
+func TestReceiveReceiptRecognizesCancelled(t *testing.T) {
+	r := receiveReceipt{stage: "/tmp/stage"}
+	_, _ = r.Write([]byte("\x1b[u\x1b[0JInterrupted\r\n"))
+	if !r.cancelled || r.saved {
+		t.Fatalf("the interrupted receipt read as cancelled=%v saved=%v", r.cancelled, r.saved)
+	}
+	// The line split across writes still reads.
+	split := receiveReceipt{stage: "/tmp/stage"}
+	_, _ = split.Write([]byte("\x1b[u\x1b[0JInterrupt"))
+	_, _ = split.Write([]byte("ed\r\n"))
+	if !split.cancelled {
+		t.Fatal("the split interrupted receipt was not recognized")
+	}
+}
+
 func TestReceiveTrzszFrames(t *testing.T) {
 	for _, tc := range []struct {
-		name                 string
-		badDigest, directory bool
+		name                            string
+		badDigest, directory, cancelled bool
 	}{
-		{name: "attach"}, {name: "drag directory", directory: true}, {name: "bad digest", badDigest: true},
+		{name: "attach"}, {name: "drag directory", directory: true}, {name: "bad digest", badDigest: true}, {name: "cancelled", cancelled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("TMUX", "")
@@ -107,6 +122,21 @@ func TestReceiveTrzszFrames(t *testing.T) {
 				t.Fatalf("trigger = %q", got)
 			}
 			send("#ACT:" + encodedFrame([]byte(`{"confirm":true,"newline":"\n","support_dir":true}`)))
+			if tc.cancelled {
+				// An interrupt during the transfer makes upstream print
+				// its cancellation: the receiver exits quietly with
+				// nothing landed.
+				if _, err := toChild.Write([]byte{0x03}); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Fatalf("a cancelled transfer errored: %v", err)
+				}
+				if len(r.result.files) != 0 {
+					t.Fatalf("a cancelled transfer landed %+v", r.result.files)
+				}
+				return
+			}
 			if got := line(); !strings.HasPrefix(got, "#CFG:") {
 				t.Fatalf("config = %q", got)
 			}
