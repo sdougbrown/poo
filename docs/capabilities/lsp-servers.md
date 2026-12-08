@@ -38,7 +38,7 @@ A server's rows stand in for the candidates: the walk skips the extensions a con
 `poo` reads manifests from:
 
 1. **Default user directory**: `$XDG_CONFIG_HOME/poo/lsp/` (typically `~/.config/poo/lsp/`), loaded when `lsp.defaults` is absent or `true`. A missing directory is not an error.
-2. **Configured paths**: `lsp.paths` in settings (files or directories). The `POO_LSP_PATH` environment variable adds more, OS path-list separated.
+2. **Configured paths**: `lsp.paths` in settings (files or directories). The `POO_LSP_PATH` environment variable adds more, OS path-list separated, as do the repeatable `--lsp-path` flags on `poo run`, `poo serve`, and `poo prompt`.
 
 Directories contribute their `.json` files and skip non-`.json` files. Relative paths resolve against the working directory; `~/` resolves under the home directory.
 

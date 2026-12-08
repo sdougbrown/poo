@@ -127,7 +127,71 @@ func TestToolWalkSkipsClaimedExtensions(t *testing.T) {
 	}
 }
 
-// TestToolWithoutLocatorKeepsCandidates proves the nil-locator path is
+// TestToolLSPRowsRespectReadGates proves the server rows pass the same
+// gates the walk's do: a server row outside the session's read roots,
+// or through a protected path, is dropped; an in-bounds row stands.
+func TestToolLSPRowsRespectReadGates(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	writeLSPManifest(t, dir, binary)
+	mustWrite(t, filepath.Join(dir, "outside", "leak.py"), "x")
+	mustWrite(t, filepath.Join(dir, "pkg", "app.py"), "def run():\n    pass\n")
+	// The answers name one row inside the tree and one outside it:
+	// the outside URI is absolute, since a language server can resolve
+	// symbols anywhere on disk.
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [{"uri": "pkg/app.py", "line": 0, "name": "run"},
+		           {"uri": "`+filepath.Join(t.TempDir(), "leak.py")+`", "line": 0, "name": "run"}],
+		  "refs": [], "calls": []}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+
+	t.Run("restrictReadDropsOutsideRootRows", func(t *testing.T) {
+		env := poo.PrepareEnv{WorkingDir: dir, RestrictRead: true}
+		result := callEnv(t, tool, env, `{"verb":"defs","symbol":"run"}`)
+		if strings.Contains(result.Text, "outside/leak.py") {
+			t.Fatalf("a server row outside the read roots leaked: %s", result.Text)
+		}
+		if !strings.Contains(result.Text, "pkg/app.py") {
+			t.Fatalf("the in-root server row is missing: %s", result.Text)
+		}
+		if !strings.Contains(result.Text, "lsp-resolved") {
+			t.Fatalf("header missing lsp-resolved: %s", result.Text)
+		}
+	})
+
+	t.Run("protectedPathsDropGuardedRows", func(t *testing.T) {
+		// The server answered for a file a protected glob covers: the
+		// row must not reach the answer.
+		protected := filepath.Join(dir, "pkg")
+		env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{protected}}
+		result := callEnv(t, tool, env, `{"verb":"defs","symbol":"run"}`)
+		if strings.Contains(result.Text, "pkg/app.py") {
+			t.Fatalf("a protected path's server row leaked: %s", result.Text)
+		}
+	})
+}
+
+// callEnv runs one codegraph call with a fully-specified environment,
+// for the tests that exercise the read gates.
+func callEnv(t *testing.T, tool *codegraph.Tool, env poo.PrepareEnv, args string) poo.ToolResult {
+	t.Helper()
+	p, err := tool.Prepare([]byte(args), env)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	result, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	return result
+}
+
 // today's behavior: a .py refs call comes back as candidates, with no
 // lsp note in the header.
 func TestToolWithoutLocatorKeepsCandidates(t *testing.T) {

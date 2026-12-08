@@ -220,6 +220,47 @@ func containsAll(text string, subs []string) bool {
 	return true
 }
 
+func TestLocatorCallersFilterByBase(t *testing.T) {
+	buildFixture(t)
+	dir := t.TempDir()
+	answers := filepath.Join(dir, "answers.json")
+	// One caller inside the tree, one outside: the reported rows keep
+	// the in-tree one only.
+	writeAnswers(t, answers, map[string]any{
+		"defs": []map[string]any{{"uri": "a.py", "line": 0, "name": "helper"}},
+		"refs": []map[string]any{},
+		"calls": []map[string]any{
+			{"uri": "a.py", "line": 5, "name": "inner"},
+			{"uri": "/etc/leak.py", "line": 9, "name": "outer"},
+		},
+	})
+	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
+
+	manifestPath := filepath.Join(dir, "lsp.json")
+	content := `{"servers": {"fixture": {"command": "` + buildFixture(t) + `", "extensions": [".py"]}}}`
+	if err := os.WriteFile(manifestPath, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set, err := manifest.Load(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locator := NewLocator(set, exec.Scrub{})
+	locator.HostEnv = os.LookupEnv
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	rows, answered, note := locator.SymbolAnswers(ctx, "callers", "helper", dir, dir, "test-session")
+	if !answered {
+		t.Fatalf("callers answered nothing; note = %q", note)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %+v, want the one caller inside base", rows)
+	}
+	if !strings.Contains(rows[0].Loc.URI, "a.py") || rows[0].Name != "inner" {
+		t.Fatalf("row = %+v", rows[0])
+	}
+}
+
 func TestLocatorNoManifestIsNoAnswers(t *testing.T) {
 	var locator *Locator
 	if locator.Handles(".py") {

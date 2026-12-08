@@ -35,14 +35,15 @@ type Locator struct {
 	// a manifest that names one fails its launch.
 	HostEnv func(string) (string, bool)
 
-	mu      sync.Mutex
-	clients map[string]*Client
+	mu           sync.Mutex
+	clients      map[string]*Client
+	lastAnswered map[string]bool
 }
 
 // NewLocator builds a locator over the manifest set. A nil set is a
 // locator that answers for nothing.
 func NewLocator(set *manifest.Set, scrub exec.Scrub) *Locator {
-	return &Locator{Set: set, Scrub: scrub, clients: map[string]*Client{}}
+	return &Locator{Set: set, Scrub: scrub, clients: map[string]*Client{}, lastAnswered: map[string]bool{}}
 }
 
 // Answer is one resolved row the locator returns: a location, the
@@ -92,6 +93,9 @@ func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir, se
 			continue
 		}
 		answered = true
+		l.mu.Lock()
+		l.lastAnswered[name] = true
+		l.mu.Unlock()
 		if verb == "defs" {
 			for _, def := range FilterAnswers(defs, base) {
 				add(def.Loc, def.Kind, def.Name, def.Server)
@@ -122,7 +126,9 @@ func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir, se
 					continue
 				}
 				for _, site := range sites {
-					add(site.Loc, site.Kind, site.Name, name)
+					for _, loc := range FilterPaths([]Location{site.Loc}, base) {
+						add(loc, site.Kind, site.Name, name)
+					}
 				}
 			default:
 				cancel()
@@ -186,6 +192,24 @@ func (l *Locator) Handles(ext string) bool {
 	}
 	_, ok := l.Set.ForExtension(ext)
 	return ok
+}
+
+// AnsweredExtensions returns the extensions of the servers that
+// produced rows in the last SymbolAnswers call: the set a caller may
+// skip its own walk for. A server that failed or answered nothing
+// leaves its extension out, so the caller's fallback stands.
+func (l *Locator) AnsweredExtensions() map[string]bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	exts := map[string]bool{}
+	for name := range l.lastAnswered {
+		if server, ok := l.Set.Lookup(name); ok {
+			for _, ext := range server.Extensions {
+				exts[ext] = true
+			}
+		}
+	}
+	return exts
 }
 
 // ClaimedExtensions returns every extension the manifest's servers

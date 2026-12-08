@@ -257,7 +257,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// standing, so the call still answers.
 	var skipExts map[string]bool
 	if lspAnswered && len(lspRows) > 0 {
-		skipExts = t.locator.ClaimedExtensions()
+		skipExts = t.locator.AnsweredExtensions()
 	}
 	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots, skipExts)
 	if err != nil {

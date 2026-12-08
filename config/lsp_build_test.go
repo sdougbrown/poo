@@ -3,6 +3,7 @@ package config_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -285,6 +286,36 @@ lsp:
 	t.Fatal("the server survived the session's close")
 }
 
+// TestLSPManifestPathMissingFailsTheBuild pins the parity with mcp: a
+// settings lsp.paths entry naming a file that is not there fails the
+// build with CodeInvalid on field lsp.paths, naming the path.
+func TestLSPManifestPathMissingFailsTheBuild(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "absent.json")
+	settings := parseSettings(t, theModelSettings+`
+lsp:
+  paths:
+    - `+missing+`
+`, config.FormatYAML)
+	_, err := config.Build(config.BuildOptions{
+		Settings:       settings,
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: "code",
+		Tools:          theTools(),
+		Profiles:       theProfiles(),
+		Executors:      theExecutors(),
+	})
+	var cfgErr *config.Error
+	if err == nil {
+		t.Fatal("a missing manifest path built without error")
+	}
+	if !errors.As(err, &cfgErr) {
+		t.Fatalf("error is not a config.Error: %v", err)
+	}
+	if cfgErr.Code != config.CodeInvalid || cfgErr.Field != "lsp.paths" {
+		t.Fatalf("error = %+v, want CodeInvalid on lsp.paths", cfgErr)
+	}
+}
+
 // TestLSPAttachWithoutSelectionChangesNothing proves the no-selection
 // attach is a no-op: no close, no error, and the options untouched.
 func TestLSPAttachWithoutSelectionChangesNothing(t *testing.T) {
@@ -317,6 +348,36 @@ func (codegraphStub) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, err
 }
 func (codegraphStub) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
 	return poo.ToolResult{}, nil
+}
+
+// TestLSPDefaultDirectoryLoadsInTheOnDirection pins the primary case
+// the off-switch test assumes: a manifest in poo's default lsp directory
+// loads with no lsp.paths in the settings, the way the mcp kind pins its
+// own on direction.
+func TestLSPDefaultDirectoryLoadsInTheOnDirection(t *testing.T) {
+	pooDir := theDefaultsPooDir(t)
+	theDefaultLSPServer(t, pooDir)
+	// The selection is the opt-in gate: the default directory feeds
+	// it, and the profile names the fixture so the session resolves
+	// through it.
+	settings := parseSettings(t, theModelSettings+`
+profile: coder
+profiles:
+  coder:
+    base: code
+    lsp_servers: [fixture]
+`, config.FormatYAML)
+	runtime := build(t, settings, config.Overrides{})
+	names := runtime.LSPServerNames()
+	if len(names) != 1 || names[0] != "fixture" {
+		t.Fatalf("default-dir servers = %v, want [fixture]", names)
+	}
+	// The default directory alone resolves: no lsp.paths in settings,
+	// no explicit manifest file, just poo's own directory under the
+	// isolated config root.
+	if runtime.LSPLocator() != nil {
+		t.Fatal("the build built a locator; only a session's attach does")
+	}
 }
 
 // buildFixtureBinary builds the lsp package's fixture server for the

@@ -50,6 +50,7 @@ type Client struct {
 	mu        sync.Mutex
 	nextID    int
 	pending   map[int]chan rpcResponse
+	writeMu   sync.Mutex // serializes stdin frames: call, Close, and the read loop's replies all write
 	closeOnce sync.Once
 	errOnce   sync.Once
 	err       error
@@ -111,10 +112,11 @@ func New(ctx context.Context, server manifest.Server, dir string, scrub exec.Scr
 		dir:     dir,
 		cmd:     cmd,
 		stdin:   stdin,
-		out:     newReader(bufio.NewReader(stdout), stdin),
+		out:     newReader(bufio.NewReader(stdout), stdin, nil),
 		nextID:  1,
 		pending: map[int]chan rpcResponse{},
 	}
+	c.out.wmu = &c.writeMu
 	c.lastUse = time.Now()
 	go c.readLoop()
 	watchCtx, watchCancel := context.WithCancel(context.Background())
@@ -336,6 +338,8 @@ func (c *Client) notify(method string, params any) {
 
 // write frames one message: the Content-Length header, then the body.
 func (c *Client) write(method string, id int, params any) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	body := map[string]any{"jsonrpc": "2.0", "method": method}
 	if params != nil {
 		body["params"] = params
@@ -410,14 +414,16 @@ func (e *rpcError) Error() string {
 }
 
 // reader decodes one framed message at a time. w is the server's
-// stdin, for the error replies a server request earns.
+// stdin, for the error replies a server request earns; wmu serializes
+// those replies against the client's own writes.
 type reader struct {
-	r *bufio.Reader
-	w io.Writer
+	r   *bufio.Reader
+	w   io.Writer
+	wmu *sync.Mutex
 }
 
-func newReader(r *bufio.Reader, w io.Writer) *reader {
-	return &reader{r: r, w: w}
+func newReader(r *bufio.Reader, w io.Writer, wmu *sync.Mutex) *reader {
+	return &reader{r: r, w: w, wmu: wmu}
 }
 
 // next returns the next response frame, and whether one arrived. A
@@ -477,6 +483,8 @@ func (r *reader) reply(id *int, errObj map[string]any) error {
 		return err
 	}
 	msg := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
+	r.wmu.Lock()
+	defer r.wmu.Unlock()
 	_, err = io.WriteString(r.w, msg)
 	return err
 }
