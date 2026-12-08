@@ -18,12 +18,13 @@ import (
 // surface's own vocabulary. A host may render others; a name the client does
 // not know is ignored.
 const (
-	slotHeader          = protocol.SlotHeader
-	slotFooterLeft      = protocol.SlotFooterLeft
-	slotFooterRight     = protocol.SlotFooterRight
-	slotWidgetsAbove    = protocol.SlotWidgetsAbove
-	powerlineTransition = "\ue0b0"
-	ellipsis            = "…"
+	slotHeader              = protocol.SlotHeader
+	slotFooterLeft          = protocol.SlotFooterLeft
+	slotFooterRight         = protocol.SlotFooterRight
+	slotWidgetsAbove        = protocol.SlotWidgetsAbove
+	powerlineTransition     = "\ue0b0"
+	powerlineTransitionLeft = "\ue0b2"
+	ellipsis                = "…"
 )
 
 // declaredSlots is the capability the handshake declares: the view surface's
@@ -92,7 +93,7 @@ func (r *slotRenderer) line(line protocol.Line) string {
 // transitions between them, and a mark where what still overflows is cut. A
 // room of zero is unbounded.
 func (r *slotRenderer) fitted(line protocol.Line, room int) string {
-	return r.fittedWith(line, room, func(segments []protocol.Segment) string { return r.draw(line.Style, segments) })
+	return r.fittedWith(line, room, func(segments []protocol.Segment) string { return r.draw(line, segments) })
 }
 
 func (r *slotRenderer) fittedStatus(line protocol.Line, room int) string {
@@ -165,12 +166,15 @@ func (r *slotRenderer) fit(line protocol.Line, room int, draw func([]protocol.Se
 }
 
 // draw renders segments in a line's style.
-func (r *slotRenderer) draw(style string, segments []protocol.Segment) string {
+func (r *slotRenderer) draw(line protocol.Line, segments []protocol.Segment) string {
 	rendered := make([]string, len(segments))
 	for i, segment := range segments {
 		rendered[i] = r.segment(segment)
 	}
-	if style == "powerline" {
+	if line.Style == "powerline" {
+		if line.Align == "right" {
+			return r.powerlineLeft(segments, rendered)
+		}
 		return r.powerline(segments, rendered)
 	}
 	return strings.Join(rendered, "")
@@ -230,6 +234,28 @@ func (r *slotRenderer) powerline(segments []protocol.Segment, rendered []string)
 		if hasLeft {
 			b.WriteString(lipgloss.NewStyle().Foreground(left).Render(powerlineTransition))
 		}
+	}
+	return b.String()
+}
+
+// powerlineLeft is the powerline mirrored for a right-aligned line: the first
+// block opens on an arrow alone in its own color, and each transition points
+// left, taking the right segment's background for its foreground and the left
+// segment's for its own. The line ends flush on its last block, against the
+// edge it is aligned to.
+func (r *slotRenderer) powerlineLeft(segments []protocol.Segment, rendered []string) string {
+	var b strings.Builder
+	for i, text := range rendered {
+		right, hasRight := r.color(segments[i].Bg)
+		switch {
+		case i == 0 && hasRight:
+			b.WriteString(lipgloss.NewStyle().Foreground(right).Render(powerlineTransitionLeft))
+		case i > 0:
+			if left, hasLeft := r.color(segments[i-1].Bg); hasLeft && hasRight {
+				b.WriteString(lipgloss.NewStyle().Foreground(right).Background(left).Render(powerlineTransitionLeft))
+			}
+		}
+		b.WriteString(text)
 	}
 	return b.String()
 }
