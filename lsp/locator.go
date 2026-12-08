@@ -143,8 +143,15 @@ func (l *Locator) clientByName(name, dir, sessionID string) (*Client, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if client, ok := l.clients[name]; ok {
+		if err := client.Err(); err != nil {
+			// A client that failed — stream ended, launch broke — is
+			// not retained: drop it so a later call starts a fresh
+			// server instead of answering from the corpse.
+			delete(l.clients, name)
+			return nil, err
+		}
 		if client.Dir() == dir {
-			return client, client.Err()
+			return client, nil
 		}
 		client.Close()
 		delete(l.clients, name)

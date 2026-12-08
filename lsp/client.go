@@ -47,14 +47,15 @@ type Client struct {
 	stdin io.WriteCloser
 	out   *reader
 
-	mu      sync.Mutex
-	nextID  int
-	pending map[int]chan rpcResponse
-	errOnce sync.Once
-	err     error
-	closed  bool
-	watch   context.CancelFunc
-	lastUse time.Time // the last call or start, for the idle stop
+	mu        sync.Mutex
+	nextID    int
+	pending   map[int]chan rpcResponse
+	closeOnce sync.Once
+	errOnce   sync.Once
+	err       error
+	closed    bool
+	watch     context.CancelFunc
+	lastUse   time.Time // the last call or start, for the idle stop
 }
 
 // LaunchOptions are the words a launch resolves: the session's own
@@ -110,7 +111,7 @@ func New(ctx context.Context, server manifest.Server, dir string, scrub exec.Scr
 		dir:     dir,
 		cmd:     cmd,
 		stdin:   stdin,
-		out:     newReader(bufio.NewReader(stdout)),
+		out:     newReader(bufio.NewReader(stdout), stdin),
 		nextID:  1,
 		pending: map[int]chan rpcResponse{},
 	}
@@ -173,8 +174,14 @@ func (c *Client) Dir() string { return c.dir }
 // Close shuts the server down: the shutdown request, the exit
 // notification, then a bounded wait. A server that ignores both is
 // killed when the wait runs out.
+//
+// The reap runs even when the shutdown request cannot go out — a
+// client that is already closed, a stream that already ended — so the
+// process never outlives the client because the handshake failed. The
+// errOnce guards the teardown's once-ness; the failure record rides a
+// separate path.
 func (c *Client) Close() {
-	c.errOnce.Do(func() {
+	c.closeOnce.Do(func() {
 		c.mu.Lock()
 		if c.watch != nil {
 			c.watch()
@@ -184,7 +191,12 @@ func (c *Client) Close() {
 		c.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), closeGrace)
 		defer cancel()
-		_ = c.call(ctx, "shutdown", nil, nil)
+		// The shutdown request is written directly: a client that is
+		// closed or failed must still reach the server with it, and
+		// call() refuses both. The response is never read here — the
+		// readLoop owns the stream, and the server's reply-then-exit
+		// ends it — so nothing races the reader for its bytes.
+		_ = c.write("shutdown", 1, nil)
 		c.notify("exit", nil)
 		done := make(chan struct{})
 		go func() { _ = c.cmd.Wait(); close(done) }()
@@ -397,13 +409,15 @@ func (e *rpcError) Error() string {
 	return fmt.Sprintf("rpc %d: %s", e.Code, e.Message)
 }
 
-// reader decodes one framed message at a time.
+// reader decodes one framed message at a time. w is the server's
+// stdin, for the error replies a server request earns.
 type reader struct {
 	r *bufio.Reader
+	w io.Writer
 }
 
-func newReader(r *bufio.Reader) *reader {
-	return &reader{r: r}
+func newReader(r *bufio.Reader, w io.Writer) *reader {
+	return &reader{r: r, w: w}
 }
 
 // next returns the next response frame, and whether one arrived. A
@@ -432,6 +446,17 @@ func (r *reader) next() (rpcResponse, bool) {
 		if frame.ID == nil {
 			continue
 		}
+		if frame.Method != "" {
+			// A request the server makes — window/workDoneProgress/create
+			// and its kin — is not a response, whatever id it carries.
+			// Answer with the protocol's method-not-found so the server
+			// is not left waiting, and keep reading: the id would
+			// otherwise collide with a pending call's own.
+			r.reply(frame.ID, map[string]any{
+				"code": -32601, "message": "method not found",
+			})
+			continue
+		}
 		resp := rpcResponse{id: *frame.ID}
 		if frame.Error != nil {
 			resp.err = frame.Error
@@ -440,6 +465,20 @@ func (r *reader) next() (rpcResponse, bool) {
 		}
 		return resp, true
 	}
+}
+
+// reply writes an error response to a server request, through the
+// same stdin pipe the client's own requests travel.
+func (r *reader) reply(id *int, errObj map[string]any) error {
+	body, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": *id, "error": errObj,
+	})
+	if err != nil {
+		return err
+	}
+	msg := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(body), body)
+	_, err = io.WriteString(r.w, msg)
+	return err
 }
 
 // headers reads the \r\n-separated header block and returns the

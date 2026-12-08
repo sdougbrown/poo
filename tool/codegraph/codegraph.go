@@ -224,6 +224,22 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if !ok {
 				continue
 			}
+			// A server's rows pass the same gates the walk's do: the
+			// read is symlinks-resolved, confined to the session's
+			// read roots when reads are restricted, and never through
+			// a protected path. A server that answers outside the
+			// tree does not report through codegraph.
+			if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
+				path = resolved
+			}
+			if env.RestrictRead && !fileio.Reachable(poo.PrepareEnv{
+				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots,
+			}, protect.Resolve(path)) {
+				continue
+			}
+			if guarded, gerr := protect.Guarded(env.ProtectedPaths, path); gerr == nil && guarded {
+				continue
+			}
 			lspRows = append(lspRows, row{
 				path:  displayPath(path, env.WorkingDir),
 				first: a.Loc.Range.Start.Line + 1,
@@ -234,11 +250,13 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			})
 		}
 	}
-	// When the servers answered, the walk skips the extensions they
-	// claim: one tier answers per verb, and a second tier's name
-	// matches would only duplicate rows the server resolved.
+	// When the servers actually answered, the walk skips the
+	// extensions they claim: one tier answers per verb, and a second
+	// tier's name matches would only duplicate rows the server
+	// resolved. A tier that failed or came back empty leaves the walk
+	// standing, so the call still answers.
 	var skipExts map[string]bool
-	if len(lspRows) > 0 {
+	if lspAnswered && len(lspRows) > 0 {
 		skipExts = t.locator.ClaimedExtensions()
 	}
 	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots, skipExts)
