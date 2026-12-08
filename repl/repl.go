@@ -1183,9 +1183,10 @@ func (m *machine) event(evt protocol.Event, runID string, state *runState) bool 
 			detail := client.SettleDetail(evt.Payload)
 			// The settle's usage is the run's total, the sum of every
 			// request's count, and the settle line is where the run's own
-			// accounting belongs. The statusline is not: the usage events
-			// already put the last request's fill there, and feeding the
-			// sum in would show a context fuller than the window.
+			// accounting belongs. The statusline is not: the live state's
+			// context row already carries the last request's fill, and
+			// feeding the sum in would show a context fuller than the
+			// window.
 			//
 			// A run whose endpoint reported no usage emits no usage
 			// event either, so the statusline keeps the last fill it
