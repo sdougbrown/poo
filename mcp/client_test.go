@@ -208,13 +208,19 @@ func TestLaunchRejectsChannelWithoutCapabilityAndReapsProcess(t *testing.T) {
 	binary := buildFixture(t, "server")
 	dir := t.TempDir()
 	pidfile := filepath.Join(dir, "fixture.pid")
+	priorPIDFile := filepath.Join(dir, "prior.pid")
 
 	g, err := Launch(context.Background(), LaunchOptions{
 		SessionID: "s-42",
 		Dir:       dir,
 		HostEnv:   exec.Lookup(os.Environ()),
-		Scrub:     exec.Scrub{},
 		Servers: []manifest.Server{{
+			Name:    "prior",
+			Command: template(t, binary),
+			Env: map[string]manifest.Template{
+				"POO_FIXTURE_PIDFILE": template(t, priorPIDFile),
+			},
+		}, {
 			Name:    "fixture",
 			Command: template(t, binary),
 			Channel: true,
@@ -237,7 +243,8 @@ func TestLaunchRejectsChannelWithoutCapabilityAndReapsProcess(t *testing.T) {
 	if g != nil {
 		t.Errorf("the failed launch returned the group %v, want nil", g)
 	}
-	pootest.WaitGone(t, "fixture", pootest.FixturePid(t, pidfile))
+	pootest.WaitGone(t, "rejected fixture", pootest.FixturePid(t, pidfile))
+	pootest.WaitGone(t, "previously started fixture", pootest.FixturePid(t, priorPIDFile))
 }
 
 // TestCallToolRoutesItsAnswersAndErrors covers the call contract: an

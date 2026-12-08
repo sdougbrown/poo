@@ -184,8 +184,13 @@ while IFS= read -r line; do
         *'"server/discover"'*)
             printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"not found"}}\n' "$id" ;;
         *'"initialize"'*)
-            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"channel","version":"1"},"capabilities":{"experimental":{"claude/channel":{}}}}}\n' "$id"
-            printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":42}}' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":"build failed","meta":{"from":"not the server"}}}' ;;
+            printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":42}}' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":"build failed","meta":{"from":"not the server"}}}'
+            n=0
+            while [ "$n" -lt 16 ]; do
+                printf '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":"alert %s"}}\n' "$n"
+                n=$((n + 1))
+            done
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"channel","version":"1"},"capabilities":{"experimental":{"claude/channel":{}}}}}\n' "$id" ;;
         *'"tools/list"'*)
             printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no tools"}}\n' "$id" ;;
     esac
@@ -197,9 +202,17 @@ done
 		"inbox": map[string]any{"channel": true, "on_idle": "wake"},
 	})
 	capture := &warnCapture{}
-	_, transport, _, _ := feedSessionWithLogger(t, path, slog.New(capture), pootest.Turn{Text: "ack"})
+	turns := make([]pootest.Turn, 16)
+	for i := range turns {
+		turns[i] = pootest.Turn{Text: "ack"}
+	}
+	_, transport, _, _ := feedSessionWithLogger(t, path, slog.New(capture), turns...)
 	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "build failed"))
-	waitUntil(t, "the malformed notification to be counted in the feed log", func() bool {
+	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "alert 14"))
+	if theFeedWasRead(transport, theFeedMessage("inbox", "alert 15")) {
+		t.Fatal("the overflowing notification reached the model")
+	}
+	waitUntil(t, "invalid and overflowing notifications to be counted in the feed log", func() bool {
 		capture.mu.Lock()
 		defer capture.mu.Unlock()
 		for _, record := range capture.records {
@@ -207,17 +220,19 @@ done
 				continue
 			}
 			var server string
-			var invalid uint64
+			var invalid, overflow uint64
 			record.Attrs(func(attr slog.Attr) bool {
 				switch attr.Key {
 				case "server":
 					server = attr.Value.String()
 				case "invalid":
 					invalid = attr.Value.Uint64()
+				case "overflow":
+					overflow = attr.Value.Uint64()
 				}
 				return true
 			})
-			return server == "fixture" && invalid == 1
+			return server == "fixture" && invalid == 1 && overflow == 1
 		}
 		return false
 	})
