@@ -1,0 +1,195 @@
+// Command server is the language server the lsp package's tests
+// launch: a stdio JSON-RPC process that answers the handful of methods
+// the client speaks, with the locations a file names.
+//
+// The environment names a JSON answers file and a pid file. The
+// answers file holds the workspace/symbol rows, the reference rows and
+// the incoming-call rows the server returns, each a list of
+// {uri,line,name} objects; the server resolves relative paths against
+// the directory it was launched in, so a test points them at its own
+// workspace. The process writes its pid to the pid file, so a test
+// that closes the client can prove no process was left.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type location struct {
+	URI  string `json:"uri"`
+	Line int    `json:"line"`
+	Name string `json:"name"`
+}
+
+type answers struct {
+	Defs  []location `json:"defs"`
+	Refs  []location `json:"refs"`
+	Calls []location `json:"calls"`
+}
+
+func main() {
+	pidPath := os.Getenv("LSP_FIXTURE_PIDFILE")
+	if pidPath != "" {
+		_ = os.WriteFile(pidPath, []byte(fmt.Sprintf("%d", os.Getpid())), 0o644)
+	}
+	var ans answers
+	if path := os.Getenv("LSP_FIXTURE_ANSWERS"); path != "" {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			_ = json.Unmarshal(data, &ans)
+		}
+	}
+	root, _ := os.Getwd()
+	in := bufio.NewReader(os.Stdin)
+	for {
+		body, ok := readMessage(in)
+		if !ok {
+			return
+		}
+		var frame struct {
+			ID     *int            `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(body, &frame); err != nil {
+			continue
+		}
+		if frame.ID == nil {
+			if frame.Method == "exit" {
+				return
+			}
+			continue
+		}
+		switch frame.Method {
+		case "initialize":
+			reply(frame.ID, map[string]any{"capabilities": map[string]any{}})
+		case "shutdown":
+			reply(frame.ID, nil)
+		case "workspace/symbol":
+			var params struct {
+				Query string `json:"query"`
+			}
+			_ = json.Unmarshal(frame.Params, &params)
+			rows := []map[string]any{}
+			for _, def := range ans.Defs {
+				if def.Name == params.Query {
+					rows = append(rows, row(def, root, "name"))
+				}
+			}
+			reply(frame.ID, rows)
+		case "textDocument/references":
+			rows := []map[string]any{}
+			for _, ref := range ans.Refs {
+				rows = append(rows, row(ref, root, ""))
+			}
+			reply(frame.ID, rows)
+		case "textDocument/prepareCallHierarchy":
+			var params struct {
+				Params struct {
+					TextDocument struct {
+						URI string `json:"uri"`
+					} `json:"textDocument"`
+				} `json:"params"`
+			}
+			_ = json.Unmarshal(frame.Params, &params)
+			item := map[string]any{
+				"name":           "caller",
+				"kind":           12,
+				"uri":            params.Params.TextDocument.URI,
+				"range":          rangeAt(0),
+				"selectionRange": rangeAt(0),
+			}
+			reply(frame.ID, []map[string]any{item})
+		case "callHierarchy/incomingCalls":
+			rows := []map[string]any{}
+			for _, call := range ans.Calls {
+				rows = append(rows, map[string]any{
+					"from": map[string]any{
+						"name":           call.Name,
+						"kind":           12,
+						"uri":            fileURI(root, call.URI),
+						"range":          rangeAt(call.Line),
+						"selectionRange": rangeAt(call.Line),
+					},
+				})
+			}
+			reply(frame.ID, rows)
+		default:
+			reply(frame.ID, nil)
+		}
+	}
+}
+
+
+func row(loc location, root, nameField string) map[string]any {
+	out := map[string]any{
+		"uri": fileURI(root, loc.URI),
+		"location": map[string]any{
+			"uri":   fileURI(root, loc.URI),
+			"range": rangeAt(loc.Line),
+		},
+	}
+	if nameField != "" {
+		out[nameField] = loc.Name
+		out["kind"] = 12
+	}
+	return out
+}
+
+func rangeAt(line int) map[string]any {
+	return map[string]any{
+		"start": map[string]any{"line": line, "character": 0},
+		"end":   map[string]any{"line": line, "character": 1},
+	}
+}
+
+func fileURI(root, rel string) string {
+	if filepath.IsAbs(rel) {
+		return "file://" + rel
+	}
+	return "file://" + filepath.Join(root, rel)
+}
+
+func reply(id *int, result any) {
+	body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": *id, "result": result})
+	if err != nil {
+		return
+	}
+	fmt.Printf("Content-Length: %d\r\n\r\n%s", len(body), body)
+}
+
+func readMessage(in *bufio.Reader) ([]byte, bool) {
+	length := -1
+	for {
+		line, err := in.ReadString('\n')
+		if err != nil {
+			return nil, false
+		}
+		trimmed := trimEOL(line)
+		if trimmed == "" {
+			break
+		}
+		if len(trimmed) > 15 && trimmed[:15] == "Content-Length:" {
+			fmt.Sscanf(trimmed[15:], "%d", &length)
+		}
+	}
+	if length <= 0 {
+		return nil, false
+	}
+	body := make([]byte, length)
+	if _, err := in.Read(body); err != nil {
+		return nil, false
+	}
+	return body, true
+}
+
+func trimEOL(s string) string {
+	for len(s) > 0 && (s[len(s)-1] == '\n' || s[len(s)-1] == '\r') {
+		s = s[:len(s)-1]
+	}
+	return s
+}

@@ -77,6 +77,7 @@ export default defineConfig({
           { text: 'Decision Hooks', link: '/capabilities/decision-hooks' },
           { text: 'CLI Registry & Script Tools', link: '/capabilities/cli-registry' },
           { text: 'MCP Servers', link: '/capabilities/mcp-servers' },
+          { text: 'Language Servers', link: '/capabilities/lsp-servers' },
           { text: 'Codemode', link: '/capabilities/codemode' },
           { text: 'Skills', link: '/capabilities/skills' },
           { text: 'UI Plugins', link: '/capabilities/ui-plugins' },

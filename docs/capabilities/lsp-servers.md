@@ -1,0 +1,87 @@
+---
+title: Language Servers
+description: Configure lsp.json manifests so codegraph resolves symbols through a real language server, with the tree walk standing in for what no server claims.
+---
+
+# Language Servers
+
+`poo` can run [LSP](https://microsoft.github.io/language-server-protocol/) language servers as session-owned stdio child processes and answer `codegraph`'s symbol questions through them. An `lsp.json` manifest **declares** which servers exist. The first `codegraph` call that needs one **starts** it; the server stops itself after an idle spell.
+
+The model never names a server. The `codegraph` tool keeps its name-addressed contract (`defs`, `refs`, `callers`), and the header says which tier answered.
+
+## Resolution tiers
+
+`codegraph` answers each verb from the first tier that claims the file:
+
+1. **Go parser** — `go/ast`, always, for `.go` files.
+2. **Language server** — when an `lsp.json` server claims the extension, the tool resolves the symbol through the server. `workspace/symbol` locates the definition. `textDocument/references` or the call hierarchy then answers the verb. The header reports `lsp-resolved`. Each row names its server (`(lsp pyright)`).
+3. **Tree-sitter name walk** — today's candidates for everything else, unchanged.
+
+A server's rows stand in for the candidates: the walk skips the extensions a configured server claims. One tier answers per verb, and the two never double-report a file. A server that fails to start or answer adds a note to the header (`lsp: <server>: <reason>`); the walk answers beside it.
+
+## Loading `lsp.json` manifests
+
+`poo` reads manifests from:
+
+1. **Default user directory**: `$XDG_CONFIG_HOME/poo/lsp/` (typically `~/.config/poo/lsp/`), loaded when `lsp.defaults` is absent or `true`. A missing directory is not an error.
+2. **Configured paths**: `lsp.paths` in settings (files or directories). The `POO_LSP_PATH` environment variable adds more, OS path-list separated.
+
+Directories contribute their `.json` files and skip non-`.json` files. Relative paths resolve against the working directory; `~/` resolves under the home directory.
+
+```yaml
+lsp:
+  paths:
+    - lsp.json
+  defaults: false   # ignore ~/.config/poo/lsp/
+```
+
+### Manifest rules
+
+- Top-level `servers` is required and must not be empty. Each key is the server name: letters, digits, `-`, and `_`.
+- Each entry reads `command` (required), `args`, and `extensions` (required, at least one). Every other key fails the load. The file is poo's own shape, so an unknown field is a typo to name, not a field to skip.
+- Two servers claiming one extension fail the load, and a server name two files define fails it too: a file has to mean one server.
+
+```json
+{
+  "servers": {
+    "pyright": {
+      "command": "pyright-langserver",
+      "args": ["--stdio"],
+      "extensions": [".py", ".pyi"]
+    },
+    "rust-analyzer": {
+      "command": "rust-analyzer",
+      "extensions": [".rs"]
+    }
+  }
+}
+```
+
+## Process lifecycle and trust
+
+- **Lazily started, self-stopping**: A server starts on the first `codegraph` call that needs it, in the session's working directory. It stops after five minutes without a call. A build starts no server; a session with no `codegraph` call starts none.
+- **Unsandboxed host process**: Servers start directly on the host, not through the session's executor or sandbox, and run as the user running `poo`. They inherit the host environment minus `tools.env.scrub`. Select a server with the same trust boundary as installing a program.
+- **One workspace root**: A server answers for the directory the session works in. A locator whose session moves to a different working directory restarts its servers at the new root.
+
+## What the model sees
+
+The tool's contract does not change: `defs`, `refs`, `callers`, and `semantic` mean what they always did, and a session with no manifests reads today's answers byte for byte. The differences are in the rows and the header:
+
+- Rows resolved through a server carry `(lsp <server>)`, the way a name-based row carries its own evidence. Their kinds are the protocol's own: `function`, `method`, `class`, and the rest.
+- The header reports `lsp-resolved` when a server answered, and `lsp: <name>: <reason>` when one failed.
+
+## Binary capability
+
+A binary that links `codegraph` but not the `lsp` package answers entirely from its own parsers; a manifest on disk changes nothing for it. A binary that links both reads the manifests the settings load, the way it reads the MCP and CLI-registry ones.
+
+## Limitations
+
+- **`refs` and `callers` need a definition anchor.** The tool resolves the symbol's declaration sites first, with `workspace/symbol`. The verb's query then fans out from each one. A symbol the server cannot locate yields no server rows.
+- **Rows outside the walked tree are dropped.** A reference to a symbol in another repository's checkout does not appear. The tool reports the tree it walked.
+- **The `semantic` verb never touches a server.** It stays the embed role's own.
+
+## See also
+
+- [Built-in Tools & Jobs](/capabilities/tools-and-jobs) — the `codegraph` tool's verbs and row shapes.
+- [MCP Servers](/capabilities/mcp-servers) — the other manifest-declared child process a session runs.
+- [Manifests Reference](/reference/manifests) — the paths every manifest family loads from.

@@ -12,6 +12,15 @@ func (r *Runtime) MCPServerNames() []string {
 	return r.mcpSet.Names()
 }
 
+// LSPServerNames is the servers the build's lsp manifests declare, in name
+// order, for the tests that check which manifests a build loaded.
+func (r *Runtime) LSPServerNames() []string {
+	if r.lspSet == nil {
+		return nil
+	}
+	return r.lspSet.Names()
+}
+
 // ProfileHooks is the hook chain a profile resolves to, for the tests that
 // check inheritance and opt-out.
 func (r *Runtime) ProfileHooks(name string) []string {

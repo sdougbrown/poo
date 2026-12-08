@@ -77,6 +77,19 @@ func theDefaultMCPServer(t *testing.T, pooDir string) string {
 	return dir
 }
 
+func theDefaultLSPServer(t *testing.T, pooDir string) string {
+	t.Helper()
+	dir := filepath.Join(pooDir, "lsp")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("making the default lsp directory: %v", err)
+	}
+	body := `{"servers": {"fixture": {"command": "true", "extensions": [".py"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o600); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	return dir
+}
+
 // TestTheDefaultManifestDirectoriesLoad covers the defaults: manifests
 // in poo's own feeds and cli-registry directories load beside the
 // settings' paths, and a settings file that names neither loads them
@@ -275,6 +288,8 @@ func TestEveryDefaultManifestKindHasItsOffSwitch(t *testing.T) {
 			theDefaultFeedManifest(t, pooDir)
 		case "mcp":
 			theDefaultMCPServer(t, pooDir)
+		case "lsp":
+			theDefaultLSPServer(t, pooDir)
 		case "cli_registry":
 			theDefaultRegistry(t, pooDir)
 		default:
@@ -290,6 +305,10 @@ func TestEveryDefaultManifestKindHasItsOffSwitch(t *testing.T) {
 		case "mcp":
 			if names := off.MCPServerNames(); len(names) != 0 {
 				t.Errorf("the %q switch left mcp servers loaded: %v", m.SettingsKey, names)
+			}
+		case "lsp":
+			if names := off.LSPServerNames(); len(names) != 0 {
+				t.Errorf("the %q switch left lsp servers loaded: %v", m.SettingsKey, names)
 			}
 		}
 	}

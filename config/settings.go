@@ -112,6 +112,8 @@ type Settings struct {
 	Feeds Feeds `json:"feeds,omitempty"`
 	// MCP are the mcp.json manifests' settings.
 	MCP MCP `json:"mcp,omitempty"`
+	// LSP are the lsp.json manifests' settings.
+	LSP LSP `json:"lsp,omitempty"`
 	// Skills are the skills' settings.
 	Skills Skills `json:"skills,omitempty"`
 	// Session are the session's settings.
@@ -737,6 +739,24 @@ type MCP struct {
 	// directory instead.
 	Paths []string `json:"paths,omitempty"`
 	// Defaults says whether the manifests in poo's default mcp directory
+	// load beside the paths. They load when the key is absent or true; a
+	// false turns them off, so a binary or a test runs with exactly the
+	// manifests it names.
+	Defaults *bool `json:"defaults,omitempty"`
+}
+
+// LSP are the lsp.json manifests' settings.
+//
+// A manifest declares the language servers codegraph may start. The
+// settings name which files to read, and the servers load beside the
+// manifest paths the way the mcp manifests do; nothing starts until a
+// codegraph call needs one.
+type LSP struct {
+	// Paths are the manifest files and directories, resolved against the
+	// working directory; a path that starts with ~/ is under the home
+	// directory instead.
+	Paths []string `json:"paths,omitempty"`
+	// Defaults says whether the manifests in poo's default lsp directory
 	// load beside the paths. They load when the key is absent or true; a
 	// false turns them off, so a binary or a test runs with exactly the
 	// manifests it names.

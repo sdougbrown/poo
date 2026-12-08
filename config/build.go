@@ -28,7 +28,9 @@ import (
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/feed"
 	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/internal/caps"
+	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
 	"github.com/sdougbrown/poo/mcp/manifest"
 	"github.com/sdougbrown/poo/mcp/wire"
 	"github.com/sdougbrown/poo/perm"
@@ -126,6 +128,8 @@ type Overrides struct {
 	FeedsPaths []string
 	// MCPPaths are additional mcp manifest paths.
 	MCPPaths []string
+	// LSPPaths are additional lsp manifest paths.
+	LSPPaths []string
 	// CLIRegistryPaths are additional cli registry manifest paths.
 	CLIRegistryPaths []string
 	// SkillsPaths are additional directories of skills.
@@ -150,6 +154,8 @@ const (
 	EnvFeedsPath = "POO_FEEDS_PATH"
 	// EnvMCPPath names the mcp manifest paths.
 	EnvMCPPath = "POO_MCP_PATH"
+	// EnvLSPPath names the lsp manifest paths.
+	EnvLSPPath = "POO_LSP_PATH"
 	// EnvCLIRegistryPath names the cli registry manifest paths.
 	EnvCLIRegistryPath = "POO_CLI_REGISTRY_PATH"
 	// EnvCredentialEnv names the environment names a launcher declares
@@ -161,7 +167,7 @@ const (
 
 // EnvOverrideNames are the variables EnvOverrides reads, in the order it
 // reads them. The same names are kept out of a tool's child environment.
-var EnvOverrideNames = []string{EnvFeedsPath, EnvMCPPath, EnvCLIRegistryPath, EnvCredentialEnv, EnvSkillsPath}
+var EnvOverrideNames = []string{EnvFeedsPath, EnvMCPPath, EnvLSPPath, EnvCLIRegistryPath, EnvCredentialEnv, EnvSkillsPath}
 
 // EnvOverrides adds what the environment names after the caller's own values.
 //
@@ -183,6 +189,7 @@ func EnvOverrides(o Overrides) Overrides {
 	}
 	o.FeedsPaths = paths(o.FeedsPaths, EnvFeedsPath)
 	o.MCPPaths = paths(o.MCPPaths, EnvMCPPath)
+	o.LSPPaths = paths(o.LSPPaths, EnvLSPPath)
 	o.CLIRegistryPaths = paths(o.CLIRegistryPaths, EnvCLIRegistryPath)
 	o.CredentialEnvNames = paths(o.CredentialEnvNames, EnvCredentialEnv)
 	o.SkillsPaths = paths(o.SkillsPaths, EnvSkillsPath)
@@ -429,6 +436,14 @@ type Runtime struct {
 	embedClient embed.Client
 	embedErr    error
 	embedOnce   sync.Once
+	// lspSet is the manifest set the lsp manifests loaded, held until
+	// the scrub rule exists to build the locator with.
+	lspSet *lspmanifest.Set
+	// lspLocator is the language-server locator the codegraph tool
+	// reads, built once from the manifests the settings load. It is
+	// nil when no manifest loaded; the servers start on a tool call
+	// and stop themselves after an idle spell.
+	lspLocator *lsp.Locator
 	// Policy is the permission policy.
 	Policy *perm.Policy
 	// Askers are the asker chain, in order.
@@ -532,6 +547,9 @@ func WithOverrides(settings *Settings, overrides Overrides) *Settings {
 	if len(overrides.MCPPaths) > 0 {
 		effective.MCP.Paths = append(append([]string(nil), settings.MCP.Paths...), overrides.MCPPaths...)
 	}
+	if len(overrides.LSPPaths) > 0 {
+		effective.LSP.Paths = append(append([]string(nil), settings.LSP.Paths...), overrides.LSPPaths...)
+	}
 	if len(overrides.CLIRegistryPaths) > 0 {
 		effective.CLIRegistry.Paths = append(append([]string(nil), settings.CLIRegistry.Paths...), overrides.CLIRegistryPaths...)
 	}
@@ -586,6 +604,12 @@ type ToolOptions struct {
 	// server; the attach the build set rebuilds the tools over the
 	// servers with the session's own.
 	Offered cli.Offerings
+	// LSP is the language-server locator the codegraph tool reads. It
+	// is nil when no lsp manifest loaded, and the tool then answers
+	// entirely from its own parsers. The locator starts a server on
+	// the first call that needs one and stops it after an idle spell;
+	// a build starts no server.
+	LSP *lsp.Locator
 	// MCP are the MCP servers a live session started, in selection order:
 	// the handles the binary's own launcher returned, which the binary's own
 	// tools over them read. The settings pass them through and never read
@@ -648,6 +672,9 @@ func Build(opts BuildOptions) (*Runtime, error) {
 		return nil, err
 	}
 	if err := runtime.resolveMCP(opts, workingDir); err != nil {
+		return nil, err
+	}
+	if err := runtime.resolveLSP(opts, workingDir); err != nil {
 		return nil, err
 	}
 	if err := runtime.resolveModels(opts); err != nil {
@@ -1476,6 +1503,7 @@ type DefaultManifest struct {
 var defaultManifests = []DefaultManifest{
 	{Kind: "feeds", SettingsKey: "feeds"},
 	{Kind: "mcp", SettingsKey: "mcp"},
+	{Kind: "lsp", SettingsKey: "lsp"},
 	{Kind: "cli-registry", SettingsKey: "cli_registry"},
 }
 
@@ -1558,6 +1586,45 @@ func (r *Runtime) resolveFeeds(opts BuildOptions, workingDir string) error {
 	}
 	r.feedsFromDefaults = set != nil && fromDefaultsOnly
 	r.Feeds = set
+	return nil
+}
+
+// resolveLSP loads the lsp.json manifests the defaults word selects and
+// builds the locator the codegraph tool reads.
+//
+// There is no profile selection yet: every server a manifest declares
+// loads. Nothing starts here — a build starts no server, and the
+// locator launches one on the first call that needs it.
+func (r *Runtime) resolveLSP(opts BuildOptions, workingDir string) error {
+	paths, fromDefaultsOnly, err := LSPManifestPaths(r.Settings, workingDir, opts.Overrides.LSPPaths,
+		LSPDefaultsOn(r.Settings.LSP.Defaults))
+	if err != nil {
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   "lsp.paths",
+			Message: "the lsp paths cannot be resolved",
+			Err:     err,
+		}
+	}
+	if len(paths) == 0 {
+		return nil
+	}
+	set, err := lspmanifest.Load(paths...)
+	if err != nil {
+		return &Error{
+			Code:    CodeInvalid,
+			Field:   "lsp.paths",
+			Message: "the lsp manifests do not load",
+			Err:     err,
+		}
+	}
+	if len(set.Names()) == 0 && fromDefaultsOnly {
+		return nil
+	}
+	for _, warning := range set.Warnings() {
+		r.warn(warning)
+	}
+	r.lspSet = set
 	return nil
 }
 
@@ -2926,6 +2993,12 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	// explicit reference, which resolves through the host lookup rather than
 	// this rule.
 	r.envScrub = credentialScrub
+	// The locator reads the scrub rule the tools' children and the
+	// session's servers launch under, so a language server inherits
+	// nothing the session's own children do not.
+	if r.lspSet != nil {
+		r.lspLocator = lsp.NewLocator(r.lspSet, r.envScrub)
+	}
 
 	executorName := configuredExecutorName(settings)
 	// A settings file cannot set up a tool the binary lacks: every bash
@@ -3024,6 +3097,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 		// default, the same engine the settings check judges limits by.
 		CodemodeEngine: DefaultCodemodeEngine,
 		Embedder:       r.Embedder(),
+		LSP:            r.lspLocator,
 		ToolNames:      offered,
 	}
 	if settings.Tools.Codemode.Engine != nil {

@@ -1,0 +1,267 @@
+package lsp
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/lsp/manifest"
+)
+
+// callTimeout bounds one server round trip. A slower answer is a
+// failed answer: the tool falls back to its own resolution rather
+// than stall a turn.
+const callTimeout = 10 * time.Second
+
+// startTimeout bounds the initialize handshake.
+const startTimeout = 15 * time.Second
+
+// Locator is the resolver the codegraph tool consults before its own
+// parsers: it owns the servers a manifest declares and answers for the
+// file extensions they claim. A nil Locator, or one with no server for
+// the extension, leaves the tool's own resolution standing.
+type Locator struct {
+	// Set is the manifest set the servers were declared in.
+	Set *manifest.Set
+	// Scrub is the host environment's scrub rule, applied at launch.
+	Scrub exec.Scrub
+
+	mu      sync.Mutex
+	clients map[string]*Client
+}
+
+// NewLocator builds a locator over the manifest set. A nil set is a
+// locator that answers for nothing.
+func NewLocator(set *manifest.Set, scrub exec.Scrub) *Locator {
+	return &Locator{Set: set, Scrub: scrub, clients: map[string]*Client{}}
+}
+
+// Answer is one resolved row the locator returns: a location, the
+// protocol's symbol kind, and the symbol's own name.
+type Answer struct {
+	Loc  Location
+	Kind int
+	Name string
+	// Server is the manifest name of the server that resolved the row.
+	Server string
+}
+
+// SymbolAnswers answers a name-addressed verb for every configured
+// server: it resolves the symbol's declaration sites first, then
+// collects the verb's rows from each one. Rows outside base are
+// dropped: the tool reports the tree it walked. It reports whether any
+// server answered, and the note a failed server wants in the header.
+//
+// A defs verb resolves to the declaration sites themselves; the tool
+// skips its own walk for the extensions the servers claim, so the two
+// resolutions do not double-report one file.
+func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir string) (rows []Answer, answered bool, note string) {
+	if l == nil || l.Set == nil || symbol == "" {
+		return nil, false, ""
+	}
+	var notes []string
+	seen := map[string]bool{}
+	add := func(loc Location, kind int, name, server string) {
+		key := loc.URI + ":" + itoa(loc.Range.Start.Line)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		rows = append(rows, Answer{Loc: loc, Kind: kind, Name: name, Server: server})
+	}
+	for _, name := range l.Set.Names() {
+		client, err := l.clientByName(name, dir)
+		if err != nil {
+			notes = append(notes, name+": "+err.Error())
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+		defs, err := client.DefinitionsDetailed(callCtx, symbol)
+		cancel()
+		if err != nil {
+			notes = append(notes, name+": "+err.Error())
+			continue
+		}
+		answered = true
+		if verb == "defs" {
+			for _, def := range FilterAnswers(defs, base) {
+				add(def.Loc, def.Kind, def.Name, def.Server)
+			}
+			continue
+		}
+		// For refs and callers the definitions are anchor points, not
+		// rows: one defined outside the walked tree still has its uses
+		// inside it. Only the edges are filtered to base.
+		for _, def := range defs {
+			callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+			switch verb {
+			case "refs":
+				edges, err := client.References(callCtx, def.Loc, false)
+				cancel()
+				if err != nil {
+					notes = append(notes, name+": "+err.Error())
+					continue
+				}
+				for _, edge := range FilterPaths(edges, base) {
+					add(edge, 0, def.Name, name)
+				}
+			case "callers":
+				sites, err := client.IncomingCalls(callCtx, def.Loc)
+				cancel()
+				if err != nil {
+					notes = append(notes, name+": "+err.Error())
+					continue
+				}
+				for _, site := range sites {
+					add(site.Loc, site.Kind, site.Name, name)
+				}
+			default:
+				cancel()
+			}
+		}
+	}
+	return rows, answered, strings.Join(notes, "; ")
+}
+
+// clientByName returns the running server for a manifest name,
+// starting it on first use in dir. A server already running for
+// another directory is stopped and restarted: one session's root is
+// the root its answers resolve against.
+func (l *Locator) clientByName(name, dir string) (*Client, error) {
+	if dir == "" {
+		dir = "."
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if client, ok := l.clients[name]; ok {
+		if client.Dir() == dir {
+			return client, client.Err()
+		}
+		client.Close()
+		delete(l.clients, name)
+	}
+	server, ok := l.Set.Lookup(name)
+	if !ok {
+		return nil, errNoServer(name)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	defer cancel()
+	client, err := New(ctx, server, dir, l.Scrub)
+	if err != nil {
+		return nil, err
+	}
+	l.clients[server.Name] = client
+	return client, nil
+}
+
+func errNoServer(name string) error {
+	return fmt.Errorf("no server named %s is configured", name)
+}
+
+func itoa(n int) string {
+	return fmt.Sprintf("%d", n)
+}
+
+// Handles reports whether a server claims the extension. It launches
+// nothing: the first call that needs the server starts it.
+func (l *Locator) Handles(ext string) bool {
+	if l == nil || l.Set == nil {
+		return false
+	}
+	_, ok := l.Set.ForExtension(ext)
+	return ok
+}
+
+// ClaimedExtensions returns every extension the manifest's servers
+// claim, lowercased, each with its leading dot.
+func (l *Locator) ClaimedExtensions() map[string]bool {
+	exts := map[string]bool{}
+	if l == nil || l.Set == nil {
+		return exts
+	}
+	for _, name := range l.Set.Names() {
+		server, ok := l.Set.Lookup(name)
+		if !ok {
+			continue
+		}
+		for _, ext := range server.Extensions {
+			exts[ext] = true
+		}
+	}
+	return exts
+}
+
+// client returns the running server for the extension, starting it on
+// first use. ok is false when no server claims the extension or the
+// start failed; the error names the failure when one did.
+// Stop shuts every server the locator started. A session calls it when
+// its work ends; the locator is not usable after.
+func (l *Locator) Stop() {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	clients := make([]*Client, 0, len(l.clients))
+	for _, client := range l.clients {
+		clients = append(clients, client)
+	}
+	l.clients = map[string]*Client{}
+	l.mu.Unlock()
+	for _, client := range clients {
+		client.Close()
+	}
+}
+
+// FilterPaths narrows locations to the tree the tool walked: a
+// location outside base is not a row this answer reports.
+func FilterPaths(locs []Location, base string) []Location {
+	kept := make([]Location, 0, len(locs))
+	for _, loc := range locs {
+		path, ok := URIToPath(loc.URI)
+		if !ok {
+			continue
+		}
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(base, abs)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			continue
+		}
+		kept = append(kept, loc)
+	}
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i].URI != kept[j].URI {
+			return kept[i].URI < kept[j].URI
+		}
+		return kept[i].Range.Start.Line < kept[j].Range.Start.Line
+	})
+	return kept
+}
+
+// FilterAnswers narrows resolved rows the way FilterPaths narrows
+// locations, keeping each row's kind and name.
+func FilterAnswers(answers []Answer, base string) []Answer {
+	locs := make([]Location, 0, len(answers))
+	for _, a := range answers {
+		locs = append(locs, a.Loc)
+	}
+	kept := FilterPaths(locs, base)
+	byKey := make(map[string]Answer, len(answers))
+	for _, a := range answers {
+		byKey[a.Loc.URI+":"+itoa(a.Loc.Range.Start.Line)] = a
+	}
+	out := make([]Answer, 0, len(kept))
+	for _, loc := range kept {
+		if a, ok := byKey[loc.URI+":"+itoa(loc.Range.Start.Line)]; ok {
+			out = append(out, a)
+		}
+	}
+	return out
+}

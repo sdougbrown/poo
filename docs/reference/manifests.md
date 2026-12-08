@@ -1,28 +1,28 @@
 ---
 title: Manifests Reference
-description: Side-by-side schema reference for feeds, cli_registry, and mcp.json manifests, XDG default directories, and profile interaction.
+description: Side-by-side schema reference for feeds, cli_registry, mcp.json, and lsp.json manifests, XDG default directories, and profile interaction.
 ---
 
 # Manifests Reference
 
-`poo` loads three external manifest types: **feeds**, **CLI registry** (`cli_registry`), and **MCP servers** (`mcp.json`). All three share a discovery model and XDG default directories, while differing in format support, strictness, and how entries activate.
+`poo` loads four external manifest types: **feeds**, **CLI registry** (`cli_registry`), **MCP servers** (`mcp.json`), and **language servers** (`lsp.json`). All four share a discovery model and XDG default directories, while differing in format support, strictness, and how entries activate.
 
 ## Comparison
 
-| Aspect | `feeds` | `cli_registry` | `mcp.json` (+ `poo` block) |
-|---|---|---|---|
-| **Purpose** | Long-lived event sources (`feed:<name>`) | Typed CLI and script tools (`call_cli`) | Stdio MCP servers (`call_mcp`) and MCP resource feeds |
-| **Formats** | `.json`, `.yaml`, `.yml`, `.toml` | `.json`, `.yaml`, `.yml`, `.toml` | `.json` only (non-`.json` files skipped in dirs; rejected if named directly) |
-| **Top-level envelope** | `version: 1`, `feeds: {...}` | `version: 1`, `tools: {...}`, optional `availability` | `mcpServers: {...}`, optional `poo: {...}` |
-| **Unknown fields** | Rejected everywhere | Rejected everywhere | Ignored at top level and inside `mcpServers.<name>`; **rejected** inside `poo` |
-| **Duplicate keys** | Rejected | Rejected | Rejected everywhere in file |
-| **Duplicate names across files** | Load error (names both files) | Load error (names both files) | Load error for duplicate server names or resource feed names |
-| **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` |
-| **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` |
-| **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults` |
-| **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` |
-| **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` |
-| **Activation** | Always-on feeds start automatically; `optional: true` starts via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Declared only; started only when named in `profiles.<name>.mcp_servers` |
+| Aspect | `feeds` | `cli_registry` | `mcp.json` (+ `poo` block) | `lsp.json` |
+|---|---|---|---|---|
+| **Purpose** | Long-lived event sources (`feed:<name>`) | Typed CLI and script tools (`call_cli`) | Stdio MCP servers (`call_mcp`) and MCP resource feeds | Language servers behind `codegraph`'s resolution |
+| **Formats** | `.json`, `.yaml`, `.yml`, `.toml` | `.json`, `.yaml`, `.yml`, `.toml` | `.json` only (non-`.json` files skipped in dirs; rejected if named directly) | `.json` only (same rule) |
+| **Top-level envelope** | `version: 1`, `feeds: {...}` | `version: 1`, `tools: {...}`, optional `availability` | `mcpServers: {...}`, optional `poo: {...}` | `servers: {...}` |
+| **Unknown fields** | Rejected everywhere | Rejected everywhere | Ignored at top level and inside `mcpServers.<name>`; **rejected** inside `poo` | Rejected everywhere |
+| **Duplicate keys** | Rejected | Rejected | Rejected everywhere in file | Rejected everywhere in file |
+| **Duplicate names** | Load error (names both files) | Load error (names both files) | Load error (names both) | Load error (names both, or one extension twice) |
+| **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` | `$XDG_CONFIG_HOME/poo/lsp/` |
+| **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` | `lsp.paths`, `lsp.defaults` |
+| **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults` | None yet (the settings' word stands) |
+| **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
+| **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
+| **Activation** | Feeds start at once; `optional` via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |
 
 ## Discovery and default XDG directories
 
@@ -328,3 +328,35 @@ Validation rules:
 - A server can declare at most one channel feed.
 
 See [MCP Servers](/capabilities/mcp-servers) for startup timeouts, relaunch budgets, and `call_mcp`.
+
+## Language-server manifests (`lsp.json`)
+
+`lsp.json` is poo's own format: a top-level `servers` object keyed by server name, each entry naming the process to run and the file extensions it answers for. The servers back `codegraph`'s resolution; nothing starts until a call needs one.
+
+```json
+{
+  "servers": {
+    "pyright": {
+      "command": "pyright-langserver",
+      "args": ["--stdio"],
+      "extensions": [".py", ".pyi"]
+    }
+  }
+}
+```
+
+Path: `servers.<name>`
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `command` | `string` | Yes | The server process to run, resolved against the host environment. |
+| `args` | `string[]` | No | The command's arguments, in order. |
+| `extensions` | `string[]` | Yes | The file extensions the server answers for, each lowercased with its leading dot. One extension means one server: two claiming the same one fail the load. |
+
+Validation rules:
+
+- `<name>` must match `^[A-Za-z0-9_-]+$` and be unique across all files.
+- Unknown fields fail the load everywhere: the file is poo's own shape, and an unknown key is a typo to name.
+- `servers` must be present and hold at least one entry.
+
+See [Language Servers](/capabilities/lsp-servers) for the resolution tiers, the lifecycle, and what the `codegraph` header reports.

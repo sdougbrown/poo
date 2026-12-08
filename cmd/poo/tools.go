@@ -93,7 +93,9 @@ func linkedTools() map[string]config.ToolFactory {
 		},
 		"read":       func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
 		"grep":       func(config.ToolOptions) poo.Tool { return grep.New() },
-		"codegraph":  func(opts config.ToolOptions) poo.Tool { return codegraph.New().WithEmbedder(opts.Embedder) },
+		"codegraph": func(opts config.ToolOptions) poo.Tool {
+			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
+		},
 		outline.Name: func(config.ToolOptions) poo.Tool { return outline.New() },
 		"history":    func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":       func(opts config.ToolOptions) poo.Tool { return edit.New() },

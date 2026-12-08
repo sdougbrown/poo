@@ -1,0 +1,106 @@
+package manifest
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadSingleFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lsp.json")
+	write(t, path, `{"servers": {"pyright": {"command": "pyright-langserver", "args": ["--stdio"], "extensions": [".py", "pyi"]}}}`)
+	set, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if names := set.Names(); len(names) != 1 || names[0] != "pyright" {
+		t.Fatalf("Names() = %v, want [pyright]", names)
+	}
+	server, ok := set.Lookup("pyright")
+	if !ok {
+		t.Fatal("Lookup(pyright) came back empty")
+	}
+	if server.Command != "pyright-langserver" || len(server.Args) != 1 || server.Args[0] != "--stdio" {
+		t.Fatalf("server = %+v", server)
+	}
+	// The extension normalizes: claimed as "pyi", answered as ".pyi".
+	if _, ok := set.ForExtension(".py"); !ok {
+		t.Fatal("ForExtension(.py) found nothing")
+	}
+	if server, ok := set.ForExtension("pyi"); !ok || server.Name != "pyright" {
+		t.Fatalf("ForExtension(pyi) = %v, %v", server, ok)
+	}
+}
+
+func TestLoadDirectorySortedJSONOnly(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "b.json"), `{"servers": {"b": {"command": "b", "extensions": [".b"]}}}`)
+	write(t, filepath.Join(dir, "a.json"), `{"servers": {"a": {"command": "a", "extensions": [".a"]}}}`)
+	write(t, filepath.Join(dir, "notes.txt"), "not a manifest")
+	set, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if names := set.Names(); len(names) != 2 || names[0] != "a" || names[1] != "b" {
+		t.Fatalf("Names() = %v, want [a b]", names)
+	}
+}
+
+func TestLoadRejectsDuplicateNameAndExtension(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "one.json"), `{"servers": {"rust": {"command": "rust-analyzer", "extensions": [".rs"]}}}`)
+	write(t, filepath.Join(dir, "two.json"), `{"servers": {"rust": {"command": "other", "extensions": [".go"]}}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "both define") {
+		t.Fatalf("duplicate name error = %v", err)
+	}
+	write(t, filepath.Join(dir, "two.json"), `{"servers": {"backup": {"command": "other", "extensions": [".rs"]}}}`)
+	if _, err := Load(filepath.Join(dir, "one.json"), filepath.Join(dir, "two.json")); err == nil || !strings.Contains(err.Error(), "both claim") {
+		t.Fatalf("duplicate extension error = %v", err)
+	}
+}
+
+func TestLoadRejectsUnknownKeysAndBadEntries(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {}, "extra": 1}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "unknown field") {
+		t.Fatalf("unknown top-level key error = %v", err)
+	}
+	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {"py": {"command": "py", "extensions": [".py"], "color": "red"}}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "servers.py.color") {
+		t.Fatalf("unknown entry key error = %v", err)
+	}
+	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {"py": {"extensions": [".py"]}}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "names no command") {
+		t.Fatalf("no command error = %v", err)
+	}
+	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {"py": {"command": "py", "extensions": []}}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "claims no extensions") {
+		t.Fatalf("no extensions error = %v", err)
+	}
+	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "names no servers") {
+		t.Fatalf("empty servers error = %v", err)
+	}
+	write(t, filepath.Join(dir, "lsp.json"), `{"other": {}}`)
+}
+
+func TestForExtensionMissing(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {"py": {"command": "py", "extensions": [".py"]}}}`)
+	set, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if _, ok := set.ForExtension(".rs"); ok {
+		t.Fatal("ForExtension(.rs) found a server that claims nothing")
+	}
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}

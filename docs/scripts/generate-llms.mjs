@@ -41,6 +41,7 @@ const sections = [
       'capabilities/decision-hooks.md',
       'capabilities/cli-registry.md',
       'capabilities/mcp-servers.md',
+      'capabilities/lsp-servers.md',
       'capabilities/codemode.md',
       'capabilities/skills.md',
       'capabilities/ui-plugins.md',

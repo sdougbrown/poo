@@ -21,6 +21,7 @@ import (
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/protect"
 	"github.com/sdougbrown/poo/tool/outline"
 )
@@ -35,6 +36,10 @@ type Tool struct {
 	// when the session names no embed role, and semantic then refuses
 	// with the reason rather than pretending to search.
 	embedder embed.Client
+	// locator is the language-server resolver the verbs consult before
+	// the tool's own parsers. It is nil when no manifest declared a
+	// server, and the tool then answers entirely from its own walk.
+	locator *lsp.Locator
 }
 
 func New() *Tool { return &Tool{} }
@@ -46,10 +51,17 @@ func (t *Tool) WithEmbedder(c embed.Client) *Tool {
 	return t
 }
 
+// WithLocator gives the tool the language-server resolver. A nil
+// locator leaves the tool's own resolution standing.
+func (t *Tool) WithLocator(l *lsp.Locator) *Tool {
+	t.locator = l
+	return t
+}
+
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Use defs with an explicit path and no symbol to browse declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved. Use defs with an explicit path and no symbol to browse declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb"],
@@ -197,10 +209,43 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if p.verb == "semantic" {
 		return semanticAnswers(ctx, t.embedder, p, env.WorkingDir)
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots)
+	// The language servers answer first when one claims the file
+	// extension: their rows resolve through the server's own analysis,
+	// and the tree walk fills in what no server claimed.
+	var lspRows []row
+	var lspNote string
+	lspAnswered := false
+	if t.locator != nil && p.symbol != "" {
+		answers, answered, note := t.locator.SymbolAnswers(ctx, p.verb, p.symbol, p.abs, env.WorkingDir)
+		lspAnswered = answered
+		lspNote = note
+		for _, a := range answers {
+			path, ok := lsp.URIToPath(a.Loc.URI)
+			if !ok {
+				continue
+			}
+			lspRows = append(lspRows, row{
+				path:  displayPath(path, env.WorkingDir),
+				first: a.Loc.Range.Start.Line + 1,
+				last:  a.Loc.Range.End.Line + 1,
+				kind:  lspSymbolKind(a.Kind, p.verb),
+				name:  a.Name,
+				via:   "lsp " + a.Server,
+			})
+		}
+	}
+	// When the servers answered, the walk skips the extensions they
+	// claim: one tier answers per verb, and a second tier's name
+	// matches would only duplicate rows the server resolved.
+	var skipExts map[string]bool
+	if len(lspRows) > 0 {
+		skipExts = t.locator.ClaimedExtensions()
+	}
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots, skipExts)
 	if err != nil {
 		return failure(err)
 	}
+	rows = append(lspRows, rows...)
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].path != rows[j].path {
 			return rows[i].path < rows[j].path
@@ -242,6 +287,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		target = "in " + p.path
 	}
 	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, target, len(rows), scanned)
+	if lspAnswered {
+		header += " · lsp-resolved"
+	}
+	if lspNote != "" {
+		header += " · lsp: " + lspNote
+	}
 	if failed > 0 {
 		header += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
 	}
@@ -268,9 +319,37 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
 
+// lspSymbolKind renders a protocol symbol kind for a row's label: the
+// kind's own name for a def, the verb's edge kind for a ref or call.
+func lspSymbolKind(kind int, verb string) string {
+	if verb != "defs" {
+		if verb == "callers" {
+			return "call"
+		}
+		return "ref"
+	}
+	return symbolKindName(kind)
+}
+
+// symbolKindName renders the LSP SymbolKind for a defs row.
+func symbolKindName(kind int) string {
+	names := map[int]string{
+		1: "file", 2: "module", 3: "namespace", 4: "package", 5: "class",
+		6: "method", 7: "property", 8: "field", 9: "constructor", 10: "enum",
+		11: "interface", 12: "function", 13: "variable", 14: "constant",
+		15: "string", 16: "number", 17: "boolean", 18: "array", 19: "object",
+		20: "key", 21: "null", 22: "enum member", 23: "struct", 24: "event",
+		25: "operator", 26: "type parameter",
+	}
+	if name, ok := names[kind]; ok {
+		return name
+	}
+	return fmt.Sprintf("kind %d", kind)
+}
+
 // search walks the prepared root and answers the verb's question per file.
 // base is the directory row paths display against.
-func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string) ([]row, int, int, int, error) {
+func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
@@ -292,6 +371,11 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			ext = strings.ToLower(ext)
 		}
 		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
+			return nil, false, false, nil
+		}
+		if skipExts[ext] {
+			// A language server answered for this extension; the walk
+			// does not second-guess the server's resolution.
 			return nil, false, false, nil
 		}
 		guarded, guardErr := protect.Guarded(protected, path)

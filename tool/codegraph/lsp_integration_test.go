@@ -1,0 +1,170 @@
+package codegraph_test
+
+import (
+	"context"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/lsp"
+	"github.com/sdougbrown/poo/lsp/manifest"
+	codegraph "github.com/sdougbrown/poo/tool/codegraph"
+)
+
+// buildFixture builds the lsp package's fixture server. The fixture
+// proves the tool's locator path end to end: a real process, a real
+// protocol, the tool's own header over the locator's rows.
+func buildFixture(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "lsp-fixture")
+	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "..", "lsp", "testdata", "server"))
+	cmd.Env = os.Environ()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("building the fixture: %v\n%s", err, out)
+	}
+	return binary
+}
+
+func writeLSPManifest(t *testing.T, dir, binary string) {
+	t.Helper()
+	path := filepath.Join(dir, "lsp.json")
+	content := `{"servers": {"fixture": {"command": "` + binary + `", "extensions": [".py"]}}}`
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+}
+
+func mustWrite(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("writing %s: %v", path, err)
+	}
+}
+
+// call runs one codegraph call through the tool the way the session
+// would: the tool's own Prepare, then Call with the working dir.
+func call(t *testing.T, tool *codegraph.Tool, dir, args string) poo.ToolResult {
+	t.Helper()
+	env := poo.PrepareEnv{WorkingDir: dir}
+	p, err := tool.Prepare([]byte(args), env)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	result, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	if err != nil {
+		t.Fatalf("Call: %v", err)
+	}
+	return result
+}
+
+// TestToolAnswersThroughLocator runs a defs call against a workspace
+// the fixture answers for: the resolved rows carry the server's name,
+// and the header says the answer was lsp-resolved.
+func TestToolAnswersThroughLocator(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	writeLSPManifest(t, dir, binary)
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [{"uri": "pkg/app.py", "line": 3, "name": "run"}], "refs": [], "calls": []}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	result := call(t, tool, dir, `{"verb":"defs","symbol":"run"}`)
+	text := result.Text
+	if !strings.Contains(text, "pkg/app.py:4") {
+		t.Fatalf("text missing the resolved row: %s", text)
+	}
+	if !strings.Contains(text, "function run") {
+		t.Fatalf("text missing the kind and name: %s", text)
+	}
+	if !strings.Contains(text, "(lsp fixture)") {
+		t.Fatalf("text missing the provenance: %s", text)
+	}
+	if !strings.Contains(text, "lsp-resolved") {
+		t.Fatalf("header missing lsp-resolved: %s", text)
+	}
+}
+
+// TestToolWalkSkipsClaimedExtensions proves the one-tier-per-verb
+// rule: with the server answering, the tree walk does not add
+// tree-sitter candidate rows for the claimed extension on top.
+func TestToolWalkSkipsClaimedExtensions(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	writeLSPManifest(t, dir, binary)
+	// The tree-sitter walk would answer this .py file by name; the
+	// fixture answers refs with a row of its own, and the walk must add
+	// nothing for .py.
+	mustWrite(t, filepath.Join(dir, "pkg", "app.py"), "def run():\n    pass\n\nrun()\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [{"uri": "pkg/app.py", "line": 0, "name": "run"}],
+		  "refs": [{"uri": "pkg/app.py", "line": 3}], "calls": []}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	result := call(t, tool, dir, `{"verb":"refs","symbol":"run"}`)
+	text := result.Text
+	if strings.Count(text, "app.py") != 1 {
+		t.Fatalf("the walk duplicated the lsp rows: %s", text)
+	}
+	if !strings.Contains(text, "lsp-resolved") {
+		t.Fatalf("header missing lsp-resolved: %s", text)
+	}
+}
+
+// TestToolWithoutLocatorKeepsCandidates proves the nil-locator path is
+// today's behavior: a .py refs call comes back as candidates, with no
+// lsp note in the header.
+func TestToolWithoutLocatorKeepsCandidates(t *testing.T) {
+	dir := t.TempDir()
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n\nrun()\n")
+	tool := codegraph.New()
+	result := call(t, tool, dir, `{"verb":"refs","symbol":"run"}`)
+	text := result.Text
+	if !strings.Contains(text, "candidates") {
+		t.Fatalf("header missing the candidates note: %s", text)
+	}
+	if strings.Contains(text, "lsp") {
+		t.Fatalf("header names lsp with no locator: %s", text)
+	}
+}
+
+// TestToolLocatorFailureNotesInHeader proves a failed server surfaces
+// in the header rather than vanishing: the walk still answers.
+func TestToolLocatorFailureNotesInHeader(t *testing.T) {
+	dir := t.TempDir()
+	// A manifest naming a command that is not executable: the locator's
+	// start fails, and the note names it.
+	path := filepath.Join(dir, "lsp.json")
+	if err := os.WriteFile(path, []byte(`{"servers": {"broken": {"command": "`+filepath.Join(dir, "no-such-binary")+`", "extensions": [".py"]}}}`), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n\nrun()\n")
+	set, err := manifest.Load(path)
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	result := call(t, tool, dir, `{"verb":"refs","symbol":"run"}`)
+	if !strings.Contains(result.Text, "lsp: broken") {
+		t.Fatalf("header missing the failed server's note: %s", result.Text)
+	}
+	if !strings.Contains(result.Text, "candidates") {
+		t.Fatalf("the walk did not answer beside the failed server: %s", result.Text)
+	}
+}
