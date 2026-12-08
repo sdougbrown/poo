@@ -141,19 +141,27 @@ profiles:
 - **Precedence:** The settings file's own `profiles` map wins over `profiles_files`. Within `profiles_files`, the first file that defines a profile name wins over later files.
 - **Path resolution:** Relative entries in `profiles_files` resolve against the settings file's directory. Relative `prompt_file` and `prompt_append_file` paths inside a profiles file resolve against that profiles file's own directory, so a profiles file travels with its prompts.
 
-## REPL default profile (`repl_profile`)
+## Interactive profiles (`interactive_profile`, `repl_profile`, `tui_profile`)
 
-`repl_profile` sets the profile used by the [interactive REPL](/getting-started/repl) when invoked without `--profile`:
+Three keys set the profile a new conversation runs under in the [REPL](/getting-started/repl) or the [TUI](/getting-started/tui) when the command line names no `--profile`:
+
+- `interactive_profile` applies to both interfaces.
+- `repl_profile` applies to the REPL only.
+- `tui_profile` applies to the TUI only.
+
+An interface reads its own key first, then `interactive_profile`, then falls back to `profile`. An empty value counts as unset.
 
 ```yaml
 profile: code
-repl_profile: reviewer
+interactive_profile: reviewer
+# The TUI runs with more feeds than the REPL needs.
+tui_profile: reviewer-feeds
 ```
 
-- Scoped to the REPL only: `poo run` and `poo serve` continue to use `--profile` or the top-level `profile` setting.
-- Applies only when the REPL starts a new conversation; a reopened session runs under the profile recorded in its session log.
-- A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) entry for `repl_profile` applies to that new conversation, because the REPL launches its server with the profile.
-- Must name a profile known to the binary.
+- `poo run` and `poo serve` ignore all three keys. They use `--profile` or the top-level `profile` setting.
+- The keys apply only when an interface starts a new conversation. A reopened session runs under the profile recorded in its session log.
+- A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) entry for the chosen profile applies to that new conversation, because the interface launches its server with the profile.
+- Each key must name a profile known to the binary.
 
 ## System prompt sections (`system_prompt`)
 

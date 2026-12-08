@@ -244,7 +244,7 @@ poo repl --profile code --working-dir ./my-repo
 
 Running bare `poo` launches the interface configured by `ui` in settings (defaulting to `repl`). If no settings file exists yet, bare `poo` runs an interactive setup flow in the terminal to configure a sign-in and chat model.
 
-To use a different default profile in interactive sessions than in headless `poo run` / `poo serve` invocations, set `repl_profile` in your settings file.
+To use a different default profile in interactive sessions than in headless `poo run` / `poo serve` invocations, set `interactive_profile` in your settings file. `repl_profile` overrides it for the REPL alone. See [interactive profiles](/configuration/profiles-and-prompts#interactive-profiles-interactive-profile-repl-profile-tui-profile).
 
 When stdin and stdout are both terminals, the REPL pins the input editor and statusline to the bottom. The transcript scrolls above them. When piped, it falls back to plain line-oriented I/O.
 
@@ -369,6 +369,8 @@ The REPL refuses to start and exits with code `2` when:
 `poo tui` is poo's fullscreen terminal interface. It accepts the same flags as `poo repl` and launches `poo serve` as a subprocess. It drives the session over the wire protocol, drawing into the terminal's alternate screen.
 
 Set `ui: tui` in your settings file to make a bare `poo` launch it. The `-c` and `--resume` shortcuts follow the same setting. The `tui` subcommand always launches it, whatever the settings say.
+
+A new conversation runs under `tui_profile`, then `interactive_profile`, then `profile`. See [interactive profiles](/configuration/profiles-and-prompts#interactive-profiles-interactive-profile-repl-profile-tui-profile).
 
 ```bash
 poo tui
@@ -1614,19 +1616,27 @@ profiles:
 - **Precedence:** The settings file's own `profiles` map wins over `profiles_files`. Within `profiles_files`, the first file that defines a profile name wins over later files.
 - **Path resolution:** Relative entries in `profiles_files` resolve against the settings file's directory. Relative `prompt_file` and `prompt_append_file` paths inside a profiles file resolve against that profiles file's own directory, so a profiles file travels with its prompts.
 
-## REPL default profile (`repl_profile`)
+## Interactive profiles (`interactive_profile`, `repl_profile`, `tui_profile`)
 
-`repl_profile` sets the profile used by the [interactive REPL](/getting-started/repl) when invoked without `--profile`:
+Three keys set the profile a new conversation runs under in the [REPL](/getting-started/repl) or the [TUI](/getting-started/tui) when the command line names no `--profile`:
+
+- `interactive_profile` applies to both interfaces.
+- `repl_profile` applies to the REPL only.
+- `tui_profile` applies to the TUI only.
+
+An interface reads its own key first, then `interactive_profile`, then falls back to `profile`. An empty value counts as unset.
 
 ```yaml
 profile: code
-repl_profile: reviewer
+interactive_profile: reviewer
+# The TUI runs with more feeds than the REPL needs.
+tui_profile: reviewer-feeds
 ```
 
-- Scoped to the REPL only: `poo run` and `poo serve` continue to use `--profile` or the top-level `profile` setting.
-- Applies only when the REPL starts a new conversation; a reopened session runs under the profile recorded in its session log.
-- A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) entry for `repl_profile` applies to that new conversation, because the REPL launches its server with the profile.
-- Must name a profile known to the binary.
+- `poo run` and `poo serve` ignore all three keys. They use `--profile` or the top-level `profile` setting.
+- The keys apply only when an interface starts a new conversation. A reopened session runs under the profile recorded in its session log.
+- A [launch-time roles file](/configuration/models-and-catalog#launch-time-roles-file) entry for the chosen profile applies to that new conversation, because the interface launches its server with the profile.
+- Each key must name a profile known to the binary.
 
 ## System prompt sections (`system_prompt`)
 
@@ -5813,12 +5823,16 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for profile inheritance and layering details.
 
-### `profile` & `repl_profile`
+### `profile` and the interactive profiles
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `profile` | `string` | Binary's default profile | Profile name used when building a session (`run`, `serve`, etc.). |
-| `repl_profile` | `string` | Falls back to `profile` / binary default | Profile used by the interactive REPL for new conversations when no flag overrides it. Reopened sessions keep the profile recorded in their log. |
+| `interactive_profile` | `string` | Falls back to `profile` / binary default | Profile used by both the REPL and the TUI for new conversations when no flag or interface-specific key overrides it. |
+| `repl_profile` | `string` | Falls back to `interactive_profile` | Profile used by the REPL only. It wins over `interactive_profile` in the REPL and does not apply to the TUI. |
+| `tui_profile` | `string` | Falls back to `interactive_profile` | Profile used by the TUI only. It wins over `interactive_profile` in the TUI and does not apply to the REPL. |
+
+A `--profile` flag wins over all three keys. An empty value counts as unset. Reopened sessions keep the profile recorded in their log.
 
 ### `profiles_files`
 
@@ -5852,7 +5866,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 
 ```yaml
 profile: reviewer
-repl_profile: code
+interactive_profile: code
 profiles_files:
   - ./team-profiles.yaml
 

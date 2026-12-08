@@ -23,6 +23,8 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.ProfilesFiles = list(s.ProfilesFiles)
 	f.HooksFiles = list(s.HooksFiles)
 	f.ReplProfile = pointer(s.ReplProfile)
+	f.InteractiveProfile = pointer(s.InteractiveProfile)
+	f.TuiProfile = pointer(s.TUIProfile)
 
 	f.RolesChat = text(s.Roles["chat"])
 	f.RolesDecider = text(s.Roles["decider"])

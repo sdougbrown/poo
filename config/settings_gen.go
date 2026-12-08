@@ -37,6 +37,7 @@ type SettingsFields struct {
 	FeedsPaths                      []string "json:\"feeds.paths,omitempty\""
 	FinishSchemaFile                *string  "json:\"finish.schema_file,omitempty\""
 	HooksFiles                      []string "json:\"hooks_files,omitempty\""
+	InteractiveProfile              *string  "json:\"interactive_profile,omitempty\""
 	JobsAutoBackgroundS             *float64 "json:\"jobs.auto_background_s,omitempty\""
 	JobsMaxRunning                  *float64 "json:\"jobs.max_running,omitempty\""
 	JobsMaxUnattendedWakes          *float64 "json:\"jobs.max_unattended_wakes,omitempty\""
@@ -114,6 +115,7 @@ type SettingsFields struct {
 	ToolsReadRestrictToWorkingDir   *bool    "json:\"tools.read.restrict_to_working_dir,omitempty\""
 	ToolsWriteAskOutsideWorkingDir  *bool    "json:\"tools.write.ask_outside_working_dir,omitempty\""
 	ToolsWriteRestrictToWorkingDir  *bool    "json:\"tools.write.restrict_to_working_dir,omitempty\""
+	TuiProfile                      *string  "json:\"tui_profile,omitempty\""
 	Ui                              *string  "json:\"ui,omitempty\""
 	Version                         *float64 "json:\"version,omitempty\""
 }
@@ -154,6 +156,7 @@ type SettingsAvailability struct {
 	FeedsPaths                      FieldStatus
 	FinishSchemaFile                FieldStatus
 	HooksFiles                      FieldStatus
+	InteractiveProfile              FieldStatus
 	JobsAutoBackgroundS             FieldStatus
 	JobsMaxRunning                  FieldStatus
 	JobsMaxUnattendedWakes          FieldStatus
@@ -231,6 +234,7 @@ type SettingsAvailability struct {
 	ToolsReadRestrictToWorkingDir   FieldStatus
 	ToolsWriteAskOutsideWorkingDir  FieldStatus
 	ToolsWriteRestrictToWorkingDir  FieldStatus
+	TuiProfile                      FieldStatus
 	Ui                              FieldStatus
 	Version                         FieldStatus
 }
@@ -331,6 +335,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	FinishSchemaFileSatisfied := func() bool { v := f.FinishSchemaFile; return v != nil && *v != "" }()
 	HooksFilesEnabled := true
 	HooksFilesSatisfied := len(f.HooksFiles) > 0
+	InteractiveProfileEnabled := true
+	InteractiveProfileSatisfied := func() bool { v := f.InteractiveProfile; return v != nil && *v != "" }()
 	JobsAutoBackgroundSEnabled := true
 	JobsAutoBackgroundSSatisfied := f.JobsAutoBackgroundS != nil
 	JobsMaxRunningEnabled := true
@@ -485,6 +491,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ToolsWriteAskOutsideWorkingDirSatisfied := f.ToolsWriteAskOutsideWorkingDir != nil
 	ToolsWriteRestrictToWorkingDirEnabled := true
 	ToolsWriteRestrictToWorkingDirSatisfied := f.ToolsWriteRestrictToWorkingDir != nil
+	TuiProfileEnabled := true
+	TuiProfileSatisfied := func() bool { v := f.TuiProfile; return v != nil && *v != "" }()
 	UiEnabled := true
 	UiSatisfied := func() bool { v := f.Ui; return v != nil && *v != "" }()
 	VersionEnabled := true
@@ -1169,6 +1177,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  HooksFilesEnabled && false,
 			Enabled:   HooksFilesEnabled,
 			Satisfied: HooksFilesSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		InteractiveProfile: FieldStatus{
+			Required:  InteractiveProfileEnabled && false,
+			Enabled:   InteractiveProfileEnabled,
+			Satisfied: InteractiveProfileSatisfied,
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
@@ -3103,6 +3133,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		TuiProfile: FieldStatus{
+			Required:  TuiProfileEnabled && false,
+			Enabled:   TuiProfileEnabled,
+			Satisfied: TuiProfileSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		Ui: FieldStatus{
 			Required:  UiEnabled && false,
 			Enabled:   UiEnabled,
@@ -3216,6 +3268,9 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return v != nil && *v != ""
 	case "HooksFiles":
 		return len(f.HooksFiles) > 0
+	case "InteractiveProfile":
+		v := f.InteractiveProfile
+		return v != nil && *v != ""
 	case "JobsAutoBackgroundS":
 		return f.JobsAutoBackgroundS != nil
 	case "JobsMaxRunning":
@@ -3395,6 +3450,9 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.ToolsWriteAskOutsideWorkingDir != nil
 	case "ToolsWriteRestrictToWorkingDir":
 		return f.ToolsWriteRestrictToWorkingDir != nil
+	case "TuiProfile":
+		v := f.TuiProfile
+		return v != nil && *v != ""
 	case "Ui":
 		v := f.Ui
 		return v != nil && *v != ""
@@ -3759,6 +3817,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "HooksFiles", "hooks_files":
 		found = true
 		status = avail.HooksFiles
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "InteractiveProfile", "interactive_profile":
+		found = true
+		status = avail.InteractiveProfile
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
@@ -4258,6 +4322,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ToolsWriteRestrictToWorkingDir", "tools.write.restrict_to_working_dir":
 		found = true
 		status = avail.ToolsWriteRestrictToWorkingDir
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "TuiProfile", "tui_profile":
+		found = true
+		status = avail.TuiProfile
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

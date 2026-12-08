@@ -15,10 +15,21 @@ import (
 	"github.com/sdougbrown/poo/session"
 )
 
+// door is the interactive interface a line opens: the repl or the tui. Each
+// reads its own profile key before the one both share.
+type door string
+
+const (
+	doorRepl door = "repl"
+	doorTUI  door = "tui"
+)
+
 // replOptions are the flags of `poo repl`: the serve flags, plus the two
 // that reopen a logged session instead of starting one.
 type replOptions struct {
 	serveOptions
+	// door is the interface the line opens, which picks its profile key.
+	door door
 	// cont opens the newest session in the working directory.
 	cont bool
 	// resume names the session to open.
@@ -44,7 +55,7 @@ func (o *replOptions) bind(inv clicontract.Invocation) {
 // cannot be continued is a refusal rather than a repl that failed to
 // open one; the server loads the session the id names.
 func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
-	var o replOptions
+	o := replOptions{door: doorRepl}
 	o.bind(inv)
 	session, code, ok := o.resolve(inv, "poo repl", stderr)
 	if !ok {
@@ -141,10 +152,11 @@ func (o *replOptions) serverArgs(inv clicontract.Invocation, settings *config.Se
 // profileArg returns the --profile words the repl spells for the serve
 // child, and nothing when there are none.
 //
-// The settings name the profile the repl runs under, distinct from the
+// The settings name the profile the door runs under, distinct from the
 // sessions a consumer drives: the settings' own profile is the spawned
 // children's default, and the conversation the operator opens is not
-// that. The flag wins over the setting the way it wins everywhere
+// that. The door's own key (repl_profile or tui_profile) wins, and
+// interactive_profile covers both doors; an empty key counts as absent. The flag wins over the setting the way it wins everywhere
 // else, so the word is spelled only when the command named none and
 // the setting holds one — an absent key leaves the child to resolve
 // the settings' profile, the way it did before this key existed.
@@ -160,8 +172,14 @@ func (o *replOptions) profileArg(inv clicontract.Invocation, settings *config.Se
 	if o.cont || o.resume != "" {
 		return nil
 	}
-	if settings.ReplProfile != nil && *settings.ReplProfile != "" {
-		return []string{"--profile=" + *settings.ReplProfile}
+	own := settings.ReplProfile
+	if o.door == doorTUI {
+		own = settings.TUIProfile
+	}
+	for _, name := range []*string{own, settings.InteractiveProfile} {
+		if name != nil && *name != "" {
+			return []string{"--profile=" + *name}
+		}
 	}
 	return nil
 }

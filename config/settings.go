@@ -71,6 +71,14 @@ type Settings struct {
 	// answers pick its decision. Every hook is checked before a runtime
 	// exists, so a spec that could not run is a load failure.
 	Hooks map[string]hook.Spec `json:"hooks,omitempty"`
+	// InteractiveProfile is the name of the profile both interactive
+	// doors, the repl and the tui, run under when their command names
+	// none and their own key (ReplProfile, TUIProfile) is absent or
+	// empty. The same reopen and refusal rules as ReplProfile apply.
+	InteractiveProfile *string `json:"interactive_profile,omitempty"`
+	// TUIProfile is the tui's own profile key: ReplProfile's twin for
+	// the fullscreen door, which ReplProfile does not reach.
+	TUIProfile *string `json:"tui_profile,omitempty"`
 	// ReplProfile is the name of the profile the repl runs under when
 	// its command names none. The key is the repl's own word, not the
 	// session's: run and serve keep the profile the command line or
