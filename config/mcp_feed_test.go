@@ -3,6 +3,7 @@ package config_test
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,6 +59,11 @@ func theFeedSettings(t *testing.T, path string) string {
 // started group comes back so the test can push to the resource.
 func feedSession(t *testing.T, manifest string, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
 	t.Helper()
+	return feedSessionWithLogger(t, manifest, nil, turns...)
+}
+
+func feedSessionWithLogger(t *testing.T, manifest string, logger *slog.Logger, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
+	t.Helper()
 	settings, err := config.Parse([]byte(theFeedSettings(t, manifest)), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -72,6 +78,7 @@ func feedSession(t *testing.T, manifest string, turns ...pootest.Turn) (*poo.Ses
 	t.Cleanup(func() { _ = runtime.Store.Close() })
 	transport := pootest.NewTransport(turns...)
 	runtime.Options.Transport = transport
+	runtime.Options.Logger = logger
 
 	workDir := t.TempDir()
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, theCreatedRecord("picky", workDir))
@@ -189,8 +196,31 @@ done
 	path := mcpFeedManifest(t, server, map[string]any{
 		"inbox": map[string]any{"channel": true, "on_idle": "wake"},
 	})
-	_, transport, _, _ := feedSession(t, path, pootest.Turn{Text: "ack"})
+	capture := &warnCapture{}
+	_, transport, _, _ := feedSessionWithLogger(t, path, slog.New(capture), pootest.Turn{Text: "ack"})
 	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "build failed"))
+	waitUntil(t, "the malformed notification to be counted in the feed log", func() bool {
+		capture.mu.Lock()
+		defer capture.mu.Unlock()
+		for _, record := range capture.records {
+			if record.Level != slog.LevelWarn || record.Message != "discarded channel notifications" {
+				continue
+			}
+			var server string
+			var invalid uint64
+			record.Attrs(func(attr slog.Attr) bool {
+				switch attr.Key {
+				case "server":
+					server = attr.Value.String()
+				case "invalid":
+					invalid = attr.Value.Uint64()
+				}
+				return true
+			})
+			return server == "fixture" && invalid == 1
+		}
+		return false
+	})
 }
 
 // TestMCPResourceFeedHoldsAnIdleSession covers the other idle word: a

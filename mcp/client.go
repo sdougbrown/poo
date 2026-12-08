@@ -317,7 +317,7 @@ type generation struct {
 	// waiters routes the process's resource notifications to the
 	// per-URI waiters the resource feeds register.
 	waiters *resourceWaiters
-	channel <-chan string
+	channel *channelInbox
 	// result is the handshake's answer: the capabilities the process
 	// advertised. The resource feeds read it before they subscribe.
 	result *sdkmcp.InitializeResult
@@ -417,6 +417,12 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Group, error) {
 		if err != nil {
 			_ = g.Close()
 			return nil, &LaunchError{Server: server.Name, Err: err}
+		}
+		if server.Channel && !advertisesChannel(gen.result.Capabilities) {
+			_ = gen.session.Close()
+			gen.cancel()
+			_ = g.Close()
+			return nil, &LaunchError{Server: server.Name, Err: fmt.Errorf("the server does not advertise %q for its channel feed", channelCapability)}
 		}
 		if !state.setGeneration(gen) {
 			// The group cannot close while it is being built — no one
@@ -549,7 +555,7 @@ func connectGeneration(ctx context.Context, version string, t sdkmcp.Transport, 
 	waiters := &resourceWaiters{}
 	transport := &serverTransport{transport: t, waiters: waiters}
 	if channel {
-		transport.channel = make(chan string, channelBuffer)
+		transport.channel = &channelInbox{text: make(chan string, channelBuffer)}
 	}
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{Name: ClientName, Version: version}, &sdkmcp.ClientOptions{
 		ResourceUpdatedHandler: func(_ context.Context, req *sdkmcp.ResourceUpdatedNotificationRequest) {
@@ -572,15 +578,8 @@ func connectGeneration(ctx context.Context, version string, t sdkmcp.Transport, 
 		return nil, err
 	}
 	gen := &generation{session: session, waiters: waiters, channel: transport.channel, result: session.InitializeResult(), started: time.Now()}
-	if channel {
-		caps := gen.result.Capabilities
-		if !advertisesChannel(caps) {
-			_ = session.Close()
-			return nil, fmt.Errorf("the server does not advertise %q for its channel feed", channelCapability)
-		}
-		if caps.Tools == nil {
-			return gen, nil
-		}
+	if caps := gen.result.Capabilities; channel && (caps == nil || caps.Tools == nil) {
+		return gen, nil
 	}
 	if err := gen.listTools(ctx); err != nil {
 		_ = session.Close()

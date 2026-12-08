@@ -316,7 +316,7 @@ func acknowledgementID(meta sdkmcp.Meta) string {
 type serverTransport struct {
 	transport sdkmcp.Transport
 	waiters   *resourceWaiters
-	channel   chan string
+	channel   *channelInbox
 }
 
 func (t *serverTransport) Connect(ctx context.Context) (sdkmcp.Connection, error) {
@@ -331,7 +331,7 @@ func (t *serverTransport) Connect(ctx context.Context) (sdkmcp.Connection, error
 type serverConnection struct {
 	sdkmcp.Connection
 	waiters *resourceWaiters
-	channel chan string
+	channel *channelInbox
 }
 
 func (c *serverConnection) Write(ctx context.Context, msg sdkjsonrpc.Message) error {

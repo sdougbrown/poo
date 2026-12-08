@@ -156,6 +156,9 @@ func main() {
 	// has passed holds neither handler: the SDK advertises no resource
 	// subscriptions without them.
 	opts := &sdkmcp.ServerOptions{}
+	if from, err := strconv.Atoi(os.Getenv("POO_FIXTURE_DROP_CHANNEL")); err == nil && generation < from {
+		opts.Capabilities = &sdkmcp.ServerCapabilities{Experimental: map[string]any{"claude/channel": map[string]any{}}}
+	}
 	if from, err := strconv.Atoi(os.Getenv("POO_FIXTURE_DROP_SUBSCRIBE")); err != nil || generation < from {
 		opts.SubscribeHandler = func(context.Context, *sdkmcp.SubscribeRequest) error { return nil }
 		opts.UnsubscribeHandler = func(context.Context, *sdkmcp.UnsubscribeRequest) error { inboxUnsubscribes.Add(1); return nil }
