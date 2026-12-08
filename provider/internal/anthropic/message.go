@@ -33,6 +33,8 @@ type Block struct {
 	// names for it, and Signature is the signature that block carries.
 	Thinking  string `json:"thinking,omitempty"`
 	Signature string `json:"signature,omitempty"`
+	// CacheControl marks the block as a prompt-cache breakpoint.
+	CacheControl *CacheControl `json:"cache_control,omitempty"`
 	// ID and Name carry a tool use, and Input holds its arguments.
 	ID    string          `json:"id,omitempty"`
 	Name  string          `json:"name,omitempty"`

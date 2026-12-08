@@ -26,8 +26,8 @@ type Request struct {
 	MaxTokens int       `json:"max_tokens"`
 	Stream    bool      `json:"stream"`
 	// System is the system prompt, carried above the messages the API
-	// alternates.
-	System string `json:"system,omitempty"`
+	// alternates, as the blocks that can carry a cache breakpoint.
+	System []SystemBlock `json:"system,omitempty"`
 	// Params holds the parameters whose names the endpoint chooses: the
 	// reasoning parameters, the sampling parameters and whatever else a
 	// model asks for. They are written after the fields above, in name
@@ -53,6 +53,80 @@ func (r Request) MarshalJSON() ([]byte, error) {
 // Encode serializes a request.
 func Encode(req Request) ([]byte, error) {
 	return json.Marshal(req)
+}
+
+// CacheControl marks a block as a prompt-cache breakpoint.
+//
+// The Messages API caches the prefix up to each breakpoint. A marker on the
+// system block caches the tools and the system prompt together, because the
+// API renders tools before system. A marker on the last message caches the
+// conversation behind it.
+type CacheControl struct {
+	Type string `json:"type"`
+}
+
+// SystemBlock is one block of the system prompt.
+type SystemBlock struct {
+	Type         string        `json:"type"`
+	Text         string        `json:"text"`
+	CacheControl *CacheControl `json:"cache_control,omitempty"`
+}
+
+// ephemeralCache marks a breakpoint under the default five-minute TTL.
+var ephemeralCache = &CacheControl{Type: "ephemeral"}
+
+// SystemBlocks returns the system prompt as one text block, with a cache
+// breakpoint on it.
+//
+// The API takes the system prompt as text or as blocks. Poo sends one block
+// so the prompt can carry the breakpoint that caches the tools and the system
+// prompt together. An empty prompt carries no block.
+func SystemBlocks(text string) []SystemBlock {
+	if text == "" {
+		return nil
+	}
+	return []SystemBlock{{Type: "text", Text: text, CacheControl: ephemeralCache}}
+}
+
+// WithCacheBreakpoint marks the last cacheable block of the last message.
+//
+// The API caches the prefix up to each breakpoint. The marker on the newest
+// message lets the next request read the conversation behind it and write only
+// what it appends. Markers already in a snapshot survive a fork's rewrite.
+//
+// A block that cannot carry the marker is skipped in favor of the block before
+// it. A message with no cacheable block is left unmarked. The messages the
+// caller supplied are not changed.
+func WithCacheBreakpoint(messages []Message) []Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	out := make([]Message, len(messages))
+	copy(out, messages)
+	last := len(out) - 1
+	content := make([]Block, len(out[last].Content))
+	copy(content, out[last].Content)
+	out[last].Content = content
+	for i := len(content) - 1; i >= 0; i-- {
+		if !cacheable(content[i].Type) {
+			continue
+		}
+		content[i].CacheControl = ephemeralCache
+		return out
+	}
+	return out
+}
+
+// cacheable reports whether a block can carry a cache breakpoint.
+//
+// The API takes the marker on text, image, document, tool_use and
+// tool_result blocks. A thinking block carries its own signature instead.
+func cacheable(kind string) bool {
+	switch kind {
+	case "text", "image", "document", "tool_use", "tool_result":
+		return true
+	}
+	return false
 }
 
 // Tool is the wire shape of a tool.

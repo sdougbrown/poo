@@ -123,11 +123,32 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 		t.Fatalf("closing the stream: %v", err)
 	}
 
-	// The system prompt travels in its own field, and the output limit is
-	// always sent.
+	// The system prompt travels in its own field, as the block that carries
+	// the cache breakpoint, and the output limit is always sent.
 	sent := srv.requests[0]
-	if sent["system"] != "be brief" {
-		t.Errorf("the system prompt is %v, want the system message's text", sent["system"])
+	system, _ := sent["system"].([]any)
+	if len(system) != 1 {
+		t.Fatalf("the system prompt is %v, want one block", sent["system"])
+	}
+	systemBlock, _ := system[0].(map[string]any)
+	if systemBlock["type"] != "text" || systemBlock["text"] != "be brief" {
+		t.Errorf("the system block is %v, want the system message's text", systemBlock)
+	}
+	if cache, _ := systemBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the system block carries no cache breakpoint: %v", systemBlock)
+	}
+	messages, _ := sent["messages"].([]any)
+	if len(messages) == 0 {
+		t.Fatal("the request carries no messages")
+	}
+	lastMessage, _ := messages[len(messages)-1].(map[string]any)
+	content, _ := lastMessage["content"].([]any)
+	if len(content) == 0 {
+		t.Fatal("the last message carries no blocks")
+	}
+	lastBlock, _ := content[len(content)-1].(map[string]any)
+	if cache, _ := lastBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the last message carries no cache breakpoint: %v", lastBlock)
 	}
 	if sent["max_tokens"] != float64(32) {
 		t.Errorf("the output limit is %v, want the request's", sent["max_tokens"])

@@ -187,8 +187,8 @@ func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
 	}
 	request := anthropic.Request{
 		Model:     model(req, t.cfg.Model),
-		Messages:  messages,
-		System:    system,
+		Messages:  anthropic.WithCacheBreakpoint(messages),
+		System:    anthropic.SystemBlocks(system),
 		MaxTokens: maxTokens(req, info),
 		Stream:    true,
 	}
