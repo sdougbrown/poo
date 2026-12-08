@@ -26,6 +26,7 @@ const (
 	Cancel   Name = "/cancel"
 	Thinking Name = "/thinking"
 	BG       Name = "/bg"
+	Attach   Name = "/attach"
 )
 
 type Command struct {
@@ -45,6 +46,7 @@ var table = []Command{
 	{Name: Thinking, arg: "level", Help: "cycle or set the reasoning level (Shift+Tab cycles)", doors: both},
 	{Name: Cancel, Help: "stop the running turn (Esc)", doors: both},
 	{Name: BG, Help: "move the running call to a job", doors: both},
+	{Name: Attach, arg: "note", Help: "upload files through tssh", doors: TUI},
 	{Name: HelpList, Help: "show this list", doors: both, aliases: []string{"/h", "?"}},
 }
 

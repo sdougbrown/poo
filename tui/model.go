@@ -132,6 +132,7 @@ type model struct {
 	// a click expands a tool call: the terminal adapter's startup choice
 	// until the person toggles it.
 	mouse bool
+	drag  dragRouter
 }
 
 // newModel returns the interface over a session.
@@ -191,10 +192,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		return m, m.resize(msg.Width, msg.Height)
-	case tea.KeyPressMsg:
-		return m, m.key(msg)
-	case tea.PasteMsg:
-		return m, m.paste(msg)
+	case tea.KeyPressMsg, tea.PasteMsg, dragDeadline:
+		return m, m.routeDrag(msg)
 	case receiveResult:
 		if msg.err != nil {
 			m.fail(fmt.Sprintf("receive files: %v", msg.err))
@@ -524,6 +523,17 @@ func (m *model) local(action string) tea.Cmd {
 		m.editor.newline()
 	case "local.toggle_tool":
 		m.toggleTool(m.transcript.latestTool)
+	case "local.toggle_receive":
+		m.drag.enabled = !m.drag.enabled
+		state := "off"
+		if m.drag.enabled {
+			state = "on"
+		}
+		m.transcript.notice("experimental drag receive %s", state)
+		m.refreshViewport()
+		if !m.drag.enabled {
+			return m.replayDrag(m.drag.take())
+		}
 	case "local.toggle_mouse":
 		m.mouse = !m.mouse
 		if m.mouse {
