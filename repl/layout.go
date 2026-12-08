@@ -712,6 +712,14 @@ func (l *layout) takeEditor() {
 	if !l.active {
 		return
 	}
+	if _, _, changed := l.sizeChangedLocked(); changed {
+		// The geometry the frame stood on is stale: the rebuild the
+		// resize drives repaints the tail and the chrome, and an erase
+		// from the old rows would wipe transcript rows a grow moved
+		// into them.
+		l.chromeStale = true
+		return
+	}
 	top := l.promptTop()
 	rows := l.footer - footerChrome - l.pinned
 	var b strings.Builder
