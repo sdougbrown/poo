@@ -12,7 +12,7 @@ Most agent harnesses only move when a user types a prompt. `poo` can also run **
 A feed is a source that runs beside a session and emits messages into it. Feeds come in three forms:
 
 - **Command feeds** (declared in `feeds` manifests): long-lived processes started through the session's executor. Their stdout carries one JSON message per line.
-- **MCP resource feeds** (declared in `mcp.json`'s `poo` block): subscriptions to an MCP server's `resources/subscribe` URI. They drain updates into the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for server setup and relaunch behavior.
+- **MCP feeds** (declared in `mcp.json`'s `poo` block): resource subscriptions or Claude Channel notifications. Both use the same delivery and filter pipeline. See [MCP Servers](/capabilities/mcp-servers) for setup and relaunch behavior.
 - **[Timer feed](#timer-feed-timer)** (built into the core): an optional feed the model starts with `subscribe_feed`. It is driven by a cron expression or a Go duration instead of a process.
 
 Every feed input is delivered to the model as untrusted outside input wrapped in a `<feed>` XML element:

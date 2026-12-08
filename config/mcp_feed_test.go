@@ -168,6 +168,31 @@ func TestMCPFeedWakesAnIdleSession(t *testing.T) {
 	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "and a second one"))
 }
 
+func TestMCPChannelFeedDeliversStartupNotification(t *testing.T) {
+	server := filepath.Join(t.TempDir(), "channel")
+	if err := os.WriteFile(server, []byte(`#!/bin/sh
+while IFS= read -r line; do
+    id=$(printf '%s\n' "$line" | sed -n 's/.*"id":[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+    case "$line" in
+        *'"server/discover"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"not found"}}\n' "$id" ;;
+        *'"initialize"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"channel","version":"1"},"capabilities":{"experimental":{"claude/channel":{}}}}}\n' "$id"
+            printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":42}}' '{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":"build failed","meta":{"from":"not the server"}}}' ;;
+        *'"tools/list"'*)
+            printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32601,"message":"no tools"}}\n' "$id" ;;
+    esac
+done
+`), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := mcpFeedManifest(t, server, map[string]any{
+		"inbox": map[string]any{"channel": true, "on_idle": "wake"},
+	})
+	_, transport, _, _ := feedSession(t, path, pootest.Turn{Text: "ack"})
+	waitUntilFeedRead(t, transport, theFeedMessage("inbox", "build failed"))
+}
+
 // TestMCPResourceFeedHoldsAnIdleSession covers the other idle word: a
 // feed that says hold queues what it delivered and starts no run, so
 // the model is not woken for the message.

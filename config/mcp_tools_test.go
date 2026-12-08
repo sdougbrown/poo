@@ -439,6 +439,10 @@ func (h *listedSession) ResourceFeed(server, uri string) poo.FeedRunner {
 	return mcp.ResourceFeed(h.group, server, uri)
 }
 
+func (h *listedSession) ChannelFeed(server string) poo.FeedRunner {
+	return mcp.ChannelFeed(h.group, server)
+}
+
 // listedLauncher returns a launcher whose servers list the tools the test
 // names, so a test reads what a session offers without starting a process.
 func listedLauncher(tools map[string][]mcp.Tool) config.MCPLauncher {

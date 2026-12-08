@@ -1,0 +1,68 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	sdkjsonrpc "github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/feed"
+)
+
+const (
+	channelCapability = "claude/channel"
+	channelMethod     = "notifications/claude/channel"
+	channelBuffer     = 16
+)
+
+func advertisesChannel(caps *sdkmcp.ServerCapabilities) bool {
+	if caps == nil {
+		return false
+	}
+	_, ok := caps.Experimental[channelCapability]
+	return ok
+}
+
+func (c *serverConnection) Read(ctx context.Context) (sdkjsonrpc.Message, error) {
+	for {
+		msg, err := c.Connection.Read(ctx)
+		req, ok := msg.(*sdkjsonrpc.Request)
+		if err != nil || c.channel == nil || !ok || req.ID.IsValid() || req.Method != channelMethod {
+			return msg, err
+		}
+		// Unknown methods are rejected before the SDK calls receiving middleware.
+		var params struct{ Content string }
+		if json.Unmarshal(req.Params, &params) != nil || params.Content == "" || len(params.Content) > feed.MaxLineBytes {
+			continue
+		}
+		// A slow feed must not block MCP replies on the same connection.
+		select {
+		case c.channel <- params.Content:
+		default:
+		}
+	}
+}
+
+// ChannelFeed drains text notifications from the named server's current generation.
+func ChannelFeed(g *Group, server string) poo.FeedRunner {
+	return generationFeed(g, server, func(ctx context.Context, io poo.FeedIO, snap serverSnapshot) error {
+		if snap.gen.channel == nil {
+			return &poo.FeedFault{Code: poo.FeedFaultServer, Message: fmt.Sprintf("the mcp server %q has no channel feed enabled", server)}
+		}
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case text := <-snap.gen.channel:
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := io.Emit(server, text, nil, nil); err != nil {
+					return err
+				}
+			}
+		}
+	})
+}
