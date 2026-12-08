@@ -54,7 +54,7 @@ requestGateLoop:
 		// failure: the request gate restarts from its first step, so the pending
 		// candidates and the budget are checked again instead of the interrupt
 		// opening a request by itself.
-		forced, refusal := s.takeForcedCompaction(run)
+		forced, settle := s.takeForcedCompaction(run)
 		for s.opts.Compactor != nil && !compactionTried {
 			compactionTried = true
 			// A forced compaction skips the strategy's decision. The endpoint
@@ -73,10 +73,10 @@ requestGateLoop:
 			}
 			if errors.Is(err, errCompactionInterrupted) {
 				// An interrupt that ended the compaction does not spend the
-				// refusal's one compaction: the restarted pass takes it again
-				// and compacts.
+				// request-length refusal's one compaction: the restarted pass
+				// takes it again and compacts.
 				if forced {
-					s.rearmForcedCompaction(run, refusal)
+					s.rearmForcedCompaction(run, settle)
 					compactionTried = false
 				}
 				s.clearInterrupt(run)
@@ -91,10 +91,11 @@ requestGateLoop:
 				return requestGateResult{held: true}
 			}
 			if err != nil {
-				// A compaction the refusal asked for is the request's last
-				// chance: one that failed settles the run with the refusal.
+				// A compaction the request-length refusal asked for is the
+				// request's last chance: one that failed settles the run with
+				// that refusal's own candidate.
 				if forced {
-					return requestGateResult{candidates: []candidate{refusal}}
+					return requestGateResult{candidates: []candidate{settle}}
 				}
 				// The compactor failed. When the next request can still go
 				// out the run continues uncompacted; when it cannot, the run

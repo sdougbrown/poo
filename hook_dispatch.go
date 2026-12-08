@@ -329,11 +329,12 @@ func (s *Session) runAfterTurnFrom(run *runState, turn int, interrupted bool, fr
 
 // runBeforeSettle runs the BeforeSettle hooks in registration order.
 //
-// The hooks run when the model stopped on its own. A hook that returns
-// Continue sends the run back to the model, and the run's continuation
-// count decides how many of those it may take.
-func (s *Session) runBeforeSettle(run *runState, turn int, natural Reason) (SettleDecision, bool, error) {
-	return s.runBeforeSettleFrom(run, turn, natural, 0, false)
+// The hooks run when the response ended without a call the run could use: a
+// natural stop or a refusal. A hook that returns Continue sends the run back
+// to the model, and the run's continuation count decides how many of those it
+// may take.
+func (s *Session) runBeforeSettle(run *runState, turn int, settle Reason) (SettleDecision, bool, error) {
+	return s.runBeforeSettleFrom(run, turn, settle, 0, false)
 }
 
 // runBeforeSettleFrom runs the BeforeSettle hooks from the position a
@@ -342,7 +343,7 @@ func (s *Session) runBeforeSettle(run *runState, turn int, natural Reason) (Sett
 // The rules are the AfterTurn chain's: a hook the log cut short runs again
 // only when it declared itself safe to, and one that does not is noted and
 // skipped.
-func (s *Session) runBeforeSettleFrom(run *runState, turn int, natural Reason, from int, resumed bool) (SettleDecision, bool, error) {
+func (s *Session) runBeforeSettleFrom(run *runState, turn int, settle Reason, from int, resumed bool) (SettleDecision, bool, error) {
 	if len(s.opts.BeforeSettle) == 0 {
 		return SettleDecision{Accepted: true}, false, nil
 	}
@@ -368,7 +369,7 @@ func (s *Session) runBeforeSettleFrom(run *runState, turn int, natural Reason, f
 			return SettleDecision{}, false, nil
 		}
 		out, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
-			return h.BeforeSettle(s.hookContext(hctx, turn, false), natural)
+			return h.BeforeSettle(s.hookContext(hctx, turn, false), settle)
 		})
 		s.writeTurnHook(run, turn, "before_settle", "ended", i, false)
 		if out.interrupted {

@@ -51,7 +51,7 @@ Every settled run records a closed, typed `Reason` (defined in `reason.go`). `po
 | `13` | `context_exhausted` | Context window filled and could not be compacted further. |
 | `14` | `budget_exhausted` | Run exhausted `limits.max_tokens_per_run` or `limits.max_duration_s`. |
 | `15` | `invalid_turns` | Model produced unusable turns (for example, unparseable or missing tool calls) for the maximum consecutive turns allowed. |
-| `16` | `refusal` | The provider declined the request instead of answering it. The run did not produce an answer, and the same prompt is not retried. |
+| `16` | `refusal` | The provider declined the request instead of answering it. The run did not produce an answer, and the same prompt is not retried unless a `BeforeSettle` hook continues the run. |
 | `20` | `provider_error` | Provider request failed and could not be retried, or the retry budget was spent. |
 | `21` | `tool_fatal` | A tool returned a fatal error (`ErrFatal`), indicating an unusable environment. |
 | `22` | `hook_error` | An executable hook failed or missed its deadline. |

@@ -41,8 +41,8 @@ const (
 	// allows. It is a failure, not a natural stop.
 	ReasonInvalidTurns Reason = "invalid_turns"
 	// ReasonRefusal means the provider declined the request instead of
-	// answering it, as a safety classifier does. The run did not do the
-	// work, so it is not a natural stop, and the same prompt is not
+	// answering it. A safety classifier declines this way. The run did not
+	// do the work, so it is not a natural stop. The same prompt is not
 	// expected to succeed on a retry.
 	ReasonRefusal Reason = "refusal"
 	// ReasonFinished means the model called the finish tool with a

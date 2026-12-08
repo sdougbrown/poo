@@ -286,6 +286,7 @@ func TestValidateAcceptsEveryMatcher(t *testing.T) {
 		{"every turn", hook.PointAfterTurn, hook.Match{MinTurn: intOf(1), Interrupted: boolOf(true)}},
 		{"an end turn", hook.PointBeforeSettle, hook.Match{Reason: hook.ReasonEndTurn}},
 		{"a truncated settle", hook.PointBeforeSettle, hook.Match{Reason: hook.ReasonOutputTruncated}},
+		{"a refused settle", hook.PointBeforeSettle, hook.Match{Reason: hook.ReasonRefusal}},
 		{"a later settle", hook.PointBeforeSettle, hook.Match{MinTurn: intOf(3)}},
 	}
 	for _, test := range tests {

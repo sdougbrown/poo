@@ -688,9 +688,9 @@ func (s *Session) loop(run *runState) []candidate {
 			// does not count against the retry budget.
 			if s.interruptPending(&run.callOwner) {
 				// An interrupted request is not a request that went out, so
-				// the refusal the run was compacting for is over. A later
-				// refusal gets its own compaction.
-				s.clearRefusal(run)
+				// the request-length refusal the run was compacting for is
+				// over. A later one gets its own compaction.
+				s.clearForcedCompaction(run)
 				// The aborted request is still charged once before the
 				// interrupted turn's budget check.
 				if !s.accountInterruptedRequest(run, turn, resp) {
@@ -720,24 +720,24 @@ func (s *Session) loop(run *runState) []candidate {
 			if resp != nil && resp.usage != nil {
 				s.writeUsage(run, turn, resp.usage, resp.requestChars)
 			}
-			refusal := newCandidate(reason, detail)
+			settle := newCandidate(reason, detail)
 			// An endpoint that refused the prompt's own length is the
 			// authority on whether the next request fits. The run compacts
 			// once and sends the request again through the gate.
-			if s.compactForRefusal(run, err, resp, requestChars, refusal) {
+			if s.compactForContextLength(run, err, resp, requestChars, settle) {
 				// The refused turn ends the way every turn does: its end, the
 				// queues, the hooks and the stop conditions. A turn end that
-				// stops the run stops it here, and the refusal buys no
+				// stops the run stops it here, and the refused request buys no
 				// compaction.
 				_, cands, interrupted := s.turnEndSteps(run, turn, turnNote{})
 				if interrupted {
-					// The interrupt ended the turn's steps, not the refusal:
-					// the gate compacts for it, and the resend carries the
-					// interrupt's message.
+					// The interrupt ended the turn's steps, not the refused
+					// request: the gate compacts for it, and the resend
+					// carries the interrupt's message.
 					continue
 				}
 				if len(cands) > 0 {
-					s.clearRefusal(run)
+					s.clearForcedCompaction(run)
 					return cands
 				}
 				continue
@@ -753,7 +753,7 @@ func (s *Session) loop(run *runState) []candidate {
 				}
 				return []candidate{newCandidate(ReasonCancelled, cancelDetail(run.ctx.Err()))}
 			} else if retry {
-				s.clearRefusal(run)
+				s.clearForcedCompaction(run)
 				_, cands, interrupted := s.turnEndSteps(run, turn, turnNote{continued: true})
 				if interrupted {
 					continue
@@ -763,12 +763,12 @@ func (s *Session) loop(run *runState) []candidate {
 				}
 				continue
 			}
-			return []candidate{refusal}
+			return []candidate{settle}
 		}
 
-		// A request that went out ends the refusal before it: a later
-		// refusal gets the one forced compaction of its own.
-		s.clearRefusal(run)
+		// A request that went out ends the request-length refusal before it:
+		// a later one gets the one forced compaction of its own.
+		s.clearForcedCompaction(run)
 		s.resetInterruptedStreams(run)
 
 		// The model's response is part of the history whether or not
@@ -969,18 +969,18 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 	// the truncated reason. A refusal is not a natural stop: the endpoint
 	// declined the request, so the run records why instead of reporting
 	// an answer it never got.
-	natural := ReasonEndTurn
-	naturalDetail := SettleDetail{Source: string(natural)}
+	settle := ReasonEndTurn
+	settleDetail := SettleDetail{Source: string(settle)}
 	switch {
 	case resp.finish == FinishRefusal:
-		natural = ReasonRefusal
-		naturalDetail = SettleDetail{
-			Source: string(natural),
+		settle = ReasonRefusal
+		settleDetail = SettleDetail{
+			Source: string(settle),
 			Text:   "the provider declined the request; the run produced no answer",
 		}
 	case resp.truncated():
-		natural = ReasonOutputTruncated
-		naturalDetail = resp.truncation
+		settle = ReasonOutputTruncated
+		settleDetail = resp.truncation
 	}
 
 	// A job started by this run that is still running holds the run
@@ -995,7 +995,7 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 		}
 	}
 
-	decision, continued, err := s.runBeforeSettle(run, turn, natural)
+	decision, continued, err := s.runBeforeSettle(run, turn, settle)
 	if s.interruptPending(&run.callOwner) {
 		// An interrupt that arrived during the settle hooks discards
 		// their decisions, and that is not a hook error. There is no
@@ -1033,7 +1033,7 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 	case continued:
 		return turnOutcome{}
 	default:
-		return turnOutcome{candidates: []candidate{newCandidate(natural, naturalDetail)}}
+		return turnOutcome{candidates: []candidate{newCandidate(settle, settleDetail)}}
 	}
 }
 
@@ -1559,9 +1559,9 @@ func (s *Session) request(run *runState, turn int) (*response, Rendered, int, er
 	return res.resp, res.rendered, res.requestChars, res.err
 }
 
-// compactForRefusal asks the next-request gate to compact once for a request
-// the endpoint refused for its context length, and reports whether the run
-// goes on.
+// compactForContextLength asks the next-request gate to compact once for a
+// request the endpoint refused for its context length, and reports whether the
+// run goes on.
 //
 // A smaller max_tokens cannot shrink a prompt, so a compaction is the only
 // thing that can make the refused request fit. The endpoint's own count of the
@@ -1570,14 +1570,14 @@ func (s *Session) request(run *runState, turn int) (*response, Rendered, int, er
 //
 // A refused request gets one forced compaction. A run with no compactor, a run
 // that is winding down and a run with an interrupt pending settle the way the
-// refusal always did. They are ending, or already had their say.
-func (s *Session) compactForRefusal(run *runState, err error, resp *response, requestChars int, refusal candidate) bool {
+// request-length refusal always did. They are ending, or already had their say.
+func (s *Session) compactForContextLength(run *runState, err error, resp *response, requestChars int, settle candidate) bool {
 	var perr *ProviderError
 	if !errors.As(err, &perr) || perr.Kind != ProviderKindContextLength {
 		return false
 	}
-	// A refusal that carried part of an answer is not a request the run may
-	// send again: the model already read what it said.
+	// A refused request that carried part of an answer is not a request the
+	// run may send again: the model already read what it said.
 	if resp != nil && (len(resp.content) > 0 || len(resp.calls) > 0) {
 		return false
 	}
@@ -1585,11 +1585,11 @@ func (s *Session) compactForRefusal(run *runState, err error, resp *response, re
 		return false
 	}
 	s.mu.Lock()
-	forced := run.refusalForced
-	run.refusalForced = true
+	forced := run.compactionForced
+	run.compactionForced = true
 	if !forced {
 		run.forceCompaction = true
-		run.refusal = &refusal
+		run.compactionCandidate = &settle
 	}
 	s.mu.Unlock()
 	if forced {
@@ -1601,39 +1601,39 @@ func (s *Session) compactForRefusal(run *runState, err error, resp *response, re
 	return true
 }
 
-// clearRefusal forgets the refusal the run compacted for, so a later refusal
-// gets the one forced compaction of its own.
-func (s *Session) clearRefusal(run *runState) {
+// clearForcedCompaction forgets the request-length refusal the run compacted
+// for, so a later one gets the one forced compaction of its own.
+func (s *Session) clearForcedCompaction(run *runState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	run.refusalForced = false
-	run.refusal = nil
+	run.compactionForced = false
+	run.compactionCandidate = nil
 	run.forceCompaction = false
 }
 
 // takeForcedCompaction returns the compaction a refused request asked for,
-// with the settle candidate the refusal produced, and consumes both: one
-// refusal buys one compaction.
+// with the settle candidate that refusal produced, and consumes both: one
+// request-length refusal buys one compaction.
 func (s *Session) takeForcedCompaction(run *runState) (bool, candidate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	refusal := run.refusal
-	forced := run.forceCompaction && refusal != nil
+	settle := run.compactionCandidate
+	forced := run.forceCompaction && settle != nil
 	run.forceCompaction = false
-	run.refusal = nil
+	run.compactionCandidate = nil
 	if !forced {
 		return false, candidate{}
 	}
-	return true, *refusal
+	return true, *settle
 }
 
 // rearmForcedCompaction gives a refused request its forced compaction back
 // after an interrupt ended it, so the restarted gate compacts again.
-func (s *Session) rearmForcedCompaction(run *runState, refusal candidate) {
+func (s *Session) rearmForcedCompaction(run *runState, settle candidate) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	run.forceCompaction = true
-	run.refusal = &refusal
+	run.compactionCandidate = &settle
 }
 
 // resendLimit decides whether a rejected request is worth one more attempt
