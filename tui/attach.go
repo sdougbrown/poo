@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/internal/sanitize"
 )
 
 // attachmentsDir is where a pasted file lands, under the session's working
@@ -163,7 +164,7 @@ func createUnique(dir, name string) (*os.File, error) {
 	}
 }
 
-// attachedLabel is what the draft, the transcript and the model read for a
+// attachedLabel is what the transcript and the model read for a
 // landed file: that the person pasted it, and where it now is.
 func attachedLabel(path string) string {
 	return fmt.Sprintf("[Pasted file: %s]", path)
@@ -195,11 +196,11 @@ func (m *model) attached(msg attachmentMsg) {
 	case msg.text != "":
 		// The candidate named no file here: the paste was text all
 		// along, and the chip dissolves back into it.
-		m.editor.settle(msg.id, msg.text)
+		m.editor.settle(msg.id, "", msg.text)
 	case msg.err != nil:
-		m.editor.settle(msg.id, "")
+		m.editor.settle(msg.id, "", "")
 		m.fail(fmt.Sprintf("the pasted file was not attached, so the draft keeps its path as text: %v", msg.err))
 	default:
-		m.editor.settle(msg.id, attachedLabel(msg.path))
+		m.editor.settle(msg.id, "["+sanitize.Line(filepath.Base(msg.path))+"]", attachedLabel(msg.path))
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/footer"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -201,7 +202,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		var cmds []tea.Cmd
 		for _, file := range msg.files {
-			id, cmd := m.editor.attach(filepath.Base(file.path), file.path)
+			id, cmd := m.editor.attach(sanitize.Line(filepath.Base(file.path)), file.path)
 			file.id = id
 			m.attached(file)
 			cmds = append(cmds, cmd)

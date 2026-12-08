@@ -33,7 +33,8 @@ type editor struct {
 	complete completion
 	// mention is the style that marks a skill's name in the draft: the
 	// theme's accent, underlined.
-	mention ansi.Style
+	mention   ansi.Style
+	reference ansi.Style
 }
 
 // newEditor returns an empty editor.
@@ -67,6 +68,10 @@ func (e *editor) setTheme(theme protocol.Theme) {
 	styles.Focused.Prompt = tokenStyle(theme.Tokens, "accent")
 	e.area.SetStyles(styles)
 	e.mention = ansi.NewStyle().Underline(true)
+	e.reference = ansi.NewStyle()
+	if value, ok := tokenColor(theme.Tokens, "muted"); ok {
+		e.reference = e.reference.ForegroundColor(lipgloss.Color(value))
+	}
 	if value, ok := tokenColor(theme.Tokens, "accent"); ok {
 		e.mention = e.mention.ForegroundColor(lipgloss.Color(value))
 	}
@@ -164,7 +169,7 @@ func (e *editor) reset() {
 // rule the session reads.
 func (e *editor) view(skills []string) string {
 	view := e.area.View()
-	if len(skills) == 0 || e.area.Value() == "" {
+	if (len(skills) == 0 && len(e.pastes) == 0) || e.area.Value() == "" {
 		return view
 	}
 	rows := strings.Split(view, "\n")
@@ -183,9 +188,7 @@ func (e *editor) view(skills []string) string {
 		drawn.WriteByte('\n')
 	}
 	spans := mention.Find(drawn.String(), skills)
-	if len(spans) == 0 {
-		return view
-	}
+
 	for i, row := range rows {
 		end := starts[i] + len(ansi.Strip(row)) - prompts[i]
 		var marks [][2]int
@@ -197,6 +200,20 @@ func (e *editor) view(skills []string) string {
 		}
 		if len(marks) > 0 {
 			rows[i] = markRow(row, marks, e.mention)
+		}
+		plain := ansi.Strip(row)
+		marks = marks[:0]
+		for _, p := range e.pastes {
+			if p.reference == "" {
+				continue
+			}
+			if at := strings.Index(plain[prompts[i]:], p.reference); at >= 0 {
+				at += prompts[i]
+				marks = append(marks, [2]int{at, at + len(p.reference)})
+			}
+		}
+		if len(marks) > 0 {
+			rows[i] = markRow(rows[i], marks, e.reference)
 		}
 	}
 	return strings.Join(rows, "\n")

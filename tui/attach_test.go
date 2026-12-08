@@ -115,7 +115,7 @@ func TestAPasteThatNamesAFileAttachesIt(t *testing.T) {
 			if strings.Contains(frame, "[Attaching") {
 				t.Errorf("the paste %q left a chip attaching:\n%s", c.paste, frame)
 			}
-			landed := strings.Contains(frame, "[Pasted file: attachments/")
+			landed := strings.Contains(frame, "[my shot.png]")
 			if landed != c.attaches {
 				t.Errorf("the paste %q attached=%v, want %v:\n%s", c.paste, landed, c.attaches, frame)
 			}
@@ -158,7 +158,7 @@ func TestAttachmentsLandAndThePromptPointsAtThem(t *testing.T) {
 	feed(m, landing(t, landSecond))
 	feed(m, landing(t, landFirst))
 	want := "compare [Pasted file: attachments/shot-1.png] with [Pasted file: attachments/shot.png]"
-	if frame := screenText(m); !strings.Contains(frame, want) {
+	if frame := screenText(m); !strings.Contains(frame, "compare [shot-1.png] with [shot.png]") {
 		t.Fatalf("the draft does not show where each file landed:\n%s", frame)
 	}
 	for name, content := range map[string]string{"shot.png": "second", "shot-1.png": "first"} {
@@ -186,7 +186,7 @@ func TestAFileInTheWorkingDirectoryIsNotCopied(t *testing.T) {
 	notes := writeFile(t, filepath.Join(work, "docs", "notes.txt"), "notes")
 	m, _ := openAttachModel(t, work)
 	feed(m, landing(t, feed(m, tea.PasteMsg{Content: notes})))
-	if frame := screenText(m); !strings.Contains(frame, "[Pasted file: "+filepath.Join("docs", "notes.txt")+"]") {
+	if frame := screenText(m); !strings.Contains(frame, "[notes.txt]") {
 		t.Fatalf("the draft does not point at the file where it is:\n%s", frame)
 	}
 	if _, err := os.Stat(filepath.Join(work, attachmentsDir)); !os.IsNotExist(err) {
@@ -237,7 +237,7 @@ func TestAPastedFileAttachesAgainstTheViewHost(t *testing.T) {
 	l := openHostLoop(t, &hostFactory{}, work, 100, 30)
 	report := writeFile(t, filepath.Join(t.TempDir(), "report.txt"), "report")
 	l.do(feed(l.m, tea.PasteMsg{Content: "file://" + report}))
-	l.until("[Pasted file: attachments/report.txt]")
+	l.until("[report.txt]")
 	if got, err := os.ReadFile(filepath.Join(work, attachmentsDir, "report.txt")); err != nil || string(got) != "report" {
 		t.Fatalf("the file did not land in the working directory: %q (%v)", got, err)
 	}
@@ -258,4 +258,21 @@ func expand(cmd tea.Cmd) []tea.Cmd {
 		return flat
 	}
 	return []tea.Cmd{func() tea.Msg { return msg }}
+}
+
+func TestAttachmentReferenceDeletesAsAChunk(t *testing.T) {
+	m, _ := openAttachModel(t, t.TempDir())
+	typeText(t, m, "keep ")
+	id, _ := m.editor.attach("name.pdf", "/name.pdf")
+	feed(m, attachmentMsg{id: id, path: "attachments/name.pdf"})
+	if got := screenText(m); !strings.Contains(got, "keep [name.pdf]") {
+		t.Fatalf("no display reference: %q", got)
+	}
+	if got := m.editor.text(); got != "keep [Pasted file: attachments/name.pdf]" {
+		t.Fatalf("submit text = %q", got)
+	}
+	feed(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got := m.editor.text(); got != "keep " {
+		t.Fatalf("delete left %q", got)
+	}
 }
