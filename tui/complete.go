@@ -216,7 +216,10 @@ func (m *model) completionLines() []protocol.Line {
 		}
 		usage := entry.usage + strings.Repeat(" ", column-ansi.StringWidth(entry.usage))
 		lines = append(lines, protocol.Line{Segments: []protocol.Segment{
-			{Text: marker + usage + "  ", Fg: tone},
+			// The name is what a row completes to, so it outlives the
+			// description when the row is wider than the terminal: the
+			// renderer drops the lowest-priority segment first.
+			{Text: marker + usage + "  ", Fg: tone, Priority: 1},
 			{Text: entry.help, Fg: protocol.ColorToken("muted")},
 		}})
 	}
