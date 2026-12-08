@@ -42,7 +42,8 @@ type adapter struct {
 	tmux bool
 	// ssh says $SSH_CONNECTION is set: a file dragged in from the machine
 	// the person sits at is not on this one.
-	ssh bool
+	ssh         bool
+	interactive bool
 	// mouse says the interface starts capturing the mouse: --mouse, on
 	// unless the line turns it off. The person toggles it from there.
 	mouse bool

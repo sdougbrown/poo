@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -194,6 +195,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case tea.PasteMsg:
 		return m, m.paste(msg)
+	case receiveResult:
+		if msg.err != nil {
+			m.fail(fmt.Sprintf("receive files: %v", msg.err))
+			return m, nil
+		}
+		var cmds []tea.Cmd
+		for _, file := range msg.files {
+			id, cmd := m.editor.attach(filepath.Base(file.path), file.path)
+			file.id = id
+			m.attached(file)
+			cmds = append(cmds, cmd)
+		}
+		return m, tea.Batch(cmds...)
 	case attachmentMsg:
 		m.attached(msg)
 		return m, nil

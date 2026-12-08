@@ -28,6 +28,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	termpkg "github.com/sdougbrown/poo/internal/term"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -82,6 +83,7 @@ func Run(opts Options) int {
 	// eat typed keys or query answers.
 	sess, err := open(ctx, opts)
 	term := <-probed
+	term.interactive = termpkg.IsTerminal(in) && termpkg.IsTerminal(out)
 	if err != nil {
 		fmt.Fprintf(out, "poo tui: %v\n", err)
 		return 1

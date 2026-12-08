@@ -100,14 +100,8 @@ func land(workingDir, source string) (string, error) {
 	if rel, err := filepath.Rel(workingDir, source); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return rel, nil
 	}
-	dir := filepath.Join(workingDir, attachmentsDir)
-	if err := os.Mkdir(dir, fileio.DirMode); err == nil {
-		// A directory the interface made ignores itself, so the copies never
-		// show in the repository's status or reach a commit.
-		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), fileio.FileMode); err != nil {
-			return "", err
-		}
-	} else if !errors.Is(err, fs.ErrExist) {
+	dir, err := ensureAttachments(workingDir)
+	if err != nil {
 		return "", err
 	}
 	in, err := os.Open(source)
@@ -129,6 +123,27 @@ func land(workingDir, source string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(attachmentsDir, filepath.Base(out.Name())), nil
+}
+
+func ensureAttachments(workingDir string) (string, error) {
+	dir := filepath.Join(workingDir, attachmentsDir)
+	if err := os.Mkdir(dir, fileio.DirMode); err == nil {
+		// A directory the interface made ignores itself, so the copies never
+		// show in the repository's status or reach a commit.
+		if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), fileio.FileMode); err != nil {
+			return "", err
+		}
+	} else if !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("not an attachment directory: %s", dir)
+	}
+	return dir, nil
 }
 
 // createUnique creates a new file in dir named name, or name with -1, -2 and
