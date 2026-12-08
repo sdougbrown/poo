@@ -25,7 +25,7 @@ When stdin and stdout are both terminals, the REPL pins the input editor and sta
 
 ## Input Editing and Keybindings
 
-At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert`) and persists input history in `<user-cache-dir>/poo/repl-history-v2`. A pasted file path stays text: only the [fullscreen TUI](/getting-started/tui#pasted-files) attaches pasted files.
+At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert`) and persists input history in `<user-cache-dir>/poo/repl-history-v2`. A pasted file path stays text: only the [fullscreen TUI](/getting-started/tui#pasted-files) attaches pasted files or [uploads through tssh](/getting-started/tui#upload-through-tssh).
 
 ### Control Keys and Bash Chords
 
