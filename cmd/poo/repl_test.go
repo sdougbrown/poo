@@ -697,3 +697,83 @@ roles:
 		})
 	}
 }
+
+// TestEachDoorNamesItsOwnProfile covers the two interactive doors' profile
+// words: a door's own key wins, interactive_profile covers both doors, and
+// one door's key never reaches the other.
+func TestEachDoorNamesItsOwnProfile(t *testing.T) {
+	cases := []struct {
+		name    string
+		door    door
+		keys    string
+		wantArg string
+	}{
+		{
+			name:    "interactive_profile names the repl's profile",
+			door:    doorRepl,
+			keys:    "interactive_profile: search\n",
+			wantArg: "--profile=search",
+		}, {
+			name:    "interactive_profile names the tui's profile",
+			door:    doorTUI,
+			keys:    "interactive_profile: search\n",
+			wantArg: "--profile=search",
+		}, {
+			name:    "repl_profile wins over interactive_profile in the repl",
+			door:    doorRepl,
+			keys:    "interactive_profile: search\nrepl_profile: base\n",
+			wantArg: "--profile=base",
+		}, {
+			name:    "tui_profile wins over interactive_profile in the tui",
+			door:    doorTUI,
+			keys:    "interactive_profile: search\ntui_profile: base\n",
+			wantArg: "--profile=base",
+		}, {
+			name:    "repl_profile does not reach the tui",
+			door:    doorTUI,
+			keys:    "repl_profile: search\n",
+			wantArg: "",
+		}, {
+			name:    "tui_profile does not reach the repl",
+			door:    doorRepl,
+			keys:    "tui_profile: search\n",
+			wantArg: "",
+		}, {
+			name:    "an empty door key falls back to interactive_profile",
+			door:    doorTUI,
+			keys:    "interactive_profile: search\ntui_profile: \"\"\n",
+			wantArg: "--profile=search",
+		}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "settings.yaml")
+			body := "version: 1\nprofile: code\n" + tc.keys
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			argv := []string{string(tc.door), "--settings", path, "--working-dir", t.TempDir()}
+			inv, err := clicontract.Parse(pooApp(io.Discard), argv)
+			if err != nil {
+				t.Fatalf("parsing the door's flags: %v", err)
+			}
+			o := replOptions{door: tc.door}
+			o.bind(inv)
+			loaded, err := config.Load(path)
+			if err != nil {
+				t.Fatalf("loading the settings: %v", err)
+			}
+			var got []string
+			for _, arg := range o.serverArgs(inv, loaded) {
+				if strings.HasPrefix(arg, "--profile=") {
+					got = append(got, arg)
+				}
+			}
+			switch {
+			case tc.wantArg == "" && len(got) != 0:
+				t.Errorf("the server argv spells %v, want no profile word", got)
+			case tc.wantArg != "" && (len(got) != 1 || got[0] != tc.wantArg):
+				t.Errorf("the server argv spells %v, want %s", got, tc.wantArg)
+			}
+		})
+	}
+}

@@ -12,6 +12,8 @@
     "profiles_files": { "isEmpty": "array" },
     "hooks_files": { "isEmpty": "array" },
     "repl_profile": { "isEmpty": "string" },
+    "interactive_profile": { "isEmpty": "string" },
+    "tui_profile": { "isEmpty": "string" },
     "roles.chat": { "isEmpty": "string" },
     "roles.decider": { "isEmpty": "string" },
     "decider.timeout_ms": { "isEmpty": "number" },

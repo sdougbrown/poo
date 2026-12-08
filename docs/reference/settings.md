@@ -25,12 +25,16 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for profile inheritance and layering details.
 
-### `profile` & `repl_profile`
+### `profile` and the interactive profiles
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `profile` | `string` | Binary's default profile | Profile name used when building a session (`run`, `serve`, etc.). |
-| `repl_profile` | `string` | Falls back to `profile` / binary default | Profile used by the interactive REPL for new conversations when no flag overrides it. Reopened sessions keep the profile recorded in their log. |
+| `interactive_profile` | `string` | Falls back to `profile` / binary default | Profile used by both the REPL and the TUI for new conversations when no flag or interface-specific key overrides it. |
+| `repl_profile` | `string` | Falls back to `interactive_profile` | Profile used by the REPL only. It wins over `interactive_profile` in the REPL and does not apply to the TUI. |
+| `tui_profile` | `string` | Falls back to `interactive_profile` | Profile used by the TUI only. It wins over `interactive_profile` in the TUI and does not apply to the REPL. |
+
+A `--profile` flag wins over all three keys. An empty value counts as unset. Reopened sessions keep the profile recorded in their log.
 
 ### `profiles_files`
 
@@ -64,7 +68,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 
 ```yaml
 profile: reviewer
-repl_profile: code
+interactive_profile: code
 profiles_files:
   - ./team-profiles.yaml
 

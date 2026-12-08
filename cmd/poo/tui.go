@@ -67,7 +67,7 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 	if inv.Bools["doctor"] {
 		return exit{runDoctor(tui.Options{Mouse: mouseCapture(inv)})}
 	}
-	var o replOptions
+	o := replOptions{door: doorTUI}
 	o.bind(inv)
 	session, code, ok := o.resolve(inv, "poo tui", stderr)
 	if !ok {

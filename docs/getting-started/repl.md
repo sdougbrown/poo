@@ -19,7 +19,7 @@ poo repl --profile code --working-dir ./my-repo
 
 Running bare `poo` launches the interface configured by `ui` in settings (defaulting to `repl`). If no settings file exists yet, bare `poo` runs an interactive setup flow in the terminal to configure a sign-in and chat model.
 
-To use a different default profile in interactive sessions than in headless `poo run` / `poo serve` invocations, set `repl_profile` in your settings file.
+To use a different default profile in interactive sessions than in headless `poo run` / `poo serve` invocations, set `interactive_profile` in your settings file. `repl_profile` overrides it for the REPL alone. See [interactive profiles](/configuration/profiles-and-prompts#interactive-profiles-interactive-profile-repl-profile-tui-profile).
 
 When stdin and stdout are both terminals, the REPL pins the input editor and statusline to the bottom. The transcript scrolls above them. When piped, it falls back to plain line-oriented I/O.
 

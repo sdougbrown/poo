@@ -9,6 +9,8 @@ description: Using poo tui — the fullscreen transcript, editor, jobs panel, ov
 
 Set `ui: tui` in your settings file to make a bare `poo` launch it. The `-c` and `--resume` shortcuts follow the same setting. The `tui` subcommand always launches it, whatever the settings say.
 
+A new conversation runs under `tui_profile`, then `interactive_profile`, then `profile`. See [interactive profiles](/configuration/profiles-and-prompts#interactive-profiles-interactive-profile-repl-profile-tui-profile).
+
 ```bash
 poo tui
 poo tui --profile code --working-dir ./my-repo

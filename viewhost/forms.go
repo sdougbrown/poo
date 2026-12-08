@@ -105,6 +105,8 @@ var unmaskedText = []string{
 	"ui",
 	"profile",
 	"repl_profile",
+	"interactive_profile",
+	"tui_profile",
 	"roles.chat",
 	"roles.decider",
 	"roles.compaction",
