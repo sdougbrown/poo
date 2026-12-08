@@ -534,8 +534,10 @@ func (m *machine) start() error {
 	m.sessionID = session.SessionID
 	// The shared footer renders the live state: the model row, the
 	// reasoning and the context's fill are the snapshot's to answer,
-	// where the repl's own status fields stood.
-	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir)
+	// where the repl's own status fields stood. A server that does not
+	// serve live state — a documented configuration — rides the session
+	// answer's model row instead, and pulls stop for it.
+	l, err := newLive(m.ctx, m.conn, m.sessionID, m.opts.WorkingDir, info.Capabilities.LiveState, session.Models.Chat)
 	if err != nil {
 		return err
 	}

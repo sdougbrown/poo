@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/footer"
@@ -26,7 +27,14 @@ type live struct {
 	mu sync.Mutex
 	// state is the last assembled state.
 	state client.State
+	// noLiveState says the server does not serve live state: the pulls
+	// stop, and the model row rides the session answer.
+	noLiveState bool
 }
+
+// gitTimeout bounds one repository read, the way the view host bounds
+// its own: a git that hangs cannot hold the repl's start open.
+const gitTimeout = 2 * time.Second
 
 // newLive pulls the session's first snapshot and assembles the state.
 //
@@ -34,16 +42,38 @@ type live struct {
 // hostless mode: the footer's place line names the branch, and the
 // repl is the surface the branch has always shown. The context limit
 // rides the snapshot's model row, so no catalog read feeds the line.
-func newLive(ctx context.Context, conn *client.Conn, session string, dir string) (*live, error) {
-	l := &live{}
-	state, err := conn.LiveState(ctx, session)
-	if err != nil && !errors.Is(err, client.ErrNoNewState) {
-		return nil, err
+func newLive(ctx context.Context, conn *client.Conn, session string, dir string, serveLiveState bool, chatModel string) (*live, error) {
+	l := &live{noLiveState: !serveLiveState}
+	if serveLiveState {
+		state, err := conn.LiveState(ctx, session)
+		if err != nil {
+			// A server that announced live state but did not open the
+			// session for it, or refused the method, leaves the row to
+			// the session answer's model: the start does not fail for
+			// a capability the rest of the session works without.
+			if errors.Is(err, client.ErrNoOpening) || isMethodNotFound(err) {
+				l.noLiveState = true
+			} else {
+				return nil, err
+			}
+		} else {
+			l.state = client.State{LiveState: state}
+		}
 	}
-	l.state = client.State{LiveState: state}
+	if chatModel != "" {
+		l.state.Model.Chat = chatModel
+	}
 	l.state.Session.WorkingDir = dir
-	l.applyGit(ctx, dir)
+	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	l.applyGit(gitCtx, dir)
 	return l, nil
+}
+
+// isMethodNotFound says a refusal is the wire's unknown-method answer.
+func isMethodNotFound(err error) bool {
+	var refusal *protocol.Error
+	return errors.As(err, &refusal) && refusal.Code == protocol.CodeMethodNotFound
 }
 
 // execGit runs git the plain way: the repl reads the terminal's own
@@ -85,8 +115,19 @@ func (l *live) apply(state protocol.LiveState) {
 // answer's zero snapshot must not fold over the held state, or the row
 // loses the model, the level and the fill until the next real change.
 func (l *live) pull(ctx context.Context, conn *client.Conn, session string) {
+	l.mu.Lock()
+	skip := l.noLiveState
+	l.mu.Unlock()
+	if skip {
+		return
+	}
 	state, err := conn.LiveState(ctx, session)
 	if err != nil {
+		if errors.Is(err, client.ErrNoOpening) || isMethodNotFound(err) {
+			l.mu.Lock()
+			l.noLiveState = true
+			l.mu.Unlock()
+		}
 		return
 	}
 	l.apply(state)

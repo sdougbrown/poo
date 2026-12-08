@@ -49,6 +49,10 @@ var (
 	// ErrEventBacklog means the client stopped reading the server's
 	// events and dropped the connection itself.
 	ErrEventBacklog = errors.New("the session fell behind the server's events")
+	// ErrNoOpening says the connection never opened the session a pull
+	// or call was for: a server that does not serve live state never
+	// registers the session the create or load opened.
+	ErrNoOpening = errors.New("the connection did not open this session")
 	// ErrNoNewState says a live-state pull found nothing newer than the
 	// revision the connection already applied. A caller pulls on every
 	// wake, so the wake that covered a revision the caller has seen ends
@@ -546,9 +550,7 @@ func (c *Conn) LiveReady() <-chan string {
 	return c.live.wake.ready
 }
 
-// errNoOpening says the connection never opened the session it was asked
-// about, so it holds no opening to judge a revision against.
-var errNoOpening = errors.New("the connection did not open this session")
+var errNoOpening = ErrNoOpening
 
 // live is the connection's live-state bookkeeping.
 //

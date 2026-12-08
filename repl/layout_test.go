@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+
 	"github.com/chubin/vt10x"
+	"github.com/sdougbrown/poo/client"
 )
 
 // showPrompt draws the prompt the way the editor does: its own row,
@@ -237,11 +239,18 @@ func TestTheFooterGrowsForAWrappedDraftAndShrinksBack(t *testing.T) {
 func TestAStatuslineWiderThanTheScreenClipsToTheRow(t *testing.T) {
 	vt := vt10x.New(vt10x.WithSize(12, 12))
 	l := aLayout(t, vt, 12, 12)
-	// The payload is the real dim-wrapped shape the statusline paints:
-	// the clip must not leave the terminal styling unbalanced.
-	sep := ansiDim + " │ " + ansiReset
-	line := ansiDim + "⌂ a-really-long-folder-name" + sep + "↑12k" + sep + "ctx 12k/262k" + ansiReset
-	l.setStatus(line)
+	// The payload rides the real producer — the row the statusline
+	// paints, from the state's own segments — so a shape regression in
+	// the line itself fails here: the clip must not leave the terminal
+	// styling unbalanced.
+	lv := &live{}
+	lv.state.Session.WorkingDir = "a-really-long-folder-name"
+	lv.state.ApplyGit(client.Git{Branch: "a-really-long-branch-name"})
+	lv.state.Model.Chat = "a-really-long-model-name"
+	tokens := 12300
+	lv.state.Context.Limit = 262144
+	lv.state.Context.InputTokens = &tokens
+	l.setStatus(lv.line())
 	l.ensure(1)
 
 	rows := screenRows(vt)

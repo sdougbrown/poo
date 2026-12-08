@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -331,6 +332,38 @@ func TestUsageUpdatesTheStatus(t *testing.T) {
 	m.event(protocol.Event{Type: "usage"}, "r1", &runState{})
 	if line := strings.Join(screenRows(vt), "\n"); !strings.Contains(line, "ctx 12k/262k") {
 		t.Fatalf("the usage event left the row without the context fill:\n%s", line)
+	}
+}
+
+// TestTheGitReadFoldsTheRealRepository covers the repository read
+// against real git: the shared reader's one status call produces the
+// facts the statusline renders, and a detached head names itself by its
+// commit — the contract a fake runner cannot pin, since the argv and
+// the porcelain it feeds the parser are the drift a real git exposes.
+func TestTheGitReadFoldsTheRealRepository(t *testing.T) {
+	dir := t.TempDir()
+	git := func(argv ...string) {
+		out, err := exec.Command("git", append([]string{"-C", dir}, argv...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", argv, err, out)
+		}
+	}
+	git("init", "-b", "main")
+	l := &live{}
+	l.applyGit(context.Background(), dir)
+	if l.state.Git == nil || l.state.Git.Branch != "main" {
+		t.Errorf("an unborn repository read as %+v, want the main branch", l.state.Git)
+	}
+	git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "--allow-empty", "-m", "one")
+	git("checkout", "--detach", "HEAD")
+	l2 := &live{}
+	l2.applyGit(context.Background(), dir)
+	if l2.state.Git == nil || l2.state.Git.Branch == "" || l2.state.Git.Branch == "main" {
+		t.Errorf("a detached head read as %+v, want the commit's short hash", l2.state.Git)
+	}
+	l2.state.Model.Chat = "gemma4"
+	if line := l2.line(); !strings.Contains(line, l2.state.Git.Branch) || !strings.Contains(line, "gemma4") {
+		t.Errorf("the statusline does not name the branch and the model: %s", line)
 	}
 }
 
