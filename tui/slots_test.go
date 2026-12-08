@@ -82,6 +82,27 @@ func TestAPowerlineJoinsItsBlocks(t *testing.T) {
 	}
 }
 
+// TestARightAlignedPowerlinePointsLeft covers the mirror: a right-aligned
+// line opens on an arrow in its first block's color and joins its blocks
+// with arrows pointing left, so the line meets the edge it is aligned to.
+func TestARightAlignedPowerlinePointsLeft(t *testing.T) {
+	renderer := newSlotRenderer()
+	renderer.width = 10
+	slot := protocol.Slot{Lines: []protocol.Line{{Style: "powerline", Align: "right", Segments: []protocol.Segment{
+		{Text: " a ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("lifted")},
+		{Text: " b ", Fg: protocol.ColorToken("ink"), Bg: protocol.ColorToken("green")},
+	}}}}
+	got := renderer.slot(slot)[0]
+	const want = "  " +
+		"\x1b[38;5;246m" + powerlineTransitionLeft + "\x1b[m" +
+		"\x1b[38;5;235;48;5;246m a \x1b[m" +
+		"\x1b[38;5;71;48;5;246m" + powerlineTransitionLeft + "\x1b[m" +
+		"\x1b[38;5;235;48;5;71m b \x1b[m"
+	if got != want {
+		t.Errorf("the powerline renders\n%q\nwant\n%q", got, want)
+	}
+}
+
 // TestTheLineDropsTheLowestPrioritySegment covers the fit: when the blocks
 // still do not fit, the lowest priority goes first, and the segment the host
 // ranked higher stays.

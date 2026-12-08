@@ -3468,6 +3468,8 @@ A plugin file declares its identity and what it contributes:
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
 
+A `line` with `style = "powerline"` joins its segments with arrows that point away from the edge it is aligned to. A left-aligned line ends on a right-pointing arrow. A right-aligned line starts on a left-pointing arrow and ends flush against the right edge.
+
 `intent`, `bind`, and `command` accept only intent ids the base table or a plugin declares, and never a protected intent. A violation fails the plugin's load.
 
 ## Slots
