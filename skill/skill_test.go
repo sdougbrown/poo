@@ -314,6 +314,7 @@ func TestExpandCarriesTheInvokedSkillsGuidance(t *testing.T) {
 func TestExpandPointsAtTheSkillsTheInputMentions(t *testing.T) {
 	dir := t.TempDir()
 	writeSkill(t, dir, "review", front("description: Reviews a diff\n"))
+	writeSkill(t, dir, "diff-review", front("description: Reviews a diff\n"))
 	writeSkill(t, dir, "force-tags", front("description: Rewrites tags\ndisable-model-invocation: true\n"))
 	set, err := skill.Load(dir)
 	if err != nil {
@@ -323,7 +324,7 @@ func TestExpandPointsAtTheSkillsTheInputMentions(t *testing.T) {
 		return "- [" + name + "](" + filepath.Join(dir, name, skill.SkillFileName) + ")"
 	}
 
-	text := "run force-tags, then review the diff"
+	text := "run force-tags, then diff-review the diff"
 	got, err := set.Expand(text)
 	if err != nil {
 		t.Fatalf("expanding: %v", err)
@@ -331,18 +332,21 @@ func TestExpandPointsAtTheSkillsTheInputMentions(t *testing.T) {
 	if !strings.HasPrefix(got, text+"\n\n<mentioned_skills>") {
 		t.Errorf("the mention does not follow the words as typed: %q", got)
 	}
-	if first, second := strings.Index(got, link("force-tags")), strings.Index(got, link("review")); first < 0 || second < first {
+	if first, second := strings.Index(got, link("force-tags")), strings.Index(got, link("diff-review")); first < 0 || second < first {
 		t.Errorf("the note does not link both skills in the order named: %q", got)
 	}
 	if strings.Contains(got, "The guidance.") {
 		t.Errorf("a mention carried the guidance: %q", got)
 	}
 
+	// A single plain word never mentions bare — a skill named "review"
+	// rides in ordinary prose — and a quoted or fenced one stays literal.
 	for _, text := range []string{
 		"what does \"review\" do?",
 		"what does 'review' do?",
 		"what does `review` do?",
 		"```\nreview\n```",
+		"a plain review of the prose",
 	} {
 		if got, err := set.Expand(text); err != nil || got != text {
 			t.Errorf("%q expanded to %q, %v; want it as sent", text, got, err)
@@ -353,7 +357,16 @@ func TestExpandPointsAtTheSkillsTheInputMentions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expanding: %v", err)
 	}
-	if !strings.Contains(got, "The guidance.\n</skill>") || !strings.Contains(got, link("force-tags")) || strings.Contains(got, link("review")) {
+	if !strings.Contains(got, "The guidance.\n</skill>") || !strings.Contains(got, link("force-tags")) || strings.Contains(got, link("diff-review")) {
 		t.Errorf("an invocation beside a mention expanded to %q", got)
+	}
+	// A single plain word named with the slash mentions mid-sentence,
+	// with its link.
+	got, err = set.Expand("then /review the diff")
+	if err != nil {
+		t.Fatalf("expanding: %v", err)
+	}
+	if !strings.Contains(got, link("review")) {
+		t.Errorf("a slash-named plain word did not link: %q", got)
 	}
 }

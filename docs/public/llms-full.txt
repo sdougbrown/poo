@@ -3389,6 +3389,8 @@ The recorded message is what the model read: the line followed by the skill's te
 
 A prompt that names a skill without invoking it gives the model a pointer, not the guidance. The session adds a note after your words that links each mentioned skill's `SKILL.md`, hidden skills included. The model reads a linked file when the skill bears on the request. Your words reach the model as you typed them.
 
+A bare name mentions only when it carries a separator — `code-review`, `release_checklist` — since a single plain word reads as the word itself: a skill named `how` rides in ordinary prose. Name such a skill with the slash instead (`/how`), mid-sentence or at the start; a quoted or backticked name stays literal either way.
+
 A mention is the skill's exact name as a whole word, and a hyphen belongs to the word, so `code-review` does not mention `review`. These stay literal and get no pointer:
 
 - A name inside a path or a file name, such as `docs/review` or `review.md`.

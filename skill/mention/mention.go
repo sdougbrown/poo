@@ -27,8 +27,10 @@ type Span struct {
 }
 
 // Find returns the mentions of the names in text, in the order they appear.
-// A name holding a character no word holds — a space, a dot — is never
-// mentioned.
+// A bare name mentions only when it carries a separator — a hyphen or an
+// underscore: single plain words ride in ordinary prose, and the "/" names
+// them deliberately. A name holding a character no word holds — a space, a
+// dot — is never mentioned.
 func Find(text string, names []string) []Span {
 	if len(names) == 0 || text == "" {
 		return nil
@@ -62,9 +64,24 @@ func Find(text string, names []string) []Span {
 		if !ok || !wordEnd(text, end) || quoted(text, start, end) || inside(code, start) {
 			continue
 		}
+		// A name without a "/" before it mentions only when the name
+		// carries a separator: single plain words — a skill named "how" —
+		// ride in ordinary prose, and the "/" is how a person names one
+		// deliberately.
+		if text[start] != '/' && !separated(name) {
+			continue
+		}
 		out = append(out, Span{Name: name, Start: start, End: end})
 	}
 	return out
+}
+
+// separated says whether a skill's name carries a separator — a hyphen or
+// an underscore joining its parts. A name without one is a single plain
+// word, and a bare mention of it reads as the word itself, so prose
+// mentions leave such a name to the "/" that names it deliberately.
+func separated(name string) bool {
+	return strings.ContainsAny(name, "-_")
 }
 
 // isWord reports whether a rune continues a word: a skill's name is a
