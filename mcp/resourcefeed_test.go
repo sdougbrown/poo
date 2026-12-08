@@ -231,6 +231,23 @@ func (l *feedLaunch) waitStats(t *testing.T, what string, cond func(feedStats) b
 	}
 }
 
+// waitLog waits for the feed's log to contain want. The log is written on
+// the client after it received what the fixture's counters already counted,
+// so a counter is no proof the line landed yet.
+func (b *lockedBuffer) waitLog(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if strings.Contains(b.String(), want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the feed's log never said %q: %q", want, b.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // waitDrained waits for the fixture's queue to hold nothing: the read
 // for what was pushed last answered. The read count is not the marker —
 // one read answers every update queued while it ran, so how many reads
@@ -507,9 +524,7 @@ func TestResourceFeedSkipsABlob(t *testing.T) {
 	cancel, done := runFeed(t, run, io)
 
 	l.waitStats(t, "the blob's read", func(counted feedStats) bool { return counted.BlobReads >= 1 })
-	if got := logs.String(); !bytes.Contains([]byte(got), []byte("blob")) {
-		t.Errorf("the feed's log says %q, want the blob's skip", got)
-	}
+	logs.waitLog(t, "blob")
 	if got := feed.texts(); len(got) != 0 {
 		t.Errorf("the blob delivered %q, want nothing", got)
 	}
