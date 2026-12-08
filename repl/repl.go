@@ -30,6 +30,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/reeflective/readline"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
@@ -891,6 +892,12 @@ func (m *machine) configureModel(name string) {
 	// the session to another one, and the repl says so.
 	fallback := res.Reasoning != m.live.reasoning()
 	m.live.applyModel(res.Models.Chat, res.Reasoning)
+	// The fill reads the new model's window now: the catalog names the
+	// limit, and waiting for the confirming pull would leave the old
+	// model's limit beside the new name on the row.
+	if info, ok := m.catalog[res.Models.Chat]; ok {
+		m.live.applyLimit(poo.PromptLimitOf(info.ContextLimit, info.InputLimit))
+	}
 	m.repaintFooter()
 	m.r.notice("model → %s", res.Models.Chat)
 	if fallback {

@@ -2,6 +2,7 @@ package repl
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/chubin/vt10x"
 	"github.com/reeflective/readline"
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/footer"
@@ -313,9 +315,98 @@ func statusOf(limit int, input int) *machine {
 }
 
 func TestUsageUpdatesTheStatus(t *testing.T) {
-	m := statusOf(262144, 12300)
-	if line := m.live.line(); !strings.Contains(line, "ctx 12k/262k") {
-		t.Fatalf("the statusline lacks the context fill: %s", line)
+	// The usage event carries no count — the pull folds the snapshot's —
+	// and its work is the repaint: the row the footer draws after the
+	// event reads the fill the state holds.
+	m, _, _ := steering(t, make(chan string, 1))
+	vt := vt10x.New(vt10x.WithSize(80, 18))
+	m.r.layout = aLayout(t, vt, 80, 18)
+	tokens := 12300
+	state := protocol.LiveState{}
+	state.Model.ContextLimit = 262144
+	state.Context.Limit = 262144
+	state.Context.InputTokens = &tokens
+	m.live.state = client.State{LiveState: state}
+
+	m.event(protocol.Event{Type: "usage"}, "r1", &runState{})
+	if line := strings.Join(screenRows(vt), "\n"); !strings.Contains(line, "ctx 12k/262k") {
+		t.Fatalf("the usage event left the row without the context fill:\n%s", line)
+	}
+}
+
+// TestThePullKeepsTheStateOnANothingNewerAnswer covers the pull's
+// nothing-newer answer: the zero snapshot it carries must not fold over
+// the held state, or the row loses the model, the level and the fill
+// until the next real change — the fullscreen client skips the fold on
+// this answer, and the repl may not deviate.
+func TestThePullKeepsTheStateOnANothingNewerAnswer(t *testing.T) {
+	server := &fakeServer{t: t}
+	stdin, stdout := pipeUp(t, server)
+	conn := client.Start(stdout, stdin, client.WithLiveState())
+	var session protocol.SessionInfo
+	if err := conn.Call(protocol.MethodSessionCreate, protocol.CreateParams{}, &session); err != nil {
+		t.Fatalf("the session did not open: %v", err)
+	}
+	server.mu.Lock()
+	server.noNewState = true
+	server.mu.Unlock()
+
+	l := &live{state: client.State{LiveState: protocol.LiveState{}}}
+	l.state.Model.Chat = "gemma4"
+	l.state.Model.Reasoning = "high"
+	tokens := 12300
+	l.state.Context.Limit = 262144
+	l.state.Context.InputTokens = &tokens
+
+	l.pull(context.Background(), conn, session.SessionID)
+	if line := l.line(); !strings.Contains(line, "gemma4") || !strings.Contains(line, "🧠 high") || !strings.Contains(line, "ctx 12k/262k") {
+		t.Errorf("the nothing-newer pull left the row without the held state: %s", line)
+	}
+}
+
+// TestTheSnapshotFoldsWithoutLosingThePlace covers apply's contract with
+// the facts a snapshot does not carry: the working directory and the
+// repository survive the fold, and the rest of the state comes from the
+// snapshot. Every user working in a repository reads this row after the
+// first live update.
+func TestTheSnapshotFoldsWithoutLosingThePlace(t *testing.T) {
+	l := &live{state: client.State{LiveState: protocol.LiveState{}}}
+	l.state.Session.WorkingDir = "/home/me/repo"
+	l.state.ApplyGit(client.Git{Branch: "main", Ahead: 2})
+	next := protocol.LiveState{}
+	next.Model.Chat = "qwen"
+	l.apply(next)
+	if l.state.Session.WorkingDir != "/home/me/repo" {
+		t.Errorf("the fold lost the working directory: %+v", l.state.Session)
+	}
+	if l.state.Git == nil || l.state.Git.Branch != "main" || l.state.Git.Ahead != 2 {
+		t.Errorf("the fold lost the repository: %+v", l.state.Git)
+	}
+	if l.state.Model.Chat != "qwen" {
+		t.Errorf("the fold kept the old model %q, want the snapshot's", l.state.Model.Chat)
+	}
+}
+
+// TestTheConfigureTakesTheNewModelLimit covers the configure's row: the
+// answered model and its catalog limit land on the state together, so
+// the fill reads the new model's window from the answer instead of the
+// old model's until the confirming pull.
+func TestTheConfigureTakesTheNewModelLimit(t *testing.T) {
+	server := &fakeServer{t: t}
+	stdin, stdout := pipeUp(t, server)
+	conn := client.Start(stdout, stdin)
+	m := &machine{r: newRenderer(&bytes.Buffer{}), conn: conn, live: &live{}, sessionID: "s1"}
+	m.catalog = map[string]protocol.ModelInfo{
+		"gemma4": {Name: "gemma4", ContextLimit: 131072},
+	}
+	tokens := 12300
+	m.live.state.Model.Chat = "gpt6"
+	m.live.state.Context.Limit = 262144
+	m.live.state.Context.InputTokens = &tokens
+
+	m.configureModel("gemma4")
+	if line := m.live.line(); !strings.Contains(line, "gemma4") || !strings.Contains(line, "ctx 12k/131k") {
+		t.Errorf("the configure left the row reading %q, want gemma4 on its own window", line)
 	}
 }
 

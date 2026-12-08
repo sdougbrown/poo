@@ -7,6 +7,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/gitstatus"
 	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -424,7 +425,7 @@ func (p *projection) startGit(now time.Time) {
 	ctx, cancel := context.WithTimeout(v.ctx, gitTimeout)
 	go func() {
 		defer cancel()
-		git := readGit(ctx, run, dir)
+		git := gitstatus.Read(ctx, run, dir)
 		select {
 		case p.gitResults <- gitResult{gen: gen, git: git}:
 		case <-p.done:

@@ -2,13 +2,13 @@ package repl
 
 import (
 	"context"
-	"fmt"
 	"os/exec"
 	"strings"
 	"sync"
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/footer"
+	"github.com/sdougbrown/poo/internal/gitstatus"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -41,7 +41,7 @@ func newLive(ctx context.Context, conn *client.Conn, session string, dir string)
 	}
 	l.state = client.State{LiveState: state}
 	l.state.Session.WorkingDir = dir
-	l.applyGit(dir)
+	l.applyGit(ctx, dir)
 	return l, nil
 }
 
@@ -51,36 +51,23 @@ func errorsIsNoNewState(err error) bool {
 	return err != nil && strings.Contains(err.Error(), client.ErrNoNewState.Error())
 }
 
-// gitBranch returns the branch of the repository at dir.
-//
-// A directory that is not a repository, or a git the repl cannot run,
-// has no branch: the footer leaves the segment out.
-func gitBranch(dir string) (string, bool) {
-	out, err := exec.Command("git", "-C", dir, "symbolic-ref", "--short", "HEAD").Output()
-	if err == nil {
-		if branch := strings.TrimSpace(string(out)); branch != "" {
-			return branch, true
-		}
-	}
-	// A detached head has no symbolic ref; the commit names it.
-	out, err = exec.Command("git", "-C", dir, "rev-parse", "--short", "HEAD").Output()
-	if err == nil {
-		if branch := strings.TrimSpace(string(out)); branch != "" {
-			return branch, true
-		}
-	}
-	return "", false
+// execGit runs git the plain way: the repl reads the terminal's own
+// environment, not a session tool's scrubbed one.
+func execGit(ctx context.Context, dir string, argv []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	return cmd.Output()
 }
 
-// applyGit reads the repository at dir into the state. A directory
-// that is not a repository leaves the state's git nil, which the
-// footer renders as no branch.
-func (l *live) applyGit(dir string) {
+// applyGit reads the repository at dir into the state through the shared
+// git reader. A directory that is not a repository leaves the state's
+// git nil, which the footer renders as no branch.
+func (l *live) applyGit(ctx context.Context, dir string) {
 	if dir == "" {
 		return
 	}
-	if branch, ok := gitBranch(dir); ok {
-		l.state.ApplyGit(client.Git{Branch: branch})
+	if git := gitstatus.Read(ctx, execGit, dir); git != nil {
+		l.state.ApplyGit(*git)
 	}
 }
 
@@ -95,11 +82,13 @@ func (l *live) apply(state protocol.LiveState) {
 	l.state.Git = git
 }
 
-// pull reads one snapshot on a wake and folds it in. A pull that
-// answers nothing newer has already left the state alone.
+// pull reads one snapshot on a wake and folds it in. A pull that answers
+// nothing newer — or one that failed — leaves the state alone: such an
+// answer's zero snapshot must not fold over the held state, or the row
+// loses the model, the level and the fill until the next real change.
 func (l *live) pull(ctx context.Context, conn *client.Conn, session string) {
 	state, err := conn.LiveState(ctx, session)
-	if err != nil && !errorsIsNoNewState(err) {
+	if err != nil {
 		return
 	}
 	l.apply(state)
@@ -125,7 +114,7 @@ func (l *live) line() string {
 		model += " · 🧠 " + level
 	}
 	texts = append(texts, model)
-	if ctx := contextText(state); ctx != "" {
+	if ctx, ok := footer.ContextText(state); ok {
 		texts = append(texts, ctx)
 	}
 	if len(texts) == 0 {
@@ -134,39 +123,14 @@ func (l *live) line() string {
 	return ansiDim + strings.Join(texts, " │ ") + ansiReset
 }
 
-// placeTexts renders the place line's segments as plain text: the
+// placeTexts renders the shared footer's place line as plain text: the
 // folder, then the branch.
 func placeTexts(state client.State) []string {
 	var texts []string
-	for _, line := range footer.FooterLeft(state) {
-		for _, seg := range line.Segments {
-			texts = append(texts, seg.Text)
-		}
-	}
-	// The footer's left line ends with the model, which the row names
-	// itself: the place is every line but that one.
-	if n := len(texts); n > 0 {
-		texts = texts[:n-1]
+	for _, seg := range footer.FooterPlace(state) {
+		texts = append(texts, seg.Text)
 	}
 	return texts
-}
-
-// contextText renders the state's context as the fill segment does:
-// the tokens against the limit, with the guess's mark when the count
-// is an estimate.
-func contextText(state client.State) string {
-	limit := state.Context.Limit
-	if limit <= 0 {
-		return ""
-	}
-	mark := ""
-	if state.Context.Estimated {
-		mark = "~"
-	}
-	if state.Context.InputTokens == nil {
-		return "ctx " + client.Tokens(limit)
-	}
-	return fmt.Sprintf("ctx %s%s/%s %s%.0f%%", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
 }
 
 // applyModel folds a configure answer's model row into the held
@@ -180,6 +144,18 @@ func (l *live) applyModel(chat, reasoning string) {
 		l.state.Model.Chat = chat
 	}
 	l.state.Model.Reasoning = reasoning
+}
+
+// applyLimit folds a configure answer's prompt limit into the held
+// state, so the fill reads the new model's window from the moment the
+// answer lands instead of the confirming pull's. A limit of zero — a
+// model the catalog does not describe — leaves the last one standing.
+func (l *live) applyLimit(limit int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if limit > 0 {
+		l.state.Context.Limit = limit
+	}
 }
 
 // chatModel returns the name the session's chat model answers to.

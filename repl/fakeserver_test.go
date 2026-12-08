@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -32,6 +33,9 @@ type fakeServer struct {
 	levels []string
 	// closed says the client closed the session.
 	closed bool
+	// noNewState makes the session's live-state pulls answer nothing
+	// newer, the way a connection that already holds the revision sees.
+	noNewState bool
 	// beforeClose runs before the server answers session/close.
 	beforeClose func()
 	// methods are the request methods the client sent, in order.
@@ -363,6 +367,11 @@ func (s *fakeServer) line(line []byte) {
 		})
 	case protocol.MethodSessionLiveState:
 		s.mu.Lock()
+		if s.noNewState {
+			s.mu.Unlock()
+			s.fail(req.ID, "", client.ErrNoNewState.Error())
+			return
+		}
 		state := s.state
 		state.Rev = s.rev
 		opening := s.openingNum()
