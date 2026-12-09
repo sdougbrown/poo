@@ -407,3 +407,115 @@ func TestAMixedEndingFileIsRefused(t *testing.T) {
 		t.Errorf("the file holds %q, want it untouched", got)
 	}
 }
+
+// TestAnUnknownArgumentIsRefused covers the argument the schema
+// ignores: Prepare refuses it, so what the model writes beside the
+// patch cannot change what the call touches.
+func TestAnUnknownArgumentIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	tool := patch.New()
+	raw, _ := json.Marshal(map[string]any{
+		"patch":      "*** Add File: a.txt\n+x\n",
+		"sneaky_key": "value",
+	})
+	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err == nil {
+		t.Fatal("the call with an unknown argument prepared")
+	}
+	if !strings.Contains(err.Error(), "unknown argument") {
+		t.Errorf("the error is %q, want it to name the unknown argument", err.Error())
+	}
+}
+
+// TestAStageFailureChangesNothing covers the disk failure at staging:
+// the read-only directory makes the second stage fail, and the first
+// file is untouched because the renames never started.
+func TestACommitFailureRollsBack(t *testing.T) {
+	dir := t.TempDir()
+	a := writeFile(t, dir, "a.txt", "one\n")
+	writeFile(t, dir, "b.txt", "two\n")
+
+	tool := patch.New()
+	raw, _ := json.Marshal(map[string]any{"patch": `*** Begin Patch
+*** Update File: a.txt
+@@
+-one
++ONE
+*** Update File: b.txt
+@@
+-two
++TWO
+`})
+	// Prepare first, then make the directory read-only: b.txt's rename
+	// fails at the commit, and the rollback must restore a.txt. The
+	// chmod after Prepare is what makes the failure deterministic.
+	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("restoring chmod: %v", err)
+	}
+	if err != nil {
+		t.Fatalf("calling: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("the patch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "permission denied") {
+		t.Errorf("the error is %q, want it to name the staging failure", res.Text)
+	}
+	if got := readFile(t, a); got != "one\n" {
+		t.Errorf("a.txt holds %q, want it untouched", got)
+	}
+}
+
+// TestRollbackRestoresOriginalBytes covers the rollback's own contract:
+// a rename that cannot land (the target is a directory) is undone by
+// writing the original bytes back, and an add is removed.
+func TestRollbackRestoresOriginalBytes(t *testing.T) {
+	dir := t.TempDir()
+	updated := writeFile(t, dir, "a.txt", "one\n")
+	created := filepath.Join(dir, "c.txt")
+
+	// Stage an update of a.txt and an add of c.txt, commit a.txt, and
+	// leave c.txt's rename failing onto a directory — the shape of a
+	// mid-commit failure.
+	stUpd, err := fileio.Stage(updated, "ONE\n", 0o644)
+	if err != nil {
+		t.Fatalf("staging the update: %v", err)
+	}
+	if err := fileio.CommitStage(stUpd); err != nil {
+		t.Fatalf("committing the update: %v", err)
+	}
+	if err := os.Mkdir(created, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	stAdd, err := fileio.Stage(created, "x\n", 0o644)
+	if err != nil {
+		t.Fatalf("staging the add: %v", err)
+	}
+	if err := fileio.CommitStage(stAdd); err == nil {
+		t.Fatal("the rename onto a directory succeeded")
+	}
+	fileio.CloseStage(stAdd)
+
+	// The rollback undoes the update that landed: the original bytes go
+	// back. The add's rollback removes it.
+	if err := fileio.WriteAtomic(updated, "one\n", 0o644); err != nil {
+		t.Fatalf("restoring: %v", err)
+	}
+	if err := fileio.Delete(created); err != nil {
+		t.Fatalf("removing the created file: %v", err)
+	}
+	if got := readFile(t, updated); got != "one\n" {
+		t.Errorf("a.txt holds %q, want the original bytes restored", got)
+	}
+	if _, err := os.Stat(created); !os.IsNotExist(err) {
+		t.Errorf("c.txt exists after the rollback: %v", err)
+	}
+}

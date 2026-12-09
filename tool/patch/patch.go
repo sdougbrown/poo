@@ -332,6 +332,21 @@ func splitLines(text string) []string {
 // Prepare decodes the arguments and parses the patch document. The
 // parse has no effect of its own: the apply refuses again per file.
 func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+	// Unknown top-level arguments are refused here, not left to the
+	// schema: a key the schema ignores cannot be allowed to sit beside
+	// the patch, because what the model writes beside it must not
+	// change what the call touches.
+	var keys map[string]json.RawMessage
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &keys); err != nil {
+			return nil, poo.InvalidArgsf("patch: %v", err)
+		}
+		for k := range keys {
+			if k != "patch" {
+				return nil, poo.InvalidArgsf("patch: unknown argument %q; the patch tool takes only the patch document", k)
+			}
+		}
+	}
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
@@ -364,6 +379,26 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		}
 	}
 	return &prepared{patch: a.Patch, sections: sections}, nil
+}
+
+// staged is one file's work: the bytes to write or the file to delete,
+// beside the bytes the file held before the patch, for the rollback.
+type staged struct {
+	abs      string
+	path     string
+	content  string
+	mode     os.FileMode
+	delete   bool
+	original string // the bytes the file held before the patch, for the rollback
+	existed  bool
+	add      bool // a file the patch creates: the rollback removes it
+}
+
+// pending is a staged file waiting for the commit's rename, beside the
+// staged data the rollback reads.
+type pending struct {
+	file fileio.Staged
+	src  staged
 }
 
 // Call applies the patch: every section is matched against the files
@@ -417,13 +452,6 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// loop completes.
 	crlf := map[string]bool{}
 	trailingNewline := map[string]bool{}
-	type staged struct {
-		abs     string
-		path    string
-		content string
-		mode    os.FileMode
-		delete  bool
-	}
 	var writes []staged
 	for i, s := range p.sections {
 		abs := protect.Resolve(fileio.Resolve(s.path, env.WorkingDir))
@@ -436,7 +464,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if exists {
 				return refusal(p, i, fmt.Sprintf("%s already exists", s.path))
 			}
-			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644})
+			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644, add: true})
 		case "delete":
 			_, mode, exists, err := read(abs)
 			if err != nil {
@@ -487,9 +515,9 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 					return refusal(p, i, fmt.Sprintf("the move destination %s exists; a move cannot overwrite a file no hunk matched", s.moveTo))
 				}
 				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode})
-				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true})
+				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true})
 			} else {
-				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode})
+				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode, original: content, existed: true})
 			}
 		}
 	}
@@ -498,7 +526,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// I/O that can fail — and the renames land after, so a failure
 	// building one leaves no file changed, and the commit's renames
 	// are the only effect a partial failure can leave.
-	var stagedWrites []fileio.Staged
+	var stagedWrites []pending
 	var deletes []string
 	for _, w := range writes {
 		if w.delete {
@@ -507,25 +535,34 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		}
 		st, err := fileio.Stage(w.abs, w.content, w.mode)
 		if err != nil {
-			for _, st := range stagedWrites {
-				fileio.CloseStage(st)
+			for _, p := range stagedWrites {
+				fileio.CloseStage(p.file)
 			}
 			return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
-		stagedWrites = append(stagedWrites, st)
+		stagedWrites = append(stagedWrites, pending{file: st, src: w})
 	}
 	// The renames are the commit. A rename here fails on a full disk or
-	// a vanished directory, and the temps of the rest are cleaned; the
-	// renames that landed stay, and the refusal names the file.
-	for i, st := range stagedWrites {
-		if err := fileio.CommitStage(st); err != nil {
+	// a vanished directory; when one does, every file the patch already
+	// wrote is restored to the bytes it held, so the commit is
+	// all-or-nothing in fact and not in promise.
+	// The renames are the commit. A rename here fails on a full disk or
+	// a vanished directory; when one does, the renames that landed are
+	// undone in reverse — the original bytes go back, a file the patch
+	// created is removed — so the commit is all-or-nothing in fact and
+	// not in promise. A rollback whose own I/O fails is named in the
+	// refusal: the patch cannot promise past a broken disk.
+	for i, p := range stagedWrites {
+		if err := fileio.CommitStage(p.file); err != nil {
 			for _, other := range stagedWrites[i+1:] {
-				fileio.CloseStage(other)
+				fileio.CloseStage(other.file)
 			}
-			return poo.ToolResult{
-				Text:    fmt.Sprintf("patch: the write of %s failed: %v; the files renamed before it are written, and the rest are untouched", st.Path, err),
-				IsError: true,
-			}, nil
+			restored, failures := rollback(stagedWrites[:i])
+			msg := fmt.Sprintf("patch: the write of %s failed: %v; %d file(s) were restored to their original bytes", p.file.Path, err, restored)
+			if failures > 0 {
+				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
+			}
+			return poo.ToolResult{Text: msg, IsError: true}, nil
 		}
 	}
 	// The deletes land last: a file a patch removes goes only after the
@@ -546,6 +583,26 @@ func refusal(p *prepared, i int, why string) (poo.ToolResult, error) {
 		Text:    fmt.Sprintf("patch: section %d (%s) failed: %s; no file was changed", i+1, p.sections[i].path, why),
 		IsError: true,
 	}, nil
+}
+
+// rollback undoes the renames that landed, newest first, and reports
+// how many succeeded and how many failed. An update or a move's source
+// is restored by writing its original bytes back; an add is removed.
+func rollback(done []pending) (restored, failures int) {
+	for i := len(done) - 1; i >= 0; i-- {
+		var err error
+		if done[i].src.add {
+			err = fileio.Delete(done[i].file.Path)
+		} else {
+			err = fileio.WriteAtomic(done[i].file.Path, done[i].src.original, done[i].src.mode)
+		}
+		if err != nil {
+			failures++
+			continue
+		}
+		restored++
+	}
+	return restored, failures
 }
 
 // read reads a file for the patch, reporting existence.

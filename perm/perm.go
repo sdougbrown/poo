@@ -417,16 +417,10 @@ func (p *Policy) asksOutside(info poo.ToolCallInfo) bool {
 	if dir == "" {
 		return false
 	}
-	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
-		if !filepath.IsAbs(value) {
-			value = filepath.Join(dir, value)
-		}
-		return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
-	}
-	// The tool's configured argument names no path in this call: a
-	// prepared call that lists its own paths answers instead, the same
-	// rule the ask-outside setting promises — any path the call
-	// touches outside the working directory is asked about.
+	// A prepared call that lists its own paths is authoritative: the
+	// raw arguments may name anything, and a model cannot suppress the
+	// evaluation of the targets the call will touch by what it writes
+	// beside them.
 	if lister, ok := info.Prepared.(poo.PathLister); ok {
 		for _, path := range lister.Paths() {
 			if path == "" {
@@ -439,6 +433,15 @@ func (p *Policy) asksOutside(info poo.ToolCallInfo) bool {
 				return true
 			}
 		}
+		return false
+	}
+	// A call that names no paths of its own is judged by the
+	// configured path argument.
+	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
+		if !filepath.IsAbs(value) {
+			value = filepath.Join(dir, value)
+		}
+		return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
 	}
 	return false
 }

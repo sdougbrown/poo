@@ -8,10 +8,12 @@ package cut_test
 // wiring stay in the strategies' own test files.
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo"
+	cut "github.com/sdougbrown/poo/compact/internal/cut"
 	"github.com/sdougbrown/poo/compact/mine"
 	"github.com/sdougbrown/poo/compact/pointer"
 	"github.com/sdougbrown/poo/compact/summary"
@@ -298,5 +300,31 @@ func TestTheStrategyDeclinesAReconstructionThatCannotPayForItself(t *testing.T) 
 		if f.defaulted().ShouldCompact(view, budget) {
 			t.Errorf("the %s strategy compacted a window no reconstruction can pay for", f.name)
 		}
+	}
+}
+
+// TestDefaultFileOpReadsThePatchsFirstFile covers the patch tool's
+// compaction file-op: the first file the document names is the one the
+// cut keys on, and a patch with no sections names none.
+func TestDefaultFileOpReadsThePatchsFirstFile(t *testing.T) {
+	doc := `*** Begin Patch
+*** Update File: shop/billing/config.py
+@@
+-REQUEST_TIMEOUT = 30
++REQUEST_TIMEOUT = 45
+*** Update File: shop/shipping/config.py
+@@
+-REQUEST_TIMEOUT = 30
++REQUEST_TIMEOUT = 45
+*** End Patch`
+	raw, _ := json.Marshal(map[string]any{"patch": doc})
+	path, changed := cut.DefaultFileOp("patch", raw)
+	if path != "shop/billing/config.py" || !changed {
+		t.Errorf("the patch's file op is (%q, %t), want the first file and a change", path, changed)
+	}
+
+	raw, _ = json.Marshal(map[string]any{"patch": "*** End Patch\n"})
+	if path, changed := cut.DefaultFileOp("patch", raw); path != "" || changed {
+		t.Errorf("the empty patch's file op is (%q, %t), want none", path, changed)
 	}
 }
