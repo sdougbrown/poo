@@ -1,0 +1,18 @@
+package patch
+
+import (
+	_ "embed"
+
+	"github.com/sdougbrown/poo/prompt"
+)
+
+//go:embed prompt.md
+var sectionText string
+
+// section is the guidance the tool brings to the system prompt.
+var sectionTextRendered = prompt.MustCompile("patch", sectionText, nil)
+
+// PromptSection renders the tool's own section of the system prompt.
+func (t *Tool) PromptSection(env prompt.Env) string {
+	return sectionTextRendered.Render(env)
+}

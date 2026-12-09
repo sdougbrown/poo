@@ -102,6 +102,20 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 - Guards against concurrent edits to the same file (`{"code": "edit_conflict"}`).
 - Honors `tools.edit.restrict_to_working_dir`, `tools.edit.ask_outside_working_dir`, and `tools.protected_paths`.
 
+## `patch`
+
+Applies a multi-file patch document as one all-or-nothing change.
+
+**Arguments:**
+
+- `patch` (string, required): The patch document. It holds `*** Update File:`, `*** Add File:` and `*** Delete File:` sections; each hunk is anchored on lines the file must hold, written with a leading space for context, `-` for removed lines, `+` for added lines.
+
+**Safety guarantees:**
+
+- Every hunk matches before any file is written; a failure names the section and leaves every file untouched.
+- A hunk whose context matches more than one place is refused; the model anchors on more lines.
+- Writes atomically, guards against concurrent writes (`{"code": "edit_conflict"}`), and honors `tools.patch.restrict_to_working_dir`, `tools.patch.ask_outside_working_dir`, and `tools.protected_paths`.
+
 ## `write`
 
 Creates a new file or overwrites an existing file with the given content, creating missing parent directories as needed.

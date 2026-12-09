@@ -88,3 +88,9 @@ func WriteAtomic(path, content string, mode os.FileMode) error {
 	}
 	return nil
 }
+
+// Delete removes the file at a path the call has reserved. The
+// reservation is the caller's, the same as a write's.
+func Delete(path string) error {
+	return os.Remove(path)
+}

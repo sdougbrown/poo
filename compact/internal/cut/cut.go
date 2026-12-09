@@ -218,6 +218,11 @@ func DefaultFileOp(name string, arguments json.RawMessage) (string, bool) {
 		return path, true
 	case "write":
 		return path, true
+	case "patch":
+		// A patch names several files; the compaction cut keys on the
+		// first one, so the file lists in a replacement show the patch's
+		// primary target.
+		return path, true
 	}
 	return "", false
 }

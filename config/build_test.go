@@ -42,6 +42,7 @@ import (
 	fetchtool "github.com/sdougbrown/poo/tool/fetch"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
+	toolpatch "github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -67,6 +68,7 @@ func theTools() map[string]config.ToolFactory {
 		"history":  func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":     func(config.ToolOptions) poo.Tool { return edit.New() },
 		"write":    func(config.ToolOptions) poo.Tool { return write.New() },
+		"patch":    func(config.ToolOptions) poo.Tool { return toolpatch.New() },
 		"codemode": func(config.ToolOptions) poo.Tool { return toolcodemode.New(stubEngine{}) },
 		"fetch":    func(config.ToolOptions) poo.Tool { return fetchtool.New() },
 		"call_cli": func(opts config.ToolOptions) poo.Tool {
@@ -203,7 +205,7 @@ func TestTheBuildPicksTheProfileAndItsTools(t *testing.T) {
 	if runtime.Profile.Name != "code" {
 		t.Errorf("the profile is %q, want code", runtime.Profile.Name)
 	}
-	want := []string{"bash", "read", "grep", "history", "edit", "write", "fetch", "codemode"}
+	want := []string{"bash", "read", "grep", "history", "edit", "write", "patch", "fetch", "codemode"}
 	if len(runtime.Options.ToolOrder) != len(want) {
 		t.Fatalf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
@@ -2376,7 +2378,7 @@ func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 
-	want := []string{"read", "grep", "history", "edit", "write", "fetch"}
+	want := []string{"read", "grep", "history", "edit", "write", "patch", "fetch"}
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}

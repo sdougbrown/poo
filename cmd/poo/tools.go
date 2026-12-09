@@ -27,6 +27,7 @@ import (
 	"github.com/sdougbrown/poo/tool/finish"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
+	"github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -89,14 +90,15 @@ func linkedTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
+		"read":  func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"grep":  func(config.ToolOptions) poo.Tool { return grep.New() },
 		"codegraph": func(opts config.ToolOptions) poo.Tool {
 			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
 		},
 		"history": func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":    func(opts config.ToolOptions) poo.Tool { return edit.New() },
 		"write":   func(opts config.ToolOptions) poo.Tool { return write.New() },
+		"patch":   func(config.ToolOptions) poo.Tool { return patch.New() },
 		"codemode": func(opts config.ToolOptions) poo.Tool {
 			// An unset engine is the settings' default one, the same
 			// value the settings check judges limits by. Starlark is the

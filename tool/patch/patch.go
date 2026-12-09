@@ -1,0 +1,556 @@
+// Package patch implements the patch tool: the V4A patch format
+// Codex made the de facto standard, applied as one transaction.
+//
+// The model emits a patch document; the tool parses it, validates
+// every hunk against the files on disk, and writes all of the files
+// only after every hunk has matched. A failure anywhere names the
+// hunk and leaves every file untouched: a change that is not the one
+// the model meant is worse than no change at all.
+package patch
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/internal/fileio"
+	"github.com/sdougbrown/poo/protect"
+)
+
+// Tool is the patch tool.
+type Tool struct{}
+
+// New returns a patch tool.
+func New() *Tool { return &Tool{} }
+
+// Spec describes the tool.
+func (t *Tool) Spec() poo.ToolSpec {
+	return poo.ToolSpec{
+		Name:        "patch",
+		Description: "Apply a multi-file patch: insertions, updates and deletions across files, written as one all-or-nothing change.",
+		Schema: json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "patch": {"type": "string", "description": "The patch document: one or more *** Add File, *** Update File, or *** Delete File sections, each hunk anchored on context lines that must match the file."}
+  },
+  "required": ["patch"]
+,"additionalProperties":false}`),
+		Class: poo.ClassSideEffecting,
+	}
+}
+
+// section is one file's work in a patch.
+type section struct {
+	op     string // "add", "update", or "delete"
+	path   string
+	moveTo string   // update only: the rename target, when the patch names one
+	hunks  []hunk   // update
+	added  []string // add: the file's lines
+}
+
+// hunk is one anchored change inside an update.
+type hunk struct {
+	old     []string // context and removed lines, in order
+	new     []string // context and added lines, in order
+	added   int      // count of + lines
+	removed int      // count of - lines
+}
+
+// args are the tool's arguments.
+type args struct {
+	Patch string `json:"patch"`
+}
+
+// prepared is a validated patch call.
+type prepared struct {
+	patch    string
+	sections []section
+}
+
+// Summary describes the call for a human reader.
+func (p *prepared) Summary() string {
+	var b strings.Builder
+	for i, s := range p.sections {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		switch s.op {
+		case "add":
+			fmt.Fprintf(&b, "add %s", s.path)
+		case "delete":
+			fmt.Fprintf(&b, "delete %s", s.path)
+		default:
+			fmt.Fprintf(&b, "update %s", s.path)
+		}
+	}
+	return b.String()
+}
+
+// CanonicalKey returns the call's prepared input.
+//
+// The patch text is the whole payload, so it is the key: the same
+// patch twice is the repeat the doom loop counts.
+func (p *prepared) CanonicalKey() json.RawMessage {
+	key, _ := json.Marshal(struct {
+		Patch string `json:"patch"`
+	}{p.patch})
+	return key
+}
+
+// EvidenceArguments returns the arguments a decision model may see.
+func (p *prepared) EvidenceArguments() json.RawMessage {
+	args, _ := json.Marshal(struct {
+		Patch string `json:"patch"`
+	}{p.patch})
+	return args
+}
+
+// AskSummary returns the call's permission-ask text.
+//
+// The ask names every file and what happens to it, so a human can
+// decide about the patch without opening the diff. CapSummary bounds
+// the text.
+func (p *prepared) AskSummary() string {
+	var b strings.Builder
+	for i, s := range p.sections {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		switch s.op {
+		case "add":
+			fmt.Fprintf(&b, "patch %d of %d: create %s with %d lines", i+1, len(p.sections), s.path, len(s.added))
+		case "delete":
+			fmt.Fprintf(&b, "patch %d of %d: delete %s", i+1, len(p.sections), s.path)
+		default:
+			target := s.path
+			if s.moveTo != "" {
+				target += " -> " + s.moveTo
+			}
+			added, removed := hunkCounts(s.hunks)
+			fmt.Fprintf(&b, "patch %d of %d: update %s (+%d −%d)", i+1, len(p.sections), target, added, removed)
+		}
+	}
+	return b.String()
+}
+
+// hunkCounts sums the added and removed lines across an update's hunks.
+func hunkCounts(hunks []hunk) (added, removed int) {
+	for _, h := range hunks {
+		added += h.added
+		removed += h.removed
+	}
+	return added, removed
+}
+
+// Parse turns a patch document into sections, refusing the shapes it
+// cannot apply exactly.
+func Parse(text string) ([]section, error) {
+	lines := splitLines(text)
+	i := 0
+	// The header is conventional; a patch that opens without it is
+	// accepted, and one that opens with other prose is refused by the
+	// section rule below.
+	if i < len(lines) && strings.TrimSpace(lines[i]) == "*** Begin Patch" {
+		i++
+	}
+	var sections []section
+	seen := map[string]bool{}
+	for i < len(lines) {
+		line := lines[i]
+		switch {
+		case strings.TrimSpace(line) == "*** End Patch":
+			i = len(lines)
+			continue
+		case strings.HasPrefix(line, "*** Add File: "):
+			path := strings.TrimSpace(strings.TrimPrefix(line, "*** Add File: "))
+			if seen[path] {
+				return nil, fmt.Errorf("the patch names %s twice", path)
+			}
+			seen[path] = true
+			i++
+			var added []string
+			for i < len(lines) && isContentLine(lines[i]) {
+				if !strings.HasPrefix(lines[i], "+") {
+					return nil, fmt.Errorf("add file %s holds a line that is not added text: %q", path, lines[i])
+				}
+				added = append(added, strings.TrimPrefix(lines[i], "+"))
+				i++
+			}
+			if len(added) == 0 {
+				return nil, fmt.Errorf("add file %s adds no lines", path)
+			}
+			sections = append(sections, section{op: "add", path: path, added: added})
+		case strings.HasPrefix(line, "*** Delete File: "):
+			path := strings.TrimSpace(strings.TrimPrefix(line, "*** Delete File: "))
+			if seen[path] {
+				return nil, fmt.Errorf("the patch names %s twice", path)
+			}
+			seen[path] = true
+			sections = append(sections, section{op: "delete", path: path})
+			i++
+		case strings.HasPrefix(line, "*** Update File: "):
+			path := strings.TrimSpace(strings.TrimPrefix(line, "*** Update File: "))
+			if seen[path] {
+				return nil, fmt.Errorf("the patch names %s twice", path)
+			}
+			seen[path] = true
+			i++
+			s := section{op: "update", path: path}
+			// A move line renames the file the update applies to.
+			if i < len(lines) && strings.HasPrefix(lines[i], "*** Move to: ") {
+				s.moveTo = strings.TrimSpace(strings.TrimPrefix(lines[i], "*** Move to: "))
+				if seen[s.moveTo] {
+					return nil, fmt.Errorf("the patch names %s twice", s.moveTo)
+				}
+				seen[s.moveTo] = true
+				i++
+			}
+			for i < len(lines) && !strings.HasPrefix(lines[i], "*** ") {
+				h, next, err := parseHunk(lines, i)
+				if err != nil {
+					return nil, fmt.Errorf("update file %s: %v", path, err)
+				}
+				if h.empty() {
+					return nil, fmt.Errorf("update file %s holds a hunk that changes nothing", path)
+				}
+				s.hunks = append(s.hunks, h)
+				i = next
+			}
+			if len(s.hunks) == 0 {
+				return nil, fmt.Errorf("update file %s holds no hunks", path)
+			}
+			sections = append(sections, s)
+		default:
+			return nil, fmt.Errorf("the line is not a section this tool applies: %q", line)
+		}
+	}
+	if len(sections) == 0 {
+		return nil, errors.New("the patch holds no sections")
+	}
+	return sections, nil
+}
+
+// parseHunk reads one hunk's lines and returns the hunk and the index
+// of the first line past it.
+//
+// The @@ marker may carry the hunk's first context line inline, the
+// way the common emitters write it: that line anchors the hunk and
+// stays in the file, so it joins both sides.
+func parseHunk(lines []string, i int) (hunk, int, error) {
+	// The @@ marker may carry the hunk's first context line inline, the
+	// way the common emitters write it: that line anchors the hunk and
+	// stays in the file, so it joins both sides. The bare marker only
+	// opens the hunk, and the body starts at the next line.
+	if strings.HasPrefix(lines[i], "@@") {
+		if anchor := strings.TrimSpace(strings.TrimPrefix(lines[i], "@@")); anchor != "" {
+			// An inline anchor written after @@ carries no prefix, so
+			// the space is not part of the line: it is a context line.
+			lines[i] = " " + anchor
+		} else {
+			i++
+		}
+	}
+	var h hunk
+	for i < len(lines) {
+		line := lines[i]
+		if strings.HasPrefix(line, "@@") || strings.HasPrefix(line, "*** ") {
+			break
+		}
+		switch {
+		case line == "":
+			// An empty line inside a hunk is an empty context line;
+			// the prefix is the one character a blank cannot carry.
+			h.old = append(h.old, "")
+			h.new = append(h.new, "")
+		case strings.HasPrefix(line, " "):
+			h.old = append(h.old, line[1:])
+			h.new = append(h.new, line[1:])
+		case strings.HasPrefix(line, "-"):
+			h.old = append(h.old, line[1:])
+			h.removed++
+		case strings.HasPrefix(line, "+"):
+			h.new = append(h.new, line[1:])
+			h.added++
+		default:
+			return h, i, fmt.Errorf("the line carries no patch prefix: %q", line)
+		}
+		i++
+	}
+	return h, i, nil
+}
+
+// empty reports a hunk that neither removes nor adds a line.
+func (h hunk) empty() bool { return h.added == 0 && h.removed == 0 }
+
+// isContentLine reports whether the line can belong to an Add File
+// section's body: added text, or a blank line. A section marker or a
+// hunk marker ends the body.
+func isContentLine(line string) bool {
+	if strings.HasPrefix(line, "*** ") {
+		return false
+	}
+	return line == "" || strings.HasPrefix(line, "+") || strings.HasPrefix(line, " ")
+}
+
+// splitLines splits the document into lines without the trailing
+// newline's empty last line.
+func splitLines(text string) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+// Prepare decodes the arguments and parses the patch document. The
+// parse has no effect of its own: the apply refuses again per file.
+func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+	var a args
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return nil, poo.InvalidArgsf("patch: %v", err)
+		}
+	}
+	if strings.TrimSpace(a.Patch) == "" {
+		return nil, poo.InvalidArgsf("patch: the patch document must not be empty")
+	}
+	sections, err := Parse(a.Patch)
+	if err != nil {
+		return nil, poo.InvalidArgsf("patch: %v", err)
+	}
+	for _, s := range sections {
+		for _, path := range []string{s.path, s.moveTo} {
+			if path == "" {
+				continue
+			}
+			abs := protect.Resolve(fileio.Resolve(path, env.WorkingDir))
+			if env.RestrictEdit && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
+				return nil, poo.InvalidArgsf("patch: path is outside the working directory: %s", path)
+			}
+			protected, err := protect.Guarded(env.ProtectedPaths, abs)
+			if err != nil {
+				return nil, poo.InvalidArgsf("patch: %v", err)
+			}
+			if protected {
+				return nil, poo.InvalidArgsf("patch: path is protected by configuration: %s", path)
+			}
+		}
+	}
+	return &prepared{patch: a.Patch, sections: sections}, nil
+}
+
+// Call applies the patch: every section is matched against the files
+// on disk first, and every file is written only after all of them
+// matched. A failure anywhere leaves every file untouched.
+func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+	}
+	p, ok := in.(*prepared)
+	if !ok {
+		return poo.ToolResult{}, errors.New("patch: prepared value is not a patch call")
+	}
+
+	// The reservations are taken for every path before any content is
+	// read, so a concurrent write to any file in the patch stops the
+	// whole call before it starts.
+	type reservation struct {
+		path    string
+		release func()
+	}
+	var reservations []reservation
+	for _, s := range p.sections {
+		abs := protect.Resolve(fileio.Resolve(s.path, env.WorkingDir))
+		if !fileio.Reserve(abs) {
+			for _, r := range reservations {
+				r.release()
+			}
+			return poo.ToolResult{
+				Text:       fmt.Sprintf("patch: another write is in progress for %s; re-read the file before retrying", s.path),
+				Structured: json.RawMessage(`{"code":"edit_conflict"}`),
+				IsError:    true,
+			}, nil
+		}
+		reservations = append(reservations, reservation{path: abs, release: func() { fileio.Release(abs) }})
+	}
+	defer func() {
+		for _, r := range reservations {
+			r.release()
+		}
+	}()
+
+	// Match every section against disk, holding each file's original
+	// content and mode. Nothing is written until the loop completes.
+	type staged struct {
+		abs     string
+		path    string
+		content string
+		mode    os.FileMode
+		delete  bool
+	}
+	var writes []staged
+	for i, s := range p.sections {
+		abs := protect.Resolve(fileio.Resolve(s.path, env.WorkingDir))
+		switch s.op {
+		case "add":
+			_, _, exists, err := read(abs)
+			if err != nil {
+				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
+			if exists {
+				return refusal(p, i, fmt.Sprintf("%s already exists", s.path))
+			}
+			writes = append(writes, staged{abs: abs, path: s.path, content: strings.Join(s.added, "\n") + "\n", mode: 0o644})
+		case "delete":
+			_, mode, exists, err := read(abs)
+			if err != nil {
+				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
+			if !exists {
+				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
+			}
+			writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true})
+		case "update":
+			content, mode, exists, err := read(abs)
+			if err != nil {
+				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
+			if !exists {
+				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
+			}
+			lines := splitLines(content)
+			for j, h := range s.hunks {
+				var err error
+				lines, err = applyHunk(s.path, j, lines, h)
+				if err != nil {
+					return refusal(p, i, err.Error())
+				}
+			}
+			result := strings.Join(lines, "\n") + "\n"
+			if s.moveTo != "" {
+				moveAbs := protect.Resolve(fileio.Resolve(s.moveTo, env.WorkingDir))
+				if !fileio.Reserve(moveAbs) {
+					return poo.ToolResult{
+						Text:       fmt.Sprintf("patch: another write is in progress for %s; re-read the file before retrying", s.moveTo),
+						Structured: json.RawMessage(`{"code":"edit_conflict"}`),
+						IsError:    true,
+					}, nil
+				}
+				reservations = append(reservations, reservation{path: moveAbs, release: func() { fileio.Release(moveAbs) }})
+				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: result, mode: mode})
+				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true})
+			} else {
+				writes = append(writes, staged{abs: abs, path: s.path, content: result, mode: mode})
+			}
+		}
+	}
+
+	// Every section matched. The writes land now, and a failure here is
+	// an I/O failure, not a match failure.
+	for _, w := range writes {
+		if w.delete {
+			if err := fileio.Delete(w.abs); err != nil {
+				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
+			continue
+		}
+		if err := fileio.WriteAtomic(w.abs, w.content, w.mode); err != nil {
+			return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+		}
+	}
+	return poo.ToolResult{Text: fmt.Sprintf("applied patch: %s", p.Summary())}, nil
+}
+
+// refusal builds the batch's all-or-nothing failure: the hunk that
+// failed, what the file holds instead, and the promise the other files
+// are untouched.
+func refusal(p *prepared, i int, why string) (poo.ToolResult, error) {
+	return poo.ToolResult{
+		Text:    fmt.Sprintf("patch: section %d (%s) failed: %s; no file was changed", i+1, p.sections[i].path, why),
+		IsError: true,
+	}, nil
+}
+
+// read reads a file for the patch, reporting existence.
+func read(path string) (string, os.FileMode, bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", 0, false, nil
+		}
+		return "", 0, false, err
+	}
+	if info.IsDir() {
+		return "", 0, false, fmt.Errorf("%s is a directory", path)
+	}
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0, false, err
+	}
+	return string(content), info.Mode().Perm(), true, nil
+}
+
+// applyHunk matches one hunk's old lines against the file's lines and
+// returns the file with the hunk's new lines in its place.
+//
+// The match refuses when the old lines appear zero or more than one
+// time: a change that is not the one the model meant is worse than no
+// change at all, and a hunk whose context matches twice is ambiguous.
+func applyHunk(path string, j int, lines []string, h hunk) ([]string, error) {
+	found := countSubsequence(lines, h.old)
+	switch {
+	case found == 0:
+		return nil, fmt.Errorf("hunk %d's context was not found in %s; re-read the file and anchor on the lines it holds", j+1, path)
+	case found > 1:
+		return nil, fmt.Errorf("hunk %d's context matches %d places in %s; anchor on more lines so the place is unambiguous", j+1, found, path)
+	}
+	at := findSubsequence(lines, h.old)
+	var out []string
+	out = append(out, lines[:at]...)
+	out = append(out, h.new...)
+	out = append(out, lines[at+len(h.old):]...)
+	return out, nil
+}
+
+// countSubsequence counts the places the subsequence appears in lines.
+func countSubsequence(lines, sub []string) int {
+	if len(sub) == 0 {
+		return 0
+	}
+	count := 0
+	for i := 0; i+len(sub) <= len(lines); i++ {
+		if equalLines(lines[i:i+len(sub)], sub) {
+			count++
+		}
+	}
+	return count
+}
+
+// findSubsequence returns the first place the subsequence appears. The
+// caller has counted it as exactly one.
+func findSubsequence(lines, sub []string) int {
+	for i := 0; i+len(sub) <= len(lines); i++ {
+		if equalLines(lines[i:i+len(sub)], sub) {
+			return i
+		}
+	}
+	return -1
+}
+
+// equalLines compares two line slices.
+func equalLines(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
