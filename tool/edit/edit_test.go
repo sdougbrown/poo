@@ -365,3 +365,234 @@ func TestNormalizeArgsCoercesStringAliases(t *testing.T) {
 		}
 	})
 }
+
+// TestABatchAppliesInOrderAndWritesOnce covers the batch call: the
+// replacements land in order, each against the result of the one
+// before, and the file is written once.
+func TestABatchAppliesInOrderAndWritesOnce(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "alpha\nbeta\ngamma\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "alpha", "new": "ALPHA"},
+			{"old": "beta", "new": "BETA"},
+			{"old": "gamma\n", "new": "GAMMA\n"},
+		},
+	}, dir)
+	if res.IsError {
+		t.Fatalf("the batch failed: %s", res.Text)
+	}
+	if got := readFile(t, path); got != "ALPHA\nBETA\nGAMMA\n" {
+		t.Errorf("the file holds %q, want the batched text", got)
+	}
+	if !strings.Contains(res.Text, "3 replacements across 3 edits") {
+		t.Errorf("the result is %q, want the batch counts", res.Text)
+	}
+}
+
+// TestABatchChains covers a batch whose second item matches text an
+// earlier item wrote.
+func TestABatchChains(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "one", "new": "two"},
+			{"old": "two", "new": "three"},
+		},
+	}, dir)
+	if res.IsError {
+		t.Fatalf("the batch failed: %s", res.Text)
+	}
+	if got := readFile(t, path); got != "three\n" {
+		t.Errorf("the file holds %q, want three", got)
+	}
+}
+
+// TestABatchFailureLeavesTheFileUntouched covers the batch whose item
+// does not match: no earlier item may land.
+func TestABatchFailureLeavesTheFileUntouched(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\ntwo\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "one", "new": "ONE"},
+			{"old": "missing", "new": "x"},
+		},
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the batch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "edits[1]") {
+		t.Errorf("the error is %q, want it to name the failed item", res.Text)
+	}
+	if got := readFile(t, path); got != "one\ntwo\n" {
+		t.Errorf("the file holds %q, want it unchanged", got)
+	}
+}
+
+// TestABatchManyMatchesFailLoudly covers a batch item that would change
+// more than the model meant.
+func TestABatchManyMatchesFailLoudly(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "x\nx\nx\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "x", "new": "y"},
+		},
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the batch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "replace_all") {
+		t.Errorf("the error is %q, want it to name replace_all", res.Text)
+	}
+	if got := readFile(t, path); got != "x\nx\nx\n" {
+		t.Errorf("the file holds %q, want it unchanged", got)
+	}
+}
+
+// TestABatchReplaceAllItem covers a batch item that replaces every
+// occurrence.
+func TestABatchReplaceAllItem(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "x\nx\nx\ny\n")
+
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "x", "new": "z", "replace_all": true},
+			{"old": "y", "new": "w"},
+		},
+	}, dir)
+	if res.IsError {
+		t.Fatalf("the batch failed: %s", res.Text)
+	}
+	if got := readFile(t, path); got != "z\nz\nz\nw\n" {
+		t.Errorf("the file holds %q, want the batched text", got)
+	}
+}
+
+// TestABatchCannotCreateOrMix covers the batch arguments that do not
+// describe a batch: no empty old texts, no mixing with the singular
+// fields.
+func TestABatchCannotCreateOrMix(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", "one\n")
+
+	raw, _ := json.Marshal(map[string]any{
+		"path": "a.txt",
+		"old":  "one",
+		"new":  "ONE",
+		"edits": []map[string]any{
+			{"old": "one", "new": "TWO"},
+		},
+	})
+	tool := edit.New()
+	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err == nil {
+		t.Fatalf("the mixed call prepared")
+	}
+	if !strings.Contains(err.Error(), "not both") {
+		t.Errorf("the error is %q, want it to reject the mix", err.Error())
+	}
+
+	raw, _ = json.Marshal(map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "", "new": "x"},
+		},
+	})
+	_, err = tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err == nil {
+		t.Fatalf("the empty-old batch prepared")
+	}
+	if !strings.Contains(err.Error(), "empty old text") {
+		t.Errorf("the error is %q, want it to reject the empty old text", err.Error())
+	}
+}
+
+// TestABatchRejectsDuplicateOldTexts covers two items that replace the
+// same text, where the second would never do what the model meant.
+func TestABatchRejectsDuplicateOldTexts(t *testing.T) {
+	dir := t.TempDir()
+
+	raw, _ := json.Marshal(map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "one", "new": "x"},
+			{"old": "one", "new": "y"},
+		},
+	})
+	_, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err == nil {
+		t.Fatalf("the duplicate batch prepared")
+	}
+	if !strings.Contains(err.Error(), "same old text") {
+		t.Errorf("the error is %q, want it to name the duplicates", err.Error())
+	}
+}
+
+// TestABatchSummaryCountsTheItems covers the summary a human sees.
+func TestABatchSummaryCountsTheItems(t *testing.T) {
+	dir := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "one", "new": "x"},
+			{"old": "two", "new": "y"},
+		},
+	})
+	prepared, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	if got := prepared.Summary(); got != "a.txt (2 edits)" {
+		t.Errorf("summary = %q, want the item count", got)
+	}
+}
+
+// TestNormalizeArgsCoercesAliasesInsideBatchItems covers the alias
+// rewrite within edits items.
+func TestNormalizeArgsCoercesAliasesInsideBatchItems(t *testing.T) {
+	tool := edit.New()
+	got := tool.NormalizeArgs(json.RawMessage(`{"path":"a.txt","edits":[{"old_string":"one","new_string":"x"}]}`))
+
+	var m struct {
+		Edits []map[string]any `json:"edits"`
+	}
+	if err := json.Unmarshal(got, &m); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(m.Edits) != 1 || m.Edits[0]["old"] != "one" || m.Edits[0]["new"] != "x" {
+		t.Fatalf("normalized = %v, want the aliases coerced", m.Edits)
+	}
+	if _, ok := m.Edits[0]["old_string"]; ok {
+		t.Errorf("old_string remained in %v", m.Edits[0])
+	}
+	if _, ok := m.Edits[0]["new_string"]; ok {
+		t.Errorf("new_string remained in %v", m.Edits[0])
+	}
+}
+
+// TestPrepareRequiresOldAndNew covers the batch shape: the schema
+// requires only path, so Prepare refuses a singular call that names
+// neither old and new nor edits.
+func TestPrepareRequiresOldAndNew(t *testing.T) {
+	tool := edit.New()
+	_, err := tool.Prepare(json.RawMessage(`{"path":"a.txt"}`), poo.PrepareEnv{WorkingDir: t.TempDir()})
+	if err == nil {
+		t.Fatal("the call without old and new prepared")
+	}
+	if !strings.Contains(err.Error(), "old and new are required") {
+		t.Errorf("the error is %q, want it to name old and new", err.Error())
+	}
+}
