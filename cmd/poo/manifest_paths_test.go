@@ -64,6 +64,7 @@ func TestRunLoadsPathsInSettingsFlagEnvironmentOrder(t *testing.T) {
 	for _, kind := range []struct{ field, flag, env string }{
 		{"feeds", "--feeds-path", "POO_FEEDS_PATH"},
 		{"mcp", "--mcp-path", "POO_MCP_PATH"},
+		{"lsp", "--lsp-path", "POO_LSP_PATH"},
 		{"cli_registry", "--cli-registry-path", "POO_CLI_REGISTRY_PATH"},
 	} {
 		t.Run(kind.field, func(t *testing.T) {

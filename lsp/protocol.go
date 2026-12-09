@@ -1,28 +1,31 @@
 package lsp
 
 import (
-	"net/url"
-	"path/filepath"
-	"strings"
+	"github.com/sdougbrown/poo/lsp/wire"
 )
 
-// Location is the protocol's location: a file, and a range in it.
-type Location struct {
-	URI   string `json:"uri"`
-	Range Range  `json:"range"`
-}
+// Location is the protocol's location: a file, and a range in it. The
+// shapes here are the wire package's own — the vocabulary every reader
+// of the answers names — aliased so the package's spellings stand.
+type Location = wire.Location
 
 // Range is a start and end position in one document.
-type Range struct {
-	Start Position `json:"start"`
-	End   Position `json:"end"`
-}
+type Range = wire.Range
 
 // Position is a zero-based line and character offset.
-type Position struct {
-	Line      int `json:"line"`
-	Character int `json:"character"`
-}
+type Position = wire.Position
+
+// Answer is one resolved row the locator returns: a location, the
+// protocol's symbol kind, and the symbol's own name.
+type Answer = wire.Answer
+
+// pathToURI renders a filesystem path as a file URI the way the
+// protocol's examples show them.
+var pathToURI = wire.PathToURI
+
+// URIToPath resolves a file URI back to a filesystem path, and whether
+// it names one. A non-file URI is not a file the tree holds.
+var URIToPath = wire.URIToPath
 
 // symbolInformation is the workspace/symbol result row.
 type symbolInformation struct {
@@ -51,25 +54,4 @@ func (item callHierarchyItem) LocationOf() Location {
 // into the item.
 type incomingCall struct {
 	From callHierarchyItem `json:"from"`
-}
-
-// pathToURI renders a filesystem path as a file URI the way the
-// protocol's examples show them.
-func pathToURI(path string) string {
-	path = filepath.ToSlash(path)
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
-	}
-	u := url.URL{Scheme: "file", Path: path}
-	return u.String()
-}
-
-// URIToPath resolves a file URI back to a filesystem path, and whether
-// it names one. A non-file URI is not a file the tree holds.
-func URIToPath(uri string) (string, bool) {
-	u, err := url.Parse(uri)
-	if err != nil || u.Scheme != "file" {
-		return "", false
-	}
-	return u.Path, true
 }

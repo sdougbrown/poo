@@ -29,8 +29,8 @@ import (
 	"github.com/sdougbrown/poo/feed"
 	"github.com/sdougbrown/poo/hook"
 	"github.com/sdougbrown/poo/internal/caps"
-	"github.com/sdougbrown/poo/lsp"
 	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
+	lspwire "github.com/sdougbrown/poo/lsp/wire"
 	"github.com/sdougbrown/poo/mcp/manifest"
 	"github.com/sdougbrown/poo/mcp/wire"
 	"github.com/sdougbrown/poo/perm"
@@ -277,10 +277,10 @@ type LSPLauncher func(ctx context.Context, launch LSPLaunchSelection) (LSPLocato
 
 // LSPLocator is the locator a live session resolves through: the
 // surface the codegraph tool reads. The lsp package's own locator
-// satisfies it, so the settings and the profiles stay free of the
-// client — the launcher is the binary's one seam to it, the way the
-// MCP launcher's is, and a binary that links no client names the
-// surface with nothing behind it.
+// satisfies it, and the answers its methods trade are the wire
+// vocabulary's — the settings and the profiles name the vocabulary
+// and launch nothing, the way the MCP launcher's seam keeps them free
+// of the client.
 type LSPLocator interface {
 	// SymbolAnswers answers a name-addressed verb for every selected
 	// server: the declaration sites first, then the verb's rows from
@@ -288,7 +288,7 @@ type LSPLocator interface {
 	// whether any server answered, and the note a failed server wants
 	// in the header. A base that names a file scopes the dispatch to
 	// the server claiming that file's extension.
-	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lsp.Answer, bool, string)
+	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lspwire.Answer, bool, string)
 	// AnsweredExtensions returns the extensions of the servers that
 	// answered in the last SymbolAnswers call: the set a caller may
 	// skip its own walk for. A server that failed leaves its extension

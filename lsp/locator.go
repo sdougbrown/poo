@@ -47,16 +47,6 @@ func NewLocator(set *manifest.Set, scrub exec.Scrub) *Locator {
 	return &Locator{Set: set, Scrub: scrub, clients: map[string]*Client{}, lastAnswered: map[string]bool{}}
 }
 
-// Answer is one resolved row the locator returns: a location, the
-// protocol's symbol kind, and the symbol's own name.
-type Answer struct {
-	Loc  Location
-	Kind int
-	Name string
-	// Server is the manifest name of the server that resolved the row.
-	Server string
-}
-
 // SymbolAnswers answers a name-addressed verb for every configured
 // server: it resolves the symbol's declaration sites first, then
 // collects the verb's rows from each one. Rows outside base are

@@ -241,22 +241,16 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if !ok {
 				continue
 			}
-			// A server's rows pass the same gates the walk's do: the
-			// read is symlinks-resolved, confined to the session's
-			// read roots when reads are restricted, and never through
-			// a protected path. A server that answers outside the
-			// tree does not report through codegraph.
-			if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
-				path = resolved
-			}
-			if env.RestrictRead && !fileio.Reachable(poo.PrepareEnv{
+			// A server's rows pass the same gates the walk's own do,
+			// shared with the walk so the two tiers can never disagree
+			// about one file.
+			resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots,
-			}, protect.Resolve(path)) {
+			}, env.ProtectedPaths, path)
+			if !reachable || (gerr == nil && guarded) {
 				continue
 			}
-			if guarded, gerr := protect.Guarded(env.ProtectedPaths, path); gerr == nil && guarded {
-				continue
-			}
+			path = resolved
 			lspRows = append(lspRows, row{
 				path:  displayPath(path, env.WorkingDir),
 				first: a.Loc.Range.Start.Line + 1,
@@ -388,6 +382,28 @@ func symbolKindName(kind int) string {
 
 // search walks the prepared root and answers the verb's question per file.
 // base is the directory row paths display against.
+// readGates resolves the read's symlinks and holds the gates every
+// reported row passes: reachable under the session's read roots when
+// reads are restricted, and never through a protected path. The
+// resolved path comes back — the gates read the target, and the row
+// reports it — and guarded marks a path a protected glob matched, for
+// the caller that counts such a file separately from one it cannot
+// read. A guard error leaves the row reachable: the caller that can
+// fail the search on it does.
+func readGates(env poo.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
+	// The read resolves symlinks, so the gates check the resolved
+	// target: a link named outside a protected glob must not read a
+	// protected file through it.
+	if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
+		path = resolved
+	}
+	if env.RestrictRead && !fileio.Reachable(env, protect.Resolve(path)) {
+		return path, false, false, nil
+	}
+	guarded, gerr = protect.Guarded(protected, path)
+	return path, true, guarded, gerr
+}
+
 func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
@@ -396,14 +412,20 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 	// processFile guards, counts, and answers one file. ok reports whether
 	// the file was in scope to scan at all.
 	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
-		// The read resolves symlinks, so the guard checks the resolved
-		// target: a link named outside a protected glob must not read a
-		// protected file through it.
-		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
-			path = resolved
+		// The gates read the resolved target, the way the lsp rows'
+		// do — one sequence, shared, so the tiers agree on every file.
+		resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
+			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
+		}, protected, path)
+		if gerr != nil {
+			return nil, true, false, gerr
 		}
-		if restrictRead && !fileio.Reachable(poo.PrepareEnv{WorkingDir: base, ReadRoots: readRoots}, protect.Resolve(path)) {
+		if !reachable {
 			return nil, false, false, nil
+		}
+		path = resolved
+		if guarded {
+			return nil, true, true, nil
 		}
 		ext := filepath.Ext(path)
 		if ext != ".C" {
@@ -416,13 +438,6 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 			// A language server answered for this extension; the walk
 			// does not second-guess the server's resolution.
 			return nil, false, false, nil
-		}
-		guarded, guardErr := protect.Guarded(protected, path)
-		if guardErr != nil {
-			return nil, true, false, guardErr
-		}
-		if guarded {
-			return nil, true, true, nil
 		}
 		if ext == ".go" {
 			found, err := goSearch(path, p.symbol, p.verb, base)
