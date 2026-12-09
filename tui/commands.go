@@ -179,10 +179,6 @@ func (m *model) roleEntries() []protocol.PaletteEntry {
 
 // roleModelEntries lists the models that can take the role the picker is
 // moving, the session's current model for it marked.
-// roleModelEntries lists the models the role may take, minus the one it
-// answers to now — a move to itself changes nothing. The eligibility
-// predicate is the one modelEntries' chat list reads, so the two chat
-// pickers cannot drift.
 func (m *model) roleModelEntries(role string) []protocol.PaletteEntry {
 	current := m.currentModel(role)
 	entries := make([]protocol.PaletteEntry, 0, len(m.state.Catalog))
@@ -232,8 +228,8 @@ func (m *model) chooseModel(filter string) tea.Cmd {
 
 func (m *model) modelEntries() []protocol.PaletteEntry {
 	var names []string
-	for name := range m.state.Catalog {
-		if client.RoleConfigurable(m.state, "chat", name) && name != m.state.Model.Chat {
+	for name, model := range m.state.Catalog {
+		if slices.Contains(model.Ops, client.OpChat) && name != m.state.Model.Chat {
 			names = append(names, name)
 		}
 	}

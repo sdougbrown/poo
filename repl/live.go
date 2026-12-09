@@ -223,13 +223,6 @@ func (l *live) chatModel() string {
 	return l.state.Model.Chat
 }
 
-// snapshot reads the state the live struct holds, under its lock.
-func (l *live) snapshot() protocol.LiveState {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.state.LiveState
-}
-
 // models reads the roles the session answers with. The snapshot's model
 // row names the chat model alone, so the decider role reads the fact a
 // configure answer last named, and compaction — which no move has

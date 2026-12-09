@@ -476,7 +476,7 @@ func (c *Catalog) Role(role Role) (poo.ModelInfo, error) {
 	}
 	info := c.effective(name)
 	if !servesRole(info, role) {
-		return poo.ModelInfo{}, &OpError{Role: role, Model: name, Ops: OpsForRole(role)}
+		return poo.ModelInfo{}, &OpError{Role: role, Model: name, Ops: opsForRole(role)}
 	}
 	return info, nil
 }
@@ -555,7 +555,7 @@ func (c *Catalog) CheckRoles() error {
 		}
 		info := c.effective(model)
 		if !servesRole(info, role) {
-			return &OpError{Role: role, Model: model, Ops: OpsForRole(role)}
+			return &OpError{Role: role, Model: model, Ops: opsForRole(role)}
 		}
 	}
 	return nil
