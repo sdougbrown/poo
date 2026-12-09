@@ -44,8 +44,8 @@ const (
 // same contract, so a picker that offers by operations and a validator that
 // refuses by operations read one mapping.
 var RoleOps = map[string][]string{
-	"chat":     {OpChat},
-	"decider":  {OpSystemOne, OpDecisions},
+	"chat":       {OpChat},
+	"decider":    {OpSystemOne, OpDecisions},
 	"compaction": {OpChat},
 }
 
