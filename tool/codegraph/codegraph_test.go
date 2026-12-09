@@ -178,6 +178,21 @@ func TestCodegraphOutlineVerbIsGone(t *testing.T) {
 	}
 }
 
+func TestCodegraphWhitespaceSymbolListsTheFile(t *testing.T) {
+	// A whitespace-only symbol is no symbol: the file-scoped defs lists
+	// the file's declarations instead of matching nothing and answering
+	// zero rows.
+	dir := t.TempDir()
+	source(t, dir, "app.go", "package app\n\nfunc Run() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"  ","path":"app.go"}`)
+	if got.IsError || !strings.Contains(got.Text, "func Run") {
+		t.Fatalf("a whitespace symbol should list the file: %q", got.Text)
+	}
+	if got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"  "}`); !got.IsError || !strings.Contains(got.Text, "symbol is required") {
+		t.Errorf("a whitespace symbol without a path should still require a symbol: %q", got.Text)
+	}
+}
+
 func TestCodegraphPreparesLikeTheFileTools(t *testing.T) {
 	dir := t.TempDir()
 	source(t, dir, "secret.go", "package app\n\nfunc Hidden() {}\n")

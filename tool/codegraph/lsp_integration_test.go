@@ -336,6 +336,36 @@ func TestToolDefsFileWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
 	}
 }
 
+// TestToolDefsOnGoFileKeepsTheWalk proves the walk tier answers a
+// .go file: the Go parser is a declaration reader in its own right, so
+// a file whose server tier stays silent lists its declarations instead
+// of refusing as untabled.
+func TestToolDefsOnGoFileKeepsTheWalk(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.go"), "package app\n\nfunc Run() {}\n")
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"defs","path":"app.go"}`)
+	if result.IsError {
+		t.Fatalf("the walk tier should answer a .go file: %s", result.Text)
+	}
+	if !strings.Contains(result.Text, "func Run") {
+		t.Fatalf("the Go parser's declaration is missing: %s", result.Text)
+	}
+	if strings.Contains(result.Text, "unsupported source file") {
+		t.Fatalf("a .go file is not untabled: %s", result.Text)
+	}
+}
+
 // TestToolDefsFileRefusesAnUntabledFile proves the name-free
 // defs-on-a-file refusal: a file whose extension neither the server
 // tier nor the declaration tables carry has a shape no tier reads, so

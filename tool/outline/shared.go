@@ -15,9 +15,9 @@ import (
 
 // DeclarationQueries are the tree-sitter declaration queries the
 // declaration readers share, keyed by file extension. codegraph reads
-// them to trace one symbol across the tree, and its outline verb reads
-// them to list one file's declarations. One table, so the two verbs
-// answer the same defs question the same way.
+// them to trace one symbol across the tree, and a name-free defs on
+// one file reads them to list its declarations. One table, so the two
+// modes answer the same defs question the same way.
 //
 // The queries capture the declared name as @name and the declaration node
 // as @function, @class, and the other kind names. A grammar that folds a
