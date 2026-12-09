@@ -42,7 +42,7 @@ func (t *Tool) Spec() poo.ToolSpec {
     "edits": {
       "type": "array",
       "minItems": 1,
-      "description": "Batch replacements to the file path names. Each runs in order on the result of the one before it, and the file is written once when all of them match. Use it instead of several edit calls to one file.",
+      "description": "Batch replacements to the file named by path. Each runs in order on the result of the one before it, and the file is written once when all of them match. Use it instead of several edit calls to one file.",
       "items": {
         "type": "object",
         "properties": {
@@ -284,6 +284,26 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	}, nil
 }
 
+// applyMatches the old text in content and returns the content with it
+// replaced, or a refusal when it is missing or ambiguous. Both call
+// forms share the step, so the singular edit and the same edit as a
+// batch item follow one match contract.
+func applyMatch(path, content string, s sub) (string, int, string) {
+	found := strings.Count(content, s.Old)
+	switch {
+	case found == 0:
+		return content, 0, notFoundMessage(path, content, s.Old)
+	case found > 1 && !s.ReplaceAll:
+		return content, 0, fmt.Sprintf(
+			"edit: the old text appears %d times in %s; set replace_all to replace all of them",
+			found, path)
+	}
+	if s.ReplaceAll {
+		return strings.ReplaceAll(content, s.Old, s.New), found, ""
+	}
+	return strings.Replace(content, s.Old, s.New, 1), 1, ""
+}
+
 // Call makes the change.
 //
 // The context is honoured: a cancelled run stops paying for the edit.
@@ -333,30 +353,15 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		}, nil
 	}
 
-	found := strings.Count(content, s.Old)
-	switch {
-	case found == 0:
-		return poo.ToolResult{
-			Text:    notFoundMessage(p.path, content, s.Old),
-			IsError: true,
-		}, nil
-	case found > 1 && !s.ReplaceAll:
-		return poo.ToolResult{
-			Text: fmt.Sprintf("edit: the old text appears %d times in %s; set replace_all to replace all of them",
-				found, p.path),
-			IsError: true,
-		}, nil
-	}
-
-	replaced := strings.ReplaceAll(content, s.Old, s.New)
-	if !s.ReplaceAll {
-		replaced = strings.Replace(content, s.Old, s.New, 1)
+	replaced, count, refusal := applyMatch(p.path, content, s)
+	if refusal != "" {
+		return poo.ToolResult{Text: refusal, IsError: true}, nil
 	}
 	if err := fileio.WriteAtomic(p.abs, replaced, mode); err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if s.ReplaceAll {
-		return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, found)}, nil
+		return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, count)}, nil
 	}
 	return poo.ToolResult{Text: fmt.Sprintf("edited %s: 1 replacement", p.path)}, nil
 }
@@ -390,38 +395,25 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 		}
 		// The match decides first, so a growth refusal never masks the
 		// miss or the ambiguity the model needs to fix.
-		found := strings.Count(content, s.Old)
-		switch {
-		case found == 0:
+		replaced, count, refusal := applyMatch(p.path, content, s)
+		if refusal != "" {
 			return poo.ToolResult{
-				Text:    fmt.Sprintf("edit: the old text of edits[%d] was not found in %s; the file is unchanged\n%s", i, p.path, notFoundMessage(p.path, content, s.Old)),
-				IsError: true,
-			}, nil
-		case found > 1 && !s.ReplaceAll:
-			return poo.ToolResult{
-				Text: fmt.Sprintf("edit: the old text of edits[%d] appears %d times in %s; set replace_all to replace all of them; the file is unchanged",
-					i, found, p.path),
+				Text:    fmt.Sprintf("edit: edits[%d] failed; the file is unchanged\n%s", i, refusal),
 				IsError: true,
 			}, nil
 		}
 		// The sizes are bytes of strings Go already holds, but the
 		// product is widened before the comparison: a negative delta
 		// and a large count must not wrap.
-		delta := int64(len(s.New)) - int64(len(s.Old))
-		projected := int64(len(content)) + delta*int64(found)
-		if projected > int64(ceiling) {
+		delta := int64(len(replaced)) - int64(len(content))
+		if delta > int64(ceiling) {
 			return poo.ToolResult{
 				Text:    fmt.Sprintf("edit: edits[%d] would grow %s past %d bytes; the batch is refused", i, p.path, ceiling),
 				IsError: true,
 			}, nil
 		}
-		if s.ReplaceAll {
-			content = strings.ReplaceAll(content, s.Old, s.New)
-			total += found
-		} else {
-			content = strings.Replace(content, s.Old, s.New, 1)
-			total++
-		}
+		content = replaced
+		total += count
 	}
 	if err := ctx.Err(); err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
