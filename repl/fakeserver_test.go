@@ -236,7 +236,7 @@ func (s *fakeServer) line(line []byte) {
 			"session_id": params.SessionID,
 			"mode":       "logged",
 			"tools":      []any{},
-			"models":     map[string]any{"chat": s.chat},
+			"models":     s.rolesAnswer(),
 			"opening":    s.openingNum(),
 		}
 		if len(s.warnings) > 0 {
@@ -872,4 +872,10 @@ func (s *fakeServer) methodsSoFar() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.methods...)
+}
+
+// rolesAnswer reads the roles the session's open answers with: the held
+// decider beside the chat model.
+func (s *fakeServer) rolesAnswer() map[string]any {
+	return map[string]any{"chat": s.chat, "decider": s.decider}
 }
