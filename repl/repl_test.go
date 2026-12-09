@@ -1322,18 +1322,23 @@ func TestARestoredSessionReadsTheRecordedDecider(t *testing.T) {
 }
 
 // TestTheRolesListingReadsTheSessionOverTheOverlay covers the listing's
-// TestTheRolesListingReadsTheSessionOverTheOverlay covers the listing's
 // freshness: the decider row reads the session's own answer, not the
 // overlay's last write — a configure another connection made shows here.
 func TestTheRolesListingReadsTheSessionOverTheOverlay(t *testing.T) {
-	server := &fakeServer{t: t, decider: "moved-decider"}
+	server := &fakeServer{t: t, decider: "open-decider", liveDecider: "moved-decider"}
 	server.models = []fakeModel{
 		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
 	}
 	out, _ := startReplServer(t, "/roles\n/quit\n", server)
 
+	// The session's open seeded the overlay with its own decider; the
+	// listing's fresh ask answers with the one another connection moved,
+	// so a listing that read only the overlay would print open-decider.
 	if !strings.Contains(ansi.Strip(out), "decider → moved-decider") {
 		t.Errorf("the listing does not read the session's decider:\n%s", ansi.Strip(out))
+	}
+	if strings.Contains(ansi.Strip(out), "decider → open-decider") {
+		t.Errorf("the listing read the overlay's stale decider:\n%s", ansi.Strip(out))
 	}
 	server.mu.Lock()
 	defer server.mu.Unlock()
@@ -1342,7 +1347,6 @@ func TestTheRolesListingReadsTheSessionOverTheOverlay(t *testing.T) {
 	}
 }
 
-// TestARolesMoveMovesOneRoleOnTheWire covers `/roles decider <model>`: the
 // TestARolesMoveMovesOneRoleOnTheWire covers `/roles decider <model>`: the
 // role moves on the wire alone — the chat model stays — and the listing
 // that follows reads the new assignment.

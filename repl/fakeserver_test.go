@@ -99,6 +99,10 @@ type fakeServer struct {
 	// a configure moved the role to, the way switches does for chat.
 	decider         string
 	deciderSwitches []string
+	// liveDecider, when set, is the decider the configure handler
+	// answers with: a decider another connection moved after this
+	// session's open, which only a fresh ask can see.
+	liveDecider string
 	// state is the live state the server holds, and rev its revision;
 	// opening is the registration number the session answers with.
 	state   protocol.LiveState
@@ -349,6 +353,9 @@ func (s *fakeServer) line(line []byte) {
 			s.levels = append(s.levels, level)
 		}
 		decider := s.decider
+		if s.liveDecider != "" {
+			decider = s.liveDecider
+		}
 		if params.Models != nil && params.Models.Decider != "" {
 			servesDecision := false
 			for _, model := range s.catalog() {
