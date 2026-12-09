@@ -72,14 +72,14 @@ func (t *Tool) WithLocator(l Locator) *Tool {
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, or list one file's declarations. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. outline lists one file's declarations through its configured language server. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved. Use defs with an explicit path and no symbol to browse declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, or list one file's declarations. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. outline lists one file's declarations through its configured language server, falling back to the walk's own list when none claims the file. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb"],
   "additionalProperties": false,
   "properties": {
     "verb": {"type": "string", "enum": ["defs", "refs", "callers", "semantic", "outline"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method, outline lists one file's declarations."},
-    "symbol": {"type": "string", "description": "The identifier to look up. Omit only with defs and an explicit path to list declarations."},
+    "symbol": {"type": "string", "description": "The identifier to look up. Omit only with defs or outline and an explicit path: defs lists declarations, outline lists one file's declarations."},
     "path": {"type": "string", "description": "Restrict the search to this file or directory. Omit for the whole working directory."}
   }
 }`),
@@ -222,78 +222,11 @@ type row struct {
 	candidate bool
 }
 
-// outline answers the outline verb: one file's declarations, as the
-// language server claiming the file's extension resolves them. The
-// verb is locator-only — the walk is name-based and cannot build an
-// outline — so a session with no claiming server refuses with the
-// reason rather than answer empty.
-func (t *Tool) outline(ctx context.Context, p prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	if t.locator == nil {
-		return failure(fmt.Errorf("outline resolves through a configured language server, and this session configures none"))
-	}
-	answers, answered, note := t.locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
-	if !answered {
-		loss := note
-		if loss == "" {
-			loss = "no configured language server claims " + filepath.Ext(p.file)
-		}
-		return failure(fmt.Errorf("outline needs a language server for %s: %s", displayPath(p.file, env.WorkingDir), loss))
-	}
-	rows := make([]row, 0, len(answers))
-	for _, a := range answers {
-		path, ok := lsp.URIToPath(a.Loc.URI)
-		if !ok {
-			continue
-		}
-		// The outline's rows pass the same gates the other verbs' do,
-		// shared with the walk so the tiers agree on every file.
-		resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
-			WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots,
-		}, env.ProtectedPaths, path)
-		if !reachable || (gerr == nil && guarded) {
-			continue
-		}
-		path = resolved
-		rows = append(rows, row{
-			path:  displayPath(path, env.WorkingDir),
-			first: a.Loc.Range.Start.Line + 1,
-			last:  a.Loc.Range.End.Line + 1,
-			kind:  symbolKindName(a.Kind),
-			name:  a.Name,
-			via:   "lsp " + a.Server,
-		})
-	}
-	sort.Slice(rows, func(i, j int) bool {
-		if rows[i].path != rows[j].path {
-			return rows[i].path < rows[j].path
-		}
-		return rows[i].first < rows[j].first
-	})
-	shown := make([]string, 0, min(len(rows), maxRows))
-	for i, r := range rows {
-		if i == maxRows {
-			break
-		}
-		label := fmt.Sprintf("%s:%d-%d %s %s", r.path, r.first, r.last, r.kind, r.name)
-		if r.via != "" {
-			label += " (" + r.via + ")"
-		}
-		shown = append(shown, label)
-	}
-	header := fmt.Sprintf("[%s %s %s · %d rows", Name, p.verb, displayPath(p.file, env.WorkingDir), len(rows))
-	if len(rows) > 0 {
-		header += " · lsp-resolved"
-	}
-	if note != "" {
-		header += " · lsp: " + note
-	}
-	if len(rows) > maxRows {
-		header += fmt.Sprintf(" · first %d shown", maxRows)
-	}
-	text := header + "]\n" + strings.Join(shown, "\n")
-	return poo.ToolResult{Text: text}, nil
-}
-
+// The outline rides the same two tiers as the other verbs: the server
+// claiming the file's extension answers first, and the walk's own
+// declaration list stands when the server tier cannot — the walk in
+// the defs voice, since a file's declarations are what the walk's defs
+// lists. The header keeps the verb the model asked for.
 func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
 	p, ok := in.(prepared)
 	if !ok {
@@ -302,11 +235,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if err := ctx.Err(); err != nil {
 		return failure(err)
 	}
+	verbLabel := p.verb
+	if p.verb == "outline" {
+		p.verb = "defs"
+	}
 	if p.verb == "semantic" {
 		return semanticAnswers(ctx, t.embedder, p, env.WorkingDir)
-	}
-	if p.verb == "outline" {
-		return t.outline(ctx, p, env)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,
@@ -314,7 +248,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	var lspRows []row
 	var lspNote string
 	lspAnswered := false
-	if t.locator != nil && p.symbol != "" {
+	if t.locator != nil && (p.symbol != "" || verbLabel == "outline") {
 		// The base is the search's own: a single-file search resolves
 		// through that file, so a server's rows never reach past it —
 		// the walk reads only the file, and the locator tier does too.
@@ -322,9 +256,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		if p.file != "" {
 			base = p.file
 		}
-		answers, answered, note := t.locator.SymbolAnswers(ctx, p.verb, p.symbol, base, env.WorkingDir, env.SessionID)
-		lspAnswered = answered
-		lspNote = note
+		var answers []lsp.Answer
+		if verbLabel == "outline" {
+			answers, lspAnswered, lspNote = t.locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
+		} else {
+			answers, lspAnswered, lspNote = t.locator.SymbolAnswers(ctx, verbLabel, p.symbol, base, env.WorkingDir, env.SessionID)
+		}
 		for _, a := range answers {
 			path, ok := lsp.URIToPath(a.Loc.URI)
 			if !ok {
@@ -404,7 +341,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if target == "" {
 		target = "in " + p.path
 	}
-	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, target, len(rows), scanned)
+	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, verbLabel, target, len(rows), scanned)
 	// The marker names provenance, not an attempt: the server's rows
 	// stand in for the candidates only when the result carries some.
 	// A server that answered with nothing it resolves leaves the
@@ -421,7 +358,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if len(rows) > maxRows {
 		header += fmt.Sprintf(" · first %d shown", maxRows)
 	}
-	if p.verb != "defs" && candidateRows {
+	if verbLabel != "defs" && candidateRows {
 		header += " · non-Go rows are name-based candidates"
 	}
 	if skipped > 0 {

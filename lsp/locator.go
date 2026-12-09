@@ -270,9 +270,7 @@ func (l *Locator) Outline(ctx context.Context, path, dir, sessionID string) (row
 	l.mu.Unlock()
 	// The request names the file, and the rows keep to it: a server
 	// that answers elsewhere does not report through the outline.
-	for _, ans := range FilterAnswers(syms, path) {
-		rows = append(rows, ans)
-	}
+	rows = append(rows, FilterAnswers(syms, path)...)
 	return rows, answered, ""
 }
 

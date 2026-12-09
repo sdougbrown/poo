@@ -1,6 +1,8 @@
 package lsp
 
 import (
+	"encoding/json"
+
 	"github.com/sdougbrown/poo/lsp/wire"
 )
 
@@ -42,6 +44,17 @@ type callHierarchyItem struct {
 	URI            string `json:"uri"`
 	Range          Range  `json:"range"`
 	SelectionRange Range  `json:"selectionRange"`
+}
+
+// documentSymbol is the spec's hierarchical outline row: its range
+// spans the declaration, and its children nest inside it. The union's
+// flat half is SymbolInformation, which carries the location instead.
+type documentSymbol struct {
+	Name           string            `json:"name"`
+	Kind           int               `json:"kind"`
+	Range          Range             `json:"range"`
+	SelectionRange Range             `json:"selectionRange"`
+	Children       []json.RawMessage `json:"children"`
 }
 
 // LocationOf returns the item's location.
