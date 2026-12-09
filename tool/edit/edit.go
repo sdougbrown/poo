@@ -1,9 +1,11 @@
-// Package edit implements the edit tool: an exact-string replacement in
-// a file, or the creation of one with an empty old text.
+// Package edit implements the edit tool: exact-string replacements in
+// one file, or the creation of one with an empty old text.
 //
-// The tool replaces a string the model wrote out, and it fails loudly
-// when that string appears nowhere or more than once: a change that is
-// not the one the model meant is worse than no change at all.
+// The tool replaces strings the model wrote out, and it fails loudly
+// when one appears nowhere or more than once: a change that is not the
+// one the model meant is worse than no change at all. A call may batch
+// several replacements to one file; the batch is applied in order and
+// lands as one write, so a failure partway leaves the file untouched.
 package edit
 
 import (
@@ -29,16 +31,31 @@ func New() *Tool { return &Tool{} }
 func (t *Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name:        "edit",
-		Description: "Replace an exact string in a file.",
+		Description: "Replace an exact string in a file, or batch several replacements to one file.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
     "path": {"type": "string", "description": "The path of the file to change."},
     "old": {"type": "string", "description": "The exact text to replace; empty to create a missing file."},
     "new": {"type": "string", "description": "The text that replaces it."},
-    "replace_all": {"type": "boolean", "description": "Replace every occurrence instead of exactly one."}
+    "replace_all": {"type": "boolean", "description": "Replace every occurrence instead of exactly one."},
+    "edits": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Batch replacements to the file named by path. Each runs in order on the result of the one before it, and the file is written once when all of them match. Use it instead of several edit calls to one file.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "old": {"type": "string", "minLength": 1, "description": "The exact text to replace; not empty, a batch cannot create a file."},
+          "new": {"type": "string", "description": "The text that replaces it."},
+          "replace_all": {"type": "boolean", "description": "Replace every occurrence instead of exactly one."}
+        },
+        "required": ["old", "new"],
+        "additionalProperties": false
+      }
+    }
   },
-  "required": ["path", "old", "new"]
+  "required": ["path"]
 ,"additionalProperties":false}`),
 		Class:      poo.ClassSideEffecting,
 		PrimaryArg: "path",
@@ -46,8 +63,21 @@ func (t *Tool) Spec() poo.ToolSpec {
 }
 
 // args are the tool's arguments.
+//
+// Old and New are pointers so Prepare can tell an omitted field from
+// one the model wrote as empty: an empty old text is the create call,
+// and an empty new text deletes the old one, but a field the model left
+// out is a mistake the tool refuses.
 type args struct {
-	Path       string `json:"path"`
+	Path       string  `json:"path"`
+	Old        *string `json:"old"`
+	New        *string `json:"new"`
+	ReplaceAll bool    `json:"replace_all,omitempty"`
+	Edits      []sub   `json:"edits,omitempty"`
+}
+
+// sub is one replacement of a batch.
+type sub struct {
 	Old        string `json:"old"`
 	New        string `json:"new"`
 	ReplaceAll bool   `json:"replace_all,omitempty"`
@@ -58,52 +88,74 @@ type prepared struct {
 	// path is the path as the model wrote it.
 	path string
 	// abs is the path the call works on.
-	abs        string
-	old        string
-	new        string
-	replaceAll bool
+	abs string
+	// subs are the replacements the call applies in order. A single
+	// replacement is a batch of one.
+	subs []sub
+}
+
+// batchMaxGrowth caps a batch's intermediate size, in bytes, as a
+// multiple of the file's size when the call started. Chained
+// replace_all items can compound the content, and each item allocates
+// the full result before the next runs.
+const batchMaxGrowth = 8
+
+// AskSummary returns the call's permission-ask text.
+//
+// A batch's summary names every replacement and whether it takes the
+// first occurrence or all of them, so a human can decide about the
+// batch without opening the diff. CapSummary bounds the text.
+func (p *prepared) AskSummary() string {
+	if len(p.subs) == 1 && p.subs[0].Old == "" {
+		return fmt.Sprintf("create %s with %q", p.path, p.subs[0].New)
+	}
+	var b strings.Builder
+	for i, s := range p.subs {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		if s.ReplaceAll {
+			fmt.Fprintf(&b, "edit %d of %s: replace every %q with %q", i+1, p.path, s.Old, s.New)
+		} else {
+			fmt.Fprintf(&b, "edit %d of %s: replace the first %q with %q", i+1, p.path, s.Old, s.New)
+		}
+	}
+	return b.String()
 }
 
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
-	if p.old == "" {
+	if len(p.subs) > 0 && p.subs[0].Old == "" {
 		return fmt.Sprintf("%s (create)", p.path)
 	}
-	return fmt.Sprintf("%s (replace %q)", p.path, p.old)
+	if len(p.subs) > 1 {
+		return fmt.Sprintf("%s (%d edits)", p.path, len(p.subs))
+	}
+	return fmt.Sprintf("%s (replace %q)", p.path, p.subs[0].Old)
 }
 
 // CanonicalKey returns the call's prepared input.
 func (p *prepared) CanonicalKey() json.RawMessage {
 	key, _ := json.Marshal(struct {
-		Path       string `json:"path"`
-		Old        string `json:"old"`
-		New        string `json:"new"`
-		ReplaceAll bool   `json:"replace_all"`
-	}{p.abs, p.old, p.new, p.replaceAll})
+		Path  string `json:"path"`
+		Edits []sub  `json:"edits"`
+	}{p.abs, p.subs})
 	return key
 }
 
 // EvidenceArguments returns the arguments a decision model may see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
-		Path       string `json:"path"`
-		Old        string `json:"old"`
-		New        string `json:"new"`
-		ReplaceAll bool   `json:"replace_all"`
-	}{p.path, p.old, p.new, p.replaceAll})
+		Path  string `json:"path"`
+		Edits []sub  `json:"edits"`
+	}{p.path, p.subs})
 	return args
 }
 
-// NormalizeArgs coerces common RL-trained aliases ("old_string" -> "old",
-// "new_string" -> "new") when the canonical key is absent.
-func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return raw
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return raw
-	}
+// coerceStringAliases rewrites the RL-trained old_string/new_string
+// aliases to the canonical keys in one argument object, top-level or a
+// batch item. It reports whether it changed the map.
+func coerceStringAliases(m map[string]any) bool {
 	changed := false
 	if v, ok := m["old_string"]; ok {
 		if _, hasOld := m["old"]; !hasOld {
@@ -116,6 +168,39 @@ func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
 		if _, hasNew := m["new"]; !hasNew {
 			m["new"] = v
 			delete(m, "new_string")
+			changed = true
+		}
+	}
+	return changed
+}
+
+// NormalizeArgs coerces common RL-trained aliases ("old_string" -> "old",
+// "new_string" -> "new") when the canonical key is absent.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return raw
+	}
+	changed := coerceStringAliases(m)
+	// The same aliases reach the tool inside a batch's items, and one
+	// helper owns the rule at both levels.
+	if items, ok := m["edits"].([]any); ok {
+		itemsChanged := false
+		for i, item := range items {
+			im, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			if coerceStringAliases(im) {
+				items[i] = im
+				itemsChanged = true
+			}
+		}
+		if itemsChanged {
+			m["edits"] = items
 			changed = true
 		}
 	}
@@ -140,6 +225,36 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if strings.TrimSpace(a.Path) == "" {
 		return nil, poo.InvalidArgsf("edit: path must not be empty")
 	}
+	var subs []sub
+	if len(a.Edits) > 0 {
+		if a.Old != nil || a.New != nil {
+			return nil, poo.InvalidArgsf("edit: give either old and new, or edits, not both")
+		}
+		if a.ReplaceAll {
+			return nil, poo.InvalidArgsf("edit: replace_all belongs to each item of edits, not to the batch")
+		}
+		subs = a.Edits
+	} else {
+		if a.Old == nil || a.New == nil {
+			return nil, poo.InvalidArgsf("edit: old and new are required")
+		}
+		subs = []sub{{Old: *a.Old, New: *a.New, ReplaceAll: a.ReplaceAll}}
+	}
+	batched := len(a.Edits) > 0
+	for i, s := range subs {
+		// An empty old text is the create call, and a create cannot sit
+		// inside a batch: the file either exists already or it does not.
+		if batched && s.Old == "" {
+			return nil, poo.InvalidArgsf("edit: edits[%d] has an empty old text; a batch edits an existing file", i)
+		}
+	}
+	for i := 0; i < len(subs); i++ {
+		for j := i + 1; j < len(subs); j++ {
+			if subs[i].Old == subs[j].Old {
+				return nil, poo.InvalidArgsf("edit: edits[%d] and edits[%d] replace the same old text", i, j)
+			}
+		}
+	}
 	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
 	if env.RestrictEdit && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
 		return nil, poo.InvalidArgsf("edit: path is outside the working directory: %s", a.Path)
@@ -154,12 +269,30 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		return nil, poo.InvalidArgsf("edit: path is protected by configuration: %s", a.Path)
 	}
 	return &prepared{
-		path:       a.Path,
-		abs:        abs,
-		old:        a.Old,
-		new:        a.New,
-		replaceAll: a.ReplaceAll,
+		path: a.Path,
+		abs:  abs,
+		subs: subs,
 	}, nil
+}
+
+// applyMatches the old text in content and returns the content with it
+// replaced, or a refusal when it is missing or ambiguous. Both call
+// forms share the step, so the singular edit and the same edit as a
+// batch item follow one match contract.
+func applyMatch(path, content string, s sub) (string, int, string) {
+	found := strings.Count(content, s.Old)
+	switch {
+	case found == 0:
+		return content, 0, notFoundMessage(path, content, s.Old)
+	case found > 1 && !s.ReplaceAll:
+		return content, 0, fmt.Sprintf(
+			"edit: the old text appears %d times in %s; set replace_all to replace all of them",
+			found, path)
+	}
+	if s.ReplaceAll {
+		return strings.ReplaceAll(content, s.Old, s.New), found, ""
+	}
+	return strings.Replace(content, s.Old, s.New, 1), 1, ""
 }
 
 // Call makes the change.
@@ -187,51 +320,101 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
+	if len(p.subs) > 1 {
+		return p.callBatch(ctx, content, mode, exists)
+	}
+
+	s := p.subs[0]
 	if !exists {
-		if p.old != "" {
+		if s.Old != "" {
 			return poo.ToolResult{
 				Text:    fmt.Sprintf("edit: %s does not exist, and an edit with an empty old text creates it", p.path),
 				IsError: true,
 			}, nil
 		}
-		if err := fileio.Write(p.abs, p.new); err != nil {
+		if err := fileio.Write(p.abs, s.New); err != nil {
 			return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 		}
 		return poo.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
 	}
-	if p.old == "" {
+	if s.Old == "" {
 		return poo.ToolResult{
 			Text:    fmt.Sprintf("edit: %s exists, so the old text must not be empty", p.path),
 			IsError: true,
 		}, nil
 	}
 
-	found := strings.Count(content, p.old)
-	switch {
-	case found == 0:
-		return poo.ToolResult{
-			Text:    notFoundMessage(p.path, content, p.old),
-			IsError: true,
-		}, nil
-	case found > 1 && !p.replaceAll:
-		return poo.ToolResult{
-			Text: fmt.Sprintf("edit: the old text appears %d times in %s; set replace_all to replace all of them",
-				found, p.path),
-			IsError: true,
-		}, nil
+	replaced, count, refusal := applyMatch(p.path, content, s)
+	if refusal != "" {
+		return poo.ToolResult{Text: refusal, IsError: true}, nil
 	}
-
-	replaced := strings.ReplaceAll(content, p.old, p.new)
-	if !p.replaceAll {
-		replaced = strings.Replace(content, p.old, p.new, 1)
+	// The singular path holds the same resource line as the batch: a
+	// replacement cannot grow the file past the ceiling either.
+	if ceiling := len(content) * batchMaxGrowth; len(replaced) > ceiling {
+		return poo.ToolResult{
+			Text:    fmt.Sprintf("edit: the replacement would grow %s past %d bytes", p.path, ceiling),
+			IsError: true,
+		}, nil
 	}
 	if err := fileio.WriteAtomic(p.abs, replaced, mode); err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
-	if p.replaceAll {
-		return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, found)}, nil
+	if s.ReplaceAll {
+		return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, count)}, nil
 	}
 	return poo.ToolResult{Text: fmt.Sprintf("edited %s: 1 replacement", p.path)}, nil
+}
+
+// callBatch applies a batch of replacements to one file.
+//
+// Every replacement runs against the result of the one before it, in
+// memory. The file is written once, after all of them have matched, so
+// a failure partway through the batch leaves the file untouched.
+func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMode, exists bool) (poo.ToolResult, error) {
+	if err := ctx.Err(); err != nil {
+		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+	}
+	if !exists {
+		return poo.ToolResult{
+			Text:    fmt.Sprintf("edit: %s does not exist, so there is nothing to batch over", p.path),
+			IsError: true,
+		}, nil
+	}
+	ceiling := len(content) * batchMaxGrowth
+	total := 0
+	for i, s := range p.subs {
+		if err := ctx.Err(); err != nil {
+			return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		}
+		// The match decides first, so a growth refusal never masks the
+		// miss or the ambiguity the model needs to fix.
+		replaced, count, refusal := applyMatch(p.path, content, s)
+		if refusal != "" {
+			return poo.ToolResult{
+				Text:    fmt.Sprintf("edit: edits[%d] failed; the file is unchanged\n%s", i, refusal),
+				IsError: true,
+			}, nil
+		}
+		// The sizes are bytes of strings Go already holds, but the
+		// product is widened before the comparison: a negative delta
+		// and a large count must not wrap.
+		delta := int64(len(replaced)) - int64(len(content))
+		if delta > int64(ceiling) {
+			return poo.ToolResult{
+				Text:    fmt.Sprintf("edit: edits[%d] would grow %s past %d bytes; the batch is refused", i, p.path, ceiling),
+				IsError: true,
+			}, nil
+		}
+		content = replaced
+		total += count
+	}
+	if err := ctx.Err(); err != nil {
+		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+	}
+	if err := fileio.WriteAtomic(p.abs, content, mode); err != nil {
+		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+	}
+	return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))}, nil
 }
 
 // read reads a file and reports whether it is there.
