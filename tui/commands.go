@@ -79,16 +79,10 @@ func (m *model) commandIntent(action string, args map[string]any) tea.Cmd {
 	return m.sendArgs(action, args)
 }
 
-// rolesRoles are the roles the picker moves, in listing order, with the
-// catalog operations the role's model must serve. A model with none of the
-// named operations is out, and so is a role the session does not hold.
-var rolesRoles = []struct {
-	name string
-	ops  []string
-}{
-	{name: "chat", ops: []string{client.OpChat}},
-	{name: "decider", ops: []string{client.OpSystemOne, client.OpDecisions}},
-}
+// rolesOrder are the roles the picker moves, in listing order. The
+// operations each needs live in client.RoleOps, beside the move the picker
+// and RoleConfigure share, so one mapping answers both.
+var rolesOrder = []string{"chat", "decider"}
 
 // chooseRole opens the palette's roles mode: with no role named, it lists
 // the roles and the model each answers to now; with one named, it lists
@@ -129,27 +123,34 @@ func (m *model) rolesListing() tea.Cmd {
 	return nil
 }
 
+// currentModel reads the model the role answers to now, from the facts the
+// session's open and the configure answers named. A role with no model
+// reads empty.
+func (m *model) currentModel(role string) string {
+	switch role {
+	case "chat":
+		return m.state.Model.Chat
+	case "decider":
+		return m.state.Roles.Decider
+	}
+	return ""
+}
+
 // roleEntries lists the roles the session holds, with the model each
 // answers to now. A role with no model reads the dash the repl's /roles
 // shows.
 func (m *model) roleEntries() []protocol.PaletteEntry {
-	entries := make([]protocol.PaletteEntry, 0, len(rolesRoles))
-	for _, role := range rolesRoles {
-		current := ""
-		switch role.name {
-		case "chat":
-			current = m.state.Model.Chat
-		case "decider":
-			current = m.state.Roles.Decider
-		}
+	entries := make([]protocol.PaletteEntry, 0, len(rolesOrder))
+	for _, role := range rolesOrder {
+		current := m.currentModel(role)
 		if current == "" {
 			current = "—"
 		}
 		entries = append(entries, protocol.PaletteEntry{
-			ID:     "roles.move." + role.name,
-			Title:  role.name + " → " + current,
+			ID:     "roles.move." + role,
+			Title:  role + " → " + current,
 			Intent: "roles.move",
-			Args:   mustJSON(map[string]string{"role": role.name}),
+			Args:   mustJSON(map[string]string{"role": role}),
 		})
 	}
 	return entries
@@ -158,22 +159,10 @@ func (m *model) roleEntries() []protocol.PaletteEntry {
 // roleModelEntries lists the models that can take the role the picker is
 // moving, the session's current model for it marked.
 func (m *model) roleModelEntries(role string) []protocol.PaletteEntry {
-	var ops []string
-	current := ""
-	for _, r := range rolesRoles {
-		if r.name == role {
-			ops = r.ops
-		}
-	}
-	switch role {
-	case "chat":
-		current = m.state.Model.Chat
-	case "decider":
-		current = m.state.Roles.Decider
-	}
+	current := m.currentModel(role)
 	entries := make([]protocol.PaletteEntry, 0, len(m.state.Catalog))
-	for name, entry := range m.state.Catalog {
-		if name == current || !slices.ContainsFunc(ops, func(op string) bool { return slices.Contains(entry.Ops, op) }) {
+	for name := range m.state.Catalog {
+		if name == current || !client.RoleConfigurable(m.state, role, name) {
 			continue
 		}
 		args, _ := json.Marshal(map[string]string{"role": role, "model": name})

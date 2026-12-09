@@ -78,8 +78,9 @@ func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
 		{Name: "other-decider", Ops: []string{"chat", "decisions"}},
 		{Name: "chat-only", Ops: []string{"chat"}},
 		{Name: "refused-model", Ops: []string{"chat", "systemone"}},
+		{Name: "compact-model", Ops: []string{"chat"}},
 	}}
-	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model"}
+	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model", Compaction: "compact-model"}
 	m, _ := openTestModel(t, server, nil)
 	press(t, m, "ctrl+p")
 	typeText(t, m, "role")
@@ -153,6 +154,31 @@ func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
 	}
 	if got := m.state.Roles.Decider; got != "other-decider" {
 		t.Errorf("the refused move moved the role to %q, want other-decider kept", got)
+	}
+
+	// The compaction role is the one the wire does not move — no
+	// configure step touches it — so the picker does not offer it, beside
+	// the repl's /roles.
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	press(t, m, "enter")
+	entries := m.paletteEntries()
+	for _, e := range entries {
+		if strings.Contains(e.Title, "compaction") {
+			t.Errorf("the picker offers the compaction role the wire does not move: %q", e.Title)
+		}
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	// One switch landed — the refused-model configure reached the fake and
+	// was refused, so it counts as an arrival but moved nothing.
+	if len(server.configures) != 2 {
+		t.Fatalf("the server got %d configures, want two: %+v", len(server.configures), server.configures)
+	}
+	for _, params := range server.configures {
+		if params.Models != nil && params.Models.Compaction != "" {
+			t.Errorf("a configure moved the compaction role: %+v", params.Models)
+		}
 	}
 }
 

@@ -38,42 +38,59 @@ const (
 	OpDecisions = "decisions"
 )
 
+// RoleOps maps a role's name to the catalog operations the role's model
+// must serve, in the listing order the role pickers show. The server's own
+// table is provider/catalog's opsForRole; this is the client's view of the
+// same contract, so a picker that offers by operations and a validator that
+// refuses by operations read one mapping.
+var RoleOps = map[string][]string{
+	"chat":     {OpChat},
+	"decider":  {OpSystemOne, OpDecisions},
+	"compaction": {OpChat},
+}
+
+// RoleConfigurable says whether the model may take the role: the role's
+// current model, which the catalog may have stopped naming, or a catalog
+// entry whose operations serve the role. The role pickers filter their
+// lists with it, beside RoleConfigure's check.
+func RoleConfigurable(state State, role, model string) bool {
+	entry, ok := state.Catalog[model]
+	if !ok {
+		return false
+	}
+	for _, op := range RoleOps[role] {
+		if slices.Contains(entry.Ops, op) {
+			return true
+		}
+	}
+	return false
+}
+
 // RoleConfigure builds the session/configure a role move routes, and says
 // whether the model may take the role: the role's current model, which the
 // catalog may have stopped naming, or a catalog entry whose operations
-// serve the role. The role picker and any other surface that moves one
-// role share it, so no two surfaces answer one move differently.
+// serve the role. The chat role is a chat-model switch in every way the
+// wire reads, so it goes the way ChatConfigure goes — one rule serves
+// every surface that moves the chat model. The role picker and any other
+// surface that moves one role share the rest, so no two surfaces answer
+// one move differently.
 func RoleConfigure(sessionID string, state State, role, model string) (protocol.ConfigureParams, bool) {
 	changes := &protocol.ModelRoles{}
-	var current string
-	serves := func(entry CatalogEntry, ops ...string) bool {
-		if len(ops) == 0 {
-			return true
-		}
-		for _, op := range ops {
-			if slices.Contains(entry.Ops, op) {
-				return true
-			}
-		}
-		return false
-	}
 	switch role {
 	case "chat":
-		current, changes.Chat = state.Model.Chat, model
-		entry, ok := state.Catalog[model]
-		if model != current && (!ok || !slices.Contains(entry.Ops, OpChat)) {
+		params, ok := ChatConfigure(sessionID, state, model)
+		if !ok {
 			return protocol.ConfigureParams{}, false
 		}
+		return params, true
 	case "decider":
-		current, changes.Decider = state.Roles.Decider, model
-		entry, ok := state.Catalog[model]
-		if model != current && (!ok || !serves(entry, OpSystemOne, OpDecisions)) {
+		changes.Decider = model
+		if model != state.Roles.Decider && !RoleConfigurable(state, role, model) {
 			return protocol.ConfigureParams{}, false
 		}
 	case "compaction":
-		current, changes.Compaction = state.Roles.Compaction, model
-		entry, ok := state.Catalog[model]
-		if model != current && (!ok || !slices.Contains(entry.Ops, OpChat)) {
+		changes.Compaction = model
+		if model != state.Roles.Compaction && !RoleConfigurable(state, role, model) {
 			return protocol.ConfigureParams{}, false
 		}
 	default:

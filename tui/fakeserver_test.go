@@ -32,6 +32,8 @@ type fakeServer struct {
 	// decider is the model the session's decider role answers to, empty
 	// when the session holds none.
 	decider string
+	// compaction is the model the session's compaction role answers to.
+	compaction string
 	// roles are the roles the session's create and load answer with, and
 	// what a configure's answer echoes. A test sets it before pipeUp; a
 	// nil roles answers with the chat model alone.
@@ -395,6 +397,7 @@ func (s *fakeServer) line(line string) {
 		moved := params.Reasoning != "" && params.Reasoning != s.state.Model.Reasoning
 		moved = moved || (params.Models != nil && params.Models.Chat != "" && params.Models.Chat != s.chat)
 		moved = moved || (params.Models != nil && params.Models.Decider != "" && params.Models.Decider != s.decider)
+		moved = moved || (params.Models != nil && params.Models.Compaction != "" && params.Models.Compaction != s.compaction)
 		if params.Models != nil && params.Models.Decider != "" {
 			servesDecision := false
 			for _, model := range s.models {
@@ -426,17 +429,20 @@ func (s *fakeServer) line(line string) {
 				if params.Models != nil && params.Models.Decider != "" {
 					s.decider = params.Models.Decider
 				}
+				if params.Models != nil && params.Models.Compaction != "" {
+					s.compaction = params.Models.Compaction
+				}
 				if params.Reasoning != "" {
 					state.Model.Reasoning = params.Reasoning
 				}
 			})
 		}
 		s.mu.Lock()
-		chat, decider := s.chat, s.decider
+		chat, decider, compaction := s.chat, s.decider, s.compaction
 		s.mu.Unlock()
 		s.signal()
 		s.reply(request.ID, map[string]any{
-			"models":    map[string]any{"chat": chat, "decider": decider},
+			"models":    map[string]any{"chat": chat, "decider": decider, "compaction": compaction},
 			"reasoning": params.Reasoning,
 		})
 	case protocol.MethodSessionClose:
@@ -632,6 +638,8 @@ func (s *fakeServer) rolesAnswer() map[string]any {
 		if s.roles.Compaction != "" {
 			answer["compaction"] = s.roles.Compaction
 		}
+	} else if s.compaction != "" {
+		answer["compaction"] = s.compaction
 	}
 	return answer
 }
