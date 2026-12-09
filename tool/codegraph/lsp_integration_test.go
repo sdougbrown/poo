@@ -2,9 +2,11 @@ package codegraph_test
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -48,6 +50,35 @@ func mustWrite(t *testing.T, path, content string) {
 	}
 }
 
+// newStoppedLocator gives the test a locator whose servers stop when
+// the test ends, the way a session's close stops the session's own.
+// The fixture writes its pid, and the check after the stop proves the
+// process died: a locator the test fails to stop fails the test rather
+// than orphaning a server for the idle reaper to reap.
+func newStoppedLocator(t *testing.T, set *manifest.Set) *lsp.Locator {
+	t.Helper()
+	pidPath := filepath.Join(t.TempDir(), "fixture.pid")
+	t.Setenv("LSP_FIXTURE_PIDFILE", pidPath)
+	locator := lsp.NewLocator(set, exec.Scrub{})
+	// Cleanup is LIFO: the stop runs first, and the pid check runs over
+	// the server it stopped.
+	t.Cleanup(func() {
+		data, err := os.ReadFile(pidPath)
+		if err != nil {
+			return // the server never started, so there is nothing to reap
+		}
+		var pid int
+		if err := json.Unmarshal(data, &pid); err != nil {
+			t.Fatalf("the fixture's pid file does not read as a pid: %v", err)
+		}
+		if check := osexec.Command("kill", "-0", strconv.Itoa(pid)); check.Run() == nil {
+			t.Fatal("the fixture server survived the test's stop")
+		}
+	})
+	t.Cleanup(locator.Stop)
+	return locator
+}
+
 // call runs one codegraph call through the tool the way the session
 // would: the tool's own Prepare, then Call with the working dir.
 func call(t *testing.T, tool *codegraph.Tool, dir, args string) poo.ToolResult {
@@ -79,7 +110,7 @@ func TestToolAnswersThroughLocator(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manifest load: %v", err)
 	}
-	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
 	result := call(t, tool, dir, `{"verb":"defs","symbol":"run"}`)
 	text := result.Text
 	if !strings.Contains(text, "pkg/app.py:4") {
@@ -115,7 +146,7 @@ func TestToolEmptyServerAnswerKeepsTheWalksHeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manifest load: %v", err)
 	}
-	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
 	result := call(t, tool, dir, `{"verb":"refs","symbol":"ghost"}`)
 	text := result.Text
 	if !strings.Contains(text, "app.py") {
@@ -152,7 +183,7 @@ func TestToolWalkSkipsClaimedExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manifest load: %v", err)
 	}
-	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
 	result := call(t, tool, dir, `{"verb":"refs","symbol":"run"}`)
 	text := result.Text
 	if strings.Count(text, "app.py") != 1 {
@@ -185,7 +216,7 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("manifest load: %v", err)
 	}
-	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
 
 	t.Run("restrictReadDropsOutsideRootRows", func(t *testing.T) {
 		env := poo.PrepareEnv{WorkingDir: dir, RestrictRead: true}

@@ -22,8 +22,8 @@ import (
 	"sort"
 	"strings"
 
-	mcptemplate "github.com/sdougbrown/poo/mcp/manifest"
 	climanifest "github.com/sdougbrown/cli-registry/manifest"
+	mcptemplate "github.com/sdougbrown/poo/mcp/manifest"
 )
 
 // Template is one manifest value with its references parsed: the

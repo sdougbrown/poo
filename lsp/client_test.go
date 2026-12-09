@@ -142,6 +142,7 @@ func TestLocatorSymbolAnswers(t *testing.T) {
 	}
 	locator := NewLocator(full, exec.Scrub{})
 	locator.HostEnv = os.LookupEnv
+	defer locator.Stop()
 	// The fixture reads its answers from the environment; the locator's
 	// scrub keeps it, so the launch carries it.
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -165,7 +166,6 @@ func TestLocatorSymbolAnswers(t *testing.T) {
 	if !locator.ClaimedExtensions()[".py"] {
 		t.Fatal("ClaimedExtensions lacks .py")
 	}
-	locator.Stop()
 }
 
 func TestClientResolvesTemplatesAtLaunch(t *testing.T) {
@@ -247,6 +247,7 @@ func TestLocatorCallersFilterByBase(t *testing.T) {
 	}
 	locator := NewLocator(set, exec.Scrub{})
 	locator.HostEnv = os.LookupEnv
+	defer locator.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rows, answered, note := locator.SymbolAnswers(ctx, "callers", "helper", dir, dir, "test-session")
