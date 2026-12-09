@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	mcptemplate "github.com/sdougbrown/poo/mcp/manifest"
+	climanifest "github.com/sdougbrown/cli-registry/manifest"
 )
 
 // Template is one manifest value with its references parsed: the
@@ -158,30 +159,9 @@ func (e *UnknownKeyError) Error() string {
 func Load(paths ...string) (*Set, error) {
 	set := &Set{byExt: map[string]string{}}
 	seen := map[string]string{} // server name -> file that defined it
-	var files []string
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil {
-			return nil, fmt.Errorf("lsp manifest path: %w", err)
-		}
-		if !info.IsDir() {
-			files = append(files, path)
-			continue
-		}
-		entries, err := os.ReadDir(path)
-		if err != nil {
-			return nil, fmt.Errorf("lsp manifest directory: %w", err)
-		}
-		names := make([]string, 0, len(entries))
-		for _, dirEntry := range entries {
-			if !dirEntry.IsDir() && strings.HasSuffix(dirEntry.Name(), ".json") {
-				names = append(names, dirEntry.Name())
-			}
-		}
-		sort.Strings(names)
-		for _, name := range names {
-			files = append(files, filepath.Join(path, name))
-		}
+	files, err := discover(paths)
+	if err != nil {
+		return nil, err
 	}
 	for _, path := range files {
 		if err := loadFile(set, path, seen); err != nil {
@@ -192,6 +172,46 @@ func Load(paths ...string) (*Set, error) {
 		return set.servers[i].Name < set.servers[j].Name
 	})
 	return set, nil
+}
+
+// discover resolves the paths into the manifest files they name: a
+// named file is the operator's own word, and a directory contributes
+// the `.json` files the cli-registry scanner finds, with the
+// case-insensitive check the mcp manifests' discovery applies — the
+// same directory listed under both families loads the same file set.
+// Every other manifest format is skipped there: a file beside an
+// lsp.json belongs to another tool, and a scan that failed on it would
+// make poo refuse a directory it shares.
+func discover(paths []string) ([]string, error) {
+	seen := make(map[string]bool, len(paths))
+	var files []string
+	for _, path := range paths {
+		info, err := os.Stat(path)
+		if err != nil {
+			return nil, fmt.Errorf("lsp manifest path: %w", err)
+		}
+		if !info.IsDir() && !isJSON(path) {
+			return nil, fmt.Errorf("%s is not a .json file, and an lsp manifest is JSON", path)
+		}
+		found, err := climanifest.Discover(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range found {
+			if seen[file] || !isJSON(file) {
+				continue
+			}
+			seen[file] = true
+			files = append(files, file)
+		}
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+// isJSON reports whether the path names a .json file.
+func isJSON(path string) bool {
+	return strings.EqualFold(filepath.Ext(path), ".json")
 }
 
 // loadFile reads and validates one manifest into the set. seen holds

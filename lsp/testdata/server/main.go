@@ -92,20 +92,32 @@ func main() {
 			}
 			reply(frame.ID, rows)
 		case "textDocument/prepareCallHierarchy":
+			// The client sends the textDocument and position at the top
+			// level of params, the way a real server reads them, so the
+			// item echoes the request it was given.
 			var params struct {
-				Params struct {
-					TextDocument struct {
-						URI string `json:"uri"`
-					} `json:"textDocument"`
-				} `json:"params"`
+				TextDocument struct {
+					URI string `json:"uri"`
+				} `json:"textDocument"`
+				Position struct {
+					Line      int `json:"line"`
+					Character int `json:"character"`
+				} `json:"position"`
 			}
 			_ = json.Unmarshal(frame.Params, &params)
+			if params.TextDocument.URI == "" {
+				// A prepare without a document is a request the client
+				// does not send: an empty answer makes the round trip
+				// fail rather than paper over a changed request shape.
+				reply(frame.ID, []map[string]any{})
+				continue
+			}
 			item := map[string]any{
 				"name":           "caller",
 				"kind":           12,
-				"uri":            params.Params.TextDocument.URI,
-				"range":          rangeAt(0),
-				"selectionRange": rangeAt(0),
+				"uri":            params.TextDocument.URI,
+				"range":          rangeAt(params.Position.Line),
+				"selectionRange": rangeAt(params.Position.Line),
 			}
 			reply(frame.ID, []map[string]any{item})
 		case "callHierarchy/incomingCalls":

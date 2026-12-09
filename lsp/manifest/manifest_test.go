@@ -91,7 +91,12 @@ func TestLoadRejectsUnknownKeysAndBadEntries(t *testing.T) {
 	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "names no servers") {
 		t.Fatalf("empty servers error = %v", err)
 	}
-	write(t, filepath.Join(dir, "lsp.json"), `{"other": {}}`)
+	// A manifest with no servers key at all names no servers, the way
+	// an empty one does.
+	write(t, filepath.Join(dir, "lsp.json"), `{}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "names no servers") {
+		t.Fatalf("no servers key error = %v", err)
+	}
 }
 
 func TestForExtensionMissing(t *testing.T) {
@@ -103,6 +108,27 @@ func TestForExtensionMissing(t *testing.T) {
 	}
 	if _, ok := set.ForExtension(".rs"); ok {
 		t.Fatal("ForExtension(.rs) found a server that claims nothing")
+	}
+}
+
+// TestLoadDiscoveryMatchesTheScanner proves the discovery is the shared
+// scanner's: a `.JSON`-suffixed manifest loads the way a lowercase one
+// does, a non-manifest file in the directory is skipped, and a named
+// path that is not a .json file fails the load instead of reaching the
+// decoder.
+func TestLoadDiscoveryMatchesTheScanner(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "one.JSON"), `{"servers": {"py": {"command": "py", "extensions": [".py"]}}}`)
+	write(t, filepath.Join(dir, "notes.txt"), "not a manifest")
+	set, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if names := set.Names(); len(names) != 1 || names[0] != "py" {
+		t.Fatalf("Names() = %v, want [py]", names)
+	}
+	if _, err := Load(filepath.Join(dir, "notes.txt")); err == nil || !strings.Contains(err.Error(), "not a .json file") {
+		t.Fatalf("named non-json error = %v", err)
 	}
 }
 
