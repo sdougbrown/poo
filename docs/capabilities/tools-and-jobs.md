@@ -93,7 +93,7 @@ Replaces exact strings in a file, or creates a missing file when `old` is empty.
 - `old` (string, required without `edits`): Exact text to replace. Empty string creates a missing file; rejected if the file already exists.
 - `new` (string, required without `edits`): Replacement text.
 - `replace_all` (boolean, optional): Singular form only. Replace every occurrence instead of requiring a unique match.
-- `edits` (array, optional): Batch two or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). The items run in order, each against the result of the one before, and the file is written once after all of them match: a failed item leaves the file untouched. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
+- `edits` (array, optional): Batch one or more replacements to the file `path` names. Each item holds `old` (string, required, non-empty), `new` (string, required), and `replace_all` (boolean, optional). The items run in order, each against the result of the one before, and the file is written once after all of them match: a failed item leaves the file untouched. A batch cannot create a file, and two items cannot replace the same `old` text. Give either `old` and `new` or `edits`; a call that mixes both is refused.
 
 **Safety guarantees:**
 

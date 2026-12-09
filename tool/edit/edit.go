@@ -106,6 +106,9 @@ const batchMaxGrowth = 8
 // first occurrence or all of them, so a human can decide about the
 // batch without opening the diff. CapSummary bounds the text.
 func (p *prepared) AskSummary() string {
+	if len(p.subs) == 1 && p.subs[0].Old == "" {
+		return fmt.Sprintf("create %s with %q", p.path, p.subs[0].New)
+	}
 	var b strings.Builder
 	for i, s := range p.subs {
 		if i > 0 {
@@ -149,16 +152,10 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 	return args
 }
 
-// NormalizeArgs coerces common RL-trained aliases ("old_string" -> "old",
-// "new_string" -> "new") when the canonical key is absent.
-func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 {
-		return raw
-	}
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
-		return raw
-	}
+// coerceStringAliases rewrites the RL-trained old_string/new_string
+// aliases to the canonical keys in one argument object, top-level or a
+// batch item. It reports whether it changed the map.
+func coerceStringAliases(m map[string]any) bool {
 	changed := false
 	if v, ok := m["old_string"]; ok {
 		if _, hasOld := m["old"]; !hasOld {
@@ -174,43 +171,37 @@ func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
 			changed = true
 		}
 	}
-	// The same aliases reach the tool inside a batch's items.
-	if rawItems, ok := m["edits"]; ok && rawItems != nil {
-		var items []any
-		if err := json.Unmarshal(rawItems, &items); err != nil {
-			return raw
-		}
+	return changed
+}
+
+// NormalizeArgs coerces common RL-trained aliases ("old_string" -> "old",
+// "new_string" -> "new") when the canonical key is absent.
+func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+		return raw
+	}
+	changed := coerceStringAliases(m)
+	// The same aliases reach the tool inside a batch's items, and one
+	// helper owns the rule at both levels.
+	if items, ok := m["edits"].([]any); ok {
+		itemsChanged := false
 		for i, item := range items {
 			im, ok := item.(map[string]any)
 			if !ok {
 				continue
 			}
-			ichanged := false
-			if v, ok := im["old_string"]; ok {
-				if _, hasOld := im["old"]; !hasOld {
-					im["old"] = v
-					delete(im, "old_string")
-					ichanged = true
-				}
-			}
-			if v, ok := im["new_string"]; ok {
-				if _, hasNew := im["new"]; !hasNew {
-					im["new"] = v
-					delete(im, "new_string")
-					ichanged = true
-				}
-			}
-			if ichanged {
+			if coerceStringAliases(im) {
 				items[i] = im
-				changed = true
+				itemsChanged = true
 			}
 		}
-		if changed {
-			normalized, err := json.Marshal(items)
-			if err != nil {
-				return raw
-			}
-			m["edits"] = normalized
+		if itemsChanged {
+			m["edits"] = items
+			changed = true
 		}
 	}
 	if !changed {
@@ -357,6 +348,14 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if refusal != "" {
 		return poo.ToolResult{Text: refusal, IsError: true}, nil
 	}
+	// The singular path holds the same resource line as the batch: a
+	// replacement cannot grow the file past the ceiling either.
+	if ceiling := len(content) * batchMaxGrowth; len(replaced) > ceiling {
+		return poo.ToolResult{
+			Text:    fmt.Sprintf("edit: the replacement would grow %s past %d bytes", p.path, ceiling),
+			IsError: true,
+		}, nil
+	}
 	if err := fileio.WriteAtomic(p.abs, replaced, mode); err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
@@ -386,12 +385,6 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 	for i, s := range p.subs {
 		if err := ctx.Err(); err != nil {
 			return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
-		}
-		if s.Old == "" {
-			return poo.ToolResult{
-				Text:    fmt.Sprintf("edit: edits[%d] has an empty old text; a batch edits an existing file", i),
-				IsError: true,
-			}, nil
 		}
 		// The match decides first, so a growth refusal never masks the
 		// miss or the ambiguity the model needs to fix.
