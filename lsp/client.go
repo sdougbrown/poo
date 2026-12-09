@@ -248,6 +248,22 @@ func (c *Client) References(ctx context.Context, loc Location, includeDecl bool)
 	return locs, nil
 }
 
+// DocumentSymbols returns the declarations the server resolves in one
+// document: the outline's rows, each with the protocol's symbol kind
+// and the symbol's own name.
+func (c *Client) DocumentSymbols(ctx context.Context, path string) ([]Answer, error) {
+	params := map[string]any{"textDocument": map[string]any{"uri": pathToURI(path)}}
+	var raw []symbolInformation
+	if err := c.call(ctx, "textDocument/documentSymbol", params, &raw); err != nil {
+		return nil, err
+	}
+	answers := make([]Answer, 0, len(raw))
+	for _, si := range raw {
+		answers = append(answers, Answer{Loc: si.Location, Kind: si.Kind, Name: si.Name, Server: c.name})
+	}
+	return answers, nil
+}
+
 // IncomingCalls returns the call sites that reach the location, as the
 // call hierarchy answers them: each row is the caller's location with
 // the caller's name.

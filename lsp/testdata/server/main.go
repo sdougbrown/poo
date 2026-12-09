@@ -27,9 +27,10 @@ type location struct {
 }
 
 type answers struct {
-	Defs  []location `json:"defs"`
-	Refs  []location `json:"refs"`
-	Calls []location `json:"calls"`
+	Defs    []location `json:"defs"`
+	Refs    []location `json:"refs"`
+	Calls   []location `json:"calls"`
+	Outline []location `json:"outline"`
 }
 
 func main() {
@@ -101,6 +102,26 @@ func main() {
 			if os.Getenv("LSP_FIXTURE_SERVERREQUEST") != "" {
 				request(99, "window/workDoneProgress/create")
 			}
+		case "textDocument/documentSymbol":
+			var params struct {
+				TextDocument struct {
+					URI string `json:"uri"`
+				} `json:"textDocument"`
+			}
+			_ = json.Unmarshal(frame.Params, &params)
+			rows := []map[string]any{}
+			for _, sym := range ans.Outline {
+				uri := fileURI(root, sym.URI)
+				if uri != params.TextDocument.URI {
+					continue
+				}
+				rows = append(rows, map[string]any{
+					"name":     sym.Name,
+					"kind":     12,
+					"location": map[string]any{"uri": uri, "range": rangeAt(sym.Line)},
+				})
+			}
+			reply(frame.ID, rows)
 		case "shutdown":
 			if path := os.Getenv("LSP_FIXTURE_SHUTDOWNFILE"); path != "" {
 				_ = os.WriteFile(path, []byte(fmt.Sprintf("%d", *frame.ID)), 0o644)

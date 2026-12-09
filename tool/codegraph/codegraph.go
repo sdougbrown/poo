@@ -36,6 +36,7 @@ const maxRows = 60
 // the seam and not the client behind it.
 type Locator interface {
 	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lsp.Answer, bool, string)
+	Outline(ctx context.Context, path, dir, sessionID string) ([]lsp.Answer, bool, string)
 	AnsweredExtensions() map[string]bool
 }
 
@@ -71,13 +72,13 @@ func (t *Tool) WithLocator(l Locator) *Tool {
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved. Use defs with an explicit path and no symbol to browse declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files, or list one file's declarations. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. outline lists one file's declarations through its configured language server. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved. Use defs with an explicit path and no symbol to browse declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb"],
   "additionalProperties": false,
   "properties": {
-    "verb": {"type": "string", "enum": ["defs", "refs", "callers", "semantic"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method."},
+    "verb": {"type": "string", "enum": ["defs", "refs", "callers", "semantic", "outline"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method, outline lists one file's declarations."},
     "symbol": {"type": "string", "description": "The identifier to look up. Omit only with defs and an explicit path to list declarations."},
     "path": {"type": "string", "description": "Restrict the search to this file or directory. Omit for the whole working directory."}
   }
@@ -155,16 +156,26 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 }
 
 func prepare(a args, env poo.PrepareEnv) (prepared, error) {
+	if a.Verb == "outline" {
+		// The outline is file-scoped and name-free: it lists what one
+		// file declares, so it names a file and takes no symbol.
+		if strings.TrimSpace(a.Symbol) != "" {
+			return prepared{}, poo.InvalidArgsf("%s: outline takes a path and no symbol", Name)
+		}
+		if a.Path == "" {
+			return prepared{}, poo.InvalidArgsf("%s: outline requires a path", Name)
+		}
+	}
 	if strings.TrimSpace(a.Symbol) == "" {
-		if a.Verb != "defs" || a.Path == "" {
+		if (a.Verb != "defs" && a.Verb != "outline") || a.Path == "" {
 			return prepared{}, poo.InvalidArgsf("%s: symbol is required", Name)
 		}
 		a.Symbol = ""
 	}
 	switch a.Verb {
-	case "defs", "refs", "callers", "semantic":
+	case "defs", "refs", "callers", "semantic", "outline":
 	default:
-		return prepared{}, poo.InvalidArgsf("%s: verb must be defs, refs, callers or semantic", Name)
+		return prepared{}, poo.InvalidArgsf("%s: verb must be defs, refs, callers, semantic or outline", Name)
 	}
 	root := env.WorkingDir
 	if a.Path != "" {
@@ -184,6 +195,9 @@ func prepare(a args, env poo.PrepareEnv) (prepared, error) {
 	info, err := os.Stat(abs)
 	if err != nil {
 		return prepared{}, poo.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
+	}
+	if a.Verb == "outline" && info.IsDir() {
+		return prepared{}, poo.InvalidArgsf("%s: outline answers for a file, and the path names a directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs}
 	if !info.IsDir() {
@@ -208,6 +222,78 @@ type row struct {
 	candidate bool
 }
 
+// outline answers the outline verb: one file's declarations, as the
+// language server claiming the file's extension resolves them. The
+// verb is locator-only — the walk is name-based and cannot build an
+// outline — so a session with no claiming server refuses with the
+// reason rather than answer empty.
+func (t *Tool) outline(ctx context.Context, p prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+	if t.locator == nil {
+		return failure(fmt.Errorf("outline resolves through a configured language server, and this session configures none"))
+	}
+	answers, answered, note := t.locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
+	if !answered {
+		loss := note
+		if loss == "" {
+			loss = "no configured language server claims " + filepath.Ext(p.file)
+		}
+		return failure(fmt.Errorf("outline needs a language server for %s: %s", displayPath(p.file, env.WorkingDir), loss))
+	}
+	rows := make([]row, 0, len(answers))
+	for _, a := range answers {
+		path, ok := lsp.URIToPath(a.Loc.URI)
+		if !ok {
+			continue
+		}
+		// The outline's rows pass the same gates the other verbs' do,
+		// shared with the walk so the tiers agree on every file.
+		resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
+			WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots,
+		}, env.ProtectedPaths, path)
+		if !reachable || (gerr == nil && guarded) {
+			continue
+		}
+		path = resolved
+		rows = append(rows, row{
+			path:  displayPath(path, env.WorkingDir),
+			first: a.Loc.Range.Start.Line + 1,
+			last:  a.Loc.Range.End.Line + 1,
+			kind:  symbolKindName(a.Kind),
+			name:  a.Name,
+			via:   "lsp " + a.Server,
+		})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].path != rows[j].path {
+			return rows[i].path < rows[j].path
+		}
+		return rows[i].first < rows[j].first
+	})
+	shown := make([]string, 0, min(len(rows), maxRows))
+	for i, r := range rows {
+		if i == maxRows {
+			break
+		}
+		label := fmt.Sprintf("%s:%d-%d %s %s", r.path, r.first, r.last, r.kind, r.name)
+		if r.via != "" {
+			label += " (" + r.via + ")"
+		}
+		shown = append(shown, label)
+	}
+	header := fmt.Sprintf("[%s %s %s · %d rows", Name, p.verb, displayPath(p.file, env.WorkingDir), len(rows))
+	if len(rows) > 0 {
+		header += " · lsp-resolved"
+	}
+	if note != "" {
+		header += " · lsp: " + note
+	}
+	if len(rows) > maxRows {
+		header += fmt.Sprintf(" · first %d shown", maxRows)
+	}
+	text := header + "]\n" + strings.Join(shown, "\n")
+	return poo.ToolResult{Text: text}, nil
+}
+
 func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
 	p, ok := in.(prepared)
 	if !ok {
@@ -218,6 +304,9 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}
 	if p.verb == "semantic" {
 		return semanticAnswers(ctx, t.embedder, p, env.WorkingDir)
+	}
+	if p.verb == "outline" {
+		return t.outline(ctx, p, env)
 	}
 	// The language servers answer first when one claims the file
 	// extension: their rows resolve through the server's own analysis,

@@ -3315,7 +3315,7 @@ lsp:
 
 ## What the model sees
 
-The tool's contract does not change: `defs`, `refs`, `callers`, and `semantic` mean what they always did, and a session with no manifests reads today's answers byte for byte. The differences are in the rows and the header:
+The tool's contract does not change: `defs`, `refs`, `callers`, and `semantic` mean what they always did, and a session with no manifests reads today's answers byte for byte. The `outline` verb is new. It lists one file's declarations through the server claiming that file's extension, and refuses with the reason when no server claims it. The differences are in the rows and the header:
 
 - Rows resolved through a server carry `(lsp <server>)`, the way a name-based row carries its own evidence. Their kinds are the protocol's own: `function`, `method`, `class`, and the rest.
 - The header reports `lsp-resolved` when the answer carries rows a server resolved, and `lsp: <name>: <reason>` when one failed. A server that answers with nothing it resolves leaves the walk's own rows standing, and the header says nothing of lsp.

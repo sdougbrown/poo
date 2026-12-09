@@ -256,6 +256,73 @@ func TestToolScopedCallSkipsServersThatCannotClaimTheFile(t *testing.T) {
 	}
 }
 
+// TestToolOutlinesAFile proves the outline verb: one file's
+// declarations through the claiming server, with the provenance and
+// the header the other verbs carry — and the dispatch is the file's,
+// so a server that cannot answer for the file never starts.
+func TestToolOutlinesAFile(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {
+		"py": {"command": "` + binary + `", "extensions": [".py"]},
+		"rs": {"command": "/no/such/rust-analyzer", "extensions": [".rs"]}
+	}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n\nrun()\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [], "refs": [], "calls": [],
+		  "outline": [{"uri": "app.py", "line": 0, "name": "run"}, {"uri": "app.py", "line": 1, "name": "inner"}]}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	text := result.Text
+	if !strings.Contains(text, "app.py:1-1 function run (lsp py)") {
+		t.Fatalf("text missing the outline row: %s", text)
+	}
+	if !strings.Contains(text, "app.py:2-2 function inner (lsp py)") {
+		t.Fatalf("text missing the second outline row: %s", text)
+	}
+	if !strings.Contains(text, "lsp-resolved") {
+		t.Fatalf("header missing lsp-resolved: %s", text)
+	}
+	if strings.Contains(text, "lsp: rs") {
+		t.Fatalf("the outline launched the server that cannot claim the file: %s", text)
+	}
+}
+
+// TestToolOutlineWithoutAClaimingServerRefuses proves the outline
+// refuses honestly: a file no server claims earns the reason, not an
+// empty answer that reads as success.
+func TestToolOutlineWithoutAClaimingServerRefuses(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n")
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	if !result.IsError {
+		t.Fatalf("the outline answered without a claiming server: %s", result.Text)
+	}
+	if !strings.Contains(result.Text, "no configured language server claims .py") {
+		t.Fatalf("the refusal does not name the loss: %s", result.Text)
+	}
+}
+
 // TestToolLSPRowsRespectReadGates proves the server rows pass the same
 // gates the walk's do: a server row outside the session's read roots,
 // or through a protected path, is dropped; an in-bounds row stands.
