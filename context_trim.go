@@ -13,11 +13,29 @@ const ContextTrimToolName = "context_trim"
 const contextTrimHintMinTokens = 2000
 const contextTrimHintPrefix = " [poo: This result adds ~"
 
-func (s *Session) hintContextTrim(text string, result ToolResult) string {
-	if len(result.Attachments) != 0 || s.opts.Sink == nil {
-		return text
+func (s *Session) offersContextTrim() bool {
+	_, linked := s.opts.Tools[ContextTrimToolName]
+	return linked && s.opts.Sink != nil && slices.Contains(s.opts.ToolOrder, ContextTrimToolName)
+}
+
+func (s *Session) contextTrimReadCap(normal int) int {
+	if normal <= 0 || !s.offersContextTrim() {
+		return normal
 	}
-	if _, ok := s.opts.Tools[ContextTrimToolName]; !ok || !slices.Contains(s.opts.ToolOrder, ContextTrimToolName) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	budget := s.budgetLocked()
+	room := budget.PromptLimit() - budget.EstimatedInput - OutputReserve
+	if budget.ContextLimit > 0 {
+		room = min(room, budget.ContextLimit-budget.EstimatedInput-budget.OutputLimit-OutputReserve)
+	}
+	// Leave room for the result header and trim hint.
+	tokens := min(budget.PromptLimit()/4, room-MinOutputTokens)
+	return max(normal, min(250_000, int(float64(tokens)*s.est.ratio())))
+}
+
+func (s *Session) hintContextTrim(text string, result ToolResult) string {
+	if len(result.Attachments) != 0 || !s.offersContextTrim() {
 		return text
 	}
 	s.mu.Lock()

@@ -3602,7 +3602,8 @@ Reads text files by line range, or returns image and audio files as native model
 **Text behavior:**
 
 - Lines longer than `2000` characters are truncated so minified files cannot flood context.
-- Output is capped at `min(70000, floor(0.10 × context_limit × 3.5))` characters.
+- Output is normally capped at `min(70000, floor(0.10 × context_limit × 3.5))` characters.
+- With `context_trim` enabled, a standalone foreground read can use up to a quarter of the prompt limit, capped at 250,000 characters. The larger allowance applies only if the next request has enough estimated room.
 - Prefixes output with `[<path> · lines <first>–<last> of <total>]` (and `· capped` when truncated).
 - Non-media binary files (containing a NUL byte in the first 8 KiB) are refused with a hint to use `grep` or a command.
 
