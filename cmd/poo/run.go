@@ -173,6 +173,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		DefaultProfile: defaultProfile,
 		UserPromptFile: defaultUserPromptFile(),
 		Tools:          linkedTools(),
+		LSPLauncher:    linkedLSPLauncher(),
 		MCPLauncher:    linkedMCPLauncher(),
 		Profiles:       linkedProfiles(),
 		Executors:      executorRegistry(),
@@ -530,7 +531,7 @@ func newSession(runtime *config.Runtime, mode string) (*poo.Session, int, error)
 		return nil, 2, err
 	}
 	runtime.Options.Prompt = append(runtime.Options.Prompt, edits...)
-	sess, err := poo.New(runtime.Options, poo.WithPolicy(runtime.Policy), runtime.HooksAttachOption(), runtime.MCPAttachOption(), poo.WithOpening(mode))
+	sess, err := poo.New(runtime.Options, poo.WithPolicy(runtime.Policy), runtime.HooksAttachOption(), runtime.LSPAttachOption(), runtime.MCPAttachOption(), poo.WithOpening(mode))
 	if err == nil {
 		return sess, 0, nil
 	}

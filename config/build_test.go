@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sdougbrown/poo/lsp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,6 +36,7 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
+	codegraphtool "github.com/sdougbrown/poo/tool/codegraph"
 	toolcodemode "github.com/sdougbrown/poo/tool/codemode"
 	"github.com/sdougbrown/poo/tool/edit"
 	fetchtool "github.com/sdougbrown/poo/tool/fetch"
@@ -57,7 +59,10 @@ func theTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read":     func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"codegraph": func(opts config.ToolOptions) poo.Tool {
+			return codegraphtool.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
+		},
 		"grep":     func(config.ToolOptions) poo.Tool { return grep.New() },
 		"history":  func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":     func(config.ToolOptions) poo.Tool { return edit.New() },
@@ -134,6 +139,9 @@ func buildWith(t *testing.T, opts config.BuildOptions) *config.Runtime {
 	// build their own options without this default.
 	if opts.MCPLauncher == nil {
 		opts.MCPLauncher = theStubMCPLauncher()
+	}
+	if opts.LSPLauncher == nil {
+		opts.LSPLauncher = theStubLSPLauncher()
 	}
 	runtime, err := config.Build(opts)
 	if err != nil {
@@ -1982,6 +1990,15 @@ func TestTheRuntimeCreatesAndResumesASession(t *testing.T) {
 	}
 	if len(resumed.Loaded.Records) == 0 {
 		t.Error("the loaded session holds no records")
+	}
+}
+
+// theStubLSPLauncher is the lsp launcher the config tests link: it
+// hands back a locator over the selection's set, the way the binary's
+// own launcher does, and counts the stops.
+func theStubLSPLauncher() config.LSPLauncher {
+	return func(ctx context.Context, launch config.LSPLaunchSelection) (config.LSPLocator, error) {
+		return lsp.NewLocator(launch.Set, launch.Scrub), nil
 	}
 }
 

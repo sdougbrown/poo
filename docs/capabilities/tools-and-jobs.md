@@ -17,7 +17,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
 | `outline` | `read_only` | `path` | No | List declarations and source line ranges in source files |
-| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files |
+| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files; through a configured language server when one claims the file |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -179,6 +179,8 @@ To browse declarations in a directory and its subdirectories, use `defs` with `p
 ```
 
 Rows match by name. Go answers are resolved with the parser; the other languages' rows come from parse-tree walks, and the result header states how far a row is resolved. Verify a surprising row with [`read`](#read) before building on it.
+
+When settings load an [`lsp.json` manifest](/capabilities/lsp-servers) whose server claims the file's extension, that server's resolved rows stand in for the candidates. The header reports `lsp-resolved`, each row names its server, and the walk skips the claimed extensions so one tier answers per verb. A server that fails to start or answer adds a note to the header, and the walk answers beside it.
 
 The search skips dot-directories such as `.git`, plus `node_modules` and `vendor`. It reads source files of at most 1 MiB. Rows beyond the display cap are cut, and the header reports the cut.
 

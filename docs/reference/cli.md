@@ -51,6 +51,7 @@ Every subcommand accepts these common flags. Precedence is profile, then setting
 | `--roles-file` | string | settings | YAML or JSON roles file for launch role models, reasoning, and exact-profile entries. A relative path resolves against the invocation directory. |
 | `--feeds-path` | string (repeatable) | — | Additional feed manifest path. |
 | `--mcp-path` | string (repeatable) | — | Additional MCP manifest path. |
+| `--lsp-path` | string (repeatable) | — | Additional language-server manifest path. |
 | `--cli-registry-path` | string (repeatable) | — | Additional CLI registry manifest path. |
 
 ## Endpoint Flags

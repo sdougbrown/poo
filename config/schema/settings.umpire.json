@@ -95,6 +95,8 @@
     "feeds.defaults": { "isEmpty": "boolean" },
     "mcp.paths": { "isEmpty": "array" },
     "mcp.defaults": { "isEmpty": "boolean" },
+    "lsp.paths": { "isEmpty": "array" },
+    "lsp.defaults": { "isEmpty": "boolean" },
     "skills.default": { "isEmpty": "boolean" },
     "skills.user_path": { "isEmpty": "string" },
     "skills.paths": { "isEmpty": "array" },
@@ -111,27 +113,45 @@
     "session.durable.store": { "isEmpty": "string" }
   },
   "conditions": {
-    "has_decider": { "type": "boolean", "description": "the settings name a model for the decider role" },
-    "has_cli_registry": { "type": "boolean", "description": "the settings name a cli registry" },
-    "has_wire_client": { "type": "boolean", "description": "the runtime supplies a wire client to answer permission asks" }
+    "has_decider": {
+      "type": "boolean",
+      "description": "the settings name a model for the decider role"
+    },
+    "has_cli_registry": {
+      "type": "boolean",
+      "description": "the settings name a cli registry"
+    },
+    "has_wire_client": {
+      "type": "boolean",
+      "description": "the runtime supplies a wire client to answer permission asks"
+    }
   },
   "rules": [
     {
       "type": "requires",
       "field": "permission.decide.allow",
-      "when": { "op": "cond", "condition": "has_decider" },
+      "when": {
+        "op": "cond",
+        "condition": "has_decider"
+      },
       "reason": "the decide threshold needs a decider model: roles.decider names one"
     },
     {
       "type": "requires",
       "field": "permission.decide.deny",
-      "when": { "op": "cond", "condition": "has_decider" },
+      "when": {
+        "op": "cond",
+        "condition": "has_decider"
+      },
       "reason": "the decide threshold needs a decider model: roles.decider names one"
     },
     {
       "type": "requires",
       "field": "permission.decide.timeout_ms",
-      "when": { "op": "cond", "condition": "has_decider" },
+      "when": {
+        "op": "cond",
+        "condition": "has_decider"
+      },
       "reason": "the decide timeout needs a decider model: roles.decider names one"
     },
     {
@@ -140,8 +160,18 @@
       "when": {
         "op": "or",
         "exprs": [
-          { "op": "cond", "condition": "has_decider" },
-          { "op": "not", "expr": { "op": "contains", "field": "permission.askers", "value": "decide" } }
+          {
+            "op": "cond",
+            "condition": "has_decider"
+          },
+          {
+            "op": "not",
+            "expr": {
+              "op": "contains",
+              "field": "permission.askers",
+              "value": "decide"
+            }
+          }
         ]
       },
       "reason": "the decide asker needs a decider model: roles.decider names one"
@@ -152,34 +182,64 @@
       "when": {
         "op": "or",
         "exprs": [
-          { "op": "cond", "condition": "has_wire_client" },
-          { "op": "not", "expr": { "op": "contains", "field": "permission.askers", "value": "wire" } }
+          {
+            "op": "cond",
+            "condition": "has_wire_client"
+          },
+          {
+            "op": "not",
+            "expr": {
+              "op": "contains",
+              "field": "permission.askers",
+              "value": "wire"
+            }
+          }
         ]
       },
       "reason": "the wire asker needs a wire client, and this runtime has none: the chain runs without it"
     },
     {
       "type": "disables",
-      "when": { "op": "present", "field": "skills.default" },
-      "targets": ["skills.user_path"],
+      "when": {
+        "op": "present",
+        "field": "skills.default"
+      },
+      "targets": [
+        "skills.user_path"
+      ],
       "reason": "skills.default and skills.user_path are mutually exclusive: one names the default directory, the other the person's own"
     },
     {
       "type": "disables",
-      "when": { "op": "present", "field": "skills.user_path" },
-      "targets": ["skills.default"],
+      "when": {
+        "op": "present",
+        "field": "skills.user_path"
+      },
+      "targets": [
+        "skills.default"
+      ],
       "reason": "skills.default and skills.user_path are mutually exclusive: one names the default directory, the other the person's own"
     },
     {
       "type": "disables",
-      "when": { "op": "present", "field": "system_prompt.base_file" },
-      "targets": ["system_prompt.replace"],
+      "when": {
+        "op": "present",
+        "field": "system_prompt.base_file"
+      },
+      "targets": [
+        "system_prompt.replace"
+      ],
       "reason": "system_prompt.base_file and system_prompt.replace are mutually exclusive"
     },
     {
       "type": "disables",
-      "when": { "op": "present", "field": "system_prompt.replace" },
-      "targets": ["system_prompt.base_file"],
+      "when": {
+        "op": "present",
+        "field": "system_prompt.replace"
+      },
+      "targets": [
+        "system_prompt.base_file"
+      ],
       "reason": "system_prompt.base_file and system_prompt.replace are mutually exclusive"
     },
     {

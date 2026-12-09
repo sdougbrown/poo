@@ -21,6 +21,7 @@ import (
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/protect"
 	"github.com/sdougbrown/poo/tool/outline"
 )
@@ -30,11 +31,25 @@ const Name = "codegraph"
 // maxRows bounds every verb's result; the header says when rows were cut.
 const maxRows = 60
 
+// Locator is the language-server resolver the verbs consult: the
+// surface the session's locator answers, named here so the tool reads
+// the seam and not the client behind it.
+type Locator interface {
+	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lsp.Answer, bool, string)
+	AnsweredExtensions() map[string]bool
+}
+
 type Tool struct {
 	// embedder is the client the semantic verb scores with. It is nil
 	// when the session names no embed role, and semantic then refuses
 	// with the reason rather than pretending to search.
 	embedder embed.Client
+	// locator is the language-server resolver the verbs consult before
+	// the tool's own parsers. It is nil when the profile selects no
+	// server, and the tool then answers entirely from its own walk; an
+	// inert locator with no manifest behind it answers nothing and
+	// leaves the walk standing the same way.
+	locator Locator
 }
 
 func New() *Tool { return &Tool{} }
@@ -46,10 +61,17 @@ func (t *Tool) WithEmbedder(c embed.Client) *Tool {
 	return t
 }
 
+// WithLocator gives the tool the language-server resolver. A nil
+// locator leaves the tool's own resolution standing.
+func (t *Tool) WithLocator(l Locator) *Tool {
+	t.locator = l
+	return t
+}
+
 func (*Tool) Spec() poo.ToolSpec {
 	return poo.ToolSpec{
 		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, without holding an index. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. Use defs with an explicit path and no symbol to browse declarations.",
+		Description: "Find where a symbol is declared, referenced, or called across source files. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved. Use defs with an explicit path and no symbol to browse declarations.",
 		Schema: json.RawMessage(`{
   "type": "object",
   "required": ["verb"],
@@ -197,10 +219,62 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if p.verb == "semantic" {
 		return semanticAnswers(ctx, t.embedder, p, env.WorkingDir)
 	}
-	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots)
+	// The language servers answer first when one claims the file
+	// extension: their rows resolve through the server's own analysis,
+	// and the tree walk fills in what no server claimed.
+	var lspRows []row
+	var lspNote string
+	lspAnswered := false
+	if t.locator != nil && p.symbol != "" {
+		// The base is the search's own: a single-file search resolves
+		// through that file, so a server's rows never reach past it —
+		// the walk reads only the file, and the locator tier does too.
+		base := p.abs
+		if p.file != "" {
+			base = p.file
+		}
+		answers, answered, note := t.locator.SymbolAnswers(ctx, p.verb, p.symbol, base, env.WorkingDir, env.SessionID)
+		lspAnswered = answered
+		lspNote = note
+		for _, a := range answers {
+			path, ok := lsp.URIToPath(a.Loc.URI)
+			if !ok {
+				continue
+			}
+			// A server's rows pass the same gates the walk's own do,
+			// shared with the walk so the two tiers can never disagree
+			// about one file.
+			resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
+				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots,
+			}, env.ProtectedPaths, path)
+			if !reachable || (gerr == nil && guarded) {
+				continue
+			}
+			path = resolved
+			lspRows = append(lspRows, row{
+				path:  displayPath(path, env.WorkingDir),
+				first: a.Loc.Range.Start.Line + 1,
+				last:  a.Loc.Range.End.Line + 1,
+				kind:  lspSymbolKind(a.Kind, p.verb),
+				name:  a.Name,
+				via:   "lsp " + a.Server,
+			})
+		}
+	}
+	// When the servers actually answered, the walk skips the
+	// extensions they claim: one tier answers per verb, and a second
+	// tier's name matches would only duplicate rows the server
+	// resolved. A tier that failed or came back empty leaves the walk
+	// standing, so the call still answers.
+	var skipExts map[string]bool
+	if lspAnswered && len(lspRows) > 0 {
+		skipExts = t.locator.AnsweredExtensions()
+	}
+	rows, scanned, skipped, failed, err := search(ctx, p, env.WorkingDir, env.ProtectedPaths, env.RestrictRead, env.ReadRoots, skipExts)
 	if err != nil {
 		return failure(err)
 	}
+	rows = append(lspRows, rows...)
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].path != rows[j].path {
 			return rows[i].path < rows[j].path
@@ -242,6 +316,16 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		target = "in " + p.path
 	}
 	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, target, len(rows), scanned)
+	// The marker names provenance, not an attempt: the server's rows
+	// stand in for the candidates only when the result carries some.
+	// A server that answered with nothing it resolves leaves the
+	// walk's own rows standing, and the header says nothing of lsp.
+	if len(lspRows) > 0 {
+		header += " · lsp-resolved"
+	}
+	if lspNote != "" {
+		header += " · lsp: " + lspNote
+	}
 	if failed > 0 {
 		header += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
 	}
@@ -268,9 +352,59 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
 
+// lspSymbolKind renders a protocol symbol kind for a row's label: the
+// kind's own name for a def, the verb's edge kind for a ref or call.
+func lspSymbolKind(kind int, verb string) string {
+	if verb != "defs" {
+		if verb == "callers" {
+			return "call"
+		}
+		return "ref"
+	}
+	return symbolKindName(kind)
+}
+
+// symbolKindName renders the LSP SymbolKind for a defs row.
+func symbolKindName(kind int) string {
+	names := map[int]string{
+		1: "file", 2: "module", 3: "namespace", 4: "package", 5: "class",
+		6: "method", 7: "property", 8: "field", 9: "constructor", 10: "enum",
+		11: "interface", 12: "function", 13: "variable", 14: "constant",
+		15: "string", 16: "number", 17: "boolean", 18: "array", 19: "object",
+		20: "key", 21: "null", 22: "enum member", 23: "struct", 24: "event",
+		25: "operator", 26: "type parameter",
+	}
+	if name, ok := names[kind]; ok {
+		return name
+	}
+	return fmt.Sprintf("kind %d", kind)
+}
+
 // search walks the prepared root and answers the verb's question per file.
 // base is the directory row paths display against.
-func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string) ([]row, int, int, int, error) {
+// readGates resolves the read's symlinks and holds the gates every
+// reported row passes: reachable under the session's read roots when
+// reads are restricted, and never through a protected path. The
+// resolved path comes back — the gates read the target, and the row
+// reports it — and guarded marks a path a protected glob matched, for
+// the caller that counts such a file separately from one it cannot
+// read. A guard error leaves the row reachable: the caller that can
+// fail the search on it does.
+func readGates(env poo.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
+	// The read resolves symlinks, so the gates check the resolved
+	// target: a link named outside a protected glob must not read a
+	// protected file through it.
+	if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
+		path = resolved
+	}
+	if env.RestrictRead && !fileio.Reachable(env, protect.Resolve(path)) {
+		return path, false, false, nil
+	}
+	guarded, gerr = protect.Guarded(protected, path)
+	return path, true, guarded, gerr
+}
+
+func search(ctx context.Context, p prepared, base string, protected []string, restrictRead bool, readRoots []string, skipExts map[string]bool) ([]row, int, int, int, error) {
 	var rows []row
 	scanned := 0
 	protectedSkipped := 0
@@ -278,14 +412,20 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 	// processFile guards, counts, and answers one file. ok reports whether
 	// the file was in scope to scan at all.
 	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
-		// The read resolves symlinks, so the guard checks the resolved
-		// target: a link named outside a protected glob must not read a
-		// protected file through it.
-		if resolved, rerr := filepath.EvalSymlinks(path); rerr == nil {
-			path = resolved
+		// The gates read the resolved target, the way the lsp rows'
+		// do — one sequence, shared, so the tiers agree on every file.
+		resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
+			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
+		}, protected, path)
+		if gerr != nil {
+			return nil, true, false, gerr
 		}
-		if restrictRead && !fileio.Reachable(poo.PrepareEnv{WorkingDir: base, ReadRoots: readRoots}, protect.Resolve(path)) {
+		if !reachable {
 			return nil, false, false, nil
+		}
+		path = resolved
+		if guarded {
+			return nil, true, true, nil
 		}
 		ext := filepath.Ext(path)
 		if ext != ".C" {
@@ -294,12 +434,10 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 		if ext != ".go" && outline.DeclarationQueries[ext] == "" {
 			return nil, false, false, nil
 		}
-		guarded, guardErr := protect.Guarded(protected, path)
-		if guardErr != nil {
-			return nil, true, false, guardErr
-		}
-		if guarded {
-			return nil, true, true, nil
+		if skipExts[ext] {
+			// A language server answered for this extension; the walk
+			// does not second-guess the server's resolution.
+			return nil, false, false, nil
 		}
 		if ext == ".go" {
 			found, err := goSearch(path, p.symbol, p.verb, base)

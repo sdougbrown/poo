@@ -48,6 +48,8 @@ type SettingsFields struct {
 	LimitsMaxTokensPerRun           *float64 "json:\"limits.max_tokens_per_run,omitempty\""
 	LimitsMaxTurns                  *float64 "json:\"limits.max_turns,omitempty\""
 	LimitsTruncationRetries         *float64 "json:\"limits.truncation_retries,omitempty\""
+	LspDefaults                     *bool    "json:\"lsp.defaults,omitempty\""
+	LspPaths                        []string "json:\"lsp.paths,omitempty\""
 	McpDefaults                     *bool    "json:\"mcp.defaults,omitempty\""
 	McpPaths                        []string "json:\"mcp.paths,omitempty\""
 	ModelsFile                      *string  "json:\"models_file,omitempty\""
@@ -167,6 +169,8 @@ type SettingsAvailability struct {
 	LimitsMaxTokensPerRun           FieldStatus
 	LimitsMaxTurns                  FieldStatus
 	LimitsTruncationRetries         FieldStatus
+	LspDefaults                     FieldStatus
+	LspPaths                        FieldStatus
 	McpDefaults                     FieldStatus
 	McpPaths                        FieldStatus
 	ModelsFile                      FieldStatus
@@ -357,6 +361,10 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	LimitsMaxTurnsSatisfied := f.LimitsMaxTurns != nil
 	LimitsTruncationRetriesEnabled := true
 	LimitsTruncationRetriesSatisfied := f.LimitsTruncationRetries != nil
+	LspDefaultsEnabled := true
+	LspDefaultsSatisfied := f.LspDefaults != nil
+	LspPathsEnabled := true
+	LspPathsSatisfied := len(f.LspPaths) > 0
 	McpDefaultsEnabled := true
 	McpDefaultsSatisfied := f.McpDefaults != nil
 	McpPathsEnabled := true
@@ -1489,6 +1497,50 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 				if !(f.LimitsTruncationRetries != nil && *f.LimitsTruncationRetries >= 0) && "limits.truncation_retries must not be negative" != "" {
 					reasons = append(reasons, "limits.truncation_retries must not be negative")
 				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		LspDefaults: FieldStatus{
+			Required:  LspDefaultsEnabled && false,
+			Enabled:   LspDefaultsEnabled,
+			Satisfied: LspDefaultsSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		LspPaths: FieldStatus{
+			Required:  LspPathsEnabled && false,
+			Enabled:   LspPathsEnabled,
+			Satisfied: LspPathsSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
 				if reasons == nil {
 					reasons = []string{}
 				}
@@ -3292,6 +3344,10 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.LimitsMaxTurns != nil
 	case "LimitsTruncationRetries":
 		return f.LimitsTruncationRetries != nil
+	case "LspDefaults":
+		return f.LspDefaults != nil
+	case "LspPaths":
+		return len(f.LspPaths) > 0
 	case "McpDefaults":
 		return f.McpDefaults != nil
 	case "McpPaths":
@@ -3896,6 +3952,18 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 			explanations = append(explanations, "* "+*status.Reason)
 		}
 		explanations = append(explanations, "* check: limits.truncation_retries must not be negative")
+	case "LspDefaults", "lsp.defaults":
+		found = true
+		status = avail.LspDefaults
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "LspPaths", "lsp.paths":
+		found = true
+		status = avail.LspPaths
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
 	case "McpDefaults", "mcp.defaults":
 		found = true
 		status = avail.McpDefaults

@@ -11,6 +11,7 @@ import (
 	codemodestarlark "github.com/sdougbrown/poo/codemode/starlark"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/lsp"
 	"github.com/sdougbrown/poo/mcp"
 	"github.com/sdougbrown/poo/profile"
 	"github.com/sdougbrown/poo/profile/base"
@@ -91,9 +92,11 @@ func linkedTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read":       func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"grep":       func(config.ToolOptions) poo.Tool { return grep.New() },
-		"codegraph":  func(opts config.ToolOptions) poo.Tool { return codegraph.New().WithEmbedder(opts.Embedder) },
+		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
+		"codegraph": func(opts config.ToolOptions) poo.Tool {
+			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
+		},
 		outline.Name: func(config.ToolOptions) poo.Tool { return outline.New() },
 		"history":    func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":       func(opts config.ToolOptions) poo.Tool { return edit.New() },
@@ -261,6 +264,24 @@ func offersTool(names []string, name string) bool {
 // explicit reference may reintroduce a variable the session scrubbed —
 // the operator's choice, and the one the launcher is told the scrub
 // rule for.
+//
+// linkedLSPLauncher builds the locator a live session resolves
+// through. The manifest's ${NAME} resolves against the host
+// environment the same way an MCP server's does — an explicit
+// reference may reintroduce a variable the session scrubbed, the
+// operator's choice — and ${session:id} resolves to the session the
+// locator serves. The locator starts nothing here: a server launches
+// on the first codegraph call that needs it, and the session's close
+// stops what launched.
+func linkedLSPLauncher() config.LSPLauncher {
+	hostEnv := exec.Lookup(os.Environ())
+	return func(ctx context.Context, launch config.LSPLaunchSelection) (config.LSPLocator, error) {
+		locator := lsp.NewLocator(launch.Set, launch.Scrub)
+		locator.HostEnv = hostEnv
+		return locator, nil
+	}
+}
+
 func linkedMCPLauncher() config.MCPLauncher {
 	version := buildVersion().String()
 	hostEnv := exec.Lookup(os.Environ())

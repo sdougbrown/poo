@@ -517,6 +517,17 @@ cli_registry:
 | `mcp.paths` | `string[]` | Empty | `mcp.json` manifest files or directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
 | `mcp.defaults` | `bool` | `true` | Load manifests from poo's default `mcp` directory under the user config directory. Set `false` to isolate. |
 
+### `lsp`
+
+| Key | Type | Default / Behavior | Description |
+|---|---|---|---|
+| `lsp.paths` | `string[]` | Empty | `lsp.json` manifest files or directories declaring the language servers `codegraph` resolves symbols through. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
+| `lsp.defaults` | `bool` | `true` | Load manifests from poo's default `lsp` directory under the user config directory. Set `false` to isolate. |
+
+| `profiles.<name>.lsp_servers` | `string[]` | Inherits base | Language server names the profile's sessions resolve through. Appends to the base profile's list, deduplicated in order of first appearance. A name no manifest defines warns and is skipped. |
+
+See [Language Servers](/capabilities/lsp-servers) for the manifest shape, the selection, and the resolution tiers.
+
 ### `skills`
 
 `default` and `user_path` are mutually exclusive. Missing skill directories are dropped with a warning (silently for `default`).

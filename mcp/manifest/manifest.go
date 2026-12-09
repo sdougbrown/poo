@@ -370,6 +370,14 @@ func decodeEnvelope(path string, data []byte, env *envelope) error {
 	return nil
 }
 
+// DetectDuplicateKeys rejects any JSON object with a repeated key, on
+// the raw bytes before any decode: a decode collapses duplicate keys
+// (last wins), and the manifest families share the rejection — the
+// reference page promises it of every one of them.
+func DetectDuplicateKeys(b []byte) error {
+	return detectDuplicateKeys(b)
+}
+
 // detectDuplicateKeys rejects any JSON object with a repeated key. A decode
 // collapses duplicate keys (last wins), so the check runs on the raw bytes
 // before any decode: the loose decodes — the top level, whose unknown keys

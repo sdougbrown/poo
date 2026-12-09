@@ -112,6 +112,8 @@ type Settings struct {
 	Feeds Feeds `json:"feeds,omitempty"`
 	// MCP are the mcp.json manifests' settings.
 	MCP MCP `json:"mcp,omitempty"`
+	// LSP are the lsp.json manifests' settings.
+	LSP LSP `json:"lsp,omitempty"`
 	// Skills are the skills' settings.
 	Skills Skills `json:"skills,omitempty"`
 	// Session are the session's settings.
@@ -356,6 +358,13 @@ type ProfileSettings struct {
 	// not load is skipped with a warning. Nothing starts without a
 	// selection.
 	MCPServers []string `json:"mcp_servers,omitempty"`
+	// LSPServers are the language servers the profile's sessions may
+	// resolve through, by server name. They add to the base's
+	// selection, kept once each, in the order of first appearance. The
+	// settings' lsp.paths still control which servers load, and a
+	// selected server the settings do not load is skipped with a
+	// warning. Nothing resolves without a selection.
+	LSPServers []string `json:"lsp_servers,omitempty"`
 	// Feeds are the feeds the profile declares it needs, by manifest
 	// name. They add to the base's declared feeds, kept once each.
 	// The settings' feeds.paths still control which feeds load, and
@@ -737,6 +746,24 @@ type MCP struct {
 	// directory instead.
 	Paths []string `json:"paths,omitempty"`
 	// Defaults says whether the manifests in poo's default mcp directory
+	// load beside the paths. They load when the key is absent or true; a
+	// false turns them off, so a binary or a test runs with exactly the
+	// manifests it names.
+	Defaults *bool `json:"defaults,omitempty"`
+}
+
+// LSP are the lsp.json manifests' settings.
+//
+// A manifest declares the language servers codegraph may start. The
+// settings name which files to read, and the servers load beside the
+// manifest paths the way the mcp manifests do; nothing starts until a
+// codegraph call needs one.
+type LSP struct {
+	// Paths are the manifest files and directories, resolved against the
+	// working directory; a path that starts with ~/ is under the home
+	// directory instead.
+	Paths []string `json:"paths,omitempty"`
+	// Defaults says whether the manifests in poo's default lsp directory
 	// load beside the paths. They load when the key is absent or true; a
 	// false turns them off, so a binary or a test runs with exactly the
 	// manifests it names.

@@ -55,6 +55,10 @@ type Options struct {
 	// It is the binary's link to the client, and every runtime the
 	// server builds carries it.
 	MCPLauncher config.MCPLauncher
+	// LSPLauncher builds the language-server locator a session's
+	// profile selected. It is the binary's link to the lsp package,
+	// and every runtime the server builds carries it.
+	LSPLauncher config.LSPLauncher
 	// Executors are the executors the binary links.
 	Executors *exec.Registry
 	// Profiles are the profiles the binary links.
@@ -87,6 +91,7 @@ func New(opts Options) (*Server, error) {
 		DefaultProfile: opts.DefaultProfile,
 		UserPromptFile: opts.UserPromptFile,
 		Tools:          opts.Tools,
+		LSPLauncher:    opts.LSPLauncher,
 		MCPLauncher:    opts.MCPLauncher,
 		Profiles:       opts.Profiles,
 		Executors:      opts.Executors,

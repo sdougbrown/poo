@@ -48,6 +48,8 @@ type sharedFlags struct {
 	feedsPaths []string
 	// mcpPaths are mcp manifest paths added to the settings' paths.
 	mcpPaths []string
+	// lspPaths are lsp manifest paths added to the settings' paths.
+	lspPaths []string
 	// cliRegistryPaths are cli registry manifest paths added to the
 	// settings' paths.
 	cliRegistryPaths []string
@@ -69,6 +71,7 @@ func sharedFlagSpecs() []clicontract.Flag {
 		{Name: "roles-file", Kind: clicontract.String, Usage: "A YAML or JSON roles file: role models and reasoning by profile"},
 		{Name: "feeds-path", Kind: clicontract.Repeat, Usage: "Additional feed manifest path (repeatable)"},
 		{Name: "mcp-path", Kind: clicontract.Repeat, Usage: "Additional mcp manifest path (repeatable)"},
+		{Name: "lsp-path", Kind: clicontract.Repeat, Usage: "Additional lsp manifest path (repeatable)"},
 		{Name: "cli-registry-path", Kind: clicontract.Repeat, Usage: "Additional cli registry manifest path (repeatable)"},
 	}
 }
@@ -91,6 +94,7 @@ func (f *sharedFlags) bind(inv clicontract.Invocation) {
 	f.rolesFile = inv.Flags["roles-file"]
 	f.feedsPaths = nonEmpty(inv.Repeated["feeds-path"])
 	f.mcpPaths = nonEmpty(inv.Repeated["mcp-path"])
+	f.lspPaths = nonEmpty(inv.Repeated["lsp-path"])
 	f.cliRegistryPaths = nonEmpty(inv.Repeated["cli-registry-path"])
 }
 
@@ -198,6 +202,7 @@ func (f *sharedFlags) overrides() (config.Overrides, error) {
 		AppendSystemPrompt:  appended,
 		FeedsPaths:          f.feedsPaths,
 		MCPPaths:            f.mcpPaths,
+		LSPPaths:            f.lspPaths,
 		CLIRegistryPaths:    f.cliRegistryPaths,
 	}
 	if f.ephemeral {

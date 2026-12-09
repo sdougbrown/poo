@@ -1,6 +1,10 @@
 package config
 
-import "slices"
+import (
+	"slices"
+
+	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
+)
 
 // CoreToolNames is the list of the tools the core adds by itself, for the
 // tests that check the settings refuse to disable one.
@@ -10,6 +14,15 @@ var CoreToolNames = coreToolNames
 // order, for the tests that check which manifests a build loaded.
 func (r *Runtime) MCPServerNames() []string {
 	return r.mcpSet.Names()
+}
+
+// LSPServerNames is the servers the build's lsp manifests declare, in name
+// order, for the tests that check which manifests a build loaded.
+func (r *Runtime) LSPServerNames() []string {
+	if r.lspSet == nil {
+		return nil
+	}
+	return r.lspSet.Names()
 }
 
 // ProfileHooks is the hook chain a profile resolves to, for the tests that
@@ -54,3 +67,12 @@ func RegisterStoreBackendForTest(name string, fn StoreOpener) func() {
 // LaunchChatReasoning is the launch's reasoning forcing, for the tests
 // that pin which wire spelling the forcing keeps.
 var LaunchChatReasoning = launchChatReasoning
+
+// LSPSetLookup returns one server from the set the build's lsp
+// manifests loaded, for the tests that check what the build kept.
+func (r *Runtime) LSPSetLookup(name string) (lspmanifest.Server, bool) {
+	if r.lspSet == nil {
+		return lspmanifest.Server{}, false
+	}
+	return r.lspSet.Lookup(name)
+}
