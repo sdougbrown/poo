@@ -199,6 +199,46 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 	}
 }
 
+// TestPromptCachingCanBeTurnedOff covers the transport's opt-out: an endpoint
+// that rejects cache_control gets the same request without the markers.
+func TestPromptCachingCanBeTurnedOff(t *testing.T) {
+	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
+	tr := anthropic.New(anthropic.Options{
+		Endpoint:           srv.URL,
+		Model:              "claude-haiku-5-5",
+		ModelInfo:          thinkingModel(),
+		DisablePromptCache: true,
+	})
+
+	msgs := []poo.Message{
+		poo.NewTextMessage(poo.RoleSystem, "be brief"),
+		poo.NewTextMessage(poo.RoleUser, "hi"),
+	}
+	reader, _, err := tr.Stream(context.Background(), request("", msgs...))
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	read(t, reader)
+	_ = reader.Close()
+
+	sent := srv.requests[0]
+	system, _ := sent["system"].([]any)
+	if len(system) != 1 {
+		t.Fatalf("the system prompt is %v, want one block", sent["system"])
+	}
+	systemBlock, _ := system[0].(map[string]any)
+	if _, ok := systemBlock["cache_control"]; ok {
+		t.Errorf("the system block carries a breakpoint with caching off: %v", systemBlock)
+	}
+	messages, _ := sent["messages"].([]any)
+	last, _ := messages[len(messages)-1].(map[string]any)
+	content, _ := last["content"].([]any)
+	lastBlock, _ := content[len(content)-1].(map[string]any)
+	if _, ok := lastBlock["cache_control"]; ok {
+		t.Errorf("the last message carries a breakpoint with caching off: %v", lastBlock)
+	}
+}
+
 func TestAnEffortLevelRidesTheOutputConfig(t *testing.T) {
 	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
 	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()})
