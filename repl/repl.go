@@ -992,10 +992,18 @@ func (m *machine) roles(arg string) {
 }
 
 // listRoles writes the roles and the model each answers to now. The
-// chat role's mark is the statusline's to carry, so the listing marks
-// nothing.
+// chat role reads the snapshot's model row; the decider role reads the
+// session's own answer, asked fresh: an empty configure changes nothing
+// and returns the roles the session runs with, so another connection's
+// moves show here instead of this client's last one.
 func (m *machine) listRoles() {
 	roles := m.live.models()
+	var res protocol.ConfigureResult
+	if err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+		SessionID: m.sessionID,
+	}, &res); err == nil {
+		roles = res.Models
+	}
 	for _, role := range rolesRoles {
 		name := *role.field(&roles)
 		if name == "" {
