@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	osexec "os/exec"
 	"strconv"
@@ -55,7 +56,6 @@ type Client struct {
 	errOnce   sync.Once
 	err       error
 	closed    bool
-	watch     context.CancelFunc
 	lastUse   time.Time // the last call or start, for the idle stop
 }
 
@@ -119,12 +119,6 @@ func New(ctx context.Context, server manifest.Server, dir string, scrub exec.Scr
 	c.out.wmu = &c.writeMu
 	c.lastUse = time.Now()
 	go c.readLoop()
-	watchCtx, watchCancel := context.WithCancel(context.Background())
-	c.watch = watchCancel
-	go func() {
-		<-watchCtx.Done()
-		c.Close()
-	}()
 	go c.idleWatch()
 	// LSP's handshake: initialize first, then the initialized
 	// notification. No request goes out before it.
@@ -185,10 +179,6 @@ func (c *Client) Dir() string { return c.dir }
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()
-		if c.watch != nil {
-			c.watch()
-			c.watch = nil
-		}
 		c.closed = true
 		c.mu.Unlock()
 		ctx, cancel := context.WithTimeout(context.Background(), closeGrace)
@@ -197,8 +187,10 @@ func (c *Client) Close() {
 		// closed or failed must still reach the server with it, and
 		// call() refuses both. The response is never read here — the
 		// readLoop owns the stream, and the server's reply-then-exit
-		// ends it — so nothing races the reader for its bytes.
-		_ = c.write("shutdown", 1, nil)
+		// ends it — so nothing races the reader for its bytes. The id
+		// is outside the call sequence on purpose: a reply to an id
+		// that cannot name a pending call can never answer one.
+		_ = c.write("shutdown", math.MaxInt, nil)
 		c.notify("exit", nil)
 		done := make(chan struct{})
 		go func() { _ = c.cmd.Wait(); close(done) }()

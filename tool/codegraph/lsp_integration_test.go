@@ -194,6 +194,34 @@ func TestToolWalkSkipsClaimedExtensions(t *testing.T) {
 	}
 }
 
+// TestToolFileScopedSearchStaysInTheNamedFile proves the single-file
+// contract holds through the locator tier: a search scoped to one file
+// reports no rows from its siblings, whatever the server resolved.
+func TestToolFileScopedSearchStaysInTheNamedFile(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	writeLSPManifest(t, dir, binary)
+	mustWrite(t, filepath.Join(dir, "pkg", "a.py"), "def run():\n    pass\n")
+	mustWrite(t, filepath.Join(dir, "pkg", "b.py"), "run()\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [{"uri": "pkg/a.py", "line": 0, "name": "run"}], "refs": [{"uri": "pkg/a.py", "line": 1}, {"uri": "pkg/b.py", "line": 0}], "calls": []}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"refs","symbol":"run","path":"pkg/a.py"}`)
+	text := result.Text
+	if !strings.Contains(text, "a.py") {
+		t.Fatalf("the named file's row went missing: %s", text)
+	}
+	if strings.Contains(text, "b.py") {
+		t.Fatalf("a sibling file's row leaked into the file-scoped answer: %s", text)
+	}
+}
+
 // TestToolLSPRowsRespectReadGates proves the server rows pass the same
 // gates the walk's do: a server row outside the session's read roots,
 // or through a protected path, is dropped; an in-bounds row stands.

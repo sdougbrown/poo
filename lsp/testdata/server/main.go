@@ -2,7 +2,8 @@
 // launch: a stdio JSON-RPC process that answers the handful of methods
 // the client speaks, with the locations a file names.
 //
-// The environment names a JSON answers file and a pid file. The
+// The environment names a JSON answers file, a pid file, and a file
+// the shutdown request's id is recorded to. The
 // answers file holds the workspace/symbol rows, the reference rows and
 // the incoming-call rows the server returns, each a list of
 // {uri,line,name} objects; the server resolves relative paths against
@@ -68,6 +69,9 @@ func main() {
 		case "initialize":
 			reply(frame.ID, map[string]any{"capabilities": map[string]any{}})
 		case "shutdown":
+			if path := os.Getenv("LSP_FIXTURE_SHUTDOWNFILE"); path != "" {
+				_ = os.WriteFile(path, []byte(fmt.Sprintf("%d", *frame.ID)), 0o644)
+			}
 			reply(frame.ID, nil)
 		case "workspace/symbol":
 			var params struct {

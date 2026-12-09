@@ -120,6 +120,45 @@ func TestClientRoundTrip(t *testing.T) {
 	})
 }
 
+// TestClientShutdownIDIsOutsideTheCallSequence pins the reserved id:
+// the shutdown request names an id no call can hold, so its reply can
+// never be delivered to a pending call as that call's answer.
+func TestClientShutdownIDIsOutsideTheCallSequence(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	shutdownID := filepath.Join(dir, "shutdown-id")
+	server := fixtureServer(t, binary, filepath.Join(dir, "pid"))
+	t.Setenv("LSP_FIXTURE_SHUTDOWNFILE", shutdownID)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, err := New(ctx, server, dir, exec.Scrub{}, LaunchOptions{HostEnv: os.LookupEnv})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer client.Close()
+	// The call sequence starts at 1 — the initialize handshake's id —
+	// and a real call takes the next. The shutdown's id must not be
+	// one any of them could hold.
+	callCtx, callCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer callCancel()
+	if _, err := client.DefinitionsDetailed(callCtx, "run"); err != nil {
+		t.Fatalf("DefinitionsDetailed: %v", err)
+	}
+	client.Close()
+	data, err := os.ReadFile(shutdownID)
+	if err != nil {
+		t.Fatalf("the fixture recorded no shutdown id: %v", err)
+	}
+	var id int
+	if err := json.Unmarshal(data, &id); err != nil {
+		t.Fatalf("shutdown id = %q: %v", data, err)
+	}
+	if id == 1 || id < 1<<30 {
+		t.Fatalf("the shutdown request rode call id %d; it must name an id outside the call sequence", id)
+	}
+}
+
 func TestLocatorSymbolAnswers(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
