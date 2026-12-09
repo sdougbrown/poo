@@ -46,8 +46,8 @@ const (
 // The compaction role is absent: the wire's configure applies only the
 // chat and decider roles, so no surface may offer its move.
 var RoleOps = map[string][]string{
-	"chat":     {OpChat},
-	"decider":  {OpSystemOne, OpDecisions},
+	"chat":    {OpChat},
+	"decider": {OpSystemOne, OpDecisions},
 }
 
 // RoleConfigurable says whether the model may take the role: the role's
