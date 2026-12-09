@@ -9,6 +9,7 @@ import (
 	umpire "github.com/umpire-tools/umpire-go"
 
 	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -39,15 +40,25 @@ const (
 )
 
 // RoleOps maps a role's name to the catalog operations the role's model
-// must serve, in the listing order the role pickers show. The server's own
-// table is provider/catalog's opsForRole; this is the client's view of the
-// same contract, so a picker that offers by operations and a validator that
-// refuses by operations read one mapping.
+// must serve, in the listing order the role pickers show. The values read
+// the catalog's own OpsForRole table — one mapping serves the picker that
+// offers by operations and the validator that refuses by operations.
 // The compaction role is absent: the wire's configure applies only the
 // chat and decider roles, so no surface may offer its move.
 var RoleOps = map[string][]string{
-	"chat":     {OpChat},
-	"decider":  {OpSystemOne, OpDecisions},
+	string(catalog.RoleChat):    catalogOpsFor(catalog.RoleChat),
+	string(catalog.RoleDecider): catalogOpsFor(catalog.RoleDecider),
+}
+
+// catalogOpsFor flattens the catalog's operations for one role into the
+// plain names the client's checks compare against.
+func catalogOpsFor(role catalog.Role) []string {
+	ops := catalog.OpsForRole(role)
+	names := make([]string, len(ops))
+	for i, op := range ops {
+		names[i] = string(op)
+	}
+	return names
 }
 
 // RoleConfigurable says whether the model may take the role: the role's

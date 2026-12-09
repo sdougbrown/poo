@@ -120,7 +120,7 @@ func (e *OpError) Error() string {
 // model that serves any one of them, which is what the decider does: it answers
 // through the systemone API or through chat, whichever the model has.
 func servesRole(info poo.ModelInfo, role Role) bool {
-	ops := opsForRole(role)
+	ops := OpsForRole(role)
 	if len(ops) == 0 {
 		return true
 	}
@@ -184,12 +184,14 @@ func quoteList(names []string) string {
 	return out
 }
 
-// opsForRole returns the operations a role needs.
+// OpsForRole returns the operations a role needs.
 //
 // The chat role needs a chat completion. The decider role is served by a
 // model that answers systemone questions, or by a model that makes the
-// decisions through chat.
-func opsForRole(role Role) []poo.Op {
+// decisions through chat. The embed and compaction roles read here too:
+// a client that presents roles by eligibility reads the catalog's own
+// table, so the two cannot drift.
+func OpsForRole(role Role) []poo.Op {
 	switch role {
 	case RoleChat:
 		return []poo.Op{poo.OpChat}

@@ -967,21 +967,24 @@ func (m *machine) roles(arg string) {
 		m.r.failure(fmt.Sprintf("no model named %q — /model lists the catalog", model))
 		return
 	}
-	// The chat move is a model switch in every way the wire and the
-	// statusline read, so it goes the way /model goes.
+	// Every move reads the client's one rule for a role move — the
+	// eligibility the catalog's operations hold, and the one-field
+	// configure the wire applies — so the TUI's picker and this line
+	// cannot answer the same move differently. The chat move is a model
+	// switch in every way the wire and the statusline read, so its rule
+	// routes the way /model goes.
+	state := m.clientState()
+	params, ok := client.RoleConfigure(m.sessionID, state, move.name, model)
+	if !ok {
+		m.r.failure(fmt.Sprintf("the model %q does not serve the %s role — /roles lists the roles and the models the catalog holds", model, move.name))
+		return
+	}
 	if move.name == "chat" {
 		m.configureModel(model)
 		return
 	}
-	// The empty fields say "leave it alone" on the wire, so a move of
-	// one role carries that role alone.
-	changes := &protocol.ModelRoles{}
-	*move.field(changes) = model
 	var res protocol.ConfigureResult
-	if err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
-		SessionID: m.sessionID,
-		Models:    changes,
-	}, &res); err != nil {
+	if err := m.conn.Call(protocol.MethodSessionConfigure, params, &res); err != nil {
 		m.r.failure(err.Error())
 		return
 	}
@@ -989,6 +992,25 @@ func (m *machine) roles(arg string) {
 		m.live.applyDecider(res.Models.Decider)
 	}
 	m.r.notice("%s → %s", move.name, *move.field(&res.Models))
+}
+
+// clientState gathers the facts RoleConfigure judges into one state: the
+// live snapshot's model row, the roles the session answers with, and the
+// catalog the models/list answers named.
+func (m *machine) clientState() client.State {
+	state := client.State{LiveState: m.live.snapshot()}
+	state.Roles = m.live.models()
+	state.Catalog = make(map[string]client.CatalogEntry, len(m.catalog))
+	for name, model := range m.catalog {
+		state.Catalog[name] = client.CatalogEntry{
+			Ops:             model.Ops,
+			ReasoningMode:   model.ReasoningMode,
+			ReasoningLevels: model.ReasoningLevels,
+			InputLimit:      model.InputLimit,
+			ContextLimit:    model.ContextLimit,
+		}
+	}
+	return state
 }
 
 // listRoles writes the roles and the model each answers to now. The
