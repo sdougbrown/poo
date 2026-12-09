@@ -102,15 +102,20 @@ const batchMaxGrowth = 8
 
 // AskSummary returns the call's permission-ask text.
 //
-// A batch's summary names every replacement, so a human can decide
-// about the batch without opening the diff. CapSummary bounds the text.
+// A batch's summary names every replacement and whether it takes the
+// first occurrence or all of them, so a human can decide about the
+// batch without opening the diff. CapSummary bounds the text.
 func (p *prepared) AskSummary() string {
 	var b strings.Builder
 	for i, s := range p.subs {
 		if i > 0 {
 			b.WriteString("; ")
 		}
-		b.WriteString(fmt.Sprintf("edit %d of %s: replace %q with %q", i+1, p.path, s.Old, s.New))
+		if s.ReplaceAll {
+			fmt.Fprintf(&b, "edit %d of %s: replace every %q with %q", i+1, p.path, s.Old, s.New)
+		} else {
+			fmt.Fprintf(&b, "edit %d of %s: replace the first %q with %q", i+1, p.path, s.Old, s.New)
+		}
 	}
 	return b.String()
 }
@@ -383,13 +388,8 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 				IsError: true,
 			}, nil
 		}
-		projected := len(content) + strings.Count(content, s.Old)*(len(s.New)-len(s.Old))
-		if projected > ceiling || len(s.New) > ceiling {
-			return poo.ToolResult{
-				Text:    fmt.Sprintf("edit: edits[%d] would grow %s past %d bytes; the batch is refused", i, p.path, ceiling),
-				IsError: true,
-			}, nil
-		}
+		// The match decides first, so a growth refusal never masks the
+		// miss or the ambiguity the model needs to fix.
 		found := strings.Count(content, s.Old)
 		switch {
 		case found == 0:
@@ -401,6 +401,17 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 			return poo.ToolResult{
 				Text: fmt.Sprintf("edit: the old text of edits[%d] appears %d times in %s; set replace_all to replace all of them; the file is unchanged",
 					i, found, p.path),
+				IsError: true,
+			}, nil
+		}
+		// The sizes are bytes of strings Go already holds, but the
+		// product is widened before the comparison: a negative delta
+		// and a large count must not wrap.
+		delta := int64(len(s.New)) - int64(len(s.Old))
+		projected := int64(len(content)) + delta*int64(found)
+		if projected > int64(ceiling) {
+			return poo.ToolResult{
+				Text:    fmt.Sprintf("edit: edits[%d] would grow %s past %d bytes; the batch is refused", i, p.path, ceiling),
 				IsError: true,
 			}, nil
 		}

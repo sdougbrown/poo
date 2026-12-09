@@ -662,9 +662,46 @@ func TestABatchSummaryShowsTheReplacements(t *testing.T) {
 		t.Fatal("the prepared call does not implement AskSummaryer")
 	}
 	got := asker.AskSummary()
-	for _, want := range []string{`replace "one" with "x"`, `replace "two" with "y"`, "a.txt"} {
+	for _, want := range []string{`replace the first "one" with "x"`, `replace the first "two" with "y"`, "a.txt"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the ask summary %q does not hold %q", got, want)
 		}
+	}
+
+	raw, _ = json.Marshal(map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "one", "new": "x", "replace_all": true},
+		},
+	})
+	prepared, err = edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	if got := prepared.(poo.AskSummaryer).AskSummary(); !strings.Contains(got, `replace every "one" with "x"`) {
+		t.Errorf("the ask summary %q does not name the every-occurrence scope", got)
+	}
+}
+
+// TestAOneItemBatchMatchesTheSingularCall covers the exact repeat: the
+// one-item batch form and the singular form land the same bytes.
+func TestAOneItemBatchMatchesTheSingularCall(t *testing.T) {
+	singular := func(edits bool) string {
+		dir := t.TempDir()
+		writeFile(t, dir, "a.txt", "one\ntwo\n")
+		var args map[string]any
+		if edits {
+			args = map[string]any{"path": "a.txt", "edits": []map[string]any{{"old": "one", "new": "ONE"}}}
+		} else {
+			args = map[string]any{"path": "a.txt", "old": "one", "new": "ONE"}
+		}
+		res := call(t, edit.New(), args, dir)
+		if res.IsError {
+			t.Fatalf("the call failed: %s", res.Text)
+		}
+		return readFile(t, filepath.Join(dir, "a.txt"))
+	}
+	if got := singular(false); got != singular(true) {
+		t.Errorf("the one-item batch wrote %q, want the singular result %q", got, singular(true))
 	}
 }

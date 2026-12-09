@@ -31,6 +31,7 @@ func TestBatchArgsPassTheCompiledSchema(t *testing.T) {
 		"extra key":    json.RawMessage(`{"path":"a.txt","edits":[{"old":"one","new":"x","path":"b"}]}`),
 		"not an array": json.RawMessage(`{"path":"a.txt","edits":{"old":"one","new":"x"}}`),
 		"no old":       json.RawMessage(`{"path":"a.txt","edits":[{"new":"x"},{"old":"two","new":"y"}]}`),
+		"empty array":  json.RawMessage(`{"path":"a.txt","edits":[]}`),
 	}
 	for name, args := range cases {
 		var value any
