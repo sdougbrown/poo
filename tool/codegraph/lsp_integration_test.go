@@ -377,9 +377,10 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 	writeLSPManifest(t, dir, binary)
 	mustWrite(t, filepath.Join(dir, "outside", "leak.py"), "x")
 	mustWrite(t, filepath.Join(dir, "pkg", "app.py"), "def run():\n    pass\n")
-	// The answers name one row inside the tree and one outside it:
-	// the outside URI is absolute, since a language server can resolve
-	// symbols anywhere on disk.
+	// The answers name one row inside the tree and one outside it: the
+	// outside URI is absolute, since a language server can resolve
+	// symbols anywhere on disk. Only the in-tree row may reach the
+	// answer.
 	mustWrite(t, filepath.Join(dir, "answers.json"),
 		`{"defs": [{"uri": "pkg/app.py", "line": 0, "name": "run"},
 		           {"uri": "`+filepath.Join(t.TempDir(), "leak.py")+`", "line": 0, "name": "run"}],

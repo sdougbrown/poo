@@ -276,7 +276,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			// shared with the walk so the two tiers can never disagree
 			// about one file.
 			resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
-				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots,
+				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
 			}, env.ProtectedPaths, path)
 			if !reachable || (gerr == nil && guarded) {
 				continue

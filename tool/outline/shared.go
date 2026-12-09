@@ -1,4 +1,3 @@
-// Package outline lists declarations from source files without running commands.
 package outline
 
 import (
