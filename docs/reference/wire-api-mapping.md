@@ -68,7 +68,7 @@ thinking block's signature).
 | C6 | `delta.reasoning_content` (a server extension, not in the spec) | `Content{kind:thinking, text}` | dropped | **no** — Chat Completions has no field that carries thinking back. The model keeps the thinking in the view; the request loses it. |
 | C7 | `delta.tool_calls[]` fragments | `Content{kind:tool_call}` | reassembled | **yes** |
 | C8 | `usage.prompt_tokens`, `usage.completion_tokens`, `usage.prompt_tokens_details.cached_tokens`, `usage.prompt_cache_hit_tokens` | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes** — the cache read is `prompt_tokens_details.cached_tokens` when the details object is present, and `prompt_cache_hit_tokens` (the official DeepSeek API's own words for the same count) when it is not |
-| C9 | `finish_reason: "stop"｜"length"｜"tool_calls"` | `FinishReason` | the same | **yes** |
+| C9 | `finish_reason: "stop"｜"length"｜"tool_calls"｜"content_filter"` | `FinishReason` (`stop`, `length`, `tool_calls`, `refusal`) | the same | **yes** — the first three words map straight through; `content_filter` is the endpoint's refusal and reaches the core as `refusal` |
 | C10 | `tools[].function.{name,description,parameters}` | `ToolSpec{Name, Description, Schema}` | the same | **yes** |
 | C11 | `{"role":"assistant","content":null,"refusal":"…"}` — a refusal is a **top-level string** on the message, not a content part | `Content{kind:text}` | a plain string | **no** — see *Scope decisions* |
 
@@ -122,7 +122,7 @@ as well as by id.
 | A5 | `{"type":"tool_result","tool_use_id":"toolu_1","content":"…","is_error":false}` | `Content{kind:tool_result, tool_call_id:"toolu_1", text:"…", is_error:false}` | the same block | **yes** — the tool's name is not on the wire, and poo does not need it there |
 | A6 | `{"type":"thinking","thinking":"…","signature":"sig"}` | `Content{kind:thinking, text:"…", provider:{api:anthropic_messages, type:"thinking_signature", data:"\"sig\""}}` | one thinking block again: the text from the block, the signature from the provider block | **yes** — the signature is opaque and must travel back untouched |
 | A7 | `{"type":"redacted_thinking","data":"…"}` | `Content{kind:provider, provider:{api:anthropic_messages, type:"redacted_thinking", data:"\"…\""}}` | the same block, verbatim | **yes** |
-| A8 | `stop_reason: "end_turn"｜"max_tokens"｜"tool_use"` | `FinishReason` | the same, mapped | **yes** |
+| A8 | `stop_reason: "end_turn"｜"max_tokens"｜"tool_use"｜"refusal"` | `FinishReason` (`stop`, `length`, `tool_calls`, `refusal`) | the same, mapped | **yes** — `refusal` is the endpoint's decline and reaches the core as `refusal` |
 | A9 | `usage.input_tokens`, `usage.output_tokens`, `usage.cache_read_input_tokens`, `usage.cache_creation_input_tokens` | `UsageReport{InputTokens, OutputTokens, CacheReadTokens}` | — (response side) | **yes**, except the cache *write* count, which the plan's usage record has no field for. See *Scope decisions*. |
 
 Two placement rules belong to the API, and a transport has to honour them:
