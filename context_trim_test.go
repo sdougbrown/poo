@@ -101,7 +101,7 @@ func TestContextTrimProjectsTheNextRequestAndRetainsTheResult(t *testing.T) {
 		return b.String()
 	}
 	first := flatten(req[1])
-	if !strings.Contains(first, "OMIT_FROM_VIEW") || !strings.Contains(first, "Retain what you will need to inform future turns") {
+	if !strings.Contains(first, "OMIT_FROM_VIEW") || !strings.Contains(first, "This result adds ~2600 tokens to subsequent requests") || !strings.Contains(first, "Retain what you will need to inform future turns") {
 		t.Fatal("the first log observation must carry both the body and the trim hint")
 	}
 	next := flatten(req[2])

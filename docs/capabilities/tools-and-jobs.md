@@ -241,7 +241,7 @@ Reads or searches turns retained in the session's store, including turns that [c
 
 Enable this experimental tool with `tools.context_trim: true` in settings. It requires a session record store. It runs only as a direct foreground call and follows the session's permission rules.
 
-Large foreground text results of at least 8,000 characters carry a hint when the tool is enabled. The hint asks the model to retain what it needs for future turns and does not trigger a trim. It appears on the handle line, outside the numbered body.
+When the tool is enabled, foreground text results of at least 2,000 estimated tokens carry a hint. It shows how many tokens the result adds to subsequent requests and asks the model to retain what it needs. The hint appears on the handle line, outside the numbered body. It does not trigger a trim.
 
 Pass `{"handle":"r12","keep_lines":[[84,109]]}` to keep those lines in the next model request. Omit `keep_lines` to keep only a marker. Ranges are inclusive and count from one, excluding the result header.
 

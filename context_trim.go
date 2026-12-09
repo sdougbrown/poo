@@ -5,27 +5,29 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"unicode/utf8"
 )
 
 // ContextTrimToolName names the foreground tool that trims visible results.
 const ContextTrimToolName = "context_trim"
 
-const contextTrimHintMinChars = 8000
-const contextTrimHint = " [poo: If more work remains, consider context_trim on your next call. Retain what you will need to inform future turns.]"
+const contextTrimHintMinTokens = 2000
+const contextTrimHintPrefix = " [poo: This result adds ~"
 
 func (s *Session) hintContextTrim(text string, result ToolResult) string {
-	if len(result.Text) < contextTrimHintMinChars || len(result.Attachments) != 0 || s.opts.Sink == nil {
+	if len(result.Attachments) != 0 || s.opts.Sink == nil {
 		return text
 	}
 	if _, ok := s.opts.Tools[ContextTrimToolName]; !ok || !slices.Contains(s.opts.ToolOrder, ContextTrimToolName) {
 		return text
 	}
-	if utf8.RuneCountInString(result.Text) < contextTrimHintMinChars {
+	s.mu.Lock()
+	tokens := int(float64(len(result.Text)) / s.est.ratio())
+	s.mu.Unlock()
+	if tokens < contextTrimHintMinTokens {
 		return text
 	}
 	header, body, _ := strings.Cut(text, "\n")
-	return header + contextTrimHint + "\n" + body
+	return fmt.Sprintf("%s%s%d tokens to subsequent requests. If you have what you need and more work remains, use context_trim on your next call. Retain what you will need to inform future turns.]\n%s", header, contextTrimHintPrefix, (tokens+50)/100*100, body)
 }
 
 func (s *Session) trimResult(ctx context.Context, run *runState, handle string, keep [][2]int) error {
@@ -85,7 +87,8 @@ func (s *Session) resultTrimLocked(run *runState, handle string, keep [][2]int) 
 	}
 	text := s.history[idx].Content[0].Text
 	header, body, _ := strings.Cut(text, "\n")
-	if strings.TrimSuffix(header, contextTrimHint) != HandleLine(handle, meta.tool) || body == "" {
+	header, _, _ = strings.Cut(header, contextTrimHintPrefix)
+	if header != HandleLine(handle, meta.tool) || body == "" {
 		return Compaction{}, fmt.Errorf("result %q has no untrimmed text", handle)
 	}
 	lines := strings.Split(body, "\n")
