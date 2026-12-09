@@ -19,7 +19,9 @@ func clickHead(t *testing.T, m *model, name string) {
 	t.Helper()
 	for y, line := range screen(m) {
 		if strings.Contains(ansi.Strip(line), "⏺ "+name) {
-			feed(m, tea.MouseClickMsg{X: 3, Y: y, Button: tea.MouseLeft})
+			mouse := tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft}
+			feed(m, tea.MouseClickMsg(mouse))
+			feed(m, tea.MouseReleaseMsg(mouse))
 			return
 		}
 	}

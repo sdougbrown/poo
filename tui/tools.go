@@ -1,24 +1,20 @@
 package tui
 
 import (
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/sdougbrown/poo/internal/toolview"
 )
 
-// clickTool toggles the tool call whose head line a left click landed on.
-// A click on output, on an overlay or with the jobs panel open does
-// nothing.
-func (m *model) clickTool(msg tea.MouseClickMsg) {
-	if !m.mouse || msg.Button != tea.MouseLeft || m.jobs.open || msg.X < 0 || msg.X >= m.width {
-		return
+// toolAt returns the tool head visible at a screen coordinate.
+func (m *model) toolAt(x, y int) *toolview.Call {
+	if m.jobs.open || x < 0 || x >= m.width || y >= m.height {
+		return nil
 	}
-	y := msg.Y - len(m.headerLines())
+	y -= len(m.headerLines())
 	body := m.bodyHeight()
-	if y < 0 || y >= body-min(body, len(m.overlayLines())) || msg.Y >= m.height {
-		return
+	if y < 0 || y >= body-min(body, len(m.overlayLines())) {
+		return nil
 	}
-	m.toggleTool(m.transcript.toolHeads[m.viewport.YOffset()+y])
+	return m.transcript.toolHeads[m.viewport.YOffset()+y]
 }
 
 // toggleTool expands or collapses a call, and scrolls its head into view

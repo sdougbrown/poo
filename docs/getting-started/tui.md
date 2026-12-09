@@ -151,7 +151,11 @@ Every terminal receives a request for the keyboard protocol's basic disambiguati
 
 The interface captures the mouse. The wheel scrolls the transcript, or the jobs panel when it is open, and a click expands a tool call. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again.
 
-To select text while the interface captures the mouse, hold `Shift` while you drag. The terminal handles a shifted drag itself, so neither tmux nor the interface sees it. iTerm2 uses `Option` instead. The selection covers the terminal's whole screen, so in a split tmux window it crosses panes.
+Drag across visible text, including the draft, to highlight it. Release to copy it to the clipboard. The screen holds still during the drag, and wrapped lines copy with line breaks.
+
+Copying requires a terminal that accepts clipboard writes via Operating System Command 52 (OSC 52). Inside tmux, enable `allow-passthrough` too.
+
+For terminal-native selection, hold `Shift` while you drag (`Option` in iTerm2). The terminal handles the drag itself, so the selection can cross tmux panes.
 
 `Alt-M` or the palette's "Toggle mouse capture" entry turns capture off, and on again. `--mouse=false` starts with capture off. With capture off, a drag selects as it does in a shell, and a click no longer expands a tool call. Inside tmux with `mouse on`, the drag selects in tmux's copy mode, within the pane.
 
