@@ -1293,6 +1293,35 @@ func TestARolesListingNamesEveryRoleAndItsModel(t *testing.T) {
 	}
 }
 
+// TestARestoredSessionReadsTheRecordedDecider covers the load path: the
+// session's header answers with the decider it recorded, and the listing
+// reads it — the same truth the create path carries.
+func TestARestoredSessionReadsTheRecordedDecider(t *testing.T) {
+	server := &fakeServer{t: t, decider: "recorded-decider"}
+	server.models = []fakeModel{
+		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
+	}
+	stdin, stdout := pipeUp(t, server)
+	var out bytes.Buffer
+	opts := Options{
+		WorkingDir: t.TempDir(),
+		ResumeID:   "s1",
+		In:         strings.NewReader("/roles\n/quit\n"),
+		Out:        &out,
+		StartServer: func(args []string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	}
+	if code := Run(opts); code != 0 {
+		t.Fatalf("the repl exited %d, want 0", code)
+	}
+
+	if !strings.Contains(ansi.Strip(out.String()), "decider → recorded-decider") {
+		t.Errorf("the restored session's listing does not read the recorded decider:\n%s", ansi.Strip(out.String()))
+	}
+}
+
+// TestTheRolesListingReadsTheSessionOverTheOverlay covers the listing's
 // TestTheRolesListingReadsTheSessionOverTheOverlay covers the listing's
 // freshness: the decider row reads the session's own answer, not the
 // overlay's last write — a configure another connection made shows here.
