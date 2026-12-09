@@ -142,6 +142,10 @@ type HookResume struct {
 	// Interrupted reports that the turn was being interrupted as the hook
 	// ran.
 	Interrupted bool `json:"interrupted,omitempty"`
+	// Reason is the settle reason the before_settle chain was handling. It
+	// is empty on an after_turn chain and on a plan recorded before the
+	// field existed.
+	Reason Reason `json:"reason,omitempty"`
 }
 
 // PendingSubscription is a feed instance that is still subscribed.

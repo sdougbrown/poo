@@ -273,10 +273,10 @@ func (s *Session) runAfterTurnFrom(run *runState, turn int, interrupted bool, fr
 		if resumed && !isIdempotentHook(h) {
 			// The hook may have run before the crash, and running it
 			// again is not safe, so the run skips it and says so.
-			s.writeHookSkipped(run, turn, "after_turn", i, interrupted)
+			s.writeHookSkipped(run, turn, "after_turn", i, interrupted, "")
 			continue
 		}
-		if !s.writeTurnHook(run, turn, "after_turn", "started", i, interrupted) {
+		if !s.writeTurnHook(run, turn, "after_turn", "started", i, interrupted, "") {
 			// The hook's start did not land, so the hook must not run: a
 			// durable session reads the record as the log of what ran. A
 			// refused record has already settled the run broken.
@@ -285,7 +285,7 @@ func (s *Session) runAfterTurnFrom(run *runState, turn int, interrupted bool, fr
 		out, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
 			return h.AfterTurn(s.hookContext(hctx, turn, interrupted))
 		})
-		s.writeTurnHook(run, turn, "after_turn", "ended", i, interrupted)
+		s.writeTurnHook(run, turn, "after_turn", "ended", i, interrupted, "")
 		if out.interrupted {
 			// The hook's decision is discarded, and that is not a
 			// hook error. A decision that arrives late is logged.
@@ -359,10 +359,10 @@ func (s *Session) runBeforeSettleFrom(run *runState, turn int, settle Reason, fr
 			continue
 		}
 		if resumed && !isIdempotentHook(h) {
-			s.writeHookSkipped(run, turn, "before_settle", i, false)
+			s.writeHookSkipped(run, turn, "before_settle", i, false, settle)
 			continue
 		}
-		if !s.writeTurnHook(run, turn, "before_settle", "started", i, false) {
+		if !s.writeTurnHook(run, turn, "before_settle", "started", i, false, settle) {
 			// The hook's start did not land, so the hook must not run: a
 			// durable session reads the record as the log of what ran. A
 			// refused record has already settled the run broken.
@@ -371,7 +371,7 @@ func (s *Session) runBeforeSettleFrom(run *runState, turn int, settle Reason, fr
 		out, err := s.callHook(ctx, h, func(hctx context.Context) (any, error) {
 			return h.BeforeSettle(s.hookContext(hctx, turn, false), settle)
 		})
-		s.writeTurnHook(run, turn, "before_settle", "ended", i, false)
+		s.writeTurnHook(run, turn, "before_settle", "ended", i, false, settle)
 		if out.interrupted {
 			// The hook's decision is discarded, and that is not a
 			// hook error. A decision that arrives late is logged.
@@ -430,7 +430,7 @@ func (s *Session) runBeforeSettleFrom(run *runState, turn int, settle Reason, fr
 // It reports whether the record durably landed. A start that did not land
 // runs no hook: the log is what a durable session trusts, so a hook
 // beside no record is one nothing can account for.
-func (s *Session) writeTurnHook(run *runState, turn int, phase, status string, index int, interrupted bool) bool {
+func (s *Session) writeTurnHook(run *runState, turn int, phase, status string, index int, interrupted bool, reason Reason) bool {
 	gate, ok := s.beginWrite("turn.hook")
 	if !ok {
 		// The close has fenced the session: the record is abandoned.
@@ -444,6 +444,7 @@ func (s *Session) writeTurnHook(run *runState, turn int, phase, status string, i
 		Status:      status,
 		HookIndex:   index,
 		Interrupted: interrupted,
+		Reason:      reason,
 	}
 	if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 		s.noteStoreError(&run.callOwner, err)
@@ -463,7 +464,7 @@ const hookStatusSkipped = "skipped"
 //
 // The note goes through the same claimed-write gate as a hook's own
 // records. A refused write has already settled the run broken.
-func (s *Session) writeHookSkipped(run *runState, turn int, phase string, index int, interrupted bool) {
+func (s *Session) writeHookSkipped(run *runState, turn int, phase string, index int, interrupted bool, reason Reason) {
 	gate, ok := s.beginWrite("turn.hook")
 	if !ok {
 		return
@@ -476,6 +477,7 @@ func (s *Session) writeHookSkipped(run *runState, turn int, phase string, index 
 		Status:      hookStatusSkipped,
 		HookIndex:   index,
 		Interrupted: interrupted,
+		Reason:      reason,
 	}
 	if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 		s.noteStoreError(&run.callOwner, err)

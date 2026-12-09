@@ -1301,9 +1301,10 @@ type settleHook struct {
 	// chain to its continuation limit.
 	once bool
 
-	mu    sync.Mutex
-	turns []int
-	calls int
+	mu      sync.Mutex
+	turns   []int
+	reasons []poo.Reason
+	calls   int
 }
 
 // Idempotent reports whether the hook may be run again.
@@ -1313,6 +1314,7 @@ func (h *settleHook) Idempotent() bool { return h.idempotent }
 func (h *settleHook) BeforeSettle(ctx poo.HookContext, natural poo.Reason) (poo.SettleDecision, error) {
 	h.mu.Lock()
 	h.turns = append(h.turns, ctx.Turn)
+	h.reasons = append(h.reasons, natural)
 	h.calls++
 	first := h.calls == 1
 	h.mu.Unlock()
@@ -1328,6 +1330,18 @@ func (h *settleHook) ranIn(turn int) bool {
 	defer h.mu.Unlock()
 	for _, got := range h.turns {
 		if got == turn {
+			return true
+		}
+	}
+	return false
+}
+
+// sawReason reports whether the hook was told a settle reason.
+func (h *settleHook) sawReason(want poo.Reason) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, got := range h.reasons {
+		if got == want {
 			return true
 		}
 	}
@@ -1395,6 +1409,48 @@ func TestDurableResumeCarriesOnFromASettleHook(t *testing.T) {
 	}
 	if !requestHolds(requests[0], "carry on") {
 		t.Error("the model's request does not carry the settle hook's continuation")
+	}
+}
+
+// TestDurableResumeKeepsARefusalThroughASettleHook covers the reason the chain
+// was recorded for: a refusal resumes with its reason, so a hook that matches
+// refusal runs, and an accepted stop settles refusal rather than end_turn.
+func TestDurableResumeKeepsARefusalThroughASettleHook(t *testing.T) {
+	tool := &resumeTool{name: "echo"}
+	hook := &settleHook{idempotent: true}
+	started := hookRecord("r1", 1, "before_settle", "started", 0, false)
+	started.Reason = poo.ReasonRefusal
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "answer"),
+		assistantCall("r1", 1, poo.ContentBlock{Kind: poo.ContentText, Text: "here"}),
+		started,
+	)
+	store := resumeStore(t, dir)
+	tr := scripted([]fakeResponse{{text: "done"}})
+	opts := resumeOptions(t, tr, tool)
+	opts.BeforeSettle = []poo.BeforeSettleHook{hook}
+	resumed := resumeDurable(t, store, opts)
+	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+	waitResumed(t, resumed.Session)
+
+	if !hook.sawReason(poo.ReasonRefusal) {
+		t.Errorf("the resumed hook was told %v, want refusal", hook.reasons)
+	}
+	recs := readResumeLog(t, dir, "s1")
+	settles := namedRecords(recs, "run.settled")
+	if len(settles) != 1 {
+		t.Fatalf("the log holds %d settle(s), want 1", len(settles))
+	}
+	settled := settles[0].(*poo.RunSettledRecord)
+	if settled.Reason != poo.ReasonRefusal {
+		t.Errorf("the run settled as %q, want %q", settled.Reason, poo.ReasonRefusal)
+	}
+	if settled.Detail.Source != "refusal" {
+		t.Errorf("the settle source is %q, want refusal", settled.Detail.Source)
 	}
 }
 

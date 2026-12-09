@@ -976,7 +976,7 @@ func (s *Session) turnEnd(run *runState, turn int, processed bool, resp *respons
 		settle = ReasonRefusal
 		settleDetail = SettleDetail{
 			Source: string(settle),
-			Text:   "the provider declined the request; the run produced no answer",
+			Text:   RefusalSettleText,
 		}
 	case resp.truncated():
 		settle = ReasonOutputTruncated
@@ -1932,6 +1932,9 @@ const EmptyToolCallsText = "Your last turn asked to call tools and sent none. Ca
 // EmptyThinkingTurnText is the note the model reads after a turn that
 // stopped with only thinking blocks and no tool call or answer.
 const EmptyThinkingTurnText = "Your last turn produced only thinking and no tool call or answer. Call a tool, or answer in prose."
+
+// RefusalSettleText is the detail a refusal settle records.
+const RefusalSettleText = "the provider declined the request; the run produced no answer"
 
 // turnNote is what a recovery note decided for the turn: whether it
 // opens another request, and the settle candidate for a run of notes
