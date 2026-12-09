@@ -233,6 +233,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	var lspRows []row
 	var lspNote string
 	lspAnswered := false
+	// untabled marks a name-free defs on one file whose extension is
+	// neither the Go parser's own nor in the declaration tables — a
+	// file whose shape no walk tier reads, whatever the locator. Only
+	// a server claiming the extension can answer it.
+	ext := strings.ToLower(filepath.Ext(p.file))
+	untabled := p.symbol == "" && p.file != "" && ext != ".go" && outline.DeclarationQueries[ext] == ""
 	if t.locator != nil && (p.symbol != "" || (p.verb == "defs" && p.file != "")) {
 		// The base is the search's own: a single-file search resolves
 		// through that file, so a server's rows never reach past it —
@@ -244,15 +250,10 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		var answers []lsp.Answer
 		if p.symbol == "" {
 			answers, lspAnswered, lspNote = t.locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
-			if !lspAnswered {
-				// The file's shape is one no tier reads when the
-				// extension is outside the declaration tables and not
-				// the Go parser's own: say so instead of answering
-				// empty.
-				ext := strings.ToLower(filepath.Ext(p.file))
-				if ext != ".go" && outline.DeclarationQueries[ext] == "" {
-					return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(p.file, env.WorkingDir)))
-				}
+			if !lspAnswered && untabled {
+				// The file's shape is one no tier reads: say so instead
+				// of answering empty.
+				return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(p.file, env.WorkingDir)))
 			}
 		} else {
 			answers, lspAnswered, lspNote = t.locator.SymbolAnswers(ctx, verbLabel, p.symbol, base, env.WorkingDir, env.SessionID)
@@ -281,6 +282,10 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				via:   "lsp " + a.Server,
 			})
 		}
+	} else if untabled {
+		// The refusal is the file's property, not the locator's: a
+		// session with no manifest configured gets the same guidance.
+		return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(p.file, env.WorkingDir)))
 	}
 	// When the servers actually answered, the walk skips the
 	// extensions they claim: one tier answers per verb, and a second

@@ -16,7 +16,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
-| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files, or outline one file's declarations; through a configured language server when one claims the file |
+| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files, or list what one file declares; through a configured language server when one claims the file |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |

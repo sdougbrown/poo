@@ -176,6 +176,12 @@ func TestCodegraphOutlineVerbIsGone(t *testing.T) {
 	if got := query(t, env, `{"verb":"outline","symbol":"run","path":"."}`); !got.IsError || !strings.Contains(got.Text, "verb must be defs") {
 		t.Errorf("the outline verb should be gone: %q", got.Text)
 	}
+	// The untabled refusal is the file's property, not the locator's:
+	// a session with no manifest configured gets the same guidance.
+	source(t, env.WorkingDir, "Makefile", "all: main\n\tgo build ./...\n")
+	if got := query(t, env, `{"verb":"defs","path":"Makefile"}`); !got.IsError || !strings.Contains(got.Text, "unsupported source file") {
+		t.Errorf("a Makefile should refuse without a locator too: %q", got.Text)
+	}
 }
 
 func TestCodegraphWhitespaceSymbolListsTheFile(t *testing.T) {
