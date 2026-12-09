@@ -29,7 +29,7 @@ The selection adds server names to the base profile's list, deduplicated in orde
 
 1. **Go parser** — `go/ast`, always, for `.go` files.
 2. **Language server** — when an `lsp.json` server claims the extension, the tool resolves the symbol through the server. `workspace/symbol` locates the definition. `textDocument/references` or the call hierarchy then answers the verb. The header reports `lsp-resolved`. Each row names its server (`(lsp pyright)`).
-3. **Tree-sitter name walk** — today's candidates for everything else, unchanged.
+3. **Tree-sitter name walk** — the candidates for everything else.
 
 A server's rows stand in for the candidates: the walk skips the extensions a configured server claims. One tier answers per verb, and the two never double-report a file. A server that fails to start or answer adds a note to the header (`lsp: <server>: <reason>`); the walk answers beside it.
 
@@ -103,7 +103,7 @@ lsp:
 
 ## What the model sees
 
-The tool's contract does not change: `defs`, `refs`, `callers`, and `semantic` mean what they always did, and a session with no manifests reads today's answers byte for byte. The differences are in the rows and the header:
+The `codegraph` tool answers its name-addressed verbs (`defs`, `refs`, `callers`) through the resolution ladder. The `semantic` verb resolves through the embed role, never through a server.
 
 - Rows resolved through a server carry `(lsp <server>)`, the way a name-based row carries its own evidence. Their kinds are the protocol's own: `function`, `method`, `class`, and the rest.
 - The header reports `lsp-resolved` when the answer carries rows a server resolved, and `lsp: <name>: <reason>` when one failed. A server that answers with nothing it resolves leaves the walk's own rows standing, and the header says nothing of lsp.
