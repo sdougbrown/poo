@@ -85,7 +85,7 @@ The root directory holds `package poo` (the stdlib-only core agent loop, FSM, ho
 |---|---|
 | **Core & contracts** | `poo` (root), `prompt/`, `decide/`, `wire/protocol/` (stdlib-only) |
 | **CLI, REPL & server** | `cmd/poo/`, `repl/`, `server/`, `wire/`, `config/`, `profile/` |
-| **Tools & scripting** | `tool/*` (`bash`, `read`, `edit`, `write`, `grep`, `outline`, `fetch`, `codemode`, `cliregistry`, `callmcp`, `history`, `finish`), `codemode/*`, `cli/` |
+| **Tools & scripting** | `tool/*` (`bash`, `read`, `edit`, `write`, `grep`, `fetch`, `codemode`, `cliregistry`, `callmcp`, `history`, `finish`), `codemode/*`, `cli/` |
 | **Feeds, MCP & skills** | `feed/`, `mcp/`, `mcp/manifest/`, `skill/` |
 | **Providers & compaction** | `provider/*` (`openai`, `anthropic`, `codex`, `auth`, `catalog`), `compact/*` (`mine`, `pointer`, `summary`, `handoff`, `native`) |
 | **Safety & sessions** | `perm/`, `perm/decide/`, `protect/`, `exec/`, `exec/bwrap/`, `session/`, `session/sqlite/` |

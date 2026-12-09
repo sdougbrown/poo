@@ -23,6 +23,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sdougbrown/poo/lsp/wire"
+
 	"github.com/sdougbrown/poo/exec"
 	"github.com/sdougbrown/poo/lsp/manifest"
 )
@@ -246,6 +248,55 @@ func (c *Client) References(ctx context.Context, loc Location, includeDecl bool)
 		return nil, err
 	}
 	return locs, nil
+}
+
+// DocumentSymbols returns the declarations the server resolves in one
+// document: the outline's rows, each with the protocol's symbol kind
+// and the symbol's own name.
+func (c *Client) DocumentSymbols(ctx context.Context, path string) ([]Answer, error) {
+	params := map[string]any{"textDocument": map[string]any{"uri": pathToURI(path)}}
+	// The result is a union the spec permits either shape of: the flat
+	// SymbolInformation row, or the hierarchical DocumentSymbol whose
+	// children nest inside its range. The decode reads the raw rows and
+	// flattens both, because a decode bound to one shape silently
+	// empties the other — and the servers the manifests name return
+	// the hierarchical one.
+	var raw []json.RawMessage
+	if err := c.call(ctx, "textDocument/documentSymbol", params, &raw); err != nil {
+		return nil, err
+	}
+	uri := pathToURI(path)
+	answers := make([]Answer, 0, len(raw))
+	if err := c.appendSymbols(raw, uri, &answers); err != nil {
+		return nil, err
+	}
+	return answers, nil
+}
+
+// appendSymbols flattens one documentSymbol union into the answers: a
+// row carrying a location is a SymbolInformation; one carrying a range
+// is a hierarchical DocumentSymbol whose children nest inside it, each
+// answered in the file the request named.
+func (c *Client) appendSymbols(raw []json.RawMessage, uri string, into *[]Answer) error {
+	for _, r := range raw {
+		var si symbolInformation
+		if err := json.Unmarshal(r, &si); err != nil {
+			return err
+		}
+		if si.Location.URI != "" {
+			*into = append(*into, Answer{Loc: si.Location, Kind: si.Kind, Name: si.Name, Server: c.name})
+			continue
+		}
+		var ds documentSymbol
+		if err := json.Unmarshal(r, &ds); err != nil {
+			return err
+		}
+		*into = append(*into, Answer{Loc: wire.Location{URI: uri, Range: ds.Range}, Kind: ds.Kind, Name: ds.Name, Server: c.name})
+		if err := c.appendSymbols(ds.Children, uri, into); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // IncomingCalls returns the call sites that reach the location, as the

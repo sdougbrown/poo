@@ -103,7 +103,7 @@ lsp:
 
 ## What the model sees
 
-The `codegraph` tool answers its name-addressed verbs (`defs`, `refs`, `callers`) through the resolution ladder. The `semantic` verb resolves through the embed role, never through a server.
+The `codegraph` tool answers its name-addressed verbs (`defs`, `refs`, `callers`) through the resolution ladder. The `outline` verb lists one file's declarations through the server claiming that file's extension, falling back to the walk's own declaration list when none claims it. The `semantic` verb resolves through the embed role, never through a server.
 
 - Rows resolved through a server carry `(lsp <server>)`, the way a name-based row carries its own evidence. Their kinds are the protocol's own: `function`, `method`, `class`, and the rest.
 - The header reports `lsp-resolved` when the answer carries rows a server resolved, and `lsp: <name>: <reason>` when one failed. A server that answers with nothing it resolves leaves the walk's own rows standing, and the header says nothing of lsp.

@@ -1,4 +1,3 @@
-// Package outline lists declarations from source files without running commands.
 package outline
 
 import (
@@ -58,8 +57,6 @@ func Analyze(ctx context.Context, g Grammar, src []byte) (Analyzed, error) {
 	// The tree outlives this call: the caller reads the cursor and then
 	// releases it through Close.
 	root := tree.RootNode()
-	// A collect-only grammar (Make) has no query: the cursor stays nil and
-	// the caller reads the collect results alone.
 	var cursor *gts.QueryCursor
 	if g.Query != nil {
 		cursor = g.Query.Exec(root, g.Language, src)

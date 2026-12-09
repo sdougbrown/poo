@@ -205,8 +205,8 @@ func (l *Locator) Handles(ext string) bool {
 }
 
 // AnsweredExtensions returns the extensions of the servers that
-// produced rows in the last SymbolAnswers call: the set a caller may
-// skip its own walk for. A server that failed or answered nothing
+// answered in the last SymbolAnswers or Outline call: the set a caller
+// may skip its own walk for. A server that failed or answered nothing
 // leaves its extension out, so the caller's fallback stands.
 func (l *Locator) AnsweredExtensions() map[string]bool {
 	l.mu.Lock()
@@ -239,6 +239,39 @@ func (l *Locator) ClaimedExtensions() map[string]bool {
 		}
 	}
 	return exts
+}
+
+// Outline answers the outline verb for one file: the declarations the
+// claiming server resolves in it. The dispatch is the file's own: only
+// the server claiming the file's extension is asked — a file no server
+// claims resolves through none — and it reports whether a server
+// answered, and the note a failed server wants in the header.
+func (l *Locator) Outline(ctx context.Context, path, dir, sessionID string) (rows []Answer, answered bool, note string) {
+	if l == nil || l.Set == nil || path == "" {
+		return nil, false, "no language server is configured"
+	}
+	holder, ok := l.Set.ForExtension(strings.ToLower(filepath.Ext(path)))
+	if !ok {
+		return nil, false, "no configured language server claims " + strings.ToLower(filepath.Ext(path))
+	}
+	client, err := l.clientByName(holder.Name, dir, sessionID)
+	if err != nil {
+		return nil, false, holder.Name + ": " + err.Error()
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	syms, err := client.DocumentSymbols(callCtx, path)
+	cancel()
+	if err != nil {
+		return nil, false, holder.Name + ": " + err.Error()
+	}
+	answered = true
+	l.mu.Lock()
+	l.lastAnswered[holder.Name] = true
+	l.mu.Unlock()
+	// The request names the file, and the rows keep to it: a server
+	// that answers elsewhere does not report through the outline.
+	rows = append(rows, FilterAnswers(syms, path)...)
+	return rows, answered, ""
 }
 
 // Stop shuts every server the locator started. A session calls it when

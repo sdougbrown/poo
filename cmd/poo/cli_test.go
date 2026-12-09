@@ -271,7 +271,7 @@ func TestTheNativeModeRunSendsTheToolsNatively(t *testing.T) {
 
 	tools, _ := endpoint.requests[0]["tools"].([]any)
 	// The code profile offers the bash and the file tools plus history,
-	// outline, fetch, codemode and the core's timer, and the bash tool may
+	// fetch, codemode and the core's timer, and the bash tool may
 	// run in the background, so the core registers the job tools beside it.
 	names := map[string]bool{}
 	for _, tool := range tools {
@@ -280,7 +280,7 @@ func TestTheNativeModeRunSendsTheToolsNatively(t *testing.T) {
 		name, _ := fn["name"].(string)
 		names[name] = true
 	}
-	for _, want := range []string{"bash", "read", "grep", "outline", "codegraph", "history", "edit", "write", "fetch", "codemode", "jobs", "cancel_job", "subscribe_feed"} {
+	for _, want := range []string{"bash", "read", "grep", "codegraph", "history", "edit", "write", "fetch", "codemode", "jobs", "cancel_job", "subscribe_feed"} {
 		if !names[want] {
 			t.Errorf("the request does not offer the %q tool", want)
 		}

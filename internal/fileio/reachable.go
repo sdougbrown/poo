@@ -8,7 +8,7 @@ import (
 // Reachable reports whether the resolved path is one the session may open:
 // inside the working directory, or inside a root it offers.
 //
-// Every file tool answers through this one rule, so read, outline, and
+// Every file tool answers through this one rule, so read and
 // codegraph reach the same files.
 func Reachable(env poo.PrepareEnv, abs string) bool {
 	if env.WorkingDir == "" {

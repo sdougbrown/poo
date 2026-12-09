@@ -27,9 +27,10 @@ type location struct {
 }
 
 type answers struct {
-	Defs  []location `json:"defs"`
-	Refs  []location `json:"refs"`
-	Calls []location `json:"calls"`
+	Defs    []location `json:"defs"`
+	Refs    []location `json:"refs"`
+	Calls   []location `json:"calls"`
+	Outline []location `json:"outline"`
 }
 
 func main() {
@@ -101,6 +102,49 @@ func main() {
 			if os.Getenv("LSP_FIXTURE_SERVERREQUEST") != "" {
 				request(99, "window/workDoneProgress/create")
 			}
+		case "textDocument/documentSymbol":
+			var params struct {
+				TextDocument struct {
+					URI string `json:"uri"`
+				} `json:"textDocument"`
+			}
+			_ = json.Unmarshal(frame.Params, &params)
+			rows := []map[string]any{}
+			for _, sym := range ans.Outline {
+				uri := fileURI(root, sym.URI)
+				if uri != params.TextDocument.URI {
+					continue
+				}
+				rows = append(rows, map[string]any{
+					"name":     sym.Name,
+					"kind":     12,
+					"location": map[string]any{"uri": uri, "range": rangeAt(sym.Line)},
+				})
+			}
+			// The spec's hierarchical shape: the first declaration
+			// spans the rest as its children, with no location of its
+			// own — the shape gopls and rust-analyzer return.
+			if os.Getenv("LSP_FIXTURE_HIERARCHICAL") != "" && len(rows) > 0 {
+				children := []map[string]any{}
+				for _, sym := range ans.Outline[1:] {
+					uri := fileURI(root, sym.URI)
+					if uri != params.TextDocument.URI {
+						continue
+					}
+					children = append(children, map[string]any{
+						"name": sym.Name, "kind": 12,
+						"range": rangeAt(sym.Line), "selectionRange": rangeAt(sym.Line),
+					})
+				}
+				first := ans.Outline[0]
+				reply(frame.ID, []map[string]any{{
+					"name": first.Name, "kind": 12,
+					"range": rangeAt(first.Line), "selectionRange": rangeAt(first.Line),
+					"children": children,
+				}})
+				break
+			}
+			reply(frame.ID, rows)
 		case "shutdown":
 			if path := os.Getenv("LSP_FIXTURE_SHUTDOWNFILE"); path != "" {
 				_ = os.WriteFile(path, []byte(fmt.Sprintf("%d", *frame.ID)), 0o644)

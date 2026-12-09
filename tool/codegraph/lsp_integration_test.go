@@ -256,6 +256,118 @@ func TestToolScopedCallSkipsServersThatCannotClaimTheFile(t *testing.T) {
 	}
 }
 
+// TestToolOutlinesAFile proves the outline verb: one file's
+// declarations through the claiming server, with the provenance and
+// the header the other verbs carry — and the dispatch is the file's,
+// so a server that cannot answer for the file never starts.
+func TestToolOutlinesAFile(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {
+		"py": {"command": "` + binary + `", "extensions": [".py"]},
+		"rs": {"command": "/no/such/rust-analyzer", "extensions": [".rs"]}
+	}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n\nrun()\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [], "refs": [], "calls": [],
+		  "outline": [{"uri": "app.py", "line": 0, "name": "run"}, {"uri": "app.py", "line": 1, "name": "inner"}]}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	text := result.Text
+	if !strings.Contains(text, "app.py:1-1 function run (lsp py)") {
+		t.Fatalf("text missing the outline row: %s", text)
+	}
+	if !strings.Contains(text, "app.py:2-2 function inner (lsp py)") {
+		t.Fatalf("text missing the second outline row: %s", text)
+	}
+	if !strings.Contains(text, "lsp-resolved") {
+		t.Fatalf("header missing lsp-resolved: %s", text)
+	}
+	if strings.Contains(text, "lsp: rs") {
+		t.Fatalf("the outline launched the server that cannot claim the file: %s", text)
+	}
+}
+
+// TestToolOutlineWithoutAClaimingServerFallsBackToTheWalk proves the
+// outline's tier fallback: a file no server claims earns the walk's
+// own declaration list, the way a failed server tier leaves the walk
+// standing — the header keeps the verb, notes the lsp loss, and marks
+// the tree-language rows as candidates.
+func TestToolOutlineWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n")
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	text := result.Text
+	if result.IsError {
+		t.Fatalf("the outline refused where the walk could answer: %s", result.Text)
+	}
+	if !strings.Contains(text, "run") {
+		t.Fatalf("the walk's declaration list answered nothing: %s", text)
+	}
+	if !strings.Contains(text, "[codegraph outline in app.py") {
+		t.Fatalf("the header lost the verb the model asked for: %s", text)
+	}
+	if !strings.Contains(text, "non-Go rows are name-based candidates") {
+		t.Fatalf("the tree-language rows did not say they are candidates: %s", text)
+	}
+	if !strings.Contains(text, "lsp: no configured language server claims .py") {
+		t.Fatalf("the header does not note the missing server: %s", text)
+	}
+}
+
+// TestToolOutlineFlattensTheHierarchicalShape proves the spec's
+// documentSymbol union: a server answering the hierarchical shape —
+// gopls's and rust-analyzer's — comes back as rows, not as a silent
+// zero.
+func TestToolOutlineFlattensTheHierarchicalShape(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	writeLSPManifest(t, dir, binary)
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n    inner()\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [], "refs": [], "calls": [],
+		  "outline": [{"uri": "app.py", "line": 0, "name": "run"}, {"uri": "app.py", "line": 2, "name": "inner"}]}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+	t.Setenv("LSP_FIXTURE_HIERARCHICAL", "1")
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	text := result.Text
+	if !strings.Contains(text, "app.py:1-1 function run (lsp fixture)") {
+		t.Fatalf("text missing the parent row: %s", text)
+	}
+	if !strings.Contains(text, "app.py:3-3 function inner (lsp fixture)") {
+		t.Fatalf("the nested child was discarded: %s", text)
+	}
+	if strings.Contains(text, "0 rows") {
+		t.Fatalf("the union decode emptied a server-answered outline: %s", text)
+	}
+}
+
 // TestToolLSPRowsRespectReadGates proves the server rows pass the same
 // gates the walk's do: a server row outside the session's read roots,
 // or through a protected path, is dropped; an in-bounds row stands.
@@ -265,9 +377,10 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 	writeLSPManifest(t, dir, binary)
 	mustWrite(t, filepath.Join(dir, "outside", "leak.py"), "x")
 	mustWrite(t, filepath.Join(dir, "pkg", "app.py"), "def run():\n    pass\n")
-	// The answers name one row inside the tree and one outside it:
-	// the outside URI is absolute, since a language server can resolve
-	// symbols anywhere on disk.
+	// The answers name one row inside the tree and one outside it: the
+	// outside URI is absolute, since a language server can resolve
+	// symbols anywhere on disk. Only the in-tree row may reach the
+	// answer.
 	mustWrite(t, filepath.Join(dir, "answers.json"),
 		`{"defs": [{"uri": "pkg/app.py", "line": 0, "name": "run"},
 		           {"uri": "`+filepath.Join(t.TempDir(), "leak.py")+`", "line": 0, "name": "run"}],
