@@ -8,6 +8,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,8 +20,9 @@ import (
 // TestLSPProfileSelectionCoversTheBuild proves the selection is the
 // only thing that resolves: a manifest on disk with no profile naming
 // its server leaves the locator nil, a profile naming it earns the
-// locator over the selected set, and a selection the manifests do not
-// load warns and skips.
+// locator over the selected set, a selection the manifests do not
+// load warns and skips, and a selection no manifest configures warns
+// too — the selection lands in the build even when nothing backs it.
 func TestLSPProfileSelectionCoversTheBuild(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, "lsp.json")
@@ -88,6 +90,28 @@ lsp:
 	}
 	if !contains(runtime.Warning, "ghost") {
 		t.Fatalf("the unloaded selection produced no warning: %q", runtime.Warning)
+	}
+
+	// A selection no manifest configures: the settings name no lsp
+	// paths at all, and the build still holds the selection and warns
+	// per selected server, the way the mcp build does — a profile that
+	// asks for a server the settings never declare does not vanish.
+	settings = parseSettings(t, theModelSettings+`
+profile: coder
+profiles:
+  coder:
+    base: code
+    lsp_servers: [py]
+`, config.FormatYAML)
+	runtime = build(t, settings, config.Overrides{})
+	if len(runtime.LSPServers) != 1 || runtime.LSPServers[0] != "py" {
+		t.Fatalf("the unconfigured selection dropped the profile's servers: %v", runtime.LSPServers)
+	}
+	if len(runtime.LSPServerNames()) != 0 {
+		t.Fatalf("no manifest resolved a set: %v", runtime.LSPServerNames())
+	}
+	if !contains(runtime.Warning, "py") {
+		t.Fatalf("the unconfigured selection produced no warning: %q", runtime.Warning)
 	}
 }
 
@@ -201,7 +225,7 @@ lsp:
 	runtime := buildWith(t, config.BuildOptions{
 		Settings:   settings,
 		WorkingDir: dir,
-		LSPLauncher: func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
+		LSPLauncher: func(ctx context.Context, launch config.LSPLaunchSelection) (config.LSPLocator, error) {
 			locator := lsp.NewLocator(launch.Set, launch.Scrub)
 			locator.HostEnv = os.LookupEnv
 			attached = locator
@@ -313,6 +337,42 @@ lsp:
 	}
 	if cfgErr.Code != config.CodeInvalid || cfgErr.Field != "lsp.paths" {
 		t.Fatalf("error = %+v, want CodeInvalid on lsp.paths", cfgErr)
+	}
+}
+
+// TestLSPSelectionWithoutLauncherFailsTheBuild pins the parity the
+// launcher field comments claim: a profile that selects a server on a
+// binary that links no lsp client fails the build with
+// CodeUnsupported on lsp.paths — including a selection no manifest
+// backs, which the build holds and warns about before it fails.
+func TestLSPSelectionWithoutLauncherFailsTheBuild(t *testing.T) {
+	settings := parseSettings(t, theModelSettings+`
+profile: coder
+profiles:
+  coder:
+    base: code
+    lsp_servers: [py]
+`, config.FormatYAML)
+	_, err := config.Build(config.BuildOptions{
+		Settings:       settings,
+		WorkingDir:     t.TempDir(),
+		DefaultProfile: "code",
+		Tools:          theTools(),
+		Profiles:       theProfiles(),
+		Executors:      theExecutors(),
+	})
+	var cfgErr *config.Error
+	if err == nil {
+		t.Fatal("a selection on a launcher-less binary built without error")
+	}
+	if !errors.As(err, &cfgErr) {
+		t.Fatalf("error is not a config.Error: %v", err)
+	}
+	if cfgErr.Code != config.CodeUnsupported || cfgErr.Field != "lsp.paths" {
+		t.Fatalf("error = %+v, want CodeUnsupported on lsp.paths", cfgErr)
+	}
+	if !strings.Contains(cfgErr.Message, "py") {
+		t.Fatalf("the failure does not name the selected server: %v", cfgErr)
 	}
 }
 

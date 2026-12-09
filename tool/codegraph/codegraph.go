@@ -31,15 +31,25 @@ const Name = "codegraph"
 // maxRows bounds every verb's result; the header says when rows were cut.
 const maxRows = 60
 
+// Locator is the language-server resolver the verbs consult: the
+// surface the session's locator answers, named here so the tool reads
+// the seam and not the client behind it.
+type Locator interface {
+	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lsp.Answer, bool, string)
+	AnsweredExtensions() map[string]bool
+}
+
 type Tool struct {
 	// embedder is the client the semantic verb scores with. It is nil
 	// when the session names no embed role, and semantic then refuses
 	// with the reason rather than pretending to search.
 	embedder embed.Client
 	// locator is the language-server resolver the verbs consult before
-	// the tool's own parsers. It is nil when no manifest declared a
-	// server, and the tool then answers entirely from its own walk.
-	locator *lsp.Locator
+	// the tool's own parsers. It is nil when the profile selects no
+	// server, and the tool then answers entirely from its own walk; an
+	// inert locator with no manifest behind it answers nothing and
+	// leaves the walk standing the same way.
+	locator Locator
 }
 
 func New() *Tool { return &Tool{} }
@@ -53,7 +63,7 @@ func (t *Tool) WithEmbedder(c embed.Client) *Tool {
 
 // WithLocator gives the tool the language-server resolver. A nil
 // locator leaves the tool's own resolution standing.
-func (t *Tool) WithLocator(l *lsp.Locator) *Tool {
+func (t *Tool) WithLocator(l Locator) *Tool {
 	t.locator = l
 	return t
 }
@@ -305,7 +315,11 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		target = "in " + p.path
 	}
 	header := fmt.Sprintf("[%s %s %s · %d rows · %d files scanned", Name, p.verb, target, len(rows), scanned)
-	if lspAnswered {
+	// The marker names provenance, not an attempt: the server's rows
+	// stand in for the candidates only when the result carries some.
+	// A server that answered with nothing it resolves leaves the
+	// walk's own rows standing, and the header says nothing of lsp.
+	if len(lspRows) > 0 {
 		header += " · lsp-resolved"
 	}
 	if lspNote != "" {

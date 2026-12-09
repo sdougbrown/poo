@@ -96,6 +96,42 @@ func TestToolAnswersThroughLocator(t *testing.T) {
 	}
 }
 
+// TestToolEmptyServerAnswerKeepsTheWalksHeader proves the marker
+// names provenance, not an attempt: a server that answers with no rows
+// it resolves leaves the walk's own rows standing, and the header says
+// nothing of lsp.
+func TestToolEmptyServerAnswerKeepsTheWalksHeader(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	writeLSPManifest(t, dir, binary)
+	// The fixture answers every verb with an empty row list: the walk
+	// fills the answer with its own name-based candidates for the .py
+	// file, and the header must not call them lsp-resolved.
+	mustWrite(t, filepath.Join(dir, "pkg", "app.py"), "def ghost():\n    pass\n\nghost()\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"), `{"defs": [], "refs": [], "calls": []}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(lsp.NewLocator(set, exec.Scrub{}))
+	result := call(t, tool, dir, `{"verb":"refs","symbol":"ghost"}`)
+	text := result.Text
+	if !strings.Contains(text, "app.py") {
+		t.Fatalf("the walk answered nothing: %s", text)
+	}
+	// The absence of a failure note is the proof the server answered:
+	// a server that failed writes its note into the header, and an
+	// unanswered fixture would make the rows-only claim vacuous.
+	if strings.Contains(text, "· lsp:") {
+		t.Fatalf("the fixture server failed and the test proves nothing: %s", text)
+	}
+	if strings.Contains(text, "lsp-resolved") {
+		t.Fatalf("the header claimed lsp-resolved over walk rows: %s", text)
+	}
+}
+
 // TestToolWalkSkipsClaimedExtensions proves the one-tier-per-verb
 // rule: with the server answering, the tree walk does not add
 // tree-sitter candidate rows for the claimed extension on top.

@@ -1997,7 +1997,7 @@ func TestTheRuntimeCreatesAndResumesASession(t *testing.T) {
 // hands back a locator over the selection's set, the way the binary's
 // own launcher does, and counts the stops.
 func theStubLSPLauncher() config.LSPLauncher {
-	return func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
+	return func(ctx context.Context, launch config.LSPLaunchSelection) (config.LSPLocator, error) {
 		return lsp.NewLocator(launch.Set, launch.Scrub), nil
 	}
 }

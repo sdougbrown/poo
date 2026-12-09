@@ -274,7 +274,7 @@ func offersTool(names []string, name string) bool {
 // stops what launched.
 func linkedLSPLauncher() config.LSPLauncher {
 	hostEnv := exec.Lookup(os.Environ())
-	return func(ctx context.Context, launch config.LSPLaunchSelection) (*lsp.Locator, error) {
+	return func(ctx context.Context, launch config.LSPLaunchSelection) (config.LSPLocator, error) {
 		locator := lsp.NewLocator(launch.Set, launch.Scrub)
 		locator.HostEnv = hostEnv
 		return locator, nil

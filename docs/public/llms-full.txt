@@ -3318,11 +3318,11 @@ lsp:
 The tool's contract does not change: `defs`, `refs`, `callers`, and `semantic` mean what they always did, and a session with no manifests reads today's answers byte for byte. The differences are in the rows and the header:
 
 - Rows resolved through a server carry `(lsp <server>)`, the way a name-based row carries its own evidence. Their kinds are the protocol's own: `function`, `method`, `class`, and the rest.
-- The header reports `lsp-resolved` when a server answered, and `lsp: <name>: <reason>` when one failed.
+- The header reports `lsp-resolved` when the answer carries rows a server resolved, and `lsp: <name>: <reason>` when one failed. A server that answers with nothing it resolves leaves the walk's own rows standing, and the header says nothing of lsp.
 
 ## Binary capability
 
-A binary that links `codegraph` but not the `lsp` package answers entirely from its own parsers; a manifest on disk changes nothing for it. A binary that links both reads the manifests the settings load, and a session resolves through only the servers its profile selects.
+The seam is the MCP launcher's. A profile that selects a server on a binary that links no lsp client fails the build. A session of that build cannot start what its profile selected. A selection the settings cannot back — a profile naming a server no manifest declares — warns per selected server, the way the MCP build does. A profile that names no server keeps codegraph entirely on its own parsers, whatever the binary links. A binary that links both reads the manifests the settings load, and a session resolves through only the servers its profile selects.
 
 ## Limitations
 

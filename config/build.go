@@ -218,8 +218,10 @@ type BuildOptions struct {
 	// Tools are the tools the binary links, by name.
 	Tools map[string]ToolFactory
 	// LSPLauncher builds the language-server locator a session's
-	// profile selected. A binary that links none builds no locator,
-	// and codegraph answers from its own parsers.
+	// profile selected. The seam is the MCP launcher's: a profile that
+	// selects a server on a build with no launcher fails the build,
+	// because a session of that build could not start what its
+	// profile selected.
 	LSPLauncher LSPLauncher
 	// MCPLauncher starts the MCP servers a session's profile selected.
 	//
@@ -271,7 +273,30 @@ type BuildOptions struct {
 // locator starts a server on the first call that needs one, so a
 // launch here starts none; it hands back a locator wired to the
 // session, and the session's end stops what it started.
-type LSPLauncher func(ctx context.Context, launch LSPLaunchSelection) (*lsp.Locator, error)
+type LSPLauncher func(ctx context.Context, launch LSPLaunchSelection) (LSPLocator, error)
+
+// LSPLocator is the locator a live session resolves through: the
+// surface the codegraph tool reads. The lsp package's own locator
+// satisfies it, so the settings and the profiles stay free of the
+// client — the launcher is the binary's one seam to it, the way the
+// MCP launcher's is, and a binary that links no client names the
+// surface with nothing behind it.
+type LSPLocator interface {
+	// SymbolAnswers answers a name-addressed verb for every selected
+	// server: the declaration sites first, then the verb's rows from
+	// each. Rows outside the searched base are dropped. It reports
+	// whether any server answered, and the note a failed server wants
+	// in the header.
+	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lsp.Answer, bool, string)
+	// AnsweredExtensions returns the extensions of the servers that
+	// answered in the last SymbolAnswers call: the set a caller may
+	// skip its own walk for. A server that failed leaves its extension
+	// out, so the caller's fallback stands.
+	AnsweredExtensions() map[string]bool
+	// Stop shuts every server the locator started. The session's close
+	// calls it; the locator is not usable after.
+	Stop()
+}
 
 // LSPLaunchSelection is the words a session's locator resolves with.
 type LSPLaunchSelection struct {
@@ -437,10 +462,10 @@ type Runtime struct {
 	// build rather than a session that cannot start what it selected.
 	mcpLauncher MCPLauncher
 	// lspLauncher builds the locator a live session resolves through.
-	// It is the binary's link to the lsp package, and nil when the
+	// It is the binary's link to the lsp client, and nil when the
 	// binary links none: a profile that selects a server on such a
-	// binary keeps codegraph on its own parsers, the way a binary
-	// without the executor runs no bash.
+	// binary fails the build rather than a session that cannot start
+	// what it selected.
 	lspLauncher LSPLauncher
 	// toolFactories are the tools the binary links, and toolOptions the
 	// settings' own options for them. The attach builds the tools over the
@@ -649,7 +674,7 @@ type ToolOptions struct {
 	// this tool over it, the way the MCP attach does over its running
 	// servers. A session with no selection keeps the nil locator, and
 	// the tool answers entirely from its own parsers.
-	LSP *lsp.Locator
+	LSP LSPLocator
 	// MCP are the MCP servers a live session started, in selection order:
 	// the handles the binary's own launcher returned, which the binary's own
 	// tools over them read. The settings pass them through and never read
@@ -1650,40 +1675,50 @@ func (r *Runtime) resolveLSP(opts BuildOptions, workingDir string) error {
 			Err:     err,
 		}
 	}
-	if len(paths) == 0 {
-		return nil
-	}
-	set, err := lspmanifest.Load(paths...)
-	if err != nil {
-		return &Error{
-			Code:    CodeInvalid,
-			Field:   "lsp.paths",
-			Message: "the lsp manifests do not load",
-			Err:     err,
+	var set *lspmanifest.Set
+	if len(paths) > 0 {
+		set, err = lspmanifest.Load(paths...)
+		if err != nil {
+			return &Error{
+				Code:    CodeInvalid,
+				Field:   "lsp.paths",
+				Message: "the lsp manifests do not load",
+				Err:     err,
+			}
+		}
+		for _, warning := range set.Warnings() {
+			r.warn(warning)
+		}
+		// An empty set the defaults alone produced is no server set at
+		// all: a person who created the directory and holds no manifest
+		// left the build where it was. Its warnings are already the
+		// session's, so the set itself says nothing more.
+		if len(set.Names()) == 0 && fromDefaultsOnly {
+			set = nil
 		}
 	}
-	if len(set.Names()) == 0 && fromDefaultsOnly {
-		return nil
-	}
-	for _, warning := range set.Warnings() {
-		r.warn(warning)
-	}
 	// The profile's selection, like the mcp servers': nothing resolves
-	// without one, and a name the manifests do not load is skipped with
-	// a warning, the way a selected mcp server the manifests do not
-	// load is one.
+	// without one, and a name the manifests do not load — or no
+	// manifest configured at all — is skipped with a warning, the way a
+	// selected mcp server the manifests do not load is one. The
+	// selection and its warnings land before any early return, so a
+	// profile that selects servers the settings never configure says
+	// so.
 	profile := r.profileName(opts)
 	r.LSPServers = append([]string(nil), r.chosenProfile(opts).lspServers...)
 	for _, server := range r.LSPServers {
+		if set == nil {
+			r.warn(missingLSPServerWarning(profile, server))
+			continue
+		}
 		if _, ok := set.Lookup(server); !ok {
 			r.warn(missingLSPServerWarning(profile, server))
 		}
 	}
-	if len(r.LSPServers) == 0 {
-		// Nothing resolves without a selection, the way nothing starts
-		// without one for the mcp servers: the manifests load, a
-		// selection the manifests do not load warns, and a manifest no
-		// profile selects stays declared.
+	if len(r.LSPServers) == 0 || set == nil {
+		// Nothing resolves without a selection, or without a set to
+		// resolve one through: the missing pieces warned above, and no
+		// server starts.
 		return nil
 	}
 	// A selection names the servers a session may resolve through: the
