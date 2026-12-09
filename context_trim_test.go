@@ -12,10 +12,57 @@ import (
 	"github.com/sdougbrown/poo/tool/history"
 )
 
-type trimLogTool struct{ recordingTool }
+type trimLogTool struct {
+	recordingTool
+	repeats int
+}
 
-func (*trimLogTool) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: strings.Repeat("OMIT_FROM_VIEW ", 40) + "\nKEEP_THIS\nRECALL_THIS"}, nil
+func (t *trimLogTool) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
+	return poo.ToolResult{Text: strings.Repeat("OMIT_FROM_VIEW ", t.repeats) + "\nKEEP_THIS\nRECALL_THIS"}, nil
+}
+
+func TestContextTrimHintSkipsSmallResultsAndDisabledTool(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		repeats int
+		enabled bool
+	}{
+		{"small result", 40, true},
+		{"disabled tool", 600, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tr := pootest.NewTransport(pootest.Turn{Calls: []pootest.Call{{Name: "probe"}}}, pootest.Turn{Text: "done"})
+			tools := map[string]poo.Tool{"probe": &trimLogTool{repeats: tc.repeats}}
+			order := []string{"probe"}
+			if tc.enabled {
+				tools["context_trim"] = contexttrim.Tool{}
+				order = append(order, "context_trim")
+			}
+			s, err := poo.New(poo.Options{Transport: tr, Tools: tools, ToolOrder: order, Sink: pootest.NewSink(), Model: poo.ModelInfo{ModelID: "test", ContextLimit: 20000}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { s.Close() })
+			if _, err := s.Prompt(ctx, "read a result"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Wait(ctx); err != nil {
+				t.Fatal(err)
+			}
+			requests := tr.Requests()
+			if len(requests) != 2 {
+				t.Fatalf("got %d requests, want 2", len(requests))
+			}
+			for _, m := range requests[1].Messages {
+				for _, block := range m.Content {
+					if block.Kind == poo.ContentToolResult && strings.Contains(block.Text, "Retain what you will need") {
+						t.Fatal("unexpected trim hint")
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestContextTrimProjectsTheNextRequestAndRetainsTheResult(t *testing.T) {
@@ -28,7 +75,7 @@ func TestContextTrimProjectsTheNextRequestAndRetainsTheResult(t *testing.T) {
 		pootest.Turn{Text: "done"},
 	)
 	sink := readSink{pootest.NewSink()}
-	opts := poo.Options{Transport: tr, Tools: map[string]poo.Tool{"probe": &trimLogTool{}, "context_trim": contexttrim.Tool{}, "history": history.New()}, ToolOrder: []string{"probe", "context_trim", "history"}, Sink: sink, Model: poo.ModelInfo{ModelID: "test", ContextLimit: 20000}}
+	opts := poo.Options{Transport: tr, Tools: map[string]poo.Tool{"probe": &trimLogTool{repeats: 600}, "context_trim": contexttrim.Tool{}, "history": history.New()}, ToolOrder: []string{"probe", "context_trim", "history"}, Sink: sink, Model: poo.ModelInfo{ModelID: "test", ContextLimit: 20000}}
 	s, err := poo.New(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +100,9 @@ func TestContextTrimProjectsTheNextRequestAndRetainsTheResult(t *testing.T) {
 		}
 		return b.String()
 	}
-	if !strings.Contains(flatten(req[1]), "OMIT_FROM_VIEW") {
-		t.Fatal("the first log observation was missing")
+	first := flatten(req[1])
+	if !strings.Contains(first, "OMIT_FROM_VIEW") || !strings.Contains(first, "Retain what you will need to inform future turns") {
+		t.Fatal("the first log observation must carry both the body and the trim hint")
 	}
 	next := flatten(req[2])
 	if strings.Contains(next, "OMIT_FROM_VIEW") || strings.Contains(next, "RECALL_THIS") || !strings.Contains(next, "KEEP_THIS") || !strings.Contains(next, "recall original") {
@@ -67,6 +115,13 @@ func TestContextTrimProjectsTheNextRequestAndRetainsTheResult(t *testing.T) {
 		t.Fatal("trim accepted a stale result")
 	}
 	records := sink.Records()
+	for _, rec := range records {
+		if result, ok := rec.(*poo.ToolResultRecord); ok && result.Handle == "r1" {
+			if strings.Contains(result.Text, "Retain what you will need") || !strings.Contains(result.Text, "RECALL_THIS") {
+				t.Fatal("the stored result must retain the original body without the hint")
+			}
+		}
+	}
 	if len(compactionRecordsFromTrimTest(records)) != 1 {
 		t.Fatal("missing durable projection record")
 	}

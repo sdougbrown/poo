@@ -3,11 +3,30 @@ package poo
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // ContextTrimToolName names the foreground tool that trims visible results.
 const ContextTrimToolName = "context_trim"
+
+const contextTrimHintMinChars = 8000
+const contextTrimHint = " [poo: If more work remains, consider context_trim on your next call. Retain what you will need to inform future turns.]"
+
+func (s *Session) hintContextTrim(text string, result ToolResult) string {
+	if len(result.Text) < contextTrimHintMinChars || len(result.Attachments) != 0 || s.opts.Sink == nil {
+		return text
+	}
+	if _, ok := s.opts.Tools[ContextTrimToolName]; !ok || !slices.Contains(s.opts.ToolOrder, ContextTrimToolName) {
+		return text
+	}
+	if utf8.RuneCountInString(result.Text) < contextTrimHintMinChars {
+		return text
+	}
+	header, body, _ := strings.Cut(text, "\n")
+	return header + contextTrimHint + "\n" + body
+}
 
 func (s *Session) trimResult(ctx context.Context, run *runState, handle string, keep [][2]int) error {
 	if err := ctx.Err(); err != nil {
@@ -65,8 +84,8 @@ func (s *Session) resultTrimLocked(run *runState, handle string, keep [][2]int) 
 		return Compaction{}, fmt.Errorf("result %q is not a visible text-only result", handle)
 	}
 	text := s.history[idx].Content[0].Text
-	body, ok := strings.CutPrefix(text, HandleLine(handle, meta.tool)+"\n")
-	if !ok || body == "" {
+	header, body, _ := strings.Cut(text, "\n")
+	if strings.TrimSuffix(header, contextTrimHint) != HandleLine(handle, meta.tool) || body == "" {
 		return Compaction{}, fmt.Errorf("result %q has no untrimmed text", handle)
 	}
 	lines := strings.Split(body, "\n")

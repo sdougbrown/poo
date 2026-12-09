@@ -1344,7 +1344,11 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	}
 
 	// The result goes into the model's view and the turn's summary.
-	msg := ToolResultMessage(callID, tool, text, result.IsError, result.Attachments)
+	observation := text
+	if owner.run != nil && !out.redacted {
+		observation = s.hintContextTrim(text, result)
+	}
+	msg := ToolResultMessage(callID, tool, observation, result.IsError, result.Attachments)
 	msg.Origin = OriginTool
 	s.appendMessages(msg)
 	result.Text = text
