@@ -241,7 +241,7 @@ func (l *Locator) ClaimedExtensions() map[string]bool {
 	return exts
 }
 
-// Outline answers the outline verb for one file: the declarations the
+// Outline answers the file's shape for one file: the declarations the
 // claiming server resolves in it. The dispatch is the file's own: only
 // the server claiming the file's extension is asked — a file no server
 // claims resolves through none — and it reports whether a server

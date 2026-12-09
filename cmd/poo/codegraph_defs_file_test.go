@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-func TestOutlineReturnsTSXDeclarationsInBothProfiles(t *testing.T) {
-	call := "data: " + `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"codegraph","arguments":"{\"verb\":\"outline\",\"path\":\"schedule.tsx\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+func TestCodegraphListsTSXDeclarationsInBothProfiles(t *testing.T) {
+	call := "data: " + `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"codegraph","arguments":"{\"verb\":\"defs\",\"path\":\"schedule.tsx\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
 	answer := "data: " + `{"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
 	for _, profile := range []string{"search", "code"} {
 		t.Run(profile, func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestOutlineReturnsTSXDeclarationsInBothProfiles(t *testing.T) {
 				}
 				text, _ := msg["content"].(string)
 				if !strings.Contains(text, "ReserveSlot") {
-					t.Fatalf("outline did not reach the model: %q", text)
+					t.Fatalf("the file's declarations did not reach the model: %q", text)
 				}
 				return
 			}

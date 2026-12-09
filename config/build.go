@@ -289,7 +289,7 @@ type LSPLocator interface {
 	// in the header. A base that names a file scopes the dispatch to
 	// the server claiming that file's extension.
 	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lspwire.Answer, bool, string)
-	// Outline answers the outline verb for one file: the declarations
+	// Outline answers the file's shape for one file: the declarations
 	// the server claiming the file's extension resolves in it. It
 	// reports whether a server answered, and the note a failed server
 	// wants in the header.

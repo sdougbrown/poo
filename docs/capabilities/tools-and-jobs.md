@@ -132,15 +132,15 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 
 ## `codegraph`
 
-Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it — or read one file's shape with `outline`. The tool parses on every call and holds no index, so an answer is as fresh as the tree, and a configured language server resolves the rows for the files it claims.
+Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it — or list what one file declares. The tool parses on every call and holds no index, so an answer is as fresh as the tree, and a configured language server resolves the rows for the files it claims.
 
-- `verb` (string, required): `defs` lists declarations, `refs` lists uses, `callers` lists uses in call position inside a function or method, `outline` lists one file's declarations.
-- `symbol` (string): The identifier to look up. Omit it only with `defs` or `outline` and an explicit `path`.
-- `path` (string, optional): Restrict the search to one file or directory. `outline` requires a path that names a file. The default is the working directory.
+- `verb` (string, required): `defs` lists declarations, `refs` lists uses, `callers` lists uses in call position inside a function or method.
+- `symbol` (string): The identifier to look up. Omit it only with `defs` and an explicit `path`.
+- `path` (string, optional): Restrict the search to one file or directory. The default is the working directory.
 
-`outline` lists the declarations of one source file through the language server claiming its extension, falling back to the walk's own declaration list when none claims it. Rows carry the same provenance the other verbs' do. For example, `{"verb":"outline","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
+A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. A file's listing resolves through the language server claiming its extension, falling back to the walk's own declaration list when none claims it; a file whose extension neither tier reads is refused, with [`read`](#read) or [`grep`](#grep) as the guidance. Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
 
-To browse declarations in a directory and its subdirectories, use `defs` with `path` and omit `symbol`. For example, `{"verb":"defs","path":"tui"}` lists declarations under `tui`. If an unscoped `defs` lookup finds no symbol and the name matches a directory, the tool suggests the directory call.
+To browse declarations in a directory and its subdirectories, use `defs` with `path` naming the directory and omit `symbol`. For example, `{"verb":"defs","path":"tui"}` lists declarations under `tui`. If an unscoped `defs` lookup finds no symbol and the name matches a directory, the tool suggests the directory call.
 
 ```json
 {"verb": "callers", "symbol": "Start", "path": "server"}
