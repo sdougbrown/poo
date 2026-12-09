@@ -362,6 +362,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.env.scrub` | `string[]` | Endpoint credential env vars | Environment variable names removed from child processes and session environment. |
 | `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. |
 | `tools.protected_paths` | `string[]` | Empty | Glob patterns of paths tools must not read or modify (masked inside `bwrap`). |
+| `tools.context_trim` | `bool` | `false` | Offer the foreground tool for trimming text results from the previous model turn. |
 | `tools.disabled` | `string[]` | Empty | Tool names disabled regardless of profile. Naming an unlinked or core-required tool is an error. |
 
 ```yaml

@@ -36,6 +36,7 @@ import (
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 	toolcodemode "github.com/sdougbrown/poo/tool/codemode"
+	"github.com/sdougbrown/poo/tool/contexttrim"
 	"github.com/sdougbrown/poo/tool/edit"
 	fetchtool "github.com/sdougbrown/poo/tool/fetch"
 	"github.com/sdougbrown/poo/tool/grep"
@@ -2392,6 +2393,36 @@ func TestOneBackgroundToolLeftKeepsTheJobTools(t *testing.T) {
 				if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
 					t.Errorf("the profile does not offer %q with a background tool left", name)
 				}
+			}
+		})
+	}
+}
+
+func TestContextTrimIsOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, settings string
+		want           bool
+	}{
+		{"default", "", false},
+		{"enabled", "tools:\n  context_trim: true\n", true},
+		{"disabled", "tools:\n  context_trim: true\n  disabled: [context_trim]\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := config.Parse([]byte(theModelSettings+tc.settings), config.FormatYAML)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tools := theTools()
+			tools[poo.ContextTrimToolName] = func(config.ToolOptions) poo.Tool { return contexttrim.Tool{} }
+			r, err := config.Build(config.BuildOptions{
+				Settings: settings, WorkingDir: t.TempDir(), DefaultProfile: search.Name,
+				Tools: tools, Profiles: []profile.Profile{search.Profile()}, Executors: theExecutors(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := slices.Contains(r.Options.ToolOrder, poo.ContextTrimToolName); got != tc.want {
+				t.Errorf("offered: %v, want %v", got, tc.want)
 			}
 		})
 	}

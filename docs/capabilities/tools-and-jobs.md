@@ -19,7 +19,8 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `outline` | `read_only` | `path` | No | List declarations and source line ranges in source files |
 | `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
-| `history` | `read_only` | `pattern` | No | Read or search retained session turns |
+| `history` | `read_only` | `pattern` | No | Read or search retained turns and recall results by handle |
+| `context_trim` | `side_effecting` | `handle` | No | Trim a result from the previous model turn |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
 | `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
 | `cancel_job` | `read_only` | — | No | Stop a running job or feed |
@@ -234,6 +235,15 @@ Reads or searches turns retained in the session's store, including turns that [c
 
 - `turn` (integer): 1-indexed turn number to read whole (truncated to the observation cap).
 - `pattern` (string): RE2 regular expression to search across retained turns (up to `250` matches, `2000` characters per line, capped at the observation cap).
+- `handle` (string): Read the stored text for a result. Optionally pass `lines: [first, last]` to read an inclusive range, counting from one in the result body.
+
+## `context_trim`
+
+Enable this experimental tool with `tools.context_trim: true` in settings. It requires a session record store. It runs only as a direct foreground call and follows the session's permission rules.
+
+Pass `{"handle":"r12","keep_lines":[[84,109]]}` to keep those lines in the next model request. Omit `keep_lines` to keep only a marker. Ranges are inclusive and count from one, excluding the result header.
+
+The tool accepts visible text-only results from the previous model turn in the same run. The session stores a [compaction record](/capabilities/compaction) without changing the original result. Use `history` with the result handle to recall omitted text. The next request can lose cache reuse from the edited result onward. Eval replay does not support sessions that contain model-directed trims.
 
 ## `finish`
 

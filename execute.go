@@ -1091,6 +1091,11 @@ func (s *Session) toolEnv(owner *callOwner, turn int, handle string, plan callPl
 	env := s.toolEnvFor(owner.id, handle)
 	if plan.parent == "" {
 		env.Nested = &nestedCaller{session: s, owner: owner, turn: turn, parent: handle}
+		if plan.call.Name == ContextTrimToolName && owner.run != nil {
+			env.TrimResult = func(ctx context.Context, target string, keepLines [][2]int) error {
+				return s.trimResult(ctx, owner.run, target, keepLines)
+			}
+		}
 	} else {
 		env.Settings.ObservationCapChars = NestedOutputCapChars
 		env.Settings.ReadOutputCapChars = NestedOutputCapChars

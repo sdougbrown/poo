@@ -763,6 +763,13 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 		r.Profile.Tools = append(r.Profile.Tools, toolInfo(opts.Tools[tool]))
 		r.toolNames = append(r.toolNames, tool)
 	}
+	if r.Settings.Tools.ContextTrim && !slices.Contains(r.toolNames, poo.ContextTrimToolName) {
+		if !linksTool(opts, poo.ContextTrimToolName) {
+			return &Error{Code: CodeUnsupported, Field: "tools.context_trim", Message: "this binary does not link context_trim"}
+		}
+		r.Profile.Tools = append(r.Profile.Tools, toolInfo(opts.Tools[poo.ContextTrimToolName]))
+		r.toolNames = append(r.toolNames, poo.ContextTrimToolName)
+	}
 	// The disabled list is the operator's, so it comes off the profile
 	// before the registry joins: a profile whose only side-effecting tool
 	// is disabled earns no registry tool, and a disabled registry tool

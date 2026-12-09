@@ -57,7 +57,9 @@ func (t *Tool) Spec() poo.ToolSpec {
   "type": "object",
   "properties": {
     "turn": {"type": "integer", "description": "The turn to read whole."},
-    "pattern": {"type": "string", "description": "The RE2 regular expression to search the retained turns for."}
+    "pattern": {"type": "string", "description": "The RE2 regular expression to search the retained turns for."},
+    "handle": {"type": "string", "description": "The retained result handle to recall."},
+    "lines": {"type":"array", "items":{"type":"integer"}, "minItems":2, "maxItems":2, "description":"Optional inclusive [first,last] body lines, counted from one."}
   },
   "additionalProperties": false
 }`),
@@ -75,6 +77,8 @@ func (t *Tool) PromptSection(env prompt.Env) string {
 type args struct {
 	Turn    *int   `json:"turn"`
 	Pattern string `json:"pattern"`
+	Handle  string `json:"handle"`
+	Lines   []int  `json:"lines"`
 }
 
 // prepared is a prepared history call.
@@ -83,12 +87,17 @@ type prepared struct {
 	turn *int
 	// pattern is the pattern to search, when the call searches.
 	pattern string
+	handle  string
+	lines   []int
 }
 
 // Summary describes the call.
 func (p prepared) Summary() string {
 	if p.turn != nil {
 		return fmt.Sprintf("history turn %d", *p.turn)
+	}
+	if p.handle != "" {
+		return "history result " + p.handle
 	}
 	return "history search " + p.pattern
 }
@@ -104,11 +113,23 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 			return nil, poo.InvalidArgsf("history: %v", err)
 		}
 	}
+	if a.Handle != "" {
+		if a.Turn != nil || a.Pattern != "" {
+			return nil, poo.InvalidArgsf("history: choose a turn, pattern, or handle")
+		}
+		if a.Lines != nil && (len(a.Lines) != 2 || a.Lines[0] < 1 || a.Lines[1] < a.Lines[0]) {
+			return nil, poo.InvalidArgsf("history: lines must be an ordered positive pair")
+		}
+		return &prepared{handle: a.Handle, lines: a.Lines}, nil
+	}
+	if a.Lines != nil {
+		return nil, poo.InvalidArgsf("history: lines requires a handle")
+	}
 	if a.Turn != nil && a.Pattern != "" {
 		return nil, poo.InvalidArgsf("history: a call reads a turn or searches, not both")
 	}
 	if a.Turn == nil && a.Pattern == "" {
-		return nil, poo.InvalidArgsf("history: a call names a turn or a pattern")
+		return nil, poo.InvalidArgsf("history: a call names a turn, pattern, or handle")
 	}
 	if a.Turn != nil && *a.Turn < 1 {
 		return nil, poo.InvalidArgsf("history: turn must be at least 1, not %d", *a.Turn)
@@ -145,6 +166,27 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		cap = caps.ObservationMax
 	}
 
+	if p.handle != "" {
+		reader, ok := env.History.(poo.ResultHistory)
+		if !ok {
+			return poo.ToolResult{Text: "history: result recall is unavailable", IsError: true}, nil
+		}
+		text, found, err := reader.Result(ctx, p.handle)
+		if err != nil {
+			return poo.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
+		}
+		if !found {
+			return poo.ToolResult{Text: fmt.Sprintf("history: no retained result %q", p.handle), IsError: true}, nil
+		}
+		if p.lines != nil {
+			lines := strings.Split(text, "\n")
+			if p.lines[1] > len(lines) {
+				return poo.ToolResult{Text: fmt.Sprintf("history: result %q has %d lines", p.handle, len(lines)), IsError: true}, nil
+			}
+			text = strings.Join(lines[p.lines[0]-1:p.lines[1]], "\n")
+		}
+		return poo.ToolResult{Text: cut(text, cap)}, nil
+	}
 	if p.turn != nil {
 		text, err := env.History.Turn(ctx, *p.turn)
 		if err != nil {

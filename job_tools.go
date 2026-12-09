@@ -27,6 +27,9 @@ var coreToolNames = map[string]struct{}{
 // tools a nested batch may call both come from this one rule, so the two
 // cannot drift.
 func nestedRefusal(name string, spec ToolSpec) string {
+	if name == ContextTrimToolName {
+		return fmt.Sprintf("the tool %q cannot run as a nested call", name)
+	}
 	if _, core := coreToolNames[name]; core {
 		return fmt.Sprintf("the tool %q cannot run as a nested call", name)
 	}
