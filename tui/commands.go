@@ -88,7 +88,6 @@ var rolesRoles = []struct {
 }{
 	{name: "chat", ops: []string{client.OpChat}},
 	{name: "decider", ops: []string{client.OpSystemOne, client.OpDecisions}},
-	{name: "compaction", ops: []string{client.OpChat}},
 }
 
 // chooseRole opens the palette's roles mode: with no role named, it lists
@@ -142,8 +141,6 @@ func (m *model) roleEntries() []protocol.PaletteEntry {
 			current = m.state.Model.Chat
 		case "decider":
 			current = m.state.Roles.Decider
-		case "compaction":
-			current = m.state.Roles.Compaction
 		}
 		if current == "" {
 			current = "—"
@@ -173,8 +170,6 @@ func (m *model) roleModelEntries(role string) []protocol.PaletteEntry {
 		current = m.state.Model.Chat
 	case "decider":
 		current = m.state.Roles.Decider
-	case "compaction":
-		current = m.state.Roles.Compaction
 	}
 	entries := make([]protocol.PaletteEntry, 0, len(m.state.Catalog))
 	for name, entry := range m.state.Catalog {
