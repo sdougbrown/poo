@@ -186,6 +186,23 @@ func TestClientShutdownIDIsOutsideTheCallSequence(t *testing.T) {
 	}
 }
 
+// TestFilterPathsKeepsADotDotNamedFile pins the relative check: a file
+// named with a leading `..` — a valid name, not the parent directory —
+// lives inside the base, and only the parent's own path and children
+// leave it.
+func TestFilterPathsKeepsADotDotNamedFile(t *testing.T) {
+	base := t.TempDir()
+	inside := filepath.Join(base, "..hidden.py")
+	outside := filepath.Join(filepath.Dir(base), "leak.py")
+	kept := FilterPaths([]Location{
+		{URI: pathToURI(inside)},
+		{URI: pathToURI(outside)},
+	}, base)
+	if len(kept) != 1 || !strings.HasSuffix(kept[0].URI, "..hidden.py") {
+		t.Fatalf("kept = %+v, want the ..-named file inside base", kept)
+	}
+}
+
 func TestLocatorSymbolAnswers(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()

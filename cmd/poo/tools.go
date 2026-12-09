@@ -264,6 +264,7 @@ func offersTool(names []string, name string) bool {
 // explicit reference may reintroduce a variable the session scrubbed —
 // the operator's choice, and the one the launcher is told the scrub
 // rule for.
+//
 // linkedLSPLauncher builds the locator a live session resolves
 // through. The manifest's ${NAME} resolves against the host
 // environment the same way an MCP server's does — an explicit

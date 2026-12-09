@@ -40,11 +40,11 @@ lsp:
 `, config.FormatYAML)
 
 	// No selection: the manifests load, but nothing resolves through
-	// them. The locator is nil, and the tool answers from its own
+	// them — no server set exists, and the tool answers from its own
 	// parsers.
 	runtime := build(t, settings, config.Overrides{})
-	if runtime.LSPLocator() != nil {
-		t.Fatalf("no selection resolved a locator: %+v", runtime.LSPLocator().Set.Names())
+	if len(runtime.LSPServerNames()) != 0 {
+		t.Fatalf("no selection resolved a set: %v", runtime.LSPServerNames())
 	}
 
 	// A selection that names one of the two: the locator resolves
@@ -64,9 +64,6 @@ lsp:
 	names := runtime.LSPServerNames()
 	if len(names) != 1 || names[0] != "py" {
 		t.Fatalf("selected set = %v, want [py]", names)
-	}
-	if runtime.LSPLocator() != nil {
-		t.Fatal("the build built a locator; only a session's attach does")
 	}
 	if len(runtime.LSPServers) != 1 || runtime.LSPServers[0] != "py" {
 		t.Fatalf("LSPServers = %v", runtime.LSPServers)
@@ -435,9 +432,6 @@ profiles:
 	// The default directory alone resolves: no lsp.paths in settings,
 	// no explicit manifest file, just poo's own directory under the
 	// isolated config root.
-	if runtime.LSPLocator() != nil {
-		t.Fatal("the build built a locator; only a session's attach does")
-	}
 }
 
 // buildFixtureBinary builds the lsp package's fixture server for the

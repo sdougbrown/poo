@@ -3,7 +3,6 @@ package config
 import (
 	"slices"
 
-	"github.com/sdougbrown/poo/lsp"
 	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
 )
 
@@ -24,13 +23,6 @@ func (r *Runtime) LSPServerNames() []string {
 		return nil
 	}
 	return r.lspSet.Names()
-}
-
-// LSPLocator is the locator the codegraph tool resolves through. The
-// build builds none — the session's attach does — so a build-time read
-// is always nil; the accessor exists for the tests that check that.
-func (r *Runtime) LSPLocator() *lsp.Locator {
-	return nil
 }
 
 // ProfileHooks is the hook chain a profile resolves to, for the tests that

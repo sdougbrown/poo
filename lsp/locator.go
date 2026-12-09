@@ -283,7 +283,7 @@ func FilterPaths(locs []Location, base string) []Location {
 			continue
 		}
 		rel, err := filepath.Rel(base, abs)
-		if err != nil || strings.HasPrefix(rel, "..") {
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			continue
 		}
 		kept = append(kept, loc)
