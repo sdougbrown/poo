@@ -256,11 +256,12 @@ func TestToolScopedCallSkipsServersThatCannotClaimTheFile(t *testing.T) {
 	}
 }
 
-// TestToolOutlinesAFile proves the outline verb: one file's
-// declarations through the claiming server, with the provenance and
-// the header the other verbs carry — and the dispatch is the file's,
-// so a server that cannot answer for the file never starts.
-func TestToolOutlinesAFile(t *testing.T) {
+// TestToolDefsListsAFileThroughTheServer proves a name-free defs on
+// one file: the file's declarations through the claiming server, with
+// the provenance and the header the other verbs carry — and the
+// dispatch is the file's, so a server that cannot answer for the file
+// never starts.
+func TestToolDefsListsAFileThroughTheServer(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
 	body := `{"servers": {
@@ -281,28 +282,28 @@ func TestToolOutlinesAFile(t *testing.T) {
 		t.Fatalf("manifest load: %v", err)
 	}
 	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
-	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	result := call(t, tool, dir, `{"verb":"defs","path":"app.py"}`)
 	text := result.Text
 	if !strings.Contains(text, "app.py:1-1 function run (lsp py)") {
-		t.Fatalf("text missing the outline row: %s", text)
+		t.Fatalf("text missing the file's declaration row: %s", text)
 	}
 	if !strings.Contains(text, "app.py:2-2 function inner (lsp py)") {
-		t.Fatalf("text missing the second outline row: %s", text)
+		t.Fatalf("text missing the second declaration row: %s", text)
 	}
 	if !strings.Contains(text, "lsp-resolved") {
 		t.Fatalf("header missing lsp-resolved: %s", text)
 	}
 	if strings.Contains(text, "lsp: rs") {
-		t.Fatalf("the outline launched the server that cannot claim the file: %s", text)
+		t.Fatalf("the defs launched the server that cannot claim the file: %s", text)
 	}
 }
 
-// TestToolOutlineWithoutAClaimingServerFallsBackToTheWalk proves the
-// outline's tier fallback: a file no server claims earns the walk's
-// own declaration list, the way a failed server tier leaves the walk
-// standing — the header keeps the verb, notes the lsp loss, and marks
+// TestToolDefsFileWithoutAClaimingServerFallsBackToTheWalk proves the
+// name-free defs-on-a-file tier fallback: a file no server claims
+// earns the walk's own declaration list, the way a failed server tier
+// leaves the walk standing — the header notes the lsp loss and marks
 // the tree-language rows as candidates.
-func TestToolOutlineWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
+func TestToolDefsFileWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
 	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
@@ -316,16 +317,16 @@ func TestToolOutlineWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
 		t.Fatalf("manifest load: %v", err)
 	}
 	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
-	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	result := call(t, tool, dir, `{"verb":"defs","path":"app.py"}`)
 	text := result.Text
 	if result.IsError {
-		t.Fatalf("the outline refused where the walk could answer: %s", result.Text)
+		t.Fatalf("the file-scoped defs refused where the walk could answer: %s", result.Text)
 	}
 	if !strings.Contains(text, "run") {
 		t.Fatalf("the walk's declaration list answered nothing: %s", text)
 	}
-	if !strings.Contains(text, "[codegraph outline in app.py") {
-		t.Fatalf("the header lost the verb the model asked for: %s", text)
+	if !strings.Contains(text, "[codegraph defs in app.py") {
+		t.Fatalf("the header lost the verb and the file: %s", text)
 	}
 	if !strings.Contains(text, "non-Go rows are name-based candidates") {
 		t.Fatalf("the tree-language rows did not say they are candidates: %s", text)
@@ -335,11 +336,65 @@ func TestToolOutlineWithoutAClaimingServerFallsBackToTheWalk(t *testing.T) {
 	}
 }
 
+// TestToolDefsOnGoFileKeepsTheWalk proves the walk tier answers a
+// .go file: the Go parser is a declaration reader in its own right, so
+// a file whose server tier stays silent lists its declarations instead
+// of refusing as untabled.
+func TestToolDefsOnGoFileKeepsTheWalk(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.go"), "package app\n\nfunc Run() {}\n")
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"defs","path":"app.go"}`)
+	if result.IsError {
+		t.Fatalf("the walk tier should answer a .go file: %s", result.Text)
+	}
+	if !strings.Contains(result.Text, "func Run") {
+		t.Fatalf("the Go parser's declaration is missing: %s", result.Text)
+	}
+	if strings.Contains(result.Text, "unsupported source file") {
+		t.Fatalf("a .go file is not untabled: %s", result.Text)
+	}
+}
+
+// TestToolDefsFileRefusesAnUntabledFile proves the name-free
+// defs-on-a-file refusal: a file whose extension neither the server
+// tier nor the declaration tables carry has a shape no tier reads, so
+// the call refuses with guidance instead of answering zero rows.
+func TestToolDefsFileRefusesAnUntabledFile(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {"rs": {"command": "` + binary + `", "extensions": [".rs"]}}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "Makefile"), "all: main\n\tgo build ./...\n")
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"defs","path":"Makefile"}`)
+	if !result.IsError || !strings.Contains(result.Text, "unsupported source file") {
+		t.Fatalf("a Makefile should refuse with guidance: %q", result.Text)
+	}
+}
+
 // TestToolOutlineFlattensTheHierarchicalShape proves the spec's
 // documentSymbol union: a server answering the hierarchical shape —
 // gopls's and rust-analyzer's — comes back as rows, not as a silent
 // zero.
-func TestToolOutlineFlattensTheHierarchicalShape(t *testing.T) {
+func TestToolDefsFileFlattensTheHierarchicalShape(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()
 	writeLSPManifest(t, dir, binary)
@@ -355,7 +410,7 @@ func TestToolOutlineFlattensTheHierarchicalShape(t *testing.T) {
 		t.Fatalf("manifest load: %v", err)
 	}
 	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
-	result := call(t, tool, dir, `{"verb":"outline","path":"app.py"}`)
+	result := call(t, tool, dir, `{"verb":"defs","path":"app.py"}`)
 	text := result.Text
 	if !strings.Contains(text, "app.py:1-1 function run (lsp fixture)") {
 		t.Fatalf("text missing the parent row: %s", text)
@@ -364,7 +419,7 @@ func TestToolOutlineFlattensTheHierarchicalShape(t *testing.T) {
 		t.Fatalf("the nested child was discarded: %s", text)
 	}
 	if strings.Contains(text, "0 rows") {
-		t.Fatalf("the union decode emptied a server-answered outline: %s", text)
+		t.Fatalf("the union decode emptied a server-answered file listing: %s", text)
 	}
 }
 

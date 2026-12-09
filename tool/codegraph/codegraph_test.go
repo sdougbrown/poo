@@ -169,25 +169,33 @@ func TestCodegraphRequiresSymbolWithoutExplicitDefsScope(t *testing.T) {
 	}
 }
 
-func TestCodegraphOutlinePrepareGuards(t *testing.T) {
+func TestCodegraphOutlineVerbIsGone(t *testing.T) {
 	env := poo.PrepareEnv{WorkingDir: t.TempDir()}
-	// The outline is file-scoped and name-free: a call without a path,
-	// or one that also names a symbol, is refused — a symbol-filtered
-	// outline would silently answer like defs instead of listing the
-	// file's declarations.
-	for _, args := range []string{
-		`{"verb":"outline"}`,
-		`{"verb":"outline","symbol":"run","path":"."}`,
-	} {
-		if got := query(t, env, args); !got.IsError {
-			t.Errorf("%s should be refused: %q", args, got.Text)
-		}
+	// The file's shape is a name-free defs on the file's path; the
+	// outline verb it once rode is gone from the enum.
+	if got := query(t, env, `{"verb":"outline","symbol":"run","path":"."}`); !got.IsError || !strings.Contains(got.Text, "verb must be defs") {
+		t.Errorf("the outline verb should be gone: %q", got.Text)
 	}
-	if got := query(t, env, `{"verb":"outline","path":"."}`); !got.IsError || !strings.Contains(got.Text, "path names a directory") {
-		t.Errorf(`{"verb":"outline","path":"."} should refuse a directory: %q`, got.Text)
+	// The untabled refusal is the file's property, not the locator's:
+	// a session with no manifest configured gets the same guidance.
+	source(t, env.WorkingDir, "Makefile", "all: main\n\tgo build ./...\n")
+	if got := query(t, env, `{"verb":"defs","path":"Makefile"}`); !got.IsError || !strings.Contains(got.Text, "unsupported source file") {
+		t.Errorf("a Makefile should refuse without a locator too: %q", got.Text)
 	}
-	if got := query(t, env, `{"verb":"outline","symbol":"run","path":"."}`); !got.IsError || !strings.Contains(got.Text, "takes a path and no symbol") {
-		t.Errorf("the outline should take a path and no symbol: %q", got.Text)
+}
+
+func TestCodegraphWhitespaceSymbolListsTheFile(t *testing.T) {
+	// A whitespace-only symbol is no symbol: the file-scoped defs lists
+	// the file's declarations instead of matching nothing and answering
+	// zero rows.
+	dir := t.TempDir()
+	source(t, dir, "app.go", "package app\n\nfunc Run() {}\n")
+	got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"  ","path":"app.go"}`)
+	if got.IsError || !strings.Contains(got.Text, "func Run") {
+		t.Fatalf("a whitespace symbol should list the file: %q", got.Text)
+	}
+	if got := query(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"  "}`); !got.IsError || !strings.Contains(got.Text, "symbol is required") {
+		t.Errorf("a whitespace symbol without a path should still require a symbol: %q", got.Text)
 	}
 }
 
