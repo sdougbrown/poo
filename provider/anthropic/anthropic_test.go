@@ -123,11 +123,32 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 		t.Fatalf("closing the stream: %v", err)
 	}
 
-	// The system prompt travels in its own field, and the output limit is
-	// always sent.
+	// The system prompt travels in its own field, as the block that carries
+	// the cache breakpoint, and the output limit is always sent.
 	sent := srv.requests[0]
-	if sent["system"] != "be brief" {
-		t.Errorf("the system prompt is %v, want the system message's text", sent["system"])
+	system, _ := sent["system"].([]any)
+	if len(system) != 1 {
+		t.Fatalf("the system prompt is %v, want one block", sent["system"])
+	}
+	systemBlock, _ := system[0].(map[string]any)
+	if systemBlock["type"] != "text" || systemBlock["text"] != "be brief" {
+		t.Errorf("the system block is %v, want the system message's text", systemBlock)
+	}
+	if cache, _ := systemBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the system block carries no cache breakpoint: %v", systemBlock)
+	}
+	messages, _ := sent["messages"].([]any)
+	if len(messages) == 0 {
+		t.Fatal("the request carries no messages")
+	}
+	lastMessage, _ := messages[len(messages)-1].(map[string]any)
+	content, _ := lastMessage["content"].([]any)
+	if len(content) == 0 {
+		t.Fatal("the last message carries no blocks")
+	}
+	lastBlock, _ := content[len(content)-1].(map[string]any)
+	if cache, _ := lastBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the last message carries no cache breakpoint: %v", lastBlock)
 	}
 	if sent["max_tokens"] != float64(32) {
 		t.Errorf("the output limit is %v, want the request's", sent["max_tokens"])
@@ -175,6 +196,46 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 	}
 	if finish != poo.FinishStop {
 		t.Errorf("the finish reason is %q, want stop", finish)
+	}
+}
+
+// TestPromptCachingCanBeTurnedOff covers the transport's opt-out: an endpoint
+// that rejects cache_control gets the same request without the markers.
+func TestPromptCachingCanBeTurnedOff(t *testing.T) {
+	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
+	tr := anthropic.New(anthropic.Options{
+		Endpoint:           srv.URL,
+		Model:              "claude-haiku-5-5",
+		ModelInfo:          thinkingModel(),
+		DisablePromptCache: true,
+	})
+
+	msgs := []poo.Message{
+		poo.NewTextMessage(poo.RoleSystem, "be brief"),
+		poo.NewTextMessage(poo.RoleUser, "hi"),
+	}
+	reader, _, err := tr.Stream(context.Background(), request("", msgs...))
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	read(t, reader)
+	_ = reader.Close()
+
+	sent := srv.requests[0]
+	system, _ := sent["system"].([]any)
+	if len(system) != 1 {
+		t.Fatalf("the system prompt is %v, want one block", sent["system"])
+	}
+	systemBlock, _ := system[0].(map[string]any)
+	if _, ok := systemBlock["cache_control"]; ok {
+		t.Errorf("the system block carries a breakpoint with caching off: %v", systemBlock)
+	}
+	messages, _ := sent["messages"].([]any)
+	last, _ := messages[len(messages)-1].(map[string]any)
+	content, _ := last["content"].([]any)
+	lastBlock, _ := content[len(content)-1].(map[string]any)
+	if _, ok := lastBlock["cache_control"]; ok {
+		t.Errorf("the last message carries a breakpoint with caching off: %v", lastBlock)
 	}
 }
 
@@ -434,7 +495,10 @@ func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 		SessionHeader: "x-opencode-session",
 	})
 
-	reader, rendered, err := tr.Stream(context.Background(), request("ses_one"))
+	reader, rendered, err := tr.Stream(context.Background(), request("ses_one",
+		poo.NewTextMessage(poo.RoleSystem, "be brief"),
+		poo.NewTextMessage(poo.RoleUser, "hi"),
+	))
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -455,6 +519,19 @@ func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 	messages, _ := sent["messages"].([]any)
 	if len(messages) != 2 {
 		t.Errorf("the fork carries %d messages, want the appended one", len(messages))
+	}
+	// The snapshot's markers survive the fork: the system block and the
+	// last block of the message the snapshot carried.
+	system, _ := sent["system"].([]any)
+	systemBlock, _ := system[0].(map[string]any)
+	if cache, _ := systemBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the fork dropped the system breakpoint: %v", systemBlock)
+	}
+	first, _ := messages[0].(map[string]any)
+	content, _ := first["content"].([]any)
+	firstBlock, _ := content[len(content)-1].(map[string]any)
+	if cache, _ := firstBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the fork dropped the snapshot's message breakpoint: %v", firstBlock)
 	}
 	if got := srv.headers[1].Get("x-opencode-session"); got != "ses_one" {
 		t.Errorf("the fork carried session %q, want the snapshot's", got)

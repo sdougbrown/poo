@@ -19,15 +19,19 @@ import (
 )
 
 // Request is the wire shape of a Messages request.
+//
+// The fields are written in the order the API renders its cache prefix:
+// tools, then system, then messages. The order is not what the cache keys on,
+// but it keeps the body reading the way the prompt does.
 type Request struct {
-	Model     string    `json:"model"`
-	Messages  []Message `json:"messages"`
-	Tools     []Tool    `json:"tools,omitempty"`
-	MaxTokens int       `json:"max_tokens"`
-	Stream    bool      `json:"stream"`
+	Model string `json:"model"`
+	Tools []Tool `json:"tools,omitempty"`
 	// System is the system prompt, carried above the messages the API
-	// alternates.
-	System string `json:"system,omitempty"`
+	// alternates, as the blocks that can carry a cache breakpoint.
+	System    []SystemBlock `json:"system,omitempty"`
+	Messages  []Message     `json:"messages"`
+	MaxTokens int           `json:"max_tokens"`
+	Stream    bool          `json:"stream"`
 	// Params holds the parameters whose names the endpoint chooses: the
 	// reasoning parameters, the sampling parameters and whatever else a
 	// model asks for. They are written after the fields above, in name
@@ -53,6 +57,23 @@ func (r Request) MarshalJSON() ([]byte, error) {
 // Encode serializes a request.
 func Encode(req Request) ([]byte, error) {
 	return json.Marshal(req)
+}
+
+// CacheControl marks a block as a prompt-cache breakpoint.
+//
+// The Messages API caches the prefix up to each breakpoint. A marker on the
+// system block caches the tools and the system prompt together, because the
+// API renders tools before system. A marker on the last message caches the
+// conversation behind it.
+type CacheControl struct {
+	Type string `json:"type"`
+}
+
+// SystemBlock is one block of the system prompt.
+type SystemBlock struct {
+	Type         string        `json:"type"`
+	Text         string        `json:"text"`
+	CacheControl *CacheControl `json:"cache_control,omitempty"`
 }
 
 // Tool is the wire shape of a tool.

@@ -368,6 +368,8 @@ Each model (or endpoint in a models file) selects its wire transport with `api`:
 - `anthropic_messages` — Anthropic Messages API (content blocks, streaming tools, thinking signatures, effort/budget controls).
 - `responses` — OpenAI Responses API, stateless only. Any endpoint that serves `<base>/responses` with a bearer key can use it; the built-in `openai-codex` provider keeps its Codex-specific variant of the same API.
 
+By default, an `anthropic_messages` request marks a prompt-cache breakpoint on the system block, so the tool definitions and the system prompt cache together. It marks another on the newest message, so the conversation behind it caches. The endpoint reports cache reads and writes in each request's usage, and `poo` records the read count in the run's token accounting. A prefix below the model's minimum, or one that changes every turn, misses the cache without failing.
+
 See [Wire API Mapping](/reference/wire-api-mapping) for exact request/response field mappings across transports.
 
 ## Verification Workflow

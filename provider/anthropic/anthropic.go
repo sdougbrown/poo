@@ -56,6 +56,10 @@ type Options struct {
 	// Sampling holds the sampling overrides. They win over the model
 	// info's own defaults, field by field.
 	Sampling poo.Sampling
+	// DisablePromptCache turns off the prompt-cache breakpoints the
+	// transport marks by default. An endpoint that rejects or ignores
+	// cache_control needs it.
+	DisablePromptCache bool
 	// Logger receives the transport's notes. A nil logger drops them.
 	Logger *slog.Logger
 	// OnAttempt is called for every attempt that failed, so a consumer
@@ -185,10 +189,11 @@ func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	cache := !t.cfg.DisablePromptCache
 	request := anthropic.Request{
 		Model:     model(req, t.cfg.Model),
-		Messages:  messages,
-		System:    system,
+		Messages:  markNewestMessage(messages, cache),
+		System:    systemPrompt(system, cache),
 		MaxTokens: maxTokens(req, info),
 		Stream:    true,
 	}
