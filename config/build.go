@@ -4049,6 +4049,7 @@ func (r *Runtime) resolveSession(opts BuildOptions, workingDir string) error {
 	r.Options.RestrictGrep = settings.Tools.Grep.RestrictToWorkingDir != nil && *settings.Tools.Grep.RestrictToWorkingDir
 	r.Options.RestrictEdit = settings.Tools.Edit.RestrictToWorkingDir != nil && *settings.Tools.Edit.RestrictToWorkingDir
 	r.Options.RestrictWrite = settings.Tools.Write.RestrictToWorkingDir != nil && *settings.Tools.Write.RestrictToWorkingDir
+	r.Options.RestrictPatch = settings.Tools.Patch.RestrictToWorkingDir != nil && *settings.Tools.Patch.RestrictToWorkingDir
 	r.Options.MaxTurns = settings.Limits.MaxTurns
 	r.Options.MaxRunTokens = settings.Limits.MaxTokensPerRun
 	if settings.Limits.MaxDurationS > 0 {

@@ -16,15 +16,19 @@ import (
 func call(t *testing.T, doc string, dir string) poo.ToolResult {
 	t.Helper()
 	tool := patch.New()
+	env := poo.PrepareEnv{WorkingDir: dir}
+	if strings.Contains(doc, "RESTRICT_PATCH") {
+		env.RestrictPatch = true
+	}
 	raw, err := json.Marshal(map[string]any{"patch": doc})
 	if err != nil {
 		t.Fatalf("marshalling: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, env)
 	if err != nil {
 		return poo.ToolResult{Text: err.Error(), IsError: true}
 	}
-	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -267,5 +271,94 @@ func TestACreateWriteHasTheFileMode(t *testing.T) {
 	}
 	if info.Mode().Perm() != fileio.FileMode {
 		t.Errorf("the mode is %v, want %v", info.Mode().Perm(), fileio.FileMode)
+	}
+}
+
+// TestAMoveToAnExistingFileIsRefused covers the move whose destination
+// exists: a rename cannot overwrite a file no hunk matched, and the
+// source is untouched when it is refused.
+func TestAMoveToAnExistingFileIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	src := writeFile(t, dir, "old.txt", "keep\n")
+	writeFile(t, dir, "new.txt", "mine\n")
+
+	res := call(t, `*** Begin Patch
+*** Update File: old.txt
+*** Move to: new.txt
+@@
+-keep
++kept
+`, dir)
+	if !res.IsError {
+		t.Fatalf("the move succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "move destination") {
+		t.Errorf("the error is %q, want it to name the destination", res.Text)
+	}
+	if got := readFile(t, src); got != "keep\n" {
+		t.Errorf("old.txt holds %q, want it untouched", got)
+	}
+	got := readFile(t, filepath.Join(dir, "new.txt"))
+	if got != "mine\n" {
+		t.Errorf("new.txt holds %q, want it untouched", got)
+	}
+}
+
+// TestTrailingContentAfterEndPatchIsRefused covers the patch whose end
+// marker holds prose after it: it is refused, not silently dropped.
+func TestTrailingContentAfterEndPatchIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	res := call(t, `*** Begin Patch
+*** Add File: a.txt
++x
+*** End Patch
+The patch above fixes the timeout.`, dir)
+	if !res.IsError {
+		t.Fatalf("the trailing patch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "after *** End Patch") {
+		t.Errorf("the error is %q, want it to name the trailing lines", res.Text)
+	}
+}
+
+// TestAPatchPreservesCRLFEndings covers the file written with CRLF
+// endings: hunks change their lines, the endings stay.
+func TestAPatchPreservesCRLFEndings(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\r\ntwo\r\n")
+
+	res := call(t, `*** Begin Patch
+*** Update File: a.txt
+@@
+ one
+-two
++TWO
+`, dir)
+	if res.IsError {
+		t.Fatalf("the patch failed: %s", res.Text)
+	}
+	got := readFile(t, path)
+	if got != "one\r\nTWO\r\n" {
+		t.Errorf("the file holds %q, want the CRLF endings kept", got)
+	}
+}
+
+// TestAPatchRespectsItsOwnRestrictSetting covers the patch tool's
+// reach: RestrictPatch confines it, and the edit flag does not.
+func TestAPatchRespectsItsOwnRestrictSetting(t *testing.T) {
+	dir := t.TempDir()
+	doc := `*** Add File: ../outside.txt
++x
+`
+	tool := patch.New()
+	raw, _ := json.Marshal(map[string]any{"patch": doc})
+	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictPatch: true})
+	if err == nil || !strings.Contains(err.Error(), "outside the working directory") {
+		t.Errorf("the outside path prepared under RestrictPatch: %v", err)
+	}
+	// The edit flag does not govern patch.
+	_, err = tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictEdit: true})
+	if err != nil {
+		t.Errorf("the edit flag reached patch: %v", err)
 	}
 }

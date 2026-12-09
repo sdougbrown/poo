@@ -163,6 +163,13 @@ func Parse(text string) ([]section, error) {
 		line := lines[i]
 		switch {
 		case strings.TrimSpace(line) == "*** End Patch":
+			// Anything after the end marker is not the model's patch:
+			// trailing prose here usually means the model wrote two
+			// documents, or the patch ended early. Refuse rather than
+			// silently drop it.
+			if i < len(lines)-1 {
+				return nil, fmt.Errorf("the patch holds lines after *** End Patch: %q", lines[i+1])
+			}
 			i = len(lines)
 			continue
 		case strings.HasPrefix(line, "*** Add File: "):
@@ -329,7 +336,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 				continue
 			}
 			abs := protect.Resolve(fileio.Resolve(path, env.WorkingDir))
-			if env.RestrictEdit && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
+			if env.RestrictPatch && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
 				return nil, poo.InvalidArgsf("patch: path is outside the working directory: %s", path)
 			}
 			protected, err := protect.Guarded(env.ProtectedPaths, abs)
@@ -365,18 +372,24 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}
 	var reservations []reservation
 	for _, s := range p.sections {
-		abs := protect.Resolve(fileio.Resolve(s.path, env.WorkingDir))
-		if !fileio.Reserve(abs) {
-			for _, r := range reservations {
-				r.release()
-			}
-			return poo.ToolResult{
-				Text:       fmt.Sprintf("patch: another write is in progress for %s; re-read the file before retrying", s.path),
-				Structured: json.RawMessage(`{"code":"edit_conflict"}`),
-				IsError:    true,
-			}, nil
+		paths := []string{s.path}
+		if s.moveTo != "" {
+			paths = append(paths, s.moveTo)
 		}
-		reservations = append(reservations, reservation{path: abs, release: func() { fileio.Release(abs) }})
+		for _, name := range paths {
+			abs := protect.Resolve(fileio.Resolve(name, env.WorkingDir))
+			if !fileio.Reserve(abs) {
+				for _, r := range reservations {
+					r.release()
+				}
+				return poo.ToolResult{
+					Text:       fmt.Sprintf("patch: another write is in progress for %s; re-read the file before retrying", name),
+					Structured: json.RawMessage(`{"code":"edit_conflict"}`),
+					IsError:    true,
+				}, nil
+			}
+			reservations = append(reservations, reservation{path: abs, release: func() { fileio.Release(abs) }})
+		}
 	}
 	defer func() {
 		for _, r := range reservations {
@@ -385,7 +398,9 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}()
 
 	// Match every section against disk, holding each file's original
-	// content and mode. Nothing is written until the loop completes.
+	// content, mode and line endings. Nothing is written until the
+	// loop completes.
+	crlf := map[string]bool{}
 	type staged struct {
 		abs     string
 		path    string
@@ -405,7 +420,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if exists {
 				return refusal(p, i, fmt.Sprintf("%s already exists", s.path))
 			}
-			writes = append(writes, staged{abs: abs, path: s.path, content: strings.Join(s.added, "\n") + "\n", mode: 0o644})
+			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false), mode: 0o644})
 		case "delete":
 			_, mode, exists, err := read(abs)
 			if err != nil {
@@ -423,6 +438,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if !exists {
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
 			}
+			// The patch's lines are the file's lines: a file written
+			// with CRLF endings keeps them, so the write does not
+			// rewrite every line the hunks did not touch.
+			if strings.Contains(content, "\r\n") {
+				crlf[s.path] = true
+			}
 			lines := splitLines(content)
 			for j, h := range s.hunks {
 				var err error
@@ -434,18 +455,17 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			result := strings.Join(lines, "\n") + "\n"
 			if s.moveTo != "" {
 				moveAbs := protect.Resolve(fileio.Resolve(s.moveTo, env.WorkingDir))
-				if !fileio.Reserve(moveAbs) {
-					return poo.ToolResult{
-						Text:       fmt.Sprintf("patch: another write is in progress for %s; re-read the file before retrying", s.moveTo),
-						Structured: json.RawMessage(`{"code":"edit_conflict"}`),
-						IsError:    true,
-					}, nil
+				_, _, destExists, err := read(moveAbs)
+				if err != nil {
+					return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
-				reservations = append(reservations, reservation{path: moveAbs, release: func() { fileio.Release(moveAbs) }})
+				if destExists {
+					return refusal(p, i, fmt.Sprintf("the move destination %s exists; a move cannot overwrite a file no hunk matched", s.moveTo))
+				}
 				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: result, mode: mode})
 				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true})
 			} else {
-				writes = append(writes, staged{abs: abs, path: s.path, content: result, mode: mode})
+				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path]), mode: mode})
 			}
 		}
 	}
@@ -553,4 +573,19 @@ func equalLines(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// joinLines writes the lines back with the file's own endings: a file
+// the patch read as CRLF stays CRLF, everything else ends each line
+// with a newline.
+func joinLines(lines []string, crlf bool) string {
+	sep := "\n"
+	if crlf {
+		sep = "\r\n"
+	}
+	out := strings.Join(lines, sep)
+	if len(lines) > 0 {
+		out += sep
+	}
+	return out
 }

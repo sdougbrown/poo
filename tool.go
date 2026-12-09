@@ -90,12 +90,13 @@ type PrepareEnv struct {
 	// They apply only when RestrictRead is set; an unrestricted read
 	// reaches any path.
 	ReadRoots []string
-	// RestrictRead, RestrictGrep, RestrictEdit and RestrictWrite
-	// confine the named tools to the working directory.
+	// RestrictRead, RestrictGrep, RestrictEdit, RestrictWrite and
+	// RestrictPatch confine the named tools to the working directory.
 	RestrictRead  bool
 	RestrictGrep  bool
 	RestrictEdit  bool
 	RestrictWrite bool
+	RestrictPatch bool
 	// RunningJobs are the IDs of the active run's background jobs that
 	// are still running (e.g. "j1"), in start order. The jobs an earlier
 	// run started are not on the list: they wake or hold the session but
