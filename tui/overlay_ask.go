@@ -65,10 +65,11 @@ func (m *model) answer(intent string) tea.Cmd {
 
 // dropAsk removes the ask an id names from the overlay's queue, and says
 // what became of it: the answer was another asker's or the fallback's,
-// never this client's. An id the queue does not hold — a resolved ask
-// this client never showed, or a second event for one it dropped —
-// changes nothing.
-func (m *model) dropAsk(id string) {
+// never this client's, so the notice reads the outcome — the call the ask
+// was about ran or was denied, by the decision the event carried. An id
+// the queue does not hold — a resolved ask this client never showed, or a
+// second event for one it dropped — changes nothing.
+func (m *model) dropAsk(id, decision string) {
 	// The held id is the raw wire bytes — the quoted JSON string — so a
 	// quoted event id matches it the way the echo answers it.
 	at := slices.IndexFunc(m.asks, func(ask client.Ask) bool { return string(ask.ID) == strconv.Quote(id) })
@@ -77,5 +78,9 @@ func (m *model) dropAsk(id string) {
 	}
 	tool := m.asks[at].Params.Tool
 	m.asks = slices.Delete(m.asks, at, at+1)
-	m.transcript.notice("the ask for %s was answered without you — the call ran with the server's answer", tool)
+	if decision == string(protocol.DecisionAllow) {
+		m.transcript.notice("the ask for %s was answered without you — the call ran", tool)
+		return
+	}
+	m.transcript.notice("the ask for %s was answered without you — the call was denied", tool)
 }

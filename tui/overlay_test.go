@@ -99,8 +99,8 @@ func TestAnAnsweredAskLeavesTheOverlay(t *testing.T) {
 	if strings.Contains(screenText(m), "permission —") {
 		t.Fatalf("the overlay still shows an ask the server answered:\n%s", screenText(m))
 	}
-	if !strings.Contains(screenText(m), "answered without you") {
-		t.Errorf("the transcript does not say the ask was resolved elsewhere:\n%s", screenText(m))
+	if !strings.Contains(screenText(m), "answered without you") || !strings.Contains(screenText(m), "the call was denied") {
+		t.Errorf("the transcript does not say the denied ask was resolved elsewhere:\n%s", screenText(m))
 	}
 	runCmd(t, m, press(t, m, "y"))
 	if got := server.answersSent(); len(got) != 0 {
@@ -109,9 +109,30 @@ func TestAnAnsweredAskLeavesTheOverlay(t *testing.T) {
 	if got := m.editor.text(); got != "y" {
 		t.Errorf("with no ask held, y typed %q, want it in the draft", got)
 	}
+
+	// An allow reads differently: the call ran, and the notice says so.
+	server.ask(protocol.AskParams{SessionID: "s1", AskID: "a2", Tool: "edit", Class: "side_effecting", Summary: "write"})
+	takeAsk(t, m, sess)
+	server.pushEvent(protocol.Event{SessionID: "s1", Type: "permission.answered",
+		Payload: map[string]any{"ask_id": "a2", "decision": "allow", "answered_by": "decide"}})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the allow event never reached the connection")
+	}
+	if strings.Contains(screenText(m), "permission —") {
+		t.Fatalf("the overlay still shows the allowed ask:\n%s", screenText(m))
+	}
+	if !strings.Contains(screenText(m), "the call ran") {
+		t.Errorf("the transcript does not say the allowed call ran:\n%s", screenText(m))
+	}
+	runCmd(t, m, press(t, m, "y"))
+	if got := server.answersSent(); len(got) != 0 {
+		t.Errorf("y answered the allowed ask: %+v", got)
+	}
 }
 
-// TestAProtectedIntentNeverAnswersFromOutsideTheAskOverlay covers the consent
 // TestAProtectedIntentNeverAnswersFromOutsideTheAskOverlay covers the consent
 // boundary: a palette entry, an editor binding and a host's binding in the
 // ask scope that name ask.allow answer nothing, even with an ask held — the

@@ -910,7 +910,8 @@ func (m *model) event(evt protocol.Event) {
 		// not answerable any more, so the overlay drops it instead of
 		// taking a y that would echo into the void.
 		id, _ := evt.Payload["ask_id"].(string)
-		m.dropAsk(id)
+		decision, _ := evt.Payload["decision"].(string)
+		m.dropAsk(id, decision)
 		m.refreshViewport()
 	}
 }
