@@ -334,6 +334,7 @@ func (p DurablePlanner) Plan(ctx context.Context, sink poo.RecordSink, pend *Pen
 			Phase:       run.HookPhase.Phase,
 			HookIndex:   run.HookPhase.HookIndex,
 			Interrupted: run.HookPhase.Interrupted,
+			Reason:      run.HookPhase.Reason,
 		}
 	}
 	return plan, nil

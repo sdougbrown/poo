@@ -182,6 +182,32 @@ func TestFinishReasonLengthIsRead(t *testing.T) {
 	}
 }
 
+// TestAContentFilterIsReadAsARefusal covers the endpoint's refusal: a reply
+// the filter withheld must not reach the run as an answer.
+func TestAContentFilterIsReadAsARefusal(t *testing.T) {
+	body := chunk(`{"choices":[{"index":0,"delta":{"role":"assistant","content":"I can't"},"finish_reason":"content_filter"}]}`) + done
+
+	srv := newSSEServer(t, body)
+	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
+
+	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	var finish poo.FinishReason
+	for _, ev := range events {
+		if ev.Kind == "finish" {
+			finish = ev.FinishReason
+		}
+	}
+	if finish != poo.FinishRefusal {
+		t.Errorf("the finish reason is %q, want refusal", finish)
+	}
+}
+
 func TestAContextLengthErrorIsMapped(t *testing.T) {
 	body := `{"error":{"message":"This model's maximum context length is 8192 tokens","type":"invalid_request_error","code":"context_length_exceeded"}}`
 

@@ -108,6 +108,10 @@ type PendingHookPhase struct {
 	// Interrupted reports that the turn was being interrupted as the
 	// hook ran.
 	Interrupted bool
+	// Reason is the settle reason a before_settle hook runs for. It is
+	// empty on an after_turn chain and on a log written before the
+	// record carried it.
+	Reason poo.Reason
 }
 
 // PendingSubscription is a feed instance that is still subscribed.
@@ -1025,6 +1029,7 @@ func (s *pendingState) hookPhaseOf(runID string) *PendingHookPhase {
 			Phase:       hook.Phase,
 			HookIndex:   hook.HookIndex,
 			Interrupted: hook.Interrupted,
+			Reason:      hook.Reason,
 		}
 	}
 	return nil

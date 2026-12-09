@@ -283,6 +283,8 @@ func finish(reason string) poo.FinishReason {
 		return poo.FinishLength
 	case "tool_use":
 		return poo.FinishToolCalls
+	case "refusal":
+		return poo.FinishRefusal
 	default:
 		return poo.FinishStop
 	}

@@ -399,10 +399,9 @@ func TestAnIncompleteResponseIsATruncationOrAFailure(t *testing.T) {
 		t.Fatalf("starting the second request: %v", err)
 	}
 	defer blockedReader.Close()
-	_, err = readUntilFailure(t, blockedReader)
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Code != "content_filter" {
-		t.Fatalf("the stream failed with %v, want the reason the response gave", err)
+	blockedEvents := read(t, blockedReader)
+	if got := finishOf(t, blockedEvents); got != poo.FinishRefusal {
+		t.Errorf("the blocked stream finished with %q, want refusal", got)
 	}
 }
 

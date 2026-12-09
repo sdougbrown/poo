@@ -273,6 +273,36 @@ func TestATruncatedCompactionResponseFails(t *testing.T) {
 	wantCompactionFailure(t, window, err)
 }
 
+// TestARefusedCompactionResponseFails covers an answer the endpoint declined.
+// The state is withheld, so installing it would carry an unfinished window
+// back on every later request.
+func TestARefusedCompactionResponseFails(t *testing.T) {
+	stream := frame(`{"type":"response.output_item.done","output_index":0,"item":`+compactionItem+`}`) +
+		frame(`{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`) +
+		done
+	srv := newServer(t, stream)
+	tr := newTransport(srv.URL)
+
+	window, err := compact(t, tr, compactView())
+	wantRefusedCompaction(t, window, err)
+}
+
+// wantRefusedCompaction checks that a compaction was refused, not failed
+// transiently: a refusal is not worth another request, and no window installs.
+func wantRefusedCompaction(t *testing.T, window poo.ProviderWindow, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("the compaction returned %+v, want a failure", window)
+	}
+	var perr *poo.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+		t.Fatalf("the compaction failed with %v, want a refused request", err)
+	}
+	if len(window.Items) != 0 {
+		t.Errorf("the refused compaction returned %+v, want no window", window)
+	}
+}
+
 // TestAMalformedCompactionItemFails covers an item the transport cannot read.
 // Dropping it would install the items around it as if the response held
 // nothing else, so the window is refused instead.

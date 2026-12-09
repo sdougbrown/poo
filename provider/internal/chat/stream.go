@@ -368,7 +368,7 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 		if choice.FinishReason != "" {
 			out = append(out, poo.StreamItem{
 				Kind:         "finish",
-				FinishReason: poo.FinishReason(choice.FinishReason),
+				FinishReason: finishReason(choice.FinishReason),
 			})
 		}
 	}
@@ -394,6 +394,18 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 	}
 
 	return out, nil
+}
+
+// finishReason maps the endpoint's stop reason to the core's.
+//
+// A content filter is the endpoint's refusal: the reply is withheld, so the
+// run must not read the partial text as an answer. Every other reason keeps
+// the endpoint's own word.
+func finishReason(reason string) poo.FinishReason {
+	if reason == "content_filter" {
+		return poo.FinishRefusal
+	}
+	return poo.FinishReason(reason)
 }
 
 // appendUsage adds the usage report to a list of events.

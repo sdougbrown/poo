@@ -477,13 +477,13 @@ type runState struct {
 	// the strategy declines. The endpoint refused the request's length, so
 	// the gate compacts and the run sends the request again.
 	forceCompaction bool
-	// refusal is the settle candidate of the refusal that asked for the forced
-	// compaction. The run settles with that detail when the compaction cannot
-	// help.
-	refusal *candidate
-	// refusalForced reports that the refusal the run is compacting for has
-	// already had its one forced compaction.
-	refusalForced bool
+	// compactionCandidate is the settle candidate of the request-length refusal
+	// that asked for the forced compaction. The run settles with that detail
+	// when the compaction cannot help.
+	compactionCandidate *candidate
+	// compactionForced reports that the request-length refusal the run is
+	// compacting for has already had its one forced compaction.
+	compactionForced bool
 
 	// runWrites counts the records a hook wrote for the run whose
 	// writes are still in flight. The finalization waits for them, so

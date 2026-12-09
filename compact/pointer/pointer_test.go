@@ -400,6 +400,89 @@ func TestAReconstructionThatCannotCompleteFallsBackToTheMine(t *testing.T) {
 	}
 }
 
+// TestAReconstructionTheProviderRefusedFallsBackToTheMine covers the
+// fallback: a compose ask the provider declined is not a reconstruction, so
+// the full-span strategy takes the run from here.
+func TestAReconstructionTheProviderRefusedFallsBackToTheMine(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Text: long("TURN-ONE"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`)}}},
+		pootest.Turn{Text: long("TURN-TWO"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`)}}},
+		pootest.Turn{Text: "## Goal\nI cannot", Finish: "refusal"},
+		pootest.Turn{Text: "## Goal\nfinish the task"},
+		pootest.Turn{Text: "the final answer"},
+	)
+	tr.SetForkTurns(
+		pootest.Turn{Text: `{"queries": ["TURN-ONE"]}`},
+		pootest.Turn{Text: "- the fallback pointers"},
+	)
+	s, sink := session(t, tr, pointer.Options{Ratio: 0.05, KeepRecentTokens: 1, PointerMaxTokens: 512})
+
+	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	if res.Reason != poo.ReasonEndTurn {
+		t.Fatalf("the run settled %q (%s), want end_turn", res.Reason, res.Detail.Text)
+	}
+
+	var strategy string
+	for _, rec := range sink.Records() {
+		if cr, ok := rec.(*poo.CompactionRecord); ok {
+			strategy = cr.Strategy
+		}
+	}
+	if strategy != "mine" {
+		t.Fatalf("the fallback's compaction strategy is %q, want mine", strategy)
+	}
+	for _, req := range tr.Requests() {
+		if text := requestText(req); strings.Contains(text, "I cannot") {
+			t.Errorf("a request carries the refused reconstruction: %q", text)
+		}
+	}
+}
+
+// TestARefusedPointerPassComposesWithoutIt covers the advisory fork: a
+// refused pointer reply is not queries, so the compose ask runs without them.
+func TestARefusedPointerPassComposesWithoutIt(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Text: long("TURN-ONE"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`)}}},
+		pootest.Turn{Text: long("TURN-TWO"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"x"}`)}}},
+		pootest.Turn{Text: "## Goal\nfinish the task"},
+		pootest.Turn{Text: "the final answer"},
+	)
+	tr.SetForkTurns(
+		pootest.Turn{Text: "I cannot", Finish: "refusal"},
+		pootest.Turn{Text: "I cannot", Finish: "refusal"},
+	)
+	s, sink := session(t, tr, pointer.Options{Ratio: 0.05, KeepRecentTokens: 1, PointerMaxTokens: 512})
+
+	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	var found *poo.CompactionRecord
+	for _, rec := range sink.Records() {
+		if cr, ok := rec.(*poo.CompactionRecord); ok {
+			found = cr
+		}
+	}
+	if found == nil {
+		t.Fatal("the log holds no compaction, want the pointer strategy's")
+	} else if found.Strategy != "pointer" {
+		t.Errorf("the compaction's strategy is %q, want pointer", found.Strategy)
+	}
+	for _, req := range tr.Requests() {
+		if text := requestText(req); strings.Contains(text, "I cannot") {
+			t.Errorf("a request carries the refused pointer text: %q", text)
+		}
+	}
+}
+
 // TestAStoreThatCannotBeReadStillComposes covers the seam's absence: a
 // session whose sink cannot read its records back composes from the
 // seed and the notes alone.

@@ -97,6 +97,7 @@ func TestTheSettleReasonPrecedenceIsThePlanTable(t *testing.T) {
 		poo.ReasonMaxTurns,
 		poo.ReasonBudgetExhausted,
 		poo.ReasonInvalidTurns,
+		poo.ReasonRefusal,
 		poo.ReasonFinished,
 		poo.ReasonStopRequested,
 		poo.ReasonOutputTruncated,
@@ -112,6 +113,11 @@ func TestTheSettleReasonPrecedenceIsThePlanTable(t *testing.T) {
 	// request produces only one of them.
 	if poo.Precedence(poo.ReasonProviderLimit) != poo.Precedence(poo.ReasonProviderError) {
 		t.Error("provider_limit and provider_error do not share a level")
+	}
+	// invalid_turns and refusal share one too: both are non-completion
+	// outcomes, and one run produces at most one of them.
+	if poo.Precedence(poo.ReasonInvalidTurns) != poo.Precedence(poo.ReasonRefusal) {
+		t.Error("invalid_turns and refusal do not share a level")
 	}
 }
 
@@ -129,6 +135,7 @@ func TestTheExitCodesAreThePlanTable(t *testing.T) {
 		poo.ReasonMaxTurns:          11,
 		poo.ReasonBudgetExhausted:   14,
 		poo.ReasonInvalidTurns:      15,
+		poo.ReasonRefusal:           16,
 		poo.ReasonFinished:          0,
 		poo.ReasonStopRequested:     0,
 		poo.ReasonOutputTruncated:   10,

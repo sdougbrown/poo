@@ -223,6 +223,29 @@ func TestATruncatedNoteContinuesTheRun(t *testing.T) {
 	}
 }
 
+// TestARefusedNoteContinuesTheRun covers the rule that a note the provider
+// declined is not a handoff: the reply is withheld, and the run it continued
+// would follow text the model did not write.
+func TestARefusedNoteContinuesTheRun(t *testing.T) {
+	tr := script()
+	tr.SetForkTurns(pootest.Turn{Text: "what I did so far", Finish: "refusal"})
+	s, _ := session(t, tr, handoff.Options{Ratio: 0.001})
+
+	if _, err := s.Prompt(context.Background(), "do the thing"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	res, err := s.Wait(context.Background())
+	if err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	if res.Reason != poo.ReasonEndTurn {
+		t.Errorf("the run settled %q, want end_turn: the run continues with room for the next request", res.Reason)
+	}
+	if res.Detail.Handoff != "" {
+		t.Errorf("the settle detail holds the handoff %q, want none", res.Detail.Handoff)
+	}
+}
+
 // TestAnEmptyReplyWithoutRoomSettles covers the rule: when the next
 // request cannot go out, a compactor that failed settles the run as
 // context_exhausted, and there is no handoff.

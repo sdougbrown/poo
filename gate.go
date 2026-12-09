@@ -54,7 +54,7 @@ requestGateLoop:
 		// failure: the request gate restarts from its first step, so the pending
 		// candidates and the budget are checked again instead of the interrupt
 		// opening a request by itself.
-		forced, refusal := s.takeForcedCompaction(run)
+		forced, settle := s.takeForcedCompaction(run)
 		for s.opts.Compactor != nil && !compactionTried {
 			compactionTried = true
 			// A forced compaction skips the strategy's decision. The endpoint
@@ -73,10 +73,10 @@ requestGateLoop:
 			}
 			if errors.Is(err, errCompactionInterrupted) {
 				// An interrupt that ended the compaction does not spend the
-				// refusal's one compaction: the restarted pass takes it again
-				// and compacts.
+				// request-length refusal's one compaction: the restarted pass
+				// takes it again and compacts.
 				if forced {
-					s.rearmForcedCompaction(run, refusal)
+					s.rearmForcedCompaction(run, settle)
 					compactionTried = false
 				}
 				s.clearInterrupt(run)
@@ -91,10 +91,11 @@ requestGateLoop:
 				return requestGateResult{held: true}
 			}
 			if err != nil {
-				// A compaction the refusal asked for is the request's last
-				// chance: one that failed settles the run with the refusal.
+				// A compaction the request-length refusal asked for is the
+				// request's last chance: one that failed settles the run with
+				// that refusal's own candidate.
 				if forced {
-					return requestGateResult{candidates: []candidate{refusal}}
+					return requestGateResult{candidates: []candidate{settle}}
 				}
 				// The compactor failed. When the next request can still go
 				// out the run continues uncompacted; when it cannot, the run
@@ -232,13 +233,19 @@ func (s *Session) resumeTurnHooks(run *runState, plan *ContinuationPlan) []candi
 // resumeSettleHooks re-runs a run's BeforeSettle chain from where it
 // stopped.
 //
-// The model had stopped on its own when the chain began, so the chain's
-// answer is the run's: a hook that asks to carry on sends the run back to
-// the model through the gate, a hook that stops the run settles it, and a
-// chain that accepts the stop settles the run naturally.
+// The response had ended without a call the run could use when the chain
+// began, so the chain's answer is the run's: a hook that asks to carry on
+// sends the run back to the model through the gate, a hook that stops the run
+// settles it, and a chain that accepts the stop settles the run with the
+// reason the chain was recorded for. A plan written before the reason was
+// recorded falls back to end_turn, which is what the resume did then.
 func (s *Session) resumeSettleHooks(run *runState, plan *ContinuationPlan) []candidate {
+	settle := plan.Hook.Reason
+	if settle == "" {
+		settle = ReasonEndTurn
+	}
 	s.transition(StateRequesting)
-	decision, continued, err := s.runBeforeSettleFrom(run, plan.Turn, ReasonEndTurn, plan.Hook.HookIndex, true)
+	decision, continued, err := s.runBeforeSettleFrom(run, plan.Turn, settle, plan.Hook.HookIndex, true)
 	if s.interruptPending(&run.callOwner) {
 		// An interrupt that arrived during the settle hooks discards
 		// their decisions, and that is not a hook error.
@@ -270,8 +277,12 @@ func (s *Session) resumeSettleHooks(run *runState, plan *ContinuationPlan) []can
 	case continued:
 		return s.loop(run)
 	}
-	// The chain accepted the stop the model made before the crash.
-	return []candidate{newCandidate(ReasonEndTurn, SettleDetail{Source: string(ReasonEndTurn)})}
+	// The chain accepted the stop the response made before the crash.
+	detail := SettleDetail{Source: string(settle)}
+	if settle == ReasonRefusal {
+		detail.Text = RefusalSettleText
+	}
+	return []candidate{newCandidate(settle, detail)}
 }
 
 // offersHistoryTool reports that the session's tools include the

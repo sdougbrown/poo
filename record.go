@@ -443,6 +443,9 @@ type TurnHookRecord struct {
 	// interrupted path, so a crash between them keeps the fact on the
 	// started record.
 	Interrupted bool `json:"interrupted,omitempty"`
+	// Reason is the settle reason a before_settle hook runs for. It is
+	// absent on after_turn records and on logs written before the field.
+	Reason Reason `json:"reason,omitempty"`
 }
 
 // FeedSubscribedRecord records that a feed instance subscribed.

@@ -138,6 +138,8 @@ const (
 	ReasonEndTurn = poo.ReasonEndTurn
 	// ReasonOutputTruncated matches a settle the output limit ended.
 	ReasonOutputTruncated = poo.ReasonOutputTruncated
+	// ReasonRefusal matches a settle the provider declined.
+	ReasonRefusal = poo.ReasonRefusal
 )
 
 // The question kinds a step may ask.
@@ -217,9 +219,9 @@ type Match struct {
 	MinTurn *int `json:"min_turn,omitempty"`
 	// Interrupted matches a turn that was interrupted. after_turn only.
 	Interrupted *bool `json:"interrupted,omitempty"`
-	// Reason is the settle reason this point matches, one of the two
-	// reasons a run stops naturally: ReasonEndTurn or
-	// ReasonOutputTruncated. before_settle only.
+	// Reason is the settle reason this point matches: ReasonEndTurn,
+	// ReasonOutputTruncated or ReasonRefusal. An empty value matches any
+	// of them. before_settle only.
 	Reason poo.Reason `json:"reason,omitempty"`
 }
 

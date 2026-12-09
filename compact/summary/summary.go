@@ -163,6 +163,9 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 	if reply.Finish == poo.FinishLength {
 		return poo.Compaction{}, errors.New("summary: the summary hit the output limit and is incomplete")
 	}
+	if reply.Finish == poo.FinishRefusal {
+		return poo.Compaction{}, errors.New("summary: the provider refused the summarization request")
+	}
 	if len(reply.Message.ToolCalls()) > 0 {
 		return poo.Compaction{}, errors.New("summary: the summarization request called a tool")
 	}

@@ -51,6 +51,7 @@ Every settled run records a closed, typed `Reason` (defined in `reason.go`). `po
 | `13` | `context_exhausted` | Context window filled and could not be compacted further. |
 | `14` | `budget_exhausted` | Run exhausted `limits.max_tokens_per_run` or `limits.max_duration_s`. |
 | `15` | `invalid_turns` | Model produced unusable turns (for example, unparseable or missing tool calls) for the maximum consecutive turns allowed. |
+| `16` | `refusal` | The provider declined the request instead of answering it. The run did not produce an answer, and the same prompt is not retried unless a `BeforeSettle` hook continues the run. |
 | `20` | `provider_error` | Provider request failed and could not be retried, or the retry budget was spent. |
 | `21` | `tool_fatal` | A tool returned a fatal error (`ErrFatal`), indicating an unusable environment. |
 | `22` | `hook_error` | An executable hook failed or missed its deadline. |
@@ -64,7 +65,7 @@ The first `SIGINT` or `SIGTERM` cancels the active run so it can settle cleanly 
 
 ### Precedence and Multi-Run Exit Codes
 
-- **Arbitration order:** When multiple settle candidates occur on the same turn, higher-severity reasons win. `cancelled` beats all other reasons, followed by failures (`store_error`, `hook_error`, `tool_fatal`, `provider_limit`/`provider_error`), then limits (`context_exhausted`, `hook_continue_limit`, `max_turns`, `budget_exhausted`, `invalid_turns`), and finally natural stops (`finished`, `stop_requested`, `output_truncated`, `end_turn`).
+- **Arbitration order:** When multiple settle candidates occur on the same turn, higher-severity reasons win. `cancelled` beats all other reasons, followed by failures (`store_error`, `hook_error`, `tool_fatal`, `provider_limit`/`provider_error`), then limits and refusals (`context_exhausted`, `hook_continue_limit`, `max_turns`, `budget_exhausted`, `invalid_turns`, `refusal`), and finally natural stops (`finished`, `stop_requested`, `output_truncated`, `end_turn`).
 - **Background job wakes:** When `poo run` waits for background jobs (unless `--no-wait-jobs` is set), job completions can wake follow-up runs within the same session. `poo run` combines exit codes across all settled runs so the **first non-zero exit code wins**; exit `0` requires every settled run to succeed.
 
 ## `poo daemon` Exit Codes

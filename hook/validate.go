@@ -299,7 +299,7 @@ func checkMatcherValues(name string, spec Spec) error {
 			Message: fmt.Sprintf("%q is not one of %s", match.Class, joinWords(classes)),
 		}
 	}
-	reasons := []poo.Reason{ReasonEndTurn, ReasonOutputTruncated}
+	reasons := []poo.Reason{ReasonEndTurn, ReasonOutputTruncated, ReasonRefusal}
 	if match.Reason != "" && !slices.Contains(reasons, match.Reason) {
 		return &Error{
 			Hook:    name,

@@ -64,8 +64,8 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 
 `context.strategy: mine` reconstructs the covered turns into a task-shaped working context using two requests:
 
-1. **Pointer pass (fork):** Re-sends the last main request on `roles.chat` and asks what the replacement must preserve (turns, file paths, error strings, open threads). The pass is best-effort: if the fork fails, is truncated, or returns a tool call, `mine` proceeds without pointers because the transcript still holds everything.
-2. **Mining pass (ask):** Sends the covered transcript, any prior replacement, and the fork's pointers to `roles.compaction` (or `roles.chat` if unset). Tool results are capped and reasoning blocks are stripped. A truncated reply or tool call is rejected rather than installed.
+1. **Pointer pass (fork):** Re-sends the last main request on `roles.chat` and asks what the replacement must preserve (turns, file paths, error strings, open threads). The pass is best-effort: if the fork fails, is truncated, is refused, or returns a tool call, `mine` proceeds without pointers. The transcript still holds everything.
+2. **Mining pass (ask):** Sends the covered transcript, any prior replacement, and the fork's pointers to `roles.compaction` (or `roles.chat` if unset). Tool results are capped and reasoning blocks are stripped. A truncated, refused, or tool-calling reply is rejected rather than installed.
 
 The replacement includes the marker line, the reconstruction, a list of read/modified files, and a retention pointer naming the session and replaced turns.
 
@@ -94,7 +94,7 @@ context:
 2. **Extraction:** Runs each query as a literal search (`regexp.QuoteMeta`) over the store's retained history, deduplicating matches up to `snippet_budget` bytes (cut cleanly on UTF-8 rune boundaries).
 3. **Compose pass (ask):** Sends only the orientation seed (the last three non-empty user messages), extracted snippets, notes, and any prior replacement to `roles.compaction`. Because the full transcript is never sent, the compaction model's window bounds only the compose request, not the session's total size.
 
-**Fallback to `mine`:** If the compose request fails, hits `max_tokens`, returns a tool call, or returns empty text, `pointer` falls back to `mine` with the same `ratio`, `keep_recent_tokens`, `max_tokens`, and `pointer_max_tokens`. If `escalate_after` is set to a positive integer `N`, once the session has run `N` compactions, all subsequent compactions delegate directly to the full-span `mine` fallback.
+**Fallback to `mine`:** If the compose request fails, hits `max_tokens`, is refused, returns a tool call, or returns empty text, `pointer` falls back to `mine` with the same `ratio`, `keep_recent_tokens`, `max_tokens`, and `pointer_max_tokens`. If `escalate_after` is set to a positive integer `N`, once the session has run `N` compactions, all subsequent compactions delegate directly to the full-span `mine` fallback.
 
 ```yaml
 context:
@@ -138,7 +138,7 @@ context:
 
 ### `handoff`
 
-`context.strategy: handoff` refuses to compact in-place. When triggered, it forks the last main request on `roles.chat` and asks the model for a handoff note. It then ends the run with `context_exhausted`, carrying that note in the settle detail. A truncated or empty reply is rejected. The caller can then seed a fresh session with the handoff note.
+`context.strategy: handoff` refuses to compact in-place. When triggered, it forks the last main request on `roles.chat` and asks the model for a handoff note. It then ends the run with `context_exhausted`, carrying that note in the settle detail. A truncated, refused, or empty reply is rejected. The caller can then seed a fresh session with the handoff note.
 
 ```yaml
 context:

@@ -107,9 +107,9 @@ func (t *Transport) compactionBody(in poo.NativeCompaction) ([]byte, error) {
 // The stream's events are not the answer: the items the window installs
 // arrive whole in the terminal event, or in an item event before it. Reading
 // them through is what releases the response, and a stream that failed carries
-// its failure out. A response the endpoint cut at its output limit is refused
-// the same way. The state it carries is the part the endpoint reached, not the
-// compacted view.
+// its failure out. A response the endpoint cut at its output limit or declined
+// is refused the same way. The state it carries is the part the endpoint
+// reached, or withheld, not the compacted view.
 func drainCompaction(reader *responses.Reader) error {
 	for {
 		ev, err := reader.Next()
@@ -119,10 +119,19 @@ func drainCompaction(reader *responses.Reader) error {
 			}
 			return err
 		}
-		if ev.Kind == "finish" && ev.FinishReason == poo.FinishLength {
+		if ev.Kind != "finish" {
+			continue
+		}
+		switch ev.FinishReason {
+		case poo.FinishLength:
 			return &poo.ProviderError{
 				Kind:    poo.ProviderKindServer,
 				Message: "the compaction response stopped on its output limit, so the state it carries is short",
+			}
+		case poo.FinishRefusal:
+			return &poo.ProviderError{
+				Kind:    poo.ProviderKindInvalidRequest,
+				Message: "the compaction response was refused, so the state it carries is withheld",
 			}
 		}
 	}

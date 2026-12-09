@@ -94,7 +94,7 @@ Hooks declare inline under `hooks`, or in separate files named by `hooks_files`.
 | `before_tool` | `tool`, `class`, `command_prefix`, `command_contains` | `allow`, `deny` (message), `short_circuit` (message) | `Allow()` | `Deny(fail_closed_message)` | run fails |
 | `after_tool` | `tool`, `class`, `command_prefix`, `command_contains`, `is_error` | `keep`, `annotate` (message), `replace` (message), `redact` | `Keep()` | refused | run fails, or the job fails |
 | `after_turn` | `min_turn`, `interrupted` | `pass`, `append` (message), `stop` (message) | `TurnDecision{}` | `StopTurn(fail_closed_message)` | run fails |
-| `before_settle` | `reason` (`end_turn`, `output_truncated`), `min_turn` | `accept`, `continue` (message), `stop` (message) | `Accept()` | `StopSettle(fail_closed_message)` | run fails |
+| `before_settle` | `reason` (`end_turn`, `output_truncated`, `refusal`), `min_turn` | `accept`, `continue` (message), `stop` (message) | `Accept()` | `StopSettle(fail_closed_message)` | run fails |
 
 A point refuses a matcher field or a decision it does not own. `before_run` and `after_tool` have no blocking decision, so `fail_closed` there is a spec error, not a silent `fail_open`.
 

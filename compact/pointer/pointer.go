@@ -272,6 +272,10 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 			// Both passes failed: the record says so, the way the mine
 			// strategy's does, instead of a side that looks successful.
 			fork.Error = err.Error()
+		} else if reply.Finish == poo.FinishRefusal {
+			// The provider declined the pointer pass. The reply is not
+			// pointers, so the compose ask runs without them.
+			fork.Error = "the provider refused the pointer pass"
 		} else {
 			fork.Truncated = reply.Finish == poo.FinishLength
 			fork.ToolCall = len(reply.Message.ToolCalls()) > 0
@@ -297,7 +301,7 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 	reply, err := in.Ask(ctx, request, c.maxTokens)
 	// A reconstruction the output limit cut short is not a context: the
 	// full-span strategy takes the run from here.
-	if err == nil && (reply.Finish == poo.FinishLength || len(reply.Message.ToolCalls()) > 0) {
+	if err == nil && (reply.Finish == poo.FinishLength || reply.Finish == poo.FinishRefusal || len(reply.Message.ToolCalls()) > 0) {
 		err = errors.New("pointer: the reconstruction did not complete")
 	}
 	if err != nil {
@@ -422,7 +426,7 @@ func (c *Compactor) reform(ctx context.Context, in poo.CompactionEnv, malformed 
 		return nil, strings.TrimSpace(malformed)
 	}
 	reply, err := in.Ask(ctx, reformRequest(malformed), c.forkNeed(in.Budget))
-	if err != nil || len(reply.Message.ToolCalls()) > 0 {
+	if err != nil || reply.Finish == poo.FinishRefusal || len(reply.Message.ToolCalls()) > 0 {
 		return nil, strings.TrimSpace(malformed)
 	}
 	queries, notes, parsed := parsePointers(reply.Message.Text())

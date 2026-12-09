@@ -124,6 +124,9 @@ const (
 	FinishLength FinishReason = "length"
 	// FinishToolCalls means the model asked for tool calls.
 	FinishToolCalls FinishReason = "tool_calls"
+	// FinishRefusal means the provider declined the request instead of
+	// answering it. It is not a natural stop: the run did not do the work.
+	FinishRefusal FinishReason = "refusal"
 )
 
 // StreamReader is the read side of a provider response.
