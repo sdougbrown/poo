@@ -22,6 +22,11 @@ import (
 // everything it renders from the result.
 type State struct {
 	protocol.LiveState
+	// Roles are the model roles the session answers with. The snapshot's
+	// model row names the chat model alone, so the decider and compaction
+	// roles read what the session's open and the configure answers named —
+	// the same facts the repl keeps beside its state.
+	Roles protocol.ModelRoles `json:"roles,omitempty"`
 	// Git is the repository state of the session's working directory — the
 	// snapshot's session.working_dir — and nil when the client has no
 	// repository to report.

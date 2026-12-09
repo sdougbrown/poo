@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -17,8 +18,14 @@ const paletteRows = 10
 // person typed to filter it, which entry is selected, and why the last entry
 // the person tried did not run.
 type paletteOverlay struct {
-	open     bool
-	models   bool
+	open   bool
+	models bool
+	// roles is the roles-listing mode: the palette lists the roles the
+	// session holds, and picking one moves to the role's own mode.
+	// role, when set, is the role being moved, and the palette lists the
+	// models that can take it.
+	roles    bool
+	role     string
 	filter   string
 	selected int
 	notice   string
@@ -35,6 +42,7 @@ var localCommands = []protocol.PaletteEntry{
 
 var builtinCommands = []protocol.PaletteEntry{
 	{ID: "model.select", Title: "Switch the chat model", Intent: "model.select"},
+	{ID: "roles.move", Title: "Move a model role", Intent: "roles.move"},
 	{ID: "run.background", Title: "Move the call to the background", Intent: "run.background"},
 }
 
@@ -42,6 +50,10 @@ var builtinCommands = []protocol.PaletteEntry{
 func (m *model) paletteEntries() []protocol.PaletteEntry {
 	var entries []protocol.PaletteEntry
 	switch {
+	case m.palette.role != "":
+		entries = m.roleModelEntries(m.palette.role)
+	case m.palette.roles:
+		entries = m.roleEntries()
 	case m.palette.models:
 		entries = m.modelEntries()
 	case m.host:
@@ -68,6 +80,11 @@ func (m *model) entryEnabled(entry protocol.PaletteEntry) (bool, string) {
 		return true, ""
 	case isProtected(entry.Intent):
 		return false, "a permission ask is answered from its own prompt"
+	case entry.Intent == "roles.move":
+		// The move rides session/configure like a chat-model switch, and
+		// the picker checks the catalog itself, so the base table's one
+		// rule answers for it.
+		return m.enabled("model.select")
 	}
 	return m.enabled(entry.Intent)
 }
@@ -116,6 +133,23 @@ func (m *model) activate(entry protocol.PaletteEntry) tea.Cmd {
 	if !m.host && entry.ID == "model.select" && len(entry.Args) == 0 {
 		return m.chooseModel("")
 	}
+	if !m.host && strings.HasPrefix(entry.ID, "roles.move") {
+		// The listing's rows carry no model: picking one opens that
+		// role's own mode. A row with a model names the move, and the
+		// role's mode reached it from the listing, so the ID's own role
+		// keeps the two apart.
+		var args struct {
+			Role  string `json:"role"`
+			Model string `json:"model"`
+		}
+		if len(entry.Args) > 0 {
+			_ = json.Unmarshal(entry.Args, &args)
+		}
+		if args.Role == "" {
+			return m.rolesListing()
+		}
+		return m.chooseRole(args.Role, args.Model)
+	}
 	return m.send(entry.Intent, entry.Args)
 }
 
@@ -124,8 +158,13 @@ func (m *model) activate(entry protocol.PaletteEntry) tea.Cmd {
 func (m *model) paletteLines() []protocol.Line {
 	entries := m.paletteEntries()
 	heading := " commands — type to filter, enter runs, esc closes "
-	if m.palette.models {
+	switch {
+	case m.palette.models:
 		heading = " models — type to filter, enter selects, esc closes "
+	case m.palette.role != "":
+		heading = " " + m.palette.role + " — type to filter, enter selects, esc closes "
+	case m.palette.roles:
+		heading = " roles — enter picks a role to move, esc closes "
 	}
 	lines := []protocol.Line{
 		overlayHeading(heading),

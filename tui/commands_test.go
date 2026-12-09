@@ -47,6 +47,84 @@ func TestSlashModelSelectsAChatModelFromThePicker(t *testing.T) {
 	}
 }
 
+// TestAPaletteEntryOpensTheRolesPicker covers the roles picker's door: the
+// palette lists the move, and choosing it lists the roles the session holds
+// with the model each answers to now.
+func TestAPaletteEntryOpensTheRolesPicker(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1"), chat: "gemma4", models: []protocol.ModelInfo{
+		{Name: "gemma4", Ops: []string{"chat"}},
+	}}
+	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model"}
+	m, _ := openTestModel(t, server, nil)
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	if frame := screenText(m); !strings.Contains(frame, "Move a model role") {
+		t.Fatalf("the palette does not offer the role move:\n%s", frame)
+	}
+	press(t, m, "enter") // opening the roles listing sends nothing
+	frame := screenText(m)
+	if !strings.Contains(frame, "chat → gemma4") || !strings.Contains(frame, "decider → decider-model") {
+		t.Fatalf("the roles picker does not list the roles:\n%s", frame)
+	}
+}
+
+// TestARolesMoveMovesOneRoleOnTheWire covers the picker's pick: the models a
+// role can take read from the catalog's operations, picking one sends one
+// configure with that role's field alone, and the transcript says the move.
+func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1"), chat: "gemma4", models: []protocol.ModelInfo{
+		{Name: "gemma4", Ops: []string{"chat"}},
+		{Name: "decider-model", Ops: []string{"chat", "systemone"}},
+		{Name: "other-decider", Ops: []string{"chat", "decisions"}},
+		{Name: "chat-only", Ops: []string{"chat"}},
+	}}
+	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model"}
+	m, _ := openTestModel(t, server, nil)
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	press(t, m, "enter") // the listing opens, sending nothing
+
+	// The role's own mode lists the models that can take it, minus the one
+	// it answers to now — a move to what it already is changes nothing.
+	typeText(t, m, "decider")
+	press(t, m, "enter")
+	frame := screenText(m)
+	if !strings.Contains(frame, "other-decider") || strings.Contains(frame, "chat-only") || strings.Contains(frame, "decider-model") {
+		t.Fatalf("the role's picker does not offer only the other eligible models:\n%s", frame)
+	}
+	// The chat-only model is out of the list, so typing its name matches
+	// nothing and enter moves nothing.
+	typeText(t, m, "chat-only")
+	press(t, m, "enter")
+	server.mu.Lock()
+	if got := server.configures; len(got) != 0 {
+		t.Fatalf("a model that cannot serve the role was offered and configured: %+v", got)
+	}
+	server.mu.Unlock()
+
+	press(t, m, "esc")
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	press(t, m, "enter")
+	typeText(t, m, "decider")
+	press(t, m, "enter")
+	typeText(t, m, "other-decider")
+	runCmd(t, m, press(t, m, "enter"))
+	feed(m, m.pullCmd()())
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.configures) != 1 {
+		t.Fatalf("the server got %d configures, want one: %+v", len(server.configures), server.configures)
+	}
+	params := server.configures[0]
+	if params.Models == nil || params.Models.Decider != "other-decider" || params.Models.Chat != "" {
+		t.Errorf("the configure is %+v, want the decider role alone", params.Models)
+	}
+	if got := server.chat; got != "gemma4" {
+		t.Errorf("the chat model moved to %q, want gemma4 kept", got)
+	}
+}
+
 func TestSlashModelsReprobesAndOffersTheNewCatalog(t *testing.T) {
 	server := &fakeServer{t: t, state: baseState("s1"), refreshedModels: []protocol.ModelInfo{{Name: "fresh", Ops: []string{"chat"}}}}
 	m, _ := openTestModel(t, server, nil)

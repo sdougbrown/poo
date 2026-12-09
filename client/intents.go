@@ -31,6 +31,57 @@ func ChatConfigure(sessionID string, state State, model string) (protocol.Config
 	return protocol.ConfigureParams{SessionID: sessionID, Models: &protocol.ModelRoles{Chat: model}}, true
 }
 
+// OpSystemOne and OpDecisions are the catalog operations a decision model
+// serves: the decider role takes a model that serves either.
+const (
+	OpSystemOne = "systemone"
+	OpDecisions = "decisions"
+)
+
+// RoleConfigure builds the session/configure a role move routes, and says
+// whether the model may take the role: the role's current model, which the
+// catalog may have stopped naming, or a catalog entry whose operations
+// serve the role. The role picker and any other surface that moves one
+// role share it, so no two surfaces answer one move differently.
+func RoleConfigure(sessionID string, state State, role, model string) (protocol.ConfigureParams, bool) {
+	changes := &protocol.ModelRoles{}
+	var current string
+	serves := func(entry CatalogEntry, ops ...string) bool {
+		if len(ops) == 0 {
+			return true
+		}
+		for _, op := range ops {
+			if slices.Contains(entry.Ops, op) {
+				return true
+			}
+		}
+		return false
+	}
+	switch role {
+	case "chat":
+		current, changes.Chat = state.Model.Chat, model
+		entry, ok := state.Catalog[model]
+		if model != current && (!ok || !slices.Contains(entry.Ops, OpChat)) {
+			return protocol.ConfigureParams{}, false
+		}
+	case "decider":
+		current, changes.Decider = state.Roles.Decider, model
+		entry, ok := state.Catalog[model]
+		if model != current && (!ok || !serves(entry, OpSystemOne, OpDecisions)) {
+			return protocol.ConfigureParams{}, false
+		}
+	case "compaction":
+		current, changes.Compaction = state.Roles.Compaction, model
+		entry, ok := state.Catalog[model]
+		if model != current && (!ok || !slices.Contains(entry.Ops, OpChat)) {
+			return protocol.ConfigureParams{}, false
+		}
+	default:
+		return protocol.ConfigureParams{}, false
+	}
+	return protocol.ConfigureParams{SessionID: sessionID, Models: changes}, true
+}
+
 // IntentEvaluator judges the base intent table over a state's conditions.
 type IntentEvaluator struct {
 	engine *umpire.Umpire

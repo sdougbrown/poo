@@ -131,6 +131,8 @@ type session struct {
 	theme protocol.Theme
 	// catalog is the models the connection listed once.
 	catalog protocol.ModelsResult
+	// roles are the model roles the session's open answered with.
+	roles protocol.ModelRoles
 	// state is what the client knows about the session: the live state it
 	// pulled, plus the facts only this machine knows.
 	state client.State
@@ -213,6 +215,10 @@ func open(ctx context.Context, opts Options) (*session, error) {
 		sess.close()
 		return nil, err
 	}
+	// The decider and compaction roles have no snapshot row of their own,
+	// so the session answer is where they read from, and the state keeps
+	// them beside the facts only this machine knows.
+	sess.roles = sess.info.Models
 
 	if err := conn.Call(protocol.MethodModelsList, protocol.ModelsParams{}, &sess.catalog); err != nil {
 		sess.close()
@@ -240,7 +246,7 @@ func open(ctx context.Context, opts Options) (*session, error) {
 // host assembles them for the sessions it serves. They come back when the
 // built-in footer shows a branch.
 func (s *session) assemble(state protocol.LiveState) {
-	assembled := client.State{LiveState: state}
+	assembled := client.State{LiveState: state, Roles: s.roles}
 	assembled.ApplyCatalog(s.catalog)
 	s.state = assembled
 }
