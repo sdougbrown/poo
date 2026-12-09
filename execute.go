@@ -47,6 +47,7 @@ type callPlan struct {
 	call ToolCall
 	// index is the call's position in the batch, counting from zero.
 	index int
+	alone bool
 	// complete reports that the call is complete: its arguments parse
 	// as a JSON object and, in a truncated response, it passed Prepare.
 	complete bool
@@ -147,6 +148,9 @@ func (s *Session) executeBatch(run *runState, turn int, calls []ToolCall, trunca
 // parent call's activity. A nested call is a call of the turn, so the
 // turn's summary stays the model's.
 func (s *Session) runBatch(owner *callOwner, turn int, plans []callPlan, parallel bool) {
+	if len(plans) == 1 {
+		plans[0].alone = true
+	}
 	if parallel || s.batchIsParallel(plans) {
 		for i := range plans {
 			if s.runWindingDown(owner) || s.interruptPending(owner) {
@@ -1091,6 +1095,14 @@ func (s *Session) toolEnv(owner *callOwner, turn int, handle string, plan callPl
 	env := s.toolEnvFor(owner.id, handle)
 	if plan.parent == "" {
 		env.Nested = &nestedCaller{session: s, owner: owner, turn: turn, parent: handle}
+		if plan.alone && plan.call.Name == "read" && owner.run != nil {
+			env.Settings.ReadOutputCapChars = s.contextTrimReadCap(env.Settings.ReadOutputCapChars)
+		}
+		if plan.call.Name == ContextTrimToolName && owner.run != nil {
+			env.TrimResult = func(ctx context.Context, target string, keepLines [][2]int) error {
+				return s.trimResult(ctx, owner.run, target, keepLines)
+			}
+		}
 	} else {
 		env.Settings.ObservationCapChars = NestedOutputCapChars
 		env.Settings.ReadOutputCapChars = NestedOutputCapChars
@@ -1339,7 +1351,11 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	}
 
 	// The result goes into the model's view and the turn's summary.
-	msg := ToolResultMessage(callID, tool, text, result.IsError, result.Attachments)
+	observation := text
+	if owner.run != nil && !out.redacted {
+		observation = s.hintContextTrim(text, result)
+	}
+	msg := ToolResultMessage(callID, tool, observation, result.IsError, result.Attachments)
 	msg.Origin = OriginTool
 	s.appendMessages(msg)
 	result.Text = text

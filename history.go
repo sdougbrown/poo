@@ -299,6 +299,36 @@ type History interface {
 	Search(ctx context.Context, pattern string) ([]HistoryMatch, error)
 }
 
+// ResultHistory optionally reads the stored, post-hook body of a tool result.
+type ResultHistory interface {
+	Result(context.Context, string) (text string, found bool, err error)
+}
+
+func (h retainedHistory) Result(ctx context.Context, handle string) (string, bool, error) {
+	for _, item := range h.items {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		if item.Type != HistoryToolResult || item.Handle != handle {
+			continue
+		}
+		header := HandleLine(handle, item.Tool)
+		if item.Text == header {
+			return "", true, nil
+		}
+		return strings.TrimPrefix(item.Text, header+"\n"), true, nil
+	}
+	return "", false, nil
+}
+
+func (l lazyHistory) Result(ctx context.Context, handle string) (string, bool, error) {
+	records, err := l.reader.ReadRecords(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	return (retainedHistory{items: historyItems(records)}).Result(ctx, handle)
+}
+
 // HistoryMatch is one line a history search matched.
 type HistoryMatch struct {
 	// Turn is the turn the line belongs to.

@@ -19,7 +19,8 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `outline` | `read_only` | `path` | No | List declarations and source line ranges in source files |
 | `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
-| `history` | `read_only` | `pattern` | No | Read or search retained session turns |
+| `history` | `read_only` | `pattern` | No | Read or search retained turns and recall results by handle |
+| `context_trim` | `side_effecting` | `handle` | No | Trim a result from the previous model turn |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
 | `jobs` | `read_only` | — | No | List running jobs, held results, and feeds |
 | `cancel_job` | `read_only` | — | No | Stop a running job or feed |
@@ -65,7 +66,8 @@ Reads text files by line range, or returns image and audio files as native model
 **Text behavior:**
 
 - Lines longer than `2000` characters are truncated so minified files cannot flood context.
-- Output is capped at `min(70000, floor(0.10 × context_limit × 3.5))` characters.
+- Output is normally capped at `min(70000, floor(0.10 × context_limit × 3.5))` characters.
+- With `context_trim` enabled, a standalone foreground read can use up to a quarter of the prompt limit, capped at 250,000 characters. The larger allowance applies only if the next request has enough estimated room.
 - Prefixes output with `[<path> · lines <first>–<last> of <total>]` (and `· capped` when truncated).
 - Non-media binary files (containing a NUL byte in the first 8 KiB) are refused with a hint to use `grep` or a command.
 
@@ -234,6 +236,17 @@ Reads or searches turns retained in the session's store, including turns that [c
 
 - `turn` (integer): 1-indexed turn number to read whole (truncated to the observation cap).
 - `pattern` (string): RE2 regular expression to search across retained turns (up to `250` matches, `2000` characters per line, capped at the observation cap).
+- `handle` (string): Read the stored text for a result. Optionally pass `lines: [first, last]` to read an inclusive range, counting from one in the result body.
+
+## `context_trim`
+
+Enable this experimental tool with `tools.context_trim: true` in settings. It requires a session record store. It runs only as a direct foreground call and follows the session's permission rules.
+
+When the tool is enabled, foreground text results of at least 2,000 estimated tokens carry a hint. It shows how many tokens the result adds to subsequent requests and asks the model to retain what it needs. The hint appears on the handle line, outside the numbered body. It does not trigger a trim.
+
+Pass `{"handle":"r12","keep_lines":[[84,109]]}` to keep those lines in the next model request. Omit `keep_lines` to keep only a marker. Ranges are inclusive and count from one, excluding the result header.
+
+The tool accepts visible text-only results from the previous model turn in the same run. The session stores a [compaction record](/capabilities/compaction) without changing the original result. Use `history` with the result handle to recall omitted text. The next request can lose cache reuse from the edited result onward. Eval replay does not support sessions that contain model-directed trims.
 
 ## `finish`
 

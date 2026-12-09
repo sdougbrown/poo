@@ -99,6 +99,7 @@ type SettingsFields struct {
 	ToolsCodemodeOutputCapChars     *float64 "json:\"tools.codemode.output_cap_chars,omitempty\""
 	ToolsCodemodeScriptMaxBytes     *float64 "json:\"tools.codemode.script_max_bytes,omitempty\""
 	ToolsCodemodeTimeoutS           *float64 "json:\"tools.codemode.timeout_s,omitempty\""
+	ToolsContextTrim                *bool    "json:\"tools.context_trim,omitempty\""
 	ToolsDisabled                   []string "json:\"tools.disabled,omitempty\""
 	ToolsEditAskOutsideWorkingDir   *bool    "json:\"tools.edit.ask_outside_working_dir,omitempty\""
 	ToolsEditRestrictToWorkingDir   *bool    "json:\"tools.edit.restrict_to_working_dir,omitempty\""
@@ -218,6 +219,7 @@ type SettingsAvailability struct {
 	ToolsCodemodeOutputCapChars     FieldStatus
 	ToolsCodemodeScriptMaxBytes     FieldStatus
 	ToolsCodemodeTimeoutS           FieldStatus
+	ToolsContextTrim                FieldStatus
 	ToolsDisabled                   FieldStatus
 	ToolsEditAskOutsideWorkingDir   FieldStatus
 	ToolsEditRestrictToWorkingDir   FieldStatus
@@ -459,6 +461,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ToolsCodemodeScriptMaxBytesSatisfied := f.ToolsCodemodeScriptMaxBytes != nil
 	ToolsCodemodeTimeoutSEnabled := true
 	ToolsCodemodeTimeoutSSatisfied := f.ToolsCodemodeTimeoutS != nil
+	ToolsContextTrimEnabled := true
+	ToolsContextTrimSatisfied := f.ToolsContextTrim != nil
 	ToolsDisabledEnabled := true
 	ToolsDisabledSatisfied := len(f.ToolsDisabled) > 0
 	ToolsEditAskOutsideWorkingDirEnabled := true
@@ -2781,6 +2785,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ToolsContextTrim: FieldStatus{
+			Required:  ToolsContextTrimEnabled && false,
+			Enabled:   ToolsContextTrimEnabled,
+			Satisfied: ToolsContextTrimSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		ToolsDisabled: FieldStatus{
 			Required:  ToolsDisabledEnabled && false,
 			Enabled:   ToolsDisabledEnabled,
@@ -3417,6 +3443,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.ToolsCodemodeScriptMaxBytes != nil
 	case "ToolsCodemodeTimeoutS":
 		return f.ToolsCodemodeTimeoutS != nil
+	case "ToolsContextTrim":
+		return f.ToolsContextTrim != nil
 	case "ToolsDisabled":
 		return len(f.ToolsDisabled) > 0
 	case "ToolsEditAskOutsideWorkingDir":
@@ -4226,6 +4254,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ToolsCodemodeTimeoutS", "tools.codemode.timeout_s":
 		found = true
 		status = avail.ToolsCodemodeTimeoutS
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsContextTrim", "tools.context_trim":
+		found = true
+		status = avail.ToolsContextTrim
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

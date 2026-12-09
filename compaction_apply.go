@@ -249,10 +249,9 @@ func (s *Session) commitCompactionView(run *runState, view compactionView, rec *
 		s.results[handle] = result
 	}
 	s.est.rebase(view.history)
-	// The next usage report is the first after this compaction, so it
-	// reports what the new view cost the endpoint.
+	// The native guard measures automatic compaction, not tool-directed trims.
 	s.compactedInput = 0
-	s.compactedReportPending = true
+	s.compactedReportPending = rec != nil && rec.Strategy != ContextTrimToolName
 	tx := s.liveTxLocked()
 	s.stageCompactionLocked(tx, rec)
 	if rec != nil {

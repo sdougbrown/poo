@@ -129,6 +129,9 @@ type ToolEnv struct {
 	// history tool reads what a compaction retained: the store keeps
 	// every original record, and the history is the read side of it.
 	History History
+	// TrimResult projects selected body lines into the next request. It is
+	// available only to a foreground context_trim call.
+	TrimResult func(ctx context.Context, handle string, keepLines [][2]int) error
 	// Nested runs nested tool calls, or nil when this call cannot make
 	// one. A call the model made gets the turn's seam, and a background
 	// job's call gets one owned by the job, so its tool keeps calling

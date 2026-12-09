@@ -538,6 +538,8 @@ type Tools struct {
 	Bwrap Bwrap `json:"bwrap,omitempty"`
 	// Env are the child environment's rules.
 	Env ChildEnv `json:"env,omitempty"`
+	// ContextTrim offers the foreground tool for trimming recent results.
+	ContextTrim bool `json:"context_trim,omitempty"`
 	// ProtectedPaths are the globs of the paths the tools must not
 	// touch.
 	ProtectedPaths []string `json:"protected_paths,omitempty"`

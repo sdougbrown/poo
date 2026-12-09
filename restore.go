@@ -735,7 +735,9 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 			// The session's own count reads the records it restored:
 			// a resumed session continues the pacing it had, instead
 			// of another escalate_after rounds before the fallback.
-			s.compactions++
+			if r.Strategy != ContextTrimToolName {
+				s.compactions++
+			}
 		case *RunSettledRecord:
 			if r.Reason == ReasonInterrupted {
 				out.Interrupted = append(out.Interrupted, r.RunID)
@@ -768,6 +770,10 @@ func compactedInputFrom(records []Record) (int, bool) {
 	for i, rec := range records {
 		compaction, ok := rec.(*CompactionRecord)
 		if !ok || compaction.Compaction.End != nil {
+			continue
+		}
+		if compaction.Strategy == ContextTrimToolName {
+			last = -1
 			continue
 		}
 		last = i

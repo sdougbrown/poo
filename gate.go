@@ -291,6 +291,10 @@ func (s *Session) resumeSettleHooks(run *runState, plan *ContinuationPlan) []can
 func (s *Session) offersHistoryTool() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.offersHistoryToolLocked()
+}
+
+func (s *Session) offersHistoryToolLocked() bool {
 	_, offered := s.opts.Tools["history"]
 	_, canRead := s.opts.Sink.(RecordReader)
 	return offered && canRead

@@ -225,6 +225,11 @@ func Replay(path string, opts ReplayOptions) (*ReplayResult, error) {
 	// The recording's compactions are applied as they were recorded,
 	// and the strategy that made them is never run.
 	compactions := recordedCompactions(log)
+	for _, c := range compactions {
+		if c.compaction.Strategy == poo.ContextTrimToolName {
+			return nil, fmt.Errorf("eval: replaying %s: model-directed context trims are not supported", path)
+		}
+	}
 
 	session, err := poo.New(poo.Options{
 		Transport: transport,
