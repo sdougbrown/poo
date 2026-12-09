@@ -108,7 +108,7 @@ Applies a multi-file patch document as one all-or-nothing change.
 
 **Arguments:**
 
-- `patch` (string, required): The patch document. It holds `*** Update File:`, `*** Add File:` and `*** Delete File:` sections; each hunk is anchored on lines the file must hold, written with a leading space for context, `-` for removed lines, `+` for added lines.
+- `patch` (string, required): The document to apply. It holds `*** Update File:`, `*** Add File:` and `*** Delete File:` sections; each hunk is anchored on lines the file must hold, written with a leading space for context, `-` for removed lines, `+` for added lines.
 
 **Safety guarantees:**
 

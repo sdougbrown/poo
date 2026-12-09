@@ -101,7 +101,7 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 	return key
 }
 
-// EvidenceArguments returns the arguments a decision model may see.
+// EvidenceArguments returns the arguments a decision model can see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
 		Patch string `json:"patch"`
@@ -237,11 +237,11 @@ func Parse(text string) ([]section, error) {
 // parseHunk reads one hunk's lines and returns the hunk and the index
 // of the first line past it.
 //
-// The @@ marker may carry the hunk's first context line inline, the
+// The @@ marker can carry the hunk's first context line inline, the
 // way the common emitters write it: that line anchors the hunk and
 // stays in the file, so it joins both sides.
 func parseHunk(lines []string, i int) (hunk, int, error) {
-	// The @@ marker may carry the hunk's first context line inline, the
+	// The @@ marker can carry the hunk's first context line inline, the
 	// way the common emitters write it: that line anchors the hunk and
 	// stays in the file, so it joins both sides. The bare marker only
 	// opens the hunk, and the body starts at the next line.
