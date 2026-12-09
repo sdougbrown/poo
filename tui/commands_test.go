@@ -77,6 +77,7 @@ func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
 		{Name: "decider-model", Ops: []string{"chat", "systemone"}},
 		{Name: "other-decider", Ops: []string{"chat", "decisions"}},
 		{Name: "chat-only", Ops: []string{"chat"}},
+		{Name: "refused-model", Ops: []string{"chat", "systemone"}},
 	}}
 	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model"}
 	m, _ := openTestModel(t, server, nil)
@@ -110,18 +111,48 @@ func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
 	press(t, m, "enter")
 	typeText(t, m, "other-decider")
 	runCmd(t, m, press(t, m, "enter"))
-	feed(m, m.pullCmd()())
 	server.mu.Lock()
-	defer server.mu.Unlock()
 	if len(server.configures) != 1 {
 		t.Fatalf("the server got %d configures, want one: %+v", len(server.configures), server.configures)
 	}
 	params := server.configures[0]
+	server.mu.Unlock()
 	if params.Models == nil || params.Models.Decider != "other-decider" || params.Models.Chat != "" {
 		t.Errorf("the configure is %+v, want the decider role alone", params.Models)
 	}
 	if got := server.chat; got != "gemma4" {
 		t.Errorf("the chat model moved to %q, want gemma4 kept", got)
+	}
+	// The answer reads back client-side: the roles the state holds are
+	// the ones the wire answered with, and the transcript says the move.
+	if got := m.state.Roles.Decider; got != "other-decider" {
+		t.Errorf("the state holds decider → %q, want other-decider", got)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "decider → other-decider") {
+		t.Errorf("the transcript does not say the move:\n%s", frame)
+	}
+
+	// A decider move the wire refuses fails the move: the state keeps the
+	// model it had, and the transcript says why. The fake refuses a move
+	// to refused-model the way a server that cannot build the decider
+	// would.
+	server.refuseDecider = "refused-model"
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	press(t, m, "enter")
+	typeText(t, m, "decider")
+	press(t, m, "enter")
+	typeText(t, m, "refused") // filters to refused-model, the only match
+	runCmd(t, m, press(t, m, "enter"))
+	// The refusal is a transcript line, and the terminal's wrap can split
+	// the sentence across rows, so the joined lines carry it whole.
+	lines := m.transcript.lines(m.width)
+	refused := strings.Contains(strings.Join(lines, ""), "does not serve")
+	if !refused {
+		t.Errorf("the refused decider move does not say why:\n%s", screenText(m))
+	}
+	if got := m.state.Roles.Decider; got != "other-decider" {
+		t.Errorf("the refused move moved the role to %q, want other-decider kept", got)
 	}
 }
 

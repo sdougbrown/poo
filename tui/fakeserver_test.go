@@ -36,6 +36,10 @@ type fakeServer struct {
 	// what a configure's answer echoes. A test sets it before pipeUp; a
 	// nil roles answers with the chat model alone.
 	roles *protocol.ModelRoles
+	// refuseDecider names a model a configure may not move the decider
+	// role to: the server refuses the configure with the decision-op
+	// failure, the way one that cannot build the decider would.
+	refuseDecider string
 	// skills are the skills create answers with.
 	skills []protocol.SkillInfo
 	// models is the catalog the server lists.
@@ -404,7 +408,7 @@ func (s *fakeServer) line(line string) {
 				}
 				break
 			}
-			if !servesDecision {
+			if !servesDecision || params.Models.Decider == s.refuseDecider {
 				s.mu.Unlock()
 				s.fail(request.ID, "invalid_params", "the model \""+params.Models.Decider+"\" does not serve a decision operation")
 				return
