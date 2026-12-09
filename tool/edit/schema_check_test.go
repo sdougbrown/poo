@@ -38,7 +38,9 @@ func TestBatchArgsPassTheCompiledSchema(t *testing.T) {
 			t.Fatalf("%s: bad test JSON: %v", name, err)
 		}
 		issues := compiled.Validate(value)
-		if name == "batch" || name == "batch+all" || name == "single" {
+		// The schema cannot express exclusive-or, so a call that mixes
+		// the singular fields with edits passes here; Prepare refuses it.
+		if name == "batch" || name == "batch+all" || name == "single" || name == "one item" || name == "mixed" {
 			if len(issues) != 0 {
 				t.Errorf("%s: unexpected issues %v", name, issues)
 			}

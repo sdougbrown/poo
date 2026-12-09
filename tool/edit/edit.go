@@ -41,8 +41,8 @@ func (t *Tool) Spec() poo.ToolSpec {
     "replace_all": {"type": "boolean", "description": "Replace every occurrence instead of exactly one."},
     "edits": {
       "type": "array",
-      "minItems": 2,
-      "description": "Batch several replacements to the file path names. Each runs in order on the result of the one before it, and the file is written once when all of them match. Use it instead of several edit calls to one file.",
+      "minItems": 1,
+      "description": "Batch replacements to the file path names. Each runs in order on the result of the one before it, and the file is written once when all of them match. Use it instead of several edit calls to one file.",
       "items": {
         "type": "object",
         "properties": {
