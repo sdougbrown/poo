@@ -2,9 +2,11 @@ package client
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -76,5 +78,33 @@ func TestReasoningReadsTheCatalogTheAvailabilityReads(t *testing.T) {
 	}
 	if got := params.(protocol.ConfigureParams).Reasoning; got != "high" {
 		t.Errorf("reasoning.cycle climbed to %q, want high", got)
+	}
+}
+
+// TestRoleOpsReadsTheCatalog pins the client's role→operations map to the
+// catalog's own table: a role the catalog serves with different
+// operations than the client's map names would make the pickers offer or
+// hide models against a different contract than the server judges by.
+// The catalog import is test-only, which the dependency rules leave
+// free; the client's non-test code stays free of the catalog.
+func TestRoleOpsReadsTheCatalog(t *testing.T) {
+	for role, ops := range RoleOps {
+		catalogOps := catalog.OpsForRole(catalog.Role(role))
+		if len(catalogOps) == 0 {
+			t.Errorf("the client's RoleOps names the role %q, which the catalog does not serve", role)
+			continue
+		}
+		names := make([]string, len(catalogOps))
+		for i, op := range catalogOps {
+			names[i] = string(op)
+		}
+		if !slices.Equal(ops, names) {
+			t.Errorf("the client's ops for %q are %v, want the catalog's %v", role, ops, names)
+		}
+	}
+	for _, role := range []catalog.Role{catalog.RoleChat, catalog.RoleDecider} {
+		if RoleOps[string(role)] == nil {
+			t.Errorf("the client's RoleOps misses the role %q, which the surfaces list", role)
+		}
 	}
 }
