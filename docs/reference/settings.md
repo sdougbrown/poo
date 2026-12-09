@@ -345,6 +345,8 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.edit.ask_outside_working_dir` | `bool` | `false` | Route `edit` targets outside the working directory through the permission asker. |
 | `tools.write.restrict_to_working_dir` | `bool` | `false` | Confine `write` to the session's working directory. |
 | `tools.write.ask_outside_working_dir` | `bool` | `false` | Route `write` targets outside the working directory through the permission asker. |
+| `tools.patch.restrict_to_working_dir` | `bool` | `false` | Confine `patch` to the session's working directory. |
+| `tools.patch.ask_outside_working_dir` | `bool` | `false` | Route `patch` targets outside the working directory through the permission asker. |
 | `tools.bash.timeout_s` | `int` | `120` | Per-command wall-clock timeout, in seconds. |
 | `tools.bash.executor` | `string` | `local` | Command executor linked into the binary (e.g., `local`, `bwrap`). |
 | `tools.codemode.engine` | `string` | `quickjs` | Script runtime for `codemode`: `quickjs` or `starlark`. |

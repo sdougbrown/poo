@@ -406,7 +406,9 @@ func (p *Policy) decide(info poo.ToolCallInfo) (Action, poo.AskReason, *poo.Repe
 
 // asksOutside reports whether the call is one the ask-outside tools
 // route through the asker chain: a prepared call whose path argument
-// resolves outside the working directory. The boundary is the call's
+// resolves outside the working directory. A prepared call that lists
+// its own paths (PathLister) is judged on those, not on the path
+// argument. The boundary is the call's
 // working directory, falling back to the build-time one.
 func (p *Policy) asksOutside(info poo.ToolCallInfo) bool {
 	arg, ok := p.askOutside[info.Spec.Name]

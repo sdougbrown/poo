@@ -519,3 +519,20 @@ func TestRollbackRestoresOriginalBytes(t *testing.T) {
 		t.Errorf("c.txt exists after the rollback: %v", err)
 	}
 }
+
+// TestAnAddIntoANewDirectoryCreatesIt covers the add whose parent
+// directory does not exist: the parent is made, the same behavior the
+// write tool has.
+func TestAnAddIntoANewDirectoryCreatesIt(t *testing.T) {
+	dir := t.TempDir()
+	res := call(t, `*** Begin Patch
+*** Add File: deep/nested/new.txt
++created
+`, dir)
+	if res.IsError {
+		t.Fatalf("the patch failed: %s", res.Text)
+	}
+	if got := readFile(t, filepath.Join(dir, "deep/nested/new.txt")); got != "created\n" {
+		t.Errorf("the file holds %q, want the added text", got)
+	}
+}

@@ -437,7 +437,7 @@ The palette's **Toggle experimental drag receive** entry also lets tssh start an
 
 Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL.
 
-A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
+A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments, and so does `Tab`. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
 
 Elsewhere in the draft, type `/` followed by at least two characters of a skill name, such as `/co` for `/code-review`. The popup lists matching skills and their help, not commands. Ordinary prose never opens it.
 
@@ -3772,6 +3772,7 @@ Applies a multi-file patch document as one all-or-nothing change.
 **Arguments:**
 
 - `patch` (string, required): The document to apply. It holds `*** Update File:`, `*** Add File:` and `*** Delete File:` sections; each hunk is anchored on lines the file must hold, written with a leading space for context, `-` for removed lines, `+` for added lines.
+- An `*** Update File:` section can carry `*** Move to: <new path>` to rename the file as part of the update.
 
 **Safety guarantees:**
 
@@ -6260,6 +6261,8 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.edit.ask_outside_working_dir` | `bool` | `false` | Route `edit` targets outside the working directory through the permission asker. |
 | `tools.write.restrict_to_working_dir` | `bool` | `false` | Confine `write` to the session's working directory. |
 | `tools.write.ask_outside_working_dir` | `bool` | `false` | Route `write` targets outside the working directory through the permission asker. |
+| `tools.patch.restrict_to_working_dir` | `bool` | `false` | Confine `patch` to the session's working directory. |
+| `tools.patch.ask_outside_working_dir` | `bool` | `false` | Route `patch` targets outside the working directory through the permission asker. |
 | `tools.bash.timeout_s` | `int` | `120` | Per-command wall-clock timeout, in seconds. |
 | `tools.bash.executor` | `string` | `local` | Command executor linked into the binary (e.g., `local`, `bwrap`). |
 | `tools.codemode.engine` | `string` | `quickjs` | Script runtime for `codemode`: `quickjs` or `starlark`. |

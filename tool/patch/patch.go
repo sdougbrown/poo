@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/sdougbrown/poo"
@@ -464,6 +465,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if exists {
 				return refusal(p, i, fmt.Sprintf("%s already exists", s.path))
 			}
+			// A file added into a directory that does not exist yet is
+			// the common case: the parent is made before staging, the
+			// same behavior the write tool has.
+			if err := os.MkdirAll(filepath.Dir(abs), fileio.DirMode); err != nil {
+				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			}
 			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644, add: true})
 		case "delete":
 			_, mode, exists, err := read(abs)
@@ -513,6 +520,9 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				}
 				if destExists {
 					return refusal(p, i, fmt.Sprintf("the move destination %s exists; a move cannot overwrite a file no hunk matched", s.moveTo))
+				}
+				if err := os.MkdirAll(filepath.Dir(moveAbs), fileio.DirMode); err != nil {
+					return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
 				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode})
 				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true})
