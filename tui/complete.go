@@ -158,7 +158,8 @@ func (m *model) completionSelected(word completionWord, n int) int {
 }
 
 // completionKey handles selection and dismissal in both popup modes.
-// Tab accepts an inline skill; Enter only completes the first word, and
+// Tab accepts the selected name — an inline skill, or the draft's first
+// word at the command popup; Enter only completes the first word, and
 // only when the selection would change it.
 func (m *model) completionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	entries, word := m.completions()
@@ -178,10 +179,9 @@ func (m *model) completionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.editor.complete = completion{start: word.start, dismissed: true}
 		return nil, true
 	case "tab":
-		if word.start == 0 {
+		if !m.editor.completeWord(word, entries[selected].name) {
 			return nil, false
 		}
-		m.editor.completeWord(word, entries[selected].name)
 		m.editor.complete = completion{start: word.start, dismissed: true}
 		return nil, true
 	case "enter":

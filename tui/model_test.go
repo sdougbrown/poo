@@ -290,8 +290,12 @@ func press(t *testing.T, m *model, name string) tea.Cmd {
 	// What a terminal's CSI Z decodes to.
 	case "shift+tab":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
+	case "tab":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyTab})
 	case "up":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyUp})
+	case "backspace":
+		return feed(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
 	case "down":
 		return feed(m, tea.KeyPressMsg{Code: tea.KeyDown})
 	case "left":
