@@ -133,15 +133,26 @@ func TestTabCompletesTheDraftStartPopup(t *testing.T) {
 		t.Fatalf("a partial name with arguments does not offer the skill:\n%s", screenText(m))
 	}
 	press(t, m, "tab")
+	if cmd := press(t, m, "tab"); cmd != nil {
+		t.Fatal("tab completed the draft and sent something")
+	}
 	if got := m.editor.text(); got != "/release-checklist fix the tags" {
-		t.Fatalf("tab completed the draft to %q, want the selected skill with its arguments", got)
+		t.Fatalf("a second tab changed the draft to %q, want it kept", got)
 	}
 	if strings.Contains(screenText(m), "Rewrite the release tags.") {
 		t.Errorf("the popup stayed open past the completion:\n%s", screenText(m))
 	}
+	// The dismissal tab set holds while the draft keeps its word: the
+	// arguments' backspaces reopen nothing.
+	for range len(" fix the tags") {
+		press(t, m, "backspace")
+	}
+	if strings.Contains(screenText(m), "Run the release checklist.") {
+		t.Errorf("backspacing the arguments reopened the popup tab dismissed:\n%s", screenText(m))
+	}
 	runCmd(t, m, press(t, m, "enter"))
-	if got := server.promptsSent(); !slices.Equal(got, []string{"/release-checklist fix the tags"}) {
-		t.Errorf("the completed line prompted %q, want it as completed", got)
+	if got := server.promptsSent(); !slices.Equal(got, []string{"/release-checklist"}) {
+		t.Errorf("the trimmed line prompted %q, want the completed name alone", got)
 	}
 }
 
