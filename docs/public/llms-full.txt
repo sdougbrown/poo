@@ -7921,6 +7921,7 @@ request carries the whole history, which is poo's rule.
 | R8 | `usage.input_tokens`, `usage.output_tokens`, `usage.input_tokens_details.cached_tokens` | `UsageReport` | — (response side) | **yes** |
 | R9 | `max_output_tokens` | `ChatRequest.MaxTokens` | the same | **yes** |
 | R10 | `{"type":"message","role":"assistant","content":[{"type":"refusal","refusal":"…"}]}` — a refusal is a **content part** here, unlike Chat Completions | `Content{kind:text}` | a plain string | **no** — see *Scope decisions* |
+| R11 | `status: "incomplete"` with `incomplete_details.reason: "max_output_tokens"｜"content_filter"` | `FinishReason` (`length`, `refusal`) | — (response side) | **yes** — `max_output_tokens` is the output limit, and `content_filter` is the endpoint's refusal, which reaches the core as `refusal` |
 
 The structural difference from Chat Completions is that a function call and
 its output are **top-level items**, not messages. poo's model keeps a tool

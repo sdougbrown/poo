@@ -606,14 +606,18 @@ func (r *Reader) terminal(ev event) ([]poo.StreamItem, error) {
 		if resp.IncompleteDetails != nil {
 			reason = resp.IncompleteDetails.Reason
 		}
-		if reason != "max_output_tokens" {
+		switch reason {
+		case "max_output_tokens":
+			r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishLength})
+		case "content_filter":
+			r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishRefusal})
+		default:
 			return nil, &poo.ProviderError{
 				Kind:    poo.ProviderKindServer,
 				Code:    reason,
 				Message: "the response is incomplete: " + reason,
 			}
 		}
-		r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishLength})
 	case "failed", "cancelled":
 		return nil, r.responseFailure(ev)
 	default:
