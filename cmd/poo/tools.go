@@ -90,8 +90,8 @@ func linkedTools() map[string]config.ToolFactory {
 		"bash": func(opts config.ToolOptions) poo.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read":  func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"grep":  func(config.ToolOptions) poo.Tool { return grep.New() },
+		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
 		"codegraph": func(opts config.ToolOptions) poo.Tool {
 			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
 		},
