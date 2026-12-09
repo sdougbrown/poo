@@ -27,7 +27,7 @@ Packages are grouped by subsystem:
 
 | Package | Role |
 |---|---|
-| `poo/tool/*` | Opt-in tools: `read`, `edit`, `write`, `grep`, `outline`, `bash`, `cliregistry`, `callmcp`, `codemode`, `fetch`, `finish` |
+| `poo/tool/*` | Opt-in tools: `read`, `edit`, `write`, `grep`, `bash`, `cliregistry`, `callmcp`, `codemode`, `fetch`, `finish` |
 | `poo/exec/bwrap` | Linux bubblewrap sandboxing executor |
 | `poo/codemode/*` | Opt-in codemode engines (`quickjs`, `starlark`) |
 | `poo/profile/*` | Named tool profiles (`code`, `search`, etc.) with default prompt and permission posture |

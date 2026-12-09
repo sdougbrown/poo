@@ -205,8 +205,8 @@ func (l *Locator) Handles(ext string) bool {
 }
 
 // AnsweredExtensions returns the extensions of the servers that
-// produced rows in the last SymbolAnswers call: the set a caller may
-// skip its own walk for. A server that failed or answered nothing
+// answered in the last SymbolAnswers or Outline call: the set a caller
+// may skip its own walk for. A server that failed or answered nothing
 // leaves its extension out, so the caller's fallback stands.
 func (l *Locator) AnsweredExtensions() map[string]bool {
 	l.mu.Lock()

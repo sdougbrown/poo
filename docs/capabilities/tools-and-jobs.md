@@ -16,8 +16,7 @@ description: Reference for poo's built-in tools and background jobs, including f
 | `edit` | `side_effecting` | `path` | No | Exact-string replacement (or file creation) |
 | `write` | `side_effecting` | `path` | No | Create or overwrite a file (refuses directory targets) |
 | `grep` | `read_only` | `pattern` | No | RE2 regex search across a directory tree |
-| `outline` | `read_only` | `path` | No | List declarations and source line ranges in source files |
-| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files; through a configured language server when one claims the file |
+| `codegraph` | `read_only` | `symbol` | No | Find where a symbol is declared, referenced, or called across source files, or outline one file's declarations; through a configured language server when one claims the file |
 | `fetch` | `read_only` | `url` | No | HTTP(S) GET with HTML-to-Markdown conversion |
 | `history` | `read_only` | `pattern` | No | Read or search retained session turns |
 | `finish` | `read_only` | — | No | Opt-in typed JSON result validated by schema |
@@ -131,44 +130,15 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 - Defaults to `250` results, `2000` characters per line, and the session's observation cap.
 - Honors `tools.grep.restrict_to_working_dir` and `tools.grep.ask_outside_working_dir`.
 
-## `outline`
-
-Find which declarations overlap a changed range, then use [`read`](#read) to inspect a declaration's body. The tool lists names, short signatures where available, and inclusive line ranges.
-
-- `path` (string, required): A supported source file inside the working directory.
-- `line` (integer, optional): 1-based start line. Omit it to outline the file.
-- `end_line` (integer, optional): Inclusive end line. Requires `line` and defaults to it.
-- `dialect` (string, optional): `auto` (default), `c`, or `cpp`, for a `.h` file. A value on any other extension is refused.
-
-```json
-{"path": "src/Checkout.tsx", "line": 42, "end_line": 45}
-```
-
-| Language | File names and extensions |
-|---|---|
-| C | `.c` |
-| C or C++ | `.h`, with the dialect chosen at call time |
-| C++ | `.C`, `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++` |
-| Go | `.go` |
-| JavaScript | `.js`, `.mjs`, `.cjs`, `.jsx` |
-| Make | `GNUmakefile`, `makefile`, `Makefile`, `.mk` |
-| Python | `.py`, `.pyi` |
-| Rust | `.rs` |
-| TypeScript | `.ts`, `.mts`, `.cts`, `.tsx` |
-
-Make outlines show rules, targets and prerequisites as written, and recipe line ranges without expanding variables or running recipes.
-
-A `.h` file needs a dialect, because its extension names neither language. The tool picks one and prints the choice in the header. It reads the caller's `dialect` first, then `compile_commands.json`, then the header's own syntax, then the sources beside it. Only a header with no evidence falls back to C++.
-
-The tool reads the current file on each call, at the same reach as [`read`](#read): the working directory, plus any read root the session offers, unless `tools.read.restrict_to_working_dir` confines reads. It honors `tools.protected_paths` and reads files up to 1 MiB. It starts no subprocesses and builds no index. Incomplete parses or analysis limits can produce a result marked `partial`. Use [`grep`](#grep) or [`read`](#read) for unsupported formats.
-
 ## `codegraph`
 
-Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it. The tool parses on every call and holds no index, so an answer is as fresh as the tree. Use [`outline`](#outline) to read one file's shape, and `codegraph` to trace a name across the tree.
+Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it — or read one file's shape with `outline`. The tool parses on every call and holds no index, so an answer is as fresh as the tree, and a configured language server resolves the rows for the files it claims.
 
-- `verb` (string, required): `defs` lists declarations, `refs` lists uses, `callers` lists uses in call position inside a function or method.
-- `symbol` (string): The identifier to look up. Omit it only with `defs` and an explicit `path`.
-- `path` (string, optional): Restrict the search to one file or directory. The default is the working directory.
+- `verb` (string, required): `defs` lists declarations, `refs` lists uses, `callers` lists uses in call position inside a function or method, `outline` lists one file's declarations.
+- `symbol` (string): The identifier to look up. Omit it only with `defs` or `outline` and an explicit `path`.
+- `path` (string, optional): Restrict the search to one file or directory. `outline` requires a path that names a file. The default is the working directory.
+
+`outline` lists the declarations of one source file through the language server claiming its extension, falling back to the walk's own declaration list when none claims it. Rows carry the same provenance the other verbs' do. For example, `{"verb":"outline","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
 
 To browse declarations in a directory and its subdirectories, use `defs` with `path` and omit `symbol`. For example, `{"verb":"defs","path":"tui"}` lists declarations under `tui`. If an unscoped `defs` lookup finds no symbol and the name matches a directory, the tool suggests the directory call.
 

@@ -369,8 +369,6 @@ func TestToolOutlineFlattensTheHierarchicalShape(t *testing.T) {
 }
 
 // TestToolLSPRowsRespectReadGates proves the server rows pass the same
-
-// TestToolLSPRowsRespectReadGates proves the server rows pass the same
 // gates the walk's do: a server row outside the session's read roots,
 // or through a protected path, is dropped; an in-bounds row stands.
 func TestToolLSPRowsRespectReadGates(t *testing.T) {

@@ -295,9 +295,9 @@ type LSPLocator interface {
 	// wants in the header.
 	Outline(ctx context.Context, path, dir, sessionID string) ([]lspwire.Answer, bool, string)
 	// AnsweredExtensions returns the extensions of the servers that
-	// answered in the last SymbolAnswers call: the set a caller may
-	// skip its own walk for. A server that failed leaves its extension
-	// out, so the caller's fallback stands.
+	// answered in the last SymbolAnswers or Outline call: the set a
+	// caller may skip its own walk for. A server that failed leaves
+	// its extension out, so the caller's fallback stands.
 	AnsweredExtensions() map[string]bool
 	// Stop shuts every server the locator started. The session's close
 	// calls it; the locator is not usable after.

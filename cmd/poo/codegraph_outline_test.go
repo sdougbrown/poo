@@ -8,7 +8,7 @@ import (
 )
 
 func TestOutlineReturnsTSXDeclarationsInBothProfiles(t *testing.T) {
-	call := "data: " + `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"outline","arguments":"{\"path\":\"schedule.tsx\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
+	call := "data: " + `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"codegraph","arguments":"{\"verb\":\"outline\",\"path\":\"schedule.tsx\"}"}}]},"finish_reason":"tool_calls"}]}` + "\n\ndata: [DONE]\n\n"
 	answer := "data: " + `{"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}` + "\n\ndata: [DONE]\n\n"
 	for _, profile := range []string{"search", "code"} {
 		t.Run(profile, func(t *testing.T) {

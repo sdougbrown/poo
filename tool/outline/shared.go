@@ -24,6 +24,70 @@ import (
 // as @function, @class, and the other kind names. A grammar that folds a
 // declaration's name into a declarator (C, C++) captures the whole
 // declarator; the consumer resolves the identifier inside it.
+// MaxFileBytes is the largest source file the declaration readers read.
+const MaxFileBytes = 1 << 20
+
+const typescriptDeclarations = `
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(variable_declarator name: (identifier) @name
+  value: [(arrow_function) (function_expression)]) @function
+(class_declaration name: (type_identifier) @name) @class
+(abstract_class_declaration name: (type_identifier) @name) @class
+(method_definition name: (_) @name) @method
+(abstract_method_signature name: (_) @name) @method
+(method_signature name: (_) @name) @method
+(interface_declaration name: (type_identifier) @name) @interface
+(type_alias_declaration name: (type_identifier) @name) @type
+(enum_declaration name: (identifier) @name) @enum
+`
+
+const pythonDeclarations = `
+(function_definition name: (identifier) @name) @function
+(class_definition name: (identifier) @name) @class
+`
+
+const javascriptDeclarations = `
+(function_declaration name: (identifier) @name) @function
+(generator_function_declaration name: (identifier) @name) @function
+(variable_declarator name: (identifier) @name
+  value: [(arrow_function) (function_expression)]) @function
+(class_declaration name: (identifier) @name) @class
+(method_definition name: (property_identifier) @name) @method
+`
+
+const rustDeclarations = `
+(function_item name: (identifier) @name) @function
+(function_signature_item name: (identifier) @name) @prototype
+(impl_item type: (_) @name) @impl
+(trait_item name: (type_identifier) @name) @trait
+(struct_item name: (type_identifier) @name) @struct
+(enum_item name: (type_identifier) @name) @enum
+(union_item name: (type_identifier) @name) @union
+(type_item name: (type_identifier) @name) @type
+(mod_item name: (identifier) @name) @module
+(foreign_mod_item (extern_modifier (string_literal) @name)) @extern
+`
+
+const cDeclarations = `
+(function_definition declarator: (_) @declarator) @function
+(declaration declarator: (_) @declarator) @prototype
+(type_definition declarator: (_) @declarator) @type
+(struct_specifier name: (type_identifier) @name body: (_)) @struct
+(union_specifier name: (type_identifier) @name body: (_)) @union
+(enum_specifier name: (type_identifier) @name body: (_)) @enum
+(field_declaration declarator: (_) @declarator) @field
+(preproc_def name: (identifier) @name) @macro
+(preproc_function_def name: (identifier) @name) @macro
+`
+
+const cppDeclarations = cDeclarations + `
+(field_declaration declarator: (_) @declarator) @method
+(class_specifier name: (_) @name body: (_)) @class
+(namespace_definition name: (_) @name body: (_)) @namespace
+(alias_declaration name: (type_identifier) @name) @type
+`
+
 var DeclarationQueries = map[string]string{
 	".ts":  typescriptDeclarations,
 	".mts": typescriptDeclarations,

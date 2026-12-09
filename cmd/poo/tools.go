@@ -27,7 +27,6 @@ import (
 	"github.com/sdougbrown/poo/tool/finish"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
-	"github.com/sdougbrown/poo/tool/outline"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -75,9 +74,7 @@ const defaultProfile = code.Name
 // run.
 func linkedProfiles() []profile.Profile {
 	coding, searching := code.Profile(), search.Profile()
-	coding.Tools = append(coding.Tools, outline.Name)
 	coding.Tools = append(coding.Tools, codegraph.Name)
-	searching.Tools = append(searching.Tools, outline.Name)
 	searching.Tools = append(searching.Tools, codegraph.Name)
 	return []profile.Profile{base.Profile(), coding, searching}
 }
@@ -97,10 +94,9 @@ func linkedTools() map[string]config.ToolFactory {
 		"codegraph": func(opts config.ToolOptions) poo.Tool {
 			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
 		},
-		outline.Name: func(config.ToolOptions) poo.Tool { return outline.New() },
-		"history":    func(config.ToolOptions) poo.Tool { return history.New() },
-		"edit":       func(opts config.ToolOptions) poo.Tool { return edit.New() },
-		"write":      func(opts config.ToolOptions) poo.Tool { return write.New() },
+		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+		"edit":    func(opts config.ToolOptions) poo.Tool { return edit.New() },
+		"write":   func(opts config.ToolOptions) poo.Tool { return write.New() },
 		"codemode": func(opts config.ToolOptions) poo.Tool {
 			// An unset engine is the settings' default one, the same
 			// value the settings check judges limits by. Starlark is the
