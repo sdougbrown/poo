@@ -925,13 +925,13 @@ type rolesRole struct {
 	field func(*protocol.ModelRoles) *string
 }
 
-// rolesRoles are the roles /roles moves, in listing order. The wire
-// refuses a role the binary does not serve, so the chat and decider
-// roles are the ones a live session can move between runs.
+// rolesRoles are the roles /roles moves, in listing order: the ones
+// session/configure actually applies between runs. The compaction role
+// is fixed at the build — no configure step touches it — so it reads
+// nowhere and moves nowhere here.
 var rolesRoles = []rolesRole{
 	{name: "chat", field: func(r *protocol.ModelRoles) *string { return &r.Chat }},
 	{name: "decider", field: func(r *protocol.ModelRoles) *string { return &r.Decider }},
-	{name: "compaction", field: func(r *protocol.ModelRoles) *string { return &r.Compaction }},
 }
 
 // roles answers /roles: bare, it lists every role and the model it
@@ -967,6 +967,12 @@ func (m *machine) roles(arg string) {
 		m.r.failure(fmt.Sprintf("no model named %q — /model lists the catalog", model))
 		return
 	}
+	// The chat move is a model switch in every way the wire and the
+	// statusline read, so it goes the way /model goes.
+	if move.name == "chat" {
+		m.configureModel(model)
+		return
+	}
 	// The empty fields say "leave it alone" on the wire, so a move of
 	// one role carries that role alone.
 	changes := &protocol.ModelRoles{}
@@ -978,20 +984,6 @@ func (m *machine) roles(arg string) {
 	}, &res); err != nil {
 		m.r.failure(err.Error())
 		return
-	}
-	// The chat row is the level's to follow: a chat move shares
-	// configureModel's reading of the answer, a decider or compaction
-	// move leaves it alone.
-	if move.name == "chat" {
-		fallback := res.Reasoning != m.live.reasoning()
-		m.live.applyModel(res.Models.Chat, res.Reasoning)
-		if info, ok := m.catalog[res.Models.Chat]; ok {
-			m.live.applyLimit(poo.PromptLimitOf(info.ContextLimit, info.InputLimit))
-		}
-		m.repaintFooter()
-		if fallback {
-			m.r.notice("thinking → %s", levelName(res.Reasoning))
-		}
 	}
 	if move.name == "decider" {
 		m.live.applyDecider(res.Models.Decider)
