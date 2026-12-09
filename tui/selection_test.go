@@ -65,7 +65,11 @@ func TestDragFromToolHeadDoesNotExpandIt(t *testing.T) {
 		if got := screenText(m); strings.Contains(got, "the listing") {
 			t.Fatal("drag expanded the tool call")
 		}
-		clickHead(t, m, "bash")
+		feed(m, tea.MouseClickMsg(start))
+		release := tea.Mouse{X: x + 1, Y: y, Button: tea.MouseLeft}
+		if cmd := feed(m, tea.MouseReleaseMsg(release)); cmd != nil {
+			t.Fatal("release without motion copied text")
+		}
 		if got := screenText(m); !strings.Contains(got, "the listing") {
 			t.Fatal("plain click did not expand the tool call")
 		}
