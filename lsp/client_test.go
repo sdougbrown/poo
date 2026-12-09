@@ -3,10 +3,12 @@ package lsp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -123,6 +125,31 @@ func TestClientRoundTrip(t *testing.T) {
 // TestClientShutdownIDIsOutsideTheCallSequence pins the reserved id:
 // the shutdown request names an id no call can hold, so its reply can
 // never be delivered to a pending call as that call's answer.
+// TestFailRacesErrUnderTheRaceDetector pins the lock the pair shares:
+// fail writes the client's error from a watch goroutine, Err reads it,
+// and the two are safe beside themselves. Under -race the unlocked
+// write fails here before it can tear a real client's error.
+func TestFailRacesErrUnderTheRaceDetector(t *testing.T) {
+	stopped := errors.New("lsp: stopped")
+	for i := 0; i < 200; i++ {
+		c := &Client{pending: map[int]chan rpcResponse{}}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			c.fail(stopped)
+		}()
+		go func() {
+			defer wg.Done()
+			_ = c.Err()
+		}()
+		wg.Wait()
+		if err := c.Err(); err == nil {
+			t.Fatal("fail recorded nothing")
+		}
+	}
+}
+
 func TestClientShutdownIDIsOutsideTheCallSequence(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()

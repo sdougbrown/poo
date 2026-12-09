@@ -376,8 +376,12 @@ func (c *Client) readLoop() {
 }
 
 // fail records the first error the client hits, so a call after the
-// stream's death names the death rather than a confusing EOF.
+// stream's death names the death rather than a confusing EOF. The
+// write holds the same lock Err reads under: a watch goroutine and a
+// reader share this path, and the pair has to be seen in order.
 func (c *Client) fail(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.errOnce.Do(func() { c.err = err })
 }
 
