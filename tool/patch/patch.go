@@ -25,6 +25,12 @@ import (
 // Tool is the patch tool.
 type Tool struct{}
 
+// failCommitAfter is a test seam: when set, the commit fails after the
+// named number of renames have landed. It is not part of the tool's
+// contract and nothing in poo sets it; a test uses it to drive the
+// rollback deterministically.
+var failCommitAfter int
+
 // New returns a patch tool.
 func New() *Tool { return &Tool{} }
 
@@ -524,7 +530,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				if err := os.MkdirAll(filepath.Dir(moveAbs), fileio.DirMode); err != nil {
 					return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
-				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode})
+				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode, add: true})
 				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true})
 			} else {
 				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode, original: content, existed: true})
@@ -562,7 +568,22 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// created is removed — so the commit is all-or-nothing in fact and
 	// not in promise. A rollback whose own I/O fails is named in the
 	// refusal: the patch cannot promise past a broken disk.
+	committed := 0
 	for i, p := range stagedWrites {
+		// The seam fires before the rename, so the failure is
+		// deterministic: the renames that landed are exactly the ones
+		// before it, and the rollback covers stagedWrites[:i].
+		if failCommitAfter > 0 && committed == failCommitAfter {
+			for _, other := range stagedWrites[i:] {
+				fileio.CloseStage(other.file)
+			}
+			restored, failures := rollback(stagedWrites[:i])
+			msg := fmt.Sprintf("patch: a test-forced commit failure; %d file(s) were restored to their original bytes", restored)
+			if failures > 0 {
+				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
+			}
+			return poo.ToolResult{Text: msg, IsError: true}, nil
+		}
 		if err := fileio.CommitStage(p.file); err != nil {
 			for _, other := range stagedWrites[i+1:] {
 				fileio.CloseStage(other.file)
@@ -574,6 +595,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			}
 			return poo.ToolResult{Text: msg, IsError: true}, nil
 		}
+		committed++
 	}
 	// The deletes land last: a file a patch removes goes only after the
 	// renames that replace it have landed.

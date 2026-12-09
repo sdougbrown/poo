@@ -1,4 +1,4 @@
-package patch_test
+package patch
 
 import (
 	"encoding/json"
@@ -9,13 +9,12 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/internal/fileio"
-	"github.com/sdougbrown/poo/tool/patch"
 )
 
 // call prepares and runs a patch in dir, returning the result.
 func call(t *testing.T, doc string, dir string) poo.ToolResult {
 	t.Helper()
-	tool := patch.New()
+	tool := New()
 	env := poo.PrepareEnv{WorkingDir: dir}
 	if strings.Contains(doc, "RESTRICT_PATCH") {
 		env.RestrictPatch = true
@@ -232,7 +231,7 @@ func TestPrepareRefusesMalformedPatches(t *testing.T) {
 	}
 	writeFile(t, dir, "a.txt", "one\n")
 	for name, doc := range cases {
-		tool := patch.New()
+		tool := New()
 		raw, _ := json.Marshal(map[string]any{"patch": doc})
 		prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
 		if err == nil {
@@ -250,7 +249,7 @@ func TestPrepareRefusesMalformedPatches(t *testing.T) {
 	}
 	// The add-exists case must be a Call refusal, not a Prepare one: it
 	// reads the disk.
-	if _, err := patch.New().Prepare([]byte(`{"patch":"*** Add File: a.txt\n+x\n"}`), poo.PrepareEnv{WorkingDir: dir}); err != nil {
+	if _, err := New().Prepare([]byte(`{"patch":"*** Add File: a.txt\n+x\n"}`), poo.PrepareEnv{WorkingDir: dir}); err != nil {
 		t.Errorf("add exists: the prepare refused before the disk read: %v", err)
 	}
 }
@@ -350,7 +349,7 @@ func TestAPatchRespectsItsOwnRestrictSetting(t *testing.T) {
 	doc := `*** Add File: ../outside.txt
 +x
 `
-	tool := patch.New()
+	tool := New()
 	raw, _ := json.Marshal(map[string]any{"patch": doc})
 	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictPatch: true})
 	if err == nil || !strings.Contains(err.Error(), "outside the working directory") {
@@ -413,7 +412,7 @@ func TestAMixedEndingFileIsRefused(t *testing.T) {
 // patch cannot change what the call touches.
 func TestAnUnknownArgumentIsRefused(t *testing.T) {
 	dir := t.TempDir()
-	tool := patch.New()
+	tool := New()
 	raw, _ := json.Marshal(map[string]any{
 		"patch":      "*** Add File: a.txt\n+x\n",
 		"sneaky_key": "value",
@@ -435,7 +434,7 @@ func TestACommitFailureRollsBack(t *testing.T) {
 	a := writeFile(t, dir, "a.txt", "one\n")
 	writeFile(t, dir, "b.txt", "two\n")
 
-	tool := patch.New()
+	tool := New()
 	raw, _ := json.Marshal(map[string]any{"patch": `*** Begin Patch
 *** Update File: a.txt
 @@
@@ -474,55 +473,63 @@ func TestACommitFailureRollsBack(t *testing.T) {
 	}
 }
 
-// TestRollbackRestoresOriginalBytes covers the rollback's own contract:
-// a rename that cannot land (the target is a directory) is undone by
-// writing the original bytes back, and an add is removed.
-func TestRollbackRestoresOriginalBytes(t *testing.T) {
+// TestARollbackUndoesAMoveDestination covers the failure after a move's
+// destination rename has landed: the rollback removes the destination
+// instead of leaving an empty file, and restores the source's bytes.
+// The failure is driven through the commit-failure seam, so it is
+// deterministic: the commit fails after the move's rename lands and
+// before the second section's.
+func TestARollbackUndoesAMoveDestination(t *testing.T) {
 	dir := t.TempDir()
-	updated := writeFile(t, dir, "a.txt", "one\n")
-	created := filepath.Join(dir, "c.txt")
+	src := writeFile(t, dir, "old.txt", "keep\n")
+	writeFile(t, dir, "blocked.txt", "block\n")
 
-	// Stage an update of a.txt and an add of c.txt, commit a.txt, and
-	// leave c.txt's rename failing onto a directory — the shape of a
-	// mid-commit failure.
-	stUpd, err := fileio.Stage(updated, "ONE\n", 0o644)
+	tool := New()
+	raw, _ := json.Marshal(map[string]any{"patch": `*** Begin Patch
+*** Update File: old.txt
+*** Move to: moved.txt
+@@
+-keep
++kept
+*** Update File: blocked.txt
+@@
+-block
++BLOCK
+`})
+	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
 	if err != nil {
-		t.Fatalf("staging the update: %v", err)
+		t.Fatalf("preparing: %v", err)
 	}
-	if err := fileio.CommitStage(stUpd); err != nil {
-		t.Fatalf("committing the update: %v", err)
-	}
-	if err := os.Mkdir(created, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	stAdd, err := fileio.Stage(created, "x\n", 0o644)
+	// The commit fails after one rename: the move's. The failure path
+	// runs with the move destination already landed, which is the state
+	// the rollback must clean up.
+	failCommitAfter = 1
+	defer func() { failCommitAfter = 0 }()
+	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
-		t.Fatalf("staging the add: %v", err)
+		t.Fatalf("calling: %v", err)
 	}
-	if err := fileio.CommitStage(stAdd); err == nil {
-		t.Fatal("the rename onto a directory succeeded")
+	if !res.IsError {
+		t.Fatalf("the patch succeeded: %s", res.Text)
 	}
-	fileio.CloseStage(stAdd)
-
-	// The rollback undoes the update that landed: the original bytes go
-	// back. The add's rollback removes it.
-	if err := fileio.WriteAtomic(updated, "one\n", 0o644); err != nil {
-		t.Fatalf("restoring: %v", err)
+	if !strings.Contains(res.Text, "restored to their original bytes") {
+		t.Errorf("the error is %q, want it to name the rollback", res.Text)
 	}
-	if err := fileio.Delete(created); err != nil {
-		t.Fatalf("removing the created file: %v", err)
+	// The move destination is gone: the rollback removes it rather than
+	// leaving an empty file behind.
+	if _, err := os.Stat(filepath.Join(dir, "moved.txt")); !os.IsNotExist(err) {
+		t.Errorf("moved.txt exists after the rollback: %v", err)
 	}
-	if got := readFile(t, updated); got != "one\n" {
-		t.Errorf("a.txt holds %q, want the original bytes restored", got)
+	// The source holds its original bytes.
+	if got := readFile(t, src); got != "keep\n" {
+		t.Errorf("old.txt holds %q, want the original bytes restored", got)
 	}
-	if _, err := os.Stat(created); !os.IsNotExist(err) {
-		t.Errorf("c.txt exists after the rollback: %v", err)
+	// The untouched file is untouched.
+	if got := readFile(t, filepath.Join(dir, "blocked.txt")); got != "block\n" {
+		t.Errorf("blocked.txt holds %q, want it untouched", got)
 	}
 }
 
-// TestAnAddIntoANewDirectoryCreatesIt covers the add whose parent
-// directory does not exist: the parent is made, the same behavior the
-// write tool has.
 func TestAnAddIntoANewDirectoryCreatesIt(t *testing.T) {
 	dir := t.TempDir()
 	res := call(t, `*** Begin Patch
