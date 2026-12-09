@@ -94,6 +94,11 @@ type fakeServer struct {
 	warnings []string
 	// chat is the model the session talks to.
 	chat string
+	// decider is the model the session's decider role answers to, empty
+	// when the session holds none. deciderSwitches collects every model
+	// a configure moved the role to, the way switches does for chat.
+	decider         string
+	deciderSwitches []string
 	// state is the live state the server holds, and rev its revision;
 	// opening is the registration number the session answers with.
 	state   protocol.LiveState
@@ -204,7 +209,7 @@ func (s *fakeServer) line(line []byte) {
 			"session_id": "s1",
 			"mode":       "logged",
 			"tools":      []any{},
-			"models":     map[string]any{"chat": chat},
+			"models":     map[string]any{"chat": chat, "decider": s.decider},
 			"opening":    s.openingNum(),
 		}
 		if len(s.warnings) > 0 {
@@ -307,6 +312,7 @@ func (s *fakeServer) line(line []byte) {
 				"input_limit":      model.input,
 				"reasoning_levels": model.levels,
 				"reasoning_mode":   model.mode,
+				"ops":              model.ops,
 			})
 		}
 		s.reply(req.ID, map[string]any{"models": models})
@@ -342,6 +348,30 @@ func (s *fakeServer) line(line []byte) {
 			s.level = level
 			s.levels = append(s.levels, level)
 		}
+		decider := s.decider
+		if params.Models != nil && params.Models.Decider != "" {
+			servesDecision := false
+			for _, model := range s.catalog() {
+				if model.name != params.Models.Decider {
+					continue
+				}
+				// A model the test gave no ops serves chat alone, the
+				// catalog's own default.
+				for _, op := range model.ops {
+					if op == "systemone" || op == "decisions" {
+						servesDecision = true
+					}
+				}
+				break
+			}
+			if !servesDecision {
+				s.fail(req.ID, "invalid_params", "the model \""+params.Models.Decider+"\" does not serve a decision operation")
+				return
+			}
+			s.decider = params.Models.Decider
+			s.deciderSwitches = append(s.deciderSwitches, params.Models.Decider)
+			decider = s.decider
+		}
 		chat := s.chat
 		if s.replyAs != "" {
 			chat = s.replyAs
@@ -362,7 +392,7 @@ func (s *fakeServer) line(line []byte) {
 			}
 		})
 		s.reply(req.ID, map[string]any{
-			"models":    map[string]any{"chat": chat},
+			"models":    map[string]any{"chat": chat, "decider": decider},
 			"reasoning": s.level,
 		})
 	case protocol.MethodSessionLiveState:
@@ -448,6 +478,9 @@ type fakeModel struct {
 	// mode is how the model's reasoning is controlled, empty when the
 	// model takes named levels.
 	mode string
+	// ops are the operations the model serves, empty for the chat
+	// operation alone.
+	ops []string
 }
 
 // fakeModels is the catalog the shared cases read: gemma4 takes three

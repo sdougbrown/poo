@@ -30,6 +30,12 @@ type live struct {
 	// noLiveState says the server does not serve live state: the pulls
 	// stop, and the model row rides the session answer.
 	noLiveState bool
+	// decider is the model the session's decider role answers to. The
+	// snapshot's model row names the chat model alone, so the repl keeps
+	// this beside the state the way it keeps the repository facts: the
+	// session answer opened it, a configure answer moves it, and a pull
+	// cannot fold it over.
+	decider string
 }
 
 // gitTimeout bounds one repository read, the way the view host bounds
@@ -105,9 +111,11 @@ func (l *live) apply(state protocol.LiveState) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	dir, git := l.state.Session.WorkingDir, l.state.Git
+	decider := l.decider
 	l.state = client.State{LiveState: state}
 	l.state.Session.WorkingDir = dir
 	l.state.Git = git
+	l.decider = decider
 }
 
 // pull reads one snapshot on a wake and folds it in. A pull that answers
@@ -185,6 +193,17 @@ func (l *live) applyModel(chat, reasoning string) {
 	l.state.Model.Reasoning = reasoning
 }
 
+// applyDecider folds a configure answer's decider role into the held
+// facts. An empty answer leaves the last one standing, the way
+// applyLimit reads a limit of zero.
+func (l *live) applyDecider(decider string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if decider != "" {
+		l.decider = decider
+	}
+}
+
 // applyLimit folds a configure answer's prompt limit into the held
 // state, so the fill reads the new model's window from the moment the
 // answer lands instead of the confirming pull's. A limit of zero — a
@@ -202,6 +221,16 @@ func (l *live) chatModel() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.state.Model.Chat
+}
+
+// models reads the roles the session answers with. The snapshot's model
+// row names the chat model alone, so the decider role reads the fact a
+// configure answer last named, and compaction — which no move has
+// reached — reads empty.
+func (l *live) models() protocol.ModelRoles {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return protocol.ModelRoles{Chat: l.state.Model.Chat, Decider: l.decider}
 }
 
 // reasoning returns the level the session runs at.

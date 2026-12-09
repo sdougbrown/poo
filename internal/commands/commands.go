@@ -23,6 +23,7 @@ const (
 	Less     Name = "/less"
 	Model    Name = "/model"
 	Models   Name = "/models"
+	Roles    Name = "/roles"
 	Cancel   Name = "/cancel"
 	Thinking Name = "/thinking"
 	BG       Name = "/bg"
@@ -43,6 +44,7 @@ var table = []Command{
 	{Name: Less, Help: "read the transcript again in less", doors: REPL},
 	{Name: Model, arg: "model", Help: "list or switch chat models", doors: both},
 	{Name: Models, arg: "model", Help: "re-probe endpoints, then list or switch chat models", doors: both},
+	{Name: Roles, arg: "role model", Help: "list the session's roles, or move one to a model", doors: REPL},
 	{Name: Thinking, arg: "level", Help: "cycle or set the reasoning level (Shift+Tab cycles)", doors: both},
 	{Name: Cancel, Help: "stop the running turn (Esc)", doors: both},
 	{Name: BG, Help: "move the running call to a job", doors: both},

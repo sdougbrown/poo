@@ -64,6 +64,8 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/model <text>` | Switch to an exact model name, or filter the catalog by fragment. A single match switches immediately; multiple matches print a ranked, numbered list. |
 | `/model <number>` | Switch to a model by number from the most recent `/model` or `/models` list. |
 | `/models` | Probe configured endpoints for what they currently serve, refresh the catalog, and list the models. Supports `/models <text>` and `/models <number>`. |
+| `/roles` | List the session's model roles — chat, decider, compaction — and the model each answers to. |
+| `/roles <role> <model>` | Move one role to a named model between runs, without touching the other roles. The server refuses a decider model that cannot answer decision questions. |
 | `/thinking` | Cycle the reasoning level (`default`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `off`). Same as `Shift+Tab`. |
 | `/thinking <level>` | Set the reasoning level explicitly, or pass a token budget for budget-based models. `default` omits the reasoning field; `off` asks the model not to think. |
 | `/bg` | Move the currently running backgroundable tool call (such as `bash`) into a session background job without restarting it. |
