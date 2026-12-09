@@ -2424,6 +2424,14 @@ func TestContextTrimIsOptIn(t *testing.T) {
 			if got := slices.Contains(r.Options.ToolOrder, poo.ContextTrimToolName); got != tc.want {
 				t.Errorf("offered: %v, want %v", got, tc.want)
 			}
+			if len(r.Profiles) != 1 || r.Profiles[0].Name != search.Name {
+				t.Fatalf("listed profiles: %v, want %s", r.Profiles, search.Name)
+			}
+			if got := slices.ContainsFunc(r.Profiles[0].Tools, func(tool poo.ToolInfo) bool {
+				return tool.Name == poo.ContextTrimToolName
+			}); got != tc.want {
+				t.Errorf("listed: %v, want %v", got, tc.want)
+			}
 		})
 	}
 }

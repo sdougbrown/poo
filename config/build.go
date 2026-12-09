@@ -752,8 +752,11 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 			b.Set(prompt.ProfileSection, text)
 		})
 	}
-	for _, tool := range chosen.Tools {
+	for _, tool := range r.profileToolNames(chosen) {
 		if !linksTool(opts, tool) {
+			if tool == poo.ContextTrimToolName && !slices.Contains(chosen.Tools, tool) {
+				return &Error{Code: CodeUnsupported, Field: "tools.context_trim", Message: "this binary does not link context_trim"}
+			}
 			return &Error{
 				Code:    CodeUnsupported,
 				Field:   "profile",
@@ -762,13 +765,6 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 		}
 		r.Profile.Tools = append(r.Profile.Tools, toolInfo(opts.Tools[tool]))
 		r.toolNames = append(r.toolNames, tool)
-	}
-	if r.Settings.Tools.ContextTrim && !slices.Contains(r.toolNames, poo.ContextTrimToolName) {
-		if !linksTool(opts, poo.ContextTrimToolName) {
-			return &Error{Code: CodeUnsupported, Field: "tools.context_trim", Message: "this binary does not link context_trim"}
-		}
-		r.Profile.Tools = append(r.Profile.Tools, toolInfo(opts.Tools[poo.ContextTrimToolName]))
-		r.toolNames = append(r.toolNames, poo.ContextTrimToolName)
 	}
 	// The disabled list is the operator's, so it comes off the profile
 	// before the registry joins: a profile whose only side-effecting tool
@@ -809,6 +805,13 @@ func (r *Runtime) resolveProfile(opts BuildOptions, workingDir string) error {
 	}
 	r.Profiles = profiles
 	return nil
+}
+
+func (r *Runtime) profileToolNames(definition profile.Profile) []string {
+	if !r.Settings.Tools.ContextTrim || slices.Contains(definition.Tools, poo.ContextTrimToolName) {
+		return definition.Tools
+	}
+	return append(slices.Clone(definition.Tools), poo.ContextTrimToolName)
 }
 
 // resolveHooks compiles the hooks the chosen profile runs.
@@ -2554,7 +2557,7 @@ func (r *Runtime) resolveProfiles(opts BuildOptions, definitions []profile.Profi
 		}
 		disabled := r.disabledTools(definition.Name)
 		resolved := poo.Profile{Name: definition.Name, Unmatched: r.profileUnmatched(definition), Feeds: slices.Clone(definition.Feeds)}
-		for _, tool := range definition.Tools {
+		for _, tool := range r.profileToolNames(definition) {
 			if !linksTool(opts, tool) {
 				continue
 			}
