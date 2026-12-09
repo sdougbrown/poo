@@ -42,6 +42,7 @@ func (t *Tool) Spec() poo.ToolSpec {
     "edits": {
       "type": "array",
       "minItems": 1,
+      "maxItems": 32,
       "description": "Batch replacements to the file named by path. Each runs in order on the result of the one before it, and the file is written once when all of them match. Use it instead of several edit calls to one file.",
       "items": {
         "type": "object",
@@ -93,6 +94,11 @@ type prepared struct {
 	// replacement is a batch of one.
 	subs []sub
 }
+
+// maxEditsPerCall bounds one call's batch. It mirrors the schema's
+// maxItems, and keeps the ask summary and the evidence payload from
+// scaling with a list the model had no reason to write.
+const maxEditsPerCall = 32
 
 // batchMaxGrowth caps a batch's intermediate size, in bytes, as a
 // multiple of the file's size when the call started. Chained
@@ -239,6 +245,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 			return nil, poo.InvalidArgsf("edit: old and new are required")
 		}
 		subs = []sub{{Old: *a.Old, New: *a.New, ReplaceAll: a.ReplaceAll}}
+	}
+	if len(a.Edits) > maxEditsPerCall {
+		return nil, poo.InvalidArgsf("edit: a batch holds at most %d edits; split the call", maxEditsPerCall)
 	}
 	batched := len(a.Edits) > 0
 	for i, s := range subs {

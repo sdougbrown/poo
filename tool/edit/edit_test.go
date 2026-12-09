@@ -705,3 +705,33 @@ func TestAOneItemBatchMatchesTheSingularCall(t *testing.T) {
 		t.Errorf("the one-item batch wrote %q, want the singular result %q", got, singular(true))
 	}
 }
+
+// TestABatchIsBounded covers the count cap: the schema refuses an
+// oversized list before Prepare sees it, and Prepare refuses one the
+// schema cannot count.
+func TestABatchIsBounded(t *testing.T) {
+	tool := edit.New()
+	tooMany := make([]map[string]any, 33)
+	for i := range tooMany {
+		tooMany[i] = map[string]any{"old": "x", "new": "y"}
+	}
+	raw, _ := json.Marshal(map[string]any{"path": "a.txt", "edits": tooMany})
+	if _, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: t.TempDir()}); err == nil {
+		t.Fatal("the oversized batch prepared")
+	}
+
+	spec := tool.Spec()
+	var schema struct {
+		Properties struct {
+			Edits struct {
+				MaxItems int `json:"maxItems"`
+			} `json:"edits"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if schema.Properties.Edits.MaxItems != 32 {
+		t.Errorf("the schema caps edits at %d, want 32", schema.Properties.Edits.MaxItems)
+	}
+}
