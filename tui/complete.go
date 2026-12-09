@@ -178,10 +178,9 @@ func (m *model) completionKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.editor.complete = completion{start: word.start, dismissed: true}
 		return nil, true
 	case "tab":
-		if word.start == 0 {
+		if !m.editor.completeWord(word, entries[selected].name) {
 			return nil, false
 		}
-		m.editor.completeWord(word, entries[selected].name)
 		m.editor.complete = completion{start: word.start, dismissed: true}
 		return nil, true
 	case "enter":

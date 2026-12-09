@@ -120,6 +120,31 @@ func TestTheSlashPopupCompletesAndSubmits(t *testing.T) {
 	}
 }
 
+// TestTabCompletesTheDraftStartPopup covers tab in the command popup: it
+// completes the selected name into the draft's first word, keeping the typed
+// arguments, and sends nothing.
+func TestTabCompletesTheDraftStartPopup(t *testing.T) {
+	server := skillServer(t)
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	typeText(t, m, "/rel fix the tags")
+	if !strings.Contains(screenText(m), "❯ /release-checklist") {
+		t.Fatalf("a partial name with arguments does not offer the skill:\n%s", screenText(m))
+	}
+	press(t, m, "tab")
+	if got := m.editor.text(); got != "/release-checklist fix the tags" {
+		t.Fatalf("tab completed the draft to %q, want the selected skill with its arguments", got)
+	}
+	if strings.Contains(screenText(m), "Rewrite the release tags.") {
+		t.Errorf("the popup stayed open past the completion:\n%s", screenText(m))
+	}
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.promptsSent(); !slices.Equal(got, []string{"/release-checklist fix the tags"}) {
+		t.Errorf("the completed line prompted %q, want it as completed", got)
+	}
+}
+
 // TestEscDismissesTheSlashPopup covers esc and the draft that never opens the
 // popup: esc closes it and leaves the draft, more typing keeps it closed, and
 // a draft cleared of its "/" opens it afresh at the next one; a draft that

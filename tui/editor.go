@@ -100,8 +100,14 @@ func (e *editor) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// completeWord replaces the selected span and moves subsequent paste spans.
-func (e *editor) completeWord(word completionWord, name string) {
+// completeWord replaces the span word holds with name, keeping any later
+// pastes' spans. It reports whether it replaced a span: a word that holds
+// none — zero both ways — replaces nothing, and the caller that takes
+// false leaves the draft alone.
+func (e *editor) completeWord(word completionWord, name string) bool {
+	if word.start == 0 && word.end == 0 {
+		return false
+	}
 	value, replacement := []rune(e.area.Value()), []rune(name)
 	end := word.start + len(replacement)
 	for i := range e.pastes {
@@ -117,6 +123,7 @@ func (e *editor) completeWord(word completionWord, name string) {
 		e.replace(next, end)
 	}
 	e.complete = completion{}
+	return true
 }
 
 // text expands the textarea's labels into the text to send on the wire.
