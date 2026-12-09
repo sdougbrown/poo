@@ -260,8 +260,13 @@ func (c Checker) rules() []rule {
 		// The lsp client: it launches the declared servers with the
 		// environment the exec package's rules scrub, and it holds no
 		// SDK — the protocol is hand-rolled on the standard library.
-		// Its closure carries the manifest grammar's external packages.
-		{path: m + "/lsp", allowed: []string{m + "/exec", m + "/lsp/manifest"}, external: true},
+		// Its closure carries the manifest grammar's external packages,
+		// and its answers travel in the wire vocabulary.
+		{path: m + "/lsp", allowed: []string{m + "/exec", m + "/lsp/manifest", m + "/lsp/wire"}, external: true},
+		// The vocabulary the lsp answers travel in: the standard library
+		// alone, so a reader of the answers names them without linking
+		// the client that speaks the protocol.
+		{path: m + "/lsp/wire"},
 		// The vocabulary a server's tools and answers travel in: the
 		// standard library alone, so a reader of the tools names them
 		// without linking the client that speaks the protocol.
@@ -305,14 +310,16 @@ func (c Checker) rules() []rule {
 				// The mcp manifests the settings load: the declarations a
 				// session's servers are selected from.
 				m + "/mcp/manifest",
-				// The lsp client and manifests: the locator a session's
-				// codegraph tool resolves through.
-				m + "/lsp",
+				// The lsp manifests the settings load: the declarations a
+				// session's servers are selected from.
 				m + "/lsp/manifest",
 				// The vocabulary a server's tools and answers travel in: the
 				// per-server views the settings read name it, so the snapshot
 				// and the dispatch read the same views.
 				m + "/mcp/wire",
+				// The answers' own vocabulary: the locator seam's rows, read
+				// without the client that speaks the protocol.
+				m + "/lsp/wire",
 				m + "/perm",
 				m + "/perm/decide",
 				m + "/profile",

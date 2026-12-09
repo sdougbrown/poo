@@ -198,6 +198,7 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/internal/schematext (does not exist yet)",
 		m + "/lsp (does not exist yet)",
 		m + "/lsp/manifest (does not exist yet)",
+		m + "/lsp/wire (does not exist yet)",
 		m + "/mcp (does not exist yet)",
 		m + "/mcp/manifest (does not exist yet)",
 		m + "/mcp/wire (does not exist yet)",
