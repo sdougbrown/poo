@@ -208,13 +208,16 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 		// A tool call is not pointers either: a model that answers with
 		// one has not read the ask, and the transcript holds what its
 		// reply would have named.
-		if err == nil && len(reply.Message.ToolCalls()) == 0 {
+		if err == nil && reply.Finish != poo.FinishRefusal && len(reply.Message.ToolCalls()) == 0 {
 			pointers = strings.TrimSpace(reply.Message.Text())
 		}
 		fork = &poo.ForkSide{}
-		if err != nil {
+		switch {
+		case err != nil:
 			fork.Error = err.Error()
-		} else {
+		case reply.Finish == poo.FinishRefusal:
+			fork.Error = "the provider refused the pointer pass"
+		default:
 			fork.Bytes = len(pointers)
 			fork.Truncated = reply.Finish == poo.FinishLength
 			fork.ToolCall = len(reply.Message.ToolCalls()) > 0
@@ -231,6 +234,9 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 	// it reads. A tool call is not one either.
 	if reply.Finish == poo.FinishLength {
 		return poo.Compaction{}, errors.New("mine: the reconstruction hit the output limit and is incomplete")
+	}
+	if reply.Finish == poo.FinishRefusal {
+		return poo.Compaction{}, errors.New("mine: the provider refused the mining request")
 	}
 	if len(reply.Message.ToolCalls()) > 0 {
 		return poo.Compaction{}, errors.New("mine: the mining request called a tool")

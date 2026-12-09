@@ -99,6 +99,9 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 	if reply.Finish == poo.FinishLength {
 		return poo.Compaction{}, errors.New("handoff: the note hit the output limit and is incomplete")
 	}
+	if reply.Finish == poo.FinishRefusal {
+		return poo.Compaction{}, errors.New("handoff: the provider refused the handoff request")
+	}
 	text := strings.TrimSpace(reply.Message.Text())
 	if text == "" {
 		return poo.Compaction{}, errors.New("handoff: the model wrote no handoff")

@@ -341,6 +341,7 @@ func TestABadReplyIsRefused(t *testing.T) {
 		reply pootest.Turn
 	}{
 		{"truncated", pootest.Turn{Text: "## Goal\nhalf a summ", Finish: "length"}},
+		{"refused", pootest.Turn{Text: "## Goal\nI cannot", Finish: "refusal"}},
 		{"tool call", pootest.Turn{Text: "## Goal\ncalling", Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"three"}`)}}}},
 		{"empty", pootest.Turn{Text: ""}},
 	} {
@@ -371,7 +372,7 @@ func TestABadReplyIsRefused(t *testing.T) {
 			}
 			requests := tr.Requests()
 			view := requestText(requests[len(requests)-1])
-			if strings.Contains(view, "half a summ") || strings.Contains(view, "calling") {
+			if strings.Contains(view, "half a summ") || strings.Contains(view, "I cannot") || strings.Contains(view, "calling") {
 				t.Errorf("the last request is %q, want no refused summary in it", view)
 			}
 		})

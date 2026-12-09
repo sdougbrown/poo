@@ -481,6 +481,60 @@ func TestAMinedReconstructionTheLimitCutShortIsRefused(t *testing.T) {
 	}
 }
 
+// TestAMinedReconstructionTheProviderRefusedIsRefused covers the guard: a
+// reconstruction the provider declined is not a context, so the compaction is
+// refused and the run carries on uncompacted.
+func TestAMinedReconstructionTheProviderRefusedIsRefused(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Text: long("TURN-ONE"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"one"}`)}}},
+		pootest.Turn{Text: long("TURN-TWO"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"two"}`)}}},
+		pootest.Turn{Text: "## Goal\nI cannot", Finish: "refusal"},
+		pootest.Turn{Text: "the final answer"},
+	)
+	tr.SetForkTurns(pootest.Turn{Text: "- the pointers"})
+	s, sink := session(t, tr, mine.Options{Ratio: 0.05, KeepRecentTokens: 1},
+		map[string]poo.Tool{"echo": &echoTool{}}, []string{"echo"})
+
+	run(t, s)
+
+	if cr := compaction(t, sink); cr != nil {
+		t.Fatalf("the log holds a compaction (%s), want none", cr.Strategy)
+	}
+	requests := tr.Requests()
+	view := requestText(requests[len(requests)-1])
+	if strings.Contains(view, "I cannot") {
+		t.Errorf("the last request is %q, want no refused reconstruction in it", view)
+	}
+	if !strings.Contains(view, "TURN-ONE") {
+		t.Errorf("the last request is %q, want the uncompacted turn still in it", view)
+	}
+}
+
+// TestAMinedPointerPassTheProviderRefusedIsSkipped covers the advisory fork:
+// a refused pointer reply is not pointers, so the mining ask runs without it.
+func TestAMinedPointerPassTheProviderRefusedIsSkipped(t *testing.T) {
+	tr := pootest.NewTransport(
+		pootest.Turn{Text: long("TURN-ONE"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"one"}`)}}},
+		pootest.Turn{Text: long("TURN-TWO"), Calls: []pootest.Call{{Name: "echo", Arguments: json.RawMessage(`{"text":"two"}`)}}},
+		pootest.Turn{Text: "## Goal\nfinish the task"},
+		pootest.Turn{Text: "the final answer"},
+	)
+	tr.SetForkTurns(pootest.Turn{Text: "I cannot", Finish: "refusal"})
+	s, sink := session(t, tr, mine.Options{Ratio: 0.05, KeepRecentTokens: 1},
+		map[string]poo.Tool{"echo": &echoTool{}}, []string{"echo"})
+
+	run(t, s)
+
+	if text := replacementText(t, sink); !strings.Contains(text, "finish the task") {
+		t.Errorf("the replacement is %q, want the mining reconstruction in it", text)
+	}
+	for _, req := range tr.Requests() {
+		if text := requestText(req); strings.Contains(text, "I cannot") {
+			t.Errorf("a request carries the refused pointer text: %q", text)
+		}
+	}
+}
+
 // TestThePointerNamesTheToolTheSessionOffers covers the recovery
 // pointer's wording: a session that offers the history tool gets the
 // pointer that names it, so the model can read the turns back.
