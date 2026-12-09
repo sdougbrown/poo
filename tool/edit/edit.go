@@ -94,6 +94,27 @@ type prepared struct {
 	subs []sub
 }
 
+// batchMaxGrowth caps a batch's intermediate size, in bytes, as a
+// multiple of the file's size when the call started. Chained
+// replace_all items can compound the content, and each item allocates
+// the full result before the next runs.
+const batchMaxGrowth = 8
+
+// AskSummary returns the call's permission-ask text.
+//
+// A batch's summary names every replacement, so a human can decide
+// about the batch without opening the diff. CapSummary bounds the text.
+func (p *prepared) AskSummary() string {
+	var b strings.Builder
+	for i, s := range p.subs {
+		if i > 0 {
+			b.WriteString("; ")
+		}
+		b.WriteString(fmt.Sprintf("edit %d of %s: replace %q with %q", i+1, p.path, s.Old, s.New))
+	}
+	return b.String()
+}
+
 // Summary describes the call for a human reader.
 func (p *prepared) Summary() string {
 	if len(p.subs) > 0 && p.subs[0].Old == "" {
@@ -212,6 +233,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if len(a.Edits) > 0 {
 		if a.Old != nil || a.New != nil {
 			return nil, poo.InvalidArgsf("edit: give either old and new, or edits, not both")
+		}
+		if a.ReplaceAll {
+			return nil, poo.InvalidArgsf("edit: replace_all belongs to each item of edits, not to the batch")
 		}
 		subs = a.Edits
 	} else {
@@ -347,11 +371,22 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 			IsError: true,
 		}, nil
 	}
+	ceiling := len(content) * batchMaxGrowth
 	total := 0
 	for i, s := range p.subs {
+		if err := ctx.Err(); err != nil {
+			return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		}
 		if s.Old == "" {
 			return poo.ToolResult{
 				Text:    fmt.Sprintf("edit: edits[%d] has an empty old text; a batch edits an existing file", i),
+				IsError: true,
+			}, nil
+		}
+		projected := len(content) + strings.Count(content, s.Old)*(len(s.New)-len(s.Old))
+		if projected > ceiling || len(s.New) > ceiling {
+			return poo.ToolResult{
+				Text:    fmt.Sprintf("edit: edits[%d] would grow %s past %d bytes; the batch is refused", i, p.path, ceiling),
 				IsError: true,
 			}, nil
 		}
@@ -376,6 +411,9 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 			content = strings.Replace(content, s.Old, s.New, 1)
 			total++
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if err := fileio.WriteAtomic(p.abs, content, mode); err != nil {
 		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil

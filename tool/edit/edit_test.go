@@ -596,3 +596,75 @@ func TestPrepareRequiresOldAndNew(t *testing.T) {
 		t.Errorf("the error is %q, want it to name old and new", err.Error())
 	}
 }
+
+// TestABatchWithTopLevelReplaceAllIsRefused covers the batch that sets
+// the singular call's replace_all at the top level, where it would be
+// silently ignored.
+func TestABatchWithTopLevelReplaceAllIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{
+		"path":        "a.txt",
+		"replace_all": true,
+		"edits": []map[string]any{
+			{"old": "one", "new": "x"},
+			{"old": "two", "new": "y"},
+		},
+	})
+	_, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err == nil {
+		t.Fatal("the batch with a top-level replace_all prepared")
+	}
+	if !strings.Contains(err.Error(), "belongs to each item") {
+		t.Errorf("the error is %q, want it to point at the items", err.Error())
+	}
+}
+
+// TestABatchGrowthIsCapped covers an item whose replacement grows the
+// content far past the batch's ceiling on the file's starting size.
+func TestABatchGrowthIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "a.txt", strings.Repeat("x", 64)+"\n")
+	res := call(t, edit.New(), map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "\n", "new": strings.Repeat("y", 10000)},
+			{"old": "x", "new": "z"},
+		},
+	}, dir)
+	if !res.IsError {
+		t.Fatalf("the compounding batch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "would grow") {
+		t.Errorf("the error is %q, want it to name the growth", res.Text)
+	}
+	if got := readFile(t, filepath.Join(dir, "a.txt")); !strings.HasPrefix(got, "xxx") {
+		t.Errorf("the file was changed: %q", got[:20])
+	}
+}
+
+// TestABatchSummaryShowsTheReplacements covers the permission-ask text:
+// it names each replacement so a human can decide about the batch.
+func TestABatchSummaryShowsTheReplacements(t *testing.T) {
+	dir := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{
+		"path": "a.txt",
+		"edits": []map[string]any{
+			{"old": "one", "new": "x"},
+			{"old": "two", "new": "y"},
+		},
+	})
+	prepared, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	asker, ok := prepared.(poo.AskSummaryer)
+	if !ok {
+		t.Fatal("the prepared call does not implement AskSummaryer")
+	}
+	got := asker.AskSummary()
+	for _, want := range []string{`replace "one" with "x"`, `replace "two" with "y"`, "a.txt"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the ask summary %q does not hold %q", got, want)
+		}
+	}
+}
