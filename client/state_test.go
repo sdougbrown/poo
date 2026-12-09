@@ -195,6 +195,8 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 			Rev:       3,
 		},
 	}
+	roles := protocol.ModelRoles{Chat: "chat-model", Decider: "decider-model"}
+	state.Roles = roles
 	git := Git{Branch: "main", Ahead: 2, Untracked: 1}
 	state.ApplyGit(git)
 	state.ApplyCatalog(protocol.ModelsResult{Models: []protocol.ModelInfo{
@@ -210,7 +212,7 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 	if err := json.Unmarshal(encoded, &document); err != nil {
 		t.Fatalf("decoding the state's document: %v", err)
 	}
-	for _, field := range []string{"session", "admission", "calls", "rev", "git", "catalog"} {
+	for _, field := range []string{"session", "admission", "calls", "rev", "roles", "git", "catalog"} {
 		if _, ok := document[field]; !ok {
 			t.Errorf("the state's document has no %q:\n%s", field, encoded)
 		}
@@ -232,5 +234,8 @@ func TestAStateEncodesTheWireDocumentAndTheClientFields(t *testing.T) {
 	}
 	if got := back.Catalog["budget-model"]; got.ReasoningMode != "budget" || len(got.ReasoningLevels) != 0 {
 		t.Errorf("the budget model's catalog entry came back as %+v", got)
+	}
+	if back.Roles != roles {
+		t.Errorf("the roles came back as %+v, want %+v", back.Roles, roles)
 	}
 }

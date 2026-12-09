@@ -148,6 +148,16 @@ func (s *fakeServer) pipeUp() (io.WriteCloser, io.ReadCloser) {
 	if s.chat == "" {
 		s.chat = "gemma4"
 	}
+	// The roles the session's open answers with are the ones the session
+	// runs with: the held fields seed from them, so a configure's echo
+	// reads the same roles the create or load carried.
+	if s.roles != nil {
+		if s.chat == "" {
+			s.chat = s.roles.Chat
+		}
+		s.decider = s.roles.Decider
+		s.compaction = s.roles.Compaction
+	}
 	if s.opening == 0 {
 		s.opening = 1
 	}
@@ -631,15 +641,28 @@ func (s *fakeServer) rolesAnswer() map[string]any {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	answer := map[string]any{"chat": s.chat}
+	// The held fields are the session's own truth — the roles the test
+	// set are the open's, and a configure's move writes the held field —
+	// so the answer reads them, falling back to the open's roles when a
+	// field was never held.
 	if s.roles != nil {
-		if s.roles.Decider != "" {
+		if s.decider == "" && s.roles.Decider != "" {
 			answer["decider"] = s.roles.Decider
+		} else if s.decider != "" {
+			answer["decider"] = s.decider
 		}
-		if s.roles.Compaction != "" {
+		if s.compaction == "" && s.roles.Compaction != "" {
 			answer["compaction"] = s.roles.Compaction
+		} else if s.compaction != "" {
+			answer["compaction"] = s.compaction
 		}
-	} else if s.compaction != "" {
-		answer["compaction"] = s.compaction
+	} else {
+		if s.decider != "" {
+			answer["decider"] = s.decider
+		}
+		if s.compaction != "" {
+			answer["compaction"] = s.compaction
+		}
 	}
 	return answer
 }

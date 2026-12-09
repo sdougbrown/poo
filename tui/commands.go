@@ -65,6 +65,13 @@ type configureDoneMsg struct {
 	role, model string
 }
 
+// rolesMsg carries the roles listing's fresh answer: the roles the
+// session runs with now, asked with an empty configure.
+type rolesMsg struct {
+	roles protocol.ModelRoles
+	err   error
+}
+
 type catalogMsg struct {
 	catalog protocol.ModelsResult
 	filter  string
@@ -119,8 +126,22 @@ func (m *model) chooseRole(role, model string) tea.Cmd {
 
 // rolesListing opens the palette on the roles the session holds.
 func (m *model) rolesListing() tea.Cmd {
-	m.palette = paletteOverlay{open: true, roles: true, filter: ""}
-	return nil
+	if enabled, reason := m.enabled("model.select"); !enabled {
+		m.fail(reason)
+		return nil
+	}
+	// The roles the state holds are this client's writes; another
+	// connection's configure reaches no one, and no pull carries the
+	// roles, so the listing asks the session itself first: an empty
+	// configure changes nothing and returns the roles the session runs
+	// with, the repl's listing's own reading.
+	return func() tea.Msg {
+		var res protocol.ConfigureResult
+		err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+			SessionID: m.sessionID,
+		}, &res)
+		return rolesMsg{roles: res.Models, err: err}
+	}
 }
 
 // currentModel reads the model the role answers to now, from the facts the

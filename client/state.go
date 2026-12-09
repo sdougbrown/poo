@@ -157,9 +157,10 @@ func (s State) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	own, err := json.Marshal(struct {
+		Roles   protocol.ModelRoles     `json:"roles,omitempty"`
 		Git     *Git                    `json:"git,omitempty"`
 		Catalog map[string]CatalogEntry `json:"catalog,omitempty"`
-	}{Git: s.Git, Catalog: s.Catalog})
+	}{Roles: s.Roles, Git: s.Git, Catalog: s.Catalog})
 	if err != nil {
 		return nil, err
 	}

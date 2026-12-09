@@ -43,10 +43,11 @@ const (
 // table is provider/catalog's opsForRole; this is the client's view of the
 // same contract, so a picker that offers by operations and a validator that
 // refuses by operations read one mapping.
+// The compaction role is absent: the wire's configure applies only the
+// chat and decider roles, so no surface may offer its move.
 var RoleOps = map[string][]string{
-	"chat":       {OpChat},
-	"decider":    {OpSystemOne, OpDecisions},
-	"compaction": {OpChat},
+	"chat":     {OpChat},
+	"decider":  {OpSystemOne, OpDecisions},
 }
 
 // RoleConfigurable says whether the model may take the role: the role's
@@ -89,10 +90,10 @@ func RoleConfigure(sessionID string, state State, role, model string) (protocol.
 			return protocol.ConfigureParams{}, false
 		}
 	case "compaction":
-		changes.Compaction = model
-		if model != state.Roles.Compaction && !RoleConfigurable(state, role, model) {
-			return protocol.ConfigureParams{}, false
-		}
+		// The wire's configure applies no compaction step, so a move of
+		// this role is a no-op the client would read as success. No
+		// surface offers it, and one that iterates RoleOps never sees it.
+		return protocol.ConfigureParams{}, false
 	default:
 		return protocol.ConfigureParams{}, false
 	}
