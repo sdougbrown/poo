@@ -1779,18 +1779,15 @@ func (r *Runtime) resolveMCP(opts BuildOptions, workingDir string) error {
 	return nil
 }
 
-// resolveMCPLauncher holds the launcher requirement a selection
+// resolveLSPLauncher holds the launcher requirement a selection
 // carries: starting the servers a live session starts is the
 // launcher's job, and the requirement is the build's, not the
-// session's — every entry point of the poo binary links the launcher,
-// so a profile that selects a server builds everywhere the binary
-// runs, and an inspection command that never builds a session still
-// passes because it builds the same runtime.
-//
-// It runs after the tools resolve, so a binary that fails on both
-// counts names the executor it lacks before the launcher: the
-// executor is what the session's own commands need, and the feed a
-// selected server declares reaches it first.
+// session's — the session-building entry points link the launcher, so
+// a profile that selects a server builds everywhere the binary runs,
+// and an inspection command that never builds a session still passes
+// because it builds the same runtime. It runs after the tools
+// resolve, so a binary that fails on both counts names the executor
+// it lacks first: the session's own commands need the executor.
 func (r *Runtime) resolveLSPLauncher(opts BuildOptions) error {
 	if len(r.LSPServers) == 0 {
 		return nil
@@ -1808,6 +1805,17 @@ func (r *Runtime) resolveLSPLauncher(opts BuildOptions) error {
 	return nil
 }
 
+// resolveMCPLauncher holds the launcher requirement a selection
+// carries: starting the servers a live session starts is the
+// launcher's job, and the requirement is the build's, not the
+// session's — the session-building entry points link the launcher, so
+// a profile that selects a server builds everywhere the binary runs,
+// and an inspection command that never builds a session still passes
+// because it builds the same runtime. It runs after the tools
+// resolve, so a binary that fails on both counts names the executor
+// it lacks before the launcher: the executor is what the session's
+// own commands need, and the feed a selected server declares reaches
+// it first.
 func (r *Runtime) resolveMCPLauncher(opts BuildOptions) error {
 	if len(r.MCPServers) == 0 {
 		return nil
@@ -1953,9 +1961,9 @@ func (r *Runtime) lspAttach(ctx context.Context, a *poo.Attach) (func() error, e
 			Message: err.Error(),
 		}
 	}
-	// The tool map holds the tools the session offers. The test's bare
-	// options start empty, so seed the codegraph entry the way a real
-	// session's would carry it before the attach rebuilds it.
+	// The attach rebuilds the codegraph tool only where a session
+	// already offers it, the way the MCP attach rebuilds its tools: a
+	// session without codegraph resolves through nothing.
 	if _, offered := a.Options.Tools[ToolCodegraph]; offered {
 		sessionOptions := r.toolOptions
 		sessionOptions.LSP = locator

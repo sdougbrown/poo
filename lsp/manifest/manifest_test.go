@@ -99,6 +99,23 @@ func TestLoadRejectsUnknownKeysAndBadEntries(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsDuplicateKeys pins the reference page's rejection: a
+// key two objects name — the top level's or a server's — fails the
+// load, because a decode would silently keep the last one.
+func TestLoadRejectsDuplicateKeys(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "lsp.json"),
+		`{"servers": {"py": {"command": "py", "extensions": [".py"]}}, "servers": {"rs": {"command": "py", "extensions": [".go"]}}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), `"servers"`) {
+		t.Fatalf("duplicate top-level key error = %v", err)
+	}
+	write(t, filepath.Join(dir, "lsp.json"),
+		`{"servers": {"py": {"command": "py", "extensions": [".py"]}, "py": {"command": "other", "extensions": [".go"]}}}`)
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate server key error = %v", err)
+	}
+}
+
 func TestForExtensionMissing(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "lsp.json"), `{"servers": {"py": {"command": "py", "extensions": [".py"]}}}`)

@@ -203,6 +203,130 @@ func TestFilterPathsKeepsADotDotNamedFile(t *testing.T) {
 	}
 }
 
+// TestNewReapsAServerThatNeverAnswersTheHandshake proves the
+// handshake failure reaps what it started: a process that starts and
+// serves nothing fails New at the initialize call, and the failure
+// leaves no server behind.
+func TestNewReapsAServerThatNeverAnswersTheHandshake(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "pid")
+	server := fixtureServer(t, binary, pidfile)
+	t.Setenv("LSP_FIXTURE_PIDFILE", pidfile)
+	t.Setenv("LSP_FIXTURE_SILENT", "1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err := New(ctx, server, dir, exec.Scrub{}, LaunchOptions{})
+	if err == nil {
+		t.Fatal("a server that never answers the handshake launched cleanly")
+	}
+	if !strings.Contains(err.Error(), "initialize") {
+		t.Fatalf("the failure does not name the handshake: %v", err)
+	}
+	waitFor(t, func() bool {
+		data, err := os.ReadFile(pidfile)
+		if err != nil {
+			return false
+		}
+		var pid int
+		if err := json.Unmarshal(data, &pid); err != nil {
+			return false
+		}
+		return osexec.Command("kill", "-0", itoa(pid)).Run() != nil
+	})
+}
+
+// TestClientAnswersTheServersRequest proves a request the server makes
+// is answered, not stalled on: the fixture asks for a capability right
+// after the handshake, the client's method-not-found reply reaches it,
+// and the calls after it still complete.
+func TestClientAnswersTheServersRequest(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	errReply := filepath.Join(dir, "err-reply.json")
+	answers := filepath.Join(dir, "answers.json")
+	writeAnswers(t, answers, map[string]any{
+		"defs":  []map[string]any{{"uri": "src/main.py", "line": 4, "name": "run"}},
+		"refs":  []map[string]any{},
+		"calls": []map[string]any{},
+	})
+	server := fixtureServer(t, binary, filepath.Join(dir, "pid"))
+	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
+	t.Setenv("LSP_FIXTURE_SERVERREQUEST", "1")
+	t.Setenv("LSP_FIXTURE_ERRREPLYFILE", errReply)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, err := New(ctx, server, dir, exec.Scrub{}, LaunchOptions{HostEnv: os.LookupEnv})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer callCancel()
+	defs, err := client.DefinitionsDetailed(callCtx, "run")
+	if err != nil {
+		t.Fatalf("DefinitionsDetailed after the server's request: %v", err)
+	}
+	if len(defs) != 1 || defs[0].Name != "run" {
+		t.Fatalf("defs = %+v", defs)
+	}
+	// The method-not-found reply the client wrote names the request it
+	// answered: the protocol's code, for the id the server sent.
+	waitFor(t, func() bool {
+		data, err := os.ReadFile(errReply)
+		if err != nil {
+			return false
+		}
+		var reply struct {
+			ID   int `json:"id"`
+			Code int `json:"code"`
+		}
+		if err := json.Unmarshal(data, &reply); err != nil {
+			return false
+		}
+		return reply.ID == 99 && reply.Code == -32601
+	})
+}
+
+// TestClientCallSurvivesACollidingServerRequest pins why the reader
+// answers a server's request instead of delivering it: the request
+// carries the id a pending call holds, the call's own answer follows
+// it, and the call must resolve to that answer — not to the request.
+func TestClientCallSurvivesACollidingServerRequest(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	answers := filepath.Join(dir, "answers.json")
+	writeAnswers(t, answers, map[string]any{
+		"defs":  []map[string]any{{"uri": "src/main.py", "line": 4, "name": "run"}},
+		"refs":  []map[string]any{},
+		"calls": []map[string]any{},
+	})
+	server := fixtureServer(t, binary, filepath.Join(dir, "pid"))
+	t.Setenv("LSP_FIXTURE_ANSWERS", answers)
+	t.Setenv("LSP_FIXTURE_COLLIDE", "1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client, err := New(ctx, server, dir, exec.Scrub{}, LaunchOptions{HostEnv: os.LookupEnv})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer client.Close()
+	callCtx, callCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer callCancel()
+	// The fixture asks under id 2 — this call's own id — before it
+	// answers. The call resolves to the answer, never the request.
+	defs, err := client.DefinitionsDetailed(callCtx, "run")
+	if err != nil {
+		t.Fatalf("DefinitionsDetailed under a colliding request: %v", err)
+	}
+	if len(defs) != 1 || defs[0].Name != "run" {
+		t.Fatalf("defs = %+v, want the answer and not the request's", defs)
+	}
+}
+
 func TestLocatorSymbolAnswers(t *testing.T) {
 	binary := buildFixture(t)
 	dir := t.TempDir()

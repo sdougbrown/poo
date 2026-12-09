@@ -46,6 +46,22 @@ func main() {
 	}
 	root, _ := os.Getwd()
 	in := bufio.NewReader(os.Stdin)
+	// A silent server serves nothing: it stays alive reading its stdin
+	// and never answers, so a handshake against it cannot complete.
+	if os.Getenv("LSP_FIXTURE_SILENT") != "" {
+		for {
+			if _, ok := readMessage(in); !ok {
+				return
+			}
+		}
+	}
+	request := func(id int, method string) {
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": map[string]any{}})
+		if err != nil {
+			return
+		}
+		fmt.Printf("Content-Length: %d\r\n\r\n%s", len(body), body)
+	}
 	for {
 		body, ok := readMessage(in)
 		if !ok {
@@ -55,9 +71,20 @@ func main() {
 			ID     *int            `json:"id"`
 			Method string          `json:"method"`
 			Params json.RawMessage `json:"params"`
+			Error  *struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
 		}
 		if err := json.Unmarshal(body, &frame); err != nil {
 			continue
+		}
+		if frame.Error != nil {
+			// The client's reply to a request the server made: a test
+			// that wants the reply reads it here.
+			if path := os.Getenv("LSP_FIXTURE_ERRREPLYFILE"); path != "" {
+				_ = os.WriteFile(path, []byte(fmt.Sprintf(`{"id":%d,"code":%d}`, *frame.ID, frame.Error.Code)), 0o644)
+			}
 		}
 		if frame.ID == nil {
 			if frame.Method == "exit" {
@@ -68,6 +95,12 @@ func main() {
 		switch frame.Method {
 		case "initialize":
 			reply(frame.ID, map[string]any{"capabilities": map[string]any{}})
+			// A chatty server asks for something of its own right after
+			// the handshake; the client answers it so the pipe keeps
+			// moving.
+			if os.Getenv("LSP_FIXTURE_SERVERREQUEST") != "" {
+				request(99, "window/workDoneProgress/create")
+			}
 		case "shutdown":
 			if path := os.Getenv("LSP_FIXTURE_SHUTDOWNFILE"); path != "" {
 				_ = os.WriteFile(path, []byte(fmt.Sprintf("%d", *frame.ID)), 0o644)
@@ -83,6 +116,13 @@ func main() {
 				if def.Name == params.Query {
 					rows = append(rows, row(def, root, "name"))
 				}
+			}
+			// A colliding server asks for something under the id the
+			// pending call holds, before its answer goes out: the
+			// client must answer the request and still deliver the
+			// call's own response, not hand the request to the call.
+			if os.Getenv("LSP_FIXTURE_COLLIDE") != "" {
+				request(2, "window/workDoneProgress/create")
 			}
 			reply(frame.ID, rows)
 		case "textDocument/references":

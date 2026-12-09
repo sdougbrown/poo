@@ -223,6 +223,12 @@ func loadFile(set *Set, path string, seen map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("lsp manifest: %w", err)
 	}
+	// The duplicate-key check runs on the raw bytes before any decode:
+	// a decode collapses duplicate keys (last wins), and the reference
+	// page's rejection is the mcp manifests' own.
+	if err := mcptemplate.DetectDuplicateKeys(data); err != nil {
+		return fmt.Errorf("%s: %w", base, err)
+	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("%s: %w", base, err)
