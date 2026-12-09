@@ -495,7 +495,10 @@ func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 		SessionHeader: "x-opencode-session",
 	})
 
-	reader, rendered, err := tr.Stream(context.Background(), request("ses_one"))
+	reader, rendered, err := tr.Stream(context.Background(), request("ses_one",
+		poo.NewTextMessage(poo.RoleSystem, "be brief"),
+		poo.NewTextMessage(poo.RoleUser, "hi"),
+	))
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -516,6 +519,19 @@ func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 	messages, _ := sent["messages"].([]any)
 	if len(messages) != 2 {
 		t.Errorf("the fork carries %d messages, want the appended one", len(messages))
+	}
+	// The snapshot's markers survive the fork: the system block and the
+	// last block of the message the snapshot carried.
+	system, _ := sent["system"].([]any)
+	systemBlock, _ := system[0].(map[string]any)
+	if cache, _ := systemBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the fork dropped the system breakpoint: %v", systemBlock)
+	}
+	first, _ := messages[0].(map[string]any)
+	content, _ := first["content"].([]any)
+	firstBlock, _ := content[len(content)-1].(map[string]any)
+	if cache, _ := firstBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
+		t.Errorf("the fork dropped the snapshot's message breakpoint: %v", firstBlock)
 	}
 	if got := srv.headers[1].Get("x-opencode-session"); got != "ses_one" {
 		t.Errorf("the fork carried session %q, want the snapshot's", got)
