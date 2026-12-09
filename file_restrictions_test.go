@@ -25,6 +25,7 @@ func TestSessionAppliesFileToolRestrictions(t *testing.T) {
 	if err := os.WriteFile(editPath, []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	patchPath := filepath.Join(outside, "patch.txt")
 	writePath := filepath.Join(outside, "write.txt")
 	if err := os.WriteFile(filepath.Join(outside, "needle.txt"), []byte("x needle y\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -61,7 +62,7 @@ func TestSessionAppliesFileToolRestrictions(t *testing.T) {
 		{
 			tool: "patch", newTool: func() poo.Tool { return patch.New() },
 			restrict: func(o *poo.Options, v bool) { o.RestrictPatch = v },
-			args:     map[string]string{"patch": "*** Add File: " + editPath + "\n+x\n"},
+			args:     map[string]string{"patch": "*** Add File: " + patchPath + "\n+x\n"},
 		},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {

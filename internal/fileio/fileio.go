@@ -70,11 +70,7 @@ func WriteAtomic(path, content string, mode os.FileMode) error {
 		f.Close()
 		os.Remove(temp)
 	}
-	if _, err := f.WriteString(content); err != nil {
-		cleanup()
-		return err
-	}
-	if err := f.Chmod(mode); err != nil {
+	if err := writeTemp(f, content, mode); err != nil {
 		cleanup()
 		return err
 	}
@@ -115,12 +111,7 @@ func Stage(path, content string, mode os.FileMode) (Staged, error) {
 		return Staged{}, err
 	}
 	staged := Staged{Path: path, Temp: f.Name()}
-	if _, err := f.WriteString(content); err != nil {
-		f.Close()
-		os.Remove(staged.Temp)
-		return Staged{}, err
-	}
-	if err := f.Chmod(mode); err != nil {
+	if err := writeTemp(f, content, mode); err != nil {
 		f.Close()
 		os.Remove(staged.Temp)
 		return Staged{}, err
@@ -130,6 +121,14 @@ func Stage(path, content string, mode os.FileMode) (Staged, error) {
 		return Staged{}, err
 	}
 	return staged, nil
+}
+
+// writeTemp writes the content and sets the mode on an open temp file.
+func writeTemp(f *os.File, content string, mode os.FileMode) error {
+	if _, err := f.WriteString(content); err != nil {
+		return err
+	}
+	return f.Chmod(mode)
 }
 
 // CommitStage renames one staged file onto its path.

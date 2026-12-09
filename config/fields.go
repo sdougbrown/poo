@@ -74,6 +74,8 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.ToolsGrepAskOutsideWorkingDir = flag(s.Tools.Grep.AskOutsideWorkingDir)
 	f.ToolsEditAskOutsideWorkingDir = flag(s.Tools.Edit.AskOutsideWorkingDir)
 	f.ToolsWriteAskOutsideWorkingDir = flag(s.Tools.Write.AskOutsideWorkingDir)
+	f.ToolsPatchRestrictToWorkingDir = flag(s.Tools.Patch.RestrictToWorkingDir)
+	f.ToolsPatchAskOutsideWorkingDir = flag(s.Tools.Patch.AskOutsideWorkingDir)
 	f.ToolsBashTimeoutS = count(s.Tools.Bash.TimeoutS)
 	f.ToolsBashExecutor = pointer(s.Tools.Bash.Executor)
 	f.ToolsCodemodeEngine = pointer(s.Tools.Codemode.Engine)
