@@ -70,6 +70,48 @@ func TestTheAskOverlayAnswersTheAskItShows(t *testing.T) {
 	}
 }
 
+// TestAnAnsweredAskLeavesTheOverlay covers the ask the server resolves
+// behind the client's back — the wire budget expires, or the run seals:
+// the answered event carries the ask id, the overlay drops the ask, and a
+// later y answers nothing.
+func TestAnAnsweredAskLeavesTheOverlay(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	server.ask(protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "make"})
+	takeAsk(t, m, sess)
+	if !strings.Contains(screenText(m), "permission —") {
+		t.Fatal("the ask did not open the overlay")
+	}
+
+	// The server resolved the ask without this client: the fallback
+	// answered it, and the answered event names the ask id.
+	server.pushEvent(protocol.Event{SessionID: "s1", Type: "permission.answered",
+		Payload: map[string]any{"ask_id": "a1", "decision": "deny", "answered_by": "fallback"}})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answered event never reached the connection")
+	}
+
+	if strings.Contains(screenText(m), "permission —") {
+		t.Fatalf("the overlay still shows an ask the server answered:\n%s", screenText(m))
+	}
+	if !strings.Contains(screenText(m), "answered without you") {
+		t.Errorf("the transcript does not say the ask was resolved elsewhere:\n%s", screenText(m))
+	}
+	runCmd(t, m, press(t, m, "y"))
+	if got := server.answersSent(); len(got) != 0 {
+		t.Errorf("y answered a resolved ask: %+v", got)
+	}
+	if got := m.editor.text(); got != "y" {
+		t.Errorf("with no ask held, y typed %q, want it in the draft", got)
+	}
+}
+
+// TestAProtectedIntentNeverAnswersFromOutsideTheAskOverlay covers the consent
 // TestAProtectedIntentNeverAnswersFromOutsideTheAskOverlay covers the consent
 // boundary: a palette entry, an editor binding and a host's binding in the
 // ask scope that name ask.allow answer nothing, even with an ask held — the

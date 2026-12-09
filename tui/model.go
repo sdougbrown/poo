@@ -904,6 +904,14 @@ func (m *model) event(evt protocol.Event) {
 		message, _ := evt.Payload["message"].(string)
 		m.transcript.notice("%s", message)
 		m.refreshViewport()
+	case "permission.answered":
+		// An ask the server resolved without this client's answer — the
+		// wire budget expired, the chain fell back, the run sealed — is
+		// not answerable any more, so the overlay drops it instead of
+		// taking a y that would echo into the void.
+		id, _ := evt.Payload["ask_id"].(string)
+		m.dropAsk(id)
+		m.refreshViewport()
 	}
 }
 

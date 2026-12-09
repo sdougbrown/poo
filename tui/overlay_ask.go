@@ -2,10 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -58,4 +61,21 @@ func (m *model) answer(intent string) tea.Cmd {
 			err:    conn.Answer(ask.ID, protocol.AskResult{Decision: decision}),
 		}
 	}
+}
+
+// dropAsk removes the ask an id names from the overlay's queue, and says
+// what became of it: the answer was another asker's or the fallback's,
+// never this client's. An id the queue does not hold — a resolved ask
+// this client never showed, or a second event for one it dropped —
+// changes nothing.
+func (m *model) dropAsk(id string) {
+	// The held id is the raw wire bytes — the quoted JSON string — so a
+	// quoted event id matches it the way the echo answers it.
+	at := slices.IndexFunc(m.asks, func(ask client.Ask) bool { return string(ask.ID) == strconv.Quote(id) })
+	if at < 0 {
+		return
+	}
+	tool := m.asks[at].Params.Tool
+	m.asks = slices.Delete(m.asks, at, at+1)
+	m.transcript.notice("the ask for %s was answered without you — the call ran with the server's answer", tool)
 }
