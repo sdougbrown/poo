@@ -1,5 +1,5 @@
 Codegraph:
-- Use codegraph instead of grep to trace a symbol across files. `defs` lists declarations, `refs` lists uses, and `callers` lists functions that call it.
+- Use codegraph instead of grep to trace a symbol across files. `defs` lists declarations, `refs` lists uses, and `callers` lists functions that call it. To browse one file's declarations, pass `verb: "outline"` and its `path`.
 - Rows give path:line for a direct read follow-up. Each use row names its enclosing function, or "-" at package level.
 - A use inside a string literal is marked as a mention.
 - It reads Go, Python, TypeScript and TSX, JavaScript and JSX, Rust, C, and C++. The header states how far rows are resolved, so read surprising rows before building on them.

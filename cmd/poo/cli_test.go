@@ -271,7 +271,7 @@ func TestTheNativeModeRunSendsTheToolsNatively(t *testing.T) {
 
 	tools, _ := endpoint.requests[0]["tools"].([]any)
 	// The code profile offers the bash and the file tools plus history,
-	// outline, fetch, codemode and the core's timer, and the bash tool may
+	// fetch, codemode and the core's timer, and the bash tool may
 	// run in the background, so the core registers the job tools beside it.
 	names := map[string]bool{}
 	for _, tool := range tools {

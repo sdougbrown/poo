@@ -259,6 +259,11 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		var answers []lsp.Answer
 		if verbLabel == "outline" {
 			answers, lspAnswered, lspNote = t.locator.Outline(ctx, p.file, env.WorkingDir, env.SessionID)
+			if !lspAnswered && outline.DeclarationQueries[strings.ToLower(filepath.Ext(p.file))] == "" {
+				// The file's shape is one no tier reads: say so instead
+				// of answering empty, the way the old outline tool did.
+				return failure(fmt.Errorf("unsupported source file %s; use read or grep instead", displayPath(p.file, env.WorkingDir)))
+			}
 		} else {
 			answers, lspAnswered, lspNote = t.locator.SymbolAnswers(ctx, verbLabel, p.symbol, base, env.WorkingDir, env.SessionID)
 		}
