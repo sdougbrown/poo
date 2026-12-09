@@ -3,6 +3,7 @@ package lsp
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -62,6 +63,11 @@ type Answer struct {
 // dropped: the tool reports the tree it walked. It reports whether any
 // server answered, and the note a failed server wants in the header.
 //
+// A base that names a file scopes the dispatch: only the server that
+// claims the file's extension is asked, the way the set's own dispatch
+// answers for the extension, so a query about one file never starts
+// the servers that cannot answer for it.
+//
 // A defs verb resolves to the declaration sites themselves; the tool
 // skips its own walk for the extensions the servers claim, so the two
 // resolutions do not double-report one file.
@@ -79,7 +85,21 @@ func (l *Locator) SymbolAnswers(ctx context.Context, verb, symbol, base, dir, se
 		seen[key] = true
 		rows = append(rows, Answer{Loc: loc, Kind: kind, Name: name, Server: server})
 	}
+	// A query scoped to one file is that file's claiming server's to
+	// answer: any other selected server would launch, pay its
+	// workspace/symbol round trip, and return nothing the base keeps.
+	// The base names a file only when the caller scoped the search to
+	// one, and a file no server claims resolves through none of them.
+	var holder string
+	if info, err := os.Stat(base); err == nil && !info.IsDir() {
+		if server, ok := l.Set.ForExtension(strings.ToLower(filepath.Ext(base))); ok {
+			holder = server.Name
+		}
+	}
 	for _, name := range l.Set.Names() {
+		if holder != "" && name != holder {
+			continue
+		}
 		client, err := l.clientByName(name, dir, sessionID)
 		if err != nil {
 			notes = append(notes, name+": "+err.Error())

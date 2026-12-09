@@ -222,6 +222,40 @@ func TestToolFileScopedSearchStaysInTheNamedFile(t *testing.T) {
 	}
 }
 
+// TestToolScopedCallSkipsServersThatCannotClaimTheFile proves the
+// dispatch is the extension's: a search scoped to a .py file asks the
+// server that claims .py and never starts one that cannot answer for
+// it — the would-be launch fails loudly in the header when it runs.
+func TestToolScopedCallSkipsServersThatCannotClaimTheFile(t *testing.T) {
+	binary := buildFixture(t)
+	dir := t.TempDir()
+	body := `{"servers": {
+		"py": {"command": "` + binary + `", "extensions": [".py"]},
+		"rs": {"command": "/no/such/rust-analyzer", "extensions": [".rs"]}
+	}}`
+	if err := os.WriteFile(filepath.Join(dir, "lsp.json"), []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	mustWrite(t, filepath.Join(dir, "app.py"), "def run():\n    pass\n")
+	mustWrite(t, filepath.Join(dir, "answers.json"),
+		`{"defs": [{"uri": "app.py", "line": 0, "name": "run"}], "refs": [], "calls": []}`)
+	t.Setenv("LSP_FIXTURE_ANSWERS", filepath.Join(dir, "answers.json"))
+
+	set, err := manifest.Load(filepath.Join(dir, "lsp.json"))
+	if err != nil {
+		t.Fatalf("manifest load: %v", err)
+	}
+	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
+	result := call(t, tool, dir, `{"verb":"defs","symbol":"run","path":"app.py"}`)
+	text := result.Text
+	if !strings.Contains(text, "app.py") {
+		t.Fatalf("the claiming server's row went missing: %s", text)
+	}
+	if strings.Contains(text, "lsp: rs") {
+		t.Fatalf("the scoped call launched the server that cannot claim the file: %s", text)
+	}
+}
+
 // TestToolLSPRowsRespectReadGates proves the server rows pass the same
 // gates the walk's do: a server row outside the session's read roots,
 // or through a protected path, is dropped; an in-bounds row stands.

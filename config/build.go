@@ -286,7 +286,8 @@ type LSPLocator interface {
 	// server: the declaration sites first, then the verb's rows from
 	// each. Rows outside the searched base are dropped. It reports
 	// whether any server answered, and the note a failed server wants
-	// in the header.
+	// in the header. A base that names a file scopes the dispatch to
+	// the server claiming that file's extension.
 	SymbolAnswers(ctx context.Context, verb, symbol, base, dir, sessionID string) ([]lsp.Answer, bool, string)
 	// AnsweredExtensions returns the extensions of the servers that
 	// answered in the last SymbolAnswers call: the set a caller may
