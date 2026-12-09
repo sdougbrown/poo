@@ -362,3 +362,48 @@ func TestAPatchRespectsItsOwnRestrictSetting(t *testing.T) {
 		t.Errorf("the edit flag reached patch: %v", err)
 	}
 }
+
+// TestAFileWithoutATrailingNewlineKeepsIt covers the file that ends
+// without a newline: the patch does not add one.
+func TestAFileWithoutATrailingNewlineKeepsIt(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\ntwo")
+
+	res := call(t, `*** Begin Patch
+*** Update File: a.txt
+@@
+ one
+-two
++TWO
+`, dir)
+	if res.IsError {
+		t.Fatalf("the patch failed: %s", res.Text)
+	}
+	if got := readFile(t, path); got != "one\nTWO" {
+		t.Errorf("the file holds %q, want the missing trailing newline kept", got)
+	}
+}
+
+// TestAMixedEndingFileIsRefused covers the file whose endings mix: the
+// tool refuses rather than normalizing what the model did not write.
+func TestAMixedEndingFileIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\r\ntwo\nthree\r\n")
+
+	res := call(t, `*** Begin Patch
+*** Update File: a.txt
+@@
+ three
+-three
++THREE
+`, dir)
+	if !res.IsError {
+		t.Fatalf("the mixed patch succeeded: %s", res.Text)
+	}
+	if !strings.Contains(res.Text, "line endings") {
+		t.Errorf("the error is %q, want it to name the endings", res.Text)
+	}
+	if got := readFile(t, path); got != "one\r\ntwo\nthree\r\n" {
+		t.Errorf("the file holds %q, want it untouched", got)
+	}
+}

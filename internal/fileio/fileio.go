@@ -94,3 +94,51 @@ func WriteAtomic(path, content string, mode os.FileMode) error {
 func Delete(path string) error {
 	return os.Remove(path)
 }
+
+// Staged is one file a multi-file write has built but not renamed.
+type Staged struct {
+	// Path is the file the rename will land on.
+	Path string
+	// Temp is the built file beside it.
+	Temp string
+	// Delete marks the file the commit removes instead of renaming.
+	Delete bool
+}
+
+// Stage builds a temp file holding content beside its final path, with
+// the mode set. The caller renames it in the commit; CloseStage cleans
+// it up when the commit does not run. The reservation is the caller's.
+func Stage(path, content string, mode os.FileMode) (Staged, error) {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".poo-write-*")
+	if err != nil {
+		return Staged{}, err
+	}
+	staged := Staged{Path: path, Temp: f.Name()}
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		os.Remove(staged.Temp)
+		return Staged{}, err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		os.Remove(staged.Temp)
+		return Staged{}, err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(staged.Temp)
+		return Staged{}, err
+	}
+	return staged, nil
+}
+
+// CommitStage renames one staged file onto its path.
+func CommitStage(st Staged) error {
+	return os.Rename(st.Temp, st.Path)
+}
+
+// CloseStage removes one staged file's temp. A commit that fails calls
+// it for every stage it did not rename.
+func CloseStage(st Staged) {
+	os.Remove(st.Temp)
+}

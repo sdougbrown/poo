@@ -10,6 +10,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -56,6 +57,11 @@ func TestSessionAppliesFileToolRestrictions(t *testing.T) {
 			tool: "write", newTool: func() poo.Tool { return write.New() },
 			restrict: func(o *poo.Options, v bool) { o.RestrictWrite = v },
 			args:     map[string]string{"path": writePath, "content": "written"},
+		},
+		{
+			tool: "patch", newTool: func() poo.Tool { return patch.New() },
+			restrict: func(o *poo.Options, v bool) { o.RestrictPatch = v },
+			args:     map[string]string{"patch": "*** Add File: " + editPath + "\n+x\n"},
 		},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {

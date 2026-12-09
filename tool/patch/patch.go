@@ -109,6 +109,21 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 	return args
 }
 
+// Paths returns the paths the patch touches, in the model's own
+// spelling: every section's file, then every move target. The policy
+// reads them for its ask-outside boundary, and the ask covers the
+// whole patch because the first one is the primary.
+func (p *prepared) Paths() []string {
+	var paths []string
+	for _, s := range p.sections {
+		paths = append(paths, s.path)
+		if s.moveTo != "" {
+			paths = append(paths, s.moveTo)
+		}
+	}
+	return paths
+}
+
 // AskSummary returns the call's permission-ask text.
 //
 // The ask names every file and what happens to it, so a human can
@@ -401,6 +416,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// content, mode and line endings. Nothing is written until the
 	// loop completes.
 	crlf := map[string]bool{}
+	trailingNewline := map[string]bool{}
 	type staged struct {
 		abs     string
 		path    string
@@ -420,7 +436,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if exists {
 				return refusal(p, i, fmt.Sprintf("%s already exists", s.path))
 			}
-			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false), mode: 0o644})
+			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644})
 		case "delete":
 			_, mode, exists, err := read(abs)
 			if err != nil {
@@ -439,11 +455,20 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
 			}
 			// The patch's lines are the file's lines: a file written
-			// with CRLF endings keeps them, so the write does not
-			// rewrite every line the hunks did not touch.
-			if strings.Contains(content, "\r\n") {
+			// with CRLF endings keeps them, and a file that ends
+			// without a newline ends without one after the write, so
+			// the write does not rewrite the bytes the hunks did not
+			// touch. A file whose endings mix has no single answer;
+			// the tool refuses rather than normalize.
+			crlfCount := strings.Count(content, "\r\n")
+			lfCount := strings.Count(content, "\n") - crlfCount
+			if crlfCount > 0 && lfCount > 0 {
+				return refusal(p, i, fmt.Sprintf("%s mixes CRLF and LF line endings; the tool does not choose between them", s.path))
+			}
+			if crlfCount > 0 {
 				crlf[s.path] = true
 			}
+			trailingNewline[s.path] = strings.HasSuffix(content, "\n")
 			lines := splitLines(content)
 			for j, h := range s.hunks {
 				var err error
@@ -452,7 +477,6 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 					return refusal(p, i, err.Error())
 				}
 			}
-			result := strings.Join(lines, "\n") + "\n"
 			if s.moveTo != "" {
 				moveAbs := protect.Resolve(fileio.Resolve(s.moveTo, env.WorkingDir))
 				_, _, destExists, err := read(moveAbs)
@@ -462,24 +486,52 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				if destExists {
 					return refusal(p, i, fmt.Sprintf("the move destination %s exists; a move cannot overwrite a file no hunk matched", s.moveTo))
 				}
-				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: result, mode: mode})
+				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode})
 				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true})
 			} else {
-				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path]), mode: mode})
+				writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode})
 			}
 		}
 	}
 
-	// Every section matched. The writes land now, and a failure here is
-	// an I/O failure, not a match failure.
+	// Every section matched. The staged files are built first — the
+	// I/O that can fail — and the renames land after, so a failure
+	// building one leaves no file changed, and the commit's renames
+	// are the only effect a partial failure can leave.
+	var stagedWrites []fileio.Staged
+	var deletes []string
 	for _, w := range writes {
 		if w.delete {
-			if err := fileio.Delete(w.abs); err != nil {
-				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
-			}
+			deletes = append(deletes, w.abs)
 			continue
 		}
-		if err := fileio.WriteAtomic(w.abs, w.content, w.mode); err != nil {
+		st, err := fileio.Stage(w.abs, w.content, w.mode)
+		if err != nil {
+			for _, st := range stagedWrites {
+				fileio.CloseStage(st)
+			}
+			return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+		}
+		stagedWrites = append(stagedWrites, st)
+	}
+	// The renames are the commit. A rename here fails on a full disk or
+	// a vanished directory, and the temps of the rest are cleaned; the
+	// renames that landed stay, and the refusal names the file.
+	for i, st := range stagedWrites {
+		if err := fileio.CommitStage(st); err != nil {
+			for _, other := range stagedWrites[i+1:] {
+				fileio.CloseStage(other)
+			}
+			return poo.ToolResult{
+				Text:    fmt.Sprintf("patch: the write of %s failed: %v; the files renamed before it are written, and the rest are untouched", st.Path, err),
+				IsError: true,
+			}, nil
+		}
+	}
+	// The deletes land last: a file a patch removes goes only after the
+	// renames that replace it have landed.
+	for _, d := range deletes {
+		if err := fileio.Delete(d); err != nil {
 			return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
 	}
@@ -578,13 +630,13 @@ func equalLines(a, b []string) bool {
 // joinLines writes the lines back with the file's own endings: a file
 // the patch read as CRLF stays CRLF, everything else ends each line
 // with a newline.
-func joinLines(lines []string, crlf bool) string {
+func joinLines(lines []string, crlf, trailingNewline bool) string {
 	sep := "\n"
 	if crlf {
 		sep = "\r\n"
 	}
 	out := strings.Join(lines, sep)
-	if len(lines) > 0 {
+	if trailingNewline && len(lines) > 0 {
 		out += sep
 	}
 	return out

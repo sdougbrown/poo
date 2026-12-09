@@ -417,14 +417,30 @@ func (p *Policy) asksOutside(info poo.ToolCallInfo) bool {
 	if dir == "" {
 		return false
 	}
-	value, ok := stringField(info.Arguments, arg)
-	if !ok || value == "" {
-		return false
+	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
+		if !filepath.IsAbs(value) {
+			value = filepath.Join(dir, value)
+		}
+		return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
 	}
-	if !filepath.IsAbs(value) {
-		value = filepath.Join(dir, value)
+	// The tool's configured argument names no path in this call: a
+	// prepared call that lists its own paths answers instead, the same
+	// rule the ask-outside setting promises — any path the call
+	// touches outside the working directory is asked about.
+	if lister, ok := info.Prepared.(poo.PathLister); ok {
+		for _, path := range lister.Paths() {
+			if path == "" {
+				continue
+			}
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(dir, path)
+			}
+			if !protect.Within(protect.Resolve(dir), protect.Resolve(path)) {
+				return true
+			}
+		}
 	}
-	return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
+	return false
 }
 
 // workingDirOf is the working directory the policy judges the call

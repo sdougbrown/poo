@@ -293,6 +293,19 @@ type AskSummaryer interface {
 	AskSummary() string
 }
 
+// PathLister is implemented by a prepared call whose call touches
+// paths the call's own arguments carry — a patch names its files in
+// the document, not in a path argument. The paths come back in the
+// model's own spelling, first one first: a policy that routes a tool's
+// outside paths through its asker chain reads them here when the
+// tool's ask-outside argument is "path" and the call names no such
+// argument.
+type PathLister interface {
+	// Paths returns the paths the call touches, in the model's own
+	// spelling.
+	Paths() []string
+}
+
 // Tool is a tool the model can call.
 type Tool interface {
 	// Spec describes the tool.
