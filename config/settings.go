@@ -531,11 +531,12 @@ type Pointer struct {
 
 // Tools are the tools' settings.
 type Tools struct {
-	// Read, Grep, Edit and Write configure file-tool reach.
+	// Read, Grep, Edit, Write and Patch configure file-tool reach.
 	Read  FileTool `json:"read,omitempty"`
 	Grep  FileTool `json:"grep,omitempty"`
 	Edit  FileTool `json:"edit,omitempty"`
 	Write FileTool `json:"write,omitempty"`
+	Patch FileTool `json:"patch,omitempty"`
 	// Bash are the bash tool's settings.
 	Bash Bash `json:"bash,omitempty"`
 	// Codemode are the codemode tool's settings.

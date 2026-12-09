@@ -10,6 +10,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
+	"github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -24,6 +25,7 @@ func TestSessionAppliesFileToolRestrictions(t *testing.T) {
 	if err := os.WriteFile(editPath, []byte("hello"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	patchPath := filepath.Join(outside, "patch.txt")
 	writePath := filepath.Join(outside, "write.txt")
 	if err := os.WriteFile(filepath.Join(outside, "needle.txt"), []byte("x needle y\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -56,6 +58,11 @@ func TestSessionAppliesFileToolRestrictions(t *testing.T) {
 			tool: "write", newTool: func() poo.Tool { return write.New() },
 			restrict: func(o *poo.Options, v bool) { o.RestrictWrite = v },
 			args:     map[string]string{"path": writePath, "content": "written"},
+		},
+		{
+			tool: "patch", newTool: func() poo.Tool { return patch.New() },
+			restrict: func(o *poo.Options, v bool) { o.RestrictPatch = v },
+			args:     map[string]string{"patch": "*** Add File: " + patchPath + "\n+x\n"},
 		},
 	} {
 		t.Run(tc.tool, func(t *testing.T) {

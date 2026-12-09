@@ -90,12 +90,13 @@ type PrepareEnv struct {
 	// They apply only when RestrictRead is set; an unrestricted read
 	// reaches any path.
 	ReadRoots []string
-	// RestrictRead, RestrictGrep, RestrictEdit and RestrictWrite
-	// confine the named tools to the working directory.
+	// RestrictRead, RestrictGrep, RestrictEdit, RestrictWrite and
+	// RestrictPatch confine the named tools to the working directory.
 	RestrictRead  bool
 	RestrictGrep  bool
 	RestrictEdit  bool
 	RestrictWrite bool
+	RestrictPatch bool
 	// RunningJobs are the IDs of the active run's background jobs that
 	// are still running (e.g. "j1"), in start order. The jobs an earlier
 	// run started are not on the list: they wake or hold the session but
@@ -290,6 +291,19 @@ type EvidenceArgumenter interface {
 type AskSummaryer interface {
 	// AskSummary returns the call's permission-ask text.
 	AskSummary() string
+}
+
+// PathLister is implemented by a prepared call whose call touches
+// paths the call's own arguments carry — a patch names its files in
+// the document, not in a path argument. The paths come back in the
+// model's own spelling, first one first: a policy that routes a tool's
+// outside paths through its asker chain reads them here when the
+// tool's ask-outside argument is "path" and the call names no such
+// argument.
+type PathLister interface {
+	// Paths returns the paths the call touches, in the model's own
+	// spelling.
+	Paths() []string
 }
 
 // Tool is a tool the model can call.

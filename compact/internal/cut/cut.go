@@ -202,11 +202,20 @@ func FileList(files FileOp, messages []poo.Message) string {
 // DefaultFileOp reports the file a call to one of poo's own file tools
 // names.
 //
-// poo ships read, edit and write, and each names its file in a "path"
-// argument. A consumer's tools are its own, so the default knows only
-// these three, and a consumer configures its strategy's Files for the
-// rest.
+// poo ships read, edit, write and patch. The first three name their
+// file in a "path" argument; patch names its files in the document,
+// so the default reports the first one: the compaction cut keys a
+// replacement on one file, and the patch's first target is the one a
+// repair reads first. A consumer's tools are its own, so the default
+// knows only these, and a consumer configures its strategy's Files
+// for the rest.
 func DefaultFileOp(name string, arguments json.RawMessage) (string, bool) {
+	if name == "patch" {
+		if path := firstPatchPath(arguments); path != "" {
+			return path, true
+		}
+		return "", false
+	}
 	path := argumentPath(arguments)
 	if path == "" {
 		return "", false
@@ -220,6 +229,24 @@ func DefaultFileOp(name string, arguments json.RawMessage) (string, bool) {
 		return path, true
 	}
 	return "", false
+}
+
+// firstPatchPath returns the first file a patch document names.
+func firstPatchPath(raw json.RawMessage) string {
+	var args struct {
+		Patch string `json:"patch"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &args) != nil {
+		return ""
+	}
+	for _, line := range strings.Split(args.Patch, "\n") {
+		for _, marker := range []string{"*** Update File: ", "*** Add File: ", "*** Delete File: "} {
+			if rest, ok := strings.CutPrefix(line, marker); ok {
+				return strings.TrimSpace(rest)
+			}
+		}
+	}
+	return ""
 }
 
 // argumentPath returns the path a call names, when it names one.

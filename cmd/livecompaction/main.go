@@ -41,6 +41,7 @@ import (
 	"github.com/sdougbrown/poo/tool/fetch"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
+	"github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -184,6 +185,7 @@ func main() {
 		"history":  history.New(),
 		"edit":     edit.New(),
 		"write":    write.New(),
+		"patch":    patch.New(),
 		"bash":     bash.New(),
 		"fetch":    fetch.New(),
 		"codemode": codemodeEngine(*engine),

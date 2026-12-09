@@ -406,7 +406,9 @@ func (p *Policy) decide(info poo.ToolCallInfo) (Action, poo.AskReason, *poo.Repe
 
 // asksOutside reports whether the call is one the ask-outside tools
 // route through the asker chain: a prepared call whose path argument
-// resolves outside the working directory. The boundary is the call's
+// resolves outside the working directory. A prepared call that lists
+// its own paths (PathLister) is judged on those, not on the path
+// argument. The boundary is the call's
 // working directory, falling back to the build-time one.
 func (p *Policy) asksOutside(info poo.ToolCallInfo) bool {
 	arg, ok := p.askOutside[info.Spec.Name]
@@ -417,14 +419,33 @@ func (p *Policy) asksOutside(info poo.ToolCallInfo) bool {
 	if dir == "" {
 		return false
 	}
-	value, ok := stringField(info.Arguments, arg)
-	if !ok || value == "" {
+	// A prepared call that lists its own paths is authoritative: the
+	// raw arguments may name anything, and a model cannot suppress the
+	// evaluation of the targets the call will touch by what it writes
+	// beside them.
+	if lister, ok := info.Prepared.(poo.PathLister); ok {
+		for _, path := range lister.Paths() {
+			if path == "" {
+				continue
+			}
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(dir, path)
+			}
+			if !protect.Within(protect.Resolve(dir), protect.Resolve(path)) {
+				return true
+			}
+		}
 		return false
 	}
-	if !filepath.IsAbs(value) {
-		value = filepath.Join(dir, value)
+	// A call that names no paths of its own is judged by the
+	// configured path argument.
+	if value, ok := stringField(info.Arguments, arg); ok && value != "" {
+		if !filepath.IsAbs(value) {
+			value = filepath.Join(dir, value)
+		}
+		return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
 	}
-	return !protect.Within(protect.Resolve(dir), protect.Resolve(value))
+	return false
 }
 
 // workingDirOf is the working directory the policy judges the call

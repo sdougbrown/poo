@@ -42,6 +42,7 @@ import (
 	fetchtool "github.com/sdougbrown/poo/tool/fetch"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
+	toolpatch "github.com/sdougbrown/poo/tool/patch"
 	"github.com/sdougbrown/poo/tool/read"
 	"github.com/sdougbrown/poo/tool/write"
 )
@@ -67,6 +68,7 @@ func theTools() map[string]config.ToolFactory {
 		"history":  func(config.ToolOptions) poo.Tool { return history.New() },
 		"edit":     func(config.ToolOptions) poo.Tool { return edit.New() },
 		"write":    func(config.ToolOptions) poo.Tool { return write.New() },
+		"patch":    func(config.ToolOptions) poo.Tool { return toolpatch.New() },
 		"codemode": func(config.ToolOptions) poo.Tool { return toolcodemode.New(stubEngine{}) },
 		"fetch":    func(config.ToolOptions) poo.Tool { return fetchtool.New() },
 		"call_cli": func(opts config.ToolOptions) poo.Tool {
@@ -203,7 +205,7 @@ func TestTheBuildPicksTheProfileAndItsTools(t *testing.T) {
 	if runtime.Profile.Name != "code" {
 		t.Errorf("the profile is %q, want code", runtime.Profile.Name)
 	}
-	want := []string{"bash", "read", "grep", "history", "edit", "write", "fetch", "codemode"}
+	want := []string{"bash", "read", "grep", "history", "edit", "write", "patch", "fetch", "codemode"}
 	if len(runtime.Options.ToolOrder) != len(want) {
 		t.Fatalf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
@@ -2376,7 +2378,7 @@ func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 
-	want := []string{"read", "grep", "history", "edit", "write", "fetch"}
+	want := []string{"read", "grep", "history", "edit", "write", "patch", "fetch"}
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
@@ -2712,6 +2714,10 @@ func TestTheOutsideAskSettingReachesThePolicy(t *testing.T) {
 		{"edit true", "tools:\n  edit: {ask_outside_working_dir: true}\n", "edit", map[string]string{"path": "outside.txt", "old": "a", "new": "b"}, 1},
 		{"write true", "tools:\n  write: {ask_outside_working_dir: true}\n", "write", map[string]string{"path": "outside.txt", "content": "c"}, 1},
 		{"grep pattern is not the path", "tools:\n  grep: {ask_outside_working_dir: true}\n", "grep", map[string]string{"pattern": "../escape"}, 0},
+		{"patch true, outside add", "tools:\n  patch: {ask_outside_working_dir: true}\n", "patch", map[string]string{"patch": "*** Add File: outside.txt\n+x\n"}, 1},
+		{"patch true, inside add", "tools:\n  patch: {ask_outside_working_dir: true}\n", "patch", map[string]string{"patch": "*** Add File: inside.txt\n+x\n"}, 0},
+		{"patch true, outside move destination", "tools:\n  patch: {ask_outside_working_dir: true}\n", "patch", map[string]string{"patch": "*** Update File: inside.txt\n*** Move to: moved-out.txt\n@@\n-a\n+b\n"}, 1},
+		{"patch false, outside add", "tools:\n  patch: {ask_outside_working_dir: false}\n", "patch", map[string]string{"patch": "*** Add File: outside.txt\n+x\n"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			settings, err := config.Parse([]byte(theModelSettings+tc.yaml), config.FormatYAML)
@@ -2738,11 +2744,38 @@ func TestTheOutsideAskSettingReachesThePolicy(t *testing.T) {
 			if _, ok := tc.args["path"]; ok {
 				tc.args["path"] = filepath.Join(filepath.Dir(cwd), tc.args["path"])
 			}
+			// A patch names its files in the document; the outside ones
+			// are rewritten to absolute paths beside the working
+			// directory, and the prepared value is set so the policy
+			// reads the PathLister rather than the raw arguments.
+			if _, ok := tc.args["patch"]; ok {
+				doc := tc.args["patch"]
+				inside := !strings.Contains(doc, "outside.txt") && !strings.Contains(doc, "moved-out.txt")
+				if !inside {
+					// The outside cases name their files beside the
+					// working directory: each section's path is made
+					// absolute. The inside case leaves the document
+					// alone: its file resolves inside the working
+					// directory already.
+					doc = strings.ReplaceAll(doc, "*** Add File: outside.txt", "*** Add File: "+filepath.Join(filepath.Dir(cwd), "outside.txt"))
+					doc = strings.ReplaceAll(doc, "*** Update File: inside.txt", "*** Update File: "+filepath.Join(filepath.Dir(cwd), "inside.txt"))
+					doc = strings.ReplaceAll(doc, "*** Move to: moved-out.txt", "*** Move to: "+filepath.Join(filepath.Dir(cwd), "moved-out.txt"))
+				}
+				tc.args["patch"] = doc
+			}
 			args, _ := json.Marshal(tc.args)
-			if _, err := runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, poo.ToolCallInfo{
+			info := poo.ToolCallInfo{
 				Spec:      poo.ToolSpec{Name: tc.tool, Class: poo.ClassReadOnly},
 				Arguments: args,
-			}); err != nil {
+			}
+			if tc.tool == "patch" {
+				prepared, err := theTools()["patch"](config.ToolOptions{}).Prepare(args, poo.PrepareEnv{WorkingDir: cwd})
+				if err != nil {
+					t.Fatalf("preparing the test patch: %v", err)
+				}
+				info.Prepared = prepared
+			}
+			if _, err := runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, info); err != nil {
 				t.Fatalf("asking the policy: %v", err)
 			}
 			if len(client.asks) != tc.asks {

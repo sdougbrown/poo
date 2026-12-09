@@ -1075,6 +1075,7 @@ func (s *Session) prepareEnv() PrepareEnv {
 		RestrictGrep:   s.opts.RestrictGrep,
 		RestrictEdit:   s.opts.RestrictEdit,
 		RestrictWrite:  s.opts.RestrictWrite,
+		RestrictPatch:  s.opts.RestrictPatch,
 	}
 }
 

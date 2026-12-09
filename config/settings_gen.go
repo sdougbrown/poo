@@ -112,6 +112,8 @@ type SettingsFields struct {
 	ToolsFetchUserAgent             *string  "json:\"tools.fetch.user_agent,omitempty\""
 	ToolsGrepAskOutsideWorkingDir   *bool    "json:\"tools.grep.ask_outside_working_dir,omitempty\""
 	ToolsGrepRestrictToWorkingDir   *bool    "json:\"tools.grep.restrict_to_working_dir,omitempty\""
+	ToolsPatchAskOutsideWorkingDir  *bool    "json:\"tools.patch.ask_outside_working_dir,omitempty\""
+	ToolsPatchRestrictToWorkingDir  *bool    "json:\"tools.patch.restrict_to_working_dir,omitempty\""
 	ToolsProtectedPaths             []string "json:\"tools.protected_paths,omitempty\""
 	ToolsReadAskOutsideWorkingDir   *bool    "json:\"tools.read.ask_outside_working_dir,omitempty\""
 	ToolsReadRestrictToWorkingDir   *bool    "json:\"tools.read.restrict_to_working_dir,omitempty\""
@@ -233,6 +235,8 @@ type SettingsAvailability struct {
 	ToolsFetchUserAgent             FieldStatus
 	ToolsGrepAskOutsideWorkingDir   FieldStatus
 	ToolsGrepRestrictToWorkingDir   FieldStatus
+	ToolsPatchAskOutsideWorkingDir  FieldStatus
+	ToolsPatchRestrictToWorkingDir  FieldStatus
 	ToolsProtectedPaths             FieldStatus
 	ToolsReadAskOutsideWorkingDir   FieldStatus
 	ToolsReadRestrictToWorkingDir   FieldStatus
@@ -489,6 +493,10 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ToolsGrepAskOutsideWorkingDirSatisfied := f.ToolsGrepAskOutsideWorkingDir != nil
 	ToolsGrepRestrictToWorkingDirEnabled := true
 	ToolsGrepRestrictToWorkingDirSatisfied := f.ToolsGrepRestrictToWorkingDir != nil
+	ToolsPatchAskOutsideWorkingDirEnabled := true
+	ToolsPatchAskOutsideWorkingDirSatisfied := f.ToolsPatchAskOutsideWorkingDir != nil
+	ToolsPatchRestrictToWorkingDirEnabled := true
+	ToolsPatchRestrictToWorkingDirSatisfied := f.ToolsPatchRestrictToWorkingDir != nil
 	ToolsProtectedPathsEnabled := true
 	ToolsProtectedPathsSatisfied := len(f.ToolsProtectedPaths) > 0
 	ToolsReadAskOutsideWorkingDirEnabled := true
@@ -3075,6 +3083,50 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ToolsPatchAskOutsideWorkingDir: FieldStatus{
+			Required:  ToolsPatchAskOutsideWorkingDirEnabled && false,
+			Enabled:   ToolsPatchAskOutsideWorkingDirEnabled,
+			Satisfied: ToolsPatchAskOutsideWorkingDirSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		ToolsPatchRestrictToWorkingDir: FieldStatus{
+			Required:  ToolsPatchRestrictToWorkingDirEnabled && false,
+			Enabled:   ToolsPatchRestrictToWorkingDirEnabled,
+			Satisfied: ToolsPatchRestrictToWorkingDirSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		ToolsProtectedPaths: FieldStatus{
 			Required:  ToolsProtectedPathsEnabled && false,
 			Enabled:   ToolsProtectedPathsEnabled,
@@ -3496,6 +3548,10 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return f.ToolsGrepAskOutsideWorkingDir != nil
 	case "ToolsGrepRestrictToWorkingDir":
 		return f.ToolsGrepRestrictToWorkingDir != nil
+	case "ToolsPatchAskOutsideWorkingDir":
+		return f.ToolsPatchAskOutsideWorkingDir != nil
+	case "ToolsPatchRestrictToWorkingDir":
+		return f.ToolsPatchRestrictToWorkingDir != nil
 	case "ToolsProtectedPaths":
 		return len(f.ToolsProtectedPaths) > 0
 	case "ToolsReadAskOutsideWorkingDir":
@@ -4360,6 +4416,18 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ToolsGrepRestrictToWorkingDir", "tools.grep.restrict_to_working_dir":
 		found = true
 		status = avail.ToolsGrepRestrictToWorkingDir
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsPatchAskOutsideWorkingDir", "tools.patch.ask_outside_working_dir":
+		found = true
+		status = avail.ToolsPatchAskOutsideWorkingDir
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsPatchRestrictToWorkingDir", "tools.patch.restrict_to_working_dir":
+		found = true
+		status = avail.ToolsPatchRestrictToWorkingDir
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

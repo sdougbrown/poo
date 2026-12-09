@@ -1,116 +1,343 @@
 {
   "version": 1,
   "fields": {
-    "version": { "required": true, "isEmpty": "number" },
-    "ui": { "isEmpty": "string" },
-    "models_file": { "isEmpty": "string" },
-    "roles_file": { "isEmpty": "string" },
-    "auth_file": { "isEmpty": "string" },
-    "pi_auth_file": { "isEmpty": "string" },
-    "auth_readonly": { "isEmpty": "boolean" },
-    "profile": { "isEmpty": "string" },
-    "profiles_files": { "isEmpty": "array" },
-    "hooks_files": { "isEmpty": "array" },
-    "repl_profile": { "isEmpty": "string" },
-    "interactive_profile": { "isEmpty": "string" },
-    "tui_profile": { "isEmpty": "string" },
-    "roles.chat": { "isEmpty": "string" },
-    "roles.decider": { "isEmpty": "string" },
-    "decider.timeout_ms": { "isEmpty": "number" },
-    "permission.unmatched": { "isEmpty": "string" },
-    "permission.fallback": { "isEmpty": "string" },
-    "permission.doom_loop.threshold": { "isEmpty": "number" },
-    "permission.doom_loop.near_threshold": { "isEmpty": "number" },
-    "permission.doom_loop.action": { "isEmpty": "string" },
-    "permission.askers": { "isEmpty": "array" },
-    "permission.chain_timeout_s": { "isEmpty": "number" },
-    "permission.decide.allow": { "isEmpty": "number" },
-    "permission.decide.deny": { "isEmpty": "number" },
-    "permission.decide.timeout_ms": { "isEmpty": "number" },
-    "system_prompt.base_file": { "isEmpty": "string" },
-    "system_prompt.replace": { "isEmpty": "string" },
-    "system_prompt.append": { "isEmpty": "string" },
-    "system_prompt.remove": { "isEmpty": "array" },
-    "roles.compaction": { "isEmpty": "string" },
-    "roles.embed": { "isEmpty": "string" },
-    "context.strategy": { "isEmpty": "string" },
-    "context.handoff.ratio": { "isEmpty": "number" },
-    "context.handoff.max_tokens": { "isEmpty": "number" },
-    "context.summary.ratio": { "isEmpty": "number" },
-    "context.summary.keep_recent_tokens": { "isEmpty": "number" },
-    "context.summary.max_tokens": { "isEmpty": "number" },
-    "context.mine.ratio": { "isEmpty": "number" },
-    "context.mine.keep_recent_tokens": { "isEmpty": "number" },
-    "context.mine.max_tokens": { "isEmpty": "number" },
-    "context.mine.pointer_max_tokens": { "isEmpty": "number" },
-    "context.pointer.ratio": { "isEmpty": "number" },
-    "context.pointer.keep_recent_tokens": { "isEmpty": "number" },
-    "context.pointer.max_tokens": { "isEmpty": "number" },
-    "context.pointer.pointer_max_tokens": { "isEmpty": "number" },
-    "context.pointer.snippet_budget": { "isEmpty": "number" },
-    "context.pointer.escalate_after": { "isEmpty": "number" },
-    "tools.read.restrict_to_working_dir": { "isEmpty": "boolean" },
-    "tools.grep.restrict_to_working_dir": { "isEmpty": "boolean" },
-    "tools.edit.restrict_to_working_dir": { "isEmpty": "boolean" },
-    "tools.write.restrict_to_working_dir": { "isEmpty": "boolean" },
-    "tools.read.ask_outside_working_dir": { "isEmpty": "boolean" },
-    "tools.grep.ask_outside_working_dir": { "isEmpty": "boolean" },
-    "tools.edit.ask_outside_working_dir": { "isEmpty": "boolean" },
-    "tools.write.ask_outside_working_dir": { "isEmpty": "boolean" },
-    "tools.bash.timeout_s": { "isEmpty": "number" },
-    "tools.bash.executor": { "isEmpty": "string" },
-    "tools.bwrap.network": { "isEmpty": "boolean" },
-    "tools.bwrap.ro_binds": { "isEmpty": "array" },
-    "tools.bwrap.rw_binds": { "isEmpty": "array" },
-    "tools.env.scrub": { "isEmpty": "array" },
-    "tools.env.passthrough": { "isEmpty": "array" },
-    "tools.protected_paths": { "isEmpty": "array" },
-    "tools.codemode.engine": { "isEmpty": "string" },
-    "tools.codemode.timeout_s": { "isEmpty": "number" },
-    "tools.codemode.script_max_bytes": { "isEmpty": "number" },
-    "tools.codemode.output_cap_chars": { "isEmpty": "number" },
-    "tools.codemode.exec_steps": { "isEmpty": "number" },
-    "tools.fetch.timeout_s": { "isEmpty": "number" },
-    "tools.fetch.max_bytes": { "isEmpty": "number" },
-    "tools.fetch.user_agent": { "isEmpty": "string" },
-    "tools.fetch.allow_private_hosts": { "isEmpty": "boolean" },
-    "tools.disabled": { "isEmpty": "array" },
-    "limits.max_tokens_per_run": { "isEmpty": "number" },
-    "limits.max_duration_s": { "isEmpty": "number" },
-    "limits.max_turns": { "isEmpty": "number" },
-    "limits.max_continuations": { "isEmpty": "number" },
-    "limits.truncation_retries": { "isEmpty": "number" },
-    "jobs.max_running": { "isEmpty": "number" },
-    "jobs.timeout_s": { "isEmpty": "number" },
-    "jobs.auto_background_s": { "isEmpty": "number" },
-    "jobs.on_idle": { "isEmpty": "string" },
-    "jobs.max_unattended_wakes": { "isEmpty": "number" },
-    "reasoning.chat": { "isEmpty": "string" },
-    "finish.schema_file": { "isEmpty": "string" },
-    "cli_registry.paths": { "isEmpty": "array" },
-    "cli_registry.commands": { "isEmpty": "array" },
-    "cli_registry.defaults": { "isEmpty": "boolean" },
-    "feeds.paths": { "isEmpty": "array" },
-    "feeds.commands": { "isEmpty": "array" },
-    "feeds.defaults": { "isEmpty": "boolean" },
-    "mcp.paths": { "isEmpty": "array" },
-    "mcp.defaults": { "isEmpty": "boolean" },
-    "lsp.paths": { "isEmpty": "array" },
-    "lsp.defaults": { "isEmpty": "boolean" },
-    "skills.default": { "isEmpty": "boolean" },
-    "skills.user_path": { "isEmpty": "string" },
-    "skills.paths": { "isEmpty": "array" },
-    "session.mode": { "isEmpty": "string" },
-    "session.dir": { "isEmpty": "string" },
-    "session.project_prompt": { "isEmpty": "boolean" },
-    "session.user_prompt": { "isEmpty": "boolean" },
-    "session.user_prompt_file": { "isEmpty": "string" },
-    "session.retention.max_age_days": { "isEmpty": "number" },
-    "session.retention.max_sessions": { "isEmpty": "number" },
-    "session.durable.max_resumptions": { "isEmpty": "number" },
-    "session.durable.lease_ttl_s": { "isEmpty": "number" },
-    "session.durable.auto_resume": { "isEmpty": "boolean" },
-    "session.durable.store": { "isEmpty": "string" }
+    "version": {
+      "required": true,
+      "isEmpty": "number"
+    },
+    "ui": {
+      "isEmpty": "string"
+    },
+    "models_file": {
+      "isEmpty": "string"
+    },
+    "roles_file": {
+      "isEmpty": "string"
+    },
+    "auth_file": {
+      "isEmpty": "string"
+    },
+    "pi_auth_file": {
+      "isEmpty": "string"
+    },
+    "auth_readonly": {
+      "isEmpty": "boolean"
+    },
+    "profile": {
+      "isEmpty": "string"
+    },
+    "profiles_files": {
+      "isEmpty": "array"
+    },
+    "hooks_files": {
+      "isEmpty": "array"
+    },
+    "repl_profile": {
+      "isEmpty": "string"
+    },
+    "interactive_profile": {
+      "isEmpty": "string"
+    },
+    "tui_profile": {
+      "isEmpty": "string"
+    },
+    "roles.chat": {
+      "isEmpty": "string"
+    },
+    "roles.decider": {
+      "isEmpty": "string"
+    },
+    "decider.timeout_ms": {
+      "isEmpty": "number"
+    },
+    "permission.unmatched": {
+      "isEmpty": "string"
+    },
+    "permission.fallback": {
+      "isEmpty": "string"
+    },
+    "permission.doom_loop.threshold": {
+      "isEmpty": "number"
+    },
+    "permission.doom_loop.near_threshold": {
+      "isEmpty": "number"
+    },
+    "permission.doom_loop.action": {
+      "isEmpty": "string"
+    },
+    "permission.askers": {
+      "isEmpty": "array"
+    },
+    "permission.chain_timeout_s": {
+      "isEmpty": "number"
+    },
+    "permission.decide.allow": {
+      "isEmpty": "number"
+    },
+    "permission.decide.deny": {
+      "isEmpty": "number"
+    },
+    "permission.decide.timeout_ms": {
+      "isEmpty": "number"
+    },
+    "system_prompt.base_file": {
+      "isEmpty": "string"
+    },
+    "system_prompt.replace": {
+      "isEmpty": "string"
+    },
+    "system_prompt.append": {
+      "isEmpty": "string"
+    },
+    "system_prompt.remove": {
+      "isEmpty": "array"
+    },
+    "roles.compaction": {
+      "isEmpty": "string"
+    },
+    "roles.embed": {
+      "isEmpty": "string"
+    },
+    "context.strategy": {
+      "isEmpty": "string"
+    },
+    "context.handoff.ratio": {
+      "isEmpty": "number"
+    },
+    "context.handoff.max_tokens": {
+      "isEmpty": "number"
+    },
+    "context.summary.ratio": {
+      "isEmpty": "number"
+    },
+    "context.summary.keep_recent_tokens": {
+      "isEmpty": "number"
+    },
+    "context.summary.max_tokens": {
+      "isEmpty": "number"
+    },
+    "context.mine.ratio": {
+      "isEmpty": "number"
+    },
+    "context.mine.keep_recent_tokens": {
+      "isEmpty": "number"
+    },
+    "context.mine.max_tokens": {
+      "isEmpty": "number"
+    },
+    "context.mine.pointer_max_tokens": {
+      "isEmpty": "number"
+    },
+    "context.pointer.ratio": {
+      "isEmpty": "number"
+    },
+    "context.pointer.keep_recent_tokens": {
+      "isEmpty": "number"
+    },
+    "context.pointer.max_tokens": {
+      "isEmpty": "number"
+    },
+    "context.pointer.pointer_max_tokens": {
+      "isEmpty": "number"
+    },
+    "context.pointer.snippet_budget": {
+      "isEmpty": "number"
+    },
+    "context.pointer.escalate_after": {
+      "isEmpty": "number"
+    },
+    "tools.read.restrict_to_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.grep.restrict_to_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.edit.restrict_to_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.write.restrict_to_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.read.ask_outside_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.grep.ask_outside_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.edit.ask_outside_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.write.ask_outside_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.patch.restrict_to_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.patch.ask_outside_working_dir": {
+      "isEmpty": "boolean"
+    },
+    "tools.bash.timeout_s": {
+      "isEmpty": "number"
+    },
+    "tools.bash.executor": {
+      "isEmpty": "string"
+    },
+    "tools.bwrap.network": {
+      "isEmpty": "boolean"
+    },
+    "tools.bwrap.ro_binds": {
+      "isEmpty": "array"
+    },
+    "tools.bwrap.rw_binds": {
+      "isEmpty": "array"
+    },
+    "tools.env.scrub": {
+      "isEmpty": "array"
+    },
+    "tools.env.passthrough": {
+      "isEmpty": "array"
+    },
+    "tools.protected_paths": {
+      "isEmpty": "array"
+    },
+    "tools.codemode.engine": {
+      "isEmpty": "string"
+    },
+    "tools.codemode.timeout_s": {
+      "isEmpty": "number"
+    },
+    "tools.codemode.script_max_bytes": {
+      "isEmpty": "number"
+    },
+    "tools.codemode.output_cap_chars": {
+      "isEmpty": "number"
+    },
+    "tools.codemode.exec_steps": {
+      "isEmpty": "number"
+    },
+    "tools.fetch.timeout_s": {
+      "isEmpty": "number"
+    },
+    "tools.fetch.max_bytes": {
+      "isEmpty": "number"
+    },
+    "tools.fetch.user_agent": {
+      "isEmpty": "string"
+    },
+    "tools.fetch.allow_private_hosts": {
+      "isEmpty": "boolean"
+    },
+    "tools.disabled": {
+      "isEmpty": "array"
+    },
+    "limits.max_tokens_per_run": {
+      "isEmpty": "number"
+    },
+    "limits.max_duration_s": {
+      "isEmpty": "number"
+    },
+    "limits.max_turns": {
+      "isEmpty": "number"
+    },
+    "limits.max_continuations": {
+      "isEmpty": "number"
+    },
+    "limits.truncation_retries": {
+      "isEmpty": "number"
+    },
+    "jobs.max_running": {
+      "isEmpty": "number"
+    },
+    "jobs.timeout_s": {
+      "isEmpty": "number"
+    },
+    "jobs.auto_background_s": {
+      "isEmpty": "number"
+    },
+    "jobs.on_idle": {
+      "isEmpty": "string"
+    },
+    "jobs.max_unattended_wakes": {
+      "isEmpty": "number"
+    },
+    "reasoning.chat": {
+      "isEmpty": "string"
+    },
+    "finish.schema_file": {
+      "isEmpty": "string"
+    },
+    "cli_registry.paths": {
+      "isEmpty": "array"
+    },
+    "cli_registry.commands": {
+      "isEmpty": "array"
+    },
+    "cli_registry.defaults": {
+      "isEmpty": "boolean"
+    },
+    "feeds.paths": {
+      "isEmpty": "array"
+    },
+    "feeds.commands": {
+      "isEmpty": "array"
+    },
+    "feeds.defaults": {
+      "isEmpty": "boolean"
+    },
+    "mcp.paths": {
+      "isEmpty": "array"
+    },
+    "mcp.defaults": {
+      "isEmpty": "boolean"
+    },
+    "lsp.paths": {
+      "isEmpty": "array"
+    },
+    "lsp.defaults": {
+      "isEmpty": "boolean"
+    },
+    "skills.default": {
+      "isEmpty": "boolean"
+    },
+    "skills.user_path": {
+      "isEmpty": "string"
+    },
+    "skills.paths": {
+      "isEmpty": "array"
+    },
+    "session.mode": {
+      "isEmpty": "string"
+    },
+    "session.dir": {
+      "isEmpty": "string"
+    },
+    "session.project_prompt": {
+      "isEmpty": "boolean"
+    },
+    "session.user_prompt": {
+      "isEmpty": "boolean"
+    },
+    "session.user_prompt_file": {
+      "isEmpty": "string"
+    },
+    "session.retention.max_age_days": {
+      "isEmpty": "number"
+    },
+    "session.retention.max_sessions": {
+      "isEmpty": "number"
+    },
+    "session.durable.max_resumptions": {
+      "isEmpty": "number"
+    },
+    "session.durable.lease_ttl_s": {
+      "isEmpty": "number"
+    },
+    "session.durable.auto_resume": {
+      "isEmpty": "boolean"
+    },
+    "session.durable.store": {
+      "isEmpty": "string"
+    }
   },
   "conditions": {
     "has_decider": {
