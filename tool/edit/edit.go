@@ -143,6 +143,20 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 	return key
 }
 
+// NearKey groups retries that target the same old text, even when the
+// proposed replacement changes. Edits to different text start a new streak.
+func (p *prepared) NearKey() json.RawMessage {
+	old := make([]string, len(p.subs))
+	for i, s := range p.subs {
+		old[i] = s.Old
+	}
+	key, _ := json.Marshal(struct {
+		Path string   `json:"path"`
+		Old  []string `json:"old"`
+	}{p.abs, old})
+	return key
+}
+
 // EvidenceArguments returns the arguments a decision model may see.
 func (p *prepared) EvidenceArguments() json.RawMessage {
 	args, _ := json.Marshal(struct {
