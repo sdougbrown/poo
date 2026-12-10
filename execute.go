@@ -222,9 +222,18 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	if p.shorthand != nil {
 		nearArgs = p.shorthand
 	}
+	// A tool that names no primary argument has nothing for the near key
+	// to read, so the call's own exact key is the fallback. A tool that
+	// names one keeps the older rule: only an explicit CanonicalKeyer
+	// supplies the fallback, so a call that omits its primary argument
+	// is still the same loop as the tool's other calls. A history
+	// turn-read names no pattern, and reading five turns in a row is
+	// the repeat the near threshold is for.
 	var fallback string
-	if _, ok := p.prepared.(CanonicalKeyer); ok {
-		fallback = exact
+	if p.prepared != nil {
+		if _, ok := p.prepared.(CanonicalKeyer); ok || primary == "" {
+			fallback = exact
+		}
 	}
 	near := nearKeyOf(p.call.Name, primary, nearArgs, fallback, p.invalid)
 	if p.invalid {
@@ -1860,8 +1869,13 @@ func canonicalPrepared(prepared Prepared) (string, bool) {
 
 // nearKeyOf returns the near repeat key of a call.
 //
-// The key is the tool plus its primary argument. A valid call with an
-// optional primary argument can fall back to its canonical key.
+// The key is the tool plus its primary argument. A tool that names no
+// primary argument has nothing to read, so the key falls back to the
+// call's own prepared value. Without that fallback every call of such a
+// tool shares one key. A model that makes five different calls would
+// then accumulate a streak no loop earned. A valid call with an
+// optional primary argument falls back the same way when it names no
+// value.
 func nearKeyOf(name, primary string, args json.RawMessage, fallback string, invalid bool) string {
 	if invalid {
 		if primary == "" {
@@ -1874,6 +1888,9 @@ func nearKeyOf(name, primary string, args json.RawMessage, fallback string, inva
 		return name + ":invalid:" + value
 	}
 	if primary == "" {
+		if fallback != "" {
+			return "canonical:" + fallback
+		}
 		return name
 	}
 	value, ok := primaryArgValue(args, primary)

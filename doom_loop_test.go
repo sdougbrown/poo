@@ -332,3 +332,85 @@ func TestTheStreakContinuesAcrossTurns(t *testing.T) {
 		t.Errorf("the second turn's call has counts %+v, want exact 2 and near 2", second)
 	}
 }
+
+// TestAKeylessToolKeysEachCallByItsArguments covers the near key of a
+// tool that names no primary argument.
+//
+// Some of the core's tools name none, because no single argument drives
+// a loop. The near key then has only the tool's name, and every call of
+// that tool shares one key: a model that makes five *different* calls
+// accumulates a streak no loop earned. The near key falls back to the
+// call's own prepared value, so two different calls are two calls.
+func TestAKeylessToolKeysEachCallByItsArguments(t *testing.T) {
+	tool := &echoTool{result: "the effect"} // no primaryArg
+	calls := []poo.ToolCall{
+		{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"one"}`)},
+		{CallID: "c2", Name: "echo", Arguments: []byte(`{"text":"two"}`)},
+		{CallID: "c3", Name: "echo", Arguments: []byte(`{"text":"three"}`)},
+		{CallID: "c4", Name: "echo", Arguments: []byte(`{"text":"four"}`)},
+		{CallID: "c5", Name: "echo", Arguments: []byte(`{"text":"five"}`)},
+	}
+	s := newTestSession(t, testOptions(t, oneCallTurns(calls...), tool, &recordingSink{}))
+
+	runSession(t, s, "start")
+
+	for i := range calls {
+		got := s.RepeatCountsFor(handleOf(i))
+		if got.Near != 1 {
+			t.Errorf("the call at %d has the near count %d, want 1: each call differs", i, got.Near)
+		}
+		if got.Exact != 1 {
+			t.Errorf("the call at %d has the exact count %d, want 1: each call differs", i, got.Exact)
+		}
+	}
+}
+
+// TestAKeylessToolStillCatchesAnIdenticalLoop is the other side: the fall
+// key must not stop an identical call of the same tool from being a loop.
+func TestAKeylessToolStillCatchesAnIdenticalLoop(t *testing.T) {
+	policy, err := perm.New(perm.Options{DoomLoop: perm.DoomLoop{Action: perm.ActionDeny}})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	tool := &echoTool{result: "the effect"}
+	calls := []poo.ToolCall{
+		{CallID: "c1", Name: "echo", Arguments: []byte(`{"text":"same"}`)},
+		{CallID: "c2", Name: "echo", Arguments: []byte(`{"text":"same"}`)},
+		{CallID: "c3", Name: "echo", Arguments: []byte(`{"text":"same"}`)},
+	}
+	opts := testOptions(t, oneCallTurns(calls...), tool, &recordingSink{})
+	s := newTestSession(t, opts, poo.WithPolicy(policy))
+
+	runSession(t, s, "start")
+
+	if got := len(tool.Calls()); got != 2 {
+		t.Errorf("the tool ran %d time(s), want 2: the third identical call was refused", got)
+	}
+}
+
+// TestAToolWithAPrimaryArgKeepsItsNearKey covers the narrowing: a tool
+// that names a primary argument keeps the older rule when the call omits
+// that argument.
+//
+// history names its pattern, not the turn it reads. A model that reads
+// turns 5, 6, 7, 8 and 9 has made five calls whose near key is the tool's
+// own, exactly as five reads of one path at shifting offsets are. The
+// fallback is for the tools that name no primary argument at all.
+func TestAToolWithAPrimaryArgKeepsItsNearKey(t *testing.T) {
+	tool := &echoTool{result: "the turn", primaryArg: "pattern"}
+	tr := scripted([]fakeResponse{
+		{calls: []poo.ToolCall{{CallID: "c1", Name: "echo", Arguments: []byte(`{"n":5}`)}}},
+		{calls: []poo.ToolCall{{CallID: "c2", Name: "echo", Arguments: []byte(`{"n":6}`)}}},
+		{calls: []poo.ToolCall{{CallID: "c3", Name: "echo", Arguments: []byte(`{"n":7}`)}}},
+		{calls: []poo.ToolCall{{CallID: "c4", Name: "echo", Arguments: []byte(`{"n":8}`)}}},
+		{calls: []poo.ToolCall{{CallID: "c5", Name: "echo", Arguments: []byte(`{"n":9}`)}}},
+		{text: "done"},
+	})
+	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
+
+	runSession(t, s, "start")
+
+	if got := s.RepeatCountsFor(handleOf(4)).Near; got != 5 {
+		t.Errorf("the fifth call's near count is %d, want 5: a tool that names a primary argument keeps its near key", got)
+	}
+}

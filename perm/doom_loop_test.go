@@ -269,3 +269,42 @@ func deniedResult(t *testing.T, s *session, handle string) string {
 	t.Fatalf("the model saw no result for %s: %v", handle, s.results(t))
 	return ""
 }
+
+// TestADoomLoopAskThatIsAllowedResetsTheCount covers the reset an asker's
+// allow owes the counters.
+//
+// A loop the policy allows starts over, and so must a loop an asker
+// allows: the decision to forgive belongs to whoever answered, and the
+// model has been told the loop is fine. Without the reset the next
+// identical call is counted from where the streak was, so the asker is
+// asked again at four, five, six, and every yes is a fresh interruption
+// for a loop that was already forgiven.
+func TestADoomLoopAskThatIsAllowedResetsTheCount(t *testing.T) {
+	asker := &fakeAsker{decision: perm.DecisionAllow, available: true}
+	policy, err := perm.New(perm.Options{
+		DoomLoop: perm.DoomLoop{Action: perm.ActionAsk},
+		Askers:   []perm.Asker{asker},
+	})
+	if err != nil {
+		t.Fatalf("building the policy: %v", err)
+	}
+	tool := &readTool{}
+	s := newSession(t, []pootest.Turn{
+		{Calls: []pootest.Call{
+			readCall("c1", "a.go", 0),
+			readCall("c2", "a.go", 0),
+			readCall("c3", "a.go", 0),
+		}},
+		{Calls: []pootest.Call{readCall("c4", "a.go", 0)}},
+		{Text: "done"},
+	}, map[string]poo.Tool{"read": tool}, []string{"read"}, policy)
+
+	s.run(t)
+
+	if asker.Asks() != 1 {
+		t.Errorf("the asker was asked %d time(s), want 1: the allowed loop started over", asker.Asks())
+	}
+	if got := s.session.RepeatCountsFor("r4").Exact; got != 1 {
+		t.Errorf("the fourth call's exact count is %d, want 1: the allowed loop started over", got)
+	}
+}
