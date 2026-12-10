@@ -28,6 +28,32 @@ func clickHead(t *testing.T, m *model, name string) {
 	t.Fatalf("no visible tool head for %q:\n%s", name, screenText(m))
 }
 
+func TestClickExpandsToolAfterTranscriptMoves(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	m.mouse = true
+	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "bash", "summary": "show files"})
+	toolEvent(m, "tool.result", map[string]any{"handle": "h1", "tool": "bash", "outcome": "ok", "text": "first tool output"})
+	for y, line := range screen(m) {
+		if !strings.Contains(ansi.Strip(line), "⏺ bash") {
+			continue
+		}
+		mouse := tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft}
+		feed(m, tea.MouseClickMsg(mouse))
+		toolEvent(m, "tool.call", map[string]any{"handle": "h2", "tool": "read", "summary": "read more"})
+		toolEvent(m, "tool.result", map[string]any{"handle": "h2", "tool": "read", "outcome": "ok", "text": "second tool output"})
+		for range m.height {
+			m.transcript.notice("new transcript line")
+		}
+		m.refreshViewport()
+		feed(m, tea.MouseReleaseMsg(mouse))
+		if frame := screenText(m); !strings.Contains(frame, "first tool output") || strings.Contains(frame, "second tool output") {
+			t.Fatalf("release did not expand only the pressed tool:\n%s", frame)
+		}
+		return
+	}
+	t.Fatal("tool head not visible")
+}
+
 func TestStreamedToolsCollapseAndToggleIndependently(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	m.mouse = true
