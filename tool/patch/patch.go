@@ -244,7 +244,7 @@ func Parse(text string) ([]section, error) {
 					return nil, fmt.Errorf("update file %s: %v", path, err)
 				}
 				if h.empty() {
-					return nil, fmt.Errorf("update file %s has a context-only hunk: remove it or add a + or - line", path)
+					return nil, fmt.Errorf("update file %s has a context-only hunk: add a + or - line, or omit the hunk and any update section left empty", path)
 				}
 				s.hunks = append(s.hunks, h)
 				i = next

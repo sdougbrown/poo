@@ -159,7 +159,7 @@ func TestContextOnlyHunkNamesTheFix(t *testing.T) {
 +new
 @@ two
 `, dir)
-	if !res.IsError || !strings.Contains(res.Text, "remove it or add a + or - line") {
+	if !res.IsError || !strings.Contains(res.Text, "add a + or - line") || !strings.Contains(res.Text, "any update section left empty") {
 		t.Fatalf("want a refusal with retry instructions, got %q", res.Text)
 	}
 	if got := readFile(t, path); got != "one\ntwo\n" {
