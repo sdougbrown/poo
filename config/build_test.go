@@ -538,6 +538,7 @@ tools:
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
+	t.Setenv("POO_TEST_PAGER", "inherited")
 	runtime := build(t, settings, config.Overrides{})
 
 	want := map[string]string{"POO_TEST_PAGER": "cat", "POO_TEST_EDITOR": "true"}
@@ -549,6 +550,19 @@ tools:
 			if got[name] != value {
 				t.Errorf("the set map is %v, want %v", got, want)
 			}
+		}
+	}
+	// The session's own environment carries the set variables too. The
+	// manifest env references resolve through it, so a name only a set
+	// entry names still resolves.
+	has := map[string]string{}
+	for _, entry := range runtime.Env {
+		name, value, _ := strings.Cut(entry, "=")
+		has[name] = value
+	}
+	for name, value := range want {
+		if has[name] != value {
+			t.Errorf("the session environment holds %s=%q, want %q", name, has[name], value)
 		}
 	}
 }

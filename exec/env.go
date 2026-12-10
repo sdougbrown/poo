@@ -53,10 +53,10 @@ func ChildEnv(base []string, scrub []string) []string {
 // ScrubEnv builds a child environment from a base.
 //
 // The base loses every scrubbed name and every name a scrubbed glob
-// matches. With a passthrough list, the environment holds exactly the
-// names on it and nothing else. The set variables are added last,
-// replacing a same-named entry the base held, in a sorted order that
-// does not depend on the map's iteration.
+// matches. With a passthrough list, the inherited environment holds
+// exactly the names on it. The set variables pass it and are added
+// regardless, in a sorted order that does not depend on the map's
+// iteration.
 //
 // A nil base means the parent's own environment.
 func ScrubEnv(base []string, scrub Scrub) []string {

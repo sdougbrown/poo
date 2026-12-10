@@ -782,17 +782,17 @@ func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
 	// The PATH keeps git but drops everything else: the editor command
 	// cannot reach the true binary, which is the failure the shell's
 	// no-op builtin exists for. The directories are added explicitly so
-	// the layout holds wherever git and touch are installed.
+	// the layout holds wherever git is installed, and the file comes
+	// from shell builtins, so git is the chain's only external binary.
 	gitPath := filepath.Dir(gitBinary(t))
-	touchPath := filepath.Dir(touchBinary(t))
-	env := append(os.Environ(), "PATH="+gitPath+":"+touchPath)
+	env := append(os.Environ(), "PATH="+gitPath)
 	env = bash.ChildEnv(env, nil)
 
 	// The amend names no message, so git runs $GIT_EDITOR to confirm
 	// one: the no-op editor accepts the message git prepared, and the
 	// commit keeps it. Removing the editor defaults wedges this call
 	// until the timeout kills it.
-	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && : > f.txt && git add f.txt && git commit -q -m original && echo more >> f.txt && git add f.txt && git commit --amend -q && git log --format=%s -1`, poo.ToolEnv{
+	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && git config commit.gpgsign false && : > f.txt && git add f.txt && git commit -q -m original && echo more >> f.txt && git add f.txt && git commit --amend -q && git log --format=%s -1`, poo.ToolEnv{
 		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
@@ -815,17 +815,6 @@ func gitBinary(t *testing.T) string {
 	path, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git is not on the test machine's PATH")
-	}
-	return path
-}
-
-// touchBinary locates touch the same way, for the PATH the amend test
-// builds.
-func touchBinary(t *testing.T) string {
-	t.Helper()
-	path, err := exec.LookPath("touch")
-	if err != nil {
-		t.Skip("touch is not on the test machine's PATH")
 	}
 	return path
 }
