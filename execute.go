@@ -1861,11 +1861,12 @@ func canonicalPrepared(prepared Prepared) (string, bool) {
 // nearKeyOf returns the near repeat key of a call.
 //
 // The key is the tool plus its primary argument. A tool that names no
-// primary argument has nothing to read, and falls back to the call's own
-// prepared value: without it every call of such a tool would share one
-// key, and a model that makes five different calls would accumulate a
-// streak no loop earned. A valid call with an optional primary argument
-// falls back the same way when it names no value.
+// primary argument has nothing to read, so the key falls back to the
+// call's own prepared value. Without that fallback every call of such a
+// tool shares one key. A model that makes five different calls would
+// then accumulate a streak no loop earned. A valid call with an
+// optional primary argument falls back the same way when it names no
+// value.
 func nearKeyOf(name, primary string, args json.RawMessage, fallback string, invalid bool) string {
 	if invalid {
 		if primary == "" {
