@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -702,9 +703,9 @@ func TestTheChildEnvSetsTheEditorDefaults(t *testing.T) {
 	obs := structured(t, res)
 	output, _ := obs["output"].(string)
 	for _, want := range []string{
-		"git_editor=[true]",
-		"editor=[true]",
-		"visual=[true]",
+		"git_editor=[:]",
+		"editor=[:]",
+		"visual=[:]",
 		"mark=[1]",
 	} {
 		if !strings.Contains(output, want) {
@@ -730,9 +731,47 @@ func TestTheSetMapOverridesAnEditorDefault(t *testing.T) {
 
 	obs := structured(t, res)
 	output, _ := obs["output"].(string)
-	for _, want := range []string{"editor=[vi]", "git_editor=[true]", "keep=[1]"} {
+	for _, want := range []string{"editor=[vi]", "git_editor=[:]", "keep=[1]"} {
 		if !strings.Contains(output, want) {
 			t.Errorf("the child environment is %q, want it to hold %s", output, want)
 		}
 	}
+}
+
+func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second}
+
+	// The PATH keeps git but drops everything else: the editor command
+	// cannot reach the true binary, which is the failure the shell's
+	// no-op builtin exists for.
+	gitPath := filepath.Dir(gitBinary(t))
+	env := append(os.Environ(), "PATH="+gitPath)
+	env = bash.ChildEnv(env, nil)
+
+	res := call(t, tool, `GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git init -q . && touch f.txt && git add f.txt && git commit -q -m one && echo more >> f.txt && git add f.txt && git commit --amend -q -m amended && git log --format=%s -1`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	code, _ := obs["returncode"].(float64)
+	if code != 0 {
+		t.Errorf("the amend on a PATH without binaries failed: %q", output)
+	}
+	if !strings.Contains(output, "amended") {
+		t.Errorf("the editor prompt did not answer itself: %q", output)
+	}
+}
+
+// gitBinary locates the git the test machine runs, so the PATH the test
+// builds can name its directory and nothing else.
+func gitBinary(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not on the test machine's PATH")
+	}
+	return path
 }

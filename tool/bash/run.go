@@ -41,14 +41,18 @@ func stopped(err error) result {
 }
 
 // editorDefaults are the variables the child gets unless the operator's
-// set map names them: editors that exit at once, so a command that opens
-// one — git confirming a commit message mid-rebase, for example —
+// set map names them: editors that do nothing. A command that opens one
 // answers instead of waiting on a terminal the child does not have.
-// A headless harness never enters an interactive editor.
+// Git confirming a commit message mid-rebase is the reported case. A
+// headless harness never enters an interactive editor.
+//
+// The value is the shell's no-op builtin rather than the true binary:
+// a command's PATH may lack one. The shell that runs the editor command
+// always has the builtin.
 var editorDefaults = map[string]string{
-	"GIT_EDITOR": "true",
-	"EDITOR":     "true",
-	"VISUAL":     "true",
+	"GIT_EDITOR": ":",
+	"EDITOR":     ":",
+	"VISUAL":     ":",
 }
 
 // childEnv builds the child's environment: the scrub and set rules, with
