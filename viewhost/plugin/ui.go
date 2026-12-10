@@ -41,6 +41,13 @@ func (s *Session) uiState(view View) *uiState {
 	if dir := state.Session.WorkingDir; dir != "" {
 		cwd = record(starlark.StringDict{"path": starlark.String(dir), "base": starlark.String(filepath.Base(dir))})
 	}
+	var focus starlark.Value = starlark.None
+	if f := state.Focus; f != nil && f.Root != "" {
+		focus = record(starlark.StringDict{
+			"root": starlark.String(f.Root), "base": starlark.String(filepath.Base(f.Root)),
+			"linked": starlark.Bool(f.Linked),
+		})
+	}
 	run := starlark.StringDict{"active": starlark.Bool(conditions["run_active"] == true), "id": starlark.String(""), "phase": starlark.String("")}
 	if state.Run != nil {
 		run["id"], run["phase"] = starlark.String(state.Run.ID), starlark.String(state.Run.Phase)
@@ -82,6 +89,8 @@ func (s *Session) uiState(view View) *uiState {
 		}))
 	}
 	return &uiState{fields: starlark.StringDict{
+		"focus":     focus,
+		"siblings":  siblings(view.Siblings),
 		"rev":       starlark.MakeInt64(state.Rev),
 		"width":     starlark.MakeInt(view.Width),
 		"height":    starlark.MakeInt(view.Height),
@@ -146,6 +155,35 @@ func feeds(rows map[string]protocol.LiveFeed) *starlark.Dict {
 		_ = out.SetKey(starlark.String(name), record(starlark.StringDict{
 			"value": value, "status": starlark.String(row.Status),
 			"last_error": starlark.String(row.LastError), "value_rev": starlark.MakeInt64(row.ValueRev),
+		}))
+	}
+	return out
+}
+
+// siblings projects the other sessions on the connection: the repository each
+// works in, the branch it is on, and the shape of its run.
+//
+// A sibling is a row, never a state: what a plugin reads is the fields below
+// and nothing the other session's conversation, tool arguments or asks carry.
+func siblings(rows []Sibling) *starlark.Dict {
+	out := starlark.NewDict(len(rows))
+	for _, row := range rows {
+		var focus starlark.Value = starlark.None
+		if row.Focus != "" {
+			focus = record(starlark.StringDict{
+				"root": starlark.String(row.Focus), "base": starlark.String(filepath.Base(row.Focus)),
+				"linked": starlark.Bool(row.Linked),
+			})
+		}
+		_ = out.SetKey(starlark.String(row.ID), record(starlark.StringDict{
+			"id":        starlark.String(row.ID),
+			"dir":       starlark.String(row.Dir),
+			"dir_base":  starlark.String(filepath.Base(row.Dir)),
+			"focus":     focus,
+			"branch":    starlark.String(row.Branch),
+			"run":       record(starlark.StringDict{"active": starlark.Bool(row.Run), "phase": starlark.String(row.Phase)}),
+			"admission": starlark.String(row.Admission),
+			"model":     starlark.String(row.Model),
 		}))
 	}
 	return out

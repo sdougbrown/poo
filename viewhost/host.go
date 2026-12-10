@@ -20,6 +20,8 @@ package viewhost
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -245,6 +247,42 @@ func (h *Host) drained(sessionID string) {
 	if p := h.projection(sessionID); p != nil {
 		p.signal(p.drain)
 	}
+}
+
+// Siblings returns what the other sessions on the connection are doing, for
+// the session named by except.
+//
+// A plugin renders one session's chrome, and the person may be running several
+// sessions at once: a sibling's row says which repository it works in and what
+// branch it is on, so a row for each is a glance at the fleet rather than a tab
+// hunt. The session's own row is left out.
+//
+// The row is the type the plugins read, so nothing has to be converted at the
+// plugin boundary.
+func (h *Host) Siblings(except string) []plugin.Sibling {
+	h.mu.Lock()
+	projections := make([]*projection, 0, len(h.projections))
+	for id, p := range h.projections {
+		if id != except {
+			projections = append(projections, p)
+		}
+	}
+	h.mu.Unlock()
+	rows := make([]plugin.Sibling, 0, len(projections))
+	for _, p := range projections {
+		row := p.siblingOf()
+		// A projection is registered before its owner's first pass, so a
+		// session that just opened has no row yet. An empty id is that
+		// window, and it is not a session to draw: skipping it keeps a
+		// fleet footer from flashing a blank line for a session whose row
+		// has not been built from its state.
+		if row.ID == "" {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(a, b plugin.Sibling) int { return strings.Compare(a.ID, b.ID) })
+	return rows
 }
 
 // projection returns the session's projection, nil when the host holds none.

@@ -74,6 +74,26 @@ type projection struct {
 	plugins *plugin.Session
 	// view is the open view, nil when none is open.
 	view *view
+	// sibling is what other sessions' plugins read of this one: the facts
+	// that say which repository it works in and what it is doing there.
+	//
+	// The owner writes it on the goroutine that owns the state, and a
+	// sibling's owner reads it under siblingMu: a session's state is never
+	// read across goroutines without that lock.
+	sibling   plugin.Sibling
+	siblingMu sync.Mutex
+
+	// gitDue is when the next repository read starts; gitRunning says one is
+	// under way. They belong to the session, not to a view: the row another
+	// session's plugins read carries a branch, and a session nobody is
+	// watching has to be able to learn it.
+	gitDue     time.Time
+	gitRunning bool
+	// gitCtx ends the reads in flight when the projection retires. It is the
+	// projection's own, so a read started with a view open still lands after
+	// that view closes, where its result belongs to the row.
+	gitCtx    context.Context
+	gitCancel context.CancelFunc
 
 	// afterOpenRead, when set, runs inside view/open after the state is
 	// read and before the snapshot is built: a test publishes there.
@@ -81,6 +101,10 @@ type projection struct {
 	// afterGit, when set, runs once a finished repository read is applied
 	// or discarded, with the generation that started it.
 	afterGit func(gen int64)
+	// beforeFirstRead, when set, runs at the start of the owner's first pass,
+	// before the state is read: a test holds the owner there to see the
+	// window before a session's row exists.
+	beforeFirstRead func()
 }
 
 // view is one generation of a session's view.
@@ -100,10 +124,47 @@ type view struct {
 	// read the old generation started stops with it.
 	ctx    context.Context
 	cancel context.CancelFunc
-	// gitDue is when the next repository read starts; gitRunning says one
-	// is under way.
-	gitDue     time.Time
-	gitRunning bool
+}
+
+// setSibling publishes what a sibling's plugins read of this session.
+//
+// The owner calls it after the state is applied, so a sibling reads the
+// session as it is now rather than as the last render left it.
+//
+// The row is the type the plugins read, not a copy of it. A mirrored struct
+// would need a field added in two places and a conversion kept in step by
+// hand, and a missed field would reach every plugin as a zero value.
+func (p *projection) setSibling(row plugin.Sibling) {
+	p.siblingMu.Lock()
+	defer p.siblingMu.Unlock()
+	p.sibling = row
+}
+
+// siblingOf returns what a sibling's plugins read of this session.
+func (p *projection) siblingOf() plugin.Sibling {
+	p.siblingMu.Lock()
+	defer p.siblingMu.Unlock()
+	return p.sibling
+}
+
+// siblingRowOf builds the row from the state the owner holds.
+func siblingRowOf(id string, state client.State) plugin.Sibling {
+	row := plugin.Sibling{
+		ID:        id,
+		Dir:       state.Session.WorkingDir,
+		Admission: state.Admission,
+		Model:     state.Model.Chat,
+	}
+	if focus := state.Focus; focus != nil {
+		row.Focus, row.Linked = focus.Root, focus.Linked
+	}
+	if git := state.Git; git != nil {
+		row.Branch = git.Branch
+	}
+	if state.Run != nil {
+		row.Run, row.Phase = true, state.Run.Phase
+	}
+	return row
 }
 
 // gitResult is one finished repository read, tagged with the generation that
@@ -139,7 +200,12 @@ func (p *projection) repoReadOf() repoRead {
 }
 
 func newProjection(h *Host, id string, src liveSource) *projection {
+	// The reads outlive any one view: the row another session reads is built
+	// from them, so their context is the projection's.
+	gitCtx, gitCancel := context.WithCancel(context.Background())
 	return &projection{
+		gitCtx:      gitCtx,
+		gitCancel:   gitCancel,
 		host:        h,
 		id:          id,
 		src:         src,
@@ -165,7 +231,12 @@ func (p *projection) signal(ch chan struct{}) {
 // retire marks the projection closed, which ends the owner and cancels the
 // view's work, and waits for the owner to return.
 func (p *projection) retire() {
-	p.retireOnce.Do(func() { close(p.done) })
+	p.retireOnce.Do(func() {
+		close(p.done)
+		// A read in flight ends with the session it serves, so nothing is
+		// left holding a runner after the projection is gone.
+		p.gitCancel()
+	})
 	<-p.exited
 }
 
@@ -199,12 +270,11 @@ func (p *projection) run() {
 	defer close(p.exited)
 	defer p.retireView()
 	for {
-		var changed <-chan struct{}
-		if p.view != nil {
-			// The channel is taken before the state is read, so a commit
-			// between the two still wakes the next wait.
-			_, changed = p.src.LiveStateChanged()
-		}
+		// The channel is taken before the state is read, so a commit between
+		// the two still wakes the next wait. It is taken with no view open
+		// too: the sibling row is rebuilt from this state, and a session
+		// nobody is watching must still publish what it is doing.
+		_, changed := p.src.LiveStateChanged()
 		p.catchUp()
 		select {
 		case <-p.done:
@@ -243,9 +313,7 @@ func (p *projection) catchUp() {
 
 // kickGit makes a repository read due now.
 func (p *projection) kickGit() {
-	if p.view != nil {
-		p.view.gitDue = p.host.opts.Clock.Now()
-	}
+	p.gitDue = p.host.opts.Clock.Now()
 }
 
 // drained answers the queue's loss of a line the client never read: what the
@@ -257,11 +325,17 @@ func (p *projection) drained() {
 }
 
 // refresh reads the live state when it moved past what the projection holds,
-// and marks the view stale. With no view open there is nothing to render, so
-// the read waits for the next open.
+// and marks the view stale.
+//
+// The read happens with no view open too. The sibling row other sessions'
+// plugins read is built from this state, and a fleet needs a session nobody is
+// watching to say what it is doing: skipping the read there would freeze that
+// row at whatever the last render saw. Only the view's staleness needs a view.
 func (p *projection) refresh() {
-	if p.view == nil && p.read {
-		return
+	if hook := p.beforeFirstRead; hook != nil && !p.read {
+		// Cleared before it runs, so it holds the first pass alone.
+		p.beforeFirstRead = nil
+		hook()
 	}
 	catalog := p.host.catalog.Load()
 	catalogChanged := catalog != nil && catalog != p.catalog
@@ -285,6 +359,9 @@ func (p *projection) refresh() {
 			p.kickGit()
 		}
 	}
+	if liveChanged {
+		p.setSibling(siblingRowOf(p.id, p.state))
+	}
 	if p.view != nil && (catalogChanged || liveChanged) {
 		p.view.stale = true
 	}
@@ -293,19 +370,25 @@ func (p *projection) refresh() {
 // step runs the plugins' due timers, sends a stale view's update once the
 // coalescing window allows, and starts a repository read when one is due.
 func (p *projection) step() {
-	v := p.view
-	if v == nil || p.closed() {
+	if p.closed() {
 		return
 	}
 	now := p.host.opts.Clock.Now()
+	// The repository read is the session's, not the view's: the row another
+	// session reads carries a branch, and a session nobody is watching still
+	// has one. The plugins and the frame are the view's.
+	if p.host.opts.Git != nil && !p.gitRunning && !now.Before(p.gitDue) {
+		p.startGit(now)
+	}
+	v := p.view
+	if v == nil {
+		return
+	}
 	if p.plugins.Tick(now, p.pluginView()) {
 		v.stale = true
 	}
 	if v.stale && !now.Before(v.lastSend.Add(coalesceWindow)) {
 		p.sendPartial()
-	}
-	if p.host.opts.Git != nil && !v.gitRunning && !now.Before(v.gitDue) {
-		p.startGit(now)
 	}
 }
 
@@ -321,8 +404,8 @@ func (p *projection) deadline() <-chan time.Time {
 	if v.stale {
 		next = v.lastSend.Add(coalesceWindow)
 	}
-	if p.host.opts.Git != nil && !v.gitRunning && (next.IsZero() || v.gitDue.Before(next)) {
-		next = v.gitDue
+	if p.host.opts.Git != nil && !p.gitRunning && (next.IsZero() || p.gitDue.Before(next)) {
+		next = p.gitDue
 	}
 	if due := p.plugins.Next(p.state); !due.IsZero() && (next.IsZero() || due.Before(next)) {
 		next = due
@@ -366,8 +449,8 @@ func (p *projection) open(width, height int) (protocol.ViewSnapshot, *protocol.E
 			lastSend: now,
 			ctx:      ctx,
 			cancel:   cancel,
-			gitDue:   now,
 		}
+		p.gitDue = now
 		p.plugins.Start(now)
 		f := p.render()
 		p.view.sent = f
@@ -435,10 +518,15 @@ func (p *projection) current() (client.State, *protocol.Error) {
 	return state, rerr
 }
 
-// pluginView is what the plugins read of the open view: the state and the
-// view's size.
+// pluginView is what the plugins read of the open view: the state, the view's
+// size, and the other sessions the connection serves.
 func (p *projection) pluginView() plugin.View {
-	return plugin.View{State: p.state, Width: p.view.width, Height: p.view.height}
+	return plugin.View{
+		State:    p.state,
+		Width:    p.view.width,
+		Height:   p.view.height,
+		Siblings: p.host.Siblings(p.id),
+	}
 }
 
 // retireView ends the open view: its work is cancelled, and anything it
@@ -451,18 +539,22 @@ func (p *projection) retireView() {
 	p.view = nil
 }
 
-// startGit reads the repository for the open view off the owner.
+// startGit reads the repository off the owner.
+//
+// The read belongs to the session, not to an open view: the branch it finds
+// feeds the row another session's plugins read, so a session nobody is
+// watching still learns it. It is bounded by the projection's context, so the
+// read ends when the session does rather than when a view closes.
 func (p *projection) startGit(now time.Time) {
-	v := p.view
-	v.gitRunning = true
-	v.gitDue = now.Add(gitInterval)
-	run, read, gen := p.host.opts.Git, p.repoReadOf(), v.gen
-	ctx, cancel := context.WithTimeout(v.ctx, gitTimeout)
+	p.gitRunning = true
+	p.gitDue = now.Add(gitInterval)
+	run, read := p.host.opts.Git, p.repoReadOf()
+	ctx, cancel := context.WithTimeout(p.gitCtx, gitTimeout)
 	go func() {
 		defer cancel()
 		git := readRepo(ctx, run, read)
 		select {
-		case p.gitResults <- gitResult{gen: gen, read: read, git: git}:
+		case p.gitResults <- gitResult{read: read, git: git}:
 		case <-p.done:
 		}
 	}()
@@ -482,17 +574,14 @@ func (p *projection) applyGit(result gitResult) {
 	if hook := p.afterGit; hook != nil {
 		defer hook(result.gen)
 	}
-	v := p.view
-	if v == nil || v.gen != result.gen {
-		return
-	}
-	v.gitRunning = false
+	p.gitRunning = false
 	if result.read != p.repoReadOf() {
 		// The focus moved while this read ran, and a read of the root it
-		// left must not land on the row. The slot is released here, so the
-		// read is made due: the move kicked it while this one held the
-		// slot, and nothing else would start it.
-		p.kickGit()
+		// left must not land on the row. The slot is free now, so the read of
+		// the current root starts here: the move made one due while this one
+		// held the slot, and this pass has already stepped, so nothing would
+		// start it.
+		p.startGit(p.host.opts.Clock.Now())
 		return
 	}
 	if result.git == nil {
@@ -500,5 +589,12 @@ func (p *projection) applyGit(result gitResult) {
 	} else {
 		p.state.ApplyGit(*result.git)
 	}
-	v.stale = true
+	// The branch a sibling's plugins read comes from this row, so a finished
+	// read republishes it here. Waiting for the next live-state revision
+	// would leave a sibling's fleet line on the old branch after a checkout,
+	// for as long as the session stays idle.
+	p.setSibling(siblingRowOf(p.id, p.state))
+	if p.view != nil {
+		p.view.stale = true
+	}
 }

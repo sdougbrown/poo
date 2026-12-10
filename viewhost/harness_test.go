@@ -367,28 +367,33 @@ func (g *blockingGit) run(ctx context.Context, dir string, argv []string) ([]byt
 	g.release = append(g.release, ch)
 	g.mu.Unlock()
 	g.started <- struct{}{}
-	branch := <-ch
+	// The read ends when its context does, as a real runner's does: a close
+	// cancels the projection's reads, and a test that leaked the goroutine
+	// would leave it consuming the next test's reads.
+	var branch string
+	select {
+	case branch = <-ch:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	// A root the session chose is read for its metadata: rev-parse answers
+	// the branch and rev-list the distance. Any other read is the porcelain
+	// status the session's own directory gets.
+	for _, arg := range argv {
+		if arg == "rev-parse" {
+			return []byte(branch + "\n"), nil
+		}
+		if arg == "rev-list" {
+			return []byte("0\t0\n"), nil
+		}
+	}
 	return []byte("# branch.oid abc\n# branch.head " + branch + "\n"), nil
-}
-
-// answer releases the nth read with a branch name.
-func (g *blockingGit) answer(n int, branch string) {
-	g.mu.Lock()
-	ch := g.release[n]
-	g.mu.Unlock()
-	ch <- branch
 }
 
 func (g *blockingGit) count() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.calls
-}
-
-// awaitStart waits for a read to start.
-func (g *blockingGit) awaitStart(t *testing.T) {
-	t.Helper()
-	awaitValue(t, g.started, "a git read")
 }
 
 // awaitValue waits for what a channel announces. The cap only catches an

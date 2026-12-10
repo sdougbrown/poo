@@ -3673,11 +3673,17 @@ A slot is a named region of the chrome. The built-in slots are `footer.left` and
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
 
 - `ui.cwd`, `ui.git`, `ui.run`, `ui.jobs`, `ui.results`, and `ui.asks`. `ui.git` is `None` outside a repository.
+- `ui.focus`, the repository the session's writes land in, or `None` when it works where it was opened. A focus reads `root`, `base`, and `linked`, which says the root is a linked worktree. It is `None` more often than `ui.git` is: the focus follows writes, and a session that does all its work through `bash` never sets one. See [the footer](/getting-started/tui#the-footer).
+- `ui.siblings`, a row per other session the connection serves, keyed by session id. Each row reads `id`, `dir`, `dir_base`, `focus` (a record like `ui.focus`, or `None`), `branch`, `run` (`active` and `phase`), `admission`, and `model`. The session's own row is not in it.
 - `ui.feeds`, the feed instances by name (a row appears for every feed, and the [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view) are the ones with values). Each row reads `value`, `status`, `last_error`, and `value_rev`; `value` is `None` until a feed publishes, and stays `None` for a feed that produces messages for the model.
 - `ui.model` and `ui.context` (including `percent`), `ui.usage`, `ui.rev`, `ui.admission`, `ui.width`, and `ui.height`.
 - `ui.pub`, the values plugins have published.
 
 The `ui` is the contract's boundary: rows that could carry a tool's arguments — an ask's summary, a result's payload — never cross it.
+
+A sibling's row is built from that session's state by the host that owns it. The row carries what chrome needs: the repository, the branch, and the shape of the run. It carries no conversation, no tool arguments, and no asks.
+
+A session renders alone unless its host serves more than one session. The fullscreen interface starts a server per session, so `ui.siblings` is empty there. It fills in when several sessions share one `poo serve`.
 
 ## Timers and faults
 
