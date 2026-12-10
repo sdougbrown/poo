@@ -132,8 +132,9 @@ type model struct {
 	// mouse says the interface captures the mouse, so the wheel scrolls and
 	// a click expands a tool call: the terminal adapter's startup choice
 	// until the person toggles it.
-	mouse bool
-	drag  dragRouter
+	mouse     bool
+	drag      dragRouter
+	selection *selection
 }
 
 // newModel returns the interface over a session.
@@ -192,8 +193,12 @@ func (m *model) Init() tea.Cmd {
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		m.selection = nil
 		return m, m.resize(msg.Width, msg.Height)
-	case tea.KeyPressMsg, tea.PasteMsg, dragDeadline:
+	case tea.KeyPressMsg, tea.PasteMsg:
+		m.selection = nil
+		return m, m.routeDrag(msg)
+	case dragDeadline:
 		return m, m.routeDrag(msg)
 	case receiveResult:
 		if msg.err != nil {
@@ -212,9 +217,20 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.attached(msg)
 		return m, nil
 	case tea.MouseClickMsg:
-		m.clickTool(msg)
+		m.selectStart(msg)
+		return m, nil
+	case tea.MouseMotionMsg:
+		if m.selection != nil && msg.Button == tea.MouseLeft {
+			m.selectMove(msg.X, msg.Y)
+		}
+		return m, nil
+	case tea.MouseReleaseMsg:
+		return m, m.selectEnd(msg)
+	case tea.BlurMsg:
+		m.selection = nil
 		return m, nil
 	case tea.MouseWheelMsg:
+		m.selection = nil
 		// The wheel scrolls what the body draws: with the jobs panel open
 		// that is the panel, the same surface the j/k keys move. A wheel
 		// tick is one row of movement: msg.Y is the pointer's row, not a
@@ -330,10 +346,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View draws the interface.
 func (m *model) View() tea.View {
-	view := tea.NewView(m.render())
+	var frame string
+	if m.selection == nil {
+		frame = m.render()
+	} else {
+		frame, _ = m.selection.draw()
+	}
+	view := tea.NewView(frame)
 	view.AltScreen = true
 	if m.mouse {
 		view.MouseMode = tea.MouseModeCellMotion
+		view.ReportFocus = true
 	}
 	return view
 }
@@ -566,7 +589,7 @@ func (m *model) local(action string) tea.Cmd {
 	case "local.toggle_mouse":
 		m.mouse = !m.mouse
 		if m.mouse {
-			m.transcript.notice("mouse capture on — the wheel scrolls and a click expands a tool call; hold shift to select")
+			m.transcript.notice("mouse capture on — drag to copy, click to expand a tool call")
 		} else {
 			m.transcript.notice("mouse capture off — the terminal selects, and a click no longer expands a tool call")
 		}
