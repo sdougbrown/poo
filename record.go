@@ -380,6 +380,15 @@ type PermissionAnsweredRecord struct {
 	// Message is the note the answer carried for the model. It is
 	// absent when the answer carried none.
 	Message string `json:"message,omitempty"`
+	// Attempts lists the askers that ran, in chain order.
+	Attempts []PermissionAttemptRecord `json:"attempts,omitempty"`
+}
+
+// PermissionAttemptRecord describes one asker's outcome.
+type PermissionAttemptRecord struct {
+	Asker            string   `json:"asker"`
+	Outcome          string   `json:"outcome"`
+	AllowProbability *float64 `json:"allow_probability,omitempty"`
 }
 
 // ToolStartedRecord records that a tool call started.

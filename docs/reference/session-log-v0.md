@@ -777,6 +777,11 @@ is written whatever the decision was.
 | `provenance` | string | How the ask was resolved: `"answered"`, `"timeout"`, `"default"`, `"no_asker"`, `"cancelled"` or `"interrupted"`. |
 | `reason` | string | Why the call was being asked about. **Absent** when there is none. |
 | `message` | string | The note the answer carried for the model. For a policy ask the model saw it in the refused call's tool result; for a doom-loop ask the model sees the doom loop's own refusal text instead, and the record keeps the message. **Absent** when the answer carried none. |
+| `attempts` | array | Outcomes in asker chain order. **Absent** when no asker ran or an older version wrote the record. |
+
+Each attempt has an `asker` name and an `outcome`: `allow`, `deny`, `defer`, `error`, `timeout`, `cancelled`, or `interrupted`.
+A valid model answer also has `allow_probability`. A `defer` with this field means neither probability met its threshold.
+An `error` does not include raw provider text. A `timeout` means the attempt or chain budget ran out.
 
 ## `run.settled`
 

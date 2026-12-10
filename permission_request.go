@@ -21,6 +21,10 @@ type PermissionTransition struct {
 	Deadline time.Time
 	// Answer is the answer an explicit or policy input carries.
 	Answer PermissionAnswer
+	// Asker names the asker whose budget is being set.
+	Asker string
+	// AllowProbability is the validated probability returned by a decision model.
+	AllowProbability *float64
 }
 
 // PermissionInputKind identifies a permission state transition.
@@ -86,6 +90,8 @@ type PermissionRequest struct {
 	callID          string
 	attempt         uint64
 	attemptDeadline time.Time
+	askerName       string
+	attempts        []PermissionAttemptRecord
 	active          bool
 	answer          *PermissionAnswer
 	done            chan struct{}
@@ -244,12 +250,29 @@ func (r *askRetirement) retireLocked(tx *liveTx) []*PermissionRequest {
 
 // Result returns the terminal answer, or an empty answer while pending.
 func (p *PermissionRequest) Result() PermissionAnswer {
+	answer, _ := p.result()
+	return answer
+}
+
+func (p *PermissionRequest) result() (PermissionAnswer, []PermissionAttemptRecord) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.answer == nil {
-		return PermissionAnswer{}
+		return PermissionAnswer{}, nil
 	}
-	return *p.answer
+	return *p.answer, p.attempts
+}
+
+func (p *PermissionRequest) finishAttempt(outcome string, probability *float64) {
+	if p.askerName == "" {
+		return
+	}
+	rec := PermissionAttemptRecord{Asker: p.askerName, Outcome: outcome}
+	if probability != nil && *probability >= 0 && *probability <= 1 {
+		rec.AllowProbability = new(*probability)
+	}
+	p.attempts = append(p.attempts, rec)
+	p.askerName = ""
 }
 
 // Send applies one input under the request lock. Expired attempts cannot
@@ -281,6 +304,7 @@ func (p *PermissionRequest) Send(in PermissionTransition) uint64 {
 		if interrupted {
 			provenance = ProvenanceInterrupted
 		}
+		p.finishAttempt(provenance, nil)
 		resolve(PermissionAnswer{Decision: "deny", AnsweredBy: "cancelled", Provenance: provenance})
 	}
 	if in.Kind == PermissionSeal || in.Kind == PermissionCancel || in.Kind == PermissionInterrupt {
@@ -293,6 +317,9 @@ func (p *PermissionRequest) Send(in PermissionTransition) uint64 {
 			return p.attempt
 		}
 		if in.Kind == PermissionExplicitAnswer && (!in.Deadline.Equal(p.attemptDeadline) || !p.options.Now().Before(p.attemptDeadline)) {
+			if in.Deadline.Equal(p.attemptDeadline) {
+				p.finishAttempt(ProvenanceTimeout, nil)
+			}
 			p.active = false
 			drop()
 			return p.attempt
@@ -304,6 +331,7 @@ func (p *PermissionRequest) Send(in PermissionTransition) uint64 {
 	}
 	now := p.options.Now()
 	fallback := func(provenance string) {
+		p.finishAttempt(provenance, nil)
 		resolve(PermissionAnswer{Decision: p.options.Fallback, AnsweredBy: "fallback", Provenance: provenance})
 	}
 	if !p.options.Deadline.IsZero() && !now.Before(p.options.Deadline) {
@@ -316,20 +344,29 @@ func (p *PermissionRequest) Send(in PermissionTransition) uint64 {
 	switch in.Kind {
 	case PermissionAttempt:
 		p.attempt++
+		p.askerName = ""
 		p.attemptDeadline, p.active = in.Deadline, true
 	case PermissionBudget:
+		p.askerName = in.Asker
 		if in.Deadline.Before(p.attemptDeadline) {
 			p.attemptDeadline = in.Deadline
 		}
 	case PermissionExplicitAnswer, PermissionAttemptExpired, PermissionDeferred:
+		p.active = false
 		if in.Kind != PermissionExplicitAnswer {
-			p.active = false
+			outcome := "error"
+			if in.Kind == PermissionAttemptExpired || !now.Before(p.attemptDeadline) {
+				outcome = ProvenanceTimeout
+			}
+			p.finishAttempt(outcome, nil)
 			break
 		}
-		p.active = false
 		if in.Answer.Decision == "allow" || in.Answer.Decision == "deny" {
+			p.finishAttempt(in.Answer.Decision, in.AllowProbability)
 			in.Answer.Provenance = ProvenanceAnswered
 			resolve(in.Answer)
+		} else {
+			p.finishAttempt("defer", in.AllowProbability)
 		}
 	case PermissionChainExpired:
 		fallback(ProvenanceTimeout)

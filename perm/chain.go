@@ -25,6 +25,8 @@ type Answer struct {
 	// Message is the note the answer carries for the model. It is
 	// empty when the answer carries none.
 	Message string
+	// AllowProbability is optional decision-model evidence for the session log.
+	AllowProbability *float64
 }
 
 // MessageAsker is an Asker whose answers can carry a message for the
@@ -171,7 +173,7 @@ func (c *chain) attempt(chainCtx, runCtx context.Context, ask Ask, asker Asker, 
 	}
 	ctx, cancel := context.WithCancel(chainCtx)
 	defer cancel()
-	budgetReady := make(chan time.Time)
+	budgetReady := make(chan poo.PermissionTransition)
 	proceed := make(chan struct{})
 	finished := make(chan struct{})
 	go func() {
@@ -187,7 +189,7 @@ func (c *chain) attempt(chainCtx, runCtx context.Context, ask Ask, asker Asker, 
 			}
 			name := askerName(asker)
 			select {
-			case budgetReady <- deadline:
+			case budgetReady <- poo.PermissionTransition{Kind: poo.PermissionBudget, Attempt: token, Deadline: deadline, Asker: name}:
 			case <-ctx.Done():
 				return struct{}{}, ctx.Err()
 			}
@@ -203,7 +205,7 @@ func (c *chain) attempt(chainCtx, runCtx context.Context, ask Ask, asker Asker, 
 			if err != nil {
 				return struct{}{}, err
 			}
-			p.Send(poo.PermissionTransition{Kind: poo.PermissionExplicitAnswer, Attempt: token, Deadline: deadline, Answer: poo.PermissionAnswer{Decision: string(answer.Decision), AnsweredBy: name, Message: answer.Message}})
+			p.Send(poo.PermissionTransition{Kind: poo.PermissionExplicitAnswer, Attempt: token, Deadline: deadline, Answer: poo.PermissionAnswer{Decision: string(answer.Decision), AnsweredBy: name, Message: answer.Message}, AllowProbability: answer.AllowProbability})
 			return struct{}{}, nil
 		})
 		if err != nil {
@@ -213,9 +215,9 @@ func (c *chain) attempt(chainCtx, runCtx context.Context, ask Ask, asker Asker, 
 	var timer <-chan time.Time
 	for {
 		select {
-		case deadline := <-budgetReady:
-			offer(p, poo.PermissionTransition{Kind: poo.PermissionBudget, Attempt: token, Deadline: deadline})
-			timer = c.clock.After(deadline.Sub(c.clock.Now()))
+		case budget := <-budgetReady:
+			offer(p, budget)
+			timer = c.clock.After(budget.Deadline.Sub(c.clock.Now()))
 			close(proceed)
 		case <-finished:
 			// The worker delivered its answer or its deferral before it
