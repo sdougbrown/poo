@@ -48,7 +48,8 @@ tools:
     executor: local   # or bwrap (see Sandboxing)
   env:
     scrub: [OPENAI_API_KEY, ANTHROPIC_API_KEY]
-    # passthrough: [PATH, HOME, TERM]  # exclusive allowlist
+    # passthrough: [PATH, HOME, TERM]  # exclusive allowlist; set names
+    #                                   # and editor defaults still land
     # set:                            # literal vars added to every child
     #   PAGER: cat
     #   NO_COLOR: "1"

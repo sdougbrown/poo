@@ -2959,7 +2959,7 @@ Once manifests declare `availability` conditions:
 Every registered command runs where `bash` runs:
 
 - **Executor & sandbox**: Runs through the session's configured executor (local or [bubblewrap](/operations/sandbox)), in the session's working directory unless the manifest fixes a directory.
-- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent), and `env?:NAME` forwards the variable when present and omits it when absent; variables removed by `tools.env.scrub` or excluded by `tools.env.passthrough` are unavailable to both. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
+- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
 
@@ -3717,7 +3717,8 @@ tools:
     executor: local   # or bwrap (see Sandboxing)
   env:
     scrub: [OPENAI_API_KEY, ANTHROPIC_API_KEY]
-    # passthrough: [PATH, HOME, TERM]  # exclusive allowlist
+    # passthrough: [PATH, HOME, TERM]  # exclusive allowlist; set names
+    #                                   # and editor defaults still land
     # set:                            # literal vars added to every child
     #   PAGER: cat
     #   NO_COLOR: "1"
@@ -4200,7 +4201,7 @@ tools:
 ```
 
 - **`tools.env.scrub`** — removes the listed variable names from the child environment while passing through everything else.
-- **`tools.env.passthrough`** — restricts the child environment to *only* the listed variable names, dropping all others.
+- **`tools.env.passthrough`** — restricts the child environment to *only* the listed variable names, dropping all others. Two additions come after the filter: the variables `tools.env.set` names, and the bash tool's editor defaults. A name on neither list can still reach the child through them.
 
 Separately, a launcher can set `POO_CREDENTIAL_ENV` (colon-separated variable names on Unix) to keep credential variables available to manifests via `env:NAME` bindings while withholding them from `bash` commands. See [Sandboxing (bwrap)](/operations/sandbox) for launcher credential details.
 
@@ -4330,8 +4331,9 @@ executor, with the sandbox's binds and the protected paths it masks.
   come from it, then the variables the manifest declares, with an
   `env:NAME` reference resolved against the scrubbed environment, and a
   `session:id` reference resolved to the session's own ID at the call.
-  A name the scrub removed, or a `tools.env.passthrough` list left out, is a
-  reference the call cannot honour, and it fails naming the variable.
+  A name the scrub removed is a reference the call cannot honour, and
+  it fails naming the variable. A name a `tools.env.passthrough` list
+  left out resolves only through a `tools.env.set` entry naming it.
   A manifest can explicitly pass a credential declared through
   `POO_CREDENTIAL_ENV` using an `env:NAME` binding.
 - **Its arguments** were checked against the manifest's schema before the
@@ -6287,7 +6289,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.bwrap.ro_binds` | `string[]` | `/usr`, `/bin`, `/lib`, `/lib64`, `/etc` | Host paths mounted read-only inside the `bwrap` sandbox. |
 | `tools.bwrap.rw_binds` | `string[]` | Working dir only | Additional host paths mounted read-write inside the `bwrap` sandbox. |
 | `tools.env.scrub` | `string[]` | Endpoint credential env vars | Environment variable names removed from child processes and session environment. |
-| `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. |
+| `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. Variables named by `tools.env.set` (and the bash tool's editor defaults) are added after the filter. A list alone is not containment. |
 | `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool also sets `GIT_EDITOR`, `EDITOR` and `VISUAL` to `:` (the shell's no-op builtin) unless this map names them, so a command that opens an editor never waits on one. |
 | `tools.protected_paths` | `string[]` | Empty | Glob patterns of paths tools must not read or modify (masked inside `bwrap`). |
 | `tools.disabled` | `string[]` | Empty | Tool names disabled regardless of profile. Naming an unlinked or core-required tool is an error. |

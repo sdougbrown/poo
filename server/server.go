@@ -891,8 +891,8 @@ func (f *Server) Settings(ctx context.Context) (map[string]any, error) {
 	}
 	// The set variables are values the operator chose, not names the
 	// document invents. One of them may hold a token a tool needs. The
-	// document's reader has no call for either: the keys stay, and the
-	// values go.
+	// document's reader has no call for the map, so it is dropped
+	// whole: both the names and the values.
 	redacted.Tools.Env.Set = nil
 	encoded, err := json.Marshal(&redacted)
 	if err != nil {
