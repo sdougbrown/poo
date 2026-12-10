@@ -130,8 +130,16 @@ func (l *live) apply(state protocol.LiveState) {
 	moved := !sameFocus(l.state.Focus, state.Focus)
 	l.state = client.State{LiveState: state}
 	l.state.Session.WorkingDir = dir
-	l.state.Git = git
 	l.decider = decider
+	// A moved focus leaves the held repository behind: the folder on the
+	// row is the new root's while the branch would still be the old one's.
+	// The row clears to no repository until the read of the new root lands,
+	// rather than pairing one repository's folder with another's branch.
+	if moved {
+		l.state.Git = nil
+	} else {
+		l.state.Git = git
+	}
 	l.mu.Unlock()
 	if moved {
 		l.refreshGit()

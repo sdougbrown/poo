@@ -20,6 +20,10 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 		},
 		Admission:       "running",
 		InterruptedRuns: []string{"r0"},
+		// The focus is what the footer's branch is read for, so a state the
+		// mirror carries without it would pass the test with the mapper
+		// deleted.
+		Focus: &poo.LiveFocus{Root: "/work/_wt/feature", Linked: true},
 		Run: &poo.LiveRun{
 			ID:    "r1",
 			Phase: "tool",

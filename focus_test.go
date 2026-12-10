@@ -260,7 +260,8 @@ func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
 
 	// A person pins one root. The answer asked about an earlier state, and
 	// the generation it carries no longer holds.
-	generation := tracker.generationOf()
+	generation, _ := tracker.claimQuestion(nil)
+	tracker.releaseQuestion(false)
 	tracker.setPin(first, true)
 	if tracker.applyModelLocked(Focus{Root: second, Linked: true}, generation) {
 		t.Error("the model took a person's pin")
@@ -271,7 +272,8 @@ func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
 
 	// A person clears it. An answer asked about the pinned state must not
 	// put a focus back.
-	generation = tracker.generationOf()
+	generation, _ = tracker.claimQuestion(nil)
+	tracker.releaseQuestion(false)
 	tracker.clearPin()
 	if tracker.applyModelLocked(Focus{Root: second, Linked: true}, generation) {
 		t.Error("a model answer put a focus back after a person cleared it")
@@ -282,7 +284,7 @@ func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
 
 	// With no person involved, the generation holds and the model's answer
 	// is the focus.
-	generation = tracker.generationOf()
+	generation, _ = tracker.claimQuestion(nil)
 	if !tracker.applyModelLocked(Focus{Root: second, Linked: true}, generation) {
 		t.Error("the model's answer was not applied")
 	}
@@ -398,5 +400,58 @@ func TestASealedRunCountsNoFocus(t *testing.T) {
 	}
 	if focus := s.CurrentFocus(); focus.Root != "" {
 		t.Errorf("a sealed run's call moved the focus to %q", focus.Root)
+	}
+}
+
+// TestARepositoryCreatedLaterIsFound covers the negative cache: a directory
+// that held no repository is walked again, so a `git init` or a worktree
+// added at a path the session had already written to is seen.
+func TestARepositoryCreatedLaterIsFound(t *testing.T) {
+	dir := t.TempDir()
+	tracker := newFocusTracker()
+	if got := tracker.rootOf(filepath.Join(dir, "a.go")); got != "" {
+		t.Fatalf("a plain directory resolved to %q, want no root", got)
+	}
+	repoAt(t, dir, false)
+	if got := tracker.rootOf(filepath.Join(dir, "a.go")); got != dir {
+		t.Errorf("after the repository appeared the path resolved to %q, want %q", got, dir)
+	}
+}
+
+// TestASecondRootNeverTakesAHeldFocus covers stickiness past the threshold:
+// once a root holds the focus, a later root reaching the threshold does not
+// displace it, which is the flap the threshold exists to stop.
+func TestASecondRootNeverTakesAHeldFocus(t *testing.T) {
+	own := repoAt(t, filepath.Join(t.TempDir(), "own"), false)
+	first := repoAt(t, filepath.Join(t.TempDir(), "wt", "one"), true)
+	later := repoAt(t, filepath.Join(t.TempDir(), "wt", "two"), true)
+	tracker := newFocusTracker()
+	for i := 0; i < focusThreshold; i++ {
+		writeInto(tracker, filepath.Join(first, "a.go"), own)
+	}
+	for i := 0; i < 5; i++ {
+		if _, moved := writeInto(tracker, filepath.Join(later, "a.go"), own); moved {
+			t.Fatal("a later root took a focus another root already held")
+		}
+	}
+	if got := tracker.focusOf(); got.Root != first {
+		t.Errorf("the focus is %q, want it held at %q", got.Root, first)
+	}
+}
+
+// TestAPinSuppressesTheModelQuestion covers the billing: a person's pin
+// settles the focus, so no question is put to the model while it holds. An
+// answer would be rejected at the commit, and the request paid for nothing.
+func TestAPinSuppressesTheModelQuestion(t *testing.T) {
+	first := repoAt(t, filepath.Join(t.TempDir(), "wt", "one"), true)
+	tracker := newFocusTracker()
+	tracker.setPin(first, true)
+	if _, claimed := tracker.claimQuestion([]string{first, "/elsewhere"}); claimed {
+		t.Error("a question was put to the model while a person's pin held the focus")
+	}
+	// And with no pin the same tie is asked.
+	tracker.clearPin()
+	if _, claimed := tracker.claimQuestion([]string{first, "/elsewhere"}); !claimed {
+		t.Error("the tie was not offered to the model with no pin holding the focus")
 	}
 }

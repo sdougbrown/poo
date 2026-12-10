@@ -257,9 +257,12 @@ func (p *projection) refresh() {
 		p.state.LiveState = wire.LiveStateOf(p.src.LiveState())
 		p.read = true
 		if p.repoDir() != focus {
-			// The session moved to another repository: the branch on the
-			// row is the old one's until a read of the new one lands, so
-			// the read is due now rather than on its interval.
+			// The session moved to another repository. The row's folder is
+			// the new root's now, and a branch left from the old one would
+			// pair two repositories on one line: the row clears to no
+			// repository until the read of the new root lands. The read is
+			// made due rather than waiting out its interval.
+			p.state.Git = nil
 			p.kickGit()
 		}
 	}

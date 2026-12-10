@@ -91,19 +91,27 @@ type focusTracker struct {
 // The answer is remembered with the generation it was given at. A person's
 // pin or clear steps that generation, so the same roots are asked again
 // rather than suppressed by an answer about a state that no longer holds.
-func (t *focusTracker) claimQuestion(roots []string) bool {
+// claimQuestion reports whether this tie is one to put to the model, and the
+// generation to ask at.
+//
+// A person's pin settles the focus, so no question is asked while one holds:
+// the answer would be rejected at the commit and the request billed for
+// nothing. The generation is captured under the same lock, so the answer is
+// judged against the state the question was asked about rather than one a
+// later call happened to find.
+func (t *focusTracker) claimQuestion(roots []string) (int, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.asking {
-		return false
+	if t.asking || t.byPerson {
+		return 0, false
 	}
 	if slices.Equal(t.asked, roots) && t.askedAt == t.generation {
-		return false
+		return 0, false
 	}
 	t.asking = true
 	t.asked = slices.Clone(roots)
 	t.askedAt = t.generation
-	return true
+	return t.generation, true
 }
 
 // releaseQuestion ends the ask. An answer that named a root is the tie's
@@ -149,14 +157,6 @@ func (t *focusTracker) setPin(root string, linked bool) Focus {
 	t.pinned, t.byPerson = root != "", root != ""
 	t.generation++
 	return t.focus
-}
-
-// generationOf returns the count of a person's changes, for a question the
-// decision model answers later.
-func (t *focusTracker) generationOf() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.generation
 }
 
 // clearPin releases a pinned focus and drops the row it set, so the footer
@@ -227,13 +227,13 @@ func (t *focusTracker) touch(root, own string) *Focus {
 	if t.touches[root] < focusThreshold {
 		return nil
 	}
-	// The first root to reach the threshold holds the focus. A later root
-	// that reaches it does not take the focus back: the work is already
-	// somewhere, and moving on each new repository is the flapping the
-	// threshold exists to stop. The contest is still reported, so a decision
-	// model can pick between them when one is configured; without one, this
-	// is the answer, and the PR's own text says so.
-	if t.focus.Root != "" {
+	// Another root at the threshold is a contest the derivation does not
+	// settle. The held focus stays where it is — moving on each new
+	// repository is the flapping the threshold exists to stop — and the
+	// contest is reported, so a decision model can pick between them. With
+	// no model configured the held focus is the answer, and the root that
+	// reached the threshold first is what a clear falls back to.
+	if t.contestedLocked(root) {
 		return nil
 	}
 	t.focus = Focus{Root: root, Linked: t.roots[root]}
@@ -397,7 +397,11 @@ func (t *focusTracker) rootOf(path string) string {
 	t.mu.Lock()
 	cached, ok := t.cache[dir]
 	t.mu.Unlock()
-	if ok {
+	// A walk that found no repository is not cached forever. The directory
+	// can become one while the session runs — a `git init`, or a worktree
+	// added at a path a call had already written to — and a negative answer
+	// pinned for the session's life would never see it.
+	if ok && cached != "" {
 		return cached
 	}
 	root, linked := repositoryRootOf(dir)
@@ -549,10 +553,13 @@ func (s *Session) commitFocusLocked(focus Focus) {
 // on the session's job context: it ends with the session, and it never
 // ends a run.
 func (s *Session) askFocus(ctx context.Context, roots []string) {
-	if s.Decider() == nil || !s.focus.claimQuestion(roots) {
+	if s.Decider() == nil {
 		return
 	}
-	generation := s.focus.generationOf()
+	generation, claimed := s.focus.claimQuestion(roots)
+	if !claimed {
+		return
+	}
 	go func() {
 		focus, ok := s.resolveFocus(ctx, roots, generation)
 		// The tracker's change and its publication are one step, taken
@@ -587,9 +594,19 @@ func (s *Session) SetFocus(dir string) (Focus, bool) {
 	if dir == "" {
 		return s.ClearFocus(), true
 	}
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return Focus{}, false
+	// A relative directory is the person's, typed in the session they are
+	// looking at, so it resolves from where the session works. The server
+	// process's own directory is a different place, and usually not one the
+	// person can see.
+	abs := filepath.Join(s.opts.WorkingDir, dir)
+	if filepath.IsAbs(dir) {
+		abs = dir
+	}
+	if s.opts.WorkingDir == "" {
+		var err error
+		if abs, err = filepath.Abs(dir); err != nil {
+			return Focus{}, false
+		}
 	}
 	root, linked := repositoryRootOf(abs)
 	if root == "" {
