@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -56,6 +57,21 @@ func (m *model) command(line string) tea.Cmd {
 	return nil
 }
 
+// configureDoneMsg carries a role move's answer: the roles the session
+// answers with now, and the move that produced them.
+type configureDoneMsg struct {
+	res         protocol.ConfigureResult
+	err         error
+	role, model string
+}
+
+// rolesMsg carries the roles listing's fresh answer: the roles the
+// session runs with now, asked with an empty configure.
+type rolesMsg struct {
+	roles protocol.ModelRoles
+	err   error
+}
+
 type catalogMsg struct {
 	catalog protocol.ModelsResult
 	filter  string
@@ -68,6 +84,131 @@ func (m *model) commandIntent(action string, args map[string]any) tea.Cmd {
 		return nil
 	}
 	return m.sendArgs(action, args)
+}
+
+// rolesOrder are the roles the picker moves, in listing order. The
+// operations each needs live in client.RoleOps, beside the move the picker
+// and RoleConfigure share, so one mapping answers both.
+var rolesOrder = []string{"chat", "decider"}
+
+// chooseRole opens the palette's roles mode: with no role named, it lists
+// the roles and the model each answers to now; with one named, it lists
+// the models that can take that role. A model picked on that list moves
+// the role on the wire, one configure with the role's field alone.
+func (m *model) chooseRole(role, model string) tea.Cmd {
+	if enabled, reason := m.enabled("model.select"); !enabled {
+		m.fail(reason)
+		return nil
+	}
+	if role == "" {
+		return m.rolesListing()
+	}
+	if model == "" {
+		m.palette = paletteOverlay{open: true, role: role, filter: ""}
+		return nil
+	}
+	params, ok := client.RoleConfigure(m.sessionID, m.state, role, model)
+	if !ok {
+		m.transcript.notice("the model %q cannot take the %s role", model, role)
+		m.refreshViewport()
+		return nil
+	}
+	m.palette = paletteOverlay{}
+	// The move is the wire's own configure, routed like the chat switch:
+	// the picker holds the catalog's own eligibility, so the client sends
+	// the call itself and reads the answer back.
+	return func() tea.Msg {
+		var res protocol.ConfigureResult
+		err := m.conn.Call(protocol.MethodSessionConfigure, params, &res)
+		return configureDoneMsg{res: res, err: err, role: role, model: model}
+	}
+}
+
+// rolesListing opens the palette on the roles the session holds.
+func (m *model) rolesListing() tea.Cmd {
+	if enabled, reason := m.enabled("model.select"); !enabled {
+		m.fail(reason)
+		return nil
+	}
+	// The roles the state holds are this client's writes; another
+	// connection's configure reaches no one, and no pull carries the
+	// roles, so the listing asks the session itself first: an empty
+	// configure changes nothing and returns the roles the session runs
+	// with, the repl's listing's own reading.
+	return func() tea.Msg {
+		var res protocol.ConfigureResult
+		err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+			SessionID: m.sessionID,
+		}, &res)
+		return rolesMsg{roles: res.Models, err: err}
+	}
+}
+
+// currentModel reads the model the role answers to now, from the facts the
+// session's open and the configure answers named. A role with no model
+// reads empty.
+func (m *model) currentModel(role string) string {
+	switch role {
+	case "chat":
+		return m.state.Model.Chat
+	case "decider":
+		return m.state.Roles.Decider
+	}
+	return ""
+}
+
+// roleEntries lists the roles the session holds, with the model each
+// answers to now. A role with no model reads the dash the repl's /roles
+// shows.
+func (m *model) roleEntries() []protocol.PaletteEntry {
+	entries := make([]protocol.PaletteEntry, 0, len(rolesOrder))
+	for _, role := range rolesOrder {
+		current := m.currentModel(role)
+		if current == "" {
+			current = "—"
+		}
+		entries = append(entries, protocol.PaletteEntry{
+			ID:     "roles.move." + role,
+			Title:  role + " → " + current,
+			Intent: "roles.move",
+			Args:   mustJSON(map[string]string{"role": role}),
+		})
+	}
+	return entries
+}
+
+// roleModelEntries lists the models that can take the role the picker is
+// moving, the session's current model for it marked.
+func (m *model) roleModelEntries(role string) []protocol.PaletteEntry {
+	current := m.currentModel(role)
+	entries := make([]protocol.PaletteEntry, 0, len(m.state.Catalog))
+	for name := range m.state.Catalog {
+		if name == current || !client.RoleConfigurable(m.state, role, name) {
+			continue
+		}
+		args, _ := json.Marshal(map[string]string{"role": role, "model": name})
+		entries = append(entries, protocol.PaletteEntry{
+			ID:     "roles.move." + role,
+			Title:  name,
+			Intent: "roles.move",
+			Args:   args,
+		})
+	}
+	slices.SortFunc(entries, func(a, b protocol.PaletteEntry) int { return strings.Compare(a.Title, b.Title) })
+	return entries
+}
+
+// mustJSON encodes an args map for a palette entry, or nil when it holds
+// nothing.
+func mustJSON(args map[string]string) json.RawMessage {
+	if len(args) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil
+	}
+	return raw
 }
 
 func (m *model) chooseModel(filter string) tea.Cmd {

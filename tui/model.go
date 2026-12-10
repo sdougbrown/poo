@@ -292,6 +292,30 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.state.ApplyCatalog(msg.catalog)
 		m.refresh()
 		return m, m.chooseModel(msg.filter)
+	case rolesMsg:
+		if msg.err != nil {
+			m.fail(msg.err.Error())
+			return m, nil
+		}
+		// The wire's answer is the roles the session runs with now,
+		// whoever moved them; the listing reads the state this refresh
+		// fills, and opens on it.
+		m.state.Roles = msg.roles
+		m.refresh()
+		m.palette = paletteOverlay{open: true, roles: true, filter: ""}
+		return m, nil
+	case configureDoneMsg:
+		if msg.err != nil {
+			m.fail(msg.err.Error())
+			return m, nil
+		}
+		// The wire's answer is authoritative: the roles it reads back are
+		// what the session answers with now, and the transcript says the
+		// move in the repl's words.
+		m.state.Roles = msg.res.Models
+		m.transcript.notice("%s → %s", msg.role, msg.model)
+		m.refreshViewport()
+		return m, nil
 	case formMsg:
 		m.openForm(msg.snapshot, msg.err)
 		return m, nil
@@ -749,9 +773,14 @@ func (m *model) refreshAvailability() {
 	m.availability = judged
 }
 
-// applyState folds a pulled snapshot into the state.
+// applyState folds a pulled snapshot into the state, keeping the roles the
+// session's open and the configure answers named: the snapshot's model row
+// names the chat model alone, so the other roles read the client's held
+// facts, the repl's overlay kept beside its own state.
 func (m *model) applyState(state protocol.LiveState) {
+	roles := m.state.Roles
 	m.state.LiveState = state
+	m.state.Roles = roles
 	m.refresh()
 }
 

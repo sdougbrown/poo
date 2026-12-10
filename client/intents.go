@@ -31,6 +31,75 @@ func ChatConfigure(sessionID string, state State, model string) (protocol.Config
 	return protocol.ConfigureParams{SessionID: sessionID, Models: &protocol.ModelRoles{Chat: model}}, true
 }
 
+// OpSystemOne and OpDecisions are the catalog operations a decision model
+// serves: the decider role takes a model that serves either.
+const (
+	OpSystemOne = "systemone"
+	OpDecisions = "decisions"
+)
+
+// RoleOps maps a role's name to the catalog operations the role's model
+// must serve, in the listing order the role pickers show. The server's own
+// table is provider/catalog's opsForRole; this is the client's view of the
+// same contract, so a picker that offers by operations and a validator that
+// refuses by operations read one mapping.
+// The compaction role is absent: the wire's configure applies only the
+// chat and decider roles, so no surface may offer its move.
+var RoleOps = map[string][]string{
+	"chat":    {OpChat},
+	"decider": {OpSystemOne, OpDecisions},
+}
+
+// RoleConfigurable says whether the model may take the role: the role's
+// current model, which the catalog may have stopped naming, or a catalog
+// entry whose operations serve the role. The role pickers filter their
+// lists with it, beside RoleConfigure's check.
+func RoleConfigurable(state State, role, model string) bool {
+	entry, ok := state.Catalog[model]
+	if !ok {
+		return false
+	}
+	for _, op := range RoleOps[role] {
+		if slices.Contains(entry.Ops, op) {
+			return true
+		}
+	}
+	return false
+}
+
+// RoleConfigure builds the session/configure a role move routes, and says
+// whether the model may take the role: the role's current model, which the
+// catalog may have stopped naming, or a catalog entry whose operations
+// serve the role. The chat role is a chat-model switch in every way the
+// wire reads, so it goes the way ChatConfigure goes — one rule serves
+// every surface that moves the chat model. The role picker and any other
+// surface that moves one role share the rest, so no two surfaces answer
+// one move differently.
+func RoleConfigure(sessionID string, state State, role, model string) (protocol.ConfigureParams, bool) {
+	changes := &protocol.ModelRoles{}
+	switch role {
+	case "chat":
+		params, ok := ChatConfigure(sessionID, state, model)
+		if !ok {
+			return protocol.ConfigureParams{}, false
+		}
+		return params, true
+	case "decider":
+		changes.Decider = model
+		if model != state.Roles.Decider && !RoleConfigurable(state, role, model) {
+			return protocol.ConfigureParams{}, false
+		}
+	case "compaction":
+		// The wire's configure applies no compaction step, so a move of
+		// this role is a no-op the client would read as success. No
+		// surface offers it, and one that iterates RoleOps never sees it.
+		return protocol.ConfigureParams{}, false
+	default:
+		return protocol.ConfigureParams{}, false
+	}
+	return protocol.ConfigureParams{SessionID: sessionID, Models: changes}, true
+}
+
 // IntentEvaluator judges the base intent table over a state's conditions.
 type IntentEvaluator struct {
 	engine *umpire.Umpire

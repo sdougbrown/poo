@@ -47,6 +47,201 @@ func TestSlashModelSelectsAChatModelFromThePicker(t *testing.T) {
 	}
 }
 
+// TestAPaletteEntryOpensTheRolesPicker covers the roles picker's door: the
+// palette lists the move, and choosing it lists the roles the session holds
+// with the model each answers to now.
+func TestAPaletteEntryOpensTheRolesPicker(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1"), chat: "gemma4", models: []protocol.ModelInfo{
+		{Name: "gemma4", Ops: []string{"chat"}},
+	}}
+	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model"}
+	m, _ := openTestModel(t, server, nil)
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	if frame := screenText(m); !strings.Contains(frame, "Move a model role") {
+		t.Fatalf("the palette does not offer the role move:\n%s", frame)
+	}
+	runCmd(t, m, press(t, m, "enter")) // the listing asks the session first
+	frame := screenText(m)
+	if !strings.Contains(frame, "chat → gemma4") || !strings.Contains(frame, "decider → decider-model") {
+		t.Fatalf("the roles picker does not list the roles:\n%s", frame)
+	}
+}
+
+// TestARolesMoveMovesOneRoleOnTheWire covers the picker's pick: the models a
+// role can take read from the catalog's operations, picking one sends one
+// configure with that role's field alone, and the transcript says the move.
+func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1"), chat: "gemma4", models: []protocol.ModelInfo{
+		{Name: "gemma4", Ops: []string{"chat"}},
+		{Name: "decider-model", Ops: []string{"chat", "systemone"}},
+		{Name: "other-decider", Ops: []string{"chat", "decisions"}},
+		{Name: "chat-only", Ops: []string{"chat"}},
+		{Name: "refused-model", Ops: []string{"chat", "systemone"}},
+		{Name: "compact-model", Ops: []string{"chat"}},
+	}}
+	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model", Compaction: "compact-model"}
+	m, _ := openTestModel(t, server, nil)
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	runCmd(t, m, press(t, m, "enter")) // the refresh asks, then the listing opens
+
+	// The role's own mode lists the models that can take it, minus the one
+	// it answers to now — a move to what it already is changes nothing.
+	typeText(t, m, "decider")
+	press(t, m, "enter")
+	frame := screenText(m)
+	if !strings.Contains(frame, "other-decider") || strings.Contains(frame, "chat-only") || strings.Contains(frame, "decider-model") {
+		t.Fatalf("the role's picker does not offer only the other eligible models:\n%s", frame)
+	}
+	// The chat-only model is out of the list, so typing its name matches
+	// nothing and enter moves nothing: the configures the listing's
+	// refresh sent carry no move.
+	typeText(t, m, "chat-only")
+	press(t, m, "enter")
+	server.mu.Lock()
+	for _, params := range server.configures {
+		if params.Models != nil && (params.Models.Chat != "" || params.Models.Decider != "" || params.Models.Compaction != "") {
+			server.mu.Unlock()
+			t.Fatalf("a model that cannot serve the role was offered and configured: %+v", params.Models)
+		}
+	}
+	server.mu.Unlock()
+
+	press(t, m, "esc")
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	runCmd(t, m, press(t, m, "enter"))
+	typeText(t, m, "decider")
+	press(t, m, "enter")
+	typeText(t, m, "other-decider")
+	runCmd(t, m, press(t, m, "enter"))
+	server.mu.Lock()
+	var moves []protocol.ConfigureParams
+	for _, params := range server.configures {
+		if params.Models != nil && (params.Models.Chat != "" || params.Models.Decider != "" || params.Models.Compaction != "") {
+			moves = append(moves, params)
+		}
+	}
+	server.mu.Unlock()
+	if len(moves) != 1 {
+		t.Fatalf("the server got %d moves, want one: %+v", len(moves), moves)
+	}
+	params := moves[0]
+	server.mu.Lock()
+	if params.Models == nil || params.Models.Decider != "other-decider" || params.Models.Chat != "" {
+		t.Errorf("the configure is %+v, want the decider role alone", params.Models)
+	}
+	if got := server.chat; got != "gemma4" {
+		t.Errorf("the chat model moved to %q, want gemma4 kept", got)
+	}
+	server.mu.Unlock()
+	// The answer reads back client-side: the roles the state holds are
+	// the ones the wire answered with, and the transcript says the move.
+	if got := m.state.Roles.Decider; got != "other-decider" {
+		t.Errorf("the state holds decider → %q, want other-decider", got)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "decider → other-decider") {
+		t.Errorf("the transcript does not say the move:\n%s", frame)
+	}
+
+	// A decider move the wire refuses fails the move: the state keeps the
+	// model it had, and the transcript says why. The fake refuses a move
+	// to refused-model the way a server that cannot build the decider
+	// would.
+	server.refuseDecider = "refused-model"
+	press(t, m, "esc")
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	runCmd(t, m, press(t, m, "enter"))
+	typeText(t, m, "decider")
+	press(t, m, "enter")
+	typeText(t, m, "refused") // filters to refused-model, the only match
+	runCmd(t, m, press(t, m, "enter"))
+	// The refusal is a transcript line, and the terminal's wrap can split
+	// the sentence across rows, so the joined lines carry it whole.
+	lines := m.transcript.lines(m.width)
+	refused := strings.Contains(strings.Join(lines, ""), "does not serve")
+	if !refused {
+		t.Errorf("the refused decider move does not say why:\n%s", screenText(m))
+	}
+	if got := m.state.Roles.Decider; got != "other-decider" {
+		t.Errorf("the refused move moved the role to %q, want other-decider kept", got)
+	}
+
+	// The compaction role is the one the wire does not move — no
+	// configure step touches it — so the picker does not offer it, beside
+	// the repl's /roles.
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	press(t, m, "enter")
+	entries := m.paletteEntries()
+	for _, e := range entries {
+		if strings.Contains(e.Title, "compaction") {
+			t.Errorf("the picker offers the compaction role the wire does not move: %q", e.Title)
+		}
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	// One move landed and the refused-model configure reached the fake and
+	// was refused: two configures carried a role field, and neither moved
+	// the compaction role.
+	var moved int
+	for _, params := range server.configures {
+		if params.Models == nil {
+			continue
+		}
+		if params.Models.Chat != "" || params.Models.Decider != "" || params.Models.Compaction != "" {
+			moved++
+		}
+		if params.Models.Compaction != "" {
+			t.Errorf("a configure moved the compaction role: %+v", params.Models)
+		}
+	}
+	if moved != 2 {
+		t.Fatalf("the server got %d role moves, want two: %+v", moved, server.configures)
+	}
+}
+
+// TestTheRolesListingReadsTheSessionOverItsState covers the listing's
+// freshness, the repl's rule: the palette asks the session first, so a
+// decider another connection moved shows instead of the state's last write.
+func TestTheRolesListingReadsTheSessionOverItsState(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1"), chat: "gemma4", models: []protocol.ModelInfo{
+		{Name: "gemma4", Ops: []string{"chat"}},
+	}}
+	server.roles = &protocol.ModelRoles{Chat: "gemma4", Decider: "decider-model"}
+	m, _ := openTestModel(t, server, nil)
+	// Another connection moved the decider after this one opened: the
+	// fake's held role moves the way that connection's configure would.
+	server.decider = "moved-decider"
+
+	press(t, m, "ctrl+p")
+	typeText(t, m, "role")
+	runCmd(t, m, press(t, m, "enter")) // the refresh runs, then the listing opens
+
+	entries := m.paletteEntries()
+	var decider string
+	for _, e := range entries {
+		if strings.HasPrefix(e.ID, "roles.move.decider") {
+			decider = e.Title
+		}
+	}
+	if decider != "decider → moved-decider" {
+		t.Fatalf("the listing holds %q, want the session's moved decider:\n%s", decider, screenText(m))
+	}
+	if got := m.state.Roles.Decider; got != "moved-decider" {
+		t.Errorf("the state holds decider → %q, want the refreshed answer", got)
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	for _, params := range server.configures {
+		if params.Models != nil && (params.Models.Chat != "" || params.Models.Decider != "") {
+			t.Errorf("the refresh moved a role: %+v", params.Models)
+		}
+	}
+}
+
 func TestSlashModelsReprobesAndOffersTheNewCatalog(t *testing.T) {
 	server := &fakeServer{t: t, state: baseState("s1"), refreshedModels: []protocol.ModelInfo{{Name: "fresh", Ops: []string{"chat"}}}}
 	m, _ := openTestModel(t, server, nil)

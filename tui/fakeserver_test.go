@@ -29,6 +29,19 @@ type fakeServer struct {
 	sessionID string
 	// chat is the model the session talks to.
 	chat string
+	// decider is the model the session's decider role answers to, empty
+	// when the session holds none.
+	decider string
+	// compaction is the model the session's compaction role answers to.
+	compaction string
+	// roles are the roles the session's create and load answer with, and
+	// what a configure's answer echoes. A test sets it before pipeUp; a
+	// nil roles answers with the chat model alone.
+	roles *protocol.ModelRoles
+	// refuseDecider names a model a configure may not move the decider
+	// role to: the server refuses the configure with the decision-op
+	// failure, the way one that cannot build the decider would.
+	refuseDecider string
 	// skills are the skills create answers with.
 	skills []protocol.SkillInfo
 	// models is the catalog the server lists.
@@ -135,6 +148,16 @@ func (s *fakeServer) pipeUp() (io.WriteCloser, io.ReadCloser) {
 	if s.chat == "" {
 		s.chat = "gemma4"
 	}
+	// The roles the session's open answers with are the ones the session
+	// runs with: the held fields seed from them, so a configure's echo
+	// reads the same roles the create or load carried.
+	if s.roles != nil {
+		if s.chat == "" {
+			s.chat = s.roles.Chat
+		}
+		s.decider = s.roles.Decider
+		s.compaction = s.roles.Compaction
+	}
 	if s.opening == 0 {
 		s.opening = 1
 	}
@@ -229,7 +252,7 @@ func (s *fakeServer) line(line string) {
 			"session_id": s.sessionID,
 			"mode":       "logged",
 			"tools":      []any{},
-			"models":     map[string]any{"chat": s.chat},
+			"models":     s.rolesAnswer(),
 			"skills":     s.skills,
 			"opening":    s.opening,
 		})
@@ -244,7 +267,7 @@ func (s *fakeServer) line(line string) {
 			"session_id":         params.SessionID,
 			"mode":               "logged",
 			"tools":              []any{},
-			"models":             map[string]any{"chat": s.chat},
+			"models":             s.rolesAnswer(),
 			"opening":            s.opening,
 			"history_before_seq": s.historyBeforeSeq,
 		})
@@ -382,24 +405,54 @@ func (s *fakeServer) line(line string) {
 		s.mu.Lock()
 		s.configures = append(s.configures, params)
 		moved := params.Reasoning != "" && params.Reasoning != s.state.Model.Reasoning
-		moved = moved || (params.Models != nil && params.Models.Chat != s.state.Model.Chat)
+		moved = moved || (params.Models != nil && params.Models.Chat != "" && params.Models.Chat != s.chat)
+		moved = moved || (params.Models != nil && params.Models.Decider != "" && params.Models.Decider != s.decider)
+		moved = moved || (params.Models != nil && params.Models.Compaction != "" && params.Models.Compaction != s.compaction)
+		if params.Models != nil && params.Models.Decider != "" {
+			servesDecision := false
+			for _, model := range s.models {
+				if model.Name != params.Models.Decider {
+					continue
+				}
+				for _, op := range model.Ops {
+					if op == "systemone" || op == "decisions" {
+						servesDecision = true
+					}
+				}
+				break
+			}
+			if !servesDecision || params.Models.Decider == s.refuseDecider {
+				s.mu.Unlock()
+				s.fail(request.ID, "invalid_params", "the model \""+params.Models.Decider+"\" does not serve a decision operation")
+				return
+			}
+		}
 		s.mu.Unlock()
 		// The server publishes a level that moved before it answers, as
 		// session/configure does, so a pull after the answer reads it; a
 		// configure that changes nothing publishes nothing.
 		if moved {
 			s.publish(func(state *protocol.LiveState) {
-				if params.Models != nil {
+				if params.Models != nil && params.Models.Chat != "" {
 					s.chat, state.Model.Chat = params.Models.Chat, params.Models.Chat
+				}
+				if params.Models != nil && params.Models.Decider != "" {
+					s.decider = params.Models.Decider
+				}
+				if params.Models != nil && params.Models.Compaction != "" {
+					s.compaction = params.Models.Compaction
 				}
 				if params.Reasoning != "" {
 					state.Model.Reasoning = params.Reasoning
 				}
 			})
 		}
+		s.mu.Lock()
+		chat, decider, compaction := s.chat, s.decider, s.compaction
+		s.mu.Unlock()
 		s.signal()
 		s.reply(request.ID, map[string]any{
-			"models":    map[string]any{"chat": s.chat},
+			"models":    map[string]any{"chat": chat, "decider": decider, "compaction": compaction},
 			"reasoning": params.Reasoning,
 		})
 	case protocol.MethodSessionClose:
@@ -580,4 +633,36 @@ func (s *fakeServer) jobsSent() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.jobs...)
+}
+
+// rolesAnswer reads the roles the session's open answers with: the test's
+// own when it set one, the chat model alone otherwise.
+func (s *fakeServer) rolesAnswer() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	answer := map[string]any{"chat": s.chat}
+	// The held fields are the session's own truth — the roles the test
+	// set are the open's, and a configure's move writes the held field —
+	// so the answer reads them, falling back to the open's roles when a
+	// field was never held.
+	if s.roles != nil {
+		if s.decider == "" && s.roles.Decider != "" {
+			answer["decider"] = s.roles.Decider
+		} else if s.decider != "" {
+			answer["decider"] = s.decider
+		}
+		if s.compaction == "" && s.roles.Compaction != "" {
+			answer["compaction"] = s.roles.Compaction
+		} else if s.compaction != "" {
+			answer["compaction"] = s.compaction
+		}
+	} else {
+		if s.decider != "" {
+			answer["decider"] = s.decider
+		}
+		if s.compaction != "" {
+			answer["compaction"] = s.compaction
+		}
+	}
+	return answer
 }
