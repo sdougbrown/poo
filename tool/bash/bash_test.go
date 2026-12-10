@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -685,4 +686,135 @@ func TestARunningBashReportsProgress(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the command did not finish after it was released")
 	}
+}
+
+func TestTheChildEnvSetsTheEditorDefaults(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second}
+
+	env := bash.ScrubEnv(os.Environ(), bash.Scrub{Set: map[string]string{"POO_TEST_MARK": "1"}})
+	env = bash.ChildEnv(env, nil)
+
+	res := call(t, tool, `echo "git_editor=[$GIT_EDITOR] editor=[$EDITOR] visual=[$VISUAL] mark=[$POO_TEST_MARK]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	for _, want := range []string{
+		"git_editor=[:]",
+		"editor=[:]",
+		"visual=[:]",
+		"mark=[1]",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the child environment is %q, want it to hold %s", output, want)
+		}
+	}
+}
+
+func TestTheSetMapOverridesAnEditorDefault(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{
+		Timeout: 5 * time.Second,
+		Scrub:   bash.Scrub{Set: map[string]string{"EDITOR": "vi"}},
+	}
+
+	env := append(os.Environ(), "POO_TEST_KEEP=1")
+	env = bash.ChildEnv(env, nil)
+
+	res := call(t, tool, `echo "editor=[$EDITOR] git_editor=[$GIT_EDITOR] keep=[$POO_TEST_KEEP]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	for _, want := range []string{"editor=[vi]", "git_editor=[:]", "keep=[1]"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the child environment is %q, want it to hold %s", output, want)
+		}
+	}
+}
+
+func TestAPassthroughLeavesAnEditorNameToTheSession(t *testing.T) {
+	dir := t.TempDir()
+	claimed := &bash.Tool{
+		Timeout: 5 * time.Second,
+		Scrub:   bash.Scrub{Passthrough: []string{"EDITOR"}},
+	}
+	unclaimed := &bash.Tool{Timeout: 5 * time.Second}
+
+	env := append(bash.ChildEnv(os.Environ(), nil), "EDITOR=vi-from-session")
+
+	// With EDITOR on the passthrough list, the child's EDITOR is the
+	// session's own — whatever the host held — and never the no-op the
+	// defaults would write. The other two editor names still get it.
+	res := call(t, claimed, `echo "editor=[$EDITOR]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	if !strings.Contains(output, "editor=[vi-from-session]") {
+		t.Errorf("the passthrough name did not arrive with the session's value: %q", output)
+	}
+
+	// Without the passthrough, the editor name is the no-op the
+	// defaults write, replacing the value the session held.
+	unclaimedEnv := append(bash.ChildEnv(os.Environ(), nil), "EDITOR=vi-from-session")
+	res = call(t, unclaimed, `echo "editor=[$EDITOR]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        unclaimedEnv,
+	})
+	obs = structured(t, res)
+	output, _ = obs["output"].(string)
+	if !strings.Contains(output, "editor=[:]") {
+		t.Errorf("the unclaimed editor name is not the no-op: %q", output)
+	}
+}
+
+func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second}
+
+	// The PATH keeps git but drops everything else: the editor command
+	// cannot reach the true binary, which is the failure the shell's
+	// no-op builtin exists for. The directories are added explicitly so
+	// the layout holds wherever git is installed, and the file comes
+	// from shell builtins, so git is the chain's only external binary.
+	gitPath := filepath.Dir(gitBinary(t))
+	env := append(os.Environ(), "PATH="+gitPath)
+	env = bash.ChildEnv(env, nil)
+
+	// The amend names no message, so git runs $GIT_EDITOR to confirm
+	// one: the no-op editor accepts the message git prepared, and the
+	// commit keeps it. Removing the editor defaults wedges this call
+	// until the timeout kills it.
+	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && git config commit.gpgsign false && : > f.txt && git add f.txt && git commit -q -m original && echo more >> f.txt && git add f.txt && git commit --amend -q && git log --format=%s -1`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	code, _ := obs["returncode"].(float64)
+	if code != 0 {
+		t.Errorf("the amend on a PATH without binaries failed: %q", output)
+	}
+	if !strings.Contains(output, "original") {
+		t.Errorf("the editor prompt did not answer itself: %q", output)
+	}
+}
+
+// gitBinary locates the git the test machine runs, so the PATH the test
+// builds can name its directory and nothing else.
+func gitBinary(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not on the test machine's PATH")
+	}
+	return path
 }

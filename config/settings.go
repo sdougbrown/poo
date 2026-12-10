@@ -642,12 +642,17 @@ type Bwrap struct {
 //
 // The environment a command gets is the session's environment minus the
 // names the operator asked to keep out of it. A passthrough list limits
-// the environment to exactly the names on it.
+// the inherited names to exactly those on it. A set map adds literal
+// variables after the filter: a name on neither list can still reach
+// the child. The bash tool's editor defaults reach it the same way.
 type ChildEnv struct {
 	// Scrub are the names of the variables to remove.
 	Scrub []string `json:"scrub,omitempty"`
 	// Passthrough are the names the child keeps, and nothing else.
 	Passthrough []string `json:"passthrough,omitempty"`
+	// Set are the literal variables added to the child environment,
+	// replacing a same-named entry the session held.
+	Set map[string]string `json:"set,omitempty"`
 }
 
 // Limits are the run's limits. A limit of zero is off.

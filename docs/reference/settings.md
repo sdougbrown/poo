@@ -364,7 +364,8 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.bwrap.ro_binds` | `string[]` | `/usr`, `/bin`, `/lib`, `/lib64`, `/etc` | Host paths mounted read-only inside the `bwrap` sandbox. |
 | `tools.bwrap.rw_binds` | `string[]` | Working dir only | Additional host paths mounted read-write inside the `bwrap` sandbox. |
 | `tools.env.scrub` | `string[]` | Endpoint credential env vars | Environment variable names removed from child processes and session environment. |
-| `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. |
+| `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. Two additions come after the filter: the variables `tools.env.set` names, and — in the bash tool — editor defaults for names the list does not claim. |
+| `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool also sets `GIT_EDITOR`, `EDITOR` and `VISUAL` to `:` (the shell's no-op builtin) unless this map names them, so a command that opens an editor never waits on one. |
 | `tools.protected_paths` | `string[]` | Empty | Glob patterns of paths tools must not read or modify (masked inside `bwrap`). |
 | `tools.disabled` | `string[]` | Empty | Tool names disabled regardless of profile. Naming an unlinked or core-required tool is an error. |
 

@@ -771,6 +771,7 @@ func TestTheSettingsDocCarriesNoKeys(t *testing.T) {
 	grace := document.Endpoints["grace"]
 	grace.APIKey = "literal-key-123"
 	document.Endpoints["grace"] = grace
+	document.Tools.Env.Set = map[string]string{"POO_TEST_TOOL_TOKEN": "tool-token-456"}
 	srv := newServer(t, document)
 
 	doc, err := srv.Settings(context.Background())
@@ -783,6 +784,9 @@ func TestTheSettingsDocCarriesNoKeys(t *testing.T) {
 	}
 	if strings.Contains(string(encoded), "literal-key-123") || strings.Contains(string(encoded), "secret") {
 		t.Errorf("the settings document carries a key:\n%s", encoded)
+	}
+	if strings.Contains(string(encoded), "tool-token-456") {
+		t.Errorf("the settings document carries a set value:\n%s", encoded)
 	}
 }
 

@@ -211,6 +211,6 @@ tools:
 ```
 
 - **`tools.env.scrub`** — removes the listed variable names from the child environment while passing through everything else.
-- **`tools.env.passthrough`** — restricts the child environment to *only* the listed variable names, dropping all others.
+- **`tools.env.passthrough`** — restricts the inherited environment to *only* the listed variable names, dropping all others. Two additions come after the filter: the variables `tools.env.set` names, and — in the bash tool — editor defaults for names the list does not claim.
 
 Separately, a launcher can set `POO_CREDENTIAL_ENV` (colon-separated variable names on Unix) to keep credential variables available to manifests via `env:NAME` bindings while withholding them from `bash` commands. See [Sandboxing (bwrap)](/operations/sandbox) for launcher credential details.

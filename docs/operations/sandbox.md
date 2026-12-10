@@ -120,8 +120,9 @@ executor, with the sandbox's binds and the protected paths it masks.
   come from it, then the variables the manifest declares, with an
   `env:NAME` reference resolved against the scrubbed environment, and a
   `session:id` reference resolved to the session's own ID at the call.
-  A name the scrub removed, or a `tools.env.passthrough` list left out, is a
-  reference the call cannot honour, and it fails naming the variable.
+  A name the scrub removed is a reference the call cannot honour, and
+  it fails naming the variable. A name a `tools.env.passthrough` list
+  left out resolves only through a `tools.env.set` entry naming it.
   A manifest can explicitly pass a credential declared through
   `POO_CREDENTIAL_ENV` using an `env:NAME` binding.
 - **Its arguments** were checked against the manifest's schema before the

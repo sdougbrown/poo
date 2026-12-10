@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -3199,6 +3200,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	scrub := exec.Scrub{
 		Names:       append([]string(nil), settings.Tools.Env.Scrub...),
 		Passthrough: append([]string(nil), settings.Tools.Env.Passthrough...),
+		Set:         maps.Clone(settings.Tools.Env.Set),
 	}
 	scrub.Names = append(scrub.Names, EnvOverrideNames...)
 	if r.Catalog != nil {
@@ -3220,6 +3222,7 @@ func (r *Runtime) resolveTools(opts BuildOptions, workingDir string) error {
 	credentialScrub := exec.Scrub{
 		Names:       append([]string(nil), scrub.Names...),
 		Passthrough: append([]string(nil), scrub.Passthrough...),
+		Set:         maps.Clone(scrub.Set),
 	}
 	// The settings scrub and the endpoint credentials are gone from Env as
 	// well; these are not, so the names are recorded under a name that says so

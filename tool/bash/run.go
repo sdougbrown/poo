@@ -40,6 +40,44 @@ func stopped(err error) result {
 	}
 }
 
+// editorDefaults are the variables the child gets unless the operator's
+// set map names them or a passthrough list claims the name: editors
+// that do nothing. A command that opens one answers instead of waiting
+// on a terminal the child does not have. Git confirming a commit
+// message mid-rebase is the reported case. A headless harness never
+// enters an interactive editor.
+//
+// The value is the shell's no-op builtin rather than the true binary:
+// a command's PATH may lack one. The shell that runs the editor command
+// always has the builtin.
+var editorDefaults = map[string]string{
+	"GIT_EDITOR": ":",
+	"EDITOR":     ":",
+	"VISUAL":     ":",
+}
+
+// childEnv builds the child's environment: the scrub and set rules, with
+// the editor defaults added underneath. An operator's set name wins over
+// one of these, so `tools.env.set: {EDITOR: vi}` is honored, and a name
+// a passthrough list claims is left to the session, so `passthrough:
+// [EDITOR]` gives the child the session's EDITOR rather than the
+// no-op.
+func (t *Tool) childEnv(base []string) []string {
+	set := make(map[string]string, len(editorDefaults)+len(t.Scrub.Set))
+	for name, value := range editorDefaults {
+		set[name] = value
+	}
+	for name, value := range t.Scrub.Set {
+		set[name] = value
+	}
+	for _, name := range t.Scrub.Passthrough {
+		delete(set, name)
+	}
+	scrub := t.Scrub
+	scrub.Set = set
+	return ScrubEnv(base, scrub)
+}
+
 // run executes the command through the tool's executor and collects its
 // output.
 //
@@ -75,7 +113,7 @@ func (t *Tool) run(ctx context.Context, command string, env poo.ToolEnv, timeout
 	proc, err := executor.Start(runCtx, exec.Command{
 		Argv: []string{"/bin/bash", "-c", command},
 		Dir:  env.WorkingDir,
-		Env:  ScrubEnv(env.Env, t.Scrub),
+		Env:  t.childEnv(env.Env),
 	}, buf)
 	if err != nil {
 		return result{}, err

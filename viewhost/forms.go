@@ -80,6 +80,10 @@ var settingsFields = func() []protocol.FormField {
 		string(umpire.EmptyNumber):  "number",
 		string(umpire.EmptyBoolean): "bool",
 		string(umpire.EmptyArray):   "list",
+		// A map leaf shows as text and is masked by the rule below: the
+		// form has no object kind, and a map's value never leaves the
+		// host.
+		string(umpire.EmptyObject): "text",
 	}
 	names := slices.Sorted(maps.Keys(declared.Fields))
 	fields := make([]protocol.FormField, 0, len(names))
