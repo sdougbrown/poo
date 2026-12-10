@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -163,4 +164,42 @@ func TestAPluginThatFailsToLoadIsNamedInTheView(t *testing.T) {
 	if got := slotText(snapshot.Slots[slotFooterLeft]); !strings.Contains(got, "poo") || strings.Contains(got, "broken") {
 		t.Errorf("footer.left is %q, want the built-in chrome", got)
 	}
+}
+
+// TestAPluginSeesTheSessionsTheHostServes covers the sibling surface end to
+// end: a plugin rendering one session reads a row for the other sessions on
+// the connection, naming the repository each works in and the branch it is
+// on, and no row for itself.
+func TestAPluginSeesTheSessionsTheHostServes(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+
+	// A sibling in another repository, on its own branch, with a focus.
+	other := idleState()
+	other.Session = poo.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	other.Focus = &poo.LiveFocus{Root: "/home/me/Code/_wt/other", Linked: true}
+	th.host.sessionOpened("s2", newFakeSource(other))
+
+	snapshot := th.open()
+	th.sync()
+	th.host.projection("s2").signal(th.host.projection("s2").gitKick)
+	if p := th.host.projection("s2"); p != nil {
+		if rerr := p.call(p.catchUp); rerr != nil {
+			t.Fatalf("s2's owner is gone: %v", rerr)
+		}
+	}
+
+	// s1's own view, rendered after s2 published its row.
+	reopened, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s1", Width: 120, Height: 40})
+	if rerr != nil {
+		t.Fatalf("view/open s1: %v", rerr)
+	}
+	got := slotText(reopened.Slots[slotFooterLeft])
+	if !strings.Contains(got, "s2") {
+		t.Errorf("the footer is %q, want a row for the sibling s2", got)
+	}
+	if strings.Contains(got, "s1") {
+		t.Errorf("the footer is %q, want no row for the session's own id", got)
+	}
+	_ = snapshot
 }

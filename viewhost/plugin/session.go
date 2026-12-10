@@ -39,10 +39,41 @@ type instance struct {
 }
 
 // View is what a call into a plugin reads of its session: the state the host
-// assembled and the size of the view it renders into.
+// assembled, the size of the view it renders into, and the other sessions the
+// host serves.
 type View struct {
 	State         client.State
 	Width, Height int
+	// Siblings are the other sessions on the connection, nil when the host
+	// renders one session alone.
+	//
+	// A row is built from that session's own state by the host that owns
+	// it, and carries what a sibling's chrome needs to draw it: no
+	// conversation, no tool arguments, no asks.
+	Siblings []Sibling
+}
+
+// Sibling is one other session as a plugin reads it.
+type Sibling struct {
+	// ID is the session's id.
+	ID string
+	// Dir is the directory the session works in, as its header names it.
+	Dir string
+	// Focus is the repository root the session's writes land in, empty when
+	// it works where it was opened.
+	Focus string
+	// Branch is the branch checked out at the focus root, empty when the
+	// host has no repository to report.
+	Branch string
+	// Linked says the focus root is a linked worktree.
+	Linked bool
+	// Run reports a run under way, and Phase says where it is.
+	Run   bool
+	Phase string
+	// Admission is whether the session takes a prompt.
+	Admission string
+	// Model is the chat model the session runs.
+	Model string
 }
 
 // Session starts a session's run of the set: each plugin's self at the

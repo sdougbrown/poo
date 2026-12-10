@@ -20,6 +20,8 @@ package viewhost
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -245,6 +247,44 @@ func (h *Host) drained(sessionID string) {
 	if p := h.projection(sessionID); p != nil {
 		p.signal(p.drain)
 	}
+}
+
+// Siblings returns what the other sessions on the connection are doing,
+// for the session named by except.
+//
+// A plugin renders one session's chrome, and the person may be running
+// several sessions at once: a sibling's row says which repository it works
+// in and what branch it is on, so a row for each is a glance at the fleet
+// rather than a tab hunt. The session's own row is left out.
+func (h *Host) Siblings(except string) []siblingRow {
+	h.mu.Lock()
+	projections := make([]*projection, 0, len(h.projections))
+	for id, p := range h.projections {
+		if id != except {
+			projections = append(projections, p)
+		}
+	}
+	h.mu.Unlock()
+	rows := make([]siblingRow, 0, len(projections))
+	for _, p := range projections {
+		rows = append(rows, p.siblingOf())
+	}
+	slices.SortFunc(rows, func(a, b siblingRow) int { return strings.Compare(a.id, b.id) })
+	return rows
+}
+
+// siblingViews converts the rows to what a plugin reads, in session id order.
+func (h *Host) siblingViews(except string) []plugin.Sibling {
+	rows := h.Siblings(except)
+	out := make([]plugin.Sibling, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, plugin.Sibling{
+			ID: row.id, Dir: row.dir, Focus: row.focus, Branch: row.branch,
+			Linked: row.linked, Run: row.run, Phase: row.phase,
+			Admission: row.admission, Model: row.model,
+		})
+	}
+	return out
 }
 
 // projection returns the session's projection, nil when the host holds none.

@@ -488,3 +488,46 @@ func TestSegmentTextLosesItsEscapes(t *testing.T) {
 		t.Errorf("the header's text is %q, want ok!", got)
 	}
 }
+
+// TestAPluginReadsTheOtherSessionsAndItsOwnFocus covers what a plugin sees
+// of the connection: its own focus, and a row for each other session naming
+// the repository that session works in, its branch and the shape of its run.
+func TestAPluginReadsTheOtherSessionsAndItsOwnFocus(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{
+		"10-fleet.star": `
+plugin("fleet", {})
+
+slot("footer.left", lambda state, ui: [
+    line([seg(ui.focus.base if ui.focus else "no-focus", "muted")]),
+    ] + [
+    line([seg("%s %s %s %s" % (
+        id,
+        row.focus.base if row.focus else row.dir_base,
+        row.branch,
+        row.run.phase), "muted")])
+    for id, row in sorted(ui.siblings.items())
+    ])
+`,
+	})
+	state := footerState()
+	state.Focus = &protocol.LiveFocus{Root: "/home/me/Code/_wt/poo-focus", Linked: true}
+	view := plugin.View{
+		State:  state,
+		Width:  120,
+		Height: 40,
+		Siblings: []plugin.Sibling{
+			{ID: "s2", Dir: "/home/me/Code/poo", Focus: "/home/me/Code/_wt/other", Branch: "feature-y", Run: true, Phase: "active", Admission: "busy"},
+			{ID: "s3", Dir: "/home/me/Code/third", Branch: "main"},
+		},
+	}
+	slots, diagnostics := set.Session().Render(view)
+	if len(diagnostics) != 0 {
+		t.Fatalf("the render reported %+v", diagnostics)
+	}
+	got := text(slots["footer.left"])
+	for _, want := range []string{"poo-focus", "s2 other feature-y active", "s3 third main"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the footer is %q, want it to carry %q", got, want)
+		}
+	}
+}
