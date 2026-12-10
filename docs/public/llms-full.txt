@@ -190,8 +190,9 @@ The repository includes annotated starter configs under `examples/`:
 | `examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
 | `examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
 | `examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
+| `examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
 
-Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The two manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
+Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The three manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
 
 ```bash
 poo run --settings examples/code.settings.yaml "Run go test ./... and summarize any failures."
@@ -3015,6 +3016,24 @@ Two edge cases fall back to the standard exit-code envelope. This happens when s
 :::
 
 Non-CLI script tools join the exact same catalog, 30-entry promotion threshold, schema validation, permission policy (`side_effecting`), sandbox, and background job machinery as CLI entries. The `cli-registry` repository also ships a small Python helper (`helpers/python/poo_fn.py`) and runnable example (`examples/fn.json` + `examples/fn_notes.py`), though any executable that reads JSON from stdin and writes JSON to stdout works.
+
+## Example: a scratch SQLite database
+
+[`examples/scratchdb/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/tools.json) gives the model a SQLite database for its own working state, such as task status, notes, and claims on work. It needs no Go code: two entries wrap the `sqlite3` CLI.
+
+- `scratch_query` opens the database read-only and prints rows as JSON. `scratch_exec` writes. Split tools let a [permission rule](/operations/permissions-and-safety) allow reads and ask about writes.
+- The SQL arrives through a `stdin` binding, and the wrapper passes it to `sqlite3` as one argument. No shell parses it.
+- The wrapper refuses SQL that starts with `.`, because `-safe` still allows the file-writing `.trace` and `.testcase` dot-commands.
+- `sqlite3 -safe` (3.40.1 or later) refuses `ATTACH` and the file functions, so the tools reach only their own database.
+- Each session gets its own file under `$XDG_STATE_HOME/poo/scratch/` (or `~/.local/state/poo/scratch/`), named by `session:id`. Setting `POO_SCRATCH_DB` points sessions at one shared file, so a parent and its children can share tables.
+
+The state survives [compaction](/capabilities/compaction) because it lives outside the transcript. The model recovers its schema from `sqlite_master` instead of from memory.
+
+::: warning Bind the directory under the sandbox
+The [bubblewrap sandbox](/operations/sandbox) does not mount `$HOME`. A directory created there lives in the sandbox's own root and disappears when the command exits. The example therefore refuses to run when the scratch directory is missing rather than creating it. Create the directory once, and add it to `tools.bwrap.rw_binds` for a sandboxed session.
+:::
+
+See the [example README](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/README.md) for setup.
 
 ## Related
 
