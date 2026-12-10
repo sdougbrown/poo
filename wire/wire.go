@@ -717,6 +717,7 @@ func knownMethod(method string) bool {
 		protocol.MethodSessionResumeRun,
 		protocol.MethodSessionGet,
 		protocol.MethodSessionConfigure,
+		protocol.MethodSessionFocus,
 		protocol.MethodSessionClose,
 		protocol.MethodSessionHistory,
 		protocol.MethodSessionLiveState,

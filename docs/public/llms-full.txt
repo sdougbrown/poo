@@ -295,10 +295,17 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/thinking` | Cycle the reasoning level (`default`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `off`). Same as `Shift+Tab`. |
 | `/thinking <level>` | Set the reasoning level explicitly, or pass a token budget for budget-based models. `default` omits the reasoning field; `off` asks the model not to think. |
 | `/bg` | Move the currently running backgroundable tool call (such as `bash`) into a session background job without restarting it. |
+| `/cd` | List the repositories the session has written to, most recent first, marking the one the footer draws. |
+| `/cd <dir>` | Point the footer at the repository that holds `<dir>`, and hold it there. |
+| `/cd -` | Drop that choice, so the footer follows the session's own writes again. |
 | `/less` | Open the session transcript in `less -R`. |
 | `/help` | Show the command list (aliases: `/h`, `?`). |
 | `/cancel` | Cancel the active run. |
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
+
+::: tip Where the footer points
+A session opened in one repository often does its work in a [linked worktree](/getting-started/tui#the-footer). The focus follows the writes that land in another repository, and `/cd` overrides it. The session's working directory never moves: relative paths, the permission boundary and a resume all keep reading the directory the session was opened in.
+:::
 
 ::: tip Backgrounding with `/bg`
 `/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation and extends a `bash` call's timeout to twice its foreground bound (capped at `jobs.timeout_s`). Pass `background: true` at launch when a command needs the full job timeout.
@@ -453,6 +460,20 @@ A skill's name anywhere in the draft is a [mention](/capabilities/skills#mention
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 
 `/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session.
+
+`/cd` lists the repositories the session has written to and marks the one the footer draws. `/cd <dir>` points the footer at the repository that holds `<dir>` and holds it there, and `/cd -` drops that choice.
+
+### The footer
+
+The footer's left line names where the session works: the folder, the branch with its worktree markers, then the chat model and its reasoning level. The folder and the branch are the *focus* repository's.
+
+A session is opened in one directory. That directory is what relative paths resolve against, what the permission policy judges a path against, and what a resume is keyed to. An agent that opens a worktree writes to it by absolute path, and the session's own directory never changes. The focus moves to the repository those writes land in, so the branch on the row is the one the work is on.
+
+The focus moves when a write reaches a repository twice, and stays until another repository does. Writes to a directory outside any repository, such as `/tmp`, are ignored.
+
+Two established repositories are a contest. The [decision model](/capabilities/decision-model) picks between them, and the first one written to twice keeps the focus when no decision model is configured.
+
+Only `edit`, `write` and `patch` are counted. Work done entirely through `bash` moves nothing, and `/cd <dir>` points the row at it.
 
 ## Two modes
 
@@ -5232,6 +5253,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
 | `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
+| `session/focus` | Read or set the repository the session works in | `dir` resolves to the repository root that holds it, and pins the focus there. `clear` drops the pin. Neither reads only. The session's `working_dir` never changes. |
 | `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
 | `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
@@ -5318,7 +5340,7 @@ The host reaches the server through its `ViewConn`:
 
 `poo serve` links the `viewhost` package whenever its factory publishes `live_state`. The host renders each session from that session's live state, plus a git status of its working directory and the connection's `models/list` catalog. The `state` it sends is that assembled client state.
 
-- **Chrome:** `footer.left` shows the directory, the branch with its worktree markers, and the chat model with its reasoning level. `footer.right` shows a job chip, the token usage, the cache rate, and the context fill. The job chip takes the `warn` tone while a feed restarts or has faulted. An estimated context count is marked `~` and set in italics.
+- **Chrome:** `footer.left` shows the directory, the branch with its worktree markers, and the chat model with its reasoning level. The directory and the branch are the repository the session's `focus` names, which is its own directory until the session works in another repository. `footer.right` shows a job chip, the token usage, the cache rate, and the context fill. The job chip takes the `warn` tone while a feed restarts or has faulted. An estimated context count is marked `~` and set in italics.
 - **Footer placement:** the client places the two footer slots itself. The left slot sits at the left edge and the right slot at the right edge; a footer slot's `align` does not position it.
 - **Narrow terminals:** whole footer segments drop by priority, lowest first. The model is the last segment to go.
 - **Intents:** availability comes from the base intent table over `client.Conditions`. The host leaves `ask.allow` and `ask.deny` to the client and refuses them with `protected_intent`. Each intent decodes its own arguments strictly. The host builds the routed params from the view's session and current run, so an extra field is refused with `view_args_invalid`.

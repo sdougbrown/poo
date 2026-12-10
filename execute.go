@@ -1000,6 +1000,13 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 		}
 	}
 
+	// The call's writes landed, and now the focus reads the paths it
+	// touched. A call the policy denied never reaches here, and a write
+	// that failed says nothing about where the session works.
+	if outcome == OutcomeOK {
+		s.noteFocus(owner, plan)
+	}
+
 	// The after-tool chain runs before the result is recorded or
 	// emitted, so the record, the event and the model see the same
 	// sanitized result.

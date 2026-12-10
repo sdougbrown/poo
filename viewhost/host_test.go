@@ -488,3 +488,107 @@ func TestTheBuiltInFooterDrawsPlain(t *testing.T) {
 		t.Errorf("the footer does not name the model: %q", leftText)
 	}
 }
+
+// TestTheRepositoryIsReadFromTheFocusRoot covers where the branch comes
+// from: a session that works in another repository reads that repository,
+// so the footer draws the branch the work is on rather than the one the
+// session was opened in.
+func TestTheRepositoryIsReadFromTheFocusRoot(t *testing.T) {
+	type asked struct {
+		dir  string
+		argv []string
+	}
+	read := make(chan asked, 4)
+	runner := func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		select {
+		case read <- asked{dir: dir, argv: append([]string(nil), argv...)}:
+		default:
+		}
+		return []byte("# branch.head feature-x\n"), nil
+	}
+	state := idleState()
+	state.Focus = &poo.LiveFocus{Root: "/home/me/Code/_wt/poo-focus", Linked: true}
+	th := newTestHost(t, Options{Git: runner}, state)
+	th.open()
+	th.sync()
+
+	select {
+	case got := <-read:
+		if got.dir != state.Focus.Root {
+			t.Errorf("the repository was read from %q, want the focus root %q", got.dir, state.Focus.Root)
+		}
+		// The read of a root the session chose must not run status: a
+		// repository can name a program in its own config, and status
+		// executes it. A regression to the full read is visible here, in
+		// the command, rather than in a branch that happens to parse.
+		if slices.Contains(got.argv, "status") {
+			t.Errorf("the focus root was read with %v, which can execute that repository's content filter", got.argv)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the open started no repository read")
+	}
+}
+
+// TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves covers the discard: a
+// read that started before the focus moved must not paint its branch on the
+// row. One read runs at a time, so the old read finishes first and the move's
+// own read follows it; the old result is dropped and the row never shows it.
+func TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves(t *testing.T) {
+	oldRoot := "/home/me/Code/poo"
+	focusRoot := "/home/me/Code/_wt/poo-focus"
+	releaseOld := make(chan struct{})
+	// The session's own directory is read the full way, so the runner answers
+	// porcelain for it. A focus root is read for its metadata only, so the
+	// runner answers the argv that read makes.
+	th := newTestHost(t, Options{Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		if dir == oldRoot {
+			select {
+			case <-releaseOld:
+				return []byte("# branch.head old-branch\n"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if len(argv) > 1 && (argv[1] == "rev-parse" || argv[1] == "rev-list") {
+			return []byte("new-branch\n"), nil
+		}
+		return []byte("# branch.head new-branch\n"), nil
+	}}, idleState())
+	p := th.projection()
+
+	// Every branch the row ever holds, recorded as each read lands.
+	seen := make(chan string, 8)
+	_ = p.call(func() {
+		p.afterGit = func(int64) {
+			if git := p.state.Git; git != nil {
+				seen <- git.Branch
+			}
+		}
+	})
+	th.open()
+	th.sync()
+
+	// The focus moves while the read of the old root is still running.
+	th.src.publish(func(state *poo.LiveState) {
+		state.Focus = &poo.LiveFocus{Root: focusRoot, Linked: true}
+	})
+
+	close(releaseOld)
+	deadline := time.After(2 * time.Second)
+	sawNew := false
+	for {
+		select {
+		case branch := <-seen:
+			if branch == "old-branch" {
+				t.Fatal("the old root's read painted its branch on the row after the focus moved")
+			}
+			sawNew = sawNew || branch == "new-branch"
+			if sawNew {
+				return
+			}
+			th.sync()
+		case <-deadline:
+			t.Fatalf("the focus root's branch never reached the row (saw new: %v)", sawNew)
+		}
+	}
+}

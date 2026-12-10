@@ -300,6 +300,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case steerResult:
 		return m, m.finishSteer(msg)
+	case focusMsg:
+		if msg.err != nil {
+			m.fail(msg.err.Error())
+			return m, nil
+		}
+		m.showFocus(msg.result)
+		// The host renders a move from the live state's revision, and a
+		// hostless client from its own pull: the answer carries no state,
+		// so the row is asked for again.
+		return m, m.pullCmd()
 	case catalogMsg:
 		if msg.err != nil {
 			m.fail("the endpoints could not be asked what they serve: " + msg.err.Error())

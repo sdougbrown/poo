@@ -31,6 +31,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionGet(req.Params)
 	case protocol.MethodSessionConfigure:
 		return s.sessionConfigure(req.Params)
+	case protocol.MethodSessionFocus:
+		return s.sessionFocus(req.Params)
 	case protocol.MethodSessionClose:
 		return s.sessionClose(req.Params)
 	case protocol.MethodSessionHistory:
@@ -321,6 +323,40 @@ func (s *server) sessionConfigure(raw json.RawMessage) (any, *protocol.Error) {
 		s.host.Configured(entry.id, configured)
 	}
 	return configured, nil
+}
+
+// sessionFocus sets the repository the session works in, or clears the
+// pin.
+//
+// The session's working directory does not move: the focus is what the
+// footer draws, and a session that works in a worktree still resolves its
+// relative paths, its permission boundary and its resume from where it
+// was opened.
+func (s *server) sessionFocus(raw json.RawMessage) (any, *protocol.Error) {
+	var params protocol.FocusParams
+	if err := protocol.DecodeParams(raw, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	entry, rerr := s.lookup(params.SessionID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	focus := entry.sess.CurrentFocus()
+	if params.Clear {
+		focus = entry.sess.ClearFocus()
+	} else if params.Dir != "" {
+		pinned, ok := entry.sess.SetFocus(params.Dir)
+		if !ok {
+			return nil, invalidParams("no repository at or above %s", params.Dir)
+		}
+		focus = pinned
+	}
+	result := protocol.FocusResult{}
+	if focus.Root != "" {
+		result.Focus = &protocol.LiveFocus{Root: focus.Root, Linked: focus.Linked}
+	}
+	result.Roots = entry.sess.FocusRoots()
+	return result, nil
 }
 
 // sessionClose closes a session.

@@ -47,6 +47,11 @@ type fakeServer struct {
 	// models is the catalog the server lists.
 	models          []protocol.ModelInfo
 	refreshedModels []protocol.ModelInfo
+	// focuses are the session/focus requests the client made, in order.
+	focuses []protocol.FocusParams
+	// focusRoots are the roots the session has written to, as its focus
+	// tracker reports them: what a bare /cd lists.
+	focusRoots []string
 	// history is what session/history pages, oldest first.
 	history []protocol.HistoryItem
 	// historyBeforeSeq is the bound a load reports.
@@ -455,6 +460,37 @@ func (s *fakeServer) line(line string) {
 			"models":    map[string]any{"chat": chat, "decider": decider, "compaction": compaction},
 			"reasoning": params.Reasoning,
 		})
+	case protocol.MethodSessionFocus:
+		var params protocol.FocusParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.focuses = append(s.focuses, params)
+		s.mu.Unlock()
+		// A focus that moved is published before the answer, as the session
+		// does, so a pull after the answer reads it.
+		if params.Dir != "" {
+			s.publish(func(state *protocol.LiveState) {
+				state.Focus = &protocol.LiveFocus{Root: params.Dir, Linked: true}
+			})
+		}
+		if params.Clear {
+			s.publish(func(state *protocol.LiveState) { state.Focus = nil })
+		}
+		s.signal()
+		// The answer is the shape the session sends: the roots the session
+		// has written to, and the focus it publishes now. A bare command
+		// reads both, so the fake answers from its own state rather than
+		// from the request. A session with no work of its own answers no
+		// roots and no focus, which is the case the notice exists for.
+		s.mu.Lock()
+		result := protocol.FocusResult{Roots: append([]string(nil), s.focusRoots...)}
+		result.Focus = s.state.Focus
+		s.mu.Unlock()
+		if params.Dir != "" {
+			result.Focus = &protocol.LiveFocus{Root: params.Dir, Linked: true}
+			result.Roots = []string{params.Dir}
+		}
+		s.reply(request.ID, result)
 	case protocol.MethodSessionClose:
 		s.mu.Lock()
 		s.closed = true
@@ -665,4 +701,11 @@ func (s *fakeServer) rolesAnswer() map[string]any {
 		}
 	}
 	return answer
+}
+
+// focusRequests returns the session/focus requests the client made.
+func (s *fakeServer) focusRequests() []protocol.FocusParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]protocol.FocusParams(nil), s.focuses...)
 }

@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"os"
 	"strconv"
 	"strings"
 
@@ -28,12 +29,39 @@ type Runner func(ctx context.Context, dir string, argv []string) ([]byte, error)
 
 // Argv is the one read the reader makes: the branch and the worktree in
 // porcelain v2, the format git keeps stable for tools.
-var Argv = []string{"git", "status", "--porcelain=v2", "--branch"}
+//
+// The command is hardened against the repository it reads. A repository can
+// configure a program git runs for it: a core.fsmonitor hook, an
+// untracked-file cache, a pager, a hooks path. The config the read carries
+// turns those off.
+//
+// It is still not safe on a repository the session did not choose. `status`
+// runs an executable content filter that the repository's own .gitattributes
+// and .git/config name — a clean or smudge command — and no flag turns that
+// off. A caller that reads a root the session chose uses ReadMetadata
+// instead, which runs no filter.
+// --no-optional-locks is git's own flag, so it goes before the subcommand:
+// it keeps the read from taking the index lock a concurrent tool needs.
+var Argv = []string{
+	"git",
+	"--no-optional-locks",
+	"-c", "core.fsmonitor=",
+	"-c", "core.untrackedCache=false",
+	"-c", "core.pager=cat",
+	"-c", "core.hooksPath=" + os.DevNull,
+	"status",
+	"--porcelain=v2",
+	"--branch",
+}
 
 // Read reads a directory's repository, nil when there is none to report:
 // no runner, no directory, a directory outside a repository, or a read
 // that failed or ran out of time. A detached head, which has no branch
 // name to read, names itself by its commit.
+//
+// It runs `status`, which can execute a content filter the repository names.
+// Use it only for a directory the session was opened in; ReadMetadata is the
+// read for a root the session chose.
 func Read(ctx context.Context, run Runner, dir string) *client.Git {
 	if run == nil || dir == "" {
 		return nil
@@ -46,6 +74,49 @@ func Read(ctx context.Context, run Runner, dir string) *client.Git {
 	if git.Branch == "" {
 		if ref, err := run(ctx, dir, []string{"git", "rev-parse", "--short", "HEAD"}); err == nil {
 			git.Branch = strings.TrimSpace(string(ref))
+		}
+	}
+	return &git
+}
+
+// MetadataArgv reads the branch and its distance from the upstream without
+// touching the worktree. None of these runs a content filter.
+var MetadataArgv = [][]string{
+	{"git", "rev-parse", "--abbrev-ref", "HEAD"},
+	{"git", "rev-list", "--count", "--left-right", "@{u}...HEAD"},
+}
+
+// ReadMetadata reads a repository's branch and its distance from the
+// upstream, and nothing about the worktree.
+//
+// It is the read for a root the session chose rather than the one it was
+// opened in. `git status` runs an executable content filter the repository
+// names, so a status read of an untrusted root runs that repository's code;
+// rev-parse and rev-list do not. The counts the worktree would give up —
+// staged, unstaged, untracked — are not available this way, and a row drawn
+// from this read has none.
+//
+// A detached head names itself by its commit, as Read does.
+func ReadMetadata(ctx context.Context, run Runner, dir string) *client.Git {
+	if run == nil || dir == "" {
+		return nil
+	}
+	out, err := run(ctx, dir, MetadataArgv[0])
+	if err != nil {
+		return nil
+	}
+	name := strings.TrimSpace(string(out))
+	git := client.Git{}
+	if name != "" && name != "HEAD" {
+		git.Branch = name
+	} else if ref, err := run(ctx, dir, []string{"git", "rev-parse", "--short", "HEAD"}); err == nil {
+		git.Branch = strings.TrimSpace(string(ref))
+	}
+	if ahead, err := run(ctx, dir, MetadataArgv[1]); err == nil {
+		fields := strings.Fields(string(ahead))
+		if len(fields) == 2 {
+			git.Ahead, _ = strconv.Atoi(fields[1])
+			git.Behind, _ = strconv.Atoi(fields[0])
 		}
 	}
 	return &git

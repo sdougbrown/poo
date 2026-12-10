@@ -107,10 +107,35 @@ type view struct {
 }
 
 // gitResult is one finished repository read, tagged with the generation that
-// started it.
+// started it and the read it made.
+//
+// The read is what makes the result safe to apply: a focus that moves inside
+// one generation starts another read, and the earlier read must not land on
+// the row after it. Comparing generations alone cannot see that, because both
+// reads belong to the same view.
 type gitResult struct {
-	gen int64
-	git *client.Git
+	gen  int64
+	read repoRead
+	git  *client.Git
+}
+
+// repoRead is one repository read as it was chosen: the directory, and
+// whether it is a root the session chose rather than the one it was opened
+// in.
+//
+// A root the session chose is read for its metadata only. `status` runs a
+// content filter the repository names, and the focus root is a repository the
+// session did not necessarily open in.
+type repoRead struct {
+	dir      string
+	metadata bool
+}
+
+// repoReadOf is the read a state calls for, through the client's own
+// definition of which repository the row belongs to.
+func (p *projection) repoReadOf() repoRead {
+	dir := p.state.RepoDir()
+	return repoRead{dir: dir, metadata: p.state.Focus != nil && p.state.Focus.Root != ""}
 }
 
 func newProjection(h *Host, id string, src liveSource) *projection {
@@ -247,8 +272,18 @@ func (p *projection) refresh() {
 	rev, _ := p.src.LiveStateChanged()
 	liveChanged := !p.read || rev != p.state.Rev
 	if liveChanged {
+		focus := p.state.RepoDir()
 		p.state.LiveState = wire.LiveStateOf(p.src.LiveState())
 		p.read = true
+		if p.state.RepoDir() != focus {
+			// The session moved to another repository. The row's folder is
+			// the new root's now, and a branch left from the old one would
+			// pair two repositories on one line: the row clears to no
+			// repository until the read of the new root lands. The read is
+			// made due rather than waiting out its interval.
+			p.state.Git = nil
+			p.kickGit()
+		}
 	}
 	if p.view != nil && (catalogChanged || liveChanged) {
 		p.view.stale = true
@@ -421,16 +456,24 @@ func (p *projection) startGit(now time.Time) {
 	v := p.view
 	v.gitRunning = true
 	v.gitDue = now.Add(gitInterval)
-	run, dir, gen := p.host.opts.Git, p.state.Session.WorkingDir, v.gen
+	run, read, gen := p.host.opts.Git, p.repoReadOf(), v.gen
 	ctx, cancel := context.WithTimeout(v.ctx, gitTimeout)
 	go func() {
 		defer cancel()
-		git := gitstatus.Read(ctx, run, dir)
+		git := readRepo(ctx, run, read)
 		select {
-		case p.gitResults <- gitResult{gen: gen, git: git}:
+		case p.gitResults <- gitResult{gen: gen, read: read, git: git}:
 		case <-p.done:
 		}
 	}()
+}
+
+// readRepo runs one chosen read.
+func readRepo(ctx context.Context, run gitstatus.Runner, read repoRead) *client.Git {
+	if read.metadata {
+		return gitstatus.ReadMetadata(ctx, run, read.dir)
+	}
+	return gitstatus.Read(ctx, run, read.dir)
 }
 
 // applyGit folds a finished read into the state, unless the view that
@@ -444,6 +487,14 @@ func (p *projection) applyGit(result gitResult) {
 		return
 	}
 	v.gitRunning = false
+	if result.read != p.repoReadOf() {
+		// The focus moved while this read ran, and a read of the root it
+		// left must not land on the row. The slot is released here, so the
+		// read is made due: the move kicked it while this one held the
+		// slot, and nothing else would start it.
+		p.kickGit()
+		return
+	}
 	if result.git == nil {
 		p.state.Git = nil
 	} else {

@@ -306,6 +306,18 @@ type PathLister interface {
 	Paths() []string
 }
 
+// TargetLister is implemented by a prepared call that resolves the paths
+// it writes to. The paths come back absolute, so a reader of them needs
+// no working directory of its own — the session's focus reads them to
+// learn which repository a call is working in.
+//
+// A tool that writes no path, or one whose paths it cannot resolve before
+// the call runs, does not implement it.
+type TargetLister interface {
+	// Targets returns the absolute paths the call writes to.
+	Targets() []string
+}
+
 // Tool is a tool the model can call.
 type Tool interface {
 	// Spec describes the tool.

@@ -69,10 +69,17 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/thinking` | Cycle the reasoning level (`default`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `off`). Same as `Shift+Tab`. |
 | `/thinking <level>` | Set the reasoning level explicitly, or pass a token budget for budget-based models. `default` omits the reasoning field; `off` asks the model not to think. |
 | `/bg` | Move the currently running backgroundable tool call (such as `bash`) into a session background job without restarting it. |
+| `/cd` | List the repositories the session has written to, most recent first, marking the one the footer draws. |
+| `/cd <dir>` | Point the footer at the repository that holds `<dir>`, and hold it there. |
+| `/cd -` | Drop that choice, so the footer follows the session's own writes again. |
 | `/less` | Open the session transcript in `less -R`. |
 | `/help` | Show the command list (aliases: `/h`, `?`). |
 | `/cancel` | Cancel the active run. |
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
+
+::: tip Where the footer points
+A session opened in one repository often does its work in a [linked worktree](/getting-started/tui#the-footer). The focus follows the writes that land in another repository, and `/cd` overrides it. The session's working directory never moves: relative paths, the permission boundary and a resume all keep reading the directory the session was opened in.
+:::
 
 ::: tip Backgrounding with `/bg`
 `/bg` only moves a call when exactly one backgroundable call is running. The promoted job survives run cancellation and extends a `bash` call's timeout to twice its foreground bound (capped at `jobs.timeout_s`). Pass `background: true` at launch when a command needs the full job timeout.

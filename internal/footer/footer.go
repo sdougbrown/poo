@@ -46,7 +46,7 @@ func FooterLeft(state client.State) []protocol.Line {
 // of a copy of it.
 func FooterPlace(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
-	if dir := state.Session.WorkingDir; dir != "" {
+	if dir := state.RepoDir(); dir != "" {
 		segs = append(segs, footerSegment("⌂ "+filepath.Base(dir), "muted", 1))
 	}
 	if git := state.Git; git != nil && git.Branch != "" {
