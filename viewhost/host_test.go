@@ -103,8 +103,14 @@ func TestACloseDuringOpenStartsNothing(t *testing.T) {
 	if n := len(th.conn.updates()); n != 0 {
 		t.Errorf("the host sent %d updates for a view that never opened", n)
 	}
-	if n := git.count(); n != 0 {
-		t.Errorf("the host started %d repository reads for a view that never opened", n)
+	// A read is the session's, not the view's: the row another session reads
+	// is built from it, so one read at registration is expected. What must
+	// hold is that the close stops them — no read starts for a session the
+	// host has let go.
+	before := git.count()
+	th.clock.advance(2 * gitInterval)
+	if after := git.count(); after != before {
+		t.Errorf("the host started %d more repository reads after the session closed", after-before)
 	}
 	if th.host.projection("s1") != nil {
 		t.Error("the host still holds the closed session")
@@ -150,44 +156,86 @@ func TestACloseDuringAnIntentSendsNothingForTheClosedView(t *testing.T) {
 	}
 }
 
-// TestAnOldGitResultAfterReopenIsDiscarded covers a repository read that
-// outlives the view that started it: the reopened view keeps its own read's
-// answer, and the late one is dropped.
-func TestAnOldGitResultAfterReopenIsDiscarded(t *testing.T) {
-	git := newBlockingGit()
-	th := newTestHost(t, Options{Git: git.run}, idleState())
-	p := th.projection()
-	applied := make(chan int64, 2)
-	_ = p.call(func() { p.afterGit = func(gen int64) { applied <- gen } })
-	th.open()
-	th.sync()
-	git.awaitStart(t)
-
-	reopened := th.open()
-	th.sync()
-	git.awaitStart(t)
-	git.answer(1, "fresh")
-	if gen := awaitValue(t, applied, "the reopened view's read"); gen != reopened.View {
-		t.Fatalf("the read that finished first belongs to generation %d, want %d", gen, reopened.View)
-	}
-	th.flush()
-	git.answer(0, "stale")
-	awaitValue(t, applied, "the old view's read")
-	th.flush()
-
-	var held []protocol.ViewUpdate
-	for _, update := range th.conn.updates() {
-		if update.View == reopened.View {
-			held = append(held, update)
+// TestAnOldRepositoryReadDoesNotLandOnANewerOne covers two reads of the same
+// session overlapping: the first finishes after the focus has moved, and its
+// answer names the root the row no longer shows. It is dropped, and the read
+// the move started is what the row ends on.
+//
+// The read is the session's, not a view generation's, so what tells the two
+// apart is the root each read, not the view that asked for it. The runner
+// answers by that root, which is also how a read of each kind is answered.
+func TestAnOldRepositoryReadDoesNotLandOnANewerOne(t *testing.T) {
+	oldRoot := "/home/me/Code/poo"
+	focusRoot := "/home/me/Code/_wt/feature"
+	closedGate := make(chan struct{})
+	started := make(chan string, 8)
+	runner := func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		// The gate is per read, not per root: a metadata read makes two calls
+		// for one answer, and holding the second behind a gate the first
+		// already used would hang the read.
+		select {
+		case started <- dir:
+		default:
 		}
+		select {
+		case <-closedGate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		// The focus root is read for its metadata; the session's own
+		// directory is read the full way.
+		if dir == focusRoot {
+			for _, arg := range argv {
+				if arg == "rev-list" {
+					return []byte("0\t0\n"), nil
+				}
+			}
+			return []byte("focus-branch\n"), nil
+		}
+		return []byte("# branch.oid abc\n# branch.head old-branch\n"), nil
 	}
-	final := viewed(reopened, held)
+	th := newTestHost(t, Options{Git: runner}, idleState())
+	snapshot := th.open()
+	th.sync()
+	awaitDir(t, started, oldRoot)
+
+	// The focus moves while the old root's read is still held.
+	th.src.publish(func(state *poo.LiveState) {
+		state.Focus = &poo.LiveFocus{Root: focusRoot, Linked: true}
+	})
+	th.sync()
+
+	// The old read is released, naming a root the row has left. The move's
+	// own read starts next and answers at once.
+	close(closedGate)
+	th.sync()
+	awaitDir(t, started, focusRoot)
+	th.sync()
+	th.flush()
+
 	var state client.State
+	final := viewed(snapshot, th.conn.updates())
 	if err := json.Unmarshal(final.State, &state); err != nil {
 		t.Fatalf("decoding the view's state: %v", err)
 	}
-	if state.Git == nil || state.Git.Branch != "fresh" {
-		t.Errorf("the reopened view's repository is %+v, want the branch fresh", state.Git)
+	if state.Git == nil || state.Git.Branch != "focus-branch" {
+		t.Errorf("the row's repository is %+v, want the focus root's read", state.Git)
+	}
+}
+
+// awaitDir waits for a read of dir to start.
+func awaitDir(t *testing.T, started <-chan string, dir string) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for {
+		select {
+		case got := <-started:
+			if got == dir {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("no read of %q started", dir)
+		}
 	}
 }
 
@@ -644,16 +692,28 @@ func TestASiblingRowCarriesEveryFieldOfTheState(t *testing.T) {
 func TestASessionWithNoRowYetIsNotDrawn(t *testing.T) {
 	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
 	th := newTestHost(t, Options{Plugins: set}, idleState())
-	th.host.sessionOpened("s2", newFakeSource(idleState()))
 
-	// The owner has not been let run yet, so the row is the zero value; the
-	// host must not draw it.
-	p := th.host.projection("s2")
+	// The owner is held at its first pass, before it reads its state. This is
+	// the window a fleet footer could draw, and holding it makes the window a
+	// state the test observes rather than a race it hopes to win.
+	held := make(chan struct{})
+	release := make(chan struct{})
+	p := newProjection(th.host, "s2", newFakeSource(idleState()))
+	p.beforeFirstRead = func() {
+		close(held)
+		<-release
+	}
+	th.host.mu.Lock()
+	th.host.projections["s2"] = p
+	th.host.mu.Unlock()
+	go p.run()
+	<-held
 	if rows := th.host.Siblings("s1"); len(rows) != 0 {
 		t.Errorf("the host drew %+v, want no row for a session that has not published", rows)
 	}
 
 	// Once its owner has read its state, the row is there.
+	close(release)
 	if rerr := p.call(p.catchUp); rerr != nil {
 		t.Fatalf("s2's owner is gone: %v", rerr)
 	}
