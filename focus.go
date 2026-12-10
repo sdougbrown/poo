@@ -53,10 +53,17 @@ type focusTracker struct {
 	roots map[string]bool
 	// focus is the published focus.
 	focus Focus
-	// pinned reports that a person set the focus, or that the decision
-	// model did on an ambiguous call. A pinned focus is not moved by a
-	// later touch.
-	pinned bool
+	// pinned reports that the focus is held: the derivation does not move
+	// it. byPerson says a person set it, and a person's pin outranks the
+	// decision model, which only settles a derivation the arithmetic
+	// could not.
+	pinned   bool
+	byPerson bool
+	// generation counts the changes a person made. An answer the decision
+	// model gives is applied only when the generation it was asked about
+	// still holds, so an answer in flight across a person's pin is dropped
+	// rather than taking the focus back.
+	generation int
 	// cache maps a directory the walk has already resolved to the root it
 	// found, so a session that edits the same tree all day walks it once.
 	// A directory that resolves to no root is cached as the empty string.
@@ -123,29 +130,50 @@ func (t *focusTracker) setPin(root string, linked bool) Focus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.focus = Focus{Root: root, Linked: linked}
-	t.pinned = root != ""
+	t.pinned, t.byPerson = root != "", root != ""
+	t.generation++
 	return t.focus
 }
 
-// clearPin releases a pinned focus. The scores are kept, so the next
-// derivation still sees the work that was done.
-func (t *focusTracker) clearPin() {
+// setModelPin holds the focus the decision model chose.
+//
+// The model only settles a derivation the arithmetic could not. A person's
+// pin outranks it, and an answer is dropped when a person changed the focus
+// after the question was asked: the question was about a state that no
+// longer holds.
+func (t *focusTracker) setModelPin(root string, linked bool, generation int) (Focus, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.pinned = false
+	if t.byPerson || t.generation != generation {
+		return Focus{}, false
+	}
+	t.focus = Focus{Root: root, Linked: linked}
+	t.pinned = root != ""
+	return t.focus, true
 }
 
-// abandonPin releases a pinned focus and drops the row it set, so the
-// footer goes back to the repository the session was opened in until a
-// touch moves it again.
-//
-// The root the pin named keeps its score: a person who clears the pin
-// because the footer should follow the work has not said the work is
-// gone.
-func (t *focusTracker) abandonPin() Focus {
+// generationOf returns the count of a person's changes, for a question the
+// decision model answers later.
+func (t *focusTracker) generationOf() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.generation
+}
+
+// clearPin releases a pinned focus and drops the row it set, so the footer
+// goes back to the repository the session was opened in until a touch moves
+// it again.
+//
+// The roots keep their scores: a person who clears the pin because the
+// footer should follow the work has not said the work is gone. The
+// generation steps, so an answer the decision model is composing about the
+// pinned state is dropped rather than putting a focus back.
+func (t *focusTracker) clearPin() Focus {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pinned, t.byPerson = false, false
 	t.focus = Focus{}
+	t.generation++
 	return t.focus
 }
 
@@ -155,8 +183,7 @@ func (t *focusTracker) abandonPin() Focus {
 // own is the session's own root: a touch inside it is the session working
 // where it was opened, which is where the focus already is. A path with no
 // repository above it is not a candidate at all.
-func (t *focusTracker) touch(path, own string) (Focus, bool) {
-	root := t.rootOf(path)
+func (t *focusTracker) touch(root, own string) (Focus, bool) {
 	if root == "" || root == own {
 		return Focus{}, false
 	}
@@ -184,11 +211,33 @@ func (t *focusTracker) touch(path, own string) (Focus, bool) {
 	return t.focus, true
 }
 
+// establishedLocked returns the roots that have reached the threshold, and
+// whether more than one has. The caller holds t.mu.
+//
+// This is the one definition of a contest: two or more roots the session has
+// worked in enough to be the focus. The derivation refuses to pick between
+// them, and contenders hands the same set to the decision model. One
+// definition, so a root the derivation declines to choose is always a root
+// the model is asked about.
+func (t *focusTracker) establishedLocked() (roots []string, many bool) {
+	for candidate, count := range t.touches {
+		if count >= focusThreshold {
+			roots = append(roots, candidate)
+		}
+	}
+	slices.Sort(roots)
+	return roots, len(roots) > 1
+}
+
 // contestedLocked reports whether another root has reached the threshold
 // too. The caller holds t.mu.
 func (t *focusTracker) contestedLocked(root string) bool {
-	for candidate, count := range t.touches {
-		if candidate != root && count >= focusThreshold {
+	established, many := t.establishedLocked()
+	if !many {
+		return false
+	}
+	for _, candidate := range established {
+		if candidate != root {
 			return true
 		}
 	}
@@ -215,9 +264,13 @@ func (t *focusTracker) contenders() (roots []string, tied bool) {
 		}
 		return all[i].root < all[j].root
 	})
-	if len(all) > 1 && all[0].count == all[1].count && all[0].count >= focusThreshold {
-		tied = true
-	}
+	// A contest is two or more roots at the threshold. The count ordering
+	// is how a person reads the list, not which roots the model is asked
+	// about, so 3 touches against 2 is the same contest as 2 against 2.
+	_, tied = t.establishedLocked()
+	// Every root the session worked in is offered, most touched first: a
+	// root touched once is still one the session chose to write into, and
+	// the model may name one the threshold alone would not.
 	for _, entry := range all {
 		roots = append(roots, entry.root)
 	}
@@ -230,7 +283,7 @@ func (t *focusTracker) contenders() (roots []string, tied bool) {
 // An answer that names no contender, a decider that failed, and a session
 // with no decision model all leave the focus alone: a focus that cannot
 // be chosen is not a focus to move.
-func (s *Session) resolveFocus(ctx context.Context, roots []string) (Focus, bool) {
+func (s *Session) resolveFocus(ctx context.Context, roots []string, generation int) (Focus, bool) {
 	decider := s.Decider()
 	if decider == nil || len(roots) < 2 {
 		return Focus{}, false
@@ -272,7 +325,8 @@ func (s *Session) resolveFocus(ctx context.Context, roots []string) (Focus, bool
 			// question that was asked.
 			return Focus{}, false
 		}
-		return s.focus.setPin(answer.Choice, s.focus.linkedOf(answer.Choice)), true
+		focus, held := s.focus.setModelPin(answer.Choice, s.focus.linkedOf(answer.Choice), generation)
+		return focus, held
 	}
 	return Focus{}, false
 }
@@ -283,6 +337,20 @@ func (t *focusTracker) linkedOf(root string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.roots[root]
+}
+
+// ownRoot is the repository the session was opened in, from its opening
+// directory.
+//
+// The directory is often a subdirectory of the checkout, and the checkout is
+// where the session works: a write inside it is not a move to another
+// repository. An opening directory with no repository above it has no root,
+// and then no path is the session's own.
+func (t *focusTracker) ownRoot(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return t.rootOf(dir)
 }
 
 // rootOf resolves a path to the repository root that holds it, through
@@ -378,8 +446,19 @@ func (s *Session) noteFocus(owner *callOwner, plan callPlan) {
 	if !ok {
 		return
 	}
+	// One touch per root per call. A patch that writes three files in one
+	// repository is one call that worked there, and counting each path
+	// would make a single patch outvote a session that worked elsewhere
+	// twice.
+	own := s.focus.ownRoot(s.opts.WorkingDir)
+	seen := map[string]bool{}
 	for _, path := range targets.Targets() {
-		if focus, moved := s.focus.touch(path, s.opts.WorkingDir); moved {
+		root := s.focus.rootOf(path)
+		if root == "" || seen[root] {
+			continue
+		}
+		seen[root] = true
+		if focus, moved := s.focus.touch(root, own); moved {
 			s.publishFocus(owner, focus)
 		}
 	}
@@ -418,8 +497,9 @@ func (s *Session) askFocus(ctx context.Context, roots []string) {
 	if s.Decider() == nil || !s.focus.claimQuestion(roots) {
 		return
 	}
+	generation := s.focus.generationOf()
 	go func() {
-		focus, ok := s.resolveFocus(ctx, roots)
+		focus, ok := s.resolveFocus(ctx, roots, generation)
 		s.focus.releaseQuestion(ok)
 		if !ok {
 			return
@@ -487,8 +567,7 @@ func (s *Session) publishFocusRow(focus Focus) {
 // repository would say the session works there, when what the person
 // asked for is the derivation's own answer.
 func (s *Session) ClearFocus() Focus {
-	s.focus.clearPin()
-	focus := s.focus.abandonPin()
+	focus := s.focus.clearPin()
 	s.publishFocusRow(focus)
 	return focus
 }

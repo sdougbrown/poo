@@ -78,9 +78,12 @@ func newLive(ctx context.Context, conn *client.Conn, session string, dir string,
 		l.state.Model.Chat = chatModel
 	}
 	l.state.Session.WorkingDir = dir
+	// The repository is the focus's when the first snapshot already names
+	// one: a session that resumed into another repository would otherwise
+	// draw its opening directory's branch until the focus next moved.
 	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	l.applyGit(gitCtx, dir)
+	l.applyGit(gitCtx, l.repoDirLocked())
 	return l, nil
 }
 
@@ -151,20 +154,20 @@ func sameFocus(a, b *protocol.LiveFocus) bool {
 // in flight at a time, and a focus that moves while one runs starts
 // another when it lands, so the last focus is the one the footer ends on.
 func (l *live) refreshGit() {
+	// The busy check and the claim are one step under the lock. Sampling
+	// busy and setting gitAgain separately lets a finished read clear the
+	// flag between them: the wake is lost and the new root is never read.
 	l.mu.Lock()
 	dir := l.repoDirLocked()
-	busy := l.gitReading
-	l.mu.Unlock()
 	if l.onChange == nil || dir == "" {
+		l.mu.Unlock()
 		return
 	}
-	if busy {
-		l.mu.Lock()
+	if l.gitReading {
 		l.gitAgain = true
 		l.mu.Unlock()
 		return
 	}
-	l.mu.Lock()
 	l.gitReading = true
 	l.mu.Unlock()
 	go func() {

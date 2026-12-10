@@ -12,6 +12,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"os"
 	"strconv"
 	"strings"
 
@@ -28,7 +29,26 @@ type Runner func(ctx context.Context, dir string, argv []string) ([]byte, error)
 
 // Argv is the one read the reader makes: the branch and the worktree in
 // porcelain v2, the format git keeps stable for tools.
-var Argv = []string{"git", "status", "--porcelain=v2", "--branch"}
+//
+// The command is hardened against the repository it reads. A footer now
+// reads a directory the session chose rather than the one it was opened
+// in, and a repository can configure a program git runs for it: a
+// core.fsmonitor hook, an untracked-file cache, a pager. The config the
+// read carries stops each of them, so reading an untrusted repository
+// executes nothing it names.
+// --no-optional-locks is git's own flag, so it goes before the subcommand:
+// it keeps the read from taking the index lock a concurrent tool needs.
+var Argv = []string{
+	"git",
+	"--no-optional-locks",
+	"-c", "core.fsmonitor=",
+	"-c", "core.untrackedCache=false",
+	"-c", "core.pager=cat",
+	"-c", "core.hooksPath=" + os.DevNull,
+	"status",
+	"--porcelain=v2",
+	"--branch",
+}
 
 // Read reads a directory's repository, nil when there is none to report:
 // no runner, no directory, a directory outside a repository, or a read

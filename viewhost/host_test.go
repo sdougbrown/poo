@@ -517,3 +517,61 @@ func TestTheRepositoryIsReadFromTheFocusRoot(t *testing.T) {
 		t.Fatal("the open started no repository read")
 	}
 }
+
+// TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves covers the discard: a
+// read that started before the focus moved must not paint its branch on the
+// row. One read runs at a time, so the old read finishes first and the move's
+// own read follows it; the old result is dropped and the row never shows it.
+func TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves(t *testing.T) {
+	oldRoot := "/home/me/Code/poo"
+	focusRoot := "/home/me/Code/_wt/poo-focus"
+	releaseOld := make(chan struct{})
+	th := newTestHost(t, Options{Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		if dir == oldRoot {
+			select {
+			case <-releaseOld:
+				return []byte("# branch.head old-branch\n"), nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return []byte("# branch.head new-branch\n"), nil
+	}}, idleState())
+	p := th.projection()
+
+	// Every branch the row ever holds, recorded as each read lands.
+	seen := make(chan string, 8)
+	_ = p.call(func() {
+		p.afterGit = func(int64) {
+			if git := p.state.Git; git != nil {
+				seen <- git.Branch
+			}
+		}
+	})
+	th.open()
+	th.sync()
+
+	// The focus moves while the read of the old root is still running.
+	th.src.publish(func(state *poo.LiveState) {
+		state.Focus = &poo.LiveFocus{Root: focusRoot, Linked: true}
+	})
+
+	close(releaseOld)
+	deadline := time.After(2 * time.Second)
+	sawNew := false
+	for {
+		select {
+		case branch := <-seen:
+			if branch == "old-branch" {
+				t.Fatal("the old root's read painted its branch on the row after the focus moved")
+			}
+			sawNew = sawNew || branch == "new-branch"
+			if sawNew {
+				return
+			}
+			th.sync()
+		case <-deadline:
+			t.Fatalf("the focus root's branch never reached the row (saw new: %v)", sawNew)
+		}
+	}
+}

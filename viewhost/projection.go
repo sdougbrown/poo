@@ -107,9 +107,15 @@ type view struct {
 }
 
 // gitResult is one finished repository read, tagged with the generation that
-// started it.
+// started it and the directory it read.
+//
+// The directory is what makes the result safe to apply: a focus that moves
+// inside one generation starts another read, and the earlier read must not
+// land on the row after it. Comparing generations alone cannot see that,
+// because both reads belong to the same view.
 type gitResult struct {
 	gen int64
+	dir string
 	git *client.Git
 }
 
@@ -434,7 +440,7 @@ func (p *projection) startGit(now time.Time) {
 		defer cancel()
 		git := gitstatus.Read(ctx, run, dir)
 		select {
-		case p.gitResults <- gitResult{gen: gen, git: git}:
+		case p.gitResults <- gitResult{gen: gen, dir: dir, git: git}:
 		case <-p.done:
 		}
 	}()
@@ -465,6 +471,14 @@ func (p *projection) applyGit(result gitResult) {
 		return
 	}
 	v.gitRunning = false
+	if result.dir != p.repoDir() {
+		// The focus moved while this read ran, and a read of the root it
+		// left must not land on the row. The slot is released here, so the
+		// read is made due: the move kicked it while this one held the
+		// slot, and nothing else would start it.
+		p.kickGit()
+		return
+	}
 	if result.git == nil {
 		p.state.Git = nil
 	} else {

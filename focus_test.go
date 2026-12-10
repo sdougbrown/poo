@@ -29,6 +29,14 @@ func repoAt(t *testing.T, dir string, linked bool) string {
 	return dir
 }
 
+// writeInto records one call writing into path, the way noteFocus does:
+// the path is resolved to its repository root first, and a path outside any
+// repository counts for nothing.
+func writeInto(tracker *focusTracker, path, own string) (Focus, bool) {
+	root := tracker.rootOf(path)
+	return tracker.touch(root, own)
+}
+
 // TestRootWalksUpToTheRepositoryThatHoldsAPath covers the walk: a path
 // inside a checkout names the checkout, and the .git entry's kind says
 // whether it is a linked worktree.
@@ -78,14 +86,14 @@ func TestFocusNeedsTwoTouchesAndStaysPut(t *testing.T) {
 	tracker := newFocusTracker()
 	file := filepath.Join(worktree, "a.go")
 
-	if _, moved := tracker.touch(file, own); moved {
+	if _, moved := writeInto(tracker, file, own); moved {
 		t.Fatal("one touch moved the focus")
 	}
-	focus, moved := tracker.touch(file, own)
+	focus, moved := writeInto(tracker, file, own)
 	if !moved || focus.Root != worktree || !focus.Linked {
 		t.Fatalf("the second touch moved the focus to %+v moved=%v, want %q linked", focus, moved, worktree)
 	}
-	if _, moved := tracker.touch(filepath.Join(own, "a.go"), own); moved {
+	if _, moved := writeInto(tracker, filepath.Join(own, "a.go"), own); moved {
 		t.Error("a touch of the session's own root moved the focus")
 	}
 	if got := tracker.focusOf(); got.Root != worktree {
@@ -100,7 +108,7 @@ func TestFocusIgnoresAPathOutsideAnyRepository(t *testing.T) {
 	scratch := t.TempDir()
 	tracker := newFocusTracker()
 	for i := 0; i < 5; i++ {
-		if _, moved := tracker.touch(filepath.Join(scratch, "shot.png"), own); moved {
+		if _, moved := writeInto(tracker, filepath.Join(scratch, "shot.png"), own); moved {
 			t.Fatal("a directory outside any repository moved the focus")
 		}
 	}
@@ -119,7 +127,7 @@ func TestFocusDoesNotMoveWhilePinned(t *testing.T) {
 	tracker.setPin(pinned, true)
 
 	for i := 0; i < 3; i++ {
-		if _, moved := tracker.touch(filepath.Join(other, "a.go"), own); moved {
+		if _, moved := writeInto(tracker, filepath.Join(other, "a.go"), own); moved {
 			t.Fatal("a touch moved a pinned focus")
 		}
 	}
@@ -129,7 +137,7 @@ func TestFocusDoesNotMoveWhilePinned(t *testing.T) {
 
 	tracker.clearPin()
 	for i := 0; i < 2; i++ {
-		tracker.touch(filepath.Join(other, "a.go"), own)
+		writeInto(tracker, filepath.Join(other, "a.go"), own)
 	}
 	if got := tracker.focusOf(); got.Root != other {
 		t.Errorf("after the pin cleared the focus is %q, want the touched root %q", got.Root, other)
@@ -147,7 +155,7 @@ func TestFocusKeepsTheFirstRootToReachTheThreshold(t *testing.T) {
 	second := repoAt(t, filepath.Join(t.TempDir(), "wt", "two"), true)
 	tracker := newFocusTracker()
 	for i := 0; i < 2; i++ {
-		tracker.touch(filepath.Join(first, "a.go"), own)
+		writeInto(tracker, filepath.Join(first, "a.go"), own)
 	}
 	if got := tracker.focusOf(); got.Root != first {
 		t.Fatalf("the first root to reach the threshold is the focus %q, want %q", got.Root, first)
@@ -160,7 +168,7 @@ func TestFocusKeepsTheFirstRootToReachTheThreshold(t *testing.T) {
 	}
 
 	for i := 0; i < 3; i++ {
-		if _, moved := tracker.touch(filepath.Join(second, "a.go"), own); moved {
+		if _, moved := writeInto(tracker, filepath.Join(second, "a.go"), own); moved {
 			t.Fatal("a second established root took a focus the first one holds")
 		}
 	}
@@ -172,5 +180,94 @@ func TestFocusKeepsTheFirstRootToReachTheThreshold(t *testing.T) {
 	tracker.mu.Unlock()
 	if !contested {
 		t.Error("two established roots did not report a contest for the decision model")
+	}
+}
+
+// TestOneCallCountsOncePerRepository covers the per-call count: a patch that
+// writes three files in one repository is one call that worked there, not
+// three. Counting each path would let one patch outvote a session that had
+// worked elsewhere twice.
+func TestOneCallCountsOncePerRepository(t *testing.T) {
+	own := repoAt(t, filepath.Join(t.TempDir(), "own"), false)
+	worktree := repoAt(t, filepath.Join(t.TempDir(), "wt", "feature"), true)
+	tracker := newFocusTracker()
+	seen := map[string]bool{}
+	paths := []string{"a.go", "b.go", "c.go"}
+	for _, name := range paths {
+		root := tracker.rootOf(filepath.Join(worktree, name))
+		if seen[root] {
+			continue
+		}
+		seen[root] = true
+		tracker.touch(root, own)
+	}
+	tracker.mu.Lock()
+	got := tracker.touches[worktree]
+	tracker.mu.Unlock()
+	if got != 1 {
+		t.Errorf("one patch of %d files in one repository counted %d touches, want 1", len(paths), got)
+	}
+	if focus := tracker.focusOf(); focus.Root != "" {
+		t.Errorf("one call moved the focus to %q, want the second touch to be the one that moves it", focus.Root)
+	}
+}
+
+// TestASessionOpenedInASubdirectoryKnowsItsOwnRoot covers the opening
+// directory: a session opened in a subdirectory of a checkout works in that
+// checkout, so a write there is not a move to another repository.
+func TestASessionOpenedInASubdirectoryKnowsItsOwnRoot(t *testing.T) {
+	checkout := repoAt(t, filepath.Join(t.TempDir(), "checkout"), false)
+	sub := filepath.Join(checkout, "pkg", "deep")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tracker := newFocusTracker()
+	own := tracker.ownRoot(sub)
+	if own != checkout {
+		t.Fatalf("a session opened in %s names its own root as %q, want the checkout %q", sub, own, checkout)
+	}
+	for i := 0; i < 3; i++ {
+		if _, moved := writeInto(tracker, filepath.Join(sub, "a.go"), own); moved {
+			t.Error("a write inside the session's own checkout moved the focus")
+		}
+	}
+}
+
+// TestTheDecisionModelNeverOverridesAPersonsPin covers who outranks whom:
+// the model settles only what the arithmetic could not, and a person's pin
+// or a person's clear wins over an answer in flight.
+func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
+	first := repoAt(t, filepath.Join(t.TempDir(), "wt", "one"), true)
+	second := repoAt(t, filepath.Join(t.TempDir(), "wt", "two"), true)
+	tracker := newFocusTracker()
+
+	// A person pins one root. The answer asked about an earlier state, and
+	// the generation it carries no longer holds.
+	generation := tracker.generationOf()
+	tracker.setPin(first, true)
+	if focus, held := tracker.setModelPin(second, true, generation); held {
+		t.Errorf("the model took a person's pin to %q", focus.Root)
+	}
+	if got := tracker.focusOf(); got.Root != first {
+		t.Errorf("the focus is %q, want the person's pin %q", got.Root, first)
+	}
+
+	// A person clears it. An answer asked about the pinned state must not
+	// put a focus back.
+	generation = tracker.generationOf()
+	tracker.clearPin()
+	if _, held := tracker.setModelPin(second, true, generation); held {
+		t.Error("a model answer put a focus back after a person cleared it")
+	}
+	if got := tracker.focusOf(); got.Root != "" {
+		t.Errorf("the focus is %q, want it cleared", got.Root)
+	}
+
+	// With no person involved, the generation holds and the model's answer
+	// is the focus.
+	generation = tracker.generationOf()
+	focus, held := tracker.setModelPin(second, true, generation)
+	if !held || focus.Root != second {
+		t.Errorf("the model's answer was not applied: %+v held=%v", focus, held)
 	}
 }

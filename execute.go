@@ -704,7 +704,6 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	// the live state when it sees tool.call already sees the row, and the row's
 	// live flag follows the handle the call installs when it can move to a job.
 	s.publishCall(owner, handle, call.Name, eligible)
-	s.noteFocus(owner, plan)
 	s.events.emit(EventToolCall, payload)
 
 	// An incomplete call in a truncated response is skipped: the model
@@ -885,6 +884,10 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if call.Name != JobsToolName {
 		s.clearJobsPollKey()
 	}
+	// The call's write is about to happen, and every path that refuses it
+	// has returned: the focus reads the targets here, so a call the
+	// policy denied or a hook answered never names a repository.
+	s.noteFocus(owner, plan)
 
 	// The call runs under the run's activity context, so an interrupt
 	// cancels it. A nested call runs under its caller's context too, so
