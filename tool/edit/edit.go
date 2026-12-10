@@ -143,8 +143,8 @@ func (p *prepared) CanonicalKey() json.RawMessage {
 	return key
 }
 
-// NearKey groups retries that target the same old text, even when the
-// proposed replacement changes. Edits to different text start a new streak.
+// NearKey groups retries by the path as written and the old text.
+// The replacement does not affect the key.
 func (p *prepared) NearKey() json.RawMessage {
 	old := make([]string, len(p.subs))
 	for i, s := range p.subs {
@@ -153,7 +153,7 @@ func (p *prepared) NearKey() json.RawMessage {
 	key, _ := json.Marshal(struct {
 		Path string   `json:"path"`
 		Old  []string `json:"old"`
-	}{p.abs, old})
+	}{p.path, old})
 	return key
 }
 

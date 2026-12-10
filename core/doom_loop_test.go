@@ -17,11 +17,13 @@ func TestEditDoomLoop(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		old      []string
+		lastPath string
 		wantFile string
 		wantDeny int
 	}{
-		{"different text in one file", []string{"one", "two", "three", "four", "five"}, "line0\nline1\nline2\nline3\nline4\n", 0},
-		{"different replacements for missing text", []string{"missing", "missing", "missing", "missing", "missing"}, "one\ntwo\nthree\nfour\nfive\n", 1},
+		{"different text in one file", []string{"one", "two", "three", "four", "five"}, "a.txt", "line0\nline1\nline2\nline3\nline4\n", 0},
+		{"different replacements for missing text", []string{"missing", "missing", "missing", "missing", "missing"}, "a.txt", "one\ntwo\nthree\nfour\nfive\n", 1},
+		{"different path spelling", []string{"missing", "missing", "missing", "missing", "missing"}, "./a.txt", "one\ntwo\nthree\nfour\nfive\n", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy, err := perm.New(perm.Options{Unmatched: perm.ActionAllow})
@@ -30,10 +32,14 @@ func TestEditDoomLoop(t *testing.T) {
 			}
 			var calls []core.ToolCall
 			for i, old := range tc.old {
+				path := "a.txt"
+				if i == len(tc.old)-1 {
+					path = tc.lastPath
+				}
 				calls = append(calls, core.ToolCall{
 					CallID:    fmt.Sprintf("c%d", i),
 					Name:      "edit",
-					Arguments: []byte(fmt.Sprintf(`{"path":"a.txt","old":%q,"new":"line%d"}`, old, i)),
+					Arguments: []byte(fmt.Sprintf(`{"path":%q,"old":%q,"new":"line%d"}`, path, old, i)),
 				})
 			}
 			sink := &recordingSink{}

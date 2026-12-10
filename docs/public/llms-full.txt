@@ -4188,7 +4188,7 @@ permission:
 | `near_threshold` | `5` | Near repeat count (same call shape) that triggers the doom-loop action. |
 | `action` | `ask` | Action taken when either threshold is reached: `allow`, `ask`, or `deny`. |
 
-For `edit`, near repeats target the same file and the same old text. Edits to different text in one file start a new streak.
+For `edit`, near repeats use the same path spelling and old text. Edits to different text in one file start a new streak.
 
 When `action` is `allow` (or an asker allows the call), the repeat counter resets. When denied, the model receives a refusal message stating how many times the call was repeated so it can change approach.
 
