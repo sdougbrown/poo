@@ -1611,11 +1611,8 @@ func (s *Session) Events() []Event { return s.events.events() }
 
 // RepeatCounts returns the repeat counts of the call that ran last.
 //
-// The counts are the doom loop's: the exact count is how many times the
-// model made this exact call consecutively, and the near count is how
-// many times it made a call with the same primary argument
-// consecutively. The policy slot reads them when it is asked about a
-// call.
+// The counts are the doom loop's: exact tracks identical prepared calls,
+// and near tracks calls with the same near key. Both count consecutive matches.
 func (s *Session) RepeatCounts() RepeatCounts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1652,8 +1649,7 @@ type RepeatCounts struct {
 	// Exact is how many times the model made this exact call
 	// consecutively, within the streak's window of recent calls.
 	Exact int `json:"exact"`
-	// Near is how many times the model made a call with the same
-	// primary argument, consecutively within the window.
+	// Near counts consecutive calls with the same near key within the window.
 	Near int `json:"near"`
 }
 

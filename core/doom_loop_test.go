@@ -2,13 +2,75 @@ package core_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/safety/perm"
+	"github.com/sdougbrown/poo/tool/edit"
 )
+
+func TestEditDoomLoop(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		old      []string
+		lastPath string
+		wantFile string
+		wantDeny int
+	}{
+		{"different text in one file", []string{"one", "two", "three", "four", "five"}, "a.txt", "line0\nline1\nline2\nline3\nline4\n", 0},
+		{"different replacements for missing text", []string{"missing", "missing", "missing", "missing", "missing"}, "a.txt", "one\ntwo\nthree\nfour\nfive\n", 1},
+		{"different path spelling", []string{"missing", "missing", "missing", "missing", "missing"}, "./a.txt", "one\ntwo\nthree\nfour\nfive\n", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := perm.New(perm.Options{Unmatched: perm.ActionAllow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var calls []core.ToolCall
+			for i, old := range tc.old {
+				path := "a.txt"
+				if i == len(tc.old)-1 {
+					path = tc.lastPath
+				}
+				calls = append(calls, core.ToolCall{
+					CallID:    fmt.Sprintf("c%d", i),
+					Name:      "edit",
+					Arguments: []byte(fmt.Sprintf(`{"path":%q,"old":%q,"new":"line%d"}`, path, old, i)),
+				})
+			}
+			sink := &recordingSink{}
+			opts := testOptions(t, oneCallTurns(calls...), nil, sink)
+			opts.Tools = map[string]core.Tool{"edit": edit.New()}
+			opts.ToolOrder = []string{"edit"}
+			path := filepath.Join(opts.WorkingDir, "a.txt")
+			if err := os.WriteFile(path, []byte("one\ntwo\nthree\nfour\nfive\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runSession(t, newTestSession(t, opts, core.WithPolicy(policy)), "start")
+
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != tc.wantFile {
+				t.Errorf("file = %q, want %q", got, tc.wantFile)
+			}
+			denied := 0
+			for _, record := range sink.allRecords() {
+				if result, ok := record.(*core.ToolResultRecord); ok && result.Outcome == core.OutcomeDenied {
+					denied++
+				}
+			}
+			if denied != tc.wantDeny {
+				t.Errorf("denied %d edits, want %d", denied, tc.wantDeny)
+			}
+		})
+	}
+}
 
 // The doom loop's detection is the core's: two counters of consecutive
 // repeats, an exact one and a near one. The policy decides what a loop

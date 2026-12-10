@@ -238,6 +238,8 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	near := nearKeyOf(p.call.Name, primary, nearArgs, fallback, p.invalid)
 	if p.invalid {
 		exact = "invalid:" + p.call.Name
+	} else if keyer, ok := p.prepared.(interface{ NearKey() json.RawMessage }); ok {
+		near = "prepared:" + p.call.Name + ":" + canonicalJSON(keyer.NearKey())
 	}
 	s.mu.Lock()
 	if owner.sealed || owner.committed {
@@ -1782,8 +1784,7 @@ type toolStreak struct {
 type repeatCounts struct {
 	// exact is how many times the model made this exact call.
 	exact int
-	// near is how many times the model made a call with the same
-	// primary argument.
+	// near is how many times the model made a call with the same near key.
 	near int
 }
 
@@ -1794,9 +1795,7 @@ func newRepeatCounter() *repeatCounter {
 
 // count records a call and returns the counts it had.
 //
-// The counts are the number of times the model has made this call
-// consecutively, and the number of times it has made a call with the
-// same primary argument consecutively, in the run.
+// Both counts cover consecutive matches on their respective keys.
 func (c *repeatCounter) count(tool, exactKey, nearKey string) repeatCounts {
 	c.calls++
 	streak, ok := c.streaks[tool]
