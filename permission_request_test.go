@@ -57,6 +57,32 @@ func TestPermissionRequestCancellationWinsReadyAnswer(t *testing.T) {
 	}
 }
 
+func TestPermissionBudgetRecordsAskerAtTerminalBoundary(t *testing.T) {
+	for _, want := range []string{ProvenanceCancelled, ProvenanceInterrupted, ProvenanceTimeout} {
+		t.Run(want, func(t *testing.T) {
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			now := time.Unix(0, 0)
+			deadline := now.Add(time.Minute)
+			p := NewPermissionRequest(PermissionAsk{}, PermissionRequestOptions{Context: ctx, Now: func() time.Time { return now }, Deadline: deadline})
+			token := p.Send(PermissionTransition{Kind: PermissionAttempt, Deadline: deadline})
+			switch want {
+			case ProvenanceCancelled:
+				cancel(context.Canceled)
+			case ProvenanceInterrupted:
+				cancel(errInterrupted)
+			case ProvenanceTimeout:
+				now = deadline
+			}
+			p.Send(PermissionTransition{Kind: PermissionBudget, Attempt: token, Deadline: deadline, Asker: "decide"})
+			answer, attempts := p.result()
+			if answer.Provenance != want || len(attempts) != 1 || attempts[0] != (PermissionAttemptRecord{Asker: "decide", Outcome: want}) {
+				t.Fatalf("answer=%+v attempts=%+v, want %s with an attributed attempt", answer, attempts, want)
+			}
+		})
+	}
+}
+
 func TestPermissionRequestConcurrentResolution(t *testing.T) {
 	deadline := time.Now().Add(time.Hour)
 	p := NewPermissionRequest(PermissionAsk{AskID: "one"}, PermissionRequestOptions{Deadline: deadline})
@@ -97,14 +123,22 @@ func TestPermissionRequestConcurrentResolution(t *testing.T) {
 
 func TestPermissionSealResolvesPendingBeforeSettlement(t *testing.T) {
 	s, run, sink := permissionHandoffSession(t, false)
+	request := run.asks["a1"]
+	deadline := time.Now().Add(time.Minute)
+	token := request.Send(PermissionTransition{Kind: PermissionAttempt, Deadline: deadline})
+	request.Send(PermissionTransition{Kind: PermissionBudget, Attempt: token, Deadline: deadline, Asker: "decide"})
 	close(sink.release)
 	s.recordWriteBudget = time.Millisecond
 	s.finalize(run, newCandidate(ReasonCancelled, SettleDetail{Source: "test"}))
+	request.Send(PermissionTransition{Kind: PermissionExplicitAnswer, Attempt: token, Deadline: deadline, Answer: PermissionAnswer{Decision: "allow"}, AllowProbability: new(0.99)})
 	checkPermissionHandoff(t, s, sink)
 	for _, record := range sink.records {
 		if answer, ok := record.(*PermissionAnsweredRecord); ok {
 			if answer.Decision != "deny" || answer.Provenance != ProvenanceCancelled {
 				t.Fatalf("answer=%+v", answer)
+			}
+			if len(answer.Attempts) != 1 || answer.Attempts[0] != (PermissionAttemptRecord{Asker: "decide", Outcome: ProvenanceCancelled}) {
+				t.Fatalf("attempts=%+v, want one cancelled attempt without a probability", answer.Attempts)
 			}
 		}
 	}

@@ -360,7 +360,7 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 			s.events.emit(EventPermissionAsked, payload)
 		}
 	}
-	answer := p.Result()
+	answer, attempts := p.result()
 	if answer.Decision == "" || p.answerWritten {
 		return
 	}
@@ -370,7 +370,7 @@ func (s *Session) persistPermission(owner *callOwner, p *PermissionRequest) {
 		return
 	}
 	p.answerWritten = true
-	rec := &PermissionAnsweredRecord{RecordMeta: NewRecordMeta("permission.answered"), RunID: owner.id, AskID: answer.AskID, Decision: answer.Decision, AnsweredBy: answer.AnsweredBy, Provenance: answer.Provenance, Reason: answer.Reason, Message: answer.Message}
+	rec := &PermissionAnsweredRecord{RecordMeta: NewRecordMeta("permission.answered"), RunID: owner.id, AskID: answer.AskID, Decision: answer.Decision, AnsweredBy: answer.AnsweredBy, Provenance: answer.Provenance, Reason: answer.Reason, Message: answer.Message, Attempts: attempts}
 	if err := s.writeClaimed(context.Background(), rec, gate); err != nil {
 		s.noteStoreError(owner, err)
 	} else {

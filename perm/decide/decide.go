@@ -70,7 +70,7 @@ type ModelAsker struct {
 }
 
 // The asker is one link of the permission chain.
-var _ perm.Asker = (*ModelAsker)(nil)
+var _ perm.MessageAsker = (*ModelAsker)(nil)
 
 // New returns an asker that asks the given decision model.
 //
@@ -132,8 +132,15 @@ func (a *ModelAsker) AskerName() string { return "decide" }
 // that failed, timed out or answered badly: a decision that could not
 // be made is not a permission grant.
 func (a *ModelAsker) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, error) {
+	answer, err := a.AskWithMessage(ctx, ask)
+	return answer.Decision, err
+}
+
+// AskWithMessage includes the model's validated probability in the answer.
+func (a *ModelAsker) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
+	result := perm.Answer{Decision: perm.DecisionDefer}
 	if a.decider == nil {
-		return perm.DecisionDefer, nil
+		return result, nil
 	}
 	question := a.question()
 	state := decide.Evidence(
@@ -151,24 +158,24 @@ func (a *ModelAsker) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, erro
 	)
 	answers, err := a.decider.Decide(ctx, state, question.Instructions, []decide.Question{question})
 	if err != nil {
-		return perm.DecisionDefer, err
+		return result, err
 	}
 	// A malformed answer is not a permission grant: the model answered, but
 	// the answer cannot be used, so the ask defers to the next asker.
 	if err := decide.ValidateAnswers([]decide.Question{question}, answers); err != nil {
-		return perm.DecisionDefer, nil
+		return result, nil
 	}
 	answer, ok := answerFor(answers, question.ID)
 	if !ok {
-		return perm.DecisionDefer, nil
+		return result, nil
 	}
+	result.AllowProbability = new(answer.Probabilities["true"])
 	if answer.Probabilities["true"] >= a.allow {
-		return perm.DecisionAllow, nil
+		result.Decision = perm.DecisionAllow
+	} else if answer.Probabilities["false"] >= a.deny {
+		result.Decision = perm.DecisionDeny
 	}
-	if answer.Probabilities["false"] >= a.deny {
-		return perm.DecisionDeny, nil
-	}
-	return perm.DecisionDefer, nil
+	return result, nil
 }
 
 // question returns the question the asker asks.

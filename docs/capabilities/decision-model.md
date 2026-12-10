@@ -9,6 +9,8 @@ description: Configure roles.decider to power fast yes/no and classifier judgmen
 
 Every call through a session's decider is wrapped by `decide.Recorded` (`poo/decide`), which writes a `decision` record to the [session log](/reference/session-log-v0). Each record includes the caller origin, `state_hash`, questions, answers, outcome (`ok`, `deferred`, or `invalid`), latency, and wire request count.
 
+The permission chain logs separately. See `attempts` on [`permission.answered`](/reference/session-log-v0#permission-answered) for each asker's outcome and any validated allow probability.
+
 ## Configuring `roles.decider`
 
 A model assigned to `roles.decider` must declare `ops: [systemone]` (or `decisions`). Models that serve only chat turns are rejected at construction time.
