@@ -1,11 +1,13 @@
 package viewhost
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,8 +200,108 @@ func TestAPluginSeesTheSessionsTheHostServes(t *testing.T) {
 	if !strings.Contains(got, "s2") {
 		t.Errorf("the footer is %q, want a row for the sibling s2", got)
 	}
+	// The row names the repository the sibling works in, not only its id:
+	// this is the one end-to-end exercise of the state-to-row mapping, so a
+	// row that dropped the focus would otherwise pass.
+	if !strings.Contains(got, "other") {
+		t.Errorf("the footer is %q, want the sibling's focus base \"other\"", got)
+	}
 	if strings.Contains(got, "s1") {
 		t.Errorf("the footer is %q, want no row for the session's own id", got)
 	}
 	_ = snapshot
+}
+
+// TestTheSiblingRowFollowsAGitRead covers the branch half of the row: a
+// checkout changes what the session's own footer draws through the git read,
+// and the row a sibling's plugins read must change with it. The read finishes
+// with no live-state revision behind it, so a row republished only from
+// refresh would keep the old branch for as long as the session stayed idle.
+func TestTheSiblingRowFollowsAGitRead(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	// The runner answers by call order, not by a channel: the projection polls
+	// the repository on its own interval, and a channel would let a poll
+	// consume the branch the test meant for the read it triggers.
+	var reads atomic.Int32
+	th := newTestHost(t, Options{
+		Plugins: set,
+		Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+			if reads.Add(1) == 1 {
+				return []byte("# branch.head before\n"), nil
+			}
+			return []byte("# branch.head after\n"), nil
+		},
+	}, idleState())
+
+	other := idleState()
+	other.Session = poo.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	th.host.sessionOpened("s2", newFakeSource(other))
+	th.open()
+	th.sync()
+
+	// A repository read needs s2's view, as it does for any session: the row
+	// it republishes is what s1's plugins draw.
+	if _, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s2", Width: 80, Height: 24}); rerr != nil {
+		t.Fatalf("view/open s2: %v", rerr)
+	}
+
+	// A checkout lands in s2, and its repository read returns the new branch
+	// with no live-state revision to go with it.
+	p := th.host.projection("s2")
+	_ = p.call(func() { p.startGit(p.host.opts.Clock.Now()) })
+	th.sync()
+	for i := 0; i < 50; i++ {
+		if p.siblingOf().branch == "after" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+		th.sync()
+	}
+	t.Errorf("the sibling row's branch is %q after the read, want the one the read returned", p.siblingOf().branch)
+}
+
+// TestASiblingRowOutlivesItsView covers the fleet with a session nobody is
+// watching: a view opens, closes, and the session then changes state. The row
+// another session's plugins read must follow, or the fleet freezes at whatever
+// the last render saw.
+func TestASiblingRowOutlivesItsView(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+
+	other := idleState()
+	other.Session = poo.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	other.Focus = &poo.LiveFocus{Root: "/home/me/Code/_wt/other", Linked: true}
+	src := newFakeSource(other)
+	th.host.sessionOpened("s2", src)
+
+	// s2's view opens and closes. Nobody watches it from here on.
+	if _, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s2", Width: 80, Height: 24}); rerr != nil {
+		t.Fatalf("view/open s2: %v", rerr)
+	}
+	if rerr := th.host.Close(protocol.ViewCloseParams{SessionID: "s2"}); rerr != nil {
+		t.Fatalf("view/close s2: %v", rerr)
+	}
+
+	// s2 moves its focus with its view shut. Its owner is not nudged by this
+	// test: the wake has to come from the live-state channel it waits on,
+	// which is the thing this case pins.
+	src.publish(func(state *poo.LiveState) {
+		state.Focus = &poo.LiveFocus{Root: "/home/me/Code/_wt/moved", Linked: true}
+	})
+	p := th.host.projection("s2")
+	deadline := time.Now().Add(2 * time.Second)
+	for p.siblingOf().focus != "/home/me/Code/_wt/moved" {
+		if time.Now().After(deadline) {
+			t.Fatalf("the sibling row is %+v, want its new focus; the owner was never woken", p.siblingOf())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	reopened, rerr := th.host.Open(protocol.ViewOpenParams{SessionID: "s1", Width: 120, Height: 40})
+	if rerr != nil {
+		t.Fatalf("view/open s1: %v", rerr)
+	}
+	if got := slotText(reopened.Slots[slotFooterLeft]); !strings.Contains(got, "moved") {
+		t.Errorf("the fleet row is %q, want the sibling's new focus \"moved\"", got)
+	}
 }

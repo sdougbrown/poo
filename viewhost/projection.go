@@ -274,12 +274,11 @@ func (p *projection) run() {
 	defer close(p.exited)
 	defer p.retireView()
 	for {
-		var changed <-chan struct{}
-		if p.view != nil {
-			// The channel is taken before the state is read, so a commit
-			// between the two still wakes the next wait.
-			_, changed = p.src.LiveStateChanged()
-		}
+		// The channel is taken before the state is read, so a commit between
+		// the two still wakes the next wait. It is taken with no view open
+		// too: the sibling row is rebuilt from this state, and a session
+		// nobody is watching must still publish what it is doing.
+		_, changed := p.src.LiveStateChanged()
 		p.catchUp()
 		select {
 		case <-p.done:
@@ -332,12 +331,13 @@ func (p *projection) drained() {
 }
 
 // refresh reads the live state when it moved past what the projection holds,
-// and marks the view stale. With no view open there is nothing to render, so
-// the read waits for the next open.
+// and marks the view stale.
+//
+// The read happens with no view open too. The sibling row other sessions'
+// plugins read is built from this state, and a fleet needs a session nobody is
+// watching to say what it is doing: skipping the read there would freeze that
+// row at whatever the last render saw. Only the view's staleness needs a view.
 func (p *projection) refresh() {
-	if p.view == nil && p.read {
-		return
-	}
 	catalog := p.host.catalog.Load()
 	catalogChanged := catalog != nil && catalog != p.catalog
 	if catalogChanged {
@@ -583,5 +583,10 @@ func (p *projection) applyGit(result gitResult) {
 	} else {
 		p.state.ApplyGit(*result.git)
 	}
+	// The branch a sibling's plugins read comes from this row, so a finished
+	// read republishes it here. Waiting for the next live-state revision
+	// would leave a sibling's fleet line on the old branch after a checkout,
+	// for as long as the session stays idle.
+	p.setSibling(siblingRowOf(p.id, p.state))
 	v.stale = true
 }
