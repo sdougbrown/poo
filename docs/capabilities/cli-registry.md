@@ -245,6 +245,23 @@ Two edge cases fall back to the standard exit-code envelope. This happens when s
 
 Non-CLI script tools join the exact same catalog, 30-entry promotion threshold, schema validation, permission policy (`side_effecting`), sandbox, and background job machinery as CLI entries. The `cli-registry` repository also ships a small Python helper (`helpers/python/poo_fn.py`) and runnable example (`examples/fn.json` + `examples/fn_notes.py`), though any executable that reads JSON from stdin and writes JSON to stdout works.
 
+## Example: a scratch SQLite database
+
+[`examples/scratchdb/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/tools.json) gives the model a SQLite database for its own working state, such as task status, notes, and claims on work. It needs no Go code: two entries wrap the `sqlite3` CLI.
+
+- `scratch_query` opens the database read-only and prints rows as JSON. `scratch_exec` writes. Split tools let a [permission rule](/operations/permissions-and-safety) allow reads and ask about writes.
+- The SQL reaches `sqlite3` on stdin through a `stdin` binding, so no shell parses it.
+- `sqlite3 -safe` refuses `.shell` and `ATTACH`, so the tools cannot become a shell or reach another database.
+- Each session gets its own file under `$XDG_STATE_HOME/poo/scratch/`, named by `session:id`. Setting `POO_SCRATCH_DB` points sessions at one shared file, so a parent and its children can share tables.
+
+The state survives [compaction](/capabilities/compaction) because it lives outside the transcript. The model recovers its schema from `sqlite_master` instead of from memory.
+
+::: warning Bind the directory under the sandbox
+The [bubblewrap sandbox](/operations/sandbox) does not mount `$HOME`. A write there lands in a root that disappears when the command exits. The example refuses to run when the scratch directory is missing rather than creating it. Create the directory once, and add it to `tools.bwrap.rw_binds` for a sandboxed session.
+:::
+
+See the [example README](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/README.md) for setup.
+
 ## Related
 
 - [MCP Servers](/capabilities/mcp-servers) — connect persistent stdio MCP servers and resource feeds
