@@ -494,10 +494,14 @@ func TestTheBuiltInFooterDrawsPlain(t *testing.T) {
 // so the footer draws the branch the work is on rather than the one the
 // session was opened in.
 func TestTheRepositoryIsReadFromTheFocusRoot(t *testing.T) {
-	read := make(chan string, 4)
+	type asked struct {
+		dir  string
+		argv []string
+	}
+	read := make(chan asked, 4)
 	runner := func(ctx context.Context, dir string, argv []string) ([]byte, error) {
 		select {
-		case read <- dir:
+		case read <- asked{dir: dir, argv: append([]string(nil), argv...)}:
 		default:
 		}
 		return []byte("# branch.head feature-x\n"), nil
@@ -509,9 +513,16 @@ func TestTheRepositoryIsReadFromTheFocusRoot(t *testing.T) {
 	th.sync()
 
 	select {
-	case dir := <-read:
-		if dir != state.Focus.Root {
-			t.Errorf("the repository was read from %q, want the focus root %q", dir, state.Focus.Root)
+	case got := <-read:
+		if got.dir != state.Focus.Root {
+			t.Errorf("the repository was read from %q, want the focus root %q", got.dir, state.Focus.Root)
+		}
+		// The read of a root the session chose must not run status: a
+		// repository can name a program in its own config, and status
+		// executes it. A regression to the full read is visible here, in
+		// the command, rather than in a branch that happens to parse.
+		if slices.Contains(got.argv, "status") {
+			t.Errorf("the focus root was read with %v, which can execute that repository's content filter", got.argv)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the open started no repository read")

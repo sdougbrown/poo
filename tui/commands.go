@@ -285,6 +285,9 @@ func (m *model) cd(arg string) tea.Cmd {
 // showFocus writes the focus answer: the roots the session has worked
 // in, and which one the footer draws.
 func (m *model) showFocus(result protocol.FocusResult) {
+	// The answer carries the focus, so the list is read against it rather
+	// than against the state the pull behind it has not folded in yet. An
+	// answer with no focus is a session working where it was opened.
 	current := ""
 	if result.Focus != nil {
 		current = result.Focus.Root

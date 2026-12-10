@@ -49,6 +49,9 @@ type fakeServer struct {
 	refreshedModels []protocol.ModelInfo
 	// focuses are the session/focus requests the client made, in order.
 	focuses []protocol.FocusParams
+	// focusRoots are the roots the session has written to, as its focus
+	// tracker reports them: what a bare /cd lists.
+	focusRoots []string
 	// history is what session/history pages, oldest first.
 	history []protocol.HistoryItem
 	// historyBeforeSeq is the bound a load reports.
@@ -474,7 +477,20 @@ func (s *fakeServer) line(line string) {
 			s.publish(func(state *protocol.LiveState) { state.Focus = nil })
 		}
 		s.signal()
-		s.reply(request.ID, protocol.FocusResult{Roots: []string{params.Dir}})
+		// The answer is the shape the session sends: the roots the session
+		// has written to, and the focus it publishes now. A bare command
+		// reads both, so the fake answers from its own state rather than
+		// from the request. A session with no work of its own answers no
+		// roots and no focus, which is the case the notice exists for.
+		s.mu.Lock()
+		result := protocol.FocusResult{Roots: append([]string(nil), s.focusRoots...)}
+		result.Focus = s.state.Focus
+		s.mu.Unlock()
+		if params.Dir != "" {
+			result.Focus = &protocol.LiveFocus{Root: params.Dir, Linked: true}
+			result.Roots = []string{params.Dir}
+		}
+		s.reply(request.ID, result)
 	case protocol.MethodSessionClose:
 		s.mu.Lock()
 		s.closed = true

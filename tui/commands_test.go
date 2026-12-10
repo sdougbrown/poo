@@ -335,3 +335,36 @@ func TestCDReadListsTheRootsAndPinsOnADirectory(t *testing.T) {
 		t.Fatalf("the dash did not clear the pin: %+v", requests)
 	}
 }
+
+// TestCDWritesWhatTheAnswerMeans covers the visible half of /cd: a session
+// that has written nowhere outside its directory gets the notice, and a
+// session with roots sees them listed, the focused one marked.
+func TestCDWritesWhatTheAnswerMeans(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1")}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 100, 30)
+
+	// No work outside the session's directory: the notice, not an empty row.
+	typeText(t, m, "/cd")
+	runCmd(t, m, press(t, m, "enter"))
+	frame := screenText(m)
+	if !strings.Contains(frame, "no work outside") {
+		t.Errorf("a session with no roots wrote:\n%s\nwant the no-work notice", frame)
+	}
+
+	// Two roots, the second focused: both listed, the focus marked.
+	server.mu.Lock()
+	server.focusRoots = []string{"/repo/one", "/repo/two"}
+	server.mu.Unlock()
+	server.publish(func(state *protocol.LiveState) {
+		state.Focus = &protocol.LiveFocus{Root: "/repo/two", Linked: true}
+	})
+	typeText(t, m, "/cd")
+	runCmd(t, m, press(t, m, "enter"))
+	frame = screenText(m)
+	for _, want := range []string{"/repo/one", "← /repo/two"} {
+		if !strings.Contains(frame, want) {
+			t.Errorf("the roots list does not carry %q:\n%s", want, frame)
+		}
+	}
+}

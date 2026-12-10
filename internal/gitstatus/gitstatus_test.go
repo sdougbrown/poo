@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/sdougbrown/poo/client"
@@ -79,20 +80,19 @@ func TestReadReadsNothingWithoutARepository(t *testing.T) {
 
 // TestReadMetadataRunsNoContentFilter covers the security claim: a repository
 // can name a program git runs from its own .gitattributes and config, and
-// `status` executes it. The metadata read must not.
+// `status` can execute it. The metadata read must not ask git to do that.
 //
-// The test is the proof, not the comment: it builds a repository whose filter
-// writes a marker, and asserts the marker is absent after the metadata read
-// and present after the full one.
+// The assertion is on the commands, not on a marker file. Whether `status`
+// runs the filter depends on git's stat cache: a worktree file whose stat
+// matches the index is trusted, and one that does not is read through the
+// filter. A marker-based test therefore passes or fails by timing, so it
+// would report the security property as broken on some machines and as sound
+// on others. The commands are the property.
 func TestReadMetadataRunsNoContentFilter(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git is not on PATH")
 	}
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("sh is not on PATH")
-	}
 	dir := t.TempDir()
-	marker := filepath.Join(dir, "PWNED")
 	run := func(argv ...string) {
 		t.Helper()
 		cmd := exec.Command("git", argv...)
@@ -105,34 +105,49 @@ func TestReadMetadataRunsNoContentFilter(t *testing.T) {
 	run("init", "-q", ".")
 	run("config", "user.email", "t@t")
 	run("config", "user.name", "t")
-	run("config", "filter.evil.clean", "sh -c 'touch "+marker+"; cat'")
-	run("config", "filter.evil.smudge", "cat")
-	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("hi\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	run("add", "f.txt")
 	run("commit", "-qm", "one")
 
-	// The metadata read touches nothing in the worktree.
-	_ = os.Remove(marker)
-	if git := ReadMetadata(context.Background(), plainRunner, dir); git == nil {
-		t.Fatal("the metadata read named no repository")
-	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("the metadata read ran the repository's content filter")
+	// A runner that records every command it is asked to make.
+	var made [][]string
+	record := func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		made = append(made, append([]string(nil), argv...))
+		return plainRunner(ctx, dir, argv)
 	}
 
-	// The full read does run it, which is why it is not the read for a root
-	// the session chose.
-	_ = os.Remove(marker)
-	if git := Read(context.Background(), plainRunner, dir); git == nil {
+	made = nil
+	if git := ReadMetadata(context.Background(), record, dir); git == nil {
+		t.Fatal("the metadata read named no repository")
+	}
+	for _, argv := range made {
+		if slices.Contains(argv, "status") {
+			t.Errorf("the metadata read ran %v, which can execute the repository's content filter", argv)
+		}
+	}
+	if len(made) == 0 {
+		t.Fatal("the metadata read ran no command")
+	}
+	// And the branch it names is the one the repository is on, so the
+	// assertion above is not satisfied by a read that gives up immediately.
+	if git := ReadMetadata(context.Background(), record, dir); git == nil || git.Branch == "" {
+		t.Errorf("the metadata read named %+v, want the repository's branch", git)
+	}
+
+	// The full read does run status, which is why it is not the read for a
+	// root the session chose.
+	made = nil
+	if git := Read(context.Background(), record, dir); git == nil {
 		t.Fatal("the full read named no repository")
 	}
-	if _, err := os.Stat(marker); err != nil {
-		t.Error("the full read did not run the content filter, so this test proves nothing about the metadata read")
+	ranStatus := false
+	for _, argv := range made {
+		ranStatus = ranStatus || slices.Contains(argv, "status")
+	}
+	if !ranStatus {
+		t.Error("the full read ran no status, so this test does not describe the read it warns about")
 	}
 }
 
