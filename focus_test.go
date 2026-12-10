@@ -32,9 +32,10 @@ func repoAt(t *testing.T, dir string, linked bool) string {
 // writeInto records one call writing into path, the way noteFocus does:
 // the path is resolved to its repository root first, and a path outside any
 // repository counts for nothing.
-func writeInto(tracker *focusTracker, path, own string) (Focus, bool) {
+func writeInto(tracker *focusTracker, path, own string) (*Focus, bool) {
 	root := tracker.rootOf(path)
-	return tracker.touch(root, own)
+	focus := tracker.touch(root, own)
+	return focus, focus != nil
 }
 
 // TestRootWalksUpToTheRepositoryThatHoldsAPath covers the walk: a path
@@ -245,8 +246,8 @@ func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
 	// the generation it carries no longer holds.
 	generation := tracker.generationOf()
 	tracker.setPin(first, true)
-	if focus, held := tracker.setModelPin(second, true, generation); held {
-		t.Errorf("the model took a person's pin to %q", focus.Root)
+	if tracker.applyModelLocked(Focus{Root: second, Linked: true}, generation) {
+		t.Error("the model took a person's pin")
 	}
 	if got := tracker.focusOf(); got.Root != first {
 		t.Errorf("the focus is %q, want the person's pin %q", got.Root, first)
@@ -256,7 +257,7 @@ func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
 	// put a focus back.
 	generation = tracker.generationOf()
 	tracker.clearPin()
-	if _, held := tracker.setModelPin(second, true, generation); held {
+	if tracker.applyModelLocked(Focus{Root: second, Linked: true}, generation) {
 		t.Error("a model answer put a focus back after a person cleared it")
 	}
 	if got := tracker.focusOf(); got.Root != "" {
@@ -266,8 +267,76 @@ func TestTheDecisionModelNeverOverridesAPersonsPin(t *testing.T) {
 	// With no person involved, the generation holds and the model's answer
 	// is the focus.
 	generation = tracker.generationOf()
-	focus, held := tracker.setModelPin(second, true, generation)
-	if !held || focus.Root != second {
-		t.Errorf("the model's answer was not applied: %+v held=%v", focus, held)
+	if !tracker.applyModelLocked(Focus{Root: second, Linked: true}, generation) {
+		t.Error("the model's answer was not applied")
+	}
+	if got := tracker.focusOf(); got.Root != second {
+		t.Errorf("the focus is %q, want the model's answer %q", got.Root, second)
+	}
+}
+
+// TestClearingAPinRestoresTheDeterministicFocus covers /cd -: clearing a
+// pin leaves the footer on the root the arithmetic alone names, rather than
+// blank while a contest no root can win suppresses the model.
+func TestClearingAPinRestoresTheDeterministicFocus(t *testing.T) {
+	own := repoAt(t, filepath.Join(t.TempDir(), "own"), false)
+	only := repoAt(t, filepath.Join(t.TempDir(), "wt", "one"), true)
+	tracker := newFocusTracker()
+	for i := 0; i < focusThreshold; i++ {
+		writeInto(tracker, filepath.Join(only, "a.go"), own)
+	}
+	if got := tracker.focusOf(); got.Root != only {
+		t.Fatalf("the derivation is %q, want %q", got.Root, only)
+	}
+
+	// A person pins the session's own root, then clears it: the derivation's
+	// answer comes back.
+	tracker.setPin(own, false)
+	tracker.clearPin()
+	if got := tracker.focusOf(); got.Root != only {
+		t.Errorf("after clearing the pin the focus is %q, want the derivation's %q", got.Root, only)
+	}
+
+	// With two established roots the derivation names none, and clearing the
+	// pin leaves none rather than a root that was never chosen.
+	second := repoAt(t, filepath.Join(t.TempDir(), "wt", "two"), true)
+	for i := 0; i < focusThreshold; i++ {
+		writeInto(tracker, filepath.Join(second, "a.go"), own)
+	}
+	tracker.setPin(only, true)
+	tracker.clearPin()
+	if got := tracker.focusOf(); got.Root != "" {
+		t.Errorf("after clearing a pin over two established roots the focus is %q, want none", got.Root)
+	}
+}
+
+// TestTheRootCacheKeysOnWhereTheWalkStarts covers the cache: a directory
+// argument and a file under it must resolve to the same root, whichever is
+// asked for first.
+//
+// A cache keyed by the caller's parent rather than the walk's start answers a
+// file from the directory's own resolution, so a linked worktree answers for
+// its parent and a file beside it lands in the worktree.
+func TestTheRootCacheKeysOnWhereTheWalkStarts(t *testing.T) {
+	parent := repoAt(t, filepath.Join(t.TempDir(), "checkout"), false)
+	worktree := repoAt(t, filepath.Join(parent, "wt"), true)
+	file := filepath.Join(parent, "a.go")
+
+	// The worktree is resolved first, then a file beside it.
+	tracker := newFocusTracker()
+	if got := tracker.rootOf(worktree); got != worktree {
+		t.Fatalf("the worktree resolved to %q, want %q", got, worktree)
+	}
+	if got := tracker.rootOf(file); got != parent {
+		t.Errorf("a file beside the worktree resolved to %q, want its checkout %q", got, parent)
+	}
+
+	// And the other order, so neither direction is a one-off.
+	reverse := newFocusTracker()
+	if got := reverse.rootOf(file); got != parent {
+		t.Fatalf("the file resolved to %q, want %q", got, parent)
+	}
+	if got := reverse.rootOf(worktree); got != worktree {
+		t.Errorf("the worktree resolved to %q after the file, want %q", got, worktree)
 	}
 }

@@ -884,10 +884,6 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	if call.Name != JobsToolName {
 		s.clearJobsPollKey()
 	}
-	// The call's write is about to happen, and every path that refuses it
-	// has returned: the focus reads the targets here, so a call the
-	// policy denied or a hook answered never names a repository.
-	s.noteFocus(owner, plan)
 
 	// The call runs under the run's activity context, so an interrupt
 	// cancels it. A nested call runs under its caller's context too, so
@@ -993,6 +989,13 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 				Result: raw.FinishResult(),
 			}))
 		}
+	}
+
+	// The call's writes landed, and now the focus reads the paths it
+	// touched. A call the policy denied never reaches here, and a write
+	// that failed says nothing about where the session works.
+	if outcome == OutcomeOK {
+		s.noteFocus(owner, plan)
 	}
 
 	// The after-tool chain runs before the result is recorded or

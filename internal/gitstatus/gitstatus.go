@@ -33,9 +33,16 @@ type Runner func(ctx context.Context, dir string, argv []string) ([]byte, error)
 // The command is hardened against the repository it reads. A footer now
 // reads a directory the session chose rather than the one it was opened
 // in, and a repository can configure a program git runs for it: a
-// core.fsmonitor hook, an untracked-file cache, a pager. The config the
-// read carries stops each of them, so reading an untrusted repository
-// executes nothing it names.
+// core.fsmonitor hook, an untracked-file cache, a pager, a hooks path. The
+// config the read carries turns those off.
+//
+// This is not a sandbox. An executable content filter (.gitattributes with a
+// filter driver, or a clean/smudge command) still runs if the repository's
+// own config names one, and `status` does not exercise every filter. The read
+// is safe against a repository that configures a program, not against a
+// repository that ships one the config already names. A caller that must read
+// an untrusted repository confines the read to metadata, or runs it under an
+// executor that denies the programs.
 // --no-optional-locks is git's own flag, so it goes before the subcommand:
 // it keeps the read from taking the index lock a concurrent tool needs.
 var Argv = []string{

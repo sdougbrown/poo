@@ -135,23 +135,6 @@ func (t *focusTracker) setPin(root string, linked bool) Focus {
 	return t.focus
 }
 
-// setModelPin holds the focus the decision model chose.
-//
-// The model only settles a derivation the arithmetic could not. A person's
-// pin outranks it, and an answer is dropped when a person changed the focus
-// after the question was asked: the question was about a state that no
-// longer holds.
-func (t *focusTracker) setModelPin(root string, linked bool, generation int) (Focus, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.byPerson || t.generation != generation {
-		return Focus{}, false
-	}
-	t.focus = Focus{Root: root, Linked: linked}
-	t.pinned = root != ""
-	return t.focus, true
-}
-
 // generationOf returns the count of a person's changes, for a question the
 // decision model answers later.
 func (t *focusTracker) generationOf() int {
@@ -161,54 +144,78 @@ func (t *focusTracker) generationOf() int {
 }
 
 // clearPin releases a pinned focus and drops the row it set, so the footer
-// goes back to the repository the session was opened in until a touch moves
-// it again.
+// follows the work again.
 //
 // The roots keep their scores: a person who clears the pin because the
 // footer should follow the work has not said the work is gone. The
 // generation steps, so an answer the decision model is composing about the
 // pinned state is dropped rather than putting a focus back.
+//
+// The derivation's own answer is restored under the same hold. Leaving the
+// row blank would strand the footer on the session's opening directory
+// while a contest no root can win suppresses the model, which is the state
+// /cd - is supposed to leave behind.
 func (t *focusTracker) clearPin() Focus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pinned, t.byPerson = false, false
-	t.focus = Focus{}
 	t.generation++
+	t.focus = t.deriveLocked()
 	return t.focus
 }
 
-// touch records one call's write into path and reports the focus the
-// tracker now holds, along with whether the call changed it.
+// deriveLocked is the focus the arithmetic alone names: the single root at
+// the threshold, and no focus when two or more are established.
+//
+// It is the deterministic answer that survives everything a person or the
+// model undoes. The caller holds t.mu.
+func (t *focusTracker) deriveLocked() Focus {
+	established, many := t.establishedLocked()
+	if many || len(established) == 0 {
+		return Focus{}
+	}
+	root := established[0]
+	return Focus{Root: root, Linked: t.roots[root]}
+}
+
+// touch records one call's write into a root and returns the focus to
+// publish, nil when the touch did not move it.
+//
+// The caller must publish the returned row inside the same lock hold that
+// took it: see s.observeFocus. A row read here and published after the lock
+// is released can be overtaken by another operation, and the commit would
+// then carry a focus the tracker no longer holds.
 //
 // own is the session's own root: a touch inside it is the session working
 // where it was opened, which is where the focus already is. A path with no
 // repository above it is not a candidate at all.
-func (t *focusTracker) touch(root, own string) (Focus, bool) {
+func (t *focusTracker) touch(root, own string) *Focus {
 	if root == "" || root == own {
-		return Focus{}, false
+		return nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.touches[root]++
 	if t.pinned {
-		return Focus{}, false
+		return nil
 	}
 	if t.focus.Root == root {
 		// A sticky focus stays put: more work in the focused root is not a
 		// move, and it raises the score the next contender has to beat.
-		return Focus{}, false
+		return nil
 	}
 	if t.touches[root] < focusThreshold {
-		return Focus{}, false
+		return nil
 	}
 	// Another root at the threshold is a contest the derivation does not
 	// settle: two repositories the session works in evenly are the case
 	// the decision model answers, and the focus waits for it.
 	if t.contestedLocked(root) {
-		return Focus{}, false
+		return nil
 	}
 	t.focus = Focus{Root: root, Linked: t.roots[root]}
-	return t.focus, true
+	row := t.focus
+	return &row
 }
 
 // establishedLocked returns the roots that have reached the threshold, and
@@ -325,8 +332,7 @@ func (s *Session) resolveFocus(ctx context.Context, roots []string, generation i
 			// question that was asked.
 			return Focus{}, false
 		}
-		focus, held := s.focus.setModelPin(answer.Choice, s.focus.linkedOf(answer.Choice), generation)
-		return focus, held
+		return Focus{Root: answer.Choice, Linked: s.focus.linkedOf(answer.Choice)}, true
 	}
 	return Focus{}, false
 }
@@ -357,14 +363,21 @@ func (t *focusTracker) ownRoot(dir string) string {
 // the cache. The walk is the tracker's own, so it must not run under the
 // lock the cache is guarded by.
 func (t *focusTracker) rootOf(path string) string {
-	dir := filepath.Dir(path)
+	// The cache key is where the walk starts, not where the caller's path
+	// happens to sit. Keying a file by its parent and a directory by the
+	// directory itself would answer a file under a checkout from the
+	// checkout's own resolution, and a worktree would answer for its parent.
+	dir := existingAncestor(path)
+	if dir == "" {
+		return ""
+	}
 	t.mu.Lock()
 	cached, ok := t.cache[dir]
 	t.mu.Unlock()
 	if ok {
 		return cached
 	}
-	root, linked := repositoryRootOf(path)
+	root, linked := repositoryRootOf(dir)
 	t.mu.Lock()
 	t.cache[dir] = root
 	if root != "" {
@@ -458,8 +471,8 @@ func (s *Session) noteFocus(owner *callOwner, plan callPlan) {
 			continue
 		}
 		seen[root] = true
-		if focus, moved := s.focus.touch(root, own); moved {
-			s.publishFocus(owner, focus)
+		if focus := s.observeFocus(owner, root, own); focus != nil {
+			_ = focus
 		}
 	}
 	if roots, tied := s.focus.contenders(); tied {
@@ -467,20 +480,33 @@ func (s *Session) noteFocus(owner *callOwner, plan callPlan) {
 	}
 }
 
-// publishFocus publishes a focus the tracker moved, beside the call that
-// moved it.
+// observeFocus records one touch and publishes the row it moved, in one
+// serialized step.
 //
-// The revision is the call's own: the row is staged and committed in one
-// transaction, so a client that reads the live state when it sees the
-// tool.call already reads the focus the call set.
-func (s *Session) publishFocus(owner *callOwner, focus Focus) {
+// The tracker's change and the live-state commit happen under the session's
+// lock together. Splitting them lets a person's /cd land between the change
+// and the commit, so the later commit publishes a focus the tracker no
+// longer holds.
+func (s *Session) observeFocus(owner *callOwner, root, own string) *Focus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if owner.sealed {
-		return
+	focus := s.focus.touch(root, own)
+	if focus == nil || owner.sealed {
+		return nil
 	}
+	s.commitFocusLocked(*focus)
+	return focus
+}
+
+// commitFocusLocked stages a focus row and commits it. The caller holds the
+// session's lock.
+func (s *Session) commitFocusLocked(focus Focus) {
 	tx := s.liveTxLocked()
 	tx.stage(func(state *LiveState) {
+		if focus.Root == "" {
+			state.Focus = nil
+			return
+		}
 		state.Focus = &LiveFocus{Root: focus.Root, Linked: focus.Linked}
 	})
 	tx.commitLocked()
@@ -500,20 +526,22 @@ func (s *Session) askFocus(ctx context.Context, roots []string) {
 	generation := s.focus.generationOf()
 	go func() {
 		focus, ok := s.resolveFocus(ctx, roots, generation)
-		s.focus.releaseQuestion(ok)
-		if !ok {
-			return
+		// The tracker's change and its publication are one step, taken
+		// under the session's lock: the answer was computed outside it, so
+		// the generation is checked again here rather than where the
+		// question was asked.
+		held := false
+		if ok {
+			s.mu.Lock()
+			if !s.closed {
+				held = s.focus.applyModelLocked(focus, generation)
+				if held {
+					s.commitFocusLocked(focus)
+				}
+			}
+			s.mu.Unlock()
 		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.closed {
-			return
-		}
-		tx := s.liveTxLocked()
-		tx.stage(func(state *LiveState) {
-			state.Focus = &LiveFocus{Root: focus.Root, Linked: focus.Linked}
-		})
-		tx.commitLocked()
+		s.focus.releaseQuestion(held)
 	}()
 }
 
@@ -538,26 +566,22 @@ func (s *Session) SetFocus(dir string) (Focus, bool) {
 	if root == "" {
 		return Focus{}, false
 	}
+	// The pin and its publication are one step: an answer in flight, or a
+	// call's own touch, must not commit a focus the tracker has moved past.
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	focus := s.focus.setPin(root, linked)
-	s.publishFocusRow(focus)
+	s.commitFocusLocked(focus)
 	return focus, true
 }
 
-// publishFocusRow publishes the focus as a revision of its own, outside
-// any call. A person's change and a cleared pin take this path; a call's
-// own touch publishes beside the call.
+// publishFocusRow publishes the focus as a revision of its own, outside any
+// call. A person's change and a cleared pin take this path; a call's own
+// touch publishes beside the call.
 func (s *Session) publishFocusRow(focus Focus) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx := s.liveTxLocked()
-	tx.stage(func(state *LiveState) {
-		if focus.Root == "" {
-			state.Focus = nil
-			return
-		}
-		state.Focus = &LiveFocus{Root: focus.Root, Linked: focus.Linked}
-	})
-	tx.commitLocked()
+	s.commitFocusLocked(focus)
 }
 
 // ClearFocus drops a pin, so the derivation follows the session's own
@@ -567,8 +591,10 @@ func (s *Session) publishFocusRow(focus Focus) {
 // repository would say the session works there, when what the person
 // asked for is the derivation's own answer.
 func (s *Session) ClearFocus() Focus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	focus := s.focus.clearPin()
-	s.publishFocusRow(focus)
+	s.commitFocusLocked(focus)
 	return focus
 }
 
@@ -580,4 +606,22 @@ func (s *Session) CurrentFocus() Focus { return s.focus.focusOf() }
 func (s *Session) FocusRoots() []string {
 	roots, _ := s.focus.contenders()
 	return roots
+}
+
+// applyModelLocked applies a decision model's answer, if the state it was
+// asked about still holds.
+//
+// It runs under the session's lock, in the same hold that publishes the
+// answer. The generation is the one the question was asked at: a person's
+// pin or clear moves it, and an answer that straddles either is dropped
+// rather than taking the focus back.
+func (t *focusTracker) applyModelLocked(focus Focus, generation int) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.byPerson || t.generation != generation {
+		return false
+	}
+	t.focus = Focus{Root: focus.Root, Linked: focus.Linked}
+	t.pinned = focus.Root != ""
+	return true
 }
