@@ -8,29 +8,29 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/edit"
 )
 
 // call runs an edit through the tool and returns the result.
-func call(t *testing.T, tool *edit.Tool, args map[string]any, dir string) poo.ToolResult {
+func call(t *testing.T, tool *edit.Tool, args map[string]any, dir string) core.ToolResult {
 	t.Helper()
 	return callWith(t, tool, args, dir, nil)
 }
 
 // callWith runs an edit with protected paths and returns the result.
-func callWith(t *testing.T, tool *edit.Tool, args map[string]any, dir string, protected []string) poo.ToolResult {
+func callWith(t *testing.T, tool *edit.Tool, args map[string]any, dir string, protected []string) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: protected}
+	env := core.PrepareEnv{WorkingDir: dir, ProtectedPaths: protected}
 	prepared, err := tool.Prepare(raw, env)
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{PrepareEnv: env})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestTheProtectedPathIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	_, err = edit.New().Prepare(raw, poo.PrepareEnv{
+	_, err = edit.New().Prepare(raw, core.PrepareEnv{
 		WorkingDir:     dir,
 		ProtectedPaths: []string{path},
 	})
@@ -231,7 +231,7 @@ func TestASymlinkToAProtectedPathIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	_, err = edit.New().Prepare(raw, poo.PrepareEnv{
+	_, err = edit.New().Prepare(raw, core.PrepareEnv{
 		WorkingDir:     dir,
 		ProtectedPaths: []string{target},
 	})
@@ -497,7 +497,7 @@ func TestABatchCannotCreateOrMix(t *testing.T) {
 		},
 	})
 	tool := edit.New()
-	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	_, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err == nil {
 		t.Fatalf("the mixed call prepared")
 	}
@@ -511,7 +511,7 @@ func TestABatchCannotCreateOrMix(t *testing.T) {
 			{"old": "", "new": "x"},
 		},
 	})
-	_, err = tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	_, err = tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err == nil {
 		t.Fatalf("the empty-old batch prepared")
 	}
@@ -532,7 +532,7 @@ func TestABatchRejectsDuplicateOldTexts(t *testing.T) {
 			{"old": "one", "new": "y"},
 		},
 	})
-	_, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	_, err := edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err == nil {
 		t.Fatalf("the duplicate batch prepared")
 	}
@@ -551,7 +551,7 @@ func TestABatchSummaryCountsTheItems(t *testing.T) {
 			{"old": "two", "new": "y"},
 		},
 	})
-	prepared, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
@@ -588,7 +588,7 @@ func TestNormalizeArgsCoercesAliasesInsideBatchItems(t *testing.T) {
 // neither old and new nor edits.
 func TestPrepareRequiresOldAndNew(t *testing.T) {
 	tool := edit.New()
-	_, err := tool.Prepare(json.RawMessage(`{"path":"a.txt"}`), poo.PrepareEnv{WorkingDir: t.TempDir()})
+	_, err := tool.Prepare(json.RawMessage(`{"path":"a.txt"}`), core.PrepareEnv{WorkingDir: t.TempDir()})
 	if err == nil {
 		t.Fatal("the call without old and new prepared")
 	}
@@ -610,7 +610,7 @@ func TestABatchWithTopLevelReplaceAllIsRefused(t *testing.T) {
 			{"old": "two", "new": "y"},
 		},
 	})
-	_, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	_, err := edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err == nil {
 		t.Fatal("the batch with a top-level replace_all prepared")
 	}
@@ -653,11 +653,11 @@ func TestABatchSummaryShowsTheReplacements(t *testing.T) {
 			{"old": "two", "new": "y"},
 		},
 	})
-	prepared, err := edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	asker, ok := prepared.(poo.AskSummaryer)
+	asker, ok := prepared.(core.AskSummaryer)
 	if !ok {
 		t.Fatal("the prepared call does not implement AskSummaryer")
 	}
@@ -674,11 +674,11 @@ func TestABatchSummaryShowsTheReplacements(t *testing.T) {
 			{"old": "one", "new": "x", "replace_all": true},
 		},
 	})
-	prepared, err = edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err = edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	if got := prepared.(poo.AskSummaryer).AskSummary(); !strings.Contains(got, `replace every "one" with "x"`) {
+	if got := prepared.(core.AskSummaryer).AskSummary(); !strings.Contains(got, `replace every "one" with "x"`) {
 		t.Errorf("the ask summary %q does not name the every-occurrence scope", got)
 	}
 }

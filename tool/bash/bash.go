@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/safety/exec"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 )
@@ -36,7 +36,7 @@ const (
 	// ObservationCapMax is the largest observation the model ever sees.
 	ObservationCapMax = caps.ObservationMax
 	// CharsPerToken is the plan's estimate of characters per token.
-	CharsPerToken = poo.CharsPerToken
+	CharsPerToken = core.CharsPerToken
 	// ElisionHint tells the model how to see the elided middle.
 	ElisionHint = "Output too long. Use grep/sed/head/tail to inspect narrower ranges."
 	// TimeoutHint tells the model how to handle a command that hit its timeout.
@@ -46,7 +46,7 @@ const (
 // A nested call keeps all the capture holds only while the capture, in
 // bytes, is no larger than the nested cap, in characters. The
 // conversion does not compile when it is larger.
-const _ = uint(poo.NestedOutputCapChars - CaptureCap)
+const _ = uint(core.NestedOutputCapChars - CaptureCap)
 
 // TruncationHint tells the model how to see output past the capture
 // buffer.
@@ -152,8 +152,8 @@ func New(opts ...Option) *Tool {
 }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "bash",
 		Description: "Run a shell command in the working directory and return its output.",
 		Schema: json.RawMessage(`{
@@ -165,11 +165,11 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["command"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassSideEffecting,
+		Class:      core.ClassSideEffecting,
 		PrimaryArg: "command",
 		// A command may be long, and the model may know it is long
 		// before it starts it.
-		Background: poo.BackgroundAllowed,
+		Background: core.BackgroundAllowed,
 	}
 }
 
@@ -233,13 +233,13 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 }
 
 // Prepare validates the arguments.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("bash: %v", err)
+		return nil, core.InvalidArgsf("bash: %v", err)
 	}
 	if strings.TrimSpace(a.Command) == "" {
-		return nil, poo.InvalidArgsf("bash: command must not be empty")
+		return nil, core.InvalidArgsf("bash: command must not be empty")
 	}
 	if err := checkSleepWait(a.Command, env.RunningJobs); err != nil {
 		return nil, err
@@ -269,8 +269,8 @@ func requestedJobTimeout(ms *float64) time.Duration {
 	if ms == nil || *ms <= 0 {
 		return 0
 	}
-	if *ms >= float64(poo.MaxJobTimeout.Milliseconds()) {
-		return poo.MaxJobTimeout
+	if *ms >= float64(core.MaxJobTimeout.Milliseconds()) {
+		return core.MaxJobTimeout
 	}
 	return time.Duration(*ms * float64(time.Millisecond))
 }
@@ -305,7 +305,7 @@ func resolveTimeout(requested time.Duration, settings int, tool time.Duration) t
 func (*Tool) CanBackgroundRunningCall() bool { return true }
 
 // ForegroundTimeout returns the call's resolved foreground timeout bound.
-func (t *Tool) ForegroundTimeout(in poo.Prepared, settings poo.ToolSettings) time.Duration {
+func (t *Tool) ForegroundTimeout(in core.Prepared, settings core.ToolSettings) time.Duration {
 	p, ok := in.(*prepared)
 	if !ok {
 		return 0
@@ -319,7 +319,7 @@ func (t *Tool) ForegroundTimeout(in poo.Prepared, settings poo.ToolSettings) tim
 // job's timeout with. It is the ask, not the job's final bound: the
 // session's jobs.timeout_s stays the floor, and poo.MaxJobTimeout the
 // ceiling.
-func (t *Tool) JobTimeout(in poo.Prepared, _ poo.ToolSettings) time.Duration {
+func (t *Tool) JobTimeout(in core.Prepared, _ core.ToolSettings) time.Duration {
 	p, ok := in.(*prepared)
 	if !ok {
 		return 0
@@ -328,10 +328,10 @@ func (t *Tool) JobTimeout(in poo.Prepared, _ poo.ToolSettings) time.Duration {
 }
 
 // Call runs the command.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("bash: prepared value is not a bash call")
+		return core.ToolResult{}, errors.New("bash: prepared value is not a bash call")
 	}
 
 	timeout := resolveTimeout(p.timeout, env.Settings.BashTimeoutS, t.Timeout)
@@ -346,7 +346,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 
 	res, err := t.run(ctx, p.command, env, timeout)
 	if err != nil {
-		return poo.ToolResult{}, err
+		return core.ToolResult{}, err
 	}
 
 	text, structured := Envelope(Observation{
@@ -358,7 +358,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		Cap:       cap,
 	})
 
-	return poo.ToolResult{
+	return core.ToolResult{
 		Text:       text,
 		Structured: structured,
 		// A timed-out call is a recoverable error: the model has to see

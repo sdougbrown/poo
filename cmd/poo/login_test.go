@@ -19,8 +19,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/auth"
 )
 
@@ -575,7 +575,7 @@ func loginRuntime(t *testing.T, settingsPath string) *config.Runtime {
 
 // ollamaModel is the model the built-in record declares for the Ollama Cloud endpoint,
 // which is where the key a sign-in stores is read from.
-func ollamaModel(t *testing.T, runtime *config.Runtime) poo.ModelInfo {
+func ollamaModel(t *testing.T, runtime *config.Runtime) core.ModelInfo {
 	t.Helper()
 	model, err := runtime.Catalog.Resolve("ollama-cloud/minimax-m3.1-flash")
 	if err != nil {

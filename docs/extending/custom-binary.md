@@ -23,12 +23,12 @@ srv, err := server.New(server.Options{
 	WorkingDir:     dir,
 	DefaultProfile: search.Name,
 	Tools: map[string]config.ToolFactory{
-		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+		"read":    func(config.ToolOptions) core.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+		"history": func(config.ToolOptions) core.Tool { return history.New() },
 	},
 	Profiles: []profile.Profile{search.Profile()},
-	Build:    poo.BuildInfo{Name: "poo-readonly", Version: version},
+	Build:    core.BuildInfo{Name: "poo-readonly", Version: version},
 })
 if err != nil {
 	return err
@@ -50,7 +50,7 @@ return wire.Serve(wire.Options{
 `wire.Factory` is the seam between the wire transport (`poo/wire`) and your binary's runtime configuration. The wire server never reads settings or constructs sessions directly; it delegates to the factory:
 
 - `Profiles()`, `DefaultProfile()`, `Capabilities()`, `Roles()`: reported during the `poo/initialize` handshake.
-- `Create(...)` and `Load(...)`: construct or resume a `*poo.Session` for a client request, receiving a `wire.FactoryEnv` with the server's `Observer` and permission `Client`.
+- `Create(...)` and `Load(...)`: construct or resume a `*core.Session` for a client request, receiving a `wire.FactoryEnv` with the server's `Observer` and permission `Client`.
 - `Configure(...)`: applies between-run session updates (model, reasoning, prompt variant, etc.).
 - `Models(...)` and `Settings(...)`: serve `models/list` and `settings/get`.
 
@@ -125,10 +125,10 @@ for _, excluded := range []string{
 	"tool/cliregistry",
 	"tool/codemode",
 	"tool/fetch",
-	"codemode/starlark",
-	"codemode/quickjs",
-	"exec/bwrap",
-	"mcp",
+	"ext/codemode/starlark",
+	"ext/codemode/quickjs",
+	"safety/exec/bwrap",
+	"ext/mcp",
 	"tool/callmcp",
 } {
 	if slices.Contains(deps, modulePath+"/"+excluded) {

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -26,13 +26,13 @@ func TestTheScriptedTransportDrivesASession(t *testing.T) {
 	)
 	sink := pootest.NewSink()
 
-	session, err := poo.New(poo.Options{
+	session, err := core.New(core.Options{
 		Transport: transport,
-		Tools:     map[string]poo.Tool{"echo": &echoTool{}},
+		Tools:     map[string]core.Tool{"echo": &echoTool{}},
 		ToolOrder: []string{"echo"},
 		Sink:      sink,
 		SessionID: "s1",
-		Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 	})
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
@@ -46,7 +46,7 @@ func TestTheScriptedTransportDrivesASession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonEndTurn {
+	if res.Reason != core.ReasonEndTurn {
 		t.Errorf("the run settled %q, want end_turn", res.Reason)
 	}
 	if res.Turns != 2 {
@@ -61,7 +61,7 @@ func TestTheScriptedTransportDrivesASession(t *testing.T) {
 	if settled == nil {
 		t.Fatal("the sink holds no settle record")
 	}
-	if settled.Reason != poo.ReasonEndTurn {
+	if settled.Reason != core.ReasonEndTurn {
 		t.Errorf("the settle record says %q, want end_turn", settled.Reason)
 	}
 }
@@ -73,12 +73,12 @@ func TestTheFailingSinkStopsASession(t *testing.T) {
 	sink := pootest.NewSink()
 	sink.FailAt(1)
 
-	session, err := poo.New(poo.Options{
+	session, err := core.New(core.Options{
 		Transport: transport,
-		Tools:     map[string]poo.Tool{},
+		Tools:     map[string]core.Tool{},
 		Sink:      sink,
 		SessionID: "s1",
-		Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 	})
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
@@ -92,7 +92,7 @@ func TestTheFailingSinkStopsASession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonStoreError {
+	if res.Reason != core.ReasonStoreError {
 		t.Errorf("the run settled %q, want store_error", res.Reason)
 	}
 	if !session.Broken() {
@@ -104,18 +104,18 @@ func TestTheFailingSinkStopsASession(t *testing.T) {
 // session with the scripted compactor asks it before every request.
 func TestTheScriptedCompactorDrivesASession(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "the answer"})
-	compactor := pootest.NewCompactor(true, poo.Compaction{
+	compactor := pootest.NewCompactor(true, core.Compaction{
 		Strategy: "test",
-		End:      &poo.EndRun{Handoff: "the handoff"},
+		End:      &core.EndRun{Handoff: "the handoff"},
 	})
 	sink := pootest.NewSink()
 
-	session, err := poo.New(poo.Options{
+	session, err := core.New(core.Options{
 		Transport: transport,
-		Tools:     map[string]poo.Tool{},
+		Tools:     map[string]core.Tool{},
 		Sink:      sink,
 		SessionID: "s1",
-		Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		Compactor: compactor,
 	})
 	if err != nil {
@@ -148,23 +148,23 @@ func TestTheScriptedCompactorDrivesASession(t *testing.T) {
 type echoTool struct{}
 
 // Spec describes the tool.
-func (t *echoTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *echoTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "echo",
 		Description: "echo the argument back",
 		Schema:      json.RawMessage(`{"type":"object","additionalProperties":true}`),
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 	}
 }
 
 // Prepare accepts the call.
-func (t *echoTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *echoTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return echoPrepared{}, nil
 }
 
 // Call answers with a fixed text.
-func (t *echoTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: "echoed"}, nil
+func (t *echoTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "echoed"}, nil
 }
 
 // echoPrepared is a prepared echo call.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/edit"
 )
 
@@ -36,7 +36,7 @@ func TestAPathOutsideTheWorkingDirectoryIsRefused(t *testing.T) {
 		if err != nil {
 			t.Fatalf("marshalling: %v", err)
 		}
-		_, err = edit.New().Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictEdit: true})
+		_, err = edit.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir, RestrictEdit: true})
 		if err == nil {
 			t.Errorf("the path %q was accepted", path)
 			continue

@@ -158,14 +158,14 @@ type rule struct {
 func (c Checker) rules() []rule {
 	m := c.ModulePath
 	return []rule{
-		{path: m, allowed: []string{m + "/prompt", m + "/decide", m + "/internal/schematext", m + "/scopeschema", "github.com/sdougbrown/cli-registry/schema"}},
-		{path: m + "/prompt"},
-		{path: m + "/prompt/agentsmd"},
-		{path: m + "/skill", allowed: []string{m + "/prompt", m + "/skill/mention"}, external: true},
-		{path: m + "/skill/mention"},
-		{path: m + "/decide"},
+		{path: m + "/core", allowed: []string{m + "/core/prompt", m + "/core/decide", m + "/internal/schematext", m + "/internal/scopeschema", "github.com/sdougbrown/cli-registry/schema"}},
+		{path: m + "/core/prompt"},
+		{path: m + "/core/prompt/agentsmd"},
+		{path: m + "/ext/skill", allowed: []string{m + "/core/prompt", m + "/ext/skill/mention"}, external: true},
+		{path: m + "/ext/skill/mention"},
+		{path: m + "/core/decide"},
 		{path: m + "/wire/protocol"},
-		{path: m + "/wire", allowed: []string{m, m + "/perm", m + "/session", m + "/wire/protocol"}},
+		{path: m + "/wire", allowed: []string{m + "/core", m + "/safety/perm", m + "/session", m + "/wire/protocol"}},
 		{path: m + "/wire/conformance", allowed: []string{m + "/wire/protocol"}},
 		// The one connection every Go client talks through: the wire
 		// contract, the standard library, the base data the intents and
@@ -191,7 +191,7 @@ func (c Checker) rules() []rule {
 		// form's, and judge a submit with the umpire evaluator; the
 		// settings themselves are read through the wire, never linked.
 		{
-			path: m + "/viewhost",
+			path: m + "/ui/viewhost",
 			// The shared text filter is the doors' package's, and its
 			// terminal-width reading pulls the width modules it needs.
 			// The footer's segments are the shared builder the doors
@@ -201,76 +201,76 @@ func (c Checker) rules() []rule {
 			// the language, its json module and its struct type, the
 			// compiler and resolver behind them, and the system calls
 			// its integer representation maps memory with.
-			allowed: []string{m, m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize", m + "/internal/footer", m + "/internal/gitstatus",
+			allowed: []string{m + "/core", m + "/wire", m + "/wire/protocol", m + "/client", m + "/client/base", m + "/internal/sanitize", m + "/internal/footer", m + "/internal/gitstatus",
 				m + "/config/schema", "github.com/umpire-tools/umpire-go",
 				"github.com/charmbracelet/x/ansi", "github.com/charmbracelet/x/ansi/parser",
 				"github.com/clipperhouse/displaywidth", "github.com/clipperhouse/uax29/v2/graphemes",
 				"github.com/mattn/go-runewidth", "github.com/lucasb-eyer/go-colorful",
-				m + "/viewhost/plugin",
+				m + "/ui/viewhost/plugin",
 				"go.starlark.net/starlark", "go.starlark.net/starlarkstruct", "go.starlark.net/lib/json",
 				"go.starlark.net/syntax", "go.starlark.net/resolve",
 				"go.starlark.net/internal/compile", "go.starlark.net/internal/spell",
 				"golang.org/x/sys/unix"},
 		},
-		{path: m + "/provider/catalog", allowed: []string{m}},
-		{path: m + "/provider/internal/support", allowed: []string{m}},
+		{path: m + "/provider/catalog", allowed: []string{m + "/core"}},
+		{path: m + "/provider/internal/support", allowed: []string{m + "/core"}},
 		// The request-shape half the wire APIs share: the stable key
 		// order a fork preserves, the parameters merged into a body,
 		// and the policy for the provider data a request may carry.
-		{path: m + "/provider/internal/transport", allowed: []string{m}},
+		{path: m + "/provider/internal/transport", allowed: []string{m + "/core"}},
 		// The Responses API's wire half composes the failure table, the
 		// SSE framing and the fork's body rewrite, and nothing but the
 		// core beyond them.
-		{path: m + "/provider/internal/responses", allowed: []string{m, m + "/provider/internal/support", m + "/provider/internal/transport"}},
+		{path: m + "/provider/internal/responses", allowed: []string{m + "/core", m + "/provider/internal/support", m + "/provider/internal/transport"}},
 		// The Chat Completions API's wire half composes the same, and
 		// the text repairs a model's answer may need, and nothing but
 		// the core beyond them.
-		{path: m + "/provider/internal/chat", allowed: []string{m, m + "/provider/internal/support", m + "/provider/internal/transport"}},
+		{path: m + "/provider/internal/chat", allowed: []string{m + "/core", m + "/provider/internal/support", m + "/provider/internal/transport"}},
 		// The Messages API's wire half composes the same as its two
 		// siblings, and nothing but the core beyond them.
-		{path: m + "/provider/internal/anthropic", allowed: []string{m, m + "/provider/internal/support", m + "/provider/internal/transport"}},
-		{path: m + "/perm", allowed: []string{m, m + "/internal/urlnorm", m + "/protect"}},
-		{path: m + "/perm/decide", allowed: []string{m, m + "/perm", m + "/decide"}},
+		{path: m + "/provider/internal/anthropic", allowed: []string{m + "/core", m + "/provider/internal/support", m + "/provider/internal/transport"}},
+		{path: m + "/safety/perm", allowed: []string{m + "/core", m + "/internal/urlnorm", m + "/safety/protect"}},
+		{path: m + "/safety/perm/decide", allowed: []string{m + "/core", m + "/safety/perm", m + "/core/decide"}},
 		// The hook package: the core's own words, the decision model a
 		// question is asked of, the executor a probe runs on, and the URL
 		// grammar a command prefix is judged by, which the permission
 		// engine reads too.
-		{path: m + "/hook", allowed: []string{m, m + "/decide", m + "/exec", m + "/internal/urlnorm"}},
-		{path: m + "/session", allowed: []string{m, m + "/decide"}},
+		{path: m + "/safety/hook", allowed: []string{m + "/core", m + "/core/decide", m + "/safety/exec", m + "/internal/urlnorm"}},
+		{path: m + "/session", allowed: []string{m + "/core", m + "/core/decide"}},
 		// The SQLite-backed store: the opt-in alternative to the file
 		// store, a binary links it and registers it by the settings'
 		// store name. It may reach the driver, and nothing else outside
 		// the module.
-		{path: m + "/session/sqlite", allowed: []string{m, m + "/session"}, external: true},
-		{path: m + "/exec"},
-		{path: m + "/exec/bwrap", allowed: []string{m + "/exec"}},
-		{path: m + "/protect"},
+		{path: m + "/session/sqlite", allowed: []string{m + "/core", m + "/session"}, external: true},
+		{path: m + "/safety/exec"},
+		{path: m + "/safety/exec/bwrap", allowed: []string{m + "/safety/exec"}},
+		{path: m + "/safety/protect"},
 		{path: m + "/internal/caps"},
 		{path: m + "/internal/jsonutil"},
 		{path: m + "/internal/schematext", allowed: []string{"github.com/sdougbrown/cli-registry/schema"}},
-		{path: m + "/cli", allowed: []string{m + "/prompt", m + "/internal/schematext"}, external: true},
-		{path: m + "/feed", allowed: []string{m + "/exec", m + "/scopeschema"}, external: true},
+		{path: m + "/ext/cli", allowed: []string{m + "/core/prompt", m + "/internal/schematext"}, external: true},
+		{path: m + "/ext/feed", allowed: []string{m + "/safety/exec", m + "/internal/scopeschema"}, external: true},
 		// An mcp manifest's resource feed carries a feed's filter, and its
 		// templates carry the session reference the exec package validates.
-		{path: m + "/mcp/manifest", allowed: []string{m + "/exec", m + "/feed"}, external: true},
+		{path: m + "/ext/mcp/manifest", allowed: []string{m + "/safety/exec", m + "/ext/feed"}, external: true},
 		// An lsp manifest's launch resolves the same templates an mcp
 		// manifest's does, through the same grammar — which reaches the
 		// cli-registry manifest scanner and the TOML decoder beside it.
-		{path: m + "/lsp/manifest", allowed: []string{m + "/exec", m + "/mcp/manifest", "github.com/sdougbrown/cli-registry", "github.com/sdougbrown/cli-registry/manifest", "github.com/sdougbrown/cli-registry/schema", "github.com/umpire-tools/umpire-go", "github.com/pelletier/go-toml/v2"}, external: true},
+		{path: m + "/ext/lsp/manifest", allowed: []string{m + "/safety/exec", m + "/ext/mcp/manifest", "github.com/sdougbrown/cli-registry", "github.com/sdougbrown/cli-registry/manifest", "github.com/sdougbrown/cli-registry/schema", "github.com/umpire-tools/umpire-go", "github.com/pelletier/go-toml/v2"}, external: true},
 		// The lsp client: it launches the declared servers with the
 		// environment the exec package's rules scrub, and it holds no
 		// SDK — the protocol is hand-rolled on the standard library.
 		// Its closure carries the manifest grammar's external packages,
 		// and its answers travel in the wire vocabulary.
-		{path: m + "/lsp", allowed: []string{m + "/exec", m + "/lsp/manifest", m + "/lsp/wire"}, external: true},
+		{path: m + "/ext/lsp", allowed: []string{m + "/safety/exec", m + "/ext/lsp/manifest", m + "/ext/lsp/wire"}, external: true},
 		// The vocabulary the lsp answers travel in: the standard library
 		// alone, so a reader of the answers names them without linking
 		// the client that speaks the protocol.
-		{path: m + "/lsp/wire"},
+		{path: m + "/ext/lsp/wire"},
 		// The vocabulary a server's tools and answers travel in: the
 		// standard library alone, so a reader of the tools names them
 		// without linking the client that speaks the protocol.
-		{path: m + "/mcp/wire"},
+		{path: m + "/ext/mcp/wire"},
 		// The client itself: it launches the declared servers with the
 		// environment the exec package's rules scrub, and it wraps the
 		// SDK alone, so no other package may reach the SDK through it.
@@ -278,60 +278,60 @@ func (c Checker) rules() []rule {
 		// environment the exec package's rules scrub, its resource feeds run
 		// as the core's feed runners, and it wraps the SDK alone, so no other
 		// package may reach the SDK through it.
-		{path: m + "/mcp", allowed: []string{m, m + "/exec", m + "/feed", m + "/mcp/manifest", m + "/mcp/wire"}, external: true},
-		{path: m + "/scopeschema"},
+		{path: m + "/ext/mcp", allowed: []string{m + "/core", m + "/safety/exec", m + "/ext/feed", m + "/ext/mcp/manifest", m + "/ext/mcp/wire"}, external: true},
+		{path: m + "/internal/scopeschema"},
 		{
 			path: m + "/server",
 			allowed: []string{
-				m,
-				m + "/cli",
-				m + "/compact/handoff",
-				m + "/compact/internal/cut",
-				m + "/compact/mine",
-				m + "/compact/native",
-				m + "/compact/pointer",
-				m + "/compact/summary",
+				m + "/core",
+				m + "/ext/cli",
+				m + "/ext/compact/handoff",
+				m + "/ext/compact/internal/cut",
+				m + "/ext/compact/mine",
+				m + "/ext/compact/native",
+				m + "/ext/compact/pointer",
+				m + "/ext/compact/summary",
 				m + "/config",
 				// The settings package's models-file reader: one foreign
 				// format translated into the core vocabulary.
 				m + "/config/internal/piimport",
 				// The embed client the settings resolve for an embed role.
-				m + "/embed",
-				m + "/decide",
-				m + "/exec",
-				m + "/feed",
+				m + "/provider/embed",
+				m + "/core/decide",
+				m + "/safety/exec",
+				m + "/ext/feed",
 				// The hook package: the policies the settings compile, and
 				// the question a session's points ask.
-				m + "/hook",
+				m + "/safety/hook",
 				m + "/internal/caps",
 				// The per-user directory the settings discovery and the
 				// TUI's theme override share, without loading settings.
 				m + "/internal/configdir",
 				// The mcp manifests the settings load: the declarations a
 				// session's servers are selected from.
-				m + "/mcp/manifest",
+				m + "/ext/mcp/manifest",
 				// The lsp manifests the settings load: the declarations a
 				// session's servers are selected from.
-				m + "/lsp/manifest",
+				m + "/ext/lsp/manifest",
 				// The vocabulary a server's tools and answers travel in: the
 				// per-server views the settings read name it, so the snapshot
 				// and the dispatch read the same views.
-				m + "/mcp/wire",
+				m + "/ext/mcp/wire",
 				// The answers' own vocabulary: the locator seam's rows, read
 				// without the client that speaks the protocol.
-				m + "/lsp/wire",
-				m + "/perm",
-				m + "/perm/decide",
-				m + "/profile",
-				m + "/prompt",
+				m + "/ext/lsp/wire",
+				m + "/safety/perm",
+				m + "/safety/perm/decide",
+				m + "/config/profile",
+				m + "/core/prompt",
 				// The loader the settings' project-prompt key reads: the
 				// prompt's own package holds the sections, and the loader
 				// holds the working directory's instructions for one.
-				m + "/prompt/agentsmd",
+				m + "/core/prompt/agentsmd",
 				// The skills catalog: what the person can do, and the
 				// section that names it.
-				m + "/skill",
-				m + "/protect",
+				m + "/ext/skill",
+				m + "/safety/protect",
 				m + "/provider/catalog",
 				// The wire-agnostic half of an HTTP transport: the
 				// failure table, the retry policy and the SSE scanner a
@@ -374,7 +374,7 @@ func (c Checker) rules() []rule {
 		},
 		{
 			path:     m + "/tool/cliregistry",
-			allowed:  []string{m, m + "/cli", m + "/decide", m + "/exec", m + "/internal/caps", m + "/internal/envelope", m + "/internal/jsonutil", m + "/internal/schematext", m + "/prompt", m + "/tool/bash"},
+			allowed:  []string{m + "/core", m + "/ext/cli", m + "/core/decide", m + "/safety/exec", m + "/internal/caps", m + "/internal/envelope", m + "/internal/jsonutil", m + "/internal/schematext", m + "/core/prompt", m + "/tool/bash"},
 			external: true,
 		},
 		{
@@ -383,12 +383,12 @@ func (c Checker) rules() []rule {
 			// client and the settings' own vocabulary, and nothing of the
 			// session it is called in.
 			path:     m + "/tool/callmcp",
-			allowed:  []string{m, m + "/cli", m + "/internal/caps", m + "/internal/jsonutil", m + "/internal/schematext", m + "/mcp", m + "/prompt"},
+			allowed:  []string{m + "/core", m + "/ext/cli", m + "/internal/caps", m + "/internal/jsonutil", m + "/internal/schematext", m + "/ext/mcp", m + "/core/prompt"},
 			external: true,
 		},
 		{
 			path:     m + "/tool/fetch",
-			allowed:  []string{m, m + "/internal/caps", m + "/internal/envelope", m + "/internal/urlnorm", m + "/prompt"},
+			allowed:  []string{m + "/core", m + "/internal/caps", m + "/internal/envelope", m + "/internal/urlnorm", m + "/core/prompt"},
 			external: true,
 		},
 	}

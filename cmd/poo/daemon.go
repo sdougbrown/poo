@@ -11,8 +11,8 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -135,7 +135,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 		// asker alone, and it is there only when a decider model is
 		// configured.
 		Askers: []string{"decide"},
-		Build:  poo.BuildInfo{Name: "poo", Version: buildVersion().String()},
+		Build:  core.BuildInfo{Name: "poo", Version: buildVersion().String()},
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "poo daemon: %v\n", err)
@@ -168,7 +168,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 	ctx, stop := context.WithCancel(parent)
 	defer stop()
 
-	var sess *poo.Session
+	var sess *core.Session
 	var hadPending bool
 	var pendingRunID string
 	if _, err := store.Metadata(ctx, sessionID); err == nil {
@@ -267,7 +267,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 	// that holds its authority for the process's life offers no channel,
 	// and the wait is the signal alone.
 	var leaseLost <-chan struct{}
-	if watcher, ok := store.(poo.LeaseLostWatch); ok {
+	if watcher, ok := store.(core.LeaseLostWatch); ok {
 		leaseLost = watcher.LeaseLost()
 	}
 
@@ -299,7 +299,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 
 // runningFeeds counts the feeds a session starts: the ones that are not
 // optional.
-func runningFeeds(feeds []poo.FeedSpec) int {
+func runningFeeds(feeds []core.FeedSpec) int {
 	n := 0
 	for _, f := range feeds {
 		if !f.Optional {

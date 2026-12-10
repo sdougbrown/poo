@@ -13,7 +13,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/responses"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
@@ -38,10 +38,10 @@ import (
 // Only a failure before the answer opened reports nothing: a credential, a
 // configuration or a refused request never reached the work the endpoint
 // charges for.
-func (t *Transport) Compact(ctx context.Context, in poo.NativeCompaction) (poo.NativeCompactionResult, error) {
+func (t *Transport) Compact(ctx context.Context, in core.NativeCompaction) (core.NativeCompactionResult, error) {
 	body, err := t.compactionBody(in)
 	if err != nil {
-		return poo.NativeCompactionResult{}, err
+		return core.NativeCompactionResult{}, err
 	}
 	// The session being compacted names the request's identity, the way a
 	// turn's does: the headers and the cache key are the same id, so the
@@ -61,7 +61,7 @@ func (t *Transport) Compact(ctx context.Context, in poo.NativeCompaction) (poo.N
 	}
 	report := support.Reporter(t.cfg.OnAttempt, nil)
 	if _, _, err := support.OpenWithRetry(ctx, t.policy, open, report); err != nil {
-		return poo.NativeCompactionResult{}, err
+		return core.NativeCompactionResult{}, err
 	}
 	defer stream.Close()
 	// The endpoint answered, so the request is accounted for whatever its
@@ -69,13 +69,13 @@ func (t *Transport) Compact(ctx context.Context, in poo.NativeCompaction) (poo.N
 	// both cost what the endpoint reported. When the endpoint reported nothing,
 	// the core charges the estimate.
 	if err := drainCompaction(stream); err != nil {
-		return poo.NativeCompactionResult{Billed: true, Usage: stream.ReportedUsage()}, err
+		return core.NativeCompactionResult{Billed: true, Usage: stream.ReportedUsage()}, err
 	}
 	window, err := responses.CompactionWindow(stream.Output())
 	if err != nil {
-		return poo.NativeCompactionResult{Billed: true, Usage: stream.ReportedUsage()}, err
+		return core.NativeCompactionResult{Billed: true, Usage: stream.ReportedUsage()}, err
 	}
-	return poo.NativeCompactionResult{Window: window, Usage: stream.ReportedUsage(), Billed: true}, nil
+	return core.NativeCompactionResult{Window: window, Usage: stream.ReportedUsage(), Billed: true}, nil
 }
 
 // compactionBody turns a native compaction into the wire payload.
@@ -85,11 +85,11 @@ func (t *Transport) Compact(ctx context.Context, in poo.NativeCompaction) (poo.N
 // endpoint takes. No tools are offered, because a compaction is the endpoint's
 // own work and a call in its answer would not be the window. The request names
 // the session being compacted, so its cache key is that session's.
-func (t *Transport) compactionBody(in poo.NativeCompaction) ([]byte, error) {
+func (t *Transport) compactionBody(in core.NativeCompaction) ([]byte, error) {
 	if in.View == nil {
 		return nil, support.ConfigErrorf("the compaction was given no view to encode")
 	}
-	out, err := t.shapeRequest(poo.ChatRequest{
+	out, err := t.shapeRequest(core.ChatRequest{
 		Model:     in.Model.ModelID,
 		ModelInfo: in.Model,
 		Messages:  in.View.Messages(),
@@ -123,14 +123,14 @@ func drainCompaction(reader *responses.Reader) error {
 			continue
 		}
 		switch ev.FinishReason {
-		case poo.FinishLength:
-			return &poo.ProviderError{
-				Kind:    poo.ProviderKindServer,
+		case core.FinishLength:
+			return &core.ProviderError{
+				Kind:    core.ProviderKindServer,
 				Message: "the compaction response stopped on its output limit, so the state it carries is short",
 			}
-		case poo.FinishRefusal:
-			return &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+		case core.FinishRefusal:
+			return &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the compaction response was refused, so the state it carries is withheld",
 			}
 		}

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -44,7 +44,7 @@ func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	if chat.Endpoint != "https://api.z.ai/api/coding/paas/v4" {
 		t.Errorf("the endpoint is %q, want the coding plan's", chat.Endpoint)
 	}
-	if !chat.HasOp(poo.OpChat) {
+	if !chat.HasOp(core.OpChat) {
 		t.Error("the model does not serve the chat operation, want it to")
 	}
 	if chat.ContextLimit != 1000000 {
@@ -53,19 +53,19 @@ func TestTheBuiltinZaiModelsAreOfferedOnTheirKey(t *testing.T) {
 	if chat.MaxOutput != 128000 {
 		t.Errorf("the output limit is %d, want the plan's 128K", chat.MaxOutput)
 	}
-	if !slices.Contains(chat.Inputs, poo.ModalityImage) {
+	if !slices.Contains(chat.Inputs, core.ModalityImage) {
 		t.Error("the model reads no images, want the record's image input")
 	}
-	if chat.Tools.Mode != poo.ToolsNative {
+	if chat.Tools.Mode != core.ToolsNative {
 		t.Errorf("the tools mode is %q, want native function calling", chat.Tools.Mode)
 	}
-	if chat.Reasoning.Mode != poo.ReasoningEffort || chat.Reasoning.Param != poo.ReasoningPathEffort {
+	if chat.Reasoning.Mode != core.ReasoningEffort || chat.Reasoning.Param != core.ReasoningPathEffort {
 		t.Errorf("the reasoning control is %+v, want the effort parameter", chat.Reasoning)
 	}
 	if want := []string{"low", "high", "max"}; !slices.Equal(chat.ReasoningLevels, want) {
 		t.Errorf("the reasoning levels are %v, want the API's own %v", chat.ReasoningLevels, want)
 	}
-	if chat.Temperature == poo.TempFixed || chat.Temperature == poo.TempUnsupported {
+	if chat.Temperature == core.TempFixed || chat.Temperature == core.TempUnsupported {
 		t.Errorf("the temperature is %q, want it free: the API takes any value in [0, 1]", chat.Temperature)
 	}
 	if len(chat.Quirks) != 0 {
@@ -107,19 +107,19 @@ func TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolving the chat model: %v", err)
 	}
-	if anthropic.API != poo.APIAnthropicMessages {
+	if anthropic.API != core.APIAnthropicMessages {
 		t.Errorf("the API is %q, want the Messages one", anthropic.API)
 	}
 	if anthropic.Endpoint != "https://api.z.ai/api/anthropic/v1" {
 		t.Errorf("the endpoint is %q, want the one the /messages join completes", anthropic.Endpoint)
 	}
-	if anthropic.Reasoning.Mode != poo.ReasoningEffort || anthropic.Reasoning.Param != "output_config.effort" {
+	if anthropic.Reasoning.Mode != core.ReasoningEffort || anthropic.Reasoning.Param != "output_config.effort" {
 		t.Errorf("the reasoning control is %+v, want the effort parameter the Messages API reads", anthropic.Reasoning)
 	}
 	if want := []string{"low", "high", "max"}; !slices.Equal(anthropic.ReasoningLevels, want) {
 		t.Errorf("the reasoning levels are %v, want the API's own %v", anthropic.ReasoningLevels, want)
 	}
-	if !slices.Contains(anthropic.Inputs, poo.ModalityImage) {
+	if !slices.Contains(anthropic.Inputs, core.ModalityImage) {
 		t.Error("the model reads no images, want the record's image input")
 	}
 	if got := anthropicRuntime.EndpointKey(anthropic); got != "zai_sk_test" {
@@ -138,10 +138,10 @@ func TestTheBuiltinZaiSiblingEndpointsSpeakTheirOwnProtocols(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolving the chat model: %v", err)
 	}
-	if responses.API != poo.APIResponses {
+	if responses.API != core.APIResponses {
 		t.Errorf("the API is %q, want the Responses one", responses.API)
 	}
-	if len(responses.Inputs) != 1 || responses.Inputs[0] != poo.ModalityText {
+	if len(responses.Inputs) != 1 || responses.Inputs[0] != core.ModalityText {
 		t.Errorf("glm-5.3's inputs are %v, want text alone: the model reads no images", responses.Inputs)
 	}
 	if got := responsesRuntime.EndpointKey(responses); got != "zai_sk_test" {

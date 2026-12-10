@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/codex"
 )
 
@@ -151,9 +151,9 @@ func newTransport(endpoint string, opts ...func(*codex.Options)) *codex.Transpor
 }
 
 // read drains a stream.
-func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
+func read(t *testing.T, reader core.StreamReader) []core.StreamItem {
 	t.Helper()
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	for {
 		ev, err := reader.Next()
 		if errors.Is(err, io.EOF) {
@@ -167,7 +167,7 @@ func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
 }
 
 // textOf joins the text deltas of a stream.
-func textOf(events []poo.StreamItem) string {
+func textOf(events []core.StreamItem) string {
 	out := ""
 	for _, ev := range events {
 		if ev.Kind == "delta" && ev.Delta != nil && ev.Delta.Kind == "text" {
@@ -178,7 +178,7 @@ func textOf(events []poo.StreamItem) string {
 }
 
 // thinkingOf joins the thinking deltas of a stream.
-func thinkingOf(events []poo.StreamItem) string {
+func thinkingOf(events []core.StreamItem) string {
 	out := ""
 	for _, ev := range events {
 		if ev.Kind == "delta" && ev.Delta != nil && ev.Delta.Kind == "thinking" {
@@ -189,8 +189,8 @@ func thinkingOf(events []poo.StreamItem) string {
 }
 
 // callsOf returns the tool calls a stream reported.
-func callsOf(events []poo.StreamItem) []poo.ToolCallDelta {
-	var out []poo.ToolCallDelta
+func callsOf(events []core.StreamItem) []core.ToolCallDelta {
+	var out []core.ToolCallDelta
 	for _, ev := range events {
 		if ev.Kind == "tool_call" && ev.ToolCall != nil {
 			out = append(out, *ev.ToolCall)
@@ -200,7 +200,7 @@ func callsOf(events []poo.StreamItem) []poo.ToolCallDelta {
 }
 
 // finishOf returns the finish reason a stream reported.
-func finishOf(t *testing.T, events []poo.StreamItem) poo.FinishReason {
+func finishOf(t *testing.T, events []core.StreamItem) core.FinishReason {
 	t.Helper()
 	for _, ev := range events {
 		if ev.Kind == "finish" {
@@ -212,7 +212,7 @@ func finishOf(t *testing.T, events []poo.StreamItem) poo.FinishReason {
 }
 
 // usageOf returns the usage a stream reported.
-func usageOf(t *testing.T, events []poo.StreamItem) *poo.UsageReport {
+func usageOf(t *testing.T, events []core.StreamItem) *core.UsageReport {
 	t.Helper()
 	for _, ev := range events {
 		if ev.Kind == "usage" {

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/profile/code"
-	"github.com/sdougbrown/poo/skill"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/skill"
 )
 
 func TestInvalidProfileSettingsIdentifyTheField(t *testing.T) {
@@ -72,7 +72,7 @@ func TestSystemPromptSettingsTakePrecedenceOverProfileFile(t *testing.T) {
 			}
 			opts := runtime.Options
 			opts.Prompt = append(slices.Clone(opts.Prompt), edits...)
-			builder := poo.PromptBuilder(opts)
+			builder := core.PromptBuilder(opts)
 			if tt.want == "" {
 				for _, section := range builder.Sections() {
 					if section.Name == "profile" {
@@ -96,7 +96,7 @@ func theSessionPrompt(t *testing.T, runtime *config.Runtime, dir string) string 
 	}
 	opts := runtime.Options
 	opts.Prompt = append(slices.Clone(opts.Prompt), edits...)
-	return poo.PromptBuilder(opts).Render()
+	return core.PromptBuilder(opts).Render()
 }
 
 // TestAProfileAppendsItsPromptLines covers the compose: the profile's
@@ -724,7 +724,7 @@ profiles:
 	if base.Skills == nil || base.Skills.Len() != 1 {
 		t.Fatalf("the base session offers %v skills, want the user_path's", base.Skills)
 	}
-	if names := poo.PromptBuilder(base.Options).Names(); !slices.Contains(names, skill.SectionName) {
+	if names := core.PromptBuilder(base.Options).Names(); !slices.Contains(names, skill.SectionName) {
 		t.Errorf("the base prompt holds no %q section: %v", skill.SectionName, names)
 	}
 
@@ -735,7 +735,7 @@ profiles:
 	if bare.Skills != nil {
 		t.Errorf("the bare session offers %v skills, want none", bare.Skills)
 	}
-	if names := poo.PromptBuilder(bare.Options).Names(); slices.Contains(names, skill.SectionName) {
+	if names := core.PromptBuilder(bare.Options).Names(); slices.Contains(names, skill.SectionName) {
 		t.Errorf("the bare prompt still holds a %q section: %v", skill.SectionName, names)
 	}
 
@@ -757,7 +757,7 @@ profiles:
 	if got := team.Skills.Skills(); got[0].Name != "team" {
 		t.Errorf("the skill is %q, want the paths' team", got[0].Name)
 	}
-	render := poo.PromptBuilder(team.Options).Render()
+	render := core.PromptBuilder(team.Options).Render()
 	if strings.Contains(render, "Reviews a diff.") {
 		t.Errorf("the team prompt carries the settings' catalog: %q", render)
 	}
@@ -840,20 +840,20 @@ profiles:
 
 	settings.Profile = "code"
 	base := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
-	if text := poo.PromptBuilder(base.Options).Render(); !strings.Contains(text, "answer in British English") {
+	if text := core.PromptBuilder(base.Options).Render(); !strings.Contains(text, "answer in British English") {
 		t.Errorf("the base prompt holds no user instructions: %q", text)
 	}
 
 	settings.Profile = "bare"
 	bare := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
-	if names := poo.PromptBuilder(bare.Options).Names(); slices.Contains(names, config.UserSection) {
+	if names := core.PromptBuilder(bare.Options).Names(); slices.Contains(names, config.UserSection) {
 		t.Errorf("the bare prompt still holds a %q section: %v", config.UserSection, names)
 	}
 
 	// The flag is the invocation's own word: it sits above the
 	// profile's, the way it sits above the settings'.
 	flagged := buildIn(t, settings, config.Overrides{UserPromptFile: flagFile}, t.TempDir(), theExecutors())
-	flagText := poo.PromptBuilder(flagged.Options).Render()
+	flagText := core.PromptBuilder(flagged.Options).Render()
 	if !strings.Contains(flagText, "answer with sail metaphors") {
 		t.Errorf("the flagged prompt lost the flag's instructions: %q", flagText)
 	}

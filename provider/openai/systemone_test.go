@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -571,12 +571,12 @@ func TestTheSystemOneDeciderWorksWithoutAChatModel(t *testing.T) {
 		"probabilities": map[string]float64{"approve": 0.8, "deny": 0.2},
 		"choice":        "approve",
 	}
-	model := poo.ModelInfo{
+	model := core.ModelInfo{
 		Name:     "gemma4",
 		Endpoint: srv.URL,
 		ModelID:  "gemma4",
-		API:      poo.APIChatCompletions,
-		Ops:      []poo.Op{poo.OpSystemOne},
+		API:      core.APIChatCompletions,
+		Ops:      []core.Op{core.OpSystemOne},
 	}
 	dec, err := openai.NewSystemOneDeciderFor(model, openai.SystemOneConfig{})
 	if err != nil {
@@ -595,10 +595,10 @@ func TestTheSystemOneDeciderWorksWithoutAChatModel(t *testing.T) {
 // construction: a model that does not serve the systemone operation
 // cannot be the decider's model.
 func TestTheSystemOneDeciderRefusesAModelWithoutTheOperation(t *testing.T) {
-	model := poo.ModelInfo{
+	model := core.ModelInfo{
 		Name:    "gemma4",
 		ModelID: "gemma4",
-		Ops:     []poo.Op{poo.OpChat},
+		Ops:     []core.Op{core.OpChat},
 	}
 	_, err := openai.NewSystemOneDeciderFor(model, openai.SystemOneConfig{})
 	if err == nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
@@ -19,14 +19,14 @@ func treeSource(t *testing.T, dir, name, text string) {
 	}
 }
 
-func treeQuery(t *testing.T, env poo.PrepareEnv, args string) poo.ToolResult {
+func treeQuery(t *testing.T, env core.PrepareEnv, args string) core.ToolResult {
 	t.Helper()
 	tool := codegraph.New()
 	p, err := tool.Prepare(json.RawMessage(args), env)
 	if err != nil {
-		return poo.ToolResult{Text: err.Error(), IsError: true}
+		return core.ToolResult{Text: err.Error(), IsError: true}
 	}
-	r, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	r, err := tool.Call(context.Background(), p, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,14 +36,14 @@ func treeQuery(t *testing.T, env poo.PrepareEnv, args string) poo.ToolResult {
 func TestCodegraphPythonRefsAndCallers(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.py", "def helper():\n    return 1\n\ndef run():\n    helper()\n\nx = helper\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") {
 		t.Fatalf("python caller missing: %q", got.Text)
 	}
 	if strings.Contains(got.Text, "def helper") {
 		t.Fatalf("callers leaked the declaration: %q", got.Text)
 	}
-	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"helper"}`)
+	got = treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"refs","symbol":"helper"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") || !strings.Contains(got.Text, "ref in -") {
 		t.Fatalf("python refs incomplete: %q", got.Text)
 	}
@@ -52,7 +52,7 @@ func TestCodegraphPythonRefsAndCallers(t *testing.T) {
 func TestCodegraphTypeScriptRefsAndCallers(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "s.ts", "export function score(n: number): number {\n  return n\n}\n\nexport function run() {\n  return score(1)\n}\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"score"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"score"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") {
 		t.Fatalf("ts caller missing: %q", got.Text)
 	}
@@ -61,7 +61,7 @@ func TestCodegraphTypeScriptRefsAndCallers(t *testing.T) {
 func TestCodegraphMethodCallAttributesTheReceiver(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.py", "class Meter:\n    def read(self):\n        return 1\n\n    def run(self):\n        return self.read()\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"read"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"read"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") {
 		t.Fatalf("method call not attributed: %q", got.Text)
 	}
@@ -70,7 +70,7 @@ func TestCodegraphMethodCallAttributesTheReceiver(t *testing.T) {
 func TestCodegraphArrowFunctionScope(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "s.ts", "const run = () => {\n  return helper()\n}\n\nfunction helper() {}\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") {
 		t.Fatalf("arrow scope not attributed: %q", got.Text)
 	}
@@ -79,7 +79,7 @@ func TestCodegraphArrowFunctionScope(t *testing.T) {
 func TestCodegraphPlainInitializerKeepsEnclosingScope(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.py", "def outer():\n    value = compute()\n    return value\n\ndef compute():\n    return 1\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"compute"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"compute"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in outer") {
 		t.Fatalf("plain initializer mis-scoped: %q", got.Text)
 	}
@@ -88,7 +88,7 @@ func TestCodegraphPlainInitializerKeepsEnclosingScope(t *testing.T) {
 func TestCodegraphTreeDefsUnchangedWithRefsLive(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "s.ts", "export interface Runner { run(): void }\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Runner"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Runner"}`)
 	if got.IsError || !strings.Contains(got.Text, "interface Runner") {
 		t.Fatalf("ts defs regressed: %q", got.Text)
 	}
@@ -97,11 +97,11 @@ func TestCodegraphTreeDefsUnchangedWithRefsLive(t *testing.T) {
 func TestCodegraphCDefsAndCallers(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.c", "#include <stdio.h>\n\nint helper(int x) {\n    return x + 1;\n}\n\nint run(void) {\n    return helper(1);\n}\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"helper"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"helper"}`)
 	if got.IsError || !strings.Contains(got.Text, "m.c") || !strings.Contains(got.Text, "function helper") {
 		t.Fatalf("c function def missing: %q", got.Text)
 	}
-	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
+	got = treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"helper"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") {
 		t.Fatalf("c caller missing: %q", got.Text)
 	}
@@ -113,11 +113,11 @@ func TestCodegraphCDefsAndCallers(t *testing.T) {
 func TestCodegraphCDeclaratorForms(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.c", "struct Meter {\n    int (*read)(void);\n    int total;\n};\n\nstatic const char *name = \"m\";\n\nint main(void) {\n    return 0;\n}\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
 	if got.IsError || !strings.Contains(got.Text, "struct Meter") {
 		t.Fatalf("struct def missing: %q", got.Text)
 	}
-	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"read"}`)
+	got = treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"read"}`)
 	if got.IsError || !strings.Contains(got.Text, "m.c") {
 		t.Fatalf("field pointer declarator def missing: %q", got.Text)
 	}
@@ -126,11 +126,11 @@ func TestCodegraphCDeclaratorForms(t *testing.T) {
 func TestCodegraphCppDefsAndScopes(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.cpp", "namespace app {\n\nclass Meter {\npublic:\n    int read();\n};\n\nint Meter::read() {\n    return 1;\n}\n\nint run() {\n    Meter m;\n    return m.read();\n}\n\n}\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Meter"}`)
 	if got.IsError || !strings.Contains(got.Text, "class Meter") {
 		t.Fatalf("cpp class def missing: %q", got.Text)
 	}
-	got = treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"read"}`)
+	got = treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"callers","symbol":"read"}`)
 	if got.IsError || !strings.Contains(got.Text, "call in run") {
 		t.Fatalf("cpp method call not attributed: %q", got.Text)
 	}
@@ -139,7 +139,7 @@ func TestCodegraphCppDefsAndScopes(t *testing.T) {
 func TestCodegraphHeaderReadsAsCpp(t *testing.T) {
 	dir := t.TempDir()
 	treeSource(t, dir, "m.h", "class Widget {\npublic:\n    void draw();\n};\n")
-	got := treeQuery(t, poo.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Widget"}`)
+	got := treeQuery(t, core.PrepareEnv{WorkingDir: dir}, `{"verb":"defs","symbol":"Widget"}`)
 	if got.IsError || !strings.Contains(got.Text, "class Widget") {
 		t.Fatalf("header class def missing: %q", got.Text)
 	}

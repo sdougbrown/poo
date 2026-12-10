@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -56,8 +56,8 @@ func TestTheLogHoldsOneJSONObjectPerLine(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	if err := log.Append(ctx, &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	if err := log.Append(ctx, &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-10-20T00:00:00Z",
@@ -66,8 +66,8 @@ func TestTheLogHoldsOneJSONObjectPerLine(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
-	if err := log.Append(ctx, &poo.RunStartedRecord{
-		RecordMeta: poo.NewRecordMeta("run.started"),
+	if err := log.Append(ctx, &core.RunStartedRecord{
+		RecordMeta: core.NewRecordMeta("run.started"),
 		RunID:      "r1",
 		PromptHash: "abc",
 		StartedAt:  "2026-10-20T00:00:00Z",
@@ -108,8 +108,8 @@ func TestTheRecordsCarryTheirSequenceNumberAndTimestamp(t *testing.T) {
 	}
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
-		if err := log.Append(ctx, &poo.RunStartedRecord{
-			RecordMeta: poo.NewRecordMeta("run.started"),
+		if err := log.Append(ctx, &core.RunStartedRecord{
+			RecordMeta: core.NewRecordMeta("run.started"),
 			RunID:      "r1",
 		}); err != nil {
 			t.Fatalf("appending: %v", err)
@@ -146,7 +146,7 @@ func TestAnExistingLogIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opening the log: %v", err)
 	}
-	if err := log.Append(ctx, &poo.RunStartedRecord{RecordMeta: poo.NewRecordMeta("run.started")}); err != nil {
+	if err := log.Append(ctx, &core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started")}); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
 	if err := log.Close(); err != nil {
@@ -183,8 +183,8 @@ func TestTheUsageRecordCarriesTheCacheReadCount(t *testing.T) {
 	}
 	ctx := context.Background()
 	cached := 96
-	if err := log.Append(ctx, &poo.UsageRecord{
-		RecordMeta:      poo.NewRecordMeta("usage"),
+	if err := log.Append(ctx, &core.UsageRecord{
+		RecordMeta:      core.NewRecordMeta("usage"),
 		RunID:           "r1",
 		Turn:            1,
 		Request:         1,
@@ -220,8 +220,8 @@ func TestTheCacheReadCountIsAbsentWhenTheEndpointReportsNone(t *testing.T) {
 		t.Fatalf("opening the log: %v", err)
 	}
 	ctx := context.Background()
-	if err := log.Append(ctx, &poo.UsageRecord{
-		RecordMeta:   poo.NewRecordMeta("usage"),
+	if err := log.Append(ctx, &core.UsageRecord{
+		RecordMeta:   core.NewRecordMeta("usage"),
 		RunID:        "r1",
 		InputTokens:  120,
 		OutputTokens: 8,
@@ -247,8 +247,8 @@ func TestTheToolCallRecordHoldsTheFullArguments(t *testing.T) {
 		t.Fatalf("opening the log: %v", err)
 	}
 	ctx := context.Background()
-	if err := log.Append(ctx, &poo.ToolCallRecord{
-		RecordMeta: poo.NewRecordMeta("tool.call"),
+	if err := log.Append(ctx, &core.ToolCallRecord{
+		RecordMeta: core.NewRecordMeta("tool.call"),
 		RunID:      "r1",
 		Turn:       1,
 		Handle:     "r1",
@@ -306,7 +306,7 @@ func TestAnAppendAfterTheContextIsDoneFailsAndLeavesTheLogEmpty(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	rec := &poo.RunStartedRecord{RecordMeta: poo.NewRecordMeta("run.started")}
+	rec := &core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started")}
 	if err := log.Append(ctx, rec); !errors.Is(err, context.Canceled) {
 		t.Errorf("the append returned %v, want context.Canceled", err)
 	}
@@ -371,13 +371,13 @@ func TestConcurrentAppendsNeverInterleave(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			for i := 0; i < perWriter; i++ {
-				if err := log.Append(ctx, &poo.MessageRecord{
-					RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginUser),
+				if err := log.Append(ctx, &core.MessageRecord{
+					RecordMeta: core.NewRecordMetaFrom("message", core.OriginUser),
 					RunID:      "r1",
 					Turn:       i,
-					Role:       poo.RoleUser,
-					Content: []poo.ContentBlock{{
-						Kind: poo.ContentText,
+					Role:       core.RoleUser,
+					Content: []core.ContentBlock{{
+						Kind: core.ContentText,
 						Text: fmt.Sprintf("writer %d: %s", w, text),
 					}},
 				}); err != nil {

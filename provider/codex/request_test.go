@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/codex"
 )
 
@@ -56,19 +56,19 @@ func TestTheRequestCarriesTheHistoryAsResponsesItems(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) { o.SessionID = "s1" })
 
-	provider := poo.ProviderBlock{API: poo.APIResponses, Type: "reasoning", Data: json.RawMessage(reasoningItem)}
-	history := []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "you are terse"),
-		poo.NewTextMessage(poo.RoleUser, "list the files"),
-		{Role: poo.RoleAssistant, Content: []poo.ContentBlock{
-			{Kind: poo.ContentThinking, Text: "thinking", Provider: &provider},
-			{Kind: poo.ContentText, Text: "sure"},
-			{Kind: poo.ContentToolCall, ToolCallID: "call_1", Name: "bash", Arguments: json.RawMessage(`{"command":"ls"}`)},
+	provider := core.ProviderBlock{API: core.APIResponses, Type: "reasoning", Data: json.RawMessage(reasoningItem)}
+	history := []core.Message{
+		core.NewTextMessage(core.RoleSystem, "you are terse"),
+		core.NewTextMessage(core.RoleUser, "list the files"),
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "thinking", Provider: &provider},
+			{Kind: core.ContentText, Text: "sure"},
+			{Kind: core.ContentToolCall, ToolCallID: "call_1", Name: "bash", Arguments: json.RawMessage(`{"command":"ls"}`)},
 		}},
-		poo.ToolResultMessage("call_1", "bash", "a.txt", false, nil),
+		core.ToolResultMessage("call_1", "bash", "a.txt", false, nil),
 	}
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		Messages:  history,
 		MaxTokens: 100,
@@ -79,7 +79,7 @@ func TestTheRequestCarriesTheHistoryAsResponsesItems(t *testing.T) {
 	defer reader.Close()
 	read(t, reader)
 
-	if rendered.API != poo.APIResponses {
+	if rendered.API != core.APIResponses {
 		t.Errorf("the snapshot belongs to the %q API, want the Responses API", rendered.API)
 	}
 	if rendered.Messages != len(history) {
@@ -117,15 +117,15 @@ func TestTheRequestCarriesTheFieldsTheEndpointExpects(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.SessionID = "s1"
-		o.ModelInfo = poo.ModelInfo{
+		o.ModelInfo = core.ModelInfo{
 			ModelID:   "gpt-6.1-sol",
-			Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort},
+			Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort},
 		}
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 2048,
 		Reasoning: "high",
 	})
@@ -173,14 +173,14 @@ func TestTheReasoningSettingFollowsTheModelControl(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newServer(t, completedStream)
 			tr := newTransport(srv.URL, func(o *codex.Options) {
-				o.ModelInfo = poo.ModelInfo{
+				o.ModelInfo = core.ModelInfo{
 					ModelID:   "gpt-6.1-sol",
-					Reasoning: poo.ReasoningControl{Mode: poo.ReasoningEffort},
+					Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort},
 				}
 			})
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model:     "gpt-6.1-sol",
-				Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 				MaxTokens: 64,
 				Reasoning: c.setting,
 			})
@@ -207,20 +207,20 @@ func TestTheReasoningSettingFollowsTheModelControl(t *testing.T) {
 func TestATokenBudgetIsRefused(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo = poo.ModelInfo{
+		o.ModelInfo = core.ModelInfo{
 			ModelID:   "gpt-6.1-sol",
-			Reasoning: poo.ReasoningControl{Mode: poo.ReasoningBudget},
+			Reasoning: core.ReasoningControl{Mode: core.ReasoningBudget},
 		}
 	})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 		Reasoning: "2000",
 	})
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 		t.Fatalf("the request failed with %v, want an invalid-request failure", err)
 	}
 	if n := srv.count(); n != 0 {
@@ -233,13 +233,13 @@ func TestATokenBudgetIsRefused(t *testing.T) {
 func TestToolsAreOfferedInNameOrder(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
-	tools := []poo.ToolSpec{
+	tools := []core.ToolSpec{
 		{Name: "zebra", Description: "last", Schema: json.RawMessage(`{"type":"object","properties":{"a":{"type":"string"}}}`)},
 		{Name: "alpha", Description: "first"},
 	}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		Tools:     tools,
 		MaxTokens: 64,
 	})
@@ -267,12 +267,12 @@ func TestToolsAreOfferedInNameOrder(t *testing.T) {
 func TestAMidConversationSystemMessageIsADeveloperItem(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
-	history := []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "the prompt"),
-		poo.NewTextMessage(poo.RoleUser, "hi"),
-		poo.NewTextMessage(poo.RoleSystem, "a later instruction"),
+	history := []core.Message{
+		core.NewTextMessage(core.RoleSystem, "the prompt"),
+		core.NewTextMessage(core.RoleUser, "hi"),
+		core.NewTextMessage(core.RoleSystem, "a later instruction"),
 	}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		Messages:  history,
 		MaxTokens: 64,
@@ -311,9 +311,9 @@ func TestTheCredentialIsResolvedForEveryRequest(t *testing.T) {
 	})
 
 	for request := 0; request < 2; request++ {
-		reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+		reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 			Model:     "gpt-6.1-sol",
-			Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+			Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 			MaxTokens: 64,
 		})
 		if err != nil {
@@ -355,9 +355,9 @@ func TestTheAccountIsTheOneTheResolverNamed(t *testing.T) {
 		o.Credentials = credential(token, "acct-resolved")
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -378,26 +378,26 @@ func TestAnUnresolvableCredentialFailsBeforeTheRequest(t *testing.T) {
 	cases := []struct {
 		name        string
 		credentials func(context.Context) (codex.Credential, error)
-		wantKind    poo.ProviderKind
+		wantKind    core.ProviderKind
 	}{
 		{
 			name:        "no resolver",
 			credentials: nil,
-			wantKind:    poo.ProviderKindInvalidRequest,
+			wantKind:    core.ProviderKindInvalidRequest,
 		},
 		{
 			name: "the resolver fails",
 			credentials: func(context.Context) (codex.Credential, error) {
 				return codex.Credential{}, errors.New("the keychain is locked")
 			},
-			wantKind: poo.ProviderKindAuthFailed,
+			wantKind: core.ProviderKindAuthFailed,
 		},
 		{
 			name: "the token names no account",
 			credentials: func(context.Context) (codex.Credential, error) {
 				return codex.Credential{Token: "not-a-jwt"}, nil
 			},
-			wantKind: poo.ProviderKindAuthFailed,
+			wantKind: core.ProviderKindAuthFailed,
 		},
 	}
 	for _, c := range cases {
@@ -405,12 +405,12 @@ func TestAnUnresolvableCredentialFailsBeforeTheRequest(t *testing.T) {
 			srv := newServer(t, completedStream)
 			tr := newTransport(srv.URL, func(o *codex.Options) { o.Credentials = c.credentials })
 
-			_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model:     "gpt-6.1-sol",
-				Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 				MaxTokens: 64,
 			})
-			var perr *poo.ProviderError
+			var perr *core.ProviderError
 			if !errors.As(err, &perr) {
 				t.Fatalf("the request failed with %v, want a provider failure", err)
 			}
@@ -430,12 +430,12 @@ func TestAnUnresolvableCredentialFailsBeforeTheRequest(t *testing.T) {
 func TestAForkKeepsTheBodyApartFromTheAppendedItems(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) { o.SessionID = "s1" })
-	history := []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "the prompt"),
-		poo.NewTextMessage(poo.RoleUser, "hi"),
+	history := []core.Message{
+		core.NewTextMessage(core.RoleSystem, "the prompt"),
+		core.NewTextMessage(core.RoleUser, "hi"),
 	}
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		Messages:  history,
 		MaxTokens: 512,
@@ -446,11 +446,11 @@ func TestAForkKeepsTheBodyApartFromTheAppendedItems(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	forked, err := tr.Fork(context.Background(), rendered, []poo.Message{
-		{Role: poo.RoleAssistant, Content: []poo.ContentBlock{{Kind: poo.ContentText, Text: "an answer"}}},
-		poo.NewTextMessage(poo.RoleSystem, "a later instruction"),
-		poo.NewTextMessage(poo.RoleUser, "carry on"),
-	}, 99, poo.ForkOptions{})
+	forked, err := tr.Fork(context.Background(), rendered, []core.Message{
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{{Kind: core.ContentText, Text: "an answer"}}},
+		core.NewTextMessage(core.RoleSystem, "a later instruction"),
+		core.NewTextMessage(core.RoleUser, "carry on"),
+	}, 99, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -511,11 +511,11 @@ func TestAForkWithToolsForbidsTheirUse(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) { o.SessionID = "s1" })
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 512,
-		Tools:     []poo.ToolSpec{{Name: "echo", Description: "echo", Schema: []byte(`{"type":"object"}`)}},
+		Tools:     []core.ToolSpec{{Name: "echo", Description: "echo", Schema: []byte(`{"type":"object"}`)}},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -523,9 +523,9 @@ func TestAForkWithToolsForbidsTheirUse(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	forked, err := tr.Fork(context.Background(), rendered, []poo.Message{
-		poo.NewTextMessage(poo.RoleUser, "carry on"),
-	}, 99, poo.ForkOptions{})
+	forked, err := tr.Fork(context.Background(), rendered, []core.Message{
+		core.NewTextMessage(core.RoleUser, "carry on"),
+	}, 99, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -545,9 +545,9 @@ func TestAForkKeepsTheSessionsCacheKey(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	tr := newTransport(srv.URL)
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 		SessionID: "s-request",
 	})
@@ -557,7 +557,7 @@ func TestAForkKeepsTheSessionsCacheKey(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	fork, err := tr.Fork(context.Background(), rendered, []poo.Message{poo.NewTextMessage(poo.RoleUser, "more")}, 0, poo.ForkOptions{})
+	fork, err := tr.Fork(context.Background(), rendered, []core.Message{core.NewTextMessage(core.RoleUser, "more")}, 0, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -572,15 +572,15 @@ func TestAForkKeepsTheSessionsCacheKey(t *testing.T) {
 // TestAForkOfAnotherAPIIsRefused covers the snapshot a fork cannot use.
 func TestAForkOfAnotherAPIIsRefused(t *testing.T) {
 	tr := newTransport("http://127.0.0.1:1", func(o *codex.Options) { o.Credentials = credential("t", "a") })
-	_, err := tr.Fork(context.Background(), poo.Rendered{
-		API:  poo.APIChatCompletions,
+	_, err := tr.Fork(context.Background(), core.Rendered{
+		API:  core.APIChatCompletions,
 		Body: []byte(`{"input":[]}`),
-	}, nil, 16, poo.ForkOptions{})
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+	}, nil, 16, core.ForkOptions{})
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 		t.Fatalf("the fork failed with %v, want an invalid-request failure", err)
 	}
-	if !strings.Contains(perr.Message, string(poo.APIChatCompletions)) {
+	if !strings.Contains(perr.Message, string(core.APIChatCompletions)) {
 		t.Errorf("the failure is %q, want it to name the API the snapshot belongs to", perr.Message)
 	}
 }
@@ -588,9 +588,9 @@ func TestAForkOfAnotherAPIIsRefused(t *testing.T) {
 // TestASnapshotWithoutABodyIsRefused covers the empty snapshot.
 func TestASnapshotWithoutABodyIsRefused(t *testing.T) {
 	tr := newTransport("http://127.0.0.1:1", func(o *codex.Options) { o.Credentials = credential("t", "a") })
-	_, err := tr.Fork(context.Background(), poo.Rendered{API: poo.APIResponses}, nil, 16, poo.ForkOptions{})
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+	_, err := tr.Fork(context.Background(), core.Rendered{API: core.APIResponses}, nil, 16, core.ForkOptions{})
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 		t.Fatalf("the fork failed with %v, want an invalid-request failure", err)
 	}
 }
@@ -606,16 +606,16 @@ func TestAnEndpointThatAnswersWithJSONIsAFailure(t *testing.T) {
 	defer srv.Close()
 
 	tr := newTransport(srv.URL)
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the request failed with %v, want a provider failure", err)
 	}
-	if perr.Kind != poo.ProviderKindUsageLimit {
+	if perr.Kind != core.ProviderKindUsageLimit {
 		t.Errorf("the failure is %q, want a usage limit", perr.Kind)
 	}
 }
@@ -639,15 +639,15 @@ func TestTheToolsModeTheEndpointCannotServeIsRefused(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newServer(t, completedStream)
 			tr := newTransport(srv.URL, func(o *codex.Options) { o.ToolsMode = c.mode })
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model:     "gpt-6.1-sol",
-				Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-				Tools:     []poo.ToolSpec{{Name: "echo"}},
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+				Tools:     []core.ToolSpec{{Name: "echo"}},
 				MaxTokens: 64,
 			})
 			if c.refused {
-				var perr *poo.ProviderError
-				if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+				var perr *core.ProviderError
+				if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 					t.Fatalf("the request failed with %v, want an invalid-request failure", err)
 				}
 				if n := srv.count(); n != 0 {
@@ -680,9 +680,9 @@ func TestTheCallerHeadersReachTheRequest(t *testing.T) {
 		o.Headers = map[string]string{"X-Test": "1"}
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -722,16 +722,16 @@ func TestTheRequestOmitsTheLimitAndSamplingTheEndpointRefuses(t *testing.T) {
 	temperature := 0.25
 	topP := 0.9
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo = poo.ModelInfo{
+		o.ModelInfo = core.ModelInfo{
 			ModelID:     "gpt-6.1-sol",
-			Temperature: poo.TempFree,
-			Sampling:    poo.Sampling{Temperature: &temperature, TopP: &topP},
+			Temperature: core.TempFree,
+			Sampling:    core.Sampling{Temperature: &temperature, TopP: &topP},
 		}
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 4096,
 	})
 	if err != nil {
@@ -766,19 +766,19 @@ func TestAnErrorBodyWithLeadingWhitespaceIsAFailure(t *testing.T) {
 
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 	})
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the request failed with %v, want the provider's own failure", err)
 	}
 	if perr.Code != "unsupported_parameter" {
 		t.Errorf("the failure's code is %q, want the code the endpoint sent", perr.Code)
 	}
-	if perr.Kind != poo.ProviderKindInvalidRequest {
+	if perr.Kind != core.ProviderKindInvalidRequest {
 		t.Errorf("the failure is %q, want a rejected request", perr.Kind)
 	}
 	if requests != 1 {
@@ -795,9 +795,9 @@ func TestALongSessionIdentifierIsClamped(t *testing.T) {
 	want := strings.Repeat("s", 60) + strings.Repeat("é", 4)
 	tr := newTransport(srv.URL, func(o *codex.Options) { o.SessionID = long })
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -824,13 +824,13 @@ func TestALongSessionIdentifierIsClamped(t *testing.T) {
 func TestAForkCarriesAnAppendedAttachmentTheSnapshotRead(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	tr := newTransport(srv.URL)
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "gpt-6.1-sol",
-		ModelInfo: poo.ModelInfo{
+		ModelInfo: core.ModelInfo{
 			ModelID: "gpt-6.1-sol",
-			Inputs:  []poo.Modality{poo.ModalityText, poo.ModalityImage},
+			Inputs:  []core.Modality{core.ModalityText, core.ModalityImage},
 		},
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -839,10 +839,10 @@ func TestAForkCarriesAnAppendedAttachmentTheSnapshotRead(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	image := poo.Message{Role: poo.RoleUser, Content: []poo.ContentBlock{
-		{Kind: poo.ContentImage, MediaType: "image/png", Data: []byte("PNG")},
+	image := core.Message{Role: core.RoleUser, Content: []core.ContentBlock{
+		{Kind: core.ContentImage, MediaType: "image/png", Data: []byte("PNG")},
 	}}
-	forked, err := tr.Fork(context.Background(), rendered, []poo.Message{image}, 64, poo.ForkOptions{})
+	forked, err := tr.Fork(context.Background(), rendered, []core.Message{image}, 64, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -900,16 +900,16 @@ func TestARedirectIsRefused(t *testing.T) {
 					o.HTTPClient = c.client
 				}
 			})
-			_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model:     "gpt-6.1-sol",
-				Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "a secret to keep")},
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "a secret to keep")},
 				MaxTokens: 64,
 			})
-			var perr *poo.ProviderError
+			var perr *core.ProviderError
 			if !errors.As(err, &perr) {
 				t.Fatalf("the request failed with %v, want the redirect refused", err)
 			}
-			if perr.Kind != poo.ProviderKindInvalidRequest {
+			if perr.Kind != core.ProviderKindInvalidRequest {
 				t.Errorf("the failure is %q, want a refused request", perr.Kind)
 			}
 			if !strings.Contains(perr.Message, "redirect") {
@@ -935,24 +935,24 @@ func TestATransientCredentialFailureIsRetried(t *testing.T) {
 	srv := newServer(t, completedStream)
 	asked := 0
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
 		o.Credentials = func(context.Context) (codex.Credential, error) {
 			asked++
 			if asked == 1 {
-				return codex.Credential{}, &poo.ProviderError{
-					Kind:    poo.ProviderKindNetwork,
+				return codex.Credential{}, &core.ProviderError{
+					Kind:    core.ProviderKindNetwork,
 					Message: "the token store timed out",
 				}
 			}
 			return codex.Credential{Token: "t", AccountID: "a"}, nil
 		}
 	})
-	var reported []poo.Attempt
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	var reported []core.Attempt
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
-		OnAttempt: func(a poo.Attempt) { reported = append(reported, a) },
+		OnAttempt: func(a core.Attempt) { reported = append(reported, a) },
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -969,8 +969,8 @@ func TestATransientCredentialFailureIsRetried(t *testing.T) {
 	if len(reported) != 1 || !reported[0].Retried {
 		t.Fatalf("the request reported %v, want the failed credential attempt", reported)
 	}
-	var perr *poo.ProviderError
-	if !errors.As(reported[0].Err, &perr) || perr.Kind != poo.ProviderKindNetwork {
+	var perr *core.ProviderError
+	if !errors.As(reported[0].Err, &perr) || perr.Kind != core.ProviderKindNetwork {
 		t.Errorf("the attempt failed with %v, want the transient failure the resolver named", reported[0].Err)
 	}
 }
@@ -985,9 +985,9 @@ func TestACredentialResolutionThatTheRunEndedIsTheRuns(t *testing.T) {
 			return codex.Credential{}, fmt.Errorf("reading the token: %w", context.Canceled)
 		}
 	})
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -1004,21 +1004,21 @@ func TestACredentialResolutionThatTheRunEndedIsTheRuns(t *testing.T) {
 func TestACredentialDeadlineIsATransientFailure(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 1, BackoffMS: []int{1, 1}}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 1, BackoffMS: []int{1, 1}}
 		o.Credentials = func(context.Context) (codex.Credential, error) {
 			return codex.Credential{}, fmt.Errorf("refreshing the token: %w", context.DeadlineExceeded)
 		}
 	})
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the request failed with %v, want a transient provider failure", err)
 	}
-	if perr.Kind != poo.ProviderKindNetwork {
+	if perr.Kind != core.ProviderKindNetwork {
 		t.Errorf("the failure is %q, want a network failure", perr.Kind)
 	}
 	if !perr.Retryable() {
@@ -1035,7 +1035,7 @@ func TestACredentialResolutionCutByTheTransportTimeoutIsRetried(t *testing.T) {
 	asked := 0
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = 50 * time.Millisecond
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
 		o.Credentials = func(ctx context.Context) (codex.Credential, error) {
 			asked++
 			if asked == 1 {
@@ -1046,12 +1046,12 @@ func TestACredentialResolutionCutByTheTransportTimeoutIsRetried(t *testing.T) {
 			return codex.Credential{Token: "t", AccountID: "a"}, nil
 		}
 	})
-	var reported []poo.Attempt
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	var reported []core.Attempt
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
-		OnAttempt: func(a poo.Attempt) { reported = append(reported, a) },
+		OnAttempt: func(a core.Attempt) { reported = append(reported, a) },
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -1068,8 +1068,8 @@ func TestACredentialResolutionCutByTheTransportTimeoutIsRetried(t *testing.T) {
 	if len(reported) != 1 || !reported[0].Retried {
 		t.Fatalf("the request reported %v, want the failed attempt and its retry", reported)
 	}
-	var perr *poo.ProviderError
-	if !errors.As(reported[0].Err, &perr) || perr.Kind != poo.ProviderKindNetwork {
+	var perr *core.ProviderError
+	if !errors.As(reported[0].Err, &perr) || perr.Kind != core.ProviderKindNetwork {
 		t.Errorf("the attempt failed with %v, want the transient failure the transport's bound causes", reported[0].Err)
 	}
 	if errors.Is(reported[0].Err, context.Canceled) || errors.Is(reported[0].Err, context.DeadlineExceeded) {
@@ -1087,7 +1087,7 @@ func TestACancelledRunDuringCredentialResolutionIsTheRuns(t *testing.T) {
 	defer cancel()
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = time.Second
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 		o.Credentials = func(resolveCtx context.Context) (codex.Credential, error) {
 			asked++
 			cancel()
@@ -1095,9 +1095,9 @@ func TestACancelledRunDuringCredentialResolutionIsTheRuns(t *testing.T) {
 			return codex.Credential{}, fmt.Errorf("reading the token: %w", resolveCtx.Err())
 		}
 	})
-	_, _, err := tr.Stream(ctx, poo.ChatRequest{
+	_, _, err := tr.Stream(ctx, core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if !errors.Is(err, context.Canceled) {
@@ -1121,30 +1121,30 @@ func TestATerminalCredentialFailureIsNotRetried(t *testing.T) {
 	asked := 0
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = 10 * time.Millisecond
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 		o.Credentials = func(ctx context.Context) (codex.Credential, error) {
 			asked++
 			<-ctx.Done()
 			// The failure an adapter maps the store's spent refresh onto: the
 			// token was traded and not stored, so a retry spends it again.
-			return codex.Credential{}, &poo.ProviderError{
-				Kind:    poo.ProviderKindAuthFailed,
+			return codex.Credential{}, &core.ProviderError{
+				Kind:    core.ProviderKindAuthFailed,
 				Message: "auth: the refreshed token was not stored",
 			}
 		}
 	})
-	var reported []poo.Attempt
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	var reported []core.Attempt
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
-		OnAttempt: func(a poo.Attempt) { reported = append(reported, a) },
+		OnAttempt: func(a core.Attempt) { reported = append(reported, a) },
 	})
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the request failed with %v, want the failure the resolver named", err)
 	}
-	if perr.Kind != poo.ProviderKindAuthFailed {
+	if perr.Kind != core.ProviderKindAuthFailed {
 		t.Errorf("the failure is %q, want the auth failure the resolver named", perr.Kind)
 	}
 	if asked != 1 {
@@ -1164,42 +1164,42 @@ func TestATerminalCredentialFailureIsNotRetried(t *testing.T) {
 // the picture gets the parts, and a model that does not is told there is one
 // instead of being sent bytes it cannot read.
 func TestAToolResultCarriesItsAttachmentInsideTheOutput(t *testing.T) {
-	image := poo.ContentBlock{Kind: poo.ContentImage, MediaType: "image/png", Data: []byte("png")}
-	history := func(result poo.ContentBlock) []poo.Message {
-		return []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "look at the build"),
-			{Role: poo.RoleAssistant, Content: []poo.ContentBlock{
-				{Kind: poo.ContentToolCall, ToolCallID: "call_1", Name: "screenshot"},
+	image := core.ContentBlock{Kind: core.ContentImage, MediaType: "image/png", Data: []byte("png")}
+	history := func(result core.ContentBlock) []core.Message {
+		return []core.Message{
+			core.NewTextMessage(core.RoleUser, "look at the build"),
+			{Role: core.RoleAssistant, Content: []core.ContentBlock{
+				{Kind: core.ContentToolCall, ToolCallID: "call_1", Name: "screenshot"},
 			}},
-			{Role: poo.RoleTool, Content: []poo.ContentBlock{result, image}},
+			{Role: core.RoleTool, Content: []core.ContentBlock{result, image}},
 		}
 	}
-	withText := poo.ContentBlock{Kind: poo.ContentToolResult, ToolCallID: "call_1", Text: "the screenshot"}
-	noText := poo.ContentBlock{Kind: poo.ContentToolResult, ToolCallID: "call_1"}
+	withText := core.ContentBlock{Kind: core.ContentToolResult, ToolCallID: "call_1", Text: "the screenshot"}
+	noText := core.ContentBlock{Kind: core.ContentToolResult, ToolCallID: "call_1"}
 
 	cases := []struct {
 		name    string
-		reads   []poo.Modality
-		history []poo.Message
+		reads   []core.Modality
+		history []core.Message
 		want    string
 		absent  string
 	}{
 		{
 			name:    "a model that reads images",
-			reads:   []poo.Modality{poo.ModalityText, poo.ModalityImage},
+			reads:   []core.Modality{core.ModalityText, core.ModalityImage},
 			history: history(withText),
 			want:    `"type":"input_image"`,
 		},
 		{
 			name:    "a model that reads no image keeps the text",
-			reads:   []poo.Modality{poo.ModalityText},
+			reads:   []core.Modality{core.ModalityText},
 			history: history(withText),
 			want:    `"output":"the screenshot"`,
 			absent:  `"type":"input_image"`,
 		},
 		{
 			name:    "a model that reads no image and has no text",
-			reads:   []poo.Modality{poo.ModalityText},
+			reads:   []core.Modality{core.ModalityText},
 			history: history(noText),
 			want:    "(see attached attachment)",
 			absent:  `"type":"input_image"`,
@@ -1209,9 +1209,9 @@ func TestAToolResultCarriesItsAttachmentInsideTheOutput(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newServer(t, completedStream)
 			tr := newTransport(srv.URL, func(o *codex.Options) {
-				o.ModelInfo = poo.ModelInfo{ModelID: "gpt-6.1-sol", Inputs: c.reads}
+				o.ModelInfo = core.ModelInfo{ModelID: "gpt-6.1-sol", Inputs: c.reads}
 			})
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model:     "gpt-6.1-sol",
 				Messages:  c.history,
 				MaxTokens: 64,
@@ -1241,15 +1241,15 @@ func TestAToolResultCarriesItsAttachmentInsideTheOutput(t *testing.T) {
 // be invisible without the transport's reporter hearing it.
 func TestAForkReportsItsAttempts(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
-	var attempts []poo.Attempt
+	var attempts []core.Attempt
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
-		o.OnAttempt = func(a poo.Attempt) { attempts = append(attempts, a) }
+		o.ModelInfo.Retry = &core.Retry{Attempts: 2, BackoffMS: []int{1, 1}}
+		o.OnAttempt = func(a core.Attempt) { attempts = append(attempts, a) }
 	})
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -1260,7 +1260,7 @@ func TestAForkReportsItsAttempts(t *testing.T) {
 
 	// The fork's first attempt fails a status the retry policy repeats.
 	srv.failRequest(1, http.StatusInternalServerError)
-	fork, err := tr.Fork(context.Background(), rendered, []poo.Message{poo.NewTextMessage(poo.RoleUser, "more")}, 0, poo.ForkOptions{})
+	fork, err := tr.Fork(context.Background(), rendered, []core.Message{core.NewTextMessage(core.RoleUser, "more")}, 0, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -1283,9 +1283,9 @@ func TestAForkReportsItsAttempts(t *testing.T) {
 func TestAForkThatAppendsASystemMessageFirst(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	tr := newTransport(srv.URL)
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleSystem, "the prompt"), poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleSystem, "the prompt"), core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -1294,10 +1294,10 @@ func TestAForkThatAppendsASystemMessageFirst(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	fork, err := tr.Fork(context.Background(), rendered, []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "stay in the repository"),
-		poo.NewTextMessage(poo.RoleUser, "more"),
-	}, 0, poo.ForkOptions{})
+	fork, err := tr.Fork(context.Background(), rendered, []core.Message{
+		core.NewTextMessage(core.RoleSystem, "stay in the repository"),
+		core.NewTextMessage(core.RoleUser, "more"),
+	}, 0, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -1323,27 +1323,27 @@ func TestAForkThatAppendsASystemMessageFirst(t *testing.T) {
 func TestAnAudioAttachmentReachesTheRequest(t *testing.T) {
 	cases := []struct {
 		name       string
-		reads      []poo.Modality
+		reads      []core.Modality
 		mediaType  string
 		wantPart   bool
 		wantFormat string
 	}{
 		{
 			name:       "a model that reads audio",
-			reads:      []poo.Modality{poo.ModalityText, poo.ModalityAudio},
+			reads:      []core.Modality{core.ModalityText, core.ModalityAudio},
 			mediaType:  "audio/wav",
 			wantPart:   true,
 			wantFormat: "wav",
 		},
 		{
 			name:      "a model that reads no audio",
-			reads:     []poo.Modality{poo.ModalityText},
+			reads:     []core.Modality{core.ModalityText},
 			mediaType: "audio/wav",
 			wantPart:  false,
 		},
 		{
 			name:      "a format the API has no name for",
-			reads:     []poo.Modality{poo.ModalityText, poo.ModalityAudio},
+			reads:     []core.Modality{core.ModalityText, core.ModalityAudio},
 			mediaType: "audio/ogg",
 			wantPart:  false,
 		},
@@ -1352,13 +1352,13 @@ func TestAnAudioAttachmentReachesTheRequest(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newServer(t, completedStream)
 			tr := newTransport(srv.URL, func(o *codex.Options) {
-				o.ModelInfo = poo.ModelInfo{ModelID: "gpt-6.1-sol", Inputs: c.reads}
+				o.ModelInfo = core.ModelInfo{ModelID: "gpt-6.1-sol", Inputs: c.reads}
 			})
-			audio := poo.ContentBlock{Kind: poo.ContentAudio, MediaType: c.mediaType, Data: []byte("sound")}
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			audio := core.ContentBlock{Kind: core.ContentAudio, MediaType: c.mediaType, Data: []byte("sound")}
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model: "gpt-6.1-sol",
-				Messages: []poo.Message{{Role: poo.RoleUser, Content: []poo.ContentBlock{
-					{Kind: poo.ContentText, Text: "listen"},
+				Messages: []core.Message{{Role: core.RoleUser, Content: []core.ContentBlock{
+					{Kind: core.ContentText, Text: "listen"},
 					audio,
 				}}},
 				MaxTokens: 64,

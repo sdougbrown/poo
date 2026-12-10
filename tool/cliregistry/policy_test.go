@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -32,7 +32,7 @@ func TestCallCLIGoesThroughThePolicy(t *testing.T) {
 			catalog := fixtureCatalog(t)
 			marker := markerPath(t)
 			policy, err := perm.New(perm.Options{
-				Rules: []perm.Rule{{Class: poo.ClassSideEffecting, Action: tt.rule}},
+				Rules: []perm.Rule{{Class: core.ClassSideEffecting, Action: tt.rule}},
 			})
 			if err != nil {
 				t.Fatalf("building the policy: %v", err)
@@ -44,14 +44,14 @@ func TestCallCLIGoesThroughThePolicy(t *testing.T) {
 				}}},
 				pootest.Turn{Text: "done"},
 			)
-			session, err := poo.New(poo.Options{
+			session, err := core.New(core.Options{
 				Transport: transport,
-				Tools:     map[string]poo.Tool{cliregistry.CallToolName: cliregistry.NewCall(catalog)},
+				Tools:     map[string]core.Tool{cliregistry.CallToolName: cliregistry.NewCall(catalog)},
 				ToolOrder: []string{cliregistry.CallToolName},
 				Sink:      pootest.NewSink(),
 				SessionID: "s1",
-				Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-			}, poo.WithPolicy(policy))
+				Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+			}, core.WithPolicy(policy))
 			if err != nil {
 				t.Fatalf("building the session: %v", err)
 			}
@@ -95,7 +95,7 @@ func lastToolResult(t *testing.T, transport *pootest.Transport) string {
 	var out string
 	for _, message := range requests[len(requests)-1].Messages {
 		for _, block := range message.Content {
-			if block.Kind == poo.ContentToolResult {
+			if block.Kind == core.ContentToolResult {
 				out = block.Text
 			}
 		}

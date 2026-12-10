@@ -24,9 +24,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/caps"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Defaults for the grep tool.
@@ -67,8 +67,8 @@ type Tool struct {
 func New() *Tool { return &Tool{} }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "grep",
 		Description: "Search the files of a tree for a regular expression.",
 		Schema: json.RawMessage(`{
@@ -81,7 +81,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["pattern"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassReadOnly,
+		Class:      core.ClassReadOnly,
 		PrimaryArg: "pattern",
 	}
 }
@@ -137,11 +137,11 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 //
 // The pattern is compiled here, so an invalid regular expression is a
 // validation failure and not a failure of the search.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("grep: %v", err)
+			return nil, core.InvalidArgsf("grep: %v", err)
 		}
 	}
 	mode := a.Mode
@@ -151,25 +151,25 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	switch mode {
 	case ModeContent, ModeFilesWithMatches, ModeCount:
 	default:
-		return nil, poo.InvalidArgsf("grep: mode must be %s, %s or %s, not %q",
+		return nil, core.InvalidArgsf("grep: mode must be %s, %s or %s, not %q",
 			ModeContent, ModeFilesWithMatches, ModeCount, a.Mode)
 	}
 	// An empty pattern lists the files, which is the one thing the
 	// files mode does with it.
 	if a.Pattern == "" && mode != ModeFilesWithMatches {
-		return nil, poo.InvalidArgsf("grep: pattern must not be empty in the %s mode", mode)
+		return nil, core.InvalidArgsf("grep: pattern must not be empty in the %s mode", mode)
 	}
 	var re *regexp.Regexp
 	if a.Pattern != "" {
 		compiled, err := regexp.Compile(a.Pattern)
 		if err != nil {
-			return nil, poo.InvalidArgsf("grep: %v", err)
+			return nil, core.InvalidArgsf("grep: %v", err)
 		}
 		re = compiled
 	}
 	if a.Glob != "" {
 		if _, err := path.Match(a.Glob, ""); err != nil {
-			return nil, poo.InvalidArgsf("grep: the glob %q is malformed: %v", a.Glob, err)
+			return nil, core.InvalidArgsf("grep: the glob %q is malformed: %v", a.Glob, err)
 		}
 	}
 	root := a.Path
@@ -185,7 +185,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
-		return nil, poo.InvalidArgsf("grep: %v", err)
+		return nil, core.InvalidArgsf("grep: %v", err)
 	}
 	// The root is resolved once, so a symlinked root is the directory
 	// it points at and the git and walk paths see the same files.
@@ -193,7 +193,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if env.RestrictGrep && env.WorkingDir != "" {
 		workingDir := protect.Resolve(env.WorkingDir)
 		if !protect.Within(workingDir, resolved) {
-			return nil, poo.InvalidArgsf("grep: path is outside the working directory: %s", a.Path)
+			return nil, core.InvalidArgsf("grep: path is outside the working directory: %s", a.Path)
 		}
 	}
 	return &prepared{
@@ -208,23 +208,23 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 // Call runs the search.
 //
 // The context is honoured: a cancelled run stops paying for the search.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("grep: prepared value is not a grep call")
+		return core.ToolResult{}, errors.New("grep: prepared value is not a grep call")
 	}
 
 	protected, err := protect.Compile(env.ProtectedPaths)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
 
 	files, err := selectFiles(p.root)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 	}
 
 	maxMatches := t.MaxMatches
@@ -242,7 +242,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	s := &search{mode: p.mode, max: maxMatches}
 	for _, rel := range files {
 		if err := ctx.Err(); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 		}
 		abs := filepath.Join(p.root, filepath.FromSlash(rel))
 		// The glob filter narrows the search before anything is read.
@@ -274,13 +274,13 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		}
 		matched, err := s.scan(ctx, abs, rel, p.pattern)
 		if err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("grep: %v", err), IsError: true}, nil
 		}
 		if matched {
 			s.files++
 		}
 	}
-	return poo.ToolResult{Text: s.render(cap)}, nil
+	return core.ToolResult{Text: s.render(cap)}, nil
 }
 
 // search holds what a search found.

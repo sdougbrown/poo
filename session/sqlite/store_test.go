@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -84,18 +84,18 @@ func newTestStoreAt(t *testing.T, path string) *Store {
 }
 
 // createdRecord returns the header of a session.
-func createdRecord(id string) *poo.SessionCreatedRecord {
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{
-			Format:       poo.FormatVersion,
+func createdRecord(id string) *core.SessionCreatedRecord {
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:       core.FormatVersion,
 			SessionID:    id,
 			Mode:         string(session.ModeLogged),
 			CreatedAt:    "2026-10-20T00:00:00Z",
 			WorkingDir:   "/tmp",
-			Tools:        []poo.ToolInfo{{Name: "bash", Class: poo.ClassSideEffecting}, {Name: "read", Class: poo.ClassReadOnly}},
-			Build:        poo.BuildInfo{Name: "poo", Version: "0.1.0"},
-			Model:        poo.SessionModel{ModelID: "m"},
+			Tools:        []core.ToolInfo{{Name: "bash", Class: core.ClassSideEffecting}, {Name: "read", Class: core.ClassReadOnly}},
+			Build:        core.BuildInfo{Name: "poo", Version: "0.1.0"},
+			Model:        core.SessionModel{ModelID: "m"},
 			ContextLimit: 32768,
 			ToolsMode:    "native",
 		},
@@ -103,9 +103,9 @@ func createdRecord(id string) *poo.SessionCreatedRecord {
 }
 
 // runStarted returns a run's first record.
-func runStarted(runID string) *poo.RunStartedRecord {
-	return &poo.RunStartedRecord{
-		RecordMeta: poo.NewRecordMeta("run.started"),
+func runStarted(runID string) *core.RunStartedRecord {
+	return &core.RunStartedRecord{
+		RecordMeta: core.NewRecordMeta("run.started"),
 		RunID:      runID,
 		StartedAt:  "2026-10-20T00:00:00Z",
 		ModelID:    "m",
@@ -114,9 +114,9 @@ func runStarted(runID string) *poo.RunStartedRecord {
 }
 
 // toolCall returns a tool call's record.
-func toolCall(runID string, turn int, handle, tool string) *poo.ToolCallRecord {
-	return &poo.ToolCallRecord{
-		RecordMeta: poo.NewRecordMeta("tool.call"),
+func toolCall(runID string, turn int, handle, tool string) *core.ToolCallRecord {
+	return &core.ToolCallRecord{
+		RecordMeta: core.NewRecordMeta("tool.call"),
 		RunID:      runID,
 		Turn:       turn,
 		Handle:     handle,
@@ -126,9 +126,9 @@ func toolCall(runID string, turn int, handle, tool string) *poo.ToolCallRecord {
 }
 
 // toolResult returns a tool result's record.
-func toolResult(runID string, turn int, handle, tool string, outcome poo.Outcome) *poo.ToolResultRecord {
-	return &poo.ToolResultRecord{
-		RecordMeta: poo.NewRecordMeta("tool.result"),
+func toolResult(runID string, turn int, handle, tool string, outcome core.Outcome) *core.ToolResultRecord {
+	return &core.ToolResultRecord{
+		RecordMeta: core.NewRecordMeta("tool.result"),
 		RunID:      runID,
 		Turn:       turn,
 		Handle:     handle,
@@ -139,18 +139,18 @@ func toolResult(runID string, turn int, handle, tool string, outcome poo.Outcome
 }
 
 // runSettled returns a run's settle record.
-func runSettled(runID string) *poo.RunSettledRecord {
-	return &poo.RunSettledRecord{
-		RecordMeta: poo.NewRecordMeta("run.settled"),
+func runSettled(runID string) *core.RunSettledRecord {
+	return &core.RunSettledRecord{
+		RecordMeta: core.NewRecordMeta("run.settled"),
 		RunID:      runID,
-		Reason:     poo.ReasonEndTurn,
-		Detail:     poo.SettleDetail{Source: "model"},
+		Reason:     core.ReasonEndTurn,
+		Detail:     core.SettleDetail{Source: "model"},
 		SettledAt:  "2026-10-20T00:00:02Z",
 	}
 }
 
 // recordNames returns the names of some records, in order.
-func recordNames(recs []poo.Record) []string {
+func recordNames(recs []core.Record) []string {
 	out := make([]string, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, rec.Meta().Record)
@@ -178,7 +178,7 @@ func TestASessionRoundTripsThroughTheStore(t *testing.T) {
 	if err := store.Append(ctx, toolCall("r1", 1, "r1", "bash")); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
-	if err := store.Append(ctx, toolResult("r1", 1, "r1", "bash", poo.OutcomeOK)); err != nil {
+	if err := store.Append(ctx, toolResult("r1", 1, "r1", "bash", core.OutcomeOK)); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
 	if err := store.Append(ctx, runSettled("r1")); err != nil {
@@ -302,7 +302,7 @@ func TestARunBoundaryAndASideEffectingResultAreSynced(t *testing.T) {
 	}
 
 	// A read-only tool's result is not synced on its own.
-	if err := store.Append(ctx, toolResult("r1", 1, "r1", "read", poo.OutcomeOK)); err != nil {
+	if err := store.Append(ctx, toolResult("r1", 1, "r1", "read", core.OutcomeOK)); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
 	if store.open.syncs != before+1 {
@@ -310,7 +310,7 @@ func TestARunBoundaryAndASideEffectingResultAreSynced(t *testing.T) {
 	}
 
 	// A side-effecting tool's result is.
-	if err := store.Append(ctx, toolResult("r1", 1, "r2", "bash", poo.OutcomeOK)); err != nil {
+	if err := store.Append(ctx, toolResult("r1", 1, "r2", "bash", core.OutcomeOK)); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
 	if store.open.syncs != before+2 {
@@ -330,8 +330,8 @@ func TestAToolStartAndAResumptionAreSynced(t *testing.T) {
 	}
 	before := store.open.syncs
 
-	if err := store.Append(ctx, &poo.ToolStartedRecord{
-		RecordMeta: poo.NewRecordMeta("tool.started"),
+	if err := store.Append(ctx, &core.ToolStartedRecord{
+		RecordMeta: core.NewRecordMeta("tool.started"),
 		RunID:      "r1",
 		Turn:       1,
 		Handle:     "r1",
@@ -344,11 +344,11 @@ func TestAToolStartAndAResumptionAreSynced(t *testing.T) {
 		t.Errorf("the call's start was synced %d times, want one", store.open.syncs-before)
 	}
 
-	if err := store.Append(ctx, &poo.RunResumedRecord{
-		RecordMeta:        poo.NewRecordMeta("run.resumed"),
+	if err := store.Append(ctx, &core.RunResumedRecord{
+		RecordMeta:        core.NewRecordMeta("run.resumed"),
 		RunID:             "r1",
 		ResumptionAttempt: 1,
-		FromPhase:         poo.StateExecuting,
+		FromPhase:         core.StateExecuting,
 		Turn:              1,
 	}); err != nil {
 		t.Fatalf("appending: %v", err)

@@ -6,16 +6,16 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
 // manifestFeeds returns the build's feeds without the core's timer, so a
 // test about a manifest's feed reads the manifest's feed alone.
-func manifestFeeds(feeds []poo.FeedSpec) []poo.FeedSpec {
-	return slices.DeleteFunc(slices.Clone(feeds), func(spec poo.FeedSpec) bool {
-		return spec.Name == poo.TimerFeedName
+func manifestFeeds(feeds []core.FeedSpec) []core.FeedSpec {
+	return slices.DeleteFunc(slices.Clone(feeds), func(spec core.FeedSpec) bool {
+		return spec.Name == core.TimerFeedName
 	})
 }
 
@@ -33,16 +33,16 @@ func TestTheBuildOffersTheCoreTimer(t *testing.T) {
 	}
 	defer runtime.Store.Close()
 
-	var timer *poo.FeedSpec
+	var timer *core.FeedSpec
 	for i := range runtime.Options.Feeds {
-		if runtime.Options.Feeds[i].Name == poo.TimerFeedName {
+		if runtime.Options.Feeds[i].Name == core.TimerFeedName {
 			timer = &runtime.Options.Feeds[i]
 		}
 	}
 	if timer == nil {
 		t.Fatalf("the build's feeds are %+v, want the core's timer", runtime.Options.Feeds)
 	}
-	if !timer.Optional || timer.OnIdle != poo.OnIdleWake || timer.MaxPending != 1 {
+	if !timer.Optional || timer.OnIdle != core.OnIdleWake || timer.MaxPending != 1 {
 		t.Errorf("the timer is %+v, want an optional waking feed with one pending input", *timer)
 	}
 	if len(timer.Scope) != 1 || timer.Scope[0].Name != "schedule" {
@@ -55,7 +55,7 @@ func TestTheBuildOffersTheCoreTimer(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
 		if !offered[name] {
 			t.Errorf("the profile offers no %q for the timer", name)
 		}
@@ -66,7 +66,7 @@ func TestTheBuildOffersTheCoreTimer(t *testing.T) {
 // origin has to mean one feed, so a manifest cannot define the core's
 // timer.
 func TestAManifestFeedCannotUseTheTimerName(t *testing.T) {
-	manifest := feedRunManifest(t, poo.TimerFeedName, "chat", "The fixture's timer.", nil)
+	manifest := feedRunManifest(t, core.TimerFeedName, "chat", "The fixture's timer.", nil)
 	settings, err := config.Parse([]byte(theFeedsSettings(manifest)), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
@@ -85,7 +85,7 @@ func TestAManifestFeedCannotUseTheTimerName(t *testing.T) {
 // origin cannot mean two feeds.
 func TestAMCPFeedCannotUseTheTimerName(t *testing.T) {
 	resourceFeeds := map[string]any{"servers": map[string]any{"avenor": map[string]any{"feeds": map[string]any{
-		poo.TimerFeedName: map[string]any{"resource": "avenor://timer"},
+		core.TimerFeedName: map[string]any{"resource": "avenor://timer"},
 	}}}}
 	path := mcpManifest(t, map[string]any{"avenor": stdioServer()}, resourceFeeds)
 	document := theMCPSettings(path) + "profiles:\n  watcher:\n    base: base\n    mcp_servers: [avenor]\nprofile: watcher\n"
@@ -107,7 +107,7 @@ func TestAMCPFeedCannotUseTheTimerName(t *testing.T) {
 	if failure.Code != config.CodeInvalid || failure.Field != "mcp.paths" {
 		t.Errorf("the failure is %q at %q, want %q at mcp.paths", failure.Code, failure.Field, config.CodeInvalid)
 	}
-	for _, want := range []string{poo.TimerFeedName, "avenor"} {
+	for _, want := range []string{core.TimerFeedName, "avenor"} {
 		if !strings.Contains(failure.Message, want) {
 			t.Errorf("the failure is %q, want it to name %q", failure.Message, want)
 		}
@@ -128,7 +128,7 @@ func TestTheSessionPromptNamesTheTimer(t *testing.T) {
 	}
 	defer runtime.Store.Close()
 	runtime.Options.Transport = pootest.NewTransport()
-	session, err := poo.New(runtime.Options)
+	session, err := core.New(runtime.Options)
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -196,7 +196,7 @@ func (s *server) liveStateBudget(id json.RawMessage, opening int64) int {
 //
 // It is exported for a view host, which reads the session it serves in
 // process: the host's state and session/live_state's are the one conversion.
-func LiveStateOf(state poo.LiveState) protocol.LiveState {
+func LiveStateOf(state core.LiveState) protocol.LiveState {
 	interruptedRuns := state.InterruptedRuns
 	if interruptedRuns == nil {
 		interruptedRuns = []string{}

@@ -1,6 +1,6 @@
 ---
 title: Custom Tools & Prompts
-description: Inject Go tools via poo.Tool, override embedded prompt sections with PromptFS, and implement custom command executors with poo/exec.
+description: Inject Go tools via core.Tool, override embedded prompt sections with PromptFS, and implement custom command executors with poo/safety/exec.
 ---
 
 # Custom Tools & Prompts
@@ -137,7 +137,7 @@ Layers apply in order, with later layers winning:
 
 `system_prompt.replace` clears the `PromptFS` sections; if the session offers registry tools, the embedded catalog section is restored after replacement. The [Skills](/capabilities/skills) catalog is a separate section rendered between `catalog` and `environment`. See [Profiles & Prompts](/configuration/profiles-and-prompts) for operator-level prompt settings.
 
-## Custom executors (`poo/exec`)
+## Custom executors (`poo/safety/exec`)
 
 Tools that run subprocesses (`bash`, `call_cli`, feeds) never spawn OS processes directly—they delegate to an `exec.Executor`:
 

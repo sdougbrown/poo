@@ -7,7 +7,7 @@ description: Configure roles.decider to power fast yes/no and classifier judgmen
 
 `poo` supports a dedicated **decision model** (`roles.decider`) alongside the chat model (see [Roles and Required Operations](/configuration/models-and-catalog#roles-and-required-operations)). Instead of free-form prose, it takes a state payload and typed questions and returns a probability distribution over the allowed answers. Questions can be `Predicate` (true/false), `Choice` (up to 26 typed choices), or `Score` (2 to 10 labelled levels). The vocabulary is OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions), and the System One transport maps to it.
 
-Every call through a session's decider is wrapped by `decide.Recorded` (`poo/decide`), which writes a `decision` record to the [session log](/reference/session-log-v0). Each record includes the caller origin, `state_hash`, questions, answers, outcome (`ok`, `deferred`, or `invalid`), latency, and wire request count.
+Every call through a session's decider is wrapped by `decide.Recorded` (`poo/core/decide`), which writes a `decision` record to the [session log](/reference/session-log-v0). Each record includes the caller origin, `state_hash`, questions, answers, outcome (`ok`, `deferred`, or `invalid`), latency, and wire request count.
 
 The permission chain logs separately. See `attempts` on [`permission.answered`](/reference/session-log-v0#permission-answered) for each asker's outcome and any validated allow probability.
 
@@ -104,12 +104,12 @@ roles:
 Today, four built-in subsystems call `roles.decider` when it is configured.
 
 ::: info Growing surface
-This subsystem set is not the end of the road. `poo` is under active development, and more decision-backed capabilities and integrations will be added over time. Custom Go binaries can also call `poo/decide.Decider` directly from their own [hooks](/extending/architecture).
+This subsystem set is not the end of the road. `poo` is under active development, and more decision-backed capabilities and integrations will be added over time. Custom Go binaries can also call `poo/core/decide.Decider` directly from their own [hooks](/extending/architecture).
 :::
 
-### 1. Permission asker (`perm/decide`)
+### 1. Permission asker (`safety/perm/decide`)
 
-The `decide` permission asker (`poo/perm/decide`) sits in the [permission asker chain](/operations/permissions-and-safety) to judge unmatched side-effecting tool calls automatically.
+The `decide` permission asker (`poo/safety/perm/decide`) sits in the [permission asker chain](/operations/permissions-and-safety) to judge unmatched side-effecting tool calls automatically.
 
 When asked, it sends one `Predicate` question (`allow`) along with a bounded evidence payload framed as data, not instructions:
 
@@ -164,7 +164,7 @@ Sessions with [CLI Registry](/capabilities/cli-registry) manifests and [MCP serv
 
 When the model calls `find_tool` with a natural-language `intent`, `poo` asks the decision model one `Predicate` question per offered entry. Requests batch up to 64 questions each, with up to 4 requests in flight. `find_tool` returns the top 8 matching entries ranked best-first with their schemas. If the search fails or the decider is unavailable, `find_tool` returns a short notice instead of dumping the catalog.
 
-### 4. Declarative hooks (`hook/`)
+### 4. Declarative hooks (`safety/hook/`)
 
 A [decision hook](/capabilities/decision-hooks) is a policy file that declares its own questions and the decision each answer takes. Hook steps are `predicate`, `choice`, or `score` questions with their own instructions, and each branch checks the answer's probability against `min_probability`. Profiles with active hooks fail to build without `roles.decider` rather than failing open at runtime.
 

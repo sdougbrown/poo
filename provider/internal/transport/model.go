@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // SortedTools returns the tools in the order a request sends them.
@@ -14,8 +14,8 @@ import (
 // in different orders send the same array. The array is part of the
 // prompt's prefix, and a prefix that changes breaks the endpoint's
 // cache.
-func SortedTools(specs []poo.ToolSpec) []poo.ToolSpec {
-	out := make([]poo.ToolSpec, len(specs))
+func SortedTools(specs []core.ToolSpec) []core.ToolSpec {
+	out := make([]core.ToolSpec, len(specs))
 	copy(out, specs)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -25,15 +25,15 @@ func SortedTools(specs []poo.ToolSpec) []poo.ToolSpec {
 //
 // The comparison is the whole struct, so a field the model info grows is
 // one the answer already covers.
-func ZeroModelInfo(info poo.ModelInfo) bool {
-	return reflect.DeepEqual(info, poo.ModelInfo{})
+func ZeroModelInfo(info core.ModelInfo) bool {
+	return reflect.DeepEqual(info, core.ModelInfo{})
 }
 
 // ToolsMode returns how a run asks for tool calls.
 //
 // A model info that names a mode wins over the transport's configured
 // one, because the model is what can make the calls.
-func ToolsMode(info poo.ModelInfo, configured string) string {
+func ToolsMode(info core.ModelInfo, configured string) string {
 	if mode := info.Tools.Mode; mode != "" {
 		return string(mode)
 	}
@@ -42,7 +42,7 @@ func ToolsMode(info poo.ModelInfo, configured string) string {
 
 // AttachmentDataURL renders an attachment as the data URL an image part
 // takes.
-func AttachmentDataURL(attachment poo.ContentBlock) string {
+func AttachmentDataURL(attachment core.ContentBlock) string {
 	return "data:" + attachment.MediaType + ";base64," + base64.StdEncoding.EncodeToString(attachment.Data)
 }
 

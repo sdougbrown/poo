@@ -16,13 +16,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
-	"github.com/sdougbrown/poo/prompt"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/tool/grep"
@@ -70,12 +70,12 @@ func TestServerCreatePreservesFamilyWarningWithOverrides(t *testing.T) {
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: search.Name,
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
-		Build:    poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:    core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -133,20 +133,20 @@ func TestServerCreatePreservesFamilyWarningWithOverrides(t *testing.T) {
 
 type deciderAskingTool struct{}
 
-func (deciderAskingTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (deciderAskingTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "ask_decider",
 		Description: "asks the session's decider",
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
 	}
 }
 
-func (deciderAskingTool) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+func (deciderAskingTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
 	return servedPrepared{}, nil
 }
 
-func (deciderAskingTool) Call(ctx context.Context, _ poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (deciderAskingTool) Call(ctx context.Context, _ core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if env.Decider != nil {
 		_, _ = env.Decider.Decide(ctx, "state", "check", []decide.Question{{
 			ID:           "q1",
@@ -154,7 +154,7 @@ func (deciderAskingTool) Call(ctx context.Context, _ poo.Prepared, env poo.ToolE
 			Kind:         decide.Predicate{True: "yes", False: "no"},
 		}})
 	}
-	return poo.ToolResult{Text: "asked"}, nil
+	return core.ToolResult{Text: "asked"}, nil
 }
 
 // TestServerLoadWokenRunUsesRecordedDeciderNotDefault checks that a loaded
@@ -205,14 +205,14 @@ func TestServerLoadWokenRunUsesRecordedDeciderNotDefault(t *testing.T) {
 		Tools: []string{"ask_decider"},
 	}
 	dir := t.TempDir()
-	build := poo.BuildInfo{Name: "poo-test", Version: "0.0.1"}
+	build := core.BuildInfo{Name: "poo-test", Version: "0.0.1"}
 
 	createSrv, err := server.New(server.Options{
 		Settings:       settings,
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: prof.Name,
 		Tools: map[string]config.ToolFactory{
-			"ask_decider": func(config.ToolOptions) poo.Tool { return deciderAskingTool{} },
+			"ask_decider": func(config.ToolOptions) core.Tool { return deciderAskingTool{} },
 		},
 		Profiles: []profile.Profile{prof},
 		Build:    build,
@@ -248,14 +248,14 @@ func TestServerLoadWokenRunUsesRecordedDeciderNotDefault(t *testing.T) {
 		_ = store.Close()
 		t.Fatalf("store.Load: %v", err)
 	}
-	if err := store.Append(ctx, &poo.JobEndedRecord{
-		RecordMeta: poo.NewRecordMeta("job.ended"),
+	if err := store.Append(ctx, &core.JobEndedRecord{
+		RecordMeta: core.NewRecordMeta("job.ended"),
 		JobID:      "j1",
 		Handle:     "h1",
 		Tool:       "ask_decider",
 		RunID:      "r-prev",
 		InputID:    sessionID + "-ji1",
-		Outcome:    poo.OutcomeOK,
+		Outcome:    core.OutcomeOK,
 		Text:       "done",
 	}); err != nil {
 		_ = store.Close()
@@ -274,7 +274,7 @@ func TestServerLoadWokenRunUsesRecordedDeciderNotDefault(t *testing.T) {
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: prof.Name,
 		Tools: map[string]config.ToolFactory{
-			"ask_decider": func(config.ToolOptions) poo.Tool { return deciderAskingTool{} },
+			"ask_decider": func(config.ToolOptions) core.Tool { return deciderAskingTool{} },
 		},
 		Profiles: []profile.Profile{prof},
 		Build:    build,
@@ -325,9 +325,9 @@ type countingStartHook struct {
 	calls *atomic.Int32
 }
 
-func (h countingStartHook) SessionStart(poo.HookContext) (poo.StartDecision, error) {
+func (h countingStartHook) SessionStart(core.HookContext) (core.StartDecision, error) {
 	h.calls.Add(1)
-	return poo.StartDecision{}, nil
+	return core.StartDecision{}, nil
 }
 
 // TestServerCreateInvalidPromptOverridesStartsNoProducer checks that invalid
@@ -344,14 +344,14 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: search.Name,
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
-		Build:    poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:    core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 		SessionTools: func(r *config.Runtime) error {
-			r.Options.SessionAttach = func(context.Context, *poo.Attach) (func() error, error) {
+			r.Options.SessionAttach = func(context.Context, *core.Attach) (func() error, error) {
 				attachCalls.Add(1)
 				return func() error {
 					attachClosed.Add(1)
@@ -359,10 +359,10 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 				}, nil
 			}
 			r.Options.SessionStart = append(r.Options.SessionStart, countingStartHook{calls: &sessionStartCalls})
-			r.Options.Feeds = append(r.Options.Feeds, poo.FeedSpec{
+			r.Options.Feeds = append(r.Options.Feeds, core.FeedSpec{
 				Name:   "inbox",
-				OnIdle: poo.OnIdleHold,
-				Run: func(ctx context.Context, _ poo.FeedIO) error {
+				OnIdle: core.OnIdleHold,
+				Run: func(ctx context.Context, _ core.FeedIO) error {
 					feedStarted.Store(true)
 					<-ctx.Done()
 					return ctx.Err()
@@ -423,12 +423,12 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 			WorkingDir:     t.TempDir(),
 			DefaultProfile: search.Name,
 			Tools: map[string]config.ToolFactory{
-				"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-				"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-				"history": func(config.ToolOptions) poo.Tool { return history.New() },
+				"read":    func(config.ToolOptions) core.Tool { return read.New() },
+				"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+				"history": func(config.ToolOptions) core.Tool { return history.New() },
 			},
 			Profiles: []profile.Profile{search.Profile()},
-			Build:    poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+			Build:    core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 			SessionTools: func(r *config.Runtime) error {
 				// Add an unrenderable template section after config.Build's
 				// CheckPrompt so Create reaches poo.New and fails there via
@@ -436,7 +436,7 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 				r.Options.Prompt = append(r.Options.Prompt, func(b *prompt.Builder) {
 					b.SetTemplate("broken", brokenTmpl)
 				})
-				r.Options.SessionAttach = func(context.Context, *poo.Attach) (func() error, error) {
+				r.Options.SessionAttach = func(context.Context, *core.Attach) (func() error, error) {
 					subAttachCalls.Add(1)
 					return func() error {
 						subAttachClosed.Add(1)
@@ -444,10 +444,10 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 					}, nil
 				}
 				r.Options.SessionStart = append(r.Options.SessionStart, countingStartHook{calls: &subSessionStartCalls})
-				r.Options.Feeds = append(r.Options.Feeds, poo.FeedSpec{
+				r.Options.Feeds = append(r.Options.Feeds, core.FeedSpec{
 					Name:   "inbox",
-					OnIdle: poo.OnIdleHold,
-					Run: func(ctx context.Context, _ poo.FeedIO) error {
+					OnIdle: core.OnIdleHold,
+					Run: func(ctx context.Context, _ core.FeedIO) error {
 						subFeedStarted.Store(true)
 						<-ctx.Done()
 						return ctx.Err()
@@ -473,7 +473,7 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 		if !errors.As(err, &cfgErr) || cfgErr.Code != config.CodeInvalid || cfgErr.Field != "system_prompt" {
 			t.Fatalf("Create error = %v, want config.PromptRenderError(invalid_value, system_prompt)", err)
 		}
-		if !errors.Is(err, poo.ErrPromptRender) {
+		if !errors.Is(err, core.ErrPromptRender) {
 			t.Fatalf("Create error = %v, want ErrPromptRender", err)
 		}
 		if got := subSessionStartCalls.Load(); got != 0 {
@@ -574,7 +574,7 @@ func TestServerCreateInvalidPromptOverridesStartsNoProducer(t *testing.T) {
 func TestServerLoadUnbuildableRecordedDeciderStartsNoProducer(t *testing.T) {
 	ctx := context.Background()
 	roles := `{"chat": "chat-model", "decider": "decider-model"}`
-	build := poo.BuildInfo{Name: "poo-test", Version: "0.0.1"}
+	build := core.BuildInfo{Name: "poo-test", Version: "0.0.1"}
 	dir := t.TempDir()
 
 	srv := newServer(t, servedSettings(t, search.Name, roles))
@@ -604,14 +604,14 @@ func TestServerLoadUnbuildableRecordedDeciderStartsNoProducer(t *testing.T) {
 		_ = store.Close()
 		t.Fatalf("store.Load: %v", err)
 	}
-	if err := store.Append(ctx, &poo.JobEndedRecord{
-		RecordMeta: poo.NewRecordMeta("job.ended"),
+	if err := store.Append(ctx, &core.JobEndedRecord{
+		RecordMeta: core.NewRecordMeta("job.ended"),
 		JobID:      "j1",
 		Handle:     "h1",
 		Tool:       "read",
 		RunID:      "r-prev",
 		InputID:    sessionID + "-ji1",
-		Outcome:    poo.OutcomeOK,
+		Outcome:    core.OutcomeOK,
 		Text:       "output",
 	}); err != nil {
 		_ = store.Close()
@@ -636,22 +636,22 @@ func TestServerLoadUnbuildableRecordedDeciderStartsNoProducer(t *testing.T) {
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: search.Name,
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
 		Build:    build,
 		SessionTools: func(r *config.Runtime) error {
 			r.Options.Transport = tr
-			r.Options.SessionAttach = func(context.Context, *poo.Attach) (func() error, error) {
+			r.Options.SessionAttach = func(context.Context, *core.Attach) (func() error, error) {
 				attachCalls.Add(1)
 				return func() error { return nil }, nil
 			}
-			r.Options.Feeds = append(r.Options.Feeds, poo.FeedSpec{
+			r.Options.Feeds = append(r.Options.Feeds, core.FeedSpec{
 				Name:   "inbox",
-				OnIdle: poo.OnIdleHold,
-				Run: func(ctx context.Context, _ poo.FeedIO) error {
+				OnIdle: core.OnIdleHold,
+				Run: func(ctx context.Context, _ core.FeedIO) error {
 					feedStarted.Store(true)
 					<-ctx.Done()
 					return ctx.Err()
@@ -668,7 +668,7 @@ func TestServerLoadUnbuildableRecordedDeciderStartsNoProducer(t *testing.T) {
 		SessionID:  sessionID,
 		SessionDir: dir,
 	}, wire.FactoryEnv{})
-	if !errors.Is(err, poo.ErrSessionIncompatible) {
+	if !errors.Is(err, core.ErrSessionIncompatible) {
 		t.Fatalf("Load error = %v, want ErrSessionIncompatible", err)
 	}
 	// Synchronous probe: DeciderFor fails before ResumeSession, so attach

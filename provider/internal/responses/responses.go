@@ -12,7 +12,7 @@ package responses
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Request is the wire shape of a Responses API request.
@@ -68,8 +68,8 @@ func Encode(req Request) ([]byte, error) {
 
 // encodeError is a request that cannot be serialized.
 func encodeError(what string) error {
-	return &poo.ProviderError{
-		Kind:    poo.ProviderKindInvalidRequest,
+	return &core.ProviderError{
+		Kind:    core.ProviderKindInvalidRequest,
 		Message: "the request does not encode: " + what,
 	}
 }

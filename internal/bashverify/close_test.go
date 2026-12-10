@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/tool/bash"
 )
@@ -32,13 +32,13 @@ func TestSessionCloseLeavesNoDescendant(t *testing.T) {
 				}}},
 			)
 			sink := pootest.NewSink()
-			s, err := poo.New(poo.Options{
+			s, err := core.New(core.Options{
 				Transport:  tr,
-				Tools:      map[string]poo.Tool{"bash": tool},
+				Tools:      map[string]core.Tool{"bash": tool},
 				ToolOrder:  []string{"bash"},
 				Sink:       sink,
 				SessionID:  "s1",
-				Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+				Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 				WorkingDir: dir,
 				Env:        os.Environ(),
 			})

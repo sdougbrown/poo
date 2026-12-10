@@ -46,22 +46,22 @@ roles:
 
 ## Starter settings files
 
-The repository includes annotated starter configs under `examples/`:
+The repository includes annotated starter configs under `_examples/`:
 
 | File | Use case |
 |---|---|
-| `examples/code.settings.yaml` | Local OpenAI-compatible endpoint (`gemma4`), `code` profile, `decide` asker, `bwrap` executor, `summary` compaction. |
-| `examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
-| `examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
-| `examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
-| `examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
-| `examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
-| `examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
+| `_examples/code.settings.yaml` | Local OpenAI-compatible endpoint (`gemma4`), `code` profile, `decide` asker, `bwrap` executor, `summary` compaction. |
+| `_examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
+| `_examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
+| `_examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
+| `_examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `_examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
+| `_examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
 
 Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The three manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
 
 ```bash
-poo run --settings examples/code.settings.yaml "Run go test ./... and summarize any failures."
+poo run --settings _examples/code.settings.yaml "Run go test ./... and summarize any failures."
 ```
 
 ## Preflight with `poo roles`

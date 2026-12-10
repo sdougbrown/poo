@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The OpenCode Console's provider ids, as the built-in record names its
@@ -257,9 +257,9 @@ func TestTheOpencodeTransportNamesTheSession(t *testing.T) {
 			if err != nil {
 				t.Fatalf("building the transport: %v", err)
 			}
-			reader, _, err := transport.Stream(context.Background(), poo.ChatRequest{
+			reader, _, err := transport.Stream(context.Background(), core.ChatRequest{
 				Model:     model.ModelID,
-				Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 				MaxTokens: 32,
 				SessionID: "ses_opencode_test",
 			})
@@ -302,7 +302,7 @@ func TestTheBuiltinAnthropicEndpointsServeOnTheirKey(t *testing.T) {
 	if model.Endpoint != "https://opencode.ai/inference/go/anthropic/v1" {
 		t.Errorf("the endpoint is %q, want the Messages gateway", model.Endpoint)
 	}
-	if model.API != poo.APIAnthropicMessages {
+	if model.API != core.APIAnthropicMessages {
 		t.Errorf("the API is %q, want the Messages API", model.API)
 	}
 	if got := runtime.EndpointKey(model); got != "oc_sk_test" {
@@ -312,9 +312,9 @@ func TestTheBuiltinAnthropicEndpointsServeOnTheirKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the transport: %v", err)
 	}
-	reader, _, err := transport.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := transport.Stream(context.Background(), core.ChatRequest{
 		Model:     model.ModelID,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 32,
 		SessionID: "ses_anthropic_test",
 	})

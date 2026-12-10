@@ -26,12 +26,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/codemode/quickjs"
-	codemodestarlark "github.com/sdougbrown/poo/codemode/starlark"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/codemode/quickjs"
+	codemodestarlark "github.com/sdougbrown/poo/ext/codemode/starlark"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile/code"
 	"github.com/sdougbrown/poo/provider/openai"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/tool/bash"
@@ -78,7 +78,7 @@ func strategySettings(name string, ratio float64, maxTokens, keepRecent int) *co
 // codemodeEngine builds the codemode tool under the named engine: the
 // shipped binary's selection, so a replay offers the schema the
 // recorded session worked with.
-func codemodeEngine(name string) poo.Tool {
+func codemodeEngine(name string) core.Tool {
 	if name == "starlark" {
 		return codemode.New(codemodestarlark.New())
 	}
@@ -89,15 +89,15 @@ func codemodeEngine(name string) poo.Tool {
 // straight from each tool's own spec. A name the profile offers that
 // nothing links fails here, before restore's compatibility check names
 // it readably.
-func toolInfos(linked map[string]poo.Tool) ([]poo.ToolInfo, error) {
-	infos := make([]poo.ToolInfo, 0, len(linked))
+func toolInfos(linked map[string]core.Tool) ([]core.ToolInfo, error) {
+	infos := make([]core.ToolInfo, 0, len(linked))
 	for _, name := range code.Profile().Tools {
 		tool, ok := linked[name]
 		if !ok {
 			return nil, fmt.Errorf("the %s profile offers %q and nothing links it", code.Name, name)
 		}
 		spec := tool.Spec()
-		infos = append(infos, poo.ToolInfo{Name: name, Class: spec.Class, Background: spec.Background, Idempotent: spec.Idempotent})
+		infos = append(infos, core.ToolInfo{Name: name, Class: spec.Class, Background: spec.Background, Idempotent: spec.Idempotent})
 	}
 	return infos, nil
 }
@@ -135,7 +135,7 @@ func main() {
 	// Run the session under the window the caller asked for: the header
 	// record's limits are the ones a restore resurrects.
 	for _, rec := range records {
-		if created, ok := rec.(*poo.SessionCreatedRecord); ok {
+		if created, ok := rec.(*core.SessionCreatedRecord); ok {
 			created.ContextLimit = *limit
 			if created.Roles.Chat != nil {
 				created.Roles.Chat.ContextLimit = *limit
@@ -149,13 +149,13 @@ func main() {
 		}
 	}
 	fmt.Printf("records: %d\n", len(records))
-	var view []poo.Message
+	var view []core.Message
 	for _, rec := range records {
-		if m, ok := rec.(*poo.MessageRecord); ok {
-			view = append(view, poo.Message{Role: m.Role, Content: m.Content})
+		if m, ok := rec.(*core.MessageRecord); ok {
+			view = append(view, core.Message{Role: m.Role, Content: m.Content})
 		}
 	}
-	fmt.Printf("view chars: %d, estimate at ratio 4: %d\n", poo.EstimateHistoryChars(view), poo.EstimateHistoryChars(view)/4)
+	fmt.Printf("view chars: %d, estimate at ratio 4: %d\n", core.EstimateHistoryChars(view), core.EstimateHistoryChars(view)/4)
 
 	sink := pootest.NewSink()
 	events := &eventPrinter{}
@@ -163,10 +163,10 @@ func main() {
 	// with it, and the session sends it in every request. A model whose
 	// header records a reasoning effort needs the control on both, or
 	// the restored session's first request refuses to send.
-	modelInfo := poo.ModelInfo{
+	modelInfo := core.ModelInfo{
 		ModelID:      *model,
-		Tools:        poo.ToolCalling{Mode: poo.ToolsNative},
-		Reasoning:    poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: "reasoning_effort"},
+		Tools:        core.ToolCalling{Mode: core.ToolsNative},
+		Reasoning:    core.ReasoningControl{Mode: core.ReasoningEffort, Param: "reasoning_effort"},
 		MaxOutput:    16384,
 		ContextLimit: *limit,
 	}
@@ -179,7 +179,7 @@ func main() {
 	// declaration of them: the classes come from the tools' specs, and
 	// a name the profile offers that nothing links fails the build with
 	// the missing tool named.
-	linked := map[string]poo.Tool{
+	linked := map[string]core.Tool{
 		"read":     read.New(),
 		"grep":     grep.New(),
 		"history":  history.New(),
@@ -196,25 +196,25 @@ func main() {
 		fmt.Println(err)
 		os.Exit(1)
 	}
-	opts := poo.Options{
+	opts := core.Options{
 		Transport: transport,
 		Model:     modelInfo,
 		Tools:     linked,
 		ToolOrder: code.Profile().Tools,
 		Sink:      sink,
 		Profile:   "code",
-		Profiles: []poo.Profile{{
+		Profiles: []core.Profile{{
 			Name:      code.Name,
 			Tools:     infos,
 			Unmatched: code.Profile().Unmatched,
 		}},
 		Compactor: config.CompactorOf(strategySettings(*strategy, *ratio, *maxTokens, *keepRecent)),
-		Observers: []poo.Observer{events},
+		Observers: []core.Observer{events},
 		// Restore replaces this with the recorded prompt whenever the
 		// log holds one, so it applies only to a log without it.
 		SystemPrompt: "You are continuing an earlier session. Work from the context you are given.",
 	}
-	restored, meta, err := poo.Restore(opts, records)
+	restored, meta, err := core.Restore(opts, records)
 	if err != nil {
 		fmt.Println("restoring:", err)
 		os.Exit(1)
@@ -243,13 +243,13 @@ func main() {
 	kinds := map[string]int{}
 	for _, rec := range newRecords {
 		kinds[rec.Meta().Record]++
-		if u, ok := rec.(*poo.UsageRecord); ok {
+		if u, ok := rec.(*core.UsageRecord); ok {
 			fmt.Printf("usage: input %d output %d turn %d\n", u.InputTokens, u.OutputTokens, u.Turn)
 		}
 	}
 	fmt.Println("run records:", kinds)
 	for _, rec := range newRecords {
-		cr, ok := rec.(*poo.CompactionRecord)
+		cr, ok := rec.(*core.CompactionRecord)
 		if !ok {
 			continue
 		}
@@ -271,7 +271,7 @@ func main() {
 type eventPrinter struct{}
 
 // Observe prints the event.
-func (p *eventPrinter) Observe(ev poo.Event) error {
+func (p *eventPrinter) Observe(ev core.Event) error {
 	if ev.Name == "compaction.started" || ev.Name == "compaction.ended" {
 		payload, _ := json.Marshal(ev.Payload)
 		fmt.Printf("event %s: %s\n", ev.Name, payload)

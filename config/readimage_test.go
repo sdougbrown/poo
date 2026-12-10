@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestTheReadToolFollowsTheModelThatReadsImages covers the wiring: the tool
@@ -90,7 +90,7 @@ roles:
 	if len(model.Quirks) != 1 || model.Quirks[0] != "audio_url" {
 		t.Errorf("the model's quirks are %v, want [audio_url]", model.Quirks)
 	}
-	if !model.Reads(poo.ModalityAudio) {
+	if !model.Reads(core.ModalityAudio) {
 		t.Errorf("the model reads %v, want audio", model.Inputs)
 	}
 }

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/compact/native"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/compact/native"
 )
 
 // buildFailure builds a runtime and returns the failure the settings cause.
@@ -63,7 +63,7 @@ context:
 	if got := strategy.Ratio(); got != 0 {
 		t.Errorf("the native strategy's ratio is %v, want zero for no ratio trigger", got)
 	}
-	if _, ok := runtime.Options.Transport.(poo.NativeCompactor); !ok {
+	if _, ok := runtime.Options.Transport.(core.NativeCompactor); !ok {
 		t.Errorf("the runtime's transport is %T, want one that can compact natively", runtime.Options.Transport)
 	}
 	// The settings entry adds the operation and keeps the built-in model's
@@ -205,7 +205,7 @@ context:
 	}
 	// The prompt is what the build exists for here, and it renders with no
 	// model and no transport.
-	if text := poo.PromptBuilder(runtime.Options).Render(); text == "" {
+	if text := core.PromptBuilder(runtime.Options).Render(); text == "" {
 		t.Error("the prompt is empty, want the rendered prompt a prompt-only build produces")
 	}
 }

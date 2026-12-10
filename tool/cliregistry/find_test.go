@@ -14,9 +14,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/provider/openai"
 	"github.com/sdougbrown/poo/tool/callmcp"
@@ -152,7 +152,7 @@ func TestFindToolAsksFourRequests(t *testing.T) {
 		Model:    "test-model",
 	})
 
-	res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(catalog.Offered())), `{"intent":"print the words I give it"}`, poo.ToolEnv{Decider: model})
+	res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(catalog.Offered())), `{"intent":"print the words I give it"}`, core.ToolEnv{Decider: model})
 	if err != nil {
 		t.Fatalf("searching: %v", err)
 	}
@@ -219,7 +219,7 @@ func TestOneSearchWritesOneDecisionRecord(t *testing.T) {
 	sink := &recordingSink{}
 	model := decide.Recorded(&searcher{probability: indexProbability}, sink, "session")
 
-	if _, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(wideCatalog(t).Offered())), `{"intent":"print the words"}`, poo.ToolEnv{Decider: model}); err != nil {
+	if _, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(wideCatalog(t).Offered())), `{"intent":"print the words"}`, core.ToolEnv{Decider: model}); err != nil {
 		t.Fatalf("searching: %v", err)
 	}
 
@@ -262,7 +262,7 @@ func malformedDecider(kind string) decide.Decider {
 func TestMalformedAnswersAreRecoverable(t *testing.T) {
 	for _, kind := range []string{"missing", "duplicate", "bad-distribution"} {
 		t.Run(kind, func(t *testing.T) {
-			res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered())), `{"intent":"say hello"}`, poo.ToolEnv{Decider: malformedDecider(kind)})
+			res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered())), `{"intent":"say hello"}`, core.ToolEnv{Decider: malformedDecider(kind)})
 			if err != nil || !res.IsError || res.Text != catalogUnavailable || len(res.Structured) != 0 {
 				t.Fatalf("bad answers produced result=%+v err=%v", res, err)
 			}
@@ -280,10 +280,10 @@ func TestMalformedAnswersKeepDiagnostic(t *testing.T) {
 		pootest.Turn{Calls: []pootest.Call{{Name: cliregistry.FindToolName, Arguments: json.RawMessage(`{"intent":"say hello"}`)}}},
 		pootest.Turn{Text: "recovered"},
 	)
-	session, err := poo.New(poo.Options{
+	session, err := core.New(core.Options{
 		Transport: transport, Sink: sink, SessionID: "s1",
-		Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-		Tools:     map[string]poo.Tool{cliregistry.FindToolName: cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered()))},
+		Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Tools:     map[string]core.Tool{cliregistry.FindToolName: cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered()))},
 		ToolOrder: []string{cliregistry.FindToolName},
 		Decider:   malformedDecider("bad-distribution"),
 	})
@@ -297,12 +297,12 @@ func TestMalformedAnswersKeepDiagnostic(t *testing.T) {
 	if _, err := session.Wait(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := lastToolResult(t, transport); got != poo.HandleLine("r1", cliregistry.FindToolName)+"\n"+catalogUnavailable {
+	if got := lastToolResult(t, transport); got != core.HandleLine("r1", cliregistry.FindToolName)+"\n"+catalogUnavailable {
 		t.Fatalf("wrong model result %q", got)
 	}
-	var records []*poo.DecisionRecord
+	var records []*core.DecisionRecord
 	for _, record := range sink.Records() {
-		if decision, ok := record.(*poo.DecisionRecord); ok {
+		if decision, ok := record.(*core.DecisionRecord); ok {
 			records = append(records, decision)
 		}
 	}
@@ -326,7 +326,7 @@ func TestTheSearchRanksByProbability(t *testing.T) {
 		return 0.1
 	}}
 
-	res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(catalog.Offered())).WithTopK(3), `{"intent":"print the words"}`, poo.ToolEnv{Decider: model})
+	res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(catalog.Offered())).WithTopK(3), `{"intent":"print the words"}`, core.ToolEnv{Decider: model})
 	if err != nil {
 		t.Fatalf("searching: %v", err)
 	}
@@ -399,7 +399,7 @@ func TestAFailedSearchPointsAtTheCallsInView(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := preparedCall(t, tc.tool, `{"intent":"say hello"}`, poo.ToolEnv{Decider: &searcher{err: errors.New("the decision model is down")}})
+			res, err := preparedCall(t, tc.tool, `{"intent":"say hello"}`, core.ToolEnv{Decider: &searcher{err: errors.New("the decision model is down")}})
 			if err != nil {
 				t.Fatalf("the failure came back as an error: %v", err)
 			}
@@ -420,7 +420,7 @@ func TestFindToolFailsRecoverably(t *testing.T) {
 	tool := cliregistry.NewFind(cli.FixedOfferings(wideCatalog(t).Offered()))
 	model := &searcher{err: errors.New("the decision model is down")}
 
-	res, err := preparedCall(t, tool, `{"intent":"print something"}`, poo.ToolEnv{Decider: model})
+	res, err := preparedCall(t, tool, `{"intent":"print something"}`, core.ToolEnv{Decider: model})
 	if err != nil {
 		t.Fatalf("the failure came back as an error: %v", err)
 	}
@@ -440,7 +440,7 @@ func TestFindToolFailsRecoverably(t *testing.T) {
 // with a made-up ranking.
 func TestFindToolNeedsADecider(t *testing.T) {
 	tool := cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered()))
-	res, err := preparedCall(t, tool, `{"intent":"say hello"}`, poo.ToolEnv{})
+	res, err := preparedCall(t, tool, `{"intent":"say hello"}`, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("the failure came back as an error: %v", err)
 	}
@@ -453,7 +453,7 @@ func TestFindToolNeedsADecider(t *testing.T) {
 // reports cannot settle a run, even when the decider's own error would
 // have. The model reads the search's text and the run goes on.
 func TestAFailedSearchIsNotFatal(t *testing.T) {
-	model := &searcher{err: fmt.Errorf("%w: %w", decide.ErrDeferred, poo.ErrFatal)}
+	model := &searcher{err: fmt.Errorf("%w: %w", decide.ErrDeferred, core.ErrFatal)}
 	transport := pootest.NewTransport(
 		pootest.Turn{Calls: []pootest.Call{{
 			Name:      cliregistry.FindToolName,
@@ -461,13 +461,13 @@ func TestAFailedSearchIsNotFatal(t *testing.T) {
 		}}},
 		pootest.Turn{Text: "recovered"},
 	)
-	session, err := poo.New(poo.Options{
+	session, err := core.New(core.Options{
 		Transport: transport,
-		Tools:     map[string]poo.Tool{cliregistry.FindToolName: cliregistry.NewFind(cli.FixedOfferings(wideCatalog(t).Offered()))},
+		Tools:     map[string]core.Tool{cliregistry.FindToolName: cliregistry.NewFind(cli.FixedOfferings(wideCatalog(t).Offered()))},
 		ToolOrder: []string{cliregistry.FindToolName},
 		Sink:      pootest.NewSink(),
 		SessionID: "s1",
-		Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		Decider:   model,
 	})
 	if err != nil {
@@ -482,12 +482,12 @@ func TestAFailedSearchIsNotFatal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if result.Reason == poo.ReasonToolFatal {
+	if result.Reason == core.ReasonToolFatal {
 		t.Errorf("a failed search settled %q", result.Reason)
 	}
 	// The model saw the search's own text and nothing of the cause.
 	got := lastToolResult(t, transport)
-	if want := poo.HandleLine("r1", cliregistry.FindToolName) + "\n" + catalogUnavailable; got != want {
+	if want := core.HandleLine("r1", cliregistry.FindToolName) + "\n" + catalogUnavailable; got != want {
 		t.Errorf("the model reads %q, want %q", got, want)
 	}
 }
@@ -496,7 +496,7 @@ func TestAFailedSearchIsNotFatal(t *testing.T) {
 func TestFindToolRefusesAnEmptyIntent(t *testing.T) {
 	tool := cliregistry.NewFind(cli.FixedOfferings(fixtureCatalog(t).Offered()))
 	for _, args := range []string{`{"intent":""}`, `{"intent":"  "}`, `{}`, `{"intent":5}`, `{"nope":"x"}`} {
-		if _, err := tool.Prepare(json.RawMessage(args), poo.PrepareEnv{}); err == nil {
+		if _, err := tool.Prepare(json.RawMessage(args), core.PrepareEnv{}); err == nil {
 			t.Errorf("%s prepared a search", args)
 		}
 	}
@@ -509,7 +509,7 @@ func TestCallStillWorksForANameTheSearchMissed(t *testing.T) {
 	catalog := wideCatalog(t)
 	find := cliregistry.NewFind(cli.FixedOfferings(catalog.Offered()))
 	model := &searcher{probability: indexProbability}
-	res, err := preparedCall(t, find, `{"intent":"print the words"}`, poo.ToolEnv{Decider: model})
+	res, err := preparedCall(t, find, `{"intent":"print the words"}`, core.ToolEnv{Decider: model})
 	if err != nil {
 		t.Fatalf("searching: %v", err)
 	}
@@ -518,11 +518,11 @@ func TestCallStillWorksForANameTheSearchMissed(t *testing.T) {
 	}
 
 	callTool := cliregistry.NewCall(catalog)
-	prepared, err := callTool.Prepare(json.RawMessage(fmt.Sprintf(`{"command":%q,"args":{}}`, wideName(0))), poo.PrepareEnv{})
+	prepared, err := callTool.Prepare(json.RawMessage(fmt.Sprintf(`{"command":%q,"args":{}}`, wideName(0))), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing an entry the search did not return: %v", err)
 	}
-	called, err := callTool.Call(context.Background(), prepared, poo.ToolEnv{})
+	called, err := callTool.Call(context.Background(), prepared, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("calling an entry the search did not return: %v", err)
 	}
@@ -532,9 +532,9 @@ func TestCallStillWorksForANameTheSearchMissed(t *testing.T) {
 }
 
 // preparedCall validates a find_tool call and runs it.
-func preparedCall(t *testing.T, tool *cliregistry.FindTool, args string, env poo.ToolEnv) (poo.ToolResult, error) {
+func preparedCall(t *testing.T, tool *cliregistry.FindTool, args string, env core.ToolEnv) (core.ToolResult, error) {
 	t.Helper()
-	prepared, err := tool.Prepare(json.RawMessage(args), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(args), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing %s: %v", args, err)
 	}
@@ -564,7 +564,7 @@ func TestAHitNamesTheToolThatCallsIt(t *testing.T) {
 		Argument:    "name",
 		ReadOnly:    true,
 	})))
-	res, err := preparedCall(t, find, `{"intent":"say something"}`, poo.ToolEnv{Decider: &searcher{probability: indexProbability}})
+	res, err := preparedCall(t, find, `{"intent":"say something"}`, core.ToolEnv{Decider: &searcher{probability: indexProbability}})
 	if err != nil {
 		t.Fatalf("searching: %v", err)
 	}
@@ -618,7 +618,7 @@ func TestTwoEntriesOfOneNameAreBothReachable(t *testing.T) {
 		Dispatcher:  callmcpName,
 		Argument:    "name",
 	})))
-	res, err := preparedCall(t, find, `{"intent":"say something"}`, poo.ToolEnv{Decider: &searcher{probability: func(string) float64 { return 0.9 }}})
+	res, err := preparedCall(t, find, `{"intent":"say something"}`, core.ToolEnv{Decider: &searcher{probability: func(string) float64 { return 0.9 }}})
 	if err != nil {
 		t.Fatalf("searching: %v", err)
 	}
@@ -643,7 +643,7 @@ func TestOneSearchAsksOneQuestionPerEntry(t *testing.T) {
 		Dispatcher: callmcpName,
 		Argument:   "name",
 	})))
-	if _, err := preparedCall(t, find, `{"intent":"say something"}`, poo.ToolEnv{Decider: counting}); err != nil {
+	if _, err := preparedCall(t, find, `{"intent":"say something"}`, core.ToolEnv{Decider: counting}); err != nil {
 		t.Fatalf("searching: %v", err)
 	}
 	if len(counting.questions) != 3 {
@@ -702,7 +702,7 @@ func TestARepeatedToolNameKeepsItsOwnQuestion(t *testing.T) {
 		}
 		return answers, nil
 	})
-	res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(offered)), `{"intent":"echo the words"}`, poo.ToolEnv{Decider: decider})
+	res, err := preparedCall(t, cliregistry.NewFind(cli.FixedOfferings(offered)), `{"intent":"echo the words"}`, core.ToolEnv{Decider: decider})
 	if err != nil {
 		t.Fatalf("searching: %v", err)
 	}
@@ -751,7 +751,7 @@ func TestASearchReadsTheOfferingAsItIsNow(t *testing.T) {
 	find := cliregistry.NewFind(offering)
 	model := &searcher{probability: func(string) float64 { return 0.9 }}
 
-	first, err := preparedCall(t, find, `{"intent":"run the tool"}`, poo.ToolEnv{Decider: model})
+	first, err := preparedCall(t, find, `{"intent":"run the tool"}`, core.ToolEnv{Decider: model})
 	if err != nil {
 		t.Fatalf("searching the offering: %v", err)
 	}
@@ -762,7 +762,7 @@ func TestASearchReadsTheOfferingAsItIsNow(t *testing.T) {
 	mu.Lock()
 	relaunched = true
 	mu.Unlock()
-	second, err := preparedCall(t, find, `{"intent":"run the tool"}`, poo.ToolEnv{Decider: model})
+	second, err := preparedCall(t, find, `{"intent":"run the tool"}`, core.ToolEnv{Decider: model})
 	if err != nil {
 		t.Fatalf("searching the relaunched offering: %v", err)
 	}

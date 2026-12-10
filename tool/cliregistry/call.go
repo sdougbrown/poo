@@ -13,13 +13,13 @@ import (
 
 	registry "github.com/sdougbrown/cli-registry"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/internal/schematext"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -93,8 +93,8 @@ const callDescription = CallToolName + " runs one of the commands registered in 
 func (*CallTool) CanBackgroundRunningCall() bool { return true }
 
 // Spec describes the tool.
-func (t *CallTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *CallTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        CallToolName,
 		Description: callDescription,
 		Schema: json.RawMessage(`{
@@ -105,12 +105,12 @@ func (t *CallTool) Spec() poo.ToolSpec {
   },
   "required": ["` + CommandArgument + `"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassSideEffecting,
+		Class:      core.ClassSideEffecting,
 		PrimaryArg: CommandArgument,
 		// A registered tool runs where bash runs, so it leaves the turn
 		// the same way. Background true turns the call into a job, and
 		// the result arrives as a message.
-		Background: poo.BackgroundAllowed,
+		Background: core.BackgroundAllowed,
 	}
 }
 
@@ -178,13 +178,13 @@ func (p *preparedCall) EvidenceArguments() json.RawMessage { return p.key }
 // never reaches a command and the model sees the reason instead of the
 // command's failure. The plan is the command and nothing else: no
 // environment is read and no process is started until Call.
-func (t *CallTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *CallTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	if t.catalog == nil {
-		return nil, poo.InvalidArgsf("%s: no CLI registry is configured", CallToolName)
+		return nil, core.InvalidArgsf("%s: no CLI registry is configured", CallToolName)
 	}
 	var a callArgs
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("%s: %v", CallToolName, err)
+		return nil, core.InvalidArgsf("%s: %v", CallToolName, err)
 	}
 	entry, ok := t.catalog.Lookup(a.Command)
 	if !ok {
@@ -196,10 +196,10 @@ func (t *CallTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepare
 		// no arguments is called with the command alone. An explicit null
 		// is not the same thing: the property's type is an object.
 		if string(a.Args) == "null" {
-			return nil, poo.InvalidArgsf("%s: %s: args must be an object, not null", CallToolName, a.Command)
+			return nil, core.InvalidArgsf("%s: %s: args must be an object, not null", CallToolName, a.Command)
 		}
 		if err := json.Unmarshal(a.Args, &args); err != nil {
-			return nil, poo.InvalidArgsf("%s: %s: args must be an object: %v", CallToolName, a.Command, err)
+			return nil, core.InvalidArgsf("%s: %s: args must be an object: %v", CallToolName, a.Command, err)
 		}
 	}
 	plan, err := t.catalog.Plan(a.Command, args)
@@ -223,16 +223,16 @@ func (t *CallTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepare
 func (t *CallTool) unknownCommand(command string) error {
 	switch {
 	case command == CallToolName || command == "call_tool":
-		return poo.InvalidArgsf("%s: %q is this tool; pass a registered command's name as \"command\", "+
+		return core.InvalidArgsf("%s: %q is this tool; pass a registered command's name as \"command\", "+
 			"not %s itself", CallToolName, command, CallToolName)
 	case t.isRefusableBuiltin(command):
-		return poo.InvalidArgsf("%s: %q is a built-in tool; call it directly instead of through %s",
+		return core.InvalidArgsf("%s: %q is a built-in tool; call it directly instead of through %s",
 			CallToolName, command, CallToolName)
 	}
 	if t.catalog.Len() == 0 {
-		return poo.InvalidArgsf("%s: no tool is registered", CallToolName)
+		return core.InvalidArgsf("%s: no tool is registered", CallToolName)
 	}
-	return poo.InvalidArgsf("%s: no tool named %q; %s",
+	return core.InvalidArgsf("%s: no tool named %q; %s",
 		CallToolName, command, t.catalog.NamesHint(t.search))
 }
 
@@ -262,13 +262,13 @@ func planError(tool, name string, schema map[string]any, err error) error {
 		// The refusal is the model's to correct, so it renders in the
 		// schema's own vocabulary: the shared renderer, aimed at the
 		// tool's schema.
-		return poo.InvalidArgsf("%s: %s", subject(tool, name), schematext.IssuesText(name, schema, invalid.Issues))
+		return core.InvalidArgsf("%s: %s", subject(tool, name), schematext.IssuesText(name, schema, invalid.Issues))
 	}
 	return fmt.Errorf("%s: %w", subject(tool, name), err)
 }
 
 // Call runs the planned command through the session's executor.
-func (t *CallTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *CallTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	return runCall(ctx, CallToolName, t.executor, in, env)
 }
 
@@ -279,13 +279,13 @@ func (t *CallTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (
 // and neither can drift from the other. The tool's name is the prefix a
 // failure carries: a call names itself and the command it runs, and a direct
 // tool is already named after its command.
-func runCall(ctx context.Context, tool string, executor exec.Executor, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func runCall(ctx context.Context, tool string, executor exec.Executor, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*preparedCall)
 	if !ok {
-		return poo.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", tool, tool)
+		return core.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", tool, tool)
 	}
 	if p.plan == nil {
-		return poo.ToolResult{}, fmt.Errorf("%s: the call has no plan", subject(tool, p.command))
+		return core.ToolResult{}, fmt.Errorf("%s: the call has no plan", subject(tool, p.command))
 	}
 	return runner{executor: executor}.run(ctx, tool, p, env)
 }
@@ -321,7 +321,7 @@ type runner struct {
 // envelope bash's observation uses. An exit outside the tool's success
 // codes and a timeout are recoverable failures: the model sees what the
 // command said and may try something else.
-func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.ToolEnv) (poo.ToolResult, error) {
+func (r runner) run(ctx context.Context, tool string, p *preparedCall, env core.ToolEnv) (core.ToolResult, error) {
 	// A manifest's env:NAME is resolved against the session's scrubbed
 	// environment, never the host's: a name the scrub removed or the
 	// passthrough list left out is a reference the tool cannot have. A
@@ -329,7 +329,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 	// call, never when the settings loaded.
 	environ, err := p.plan.ResolveEnvScoped(exec.Lookup(env.Env), exec.SessionScope(env.SessionID))
 	if err != nil {
-		return poo.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), err)
+		return core.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), err)
 	}
 
 	dir := p.plan.Dir
@@ -390,7 +390,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 		Stderr: stderr,
 	}, stdout)
 	if err != nil {
-		return poo.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), err)
+		return core.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), err)
 	}
 	code, waitErr := proc.Wait()
 
@@ -429,7 +429,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 		return failed(tool, err, cap, signal)
 	}
 	if errors.Is(waitErr, exec.ErrStdinIncomplete) {
-		return poo.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), exec.ErrStdinIncomplete)
+		return core.ToolResult{}, fmt.Errorf("%s: %w", subject(tool, p.command), exec.ErrStdinIncomplete)
 	}
 	// A tool whose manifest decodes JSON returns that JSON as the
 	// result: the decoded value is the output, and the bash
@@ -461,7 +461,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 			if res.Truncated {
 				text += "\ntruncated: " + bash.TruncationHint
 			}
-			return poo.ToolResult{Text: text, Structured: raw}, nil
+			return core.ToolResult{Text: text, Structured: raw}, nil
 		}
 		// An over-budget decoded result falls through to the envelope
 		// below, which elides the middle and keeps the exit code.
@@ -474,7 +474,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 		Cap:       cap,
 		Truncated: res.Truncated,
 	})
-	return poo.ToolResult{Text: text, Structured: structured}, nil
+	return core.ToolResult{Text: text, Structured: structured}, nil
 }
 
 // stoppedResult renders a call the run's context ended, and reports
@@ -483,7 +483,7 @@ func (r runner) run(ctx context.Context, tool string, p *preparedCall, env poo.T
 // Whatever the command wrote before it was stopped is kept: it is the
 // output the model needs to see why the call did not finish. A deadline
 // is a timeout; a cancellation is a failure without one.
-func stoppedResult(err error, out registry.Output, cap int) (poo.ToolResult, bool) {
+func stoppedResult(err error, out registry.Output, cap int) (core.ToolResult, bool) {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		text, structured := bash.Envelope(bash.Observation{
@@ -493,7 +493,7 @@ func stoppedResult(err error, out registry.Output, cap int) (poo.ToolResult, boo
 			Cap:       cap,
 			Truncated: out.Truncated,
 		})
-		return poo.ToolResult{Text: text, Structured: structured, IsError: true}, true
+		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
 	case errors.Is(err, context.Canceled):
 		text, structured := bash.Envelope(bash.Observation{
 			Output:    string(out.Stdout),
@@ -501,9 +501,9 @@ func stoppedResult(err error, out registry.Output, cap int) (poo.ToolResult, boo
 			Cap:       cap,
 			Truncated: out.Truncated,
 		})
-		return poo.ToolResult{Text: text, Structured: structured, IsError: true}, true
+		return core.ToolResult{Text: text, Structured: structured, IsError: true}, true
 	}
-	return poo.ToolResult{}, false
+	return core.ToolResult{}, false
 }
 
 // failed renders a completed run outside the tool's success codes as an
@@ -513,7 +513,7 @@ func stoppedResult(err error, out registry.Output, cap int) (poo.ToolResult, boo
 // both streams, and may try something else. Anything else is the
 // environment being unusable, and it goes back as an error, named after the
 // tool that ran it.
-func failed(tool string, err error, cap int, signal string) (poo.ToolResult, error) {
+func failed(tool string, err error, cap int, signal string) (core.ToolResult, error) {
 	var exited *registry.ExecError
 	if errors.As(err, &exited) {
 		// A process that died by a signal has no exit status, so the
@@ -531,7 +531,7 @@ func failed(tool string, err error, cap int, signal string) (poo.ToolResult, err
 			Cap:       cap,
 			Truncated: exited.Truncated,
 		})
-		return poo.ToolResult{Text: text, Structured: structured, IsError: true}, nil
+		return core.ToolResult{Text: text, Structured: structured, IsError: true}, nil
 	}
-	return poo.ToolResult{}, fmt.Errorf("%s: %w", tool, err)
+	return core.ToolResult{}, fmt.Errorf("%s: %w", tool, err)
 }

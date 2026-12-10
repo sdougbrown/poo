@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/sdougbrown/poo/eval"
+	"github.com/sdougbrown/poo/evals/harness"
 )
 
 func TestACompareWithoutABaselineComparesAgainstTheAcceptedOne(t *testing.T) {
@@ -68,7 +68,7 @@ func TestARunDefaultNameCarriesTheDateAndTheSHA(t *testing.T) {
 func TestCompareOfTwoNamedReportsNeedsNoRepository(t *testing.T) {
 	baseline, candidate := t.TempDir(), t.TempDir()
 	for _, dir := range []string{baseline, candidate} {
-		if err := eval.WriteReport(dir, &eval.Report{}); err != nil {
+		if err := harness.WriteReport(dir, &harness.Report{}); err != nil {
 			t.Fatalf("writing a report: %v", err)
 		}
 	}

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -60,15 +60,15 @@ func TestAnAlreadyCancelledCallIsReportedAsCancelled(t *testing.T) {
 	dir := t.TempDir()
 	executor := &startedExecutor{Executor: bash.NewLocal()}
 	tool := &bash.Tool{Timeout: 30 * time.Second, Executor: executor}
-	prepared, err := tool.Prepare([]byte(`{"command":"printf executed > marker"}`), poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare([]byte(`{"command":"printf executed > marker"}`), core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	res, err := tool.Call(ctx, prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res, err := tool.Call(ctx, prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	if err != nil {

@@ -14,13 +14,13 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/base"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/base"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/session/sqlite"
@@ -68,12 +68,12 @@ func newServer(t *testing.T, settings *config.Settings) *server.Server {
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: search.Name,
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
-		Build:    poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:    core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("building the server: %v", err)
@@ -542,8 +542,8 @@ func TestAServedSessionWhoseRecordedDeciderThisBuildCannotBuildIsIncompatible(t 
 	degraded.Models["other-decider"] = model
 	degradedSrv := newServer(t, degraded)
 	_, _, err = degradedSrv.Load(ctx, protocol.LoadParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
-	if !errors.Is(err, poo.ErrSessionIncompatible) {
-		t.Fatalf("loading the session: %v, want %v", err, poo.ErrSessionIncompatible)
+	if !errors.Is(err, core.ErrSessionIncompatible) {
+		t.Fatalf("loading the session: %v, want %v", err, core.ErrSessionIncompatible)
 	}
 	// The client reads which decider the session ran with, and the settings'
 	// endpoint URL carries credentials.
@@ -583,7 +583,7 @@ func TestTheHandshakeProfilesWriteTheTimerToolsForAToollessProfile(t *testing.T)
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: base.Name,
 		Profiles:       []profile.Profile{base.Profile()},
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("building the server: %v", err)
@@ -611,23 +611,23 @@ var askingProfile = profile.Profile{
 type servedTool struct{}
 
 // Spec describes the tool.
-func (servedTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (servedTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "test",
 		Description: "a tool the tests call",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		Class:       poo.ClassSideEffecting,
+		Class:       core.ClassSideEffecting,
 	}
 }
 
 // Prepare validates the call's arguments.
-func (servedTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (servedTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return servedPrepared{}, nil
 }
 
 // Call runs the tool.
-func (servedTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: "the tool ran"}, nil
+func (servedTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "the tool ran"}, nil
 }
 
 // servedPrepared is a validated call of the served tool.
@@ -678,9 +678,9 @@ func TestAServedSessionAsksAnAskOnlyClientThroughItsAsk(t *testing.T) {
 		WorkingDir: t.TempDir(),
 		Profiles:   []profile.Profile{askingProfile},
 		Tools: map[string]config.ToolFactory{
-			"test": func(config.ToolOptions) poo.Tool { return servedTool{} },
+			"test": func(config.ToolOptions) core.Tool { return servedTool{} },
 		},
-		Build: poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build: core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("building the server: %v", err)
@@ -708,14 +708,14 @@ func TestAServedSessionAsksAnAskOnlyClientThroughItsAsk(t *testing.T) {
 		pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 		pootest.Turn{Text: "done", Finish: "stop"},
 	)
-	model := poo.ModelInfo{
+	model := core.ModelInfo{
 		Name:         "chat-model",
 		ModelID:      "chat-model",
-		API:          poo.APIChatCompletions,
-		Ops:          []poo.Op{poo.OpChat},
-		Inputs:       []poo.Modality{poo.ModalityText},
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
+		Inputs:       []core.Modality{core.ModalityText},
 		ContextLimit: 32768,
-		Tools:        poo.ToolCalling{Mode: poo.ToolsNative},
+		Tools:        core.ToolCalling{Mode: core.ToolsNative},
 	}
 	if _, err := sess.SetModel(model, transport); err != nil {
 		t.Fatalf("switching the model: %v", err)
@@ -1163,7 +1163,7 @@ func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 	// The server tests are the binary that registers the durable store,
 	// as poo does: the settings accept only "file" or "sqlite", and the
 	// open dispatches on the resolved name.
-	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build poo.BuildInfo) (session.Store, error) {
+	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
 		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
 		durable := session.DurableOptions{MaxResumptions: settings.MaxResumptions}
 		return sqlite.New(filepath.Join(dir, "sessions.db"), sqlite.WithBuild(build), sqlite.WithLeaseOptions(lease), sqlite.WithDurableOptions(durable))
@@ -1221,7 +1221,7 @@ func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 // read the mode their records name, not an empty identity.
 func TestAServedSessionPublishesItsPersistenceMode(t *testing.T) {
 	const storeName = "server_test_live_mode"
-	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build poo.BuildInfo) (session.Store, error) {
+	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
 		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
 		durable := session.DurableOptions{MaxResumptions: settings.MaxResumptions}
 		return sqlite.New(filepath.Join(dir, "sessions.db"), sqlite.WithBuild(build), sqlite.WithLeaseOptions(lease), sqlite.WithDurableOptions(durable))

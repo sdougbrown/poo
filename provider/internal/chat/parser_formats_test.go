@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The text tool-call formats.
@@ -15,18 +15,18 @@ import (
 
 // parseEvents runs the parser over a text and returns the events it
 // produced.
-func parseEvents(t *testing.T, format, text string) []poo.StreamItem {
+func parseEvents(t *testing.T, format, text string) []core.StreamItem {
 	t.Helper()
 	p := NewParser("text", format)
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	events = append(events, p.Feed(text)...)
 	events = append(events, p.Flush()...)
 	return events
 }
 
 // callsOf returns the tool call events.
-func callsOf(events []poo.StreamItem) []poo.ToolCallDelta {
-	var calls []poo.ToolCallDelta
+func callsOf(events []core.StreamItem) []core.ToolCallDelta {
+	var calls []core.ToolCallDelta
 	for _, ev := range events {
 		if ev.Kind == "tool_call" && ev.ToolCall != nil {
 			calls = append(calls, *ev.ToolCall)
@@ -126,7 +126,7 @@ func TestAMalformedCallIsAVisibleError(t *testing.T) {
 	events := parseEvents(t, "", text)
 
 	var prose strings.Builder
-	var failure *poo.StreamError
+	var failure *core.StreamError
 	for _, ev := range events {
 		switch ev.Kind {
 		case "delta":
@@ -160,7 +160,7 @@ func TestACallWithoutANameIsAVisibleError(t *testing.T) {
 	text := `<tool_call>{"arguments": {"command": "ls"}}</tool_call>`
 	events := parseEvents(t, "", text)
 
-	var failure *poo.StreamError
+	var failure *core.StreamError
 	for _, ev := range events {
 		if ev.Kind == "error" {
 			failure = ev.Error

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // JobTool is a scripted tool that may run in the background.
@@ -24,11 +24,11 @@ type JobTool struct {
 	// name is the tool's name.
 	name string
 	// background is the tool's background mode.
-	background poo.Background
+	background core.Background
 	// result is the text the tool returns.
 	result string
 	// attachments are the pictures the tool returns beside its text.
-	attachments []poo.Attachment
+	attachments []core.Attachment
 	// err is the failure the tool returns, when it is set.
 	err error
 	// started is signalled when a call starts, so a test knows the job
@@ -43,7 +43,7 @@ type JobTool struct {
 	// calls counts the calls the tool served.
 	calls int
 	// envs holds the environment of every call, in order.
-	envs []poo.ToolEnv
+	envs []core.ToolEnv
 }
 
 // NewJobTool returns a job tool.
@@ -51,9 +51,9 @@ type JobTool struct {
 // The background mode is BackgroundAllowed by default, so the model
 // chooses per call. The tool blocks until Release is called, so a test
 // controls when the job finishes.
-func NewJobTool(name string, background poo.Background) *JobTool {
+func NewJobTool(name string, background core.Background) *JobTool {
 	if background == "" {
-		background = poo.BackgroundAllowed
+		background = core.BackgroundAllowed
 	}
 	return &JobTool{
 		name:       name,
@@ -124,10 +124,10 @@ func (t *JobTool) Calls() int {
 }
 
 // Envs returns the environment of every call, in order.
-func (t *JobTool) Envs() []poo.ToolEnv {
+func (t *JobTool) Envs() []core.ToolEnv {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return append([]poo.ToolEnv(nil), t.envs...)
+	return append([]core.ToolEnv(nil), t.envs...)
 }
 
 // SetResult sets the text the tool returns.
@@ -138,7 +138,7 @@ func (t *JobTool) SetResult(text string) {
 }
 
 // SetAttachments sets the attachments the tool returns beside its text.
-func (t *JobTool) SetAttachments(attachments ...poo.Attachment) {
+func (t *JobTool) SetAttachments(attachments ...core.Attachment) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.attachments = attachments
@@ -152,8 +152,8 @@ func (t *JobTool) SetError(err error) {
 }
 
 // Spec describes the tool.
-func (t *JobTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *JobTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        t.name,
 		Description: "a scripted tool that may run in the background",
 		Schema: json.RawMessage(`{
@@ -163,19 +163,19 @@ func (t *JobTool) Spec() poo.ToolSpec {
   },
   "additionalProperties": false
 }`),
-		Class:      poo.ClassSideEffecting,
+		Class:      core.ClassSideEffecting,
 		PrimaryArg: "text",
 		Background: t.background,
 	}
 }
 
 // Prepare accepts the call.
-func (t *JobTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *JobTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a struct {
 		Text string `json:"text"`
 	}
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("%s: the arguments are not valid: %v", t.name, err)
+		return nil, core.InvalidArgsf("%s: the arguments are not valid: %v", t.name, err)
 	}
 	return jobPrepared{text: a.Text}, nil
 }
@@ -184,7 +184,7 @@ func (t *JobTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared
 //
 // A call that arrives after a release round started is not blocked: the
 // round releases the calls that were waiting when it began.
-func (t *JobTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *JobTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	t.mu.Lock()
 	t.calls++
 	t.envs = append(t.envs, env)
@@ -208,19 +208,19 @@ func (t *JobTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (p
 		case <-ctx.Done():
 			// The stop wraps the sentinel and the context's cause, so
 			// a caller can recognize the cancellation either way.
-			return poo.ToolResult{Text: "the call was stopped"}, fmt.Errorf("%w: %w", ErrJobStopped, ctx.Err())
+			return core.ToolResult{Text: "the call was stopped"}, fmt.Errorf("%w: %w", ErrJobStopped, ctx.Err())
 		}
 	}
 
 	t.mu.Lock()
 	result := t.result
-	attachments := append([]poo.Attachment(nil), t.attachments...)
+	attachments := append([]core.Attachment(nil), t.attachments...)
 	err := t.err
 	t.mu.Unlock()
 	if err != nil {
-		return poo.ToolResult{}, err
+		return core.ToolResult{}, err
 	}
-	return poo.ToolResult{Text: result, Attachments: attachments}, nil
+	return core.ToolResult{Text: result, Attachments: attachments}, nil
 }
 
 // jobPrepared is a prepared job-tool call.

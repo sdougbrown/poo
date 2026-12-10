@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/internal/jsonutil"
-	"github.com/sdougbrown/poo/prompt"
 )
 
 // DefaultTopK is how many entries a search returns when nothing says
@@ -87,8 +87,8 @@ func (t *FindTool) WithTopK(k int) *FindTool {
 }
 
 // Spec describes the tool.
-func (t *FindTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *FindTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        FindToolName,
 		Description: "Search the tools this session offers — registered commands and MCP tools — for the ones that fit what you want to do.",
 		Schema: json.RawMessage(`{
@@ -98,7 +98,7 @@ func (t *FindTool) Spec() poo.ToolSpec {
   },
   "required": ["intent"]
 ,"additionalProperties":false}`),
-		Class: poo.ClassReadOnly,
+		Class: core.ClassReadOnly,
 	}
 }
 
@@ -141,14 +141,14 @@ func (p *preparedFind) CanonicalKey() json.RawMessage {
 func (p *preparedFind) EvidenceArguments() json.RawMessage { return p.CanonicalKey() }
 
 // Prepare validates the arguments.
-func (t *FindTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *FindTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a findArgs
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("%s: %v", FindToolName, err)
+		return nil, core.InvalidArgsf("%s: %v", FindToolName, err)
 	}
 	a.Intent = strings.TrimSpace(a.Intent)
 	if a.Intent == "" {
-		return nil, poo.InvalidArgsf("%s: intent must not be empty", FindToolName)
+		return nil, core.InvalidArgsf("%s: intent must not be empty", FindToolName)
 	}
 	return &preparedFind{intent: a.Intent}, nil
 }
@@ -169,10 +169,10 @@ type ranked struct {
 // sure about come back first, the default eight of them, with their
 // descriptions and the schema of their arguments, each beside the tool that
 // calls it.
-func (t *FindTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *FindTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*preparedFind)
 	if !ok {
-		return poo.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", FindToolName, FindToolName)
+		return core.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", FindToolName, FindToolName)
 	}
 	if env.Decider == nil {
 		return t.unavailable(), nil
@@ -261,8 +261,8 @@ func questionIDs(entries []cli.Offered) []string {
 // unavailable and how to go on without it, and the cause stays in the
 // decision record. The result is the same whatever went wrong, so a
 // search never settles a run.
-func (t *FindTool) unavailable() poo.ToolResult {
-	return poo.ToolResult{Text: t.unavailableText(), IsError: true}
+func (t *FindTool) unavailable() core.ToolResult {
+	return core.ToolResult{Text: t.unavailableText(), IsError: true}
 }
 
 // unavailableText says where the names are when the search cannot answer.
@@ -324,7 +324,7 @@ func answerFor(answers []decide.Answer, id string) (float64, bool) {
 // what the tool does, the schema of its arguments, and the tool that calls
 // it. A hit that named only the entry would leave the model to guess between
 // call_cli and call_mcp.
-func result(intent string, total int, hits []ranked) poo.ToolResult {
+func result(intent string, total int, hits []ranked) core.ToolResult {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d of %d tools fit %q, best first:\n", len(hits), total, intent)
 	for _, r := range hits {
@@ -341,7 +341,7 @@ func result(intent string, total int, hits []ranked) poo.ToolResult {
 	if err != nil {
 		structured = []byte("{}")
 	}
-	return poo.ToolResult{Text: strings.TrimRight(b.String(), "\n"), Structured: structured}
+	return core.ToolResult{Text: strings.TrimRight(b.String(), "\n"), Structured: structured}
 }
 
 // found is one entry of a search's structured result.

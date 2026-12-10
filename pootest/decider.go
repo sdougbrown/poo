@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // StubDecider is a stub decision model.
@@ -160,13 +160,13 @@ type Compactor struct {
 	// from the first call.
 	shouldAfter int
 	// compaction is what Compact answers.
-	compaction poo.Compaction
+	compaction core.Compaction
 	// err is the failure Compact returns, when it is set.
 	err error
 	// calls counts the calls the decider served.
 	calls int
 	// views holds the views of every call, in order.
-	views []poo.View
+	views []core.View
 	// forks holds the fork arguments of every call, in order.
 	forks []ForkCall
 }
@@ -174,7 +174,7 @@ type Compactor struct {
 // ForkCall is one fork a compactor asked for.
 type ForkCall struct {
 	// Appended are the messages the compactor appended.
-	Appended []poo.Message
+	Appended []core.Message
 	// MaxTokens is the output limit the compactor asked for.
 	MaxTokens int
 	// JSON reports that the compactor asked for a JSON reply.
@@ -182,7 +182,7 @@ type ForkCall struct {
 }
 
 // NewCompactor returns a compactor that answers with the given decision.
-func NewCompactor(should bool, compaction poo.Compaction) *Compactor {
+func NewCompactor(should bool, compaction core.Compaction) *Compactor {
 	return &Compactor{should: should, compaction: compaction}
 }
 
@@ -213,10 +213,10 @@ func (c *Compactor) Calls() int {
 }
 
 // Views returns the views of every call, in order.
-func (c *Compactor) Views() []poo.View {
+func (c *Compactor) Views() []core.View {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]poo.View(nil), c.views...)
+	return append([]core.View(nil), c.views...)
 }
 
 // Forks returns the forks of every call, in order.
@@ -227,7 +227,7 @@ func (c *Compactor) Forks() []ForkCall {
 }
 
 // ShouldCompact answers the scripted decision.
-func (c *Compactor) ShouldCompact(view poo.View, budget poo.ContextBudget) bool {
+func (c *Compactor) ShouldCompact(view core.View, budget core.ContextBudget) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.shouldAfter > 0 && len(view.Turns()) < c.shouldAfter {
@@ -237,7 +237,7 @@ func (c *Compactor) ShouldCompact(view poo.View, budget poo.ContextBudget) bool 
 }
 
 // Compact answers the scripted compaction.
-func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Compaction, error) {
+func (c *Compactor) Compact(ctx context.Context, in core.CompactionEnv) (core.Compaction, error) {
 	c.mu.Lock()
 	c.calls++
 	c.views = append(c.views, in.View)
@@ -246,7 +246,7 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 	c.mu.Unlock()
 
 	if err != nil {
-		return poo.Compaction{}, err
+		return core.Compaction{}, err
 	}
 	return compaction, nil
 }
@@ -254,17 +254,17 @@ func (c *Compactor) Compact(ctx context.Context, in poo.CompactionEnv) (poo.Comp
 // Fork calls the fork function and records the call.
 //
 // It is a helper for a compactor that wants to reach the model.
-func (c *Compactor) Fork(ctx context.Context, fork poo.ForkFunc, appended []poo.Message, maxTokens int) (poo.Reply, error) {
+func (c *Compactor) Fork(ctx context.Context, fork core.ForkFunc, appended []core.Message, maxTokens int) (core.Reply, error) {
 	return c.ForkJSON(ctx, fork, appended, maxTokens, false)
 }
 
 // ForkJSON calls the fork function with the options and records the call.
-func (c *Compactor) ForkJSON(ctx context.Context, fork poo.ForkFunc, appended []poo.Message, maxTokens int, json bool) (poo.Reply, error) {
+func (c *Compactor) ForkJSON(ctx context.Context, fork core.ForkFunc, appended []core.Message, maxTokens int, json bool) (core.Reply, error) {
 	c.mu.Lock()
 	c.forks = append(c.forks, ForkCall{Appended: appended, MaxTokens: maxTokens, JSON: json})
 	c.mu.Unlock()
 	if fork == nil {
-		return poo.Reply{}, fmt.Errorf("pootest: there is no fork to call")
+		return core.Reply{}, fmt.Errorf("pootest: there is no fork to call")
 	}
-	return fork(ctx, appended, maxTokens, poo.ForkOptions{JSON: json})
+	return fork(ctx, appended, maxTokens, core.ForkOptions{JSON: json})
 }

@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Mode is a session's persistence mode.
@@ -57,16 +57,16 @@ func CheckMode(mode Mode) error {
 // them and prunes them. It implements poo.RecordSink, so a caller hands
 // it to a core session as the session's sink.
 type Store interface {
-	poo.RecordSink
+	core.RecordSink
 
 	// ReadRecords reads the current session's records back, oldest
 	// first. The read side is how the session's history tool and its
 	// strategies read what the store retained.
-	poo.RecordReader
+	core.RecordReader
 
 	// Create starts a session in the store and makes it the store's
 	// current session. It returns the session's id.
-	Create(ctx context.Context, created *poo.SessionCreatedRecord) (string, error)
+	Create(ctx context.Context, created *core.SessionCreatedRecord) (string, error)
 
 	// Metadata returns the header of a session the store has not opened.
 	//
@@ -150,7 +150,7 @@ type openSession struct {
 	// tools are the tool classes the session was created with, by
 	// name. A tool that is not named here has no class, and its
 	// results are not synced.
-	tools map[string]poo.ToolKind
+	tools map[string]core.ToolKind
 }
 
 // Option configures a store.
@@ -183,7 +183,7 @@ func WithClock(now func() time.Time) Option {
 // A session written by another build is loaded with a warning: the
 // records are still readable, but the binary that wrote them is not
 // this one.
-func WithBuild(build poo.BuildInfo) Option {
+func WithBuild(build core.BuildInfo) Option {
 	return func(s *FileStore) { s.recovery.Build = build }
 }
 
@@ -293,7 +293,7 @@ func (s *FileStore) path(id string) string {
 // record is written, and it is held until the store closes.
 //
 // The created record's mode must be a mode this build supports.
-func (s *FileStore) Create(ctx context.Context, created *poo.SessionCreatedRecord) (string, error) {
+func (s *FileStore) Create(ctx context.Context, created *core.SessionCreatedRecord) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -378,7 +378,7 @@ func (s *FileStore) takeOwner(id string) (sessionOwner, error) {
 // The file is built in a temporary file and renamed into place. A
 // failure at any step of the construction leaves neither the session's
 // file nor the temporary file behind.
-func (s *FileStore) writeSessionFile(ctx context.Context, path string, created *poo.SessionCreatedRecord) error {
+func (s *FileStore) writeSessionFile(ctx context.Context, path string, created *core.SessionCreatedRecord) error {
 	tmp := path + ".tmp"
 	// A temporary file from a crashed construction is stale: the lock
 	// says no one is building this session.
@@ -514,7 +514,7 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	if err != nil {
 		return nil, err
 	}
-	created, ok := recs[0].(*poo.SessionCreatedRecord)
+	created, ok := recs[0].(*core.SessionCreatedRecord)
 	if !ok {
 		return nil, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session"}
 	}
@@ -565,7 +565,7 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 		Metadata:      meta,
 		Records:       recs,
 		RecoveredTail: torn,
-		Jobs:          poo.PendingJobResults(recs),
+		Jobs:          core.PendingJobResults(recs),
 		Continuation:  continuation,
 		Warnings:      s.recovery.Warnings(meta),
 	}, nil
@@ -621,8 +621,8 @@ func (s *FileStore) readLog(path string, truncate bool) ([][]byte, bool, error) 
 }
 
 // decodeRecords decodes the lines of a log.
-func (s *FileStore) decodeRecords(lines [][]byte) ([]poo.Record, error) {
-	recs := make([]poo.Record, 0, len(lines))
+func (s *FileStore) decodeRecords(lines [][]byte) ([]core.Record, error) {
+	recs := make([]core.Record, 0, len(lines))
 	for _, line := range lines {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -642,7 +642,7 @@ func (s *FileStore) decodeRecords(lines [][]byte) ([]poo.Record, error) {
 // boundaries, a run's resumption, and a side-effecting tool's start and
 // result are synced before the append returns: those are the records a
 // crash must not lose.
-func (s *FileStore) Append(ctx context.Context, rec poo.Record) error {
+func (s *FileStore) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
@@ -706,18 +706,18 @@ func (s *FileStore) Flush(ctx context.Context) error {
 //
 // tools classifies the open session's tools. A tool the map does not name
 // has no class, so its result does not sync.
-func NeedsSync(rec poo.Record, tools map[string]poo.ToolKind) bool {
+func NeedsSync(rec core.Record, tools map[string]core.ToolKind) bool {
 	switch r := rec.(type) {
-	case *poo.RunStartedRecord, *poo.RunSettledRecord:
+	case *core.RunStartedRecord, *core.RunSettledRecord:
 		return true
-	case *poo.ToolStartedRecord, *poo.RunResumedRecord:
+	case *core.ToolStartedRecord, *core.RunResumedRecord:
 		// A tool's start is written before the tool can act, so it is on
 		// disk before the effect it marks may happen. A resumption's
 		// record says where the run picked up, and a crash must not lose
 		// it either.
 		return true
-	case *poo.ToolResultRecord:
-		return tools[r.Tool] == poo.ClassSideEffecting
+	case *core.ToolResultRecord:
+		return tools[r.Tool] == core.ClassSideEffecting
 	}
 	return false
 }
@@ -781,7 +781,7 @@ func (s *FileStore) Pending(ctx context.Context, id string) (*Pending, error) {
 //
 // The records are the ones the store wrote, so they are the ones on
 // disk.
-func (s *FileStore) recordsOf(open *openSession) []poo.Record {
+func (s *FileStore) recordsOf(open *openSession) []core.Record {
 	lines, _, err := s.readLog(open.path, false)
 	if err != nil {
 		return nil
@@ -1025,8 +1025,8 @@ func (s *FileStore) removeStaleTmp(now time.Time) ([]string, error) {
 }
 
 // toolClasses returns the tool classes of a session, by name.
-func toolClasses(tools []poo.ToolInfo) map[string]poo.ToolKind {
-	out := make(map[string]poo.ToolKind, len(tools))
+func toolClasses(tools []core.ToolInfo) map[string]core.ToolKind {
+	out := make(map[string]core.ToolKind, len(tools))
 	for _, tool := range tools {
 		out[tool.Name] = tool.Class
 	}
@@ -1123,7 +1123,7 @@ var errInjected = errors.New("session: the injected failure")
 // tool and its strategies read what the store retains through it. The
 // read goes through the open session's log, which syncs before it
 // reads, so the records a caller sees are whole.
-func (s *FileStore) ReadRecords(ctx context.Context) ([]poo.Record, error) {
+func (s *FileStore) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	s.mu.Lock()
 	if s.open == nil {
 		s.mu.Unlock()

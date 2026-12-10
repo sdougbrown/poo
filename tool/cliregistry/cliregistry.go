@@ -49,8 +49,8 @@
 package cliregistry
 
 import (
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
 )
 
 // The catalog is cli's: a binary that reads settings links the catalog
@@ -96,5 +96,5 @@ func Load(paths ...string) (*Catalog, error) { return cli.Load(paths...) }
 // to offer what it returns.
 type GeneratedToolset interface {
 	// Tools returns one tool per catalog entry, in name order.
-	Tools() []poo.Tool
+	Tools() []core.Tool
 }

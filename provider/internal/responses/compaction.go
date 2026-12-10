@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The compaction items.
@@ -47,30 +47,30 @@ func AppendCompactionTrigger(items []json.RawMessage) []json.RawMessage {
 // endpoint kept visible beside it. An item of any other type is data this
 // package cannot install. Dropping it would lose context the endpoint meant to
 // keep, so the whole window is refused.
-func CompactionWindow(items []json.RawMessage) (poo.ProviderWindow, error) {
+func CompactionWindow(items []json.RawMessage) (core.ProviderWindow, error) {
 	if len(items) > maxCompactionItems {
-		return poo.ProviderWindow{}, compactionFailure(
+		return core.ProviderWindow{}, compactionFailure(
 			"the compaction response carries %d items, more than the %d a window holds",
 			len(items), maxCompactionItems)
 	}
-	var window poo.ProviderWindow
+	var window core.ProviderWindow
 	compactions := 0
 	for _, raw := range items {
 		item, ok := decodeItem(raw)
 		if !ok {
-			return poo.ProviderWindow{}, compactionFailure("the compaction response carries an item that does not decode")
+			return core.ProviderWindow{}, compactionFailure("the compaction response carries an item that does not decode")
 		}
 		switch item.Type {
 		case "compaction":
 			if item.EncryptedContent == "" {
-				return poo.ProviderWindow{}, compactionFailure(
+				return core.ProviderWindow{}, compactionFailure(
 					"the compaction item carries no encrypted content to give back")
 			}
 			compactions++
-			window.Items = append(window.Items, poo.ContentBlock{
-				Kind: poo.ContentProvider,
-				Provider: &poo.ProviderBlock{
-					API:      poo.APIResponses,
+			window.Items = append(window.Items, core.ContentBlock{
+				Kind: core.ContentProvider,
+				Provider: &core.ProviderBlock{
+					API:      core.APIResponses,
 					Type:     "compaction",
 					Data:     append(json.RawMessage(nil), raw...),
 					Required: true,
@@ -78,18 +78,18 @@ func CompactionWindow(items []json.RawMessage) (poo.ProviderWindow, error) {
 			})
 		case "message":
 			if text := partsText(item.Content); strings.TrimSpace(text) != "" {
-				window.Items = append(window.Items, poo.ContentBlock{Kind: poo.ContentText, Text: text})
+				window.Items = append(window.Items, core.ContentBlock{Kind: core.ContentText, Text: text})
 			}
 		default:
-			return poo.ProviderWindow{}, compactionFailure(
+			return core.ProviderWindow{}, compactionFailure(
 				"the compaction response carries a %q item, which a window cannot hold", item.Type)
 		}
 	}
 	switch {
 	case compactions == 0:
-		return poo.ProviderWindow{}, compactionFailure("the compaction response carries no compaction item")
+		return core.ProviderWindow{}, compactionFailure("the compaction response carries no compaction item")
 	case compactions > 1:
-		return poo.ProviderWindow{}, compactionFailure(
+		return core.ProviderWindow{}, compactionFailure(
 			"the compaction response carries %d compaction items, want one", compactions)
 	}
 	return window, nil
@@ -100,5 +100,5 @@ func CompactionWindow(items []json.RawMessage) (poo.ProviderWindow, error) {
 // The endpoint answered, and what it answered cannot be installed. The
 // failure is the endpoint's, so the run may ask again at a later boundary.
 func compactionFailure(format string, args ...any) error {
-	return &poo.ProviderError{Kind: poo.ProviderKindServer, Message: fmt.Sprintf(format, args...)}
+	return &core.ProviderError{Kind: core.ProviderKindServer, Message: fmt.Sprintf(format, args...)}
 }

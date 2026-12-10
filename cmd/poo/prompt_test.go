@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile/code"
-	"github.com/sdougbrown/poo/prompt"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/read"
 )
@@ -20,8 +20,8 @@ import (
 // they pin is what a user's run actually sends.
 
 // testTools returns the tool specs the command links.
-func testTools() []poo.ToolSpec {
-	return []poo.ToolSpec{
+func testTools() []core.ToolSpec {
+	return []core.ToolSpec{
 		{Name: "bash", Description: "Run a shell command in the working directory and return its output."},
 		{Name: "read", Description: "Read a range of lines from a file."},
 	}
@@ -40,21 +40,21 @@ func sessionPrompt(t *testing.T, modelID, toolsMode string) string {
 // The profile's own section is applied the way the build applies it:
 // the command's sessions run under the code profile, and the profile's
 // prose comes with it.
-func sessionPromptWith(t *testing.T, modelID string, toolSpecs []poo.ToolSpec, toolsMode string) string {
+func sessionPromptWith(t *testing.T, modelID string, toolSpecs []core.ToolSpec, toolsMode string) string {
 	t.Helper()
 	profilePrompt := code.Profile().Prompt
 	tr := pootest.NewTransport(pootest.Turn{Text: "done"})
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:  tr,
-		Tools:      map[string]poo.Tool{"bash": bash.New(), "read": read.New()},
+		Tools:      map[string]core.Tool{"bash": bash.New(), "read": read.New()},
 		ToolOrder:  []string{"bash", "read"},
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: modelID, ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: modelID, ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
 		Env:        os.Environ(),
 		ToolsMode:  toolsMode,
-	}, poo.WithPrompt(func(b *prompt.Builder) { b.Set(prompt.ProfileSection, profilePrompt) }),
-		poo.WithPrompt(systemPrompt(modelID, toolSpecs, toolsMode)))
+	}, core.WithPrompt(func(b *prompt.Builder) { b.Set(prompt.ProfileSection, profilePrompt) }),
+		core.WithPrompt(systemPrompt(modelID, toolSpecs, toolsMode)))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -72,7 +72,7 @@ func sessionPromptWith(t *testing.T, modelID string, toolSpecs []poo.ToolSpec, t
 		t.Fatal("the transport got no request")
 	}
 	for _, message := range requests[0].Messages {
-		if message.Role == poo.RoleSystem {
+		if message.Role == core.RoleSystem {
 			return message.Text()
 		}
 	}
@@ -151,15 +151,15 @@ func TestTheTextModePromptIsTheContract(t *testing.T) {
 // deterministic: the same sections render the same text.
 func TestThePromptIsTheSameEveryTime(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "one"}, pootest.Turn{Text: "two"})
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:  tr,
-		Tools:      map[string]poo.Tool{"bash": bash.New(), "read": read.New()},
+		Tools:      map[string]core.Tool{"bash": bash.New(), "read": read.New()},
 		ToolOrder:  []string{"bash", "read"},
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "gemma4", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "gemma4", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
 		Env:        os.Environ(),
-	}, poo.WithPrompt(systemPrompt("gemma4", testTools(), "native")))
+	}, core.WithPrompt(systemPrompt("gemma4", testTools(), "native")))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -186,10 +186,10 @@ func TestThePromptIsTheSameEveryTime(t *testing.T) {
 }
 
 // systemText returns a request's system prompt.
-func systemText(t *testing.T, req poo.ChatRequest) string {
+func systemText(t *testing.T, req core.ChatRequest) string {
 	t.Helper()
 	for _, message := range req.Messages {
-		if message.Role == poo.RoleSystem {
+		if message.Role == core.RoleSystem {
 			return message.Text()
 		}
 	}

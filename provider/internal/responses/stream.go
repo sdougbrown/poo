@@ -7,7 +7,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
@@ -116,13 +116,13 @@ type Reader struct {
 	// stream the transport's timeout ended is a network failure.
 	parent context.Context
 	// pending holds the events the reader has decoded but not returned.
-	pending []poo.StreamItem
+	pending []core.StreamItem
 	// slots maps an output index and a kind to what it has produced so
 	// far.
 	slots map[slotKey]*itemSlot
 	// reasoning holds the reasoning items the response produced, in
 	// order, so the core records them with the response's message.
-	reasoning []poo.ProviderBlock
+	reasoning []core.ProviderBlock
 	// captureOutput reports that the reader keeps the response's output
 	// items whole. A compaction reads them back; a turn's reader does not
 	// hold a second copy of its answer.
@@ -145,7 +145,7 @@ type Reader struct {
 	usageReported bool
 	// usage holds the usage report, so a stream that fails before its
 	// terminal event arrives can still report what it knows.
-	usage *poo.UsageReport
+	usage *core.UsageReport
 	// sawToolCall reports that the response carried a tool call.
 	sawToolCall bool
 	// progress restarts the stream's progress bound.
@@ -181,7 +181,7 @@ func (r *Reader) Output() []json.RawMessage {
 }
 
 // Next returns the next event.
-func (r *Reader) Next() (poo.StreamItem, error) {
+func (r *Reader) Next() (core.StreamItem, error) {
 	if ev, ok := support.Take(&r.pending); ok {
 		return ev, nil
 	}
@@ -212,11 +212,11 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 }
 
 // finishReading returns what is left of a stream that has ended.
-func (r *Reader) finishReading() (poo.StreamItem, error) {
+func (r *Reader) finishReading() (core.StreamItem, error) {
 	if r.err != nil {
-		return poo.StreamItem{}, r.err
+		return core.StreamItem{}, r.err
 	}
-	return poo.StreamItem{}, io.EOF
+	return core.StreamItem{}, io.EOF
 }
 
 // dispatch turns the event the reader has collected into events.
@@ -247,10 +247,10 @@ func (r *Reader) dispatch(payload []byte) error {
 // its terminal response event is a protocol failure. The run cannot know
 // whether the answer was complete, and the retry layer decides whether it may
 // be asked for again.
-func (r *Reader) close() (poo.StreamItem, error) {
+func (r *Reader) close() (core.StreamItem, error) {
 	if !r.sawTerminal {
-		return r.fail(&poo.ProviderError{
-			Kind:    poo.ProviderKindServer,
+		return r.fail(&core.ProviderError{
+			Kind:    core.ProviderKindServer,
 			Message: "the stream ended before a terminal response event",
 		})
 	}
@@ -265,7 +265,7 @@ func (r *Reader) close() (poo.StreamItem, error) {
 // The usage report follows, so a consumer sees the request's accounting
 // even when the stream broke; the failure itself is returned by the next
 // call.
-func (r *Reader) fail(err error) (poo.StreamItem, error) {
+func (r *Reader) fail(err error) (core.StreamItem, error) {
 	r.done = true
 	r.err = err
 	if !r.usageSent {
@@ -274,14 +274,14 @@ func (r *Reader) fail(err error) (poo.StreamItem, error) {
 	if ev, ok := support.Take(&r.pending); ok {
 		return ev, nil
 	}
-	return poo.StreamItem{}, err
+	return core.StreamItem{}, err
 }
 
 // ReportUsage returns the usage the response reported.
 //
 // A stream that failed before its terminal event still produced tokens,
 // so the transport reports what it knows.
-func (r *Reader) ReportUsage() *poo.UsageReport {
+func (r *Reader) ReportUsage() *core.UsageReport {
 	return r.usage
 }
 
@@ -292,7 +292,7 @@ func (r *Reader) ReportUsage() *poo.UsageReport {
 // endpoint gave no counts. The time to the first token is still worth having.
 // A compaction's accounting needs the counts. A request whose usage the
 // endpoint withheld is charged the estimate a side request gets, not zero.
-func (r *Reader) ReportedUsage() *poo.UsageReport {
+func (r *Reader) ReportedUsage() *core.UsageReport {
 	if !r.usageReported {
 		return nil
 	}
@@ -306,7 +306,7 @@ func (r *Reader) ReportedUsage() *poo.UsageReport {
 // opaque to the harness. The item's summary is what the model wrote, and its
 // encrypted payload has to travel back with the next request. The core records
 // them with the response's message, so the next request gives them back.
-func (r *Reader) ReportProviderBlocks() []poo.ProviderBlock {
+func (r *Reader) ReportProviderBlocks() []core.ProviderBlock {
 	return r.reasoning
 }
 
@@ -329,7 +329,7 @@ func (r *Reader) Close() error {
 }
 
 // events turns one event into the events the reader queues.
-func (r *Reader) events(ev event) ([]poo.StreamItem, error) {
+func (r *Reader) events(ev event) ([]core.StreamItem, error) {
 	switch ev.Type {
 	case "response.output_item.added":
 		return r.itemAdded(ev), nil
@@ -364,7 +364,7 @@ func (r *Reader) events(ev event) ([]poo.StreamItem, error) {
 // A tool call's slot carries the call on its first fragment. The core creates
 // a call from the fragment that names it, and appends the arguments the later
 // fragments carry.
-func (r *Reader) itemAdded(ev event) []poo.StreamItem {
+func (r *Reader) itemAdded(ev event) []core.StreamItem {
 	it, ok := decodeItem(ev.Item)
 	if !ok {
 		return nil
@@ -378,13 +378,13 @@ func (r *Reader) itemAdded(ev event) []poo.StreamItem {
 		r.slotFor(ev.OutputIndex, "tool_call")
 		r.ttft.Mark()
 		r.sawToolCall = true
-		return []poo.StreamItem{{
+		return []core.StreamItem{{
 			Kind: "tool_call",
-			ToolCall: &poo.ToolCallDelta{
+			ToolCall: &core.ToolCallDelta{
 				Index:  ev.OutputIndex,
 				ID:     it.CallID,
 				Name:   it.Name,
-				Origin: poo.CallOriginWire,
+				Origin: core.CallOriginWire,
 			},
 		}}
 	}
@@ -392,7 +392,7 @@ func (r *Reader) itemAdded(ev event) []poo.StreamItem {
 }
 
 // textDelta emits a text or thinking fragment.
-func (r *Reader) textDelta(ev event, kind string) []poo.StreamItem {
+func (r *Reader) textDelta(ev event, kind string) []core.StreamItem {
 	if ev.Delta == "" {
 		return nil
 	}
@@ -402,33 +402,33 @@ func (r *Reader) textDelta(ev event, kind string) []poo.StreamItem {
 	}
 	r.ttft.Mark()
 	slot.text.WriteString(ev.Delta)
-	return []poo.StreamItem{{
+	return []core.StreamItem{{
 		Kind:  "delta",
-		Delta: &poo.Delta{Kind: kind, Text: ev.Delta},
+		Delta: &core.Delta{Kind: kind, Text: ev.Delta},
 	}}
 }
 
 // thinkingGap emits the break between two reasoning summary parts.
-func (r *Reader) thinkingGap(ev event) []poo.StreamItem {
+func (r *Reader) thinkingGap(ev event) []core.StreamItem {
 	slot := r.slotFor(ev.OutputIndex, "thinking")
 	if slot == nil || slot.text.Len() == 0 {
 		return nil
 	}
 	slot.text.WriteString("\n\n")
-	return []poo.StreamItem{{
+	return []core.StreamItem{{
 		Kind:  "delta",
-		Delta: &poo.Delta{Kind: "thinking", Text: "\n\n"},
+		Delta: &core.Delta{Kind: "thinking", Text: "\n\n"},
 	}}
 }
 
 // callDelta emits a tool call's argument fragment.
-func (r *Reader) callDelta(ev event) []poo.StreamItem {
+func (r *Reader) callDelta(ev event) []core.StreamItem {
 	slot := r.slots[slotKey{ev.OutputIndex, "tool_call"}]
 	if slot == nil || ev.Delta == "" {
 		return nil
 	}
 	slot.arguments.WriteString(ev.Delta)
-	return []poo.StreamItem{{
+	return []core.StreamItem{{
 		Kind:     "tool_call",
 		ToolCall: argumentFragment(slot, ev.OutputIndex, ev.Delta),
 	}}
@@ -441,7 +441,7 @@ func (r *Reader) callDelta(ev event) []poo.StreamItem {
 // assembles a call by appending its fragments. An argument string that
 // disagrees with the fragments is left alone for the same reason. There
 // is no way to replace what the core already holds.
-func (r *Reader) callDone(ev event) []poo.StreamItem {
+func (r *Reader) callDone(ev event) []core.StreamItem {
 	slot := r.slots[slotKey{ev.OutputIndex, "tool_call"}]
 	if slot == nil {
 		return nil
@@ -452,7 +452,7 @@ func (r *Reader) callDone(ev event) []poo.StreamItem {
 	}
 	suffix := ev.Arguments[len(have):]
 	slot.arguments.WriteString(suffix)
-	return []poo.StreamItem{{
+	return []core.StreamItem{{
 		Kind:     "tool_call",
 		ToolCall: argumentFragment(slot, ev.OutputIndex, suffix),
 	}}
@@ -464,7 +464,7 @@ func (r *Reader) callDone(ev event) []poo.StreamItem {
 // here. The item's own text is emitted as the one delta the answer has. A
 // reasoning item is held as a provider block, so the reasoning the endpoint
 // encrypted can travel back with the next request.
-func (r *Reader) itemDone(ev event) []poo.StreamItem {
+func (r *Reader) itemDone(ev event) []core.StreamItem {
 	r.capture(ev.Item)
 	it, ok := decodeItem(ev.Item)
 	if !ok {
@@ -487,9 +487,9 @@ func (r *Reader) itemDone(ev event) []poo.StreamItem {
 			return nil
 		}
 		slot.text.WriteString(text)
-		return []poo.StreamItem{{
+		return []core.StreamItem{{
 			Kind:  "delta",
-			Delta: &poo.Delta{Kind: "thinking", Text: text},
+			Delta: &core.Delta{Kind: "thinking", Text: text},
 		}}
 	case "message":
 		slot := r.slotFor(ev.OutputIndex, "text")
@@ -501,9 +501,9 @@ func (r *Reader) itemDone(ev event) []poo.StreamItem {
 			return nil
 		}
 		slot.text.WriteString(text)
-		return []poo.StreamItem{{
+		return []core.StreamItem{{
 			Kind:  "delta",
-			Delta: &poo.Delta{Kind: "text", Text: text},
+			Delta: &core.Delta{Kind: "text", Text: text},
 		}}
 	case "function_call":
 		return r.finishCall(ev.OutputIndex, it)
@@ -515,19 +515,19 @@ func (r *Reader) itemDone(ev event) []poo.StreamItem {
 //
 // A call the endpoint never announced is announced here: the item names
 // it, and the core needs the name before it can run anything.
-func (r *Reader) finishCall(index int, it item) []poo.StreamItem {
+func (r *Reader) finishCall(index int, it item) []core.StreamItem {
 	key := slotKey{index, "tool_call"}
-	var items []poo.StreamItem
+	var items []core.StreamItem
 	if _, announced := r.slots[key]; !announced {
 		r.ttft.Mark()
 		r.sawToolCall = true
-		items = append(items, poo.StreamItem{
+		items = append(items, core.StreamItem{
 			Kind: "tool_call",
-			ToolCall: &poo.ToolCallDelta{
+			ToolCall: &core.ToolCallDelta{
 				Index:  index,
 				ID:     it.CallID,
 				Name:   it.Name,
-				Origin: poo.CallOriginWire,
+				Origin: core.CallOriginWire,
 			},
 		})
 	}
@@ -540,7 +540,7 @@ func (r *Reader) finishCall(index int, it item) []poo.StreamItem {
 		// A call with no arguments is a call with an empty object: the
 		// core parses what it assembles, and nothing is not valid JSON.
 		slot.arguments.WriteString("{}")
-		return append(items, poo.StreamItem{
+		return append(items, core.StreamItem{
 			Kind:     "tool_call",
 			ToolCall: argumentFragment(slot, index, "{}"),
 		})
@@ -550,7 +550,7 @@ func (r *Reader) finishCall(index int, it item) []poo.StreamItem {
 			return items
 		}
 		slot.arguments.WriteString(suffix)
-		return append(items, poo.StreamItem{
+		return append(items, core.StreamItem{
 			Kind:     "tool_call",
 			ToolCall: argumentFragment(slot, index, suffix),
 		})
@@ -559,12 +559,12 @@ func (r *Reader) finishCall(index int, it item) []poo.StreamItem {
 }
 
 // argumentFragment is one piece of a tool call's arguments.
-func argumentFragment(slot *itemSlot, index int, text string) *poo.ToolCallDelta {
-	return &poo.ToolCallDelta{
+func argumentFragment(slot *itemSlot, index int, text string) *core.ToolCallDelta {
+	return &core.ToolCallDelta{
 		Index:     index,
 		Arguments: []byte(text),
 		Complete:  support.IsCompleteJSON(slot.arguments.String()),
-		Origin:    poo.CallOriginWire,
+		Origin:    core.CallOriginWire,
 	}
 }
 
@@ -575,7 +575,7 @@ func argumentFragment(slot *itemSlot, index int, text string) *poo.ToolCallDelta
 // the run has to know, and a failed one carries the failure. A status this
 // reader does not know is read as an answer, because a provider that adds one
 // has still said the response ended.
-func (r *Reader) terminal(ev event) ([]poo.StreamItem, error) {
+func (r *Reader) terminal(ev event) ([]core.StreamItem, error) {
 	resp := ev.Response
 	r.sawTerminal = true
 	r.done = true
@@ -583,7 +583,7 @@ func (r *Reader) terminal(ev event) ([]poo.StreamItem, error) {
 		// The endpoint ended the response without describing it. The run
 		// still gets the finish and the usage, because the stream did
 		// end and the answer it carried is all there is.
-		r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: r.finishReason(resp)})
+		r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: r.finishReason(resp)})
 		r.pending = append(r.pending, r.usageItem())
 		return nil, nil
 	}
@@ -608,12 +608,12 @@ func (r *Reader) terminal(ev event) ([]poo.StreamItem, error) {
 		}
 		switch reason {
 		case "max_output_tokens":
-			r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishLength})
+			r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: core.FinishLength})
 		case "content_filter":
-			r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: poo.FinishRefusal})
+			r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: core.FinishRefusal})
 		default:
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindServer,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindServer,
 				Code:    reason,
 				Message: "the response is incomplete: " + reason,
 			}
@@ -621,7 +621,7 @@ func (r *Reader) terminal(ev event) ([]poo.StreamItem, error) {
 	case "failed", "cancelled":
 		return nil, r.responseFailure(ev)
 	default:
-		r.pending = append(r.pending, poo.StreamItem{Kind: "finish", FinishReason: r.finishReason(resp)})
+		r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: r.finishReason(resp)})
 	}
 	r.pending = append(r.pending, r.usageItem())
 	return nil, nil
@@ -631,11 +631,11 @@ func (r *Reader) terminal(ev event) ([]poo.StreamItem, error) {
 //
 // A response that called a tool stopped to have it run; every other
 // response that ended is the model's answer.
-func (r *Reader) finishReason(resp *response) poo.FinishReason {
+func (r *Reader) finishReason(resp *response) core.FinishReason {
 	if r.sawToolCall {
-		return poo.FinishToolCalls
+		return core.FinishToolCalls
 	}
-	return poo.FinishStop
+	return core.FinishStop
 }
 
 // responseFailure is the failure a failed terminal event names.
@@ -658,7 +658,7 @@ func (r *Reader) responseFailure(ev event) error {
 	if code == "" {
 		code = ev.Code
 	}
-	return support.NewProviderError(0, code, "", message, poo.ProviderKindServer)
+	return support.NewProviderError(0, code, "", message, core.ProviderKindServer)
 }
 
 // eventFailure is the failure an in-band error event names.
@@ -675,7 +675,7 @@ func (r *Reader) eventFailure(ev event) error {
 	if message == "" {
 		message = "the endpoint reported an error"
 	}
-	return support.NewProviderError(0, code, "", message, poo.ProviderKindServer)
+	return support.NewProviderError(0, code, "", message, core.ProviderKindServer)
 }
 
 // setUsage records the token accounting the terminal event carried.
@@ -691,7 +691,7 @@ func (r *Reader) setUsage(u *usage) {
 		value := details.CachedTokens
 		cacheRead = &value
 	}
-	r.usage = &poo.UsageReport{
+	r.usage = &core.UsageReport{
 		InputTokens:     u.InputTokens,
 		OutputTokens:    u.OutputTokens,
 		CacheReadTokens: cacheRead,
@@ -703,13 +703,13 @@ func (r *Reader) setUsage(u *usage) {
 //
 // Every request gets one, so a consumer can see the time to the first
 // token even when the endpoint reported no token counts.
-func (r *Reader) usageItem() poo.StreamItem {
+func (r *Reader) usageItem() core.StreamItem {
 	if r.usage == nil {
-		r.usage = &poo.UsageReport{}
+		r.usage = &core.UsageReport{}
 	}
 	r.usage.TTFTMS = r.ttft.MS()
 	r.usageSent = true
-	return poo.StreamItem{Kind: "usage", Usage: r.usage}
+	return core.StreamItem{Kind: "usage", Usage: r.usage}
 }
 
 // slotFor returns the slot an output index has for a kind of content, and
@@ -736,8 +736,8 @@ func (r *Reader) slotFor(index int, kind string) *itemSlot {
 // travel back with the next request rides only there. The terminal items are
 // the response's items whole, so they replace what the stream holds when there
 // are any. A response that reports none keeps the items its events carried.
-func terminalReasoning(output []json.RawMessage) ([]poo.ProviderBlock, bool) {
-	var blocks []poo.ProviderBlock
+func terminalReasoning(output []json.RawMessage) ([]core.ProviderBlock, bool) {
+	var blocks []core.ProviderBlock
 	for _, raw := range output {
 		it, ok := decodeItem(raw)
 		if !ok || it.Type != "reasoning" {
@@ -758,12 +758,12 @@ func terminalReasoning(output []json.RawMessage) ([]poo.ProviderBlock, bool) {
 // payload cannot be given back. The next request would name a reasoning
 // item the endpoint cannot match, so such an item is not a block at all. Its
 // summary already travelled as the thinking text.
-func reasoningBlock(raw json.RawMessage, it item) (poo.ProviderBlock, bool) {
+func reasoningBlock(raw json.RawMessage, it item) (core.ProviderBlock, bool) {
 	if it.EncryptedContent == "" {
-		return poo.ProviderBlock{}, false
+		return core.ProviderBlock{}, false
 	}
-	return poo.ProviderBlock{
-		API:  poo.APIResponses,
+	return core.ProviderBlock{
+		API:  core.APIResponses,
 		Type: "reasoning",
 		Data: append(json.RawMessage(nil), raw...),
 	}, true

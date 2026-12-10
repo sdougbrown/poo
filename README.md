@@ -40,11 +40,11 @@ poo run --endpoint http://localhost:4000/v1 --model-id gemma4 \
   "List the Go packages in this repository."
 ```
 
-Or sign in to a built-in provider (`opencode`, `codex`, `ollama-cloud`, `typesafe`). Copy a starter file from `examples/` to `.poo/settings.yaml`, verify your roles, and open the REPL:
+Or sign in to a built-in provider (`opencode`, `codex`, `ollama-cloud`, `typesafe`). Copy a starter file from `_examples/` to `.poo/settings.yaml`, verify your roles, and open the REPL:
 
 ```sh
 poo login opencode
-cp examples/opencode.settings.yaml .poo/settings.yaml
+cp _examples/opencode.settings.yaml .poo/settings.yaml
 poo roles
 poo
 ```
@@ -83,13 +83,13 @@ The root directory holds `package poo` (the stdlib-only core agent loop, FSM, ho
 
 | Area | Packages |
 |---|---|
-| **Core & contracts** | `poo` (root), `prompt/`, `decide/`, `wire/protocol/` (stdlib-only) |
-| **CLI, REPL & server** | `cmd/poo/`, `repl/`, `server/`, `wire/`, `config/`, `profile/` |
-| **Tools & scripting** | `tool/*` (`bash`, `read`, `edit`, `write`, `grep`, `fetch`, `codemode`, `cliregistry`, `callmcp`, `history`, `finish`), `codemode/*`, `cli/` |
-| **Feeds, MCP & skills** | `feed/`, `mcp/`, `mcp/manifest/`, `skill/` |
-| **Providers & compaction** | `provider/*` (`openai`, `anthropic`, `codex`, `auth`, `catalog`), `compact/*` (`mine`, `pointer`, `summary`, `handoff`, `native`) |
-| **Safety & sessions** | `perm/`, `perm/decide/`, `protect/`, `exec/`, `exec/bwrap/`, `session/`, `session/sqlite/` |
-| **Testing & evals** | `pootest/`, `wire/conformance/`, `eval/`, `evals/`, `cmd/poo-eval/` |
+| **Core & contracts** | `core/`, `core/prompt/`, `core/decide/`, `wire/protocol/` (stdlib-only) |
+| **CLI, UI & server** | `cmd/poo/`, `ui/tui/`, `ui/repl/`, `ui/viewhost/`, `server/`, `client/`, `wire/`, `config/`, `config/profile/` |
+| **Tools & extensions** | `tool/*` (`bash`, `read`, `edit`, `write`, `grep`, `fetch`, `codemode`, `cliregistry`, `callmcp`, `history`, `finish`), `ext/codemode/*`, `ext/cli/` |
+| **Feeds, MCP, LSP & skills** | `ext/feed/`, `ext/mcp/`, `ext/mcp/manifest/`, `ext/lsp/`, `ext/skill/` |
+| **Providers & compaction** | `provider/*` (`openai`, `anthropic`, `codex`, `auth`, `catalog`, `embed`), `ext/compact/*` (`mine`, `pointer`, `summary`, `handoff`, `native`) |
+| **Safety & sessions** | `safety/perm/`, `safety/perm/decide/`, `safety/protect/`, `safety/exec/`, `safety/exec/bwrap/`, `safety/hook/`, `session/`, `session/sqlite/` |
+| **Testing & evals** | `pootest/`, `wire/conformance/`, `evals/harness/`, `evals/`, `cmd/poo-eval/` |
 
 ## Development
 

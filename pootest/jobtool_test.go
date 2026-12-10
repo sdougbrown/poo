@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -13,11 +13,11 @@ import (
 // shape: a cancelled job call names ErrJobStopped and still recognizes
 // the cancellation underneath it.
 func TestAStoppedJobCallNamesTheSentinelAndTheCause(t *testing.T) {
-	tool := pootest.NewJobTool("jobs", poo.BackgroundAllowed)
+	tool := pootest.NewJobTool("jobs", core.BackgroundAllowed)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	var prepared poo.Prepared
-	_, err := tool.Call(ctx, prepared, poo.ToolEnv{})
+	var prepared core.Prepared
+	_, err := tool.Call(ctx, prepared, core.ToolEnv{})
 	if !errors.Is(err, pootest.ErrJobStopped) {
 		t.Errorf("the stop error does not name ErrJobStopped: %v", err)
 	}

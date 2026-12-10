@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -65,10 +65,10 @@ func (r *heldRelease) letGo() { r.letGoOnce.Do(func() { close(r.goAhead) }) }
 func TestTheCloseRunsOnceForASession(t *testing.T) {
 	srv := newServer(Options{})
 	release := newHeldRelease()
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  pootest.NewTransport(pootest.Turn{Text: "done"}),
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
 	})
 	if err != nil {

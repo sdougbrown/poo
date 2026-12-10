@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/auth"
 	"github.com/sdougbrown/poo/provider/codex"
 )
@@ -24,13 +24,13 @@ import (
 // with the message — so a model declared under this endpoint without the API
 // would run on this transport while the session stripped the reasoning the
 // endpoint cannot do without.
-func (r *Runtime) codexTransport(model poo.ModelInfo) (poo.ChatTransport, error) {
-	if model.API != poo.APIResponses {
+func (r *Runtime) codexTransport(model core.ModelInfo) (core.ChatTransport, error) {
+	if model.API != core.APIResponses {
 		return nil, &Error{
 			Code:  CodeUnsupported,
 			Field: "models." + model.Name + ".api",
 			Message: fmt.Sprintf("the %s provider speaks the %s API, and the model declares %s: set api: %s",
-				auth.ProviderCodex, poo.APIResponses, model.API, poo.APIResponses),
+				auth.ProviderCodex, core.APIResponses, model.API, core.APIResponses),
 		}
 	}
 	endpoint := strings.TrimRight(strings.TrimSpace(model.Endpoint), "/")
@@ -69,11 +69,11 @@ func (r *Runtime) codexTransport(model poo.ModelInfo) (poo.ChatTransport, error)
 // level on every request. A model that has no level which turns reasoning off
 // would otherwise be asked for one by a transport with no setting. Its lowest
 // level is the fallback.
-func (r *Runtime) codexReasoning(model poo.ModelInfo) string {
+func (r *Runtime) codexReasoning(model core.ModelInfo) string {
 	if r.Settings.Reasoning.Chat != nil {
 		return *r.Settings.Reasoning.Chat
 	}
-	if model.Reasoning.Mode != poo.ReasoningEffort || len(model.ReasoningLevels) == 0 {
+	if model.Reasoning.Mode != core.ReasoningEffort || len(model.ReasoningLevels) == 0 {
 		return ""
 	}
 	if slices.Contains(model.ReasoningLevels, "off") {
@@ -115,10 +115,10 @@ func codexCredentialError(ctx context.Context, err error) error {
 		return err
 	}
 	if errors.Is(err, auth.ErrPersist) || errors.Is(err, auth.ErrRefresh) || errors.Is(err, auth.ErrReadOnly) {
-		return &poo.ProviderError{Kind: poo.ProviderKindAuthFailed, Message: err.Error()}
+		return &core.ProviderError{Kind: core.ProviderKindAuthFailed, Message: err.Error()}
 	}
 	if errors.Is(err, auth.ErrLocked) {
-		return &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+		return &core.ProviderError{Kind: core.ProviderKindNetwork, Message: err.Error()}
 	}
 	return err
 }

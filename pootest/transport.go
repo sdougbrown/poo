@@ -18,7 +18,7 @@ import (
 	"io"
 	"sync"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // ErrScriptExhausted is the error the scripted transport returns when the
@@ -60,7 +60,7 @@ type Turn struct {
 	// the order the transport reports them. The first block is the
 	// thinking block's companion, the way a storeless Responses
 	// request reports its reasoning.
-	Blocks []poo.ProviderBlock `json:"blocks,omitempty"`
+	Blocks []core.ProviderBlock `json:"blocks,omitempty"`
 	// Err is the failure the request returns, when it fails.
 	Err error `json:"-"`
 	// Fail is the failure the stream reports after its events, so a
@@ -87,12 +87,12 @@ type Transport struct {
 	// index is the next response to hand out.
 	index int
 	// requests holds the requests the transport received.
-	requests []poo.ChatRequest
+	requests []core.ChatRequest
 	// changed is closed by the request that lands, so a wait on the
 	// requests ends on the request instead of a poll.
 	changed chan struct{}
 	// rendered holds the snapshot of each request.
-	rendered []poo.Rendered
+	rendered []core.Rendered
 	// forks holds the forks the transport received.
 	forks []Fork
 	// closed counts the streams a reader has been closed for.
@@ -102,20 +102,20 @@ type Transport struct {
 	// forkIndex is the next forked response to hand out.
 	forkIndex int
 	// window is the window the native compaction returns.
-	window poo.ProviderWindow
+	window core.ProviderWindow
 	// windowErr is the failure the native compaction returns, when it
 	// is set.
 	windowErr error
 	// windowUsage is the accounting the native compaction reports, when
 	// it is set.
-	windowUsage *poo.UsageReport
+	windowUsage *core.UsageReport
 	// windowBilled reports that the native compaction's failure still
 	// reached the endpoint, so the core charges it.
 	windowBilled bool
 	// compacts counts the native compactions the transport served.
 	compacts int
 	// native holds the views the native compactions were given.
-	native []poo.NativeCompaction
+	native []core.NativeCompaction
 	// err is the failure the transport returns when it is set.
 	err error
 }
@@ -123,9 +123,9 @@ type Transport struct {
 // Fork is one fork request the transport received.
 type Fork struct {
 	// Prev is the snapshot the fork was based on.
-	Prev poo.Rendered
+	Prev core.Rendered
 	// Appended are the messages the fork appended.
-	Appended []poo.Message
+	Appended []core.Message
 	// MaxTokens is the output limit the fork asked for.
 	MaxTokens int
 	// JSON reports that the fork asked the endpoint for a JSON reply.
@@ -134,7 +134,7 @@ type Fork struct {
 
 // The transport is the session's own chat transport, and it can compact
 // the provider's own state.
-var _ poo.NativeCompactor = (*Transport)(nil)
+var _ core.NativeCompactor = (*Transport)(nil)
 
 // NewTransport returns a transport that serves a script.
 func NewTransport(turns ...Turn) *Transport {
@@ -164,7 +164,7 @@ func (t *Transport) SetForkTurns(turns ...Turn) {
 //
 // The transport is the session's own transport, so a window it returns
 // is a window the core accepts.
-func (t *Transport) SetWindow(w poo.ProviderWindow) {
+func (t *Transport) SetWindow(w core.ProviderWindow) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.window = w
@@ -192,7 +192,7 @@ func (t *Transport) SetWindowBilled(billed bool) {
 //
 // A transport that reports none leaves it unset, so the core charges
 // the estimate a side request gets.
-func (t *Transport) SetWindowUsage(usage *poo.UsageReport) {
+func (t *Transport) SetWindowUsage(usage *core.UsageReport) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.windowUsage = usage
@@ -200,10 +200,10 @@ func (t *Transport) SetWindowUsage(usage *poo.UsageReport) {
 
 // NativeCompactions returns what the transport's native compactions were
 // given, in order.
-func (t *Transport) NativeCompactions() []poo.NativeCompaction {
+func (t *Transport) NativeCompactions() []core.NativeCompaction {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return append([]poo.NativeCompaction(nil), t.native...)
+	return append([]core.NativeCompaction(nil), t.native...)
 }
 
 // Compactions returns how many native compactions the transport served.
@@ -221,28 +221,28 @@ func (t *Transport) Compactions() int {
 // usage the test scripted, and none when it scripted none. A scripted failure
 // reports the usage too, and whether the request was billed, so the core's
 // accounting of a failed compaction is reachable here.
-func (t *Transport) Compact(ctx context.Context, in poo.NativeCompaction) (poo.NativeCompactionResult, error) {
+func (t *Transport) Compact(ctx context.Context, in core.NativeCompaction) (core.NativeCompactionResult, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.compacts++
 	t.native = append(t.native, in)
 	if t.windowErr != nil {
-		return poo.NativeCompactionResult{Billed: t.windowBilled, Usage: t.windowUsage}, t.windowErr
+		return core.NativeCompactionResult{Billed: t.windowBilled, Usage: t.windowUsage}, t.windowErr
 	}
 	if len(t.window.Items) == 0 {
-		return poo.NativeCompactionResult{}, errors.New("pootest: the transport has no window")
+		return core.NativeCompactionResult{}, errors.New("pootest: the transport has no window")
 	}
-	return poo.NativeCompactionResult{Window: t.window, Usage: t.windowUsage, Billed: true}, nil
+	return core.NativeCompactionResult{Window: t.window, Usage: t.windowUsage, Billed: true}, nil
 }
 
 // Requests returns the requests the transport received, in order.
 //
 // The requests are copies: a test that changes what it got back does not
 // change what the transport recorded.
-func (t *Transport) Requests() []poo.ChatRequest {
+func (t *Transport) Requests() []core.ChatRequest {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]poo.ChatRequest, 0, len(t.requests))
+	out := make([]core.ChatRequest, 0, len(t.requests))
 	for _, r := range t.requests {
 		out = append(out, copyRequest(r))
 	}
@@ -272,10 +272,10 @@ func (t *Transport) WaitRequests(ctx context.Context, n int) error {
 }
 
 // Rendered returns the snapshots of the requests, in order.
-func (t *Transport) Rendered() []poo.Rendered {
+func (t *Transport) Rendered() []core.Rendered {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make([]poo.Rendered, 0, len(t.rendered))
+	out := make([]core.Rendered, 0, len(t.rendered))
 	for _, r := range t.rendered {
 		out = append(out, copyRendered(r))
 	}
@@ -287,11 +287,11 @@ func (t *Transport) Rendered() []poo.Rendered {
 // The copy is deep (the messages go through poo.CloneMessages), so a
 // test that changes what it got back does not change what the transport
 // recorded.
-func copyRequest(req poo.ChatRequest) poo.ChatRequest {
+func copyRequest(req core.ChatRequest) core.ChatRequest {
 	out := req
-	out.Messages = poo.CloneMessages(req.Messages)
+	out.Messages = core.CloneMessages(req.Messages)
 	if req.Tools != nil {
-		out.Tools = make([]poo.ToolSpec, len(req.Tools))
+		out.Tools = make([]core.ToolSpec, len(req.Tools))
 		for i, s := range req.Tools {
 			out.Tools[i] = s
 			if s.Schema != nil {
@@ -303,7 +303,7 @@ func copyRequest(req poo.ChatRequest) poo.ChatRequest {
 }
 
 // copyRendered copies a snapshot and its body.
-func copyRendered(r poo.Rendered) poo.Rendered {
+func copyRendered(r core.Rendered) core.Rendered {
 	out := r
 	if r.Body != nil {
 		out.Body = append([]byte(nil), r.Body...)
@@ -319,7 +319,7 @@ func (t *Transport) Forks() []Fork {
 	for _, f := range t.forks {
 		out = append(out, Fork{
 			Prev:      copyRendered(f.Prev),
-			Appended:  poo.CloneMessages(f.Appended),
+			Appended:  core.CloneMessages(f.Appended),
 			MaxTokens: f.MaxTokens,
 			JSON:      f.JSON,
 		})
@@ -328,7 +328,7 @@ func (t *Transport) Forks() []Fork {
 }
 
 // Stream serves the next scripted response.
-func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -338,8 +338,8 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 	}
 	close(t.changed)
 	t.changed = make(chan struct{})
-	rendered := poo.Rendered{
-		API:       poo.APIChatCompletions,
+	rendered := core.Rendered{
+		API:       core.APIChatCompletions,
 		Body:      renderBody(req),
 		Messages:  len(req.Messages),
 		MaxTokens: req.MaxTokens,
@@ -368,13 +368,13 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 //
 // The fork's snapshot is recorded, so a test can assert that the forked
 // request carried the prefix it was supposed to.
-func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
+func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
 	t.forks = append(t.forks, Fork{
 		Prev:      copyRendered(prev),
-		Appended:  poo.CloneMessages(appended),
+		Appended:  core.CloneMessages(appended),
 		MaxTokens: maxTokens,
 		JSON:      opts.JSON,
 	})
@@ -405,15 +405,15 @@ func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.
 // requests that differ differ in their bodies. Every block kind is
 // rendered, so a body that holds a tool call or thinking is not the same
 // body as one that holds only text.
-func renderBody(req poo.ChatRequest) []byte {
+func renderBody(req core.ChatRequest) []byte {
 	type block struct {
-		Kind       string             `json:"kind"`
-		Text       string             `json:"text,omitempty"`
-		ToolCallID string             `json:"tool_call_id,omitempty"`
-		Name       string             `json:"name,omitempty"`
-		Arguments  string             `json:"arguments,omitempty"`
-		IsError    bool               `json:"is_error,omitempty"`
-		Provider   *poo.ProviderBlock `json:"provider,omitempty"`
+		Kind       string              `json:"kind"`
+		Text       string              `json:"text,omitempty"`
+		ToolCallID string              `json:"tool_call_id,omitempty"`
+		Name       string              `json:"name,omitempty"`
+		Arguments  string              `json:"arguments,omitempty"`
+		IsError    bool                `json:"is_error,omitempty"`
+		Provider   *core.ProviderBlock `json:"provider,omitempty"`
 	}
 	type message struct {
 		Role    string  `json:"role"`
@@ -432,9 +432,9 @@ func renderBody(req poo.ChatRequest) []byte {
 		msg := message{Role: string(m.Role), Content: m.Text()}
 		for _, c := range m.Content {
 			switch c.Kind {
-			case poo.ContentText:
+			case core.ContentText:
 				continue
-			case poo.ContentToolCall, poo.ContentToolResult:
+			case core.ContentToolCall, core.ContentToolResult:
 				msg.Blocks = append(msg.Blocks, block{
 					Kind:       string(c.Kind),
 					Text:       c.Text,
@@ -495,18 +495,18 @@ func (t *Transport) ClosedStreams() int {
 }
 
 // Next returns the next piece of the scripted response.
-func (r *reader) Next() (poo.StreamItem, error) {
+func (r *reader) Next() (core.StreamItem, error) {
 	for {
 		switch r.stage {
 		case 0:
 			r.stage++
 			if r.turn.Thinking != "" {
-				return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "thinking", Text: r.turn.Thinking}}, nil
+				return core.StreamItem{Kind: "delta", Delta: &core.Delta{Kind: "thinking", Text: r.turn.Thinking}}, nil
 			}
 		case 1:
 			r.stage++
 			if r.turn.Text != "" {
-				return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: r.turn.Text}}, nil
+				return core.StreamItem{Kind: "delta", Delta: &core.Delta{Kind: "text", Text: r.turn.Text}}, nil
 			}
 		case 2:
 			if len(r.turn.Calls) == 0 {
@@ -520,9 +520,9 @@ func (r *reader) Next() (poo.StreamItem, error) {
 			if id == "" {
 				id = fmt.Sprintf("pootest_%d_%d", r.index, r.callIndex)
 			}
-			return poo.StreamItem{
+			return core.StreamItem{
 				Kind: "tool_call",
-				ToolCall: &poo.ToolCallDelta{
+				ToolCall: &core.ToolCallDelta{
 					Index:     r.callIndex - 1,
 					ID:        id,
 					Name:      call.Name,
@@ -544,7 +544,7 @@ func (r *reader) Next() (poo.StreamItem, error) {
 					finish = "stop"
 				}
 			}
-			return poo.StreamItem{Kind: "finish", FinishReason: poo.FinishReason(finish)}, nil
+			return core.StreamItem{Kind: "finish", FinishReason: core.FinishReason(finish)}, nil
 		case 4:
 			r.stage++
 			if r.turn.InputTokens == 0 && r.turn.OutputTokens == 0 {
@@ -552,9 +552,9 @@ func (r *reader) Next() (poo.StreamItem, error) {
 				// replay writes no zero-token usage record.
 				continue
 			}
-			return poo.StreamItem{
+			return core.StreamItem{
 				Kind: "usage",
-				Usage: &poo.UsageReport{
+				Usage: &core.UsageReport{
 					InputTokens:     r.turn.InputTokens,
 					OutputTokens:    r.turn.OutputTokens,
 					CacheReadTokens: r.turn.CacheReadTokens,
@@ -563,9 +563,9 @@ func (r *reader) Next() (poo.StreamItem, error) {
 		default:
 			if r.turn.Fail != nil && !r.failed {
 				r.failed = true
-				return poo.StreamItem{}, r.turn.Fail
+				return core.StreamItem{}, r.turn.Fail
 			}
-			return poo.StreamItem{}, io.EOF
+			return core.StreamItem{}, io.EOF
 		}
 	}
 }
@@ -574,11 +574,11 @@ func (r *reader) Next() (poo.StreamItem, error) {
 //
 // A turn with none reports none, so a test that does not script blocks
 // reads the same as a transport that produces none.
-func (r *reader) ReportProviderBlocks() []poo.ProviderBlock {
+func (r *reader) ReportProviderBlocks() []core.ProviderBlock {
 	if len(r.turn.Blocks) == 0 {
 		return nil
 	}
-	return append([]poo.ProviderBlock(nil), r.turn.Blocks...)
+	return append([]core.ProviderBlock(nil), r.turn.Blocks...)
 }
 
 // Close releases the response.

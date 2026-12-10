@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/history"
 )
 
@@ -29,13 +29,13 @@ func (fixedHistory) Turn(_ context.Context, turn int) (string, error) {
 }
 
 // Search returns the retained lines that match.
-func (fixedHistory) Search(_ context.Context, pattern string) ([]poo.HistoryMatch, error) {
+func (fixedHistory) Search(_ context.Context, pattern string) ([]core.HistoryMatch, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
 	}
-	var out []poo.HistoryMatch
-	for _, m := range []poo.HistoryMatch{
+	var out []core.HistoryMatch
+	for _, m := range []core.HistoryMatch{
 		{Turn: 1, Text: "[user] fix the panic in main.go"},
 		{Turn: 1, Text: "[assistant] reading main.go"},
 		{Turn: 2, Text: "[assistant] the panic is fixed"},
@@ -47,14 +47,14 @@ func (fixedHistory) Search(_ context.Context, pattern string) ([]poo.HistoryMatc
 	return out, nil
 }
 
-func call(t *testing.T, h poo.History, raw string) poo.ToolResult {
+func call(t *testing.T, h core.History, raw string) core.ToolResult {
 	t.Helper()
 	tool := history.New()
-	prepared, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing %s: %v", raw, err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{History: h})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{History: h})
 	if err != nil {
 		t.Fatalf("calling %s: %v", raw, err)
 	}
@@ -93,16 +93,16 @@ func TestASearchNamesTheTurnEachMatchCameFrom(t *testing.T) {
 // so is a call that names neither.
 func TestTheToolRefusesACallThatReadsAndSearches(t *testing.T) {
 	tool := history.New()
-	if _, err := tool.Prepare(json.RawMessage(`{"turn":1,"pattern":"x"}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"turn":1,"pattern":"x"}`), core.PrepareEnv{}); err == nil {
 		t.Error("a call that reads and searches was accepted")
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{}`), core.PrepareEnv{}); err == nil {
 		t.Error("a call that names neither was accepted")
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"turn":0}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"turn":0}`), core.PrepareEnv{}); err == nil {
 		t.Error("turn 0 was accepted")
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"pattern":"("}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"pattern":"("}`), core.PrepareEnv{}); err == nil {
 		t.Error("an invalid pattern was accepted")
 	}
 }
@@ -122,17 +122,17 @@ func TestTheToolSaysWhenTheStoreCannotBeRead(t *testing.T) {
 // answer bounded at the cap, naming the truncation.
 func TestTheSearchTruncatesAtTheObservationCap(t *testing.T) {
 	tool := history.New()
-	prepared, err := tool.Prepare(json.RawMessage(`{"pattern":"y"}`), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(`{"pattern":"y"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	lines := make([]poo.HistoryMatch, 0, 40)
+	lines := make([]core.HistoryMatch, 0, 40)
 	for i := 0; i < 40; i++ {
-		lines = append(lines, poo.HistoryMatch{Turn: i + 1, Text: strings.Repeat("y", 3000)})
+		lines = append(lines, core.HistoryMatch{Turn: i + 1, Text: strings.Repeat("y", 3000)})
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
 		History:  cappedHistory{lines: lines},
-		Settings: poo.ToolSettings{ObservationCapChars: 20000},
+		Settings: core.ToolSettings{ObservationCapChars: 20000},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -148,7 +148,7 @@ func TestTheSearchTruncatesAtTheObservationCap(t *testing.T) {
 // cappedHistory is a history that answers a search with the lines it
 // was built with.
 type cappedHistory struct {
-	lines []poo.HistoryMatch
+	lines []core.HistoryMatch
 }
 
 func (cappedHistory) Turns(context.Context) ([]int, error) { return nil, nil }
@@ -157,12 +157,12 @@ func (cappedHistory) Turn(_ context.Context, turn int) (string, error) {
 	return "", nil
 }
 
-func (c cappedHistory) Search(_ context.Context, pattern string) ([]poo.HistoryMatch, error) {
+func (c cappedHistory) Search(_ context.Context, pattern string) ([]core.HistoryMatch, error) {
 	re, err := regexp.Compile(pattern)
 	if err != nil {
 		return nil, err
 	}
-	var out []poo.HistoryMatch
+	var out []core.HistoryMatch
 	for _, m := range c.lines {
 		if re.MatchString(m.Text) {
 			out = append(out, m)

@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The text filters.
@@ -21,30 +21,30 @@ import (
 // decide.
 type TextFilter interface {
 	// Feed takes a text delta and returns the events it produced.
-	Feed(text string) []poo.StreamItem
+	Feed(text string) []core.StreamItem
 	// Flush returns the events the filter holds at the end of a stream.
-	Flush() []poo.StreamItem
+	Flush() []core.StreamItem
 }
 
 // applyFilters runs the text through the filters, in order.
 //
 // Each filter's text goes to the next filter, and the events are queued as they
 // are made, so a filter's own events keep their place in the answer.
-func applyFilters(filters []TextFilter, text string) []poo.StreamItem {
+func applyFilters(filters []TextFilter, text string) []core.StreamItem {
 	if len(filters) == 0 {
-		return []poo.StreamItem{textEvent(text)}
+		return []core.StreamItem{textEvent(text)}
 	}
 	return feedFilter(filters, text, 0)
 }
 
 // feedFilter feeds the text to the filter at the index, and the filter's text
 // to the one after it.
-func feedFilter(filters []TextFilter, text string, idx int) []poo.StreamItem {
+func feedFilter(filters []TextFilter, text string, idx int) []core.StreamItem {
 	events := filters[idx].Feed(text)
 	if idx+1 >= len(filters) {
 		return events
 	}
-	var out []poo.StreamItem
+	var out []core.StreamItem
 	for _, ev := range events {
 		if ev.Kind == "delta" && ev.Delta != nil && ev.Delta.Kind == "text" {
 			out = append(out, feedFilter(filters, ev.Delta.Text, idx+1)...)
@@ -56,8 +56,8 @@ func feedFilter(filters []TextFilter, text string, idx int) []poo.StreamItem {
 }
 
 // flushFilters flushes the filters, in order.
-func flushFilters(filters []TextFilter) []poo.StreamItem {
-	var out []poo.StreamItem
+func flushFilters(filters []TextFilter) []core.StreamItem {
+	var out []core.StreamItem
 	for _, f := range filters {
 		out = append(out, f.Flush()...)
 	}
@@ -94,9 +94,9 @@ func NewThinkFilter() TextFilter {
 //
 // The thinking is held until its block closes, because the closing tag may be
 // split over two deltas.
-func (f *thinkFilter) Feed(text string) []poo.StreamItem {
+func (f *thinkFilter) Feed(text string) []core.StreamItem {
 	f.buf += text
-	var out []poo.StreamItem
+	var out []core.StreamItem
 	for {
 		if f.thinking {
 			i := strings.Index(f.buf, thinkClose)
@@ -140,8 +140,8 @@ func (f *thinkFilter) Feed(text string) []poo.StreamItem {
 //
 // A thinking block that never closed is still thinking, and the text after it is
 // the answer.
-func (f *thinkFilter) Flush() []poo.StreamItem {
-	var out []poo.StreamItem
+func (f *thinkFilter) Flush() []core.StreamItem {
+	var out []core.StreamItem
 	if f.thinking {
 		f.inside.WriteString(f.buf)
 		out = append(out, thinkingEvent(f.inside.String()))
@@ -188,7 +188,7 @@ func NewDegenerateFilter(logger *slog.Logger, model string) TextFilter {
 //
 // The filter never holds the text back: the answer reaches the consumer as it
 // arrives.
-func (f *degenerateFilter) Feed(text string) []poo.StreamItem {
+func (f *degenerateFilter) Feed(text string) []core.StreamItem {
 	if text != "" && text == f.last {
 		f.repeats++
 	} else {
@@ -202,10 +202,10 @@ func (f *degenerateFilter) Feed(text string) []poo.StreamItem {
 			"repeats", f.repeats,
 		)
 	}
-	return []poo.StreamItem{textEvent(text)}
+	return []core.StreamItem{textEvent(text)}
 }
 
 // Flush returns the events the filter holds at the end of a stream.
-func (f *degenerateFilter) Flush() []poo.StreamItem {
+func (f *degenerateFilter) Flush() []core.StreamItem {
 	return nil
 }

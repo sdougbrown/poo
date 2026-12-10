@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	storesession "github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -18,24 +18,24 @@ func TestCodeOf(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"busy", poo.ErrBusy, protocol.DataBusy},
-		{"not running", poo.ErrNotRunning, protocol.DataNotRunning},
-		{"call not backgroundable", poo.ErrCallNotBackgroundable, protocol.DataCallNotBackgroundable},
-		{"closed", poo.ErrSessionClosed, protocol.DataSessionClosed},
-		{"broken", poo.ErrSessionBroken, protocol.DataSessionBroken},
-		{"lease lost", poo.ErrLeaseLost, protocol.DataLeaseLost},
-		{"init lease lost", &poo.ErrSessionInit{Cause: poo.ErrLeaseLost}, protocol.DataLeaseLost},
+		{"busy", core.ErrBusy, protocol.DataBusy},
+		{"not running", core.ErrNotRunning, protocol.DataNotRunning},
+		{"call not backgroundable", core.ErrCallNotBackgroundable, protocol.DataCallNotBackgroundable},
+		{"closed", core.ErrSessionClosed, protocol.DataSessionClosed},
+		{"broken", core.ErrSessionBroken, protocol.DataSessionBroken},
+		{"lease lost", core.ErrLeaseLost, protocol.DataLeaseLost},
+		{"init lease lost", &core.ErrSessionInit{Cause: core.ErrLeaseLost}, protocol.DataLeaseLost},
 		{"store lease lost", storesession.ErrLeaseLost, protocol.DataLeaseLost},
-		{"invalid input", &poo.ErrInvalidInput{Message: "no such message"}, protocol.DataInvalidParams},
-		{"unknown profile", poo.ErrUnknownProfile, protocol.DataUnknownProfile},
-		{"unknown model", poo.ErrUnknownModel, protocol.DataUnknownModel},
-		{"incompatible", poo.ErrSessionIncompatible, protocol.DataSessionIncompatible},
-		{"unanswered call", poo.ErrUnansweredCall, protocol.DataUnansweredCall},
-		{"unsupported mode", poo.ErrUnsupportedMode, protocol.DataUnsupportedMode},
+		{"invalid input", &core.ErrInvalidInput{Message: "no such message"}, protocol.DataInvalidParams},
+		{"unknown profile", core.ErrUnknownProfile, protocol.DataUnknownProfile},
+		{"unknown model", core.ErrUnknownModel, protocol.DataUnknownModel},
+		{"incompatible", core.ErrSessionIncompatible, protocol.DataSessionIncompatible},
+		{"unanswered call", core.ErrUnansweredCall, protocol.DataUnansweredCall},
+		{"unsupported mode", core.ErrUnsupportedMode, protocol.DataUnsupportedMode},
 		{"unsupported settings", &config.Error{Code: config.CodeUnsupported, Field: "session.durable.store"}, protocol.DataUnsupportedMode},
-		{"prompt render", poo.ErrPromptRender, protocol.DataInvalidSettings},
-		{"no header", poo.ErrNoSessionHeader, protocol.DataCodecMismatch},
-		{"codec version", poo.ErrCodecVersion, protocol.DataCodecMismatch},
+		{"prompt render", core.ErrPromptRender, protocol.DataInvalidSettings},
+		{"no header", core.ErrNoSessionHeader, protocol.DataCodecMismatch},
+		{"codec version", core.ErrCodecVersion, protocol.DataCodecMismatch},
 		{"locked", storesession.ErrSessionLocked, protocol.DataSessionLocked},
 		{"not found", storesession.ErrSessionNotFound, protocol.DataSessionNotFound},
 		{"unsupported store mode", storesession.ErrUnsupportedMode, protocol.DataUnsupportedMode},

@@ -15,10 +15,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/codemode"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/codemode"
 	"github.com/sdougbrown/poo/internal/caps"
-	"github.com/sdougbrown/poo/prompt"
 )
 
 //go:embed prompt.md
@@ -64,12 +64,12 @@ func (t *Tool) language() string {
 }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
+func (t *Tool) Spec() core.ToolSpec {
 	script := `"A Starlark script. It can call(name, args), gather([(name, args), ...]), print(x) and exit(value)."`
 	if t.language() == "quickjs" {
 		script = `"The body of an async JavaScript function for QuickJS. Call tools with await tools.<name>(args). Use Promise.all for parallel reads. Use await parallel(() => [tools.x(args), ...]) to overlap independent writes. The callback must be synchronous and return each tool promise exactly once. Use .then(text) to show a tool result, text(string) to show selected text, or return a JSON value."`
 	}
-	return poo.ToolSpec{
+	return core.ToolSpec{
 		Name: "codemode",
 		Description: "Run a short script whose only capability is calling your other tools. " +
 			"Use it when one call's result decides the next call, or when many calls would flood the conversation: The script's output and a compact failure summary come back; intermediate tool results stay out of context.",
@@ -80,8 +80,8 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["script"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassSideEffecting,
-		Background: poo.BackgroundAllowed,
+		Class:      core.ClassSideEffecting,
+		Background: core.BackgroundAllowed,
 		PrimaryArg: "script",
 	}
 }
@@ -102,13 +102,13 @@ func (p *prepared) Summary() string {
 }
 
 // Prepare decodes and validates the arguments. It has no side effects.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if err := json.Unmarshal(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("the arguments: %v", err)
+		return nil, core.InvalidArgsf("the arguments: %v", err)
 	}
 	if strings.TrimSpace(a.Script) == "" {
-		return nil, poo.InvalidArgsf("the script is empty")
+		return nil, core.InvalidArgsf("the script is empty")
 	}
 	return &prepared{script: a.Script}, nil
 }
@@ -118,9 +118,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 // The script's tool calls go through the nested seam, so a refusal or a
 // failure is data the script sees, and every call is recorded with the
 // mode "nested" and this call's handle as its parent.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if env.Nested == nil {
-		return poo.ToolResult{Text: noSeamText, IsError: true}, nil
+		return core.ToolResult{Text: noSeamText, IsError: true}, nil
 	}
 	p := in.(*prepared)
 	limits := t.Limits
@@ -151,7 +151,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if utf8.RuneCountInString(text) > cap {
 		text = caps.RunePrefix(text, cap) + "\n… the script's output was cut at the context budget"
 	}
-	return poo.ToolResult{Text: text, IsError: err != nil}, nil
+	return core.ToolResult{Text: text, IsError: err != nil}, nil
 }
 
 // noSeamText is what the model is told when the tool runs without a

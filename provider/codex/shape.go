@@ -3,7 +3,7 @@ package codex
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/responses"
 	"github.com/sdougbrown/poo/provider/internal/support"
 	"github.com/sdougbrown/poo/provider/internal/transport"
@@ -31,7 +31,7 @@ const defaultInstructions = "You are a helpful assistant."
 //
 // The request carries its own model info when the core supplies one; a
 // direct consumer that passes none keeps the transport's configured one.
-func (t *Transport) modelInfo(req poo.ChatRequest) poo.ModelInfo {
+func (t *Transport) modelInfo(req core.ChatRequest) core.ModelInfo {
 	if zeroModelInfo(req.ModelInfo) {
 		return t.cfg.ModelInfo
 	}
@@ -39,14 +39,14 @@ func (t *Transport) modelInfo(req poo.ChatRequest) poo.ModelInfo {
 }
 
 // zeroModelInfo reports that a request carried no model info.
-func zeroModelInfo(info poo.ModelInfo) bool {
+func zeroModelInfo(info core.ModelInfo) bool {
 	return transport.ZeroModelInfo(info)
 }
 
 // toolsMode returns how the run asks for tool calls.
 //
 // A model info that names a mode wins over the configured one.
-func (t *Transport) toolsMode(info poo.ModelInfo) string {
+func (t *Transport) toolsMode(info core.ModelInfo) string {
 	return transport.ToolsMode(info, t.cfg.ToolsMode)
 }
 
@@ -59,7 +59,7 @@ func (t *Transport) textVerbosity() string {
 }
 
 // buildBody turns a core request into the wire payload.
-func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
+func (t *Transport) buildBody(req core.ChatRequest) ([]byte, error) {
 	out, err := t.shapeRequest(req)
 	if err != nil {
 		return nil, err
@@ -71,7 +71,7 @@ func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
 //
 // The payload is shaped in three passes: the request's own fields, the
 // model info's reasoning control, and the tools in their stable order.
-func (t *Transport) shapeRequest(req poo.ChatRequest) (responses.Request, error) {
+func (t *Transport) shapeRequest(req core.ChatRequest) (responses.Request, error) {
 	info := t.modelInfo(req)
 	model := req.Model
 	if model == "" {
@@ -128,7 +128,7 @@ func (t *Transport) shapeRequest(req poo.ChatRequest) (responses.Request, error)
 // The endpoint makes native tool calls only. A model that asks for the tools
 // to be described in the prompt is therefore a configuration error. It is not
 // a request the model cannot answer.
-func (t *Transport) tools(info poo.ModelInfo, specs []poo.ToolSpec) ([]responses.Tool, error) {
+func (t *Transport) tools(info core.ModelInfo, specs []core.ToolSpec) ([]responses.Tool, error) {
 	return responses.ShapeTools(specs, t.toolsMode(info), "the Codex endpoint")
 }
 
@@ -136,7 +136,7 @@ func (t *Transport) tools(info poo.ModelInfo, specs []poo.ToolSpec) ([]responses
 //
 // The shared Responses rule maps the model's control to the effort this
 // endpoint takes. The subject names the endpoint in a failure.
-func (t *Transport) shapeReasoning(req poo.ChatRequest, info poo.ModelInfo, out *responses.Request) error {
+func (t *Transport) shapeReasoning(req core.ChatRequest, info core.ModelInfo, out *responses.Request) error {
 	reasoning, err := responses.ShapeReasoning(t.reasoningSetting(req), info, "the Codex endpoint", t.reasoningSummary())
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func (t *Transport) shapeReasoning(req poo.ChatRequest, info poo.ModelInfo, out 
 // The request's own level wins: it is the session's, and a session that
 // changed it between the runs means it. A request that carries none
 // falls back to the transport's configuration.
-func (t *Transport) reasoningSetting(req poo.ChatRequest) string {
+func (t *Transport) reasoningSetting(req core.ChatRequest) string {
 	if req.Reasoning != "" {
 		return req.Reasoning
 	}

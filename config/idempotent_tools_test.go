@@ -11,49 +11,49 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
 	"github.com/sdougbrown/poo/session"
 )
 
 // specTool is a tool whose spec the test writes, so a conversion has a
 // declared idempotency to carry.
 type specTool struct {
-	spec poo.ToolSpec
+	spec core.ToolSpec
 }
 
 // Spec returns the spec the test declared.
-func (t specTool) Spec() poo.ToolSpec { return t.spec }
+func (t specTool) Spec() core.ToolSpec { return t.spec }
 
 // Prepare never runs: these tests only read the spec.
-func (specTool) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+func (specTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
 	return nil, nil
 }
 
 // Call never runs: these tests only read the spec.
-func (specTool) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{}, nil
+func (specTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{}, nil
 }
 
 // idempotentToolSpecs are the linked tools the fixture profile offers: a
 // side-effecting tool that declares its repetition safe, and one that does
 // not.
-func idempotentToolSpecs() map[string]poo.ToolSpec {
-	return map[string]poo.ToolSpec{
+func idempotentToolSpecs() map[string]core.ToolSpec {
+	return map[string]core.ToolSpec{
 		"idem_write": {
 			Name:        "idem_write",
 			Description: "A write that is safe to repeat.",
 			Schema:      json.RawMessage(`{"type":"object"}`),
-			Class:       poo.ClassSideEffecting,
+			Class:       core.ClassSideEffecting,
 			Idempotent:  true,
 		},
 		"plain_write": {
 			Name:        "plain_write",
 			Description: "A write that is not safe to repeat.",
 			Schema:      json.RawMessage(`{"type":"object"}`),
-			Class:       poo.ClassSideEffecting,
+			Class:       core.ClassSideEffecting,
 		},
 	}
 }
@@ -69,7 +69,7 @@ func idempotentRuntime(t *testing.T) *config.Runtime {
 	specs := idempotentToolSpecs()
 	tools := make(map[string]config.ToolFactory, len(specs))
 	for name, spec := range specs {
-		tools[name] = func(config.ToolOptions) poo.Tool { return specTool{spec: spec} }
+		tools[name] = func(config.ToolOptions) core.Tool { return specTool{spec: spec} }
 	}
 	runtime, err := config.Build(config.BuildOptions{
 		Settings:       settings,
@@ -89,13 +89,13 @@ func idempotentRuntime(t *testing.T) *config.Runtime {
 }
 
 // toolNamed returns the named tool's info.
-func toolNamed(tools []poo.ToolInfo, name string) (poo.ToolInfo, bool) {
+func toolNamed(tools []core.ToolInfo, name string) (core.ToolInfo, bool) {
 	for _, tool := range tools {
 		if tool.Name == name {
 			return tool, true
 		}
 	}
-	return poo.ToolInfo{}, false
+	return core.ToolInfo{}, false
 }
 
 // TestASpecsIdempotencyReachesEveryToolInfo covers the conversions: a
@@ -106,7 +106,7 @@ func TestASpecsIdempotencyReachesEveryToolInfo(t *testing.T) {
 
 	cases := []struct {
 		name  string
-		tools []poo.ToolInfo
+		tools []core.ToolInfo
 	}{
 		{name: "the session header", tools: runtime.SessionTools()},
 		{name: "the profile listing", tools: runtime.Profile.Tools},
@@ -147,30 +147,30 @@ func TestAnInterruptedIdempotentCallReplaysFromTheHeader(t *testing.T) {
 		t.Errorf("the header records idem_write as %+v, want it idempotent", info)
 	}
 
-	recs := []poo.Record{
+	recs := []core.Record{
 		created,
-		&poo.RunStartedRecord{
-			RecordMeta: poo.NewRecordMeta("run.started"),
+		&core.RunStartedRecord{
+			RecordMeta: core.NewRecordMeta("run.started"),
 			RunID:      "r1",
 			StartedAt:  "2026-10-20T00:00:00Z",
 			ModelID:    created.Model.ModelID,
-			ToolsMode:  poo.ToolsMode(created.ToolsMode),
+			ToolsMode:  core.ToolsMode(created.ToolsMode),
 		},
-		&poo.MessageRecord{
-			RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+		&core.MessageRecord{
+			RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
 			RunID:      "r1",
 			Turn:       1,
-			Role:       poo.RoleAssistant,
+			Role:       core.RoleAssistant,
 			MessageID:  "m1",
-			Content: []poo.ContentBlock{{
-				Kind:       poo.ContentToolCall,
+			Content: []core.ContentBlock{{
+				Kind:       core.ContentToolCall,
 				ToolCallID: "call_1",
 				Name:       "idem_write",
 				Arguments:  json.RawMessage(`{}`),
 			}},
 		},
-		&poo.ToolCallRecord{
-			RecordMeta: poo.NewRecordMeta("tool.call"),
+		&core.ToolCallRecord{
+			RecordMeta: core.NewRecordMeta("tool.call"),
 			RunID:      "r1",
 			Turn:       1,
 			Handle:     "r1",
@@ -178,8 +178,8 @@ func TestAnInterruptedIdempotentCallReplaysFromTheHeader(t *testing.T) {
 			Tool:       "idem_write",
 			Arguments:  json.RawMessage(`{}`),
 		},
-		&poo.ToolStartedRecord{
-			RecordMeta: poo.NewRecordMeta("tool.started"),
+		&core.ToolStartedRecord{
+			RecordMeta: core.NewRecordMeta("tool.started"),
 			RunID:      "r1",
 			Turn:       1,
 			Handle:     "r1",

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/read"
@@ -16,7 +16,7 @@ func TestFileToolsAllowOutsideWorkingDirectoryByDefault(t *testing.T) {
 	target := filepath.Join(outside, "file")
 	for _, tc := range []struct {
 		name string
-		tool poo.Tool
+		tool core.Tool
 		args map[string]any
 	}{
 		{"read", read.New(), map[string]any{"path": target}},
@@ -25,7 +25,7 @@ func TestFileToolsAllowOutsideWorkingDirectoryByDefault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw, _ := json.Marshal(tc.args)
-			if _, err := tc.tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir}); err != nil {
+			if _, err := tc.tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir}); err != nil {
 				t.Fatalf("outside path refused: %v", err)
 			}
 		})

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -29,7 +29,7 @@ func TestCallCLIBindsStdin(t *testing.T) {
 		{"text", `{"command":"stdin","args":{"message":"secret\n雪\n"}}`, "1|--read-stdin|secret\n雪\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res := call(t, tool, tc.args, poo.ToolEnv{})
+			res := call(t, tool, tc.args, core.ToolEnv{})
 			if res.IsError {
 				t.Fatalf("call failed: %s", res.Text)
 			}
@@ -65,11 +65,11 @@ func TestCallCLIReportsIncompleteStdin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			prepared, err := tool.Prepare(args, poo.PrepareEnv{})
+			prepared, err := tool.Prepare(args, core.PrepareEnv{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = tool.Call(context.Background(), prepared, poo.ToolEnv{})
+			_, err = tool.Call(context.Background(), prepared, core.ToolEnv{})
 			if err == nil {
 				t.Fatal("successful exit with undelivered input was accepted")
 			}

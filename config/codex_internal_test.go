@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config/internal/piimport"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/auth"
 	"github.com/sdougbrown/poo/provider/codex"
 )
@@ -47,7 +47,7 @@ func TestCodexCredentialsRetryWhenTheAuthFileIsLocked(t *testing.T) {
 	}
 	resolve := codexCredentials(auth.Credentials{Path: path, Wait: 50 * time.Millisecond})
 	_, err := resolve(context.Background())
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(err, &failure) {
 		t.Fatalf("the lock is %v, want a provider failure", err)
 	}
@@ -66,7 +66,7 @@ func TestCodexCredentialsKeepAnUnreadableAuthFileTerminal(t *testing.T) {
 	path := writeCodexAuthFile(t, `{"openai-codex":`)
 	resolve := codexCredentials(auth.Credentials{Path: path, Wait: time.Millisecond})
 	_, err := resolve(context.Background())
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if errors.As(err, &failure) {
 		t.Fatalf("the malformed file was mapped to a provider failure: %+v", failure)
 	}
@@ -86,7 +86,7 @@ func TestCodexCredentialsPreserveCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err := resolve(ctx)
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if errors.As(err, &failure) {
 		t.Fatalf("the cancellation was mapped to a provider failure: %+v", failure)
 	}
@@ -107,17 +107,17 @@ func TestTheCodexTransportRetriesALockedAuthFile(t *testing.T) {
 		Endpoint:    codex.DefaultEndpoint,
 		Model:       "gpt-6.1-sol",
 		Credentials: codexCredentials(auth.Credentials{Path: path, Wait: 20 * time.Millisecond}),
-		ModelInfo:   poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo:   core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("the transport sent a request without a credential")
 		})},
 	})
-	var attempts []poo.Attempt
-	_, _, err := transport.Stream(context.Background(), poo.ChatRequest{
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-		OnAttempt: func(attempt poo.Attempt) { attempts = append(attempts, attempt) },
+	var attempts []core.Attempt
+	_, _, err := transport.Stream(context.Background(), core.ChatRequest{
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		OnAttempt: func(attempt core.Attempt) { attempts = append(attempts, attempt) },
 	})
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(err, &failure) || !failure.Retryable() {
 		t.Fatalf("the request is %v, want the retryable lock failure", err)
 	}
@@ -143,17 +143,17 @@ func TestTheCodexTransportDoesNotRetryAnUnreadableAuthFile(t *testing.T) {
 		Endpoint:    codex.DefaultEndpoint,
 		Model:       "gpt-6.1-sol",
 		Credentials: codexCredentials(auth.Credentials{Path: path, Wait: 20 * time.Millisecond}),
-		ModelInfo:   poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo:   core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		HTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("the transport sent a request without a credential")
 		})},
 	})
-	var attempts []poo.Attempt
-	_, _, err := transport.Stream(context.Background(), poo.ChatRequest{
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-		OnAttempt: func(attempt poo.Attempt) { attempts = append(attempts, attempt) },
+	var attempts []core.Attempt
+	_, _, err := transport.Stream(context.Background(), core.ChatRequest{
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		OnAttempt: func(attempt core.Attempt) { attempts = append(attempts, attempt) },
 	})
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(err, &failure) || failure.Retryable() {
 		t.Fatalf("the request is %v, want a terminal provider failure", err)
 	}
@@ -179,7 +179,7 @@ const expiredCodexAuth = `{"openai-codex":{"type":"oauth","access":"expired-toke
 func TestCodexCredentialErrorKeepsATradedTokenTerminal(t *testing.T) {
 	err := fmt.Errorf("%w: another writer took the lock: %w", auth.ErrPersist, auth.ErrLocked)
 	mapped := codexCredentialError(context.Background(), err)
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(mapped, &failure) {
 		t.Fatalf("the traded token is %v, want a provider failure", mapped)
 	}
@@ -194,7 +194,7 @@ func TestCodexCredentialErrorKeepsATradedTokenTerminal(t *testing.T) {
 func TestCodexCredentialErrorKeepsAnUncertainRefreshTerminal(t *testing.T) {
 	err := fmt.Errorf("%w: %w", auth.ErrRefresh, &net.DNSError{Err: "i/o timeout", IsTimeout: true})
 	mapped := codexCredentialError(context.Background(), err)
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(mapped, &failure) {
 		t.Fatalf("the refresh is %v, want a provider failure", mapped)
 	}
@@ -210,7 +210,7 @@ func TestCodexCredentialErrorKeepsAnUncertainRefreshTerminal(t *testing.T) {
 func TestCodexCredentialErrorKeepsAReadOnlyCredentialTerminal(t *testing.T) {
 	err := fmt.Errorf("%w: the access token expired at 2026-01-01T00:00:00Z", auth.ErrReadOnly)
 	mapped := codexCredentialError(context.Background(), err)
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(mapped, &failure) {
 		t.Fatalf("the read-only credential is %v, want a provider failure", mapped)
 	}
@@ -227,7 +227,7 @@ func TestCodexCredentialErrorPreservesCancellation(t *testing.T) {
 	cancel()
 	err := fmt.Errorf("%w: another writer took the lock: %w", auth.ErrPersist, auth.ErrLocked)
 	mapped := codexCredentialError(ctx, err)
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if errors.As(mapped, &failure) {
 		t.Fatalf("the cancellation was classified as a provider failure: %+v", failure)
 	}
@@ -294,15 +294,15 @@ func TestTheCodexTransportStopsAfterATradedTokenIsNotStored(t *testing.T) {
 			TokenURL: endpoint.URL,
 			Wait:     20 * time.Millisecond,
 		}),
-		ModelInfo:  poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo:  core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		HTTPClient: mustNotRunHTTPClient(t),
 	})
-	var attempts []poo.Attempt
+	var attempts []core.Attempt
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := transport.Stream(context.Background(), poo.ChatRequest{
-			Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-			OnAttempt: func(attempt poo.Attempt) { attempts = append(attempts, attempt) },
+		_, _, err := transport.Stream(context.Background(), core.ChatRequest{
+			Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+			OnAttempt: func(attempt core.Attempt) { attempts = append(attempts, attempt) },
 		})
 		done <- err
 	}()
@@ -323,7 +323,7 @@ func TestTheCodexTransportStopsAfterATradedTokenIsNotStored(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the request did not settle")
 	}
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(err, &failure) || failure.Retryable() {
 		t.Fatalf("the request is %v, want a terminal provider failure", err)
 	}
@@ -371,15 +371,15 @@ func TestTheCodexTransportDoesNotRetryAnUncertainRefresh(t *testing.T) {
 			TokenURL: endpoint.URL,
 			Wait:     20 * time.Millisecond,
 		}),
-		ModelInfo:  poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo:  core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		HTTPClient: mustNotRunHTTPClient(t),
 	})
-	var attempts []poo.Attempt
-	_, _, err := transport.Stream(context.Background(), poo.ChatRequest{
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-		OnAttempt: func(attempt poo.Attempt) { attempts = append(attempts, attempt) },
+	var attempts []core.Attempt
+	_, _, err := transport.Stream(context.Background(), core.ChatRequest{
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		OnAttempt: func(attempt core.Attempt) { attempts = append(attempts, attempt) },
 	})
-	var failure *poo.ProviderError
+	var failure *core.ProviderError
 	if !errors.As(err, &failure) || failure.Retryable() {
 		t.Fatalf("the request is %v, want a terminal provider failure", err)
 	}

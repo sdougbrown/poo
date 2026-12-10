@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The retry policy, on its own.
@@ -31,7 +31,7 @@ func TestTheBackoffDoublesAlongTheList(t *testing.T) {
 	if policy.Backoff[4] != 16*time.Second {
 		t.Errorf("the schedule's last entry is %v, want sixteen seconds", policy.Backoff[4])
 	}
-	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
+	server := &core.ProviderError{Kind: core.ProviderKindServer, Message: "boom"}
 	for _, c := range []struct {
 		attempt int
 		want    time.Duration
@@ -54,7 +54,7 @@ func TestTheBackoffDoublesAlongTheList(t *testing.T) {
 // one, so a failure after it has no wait.
 func TestTheBudgetRunsOut(t *testing.T) {
 	policy := DefaultPolicy()
-	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
+	server := &core.ProviderError{Kind: core.ProviderKindServer, Message: "boom"}
 	if _, ok := policy.Delay(3, server); ok {
 		t.Error("the third attempt is retried, want the budget to be spent")
 	}
@@ -70,15 +70,15 @@ func TestOnlyTheWorthwhileFailuresAreRetried(t *testing.T) {
 		err  error
 		want bool
 	}{
-		{"a server failure", &poo.ProviderError{Kind: poo.ProviderKindServer}, true},
-		{"a network failure", &poo.ProviderError{Kind: poo.ProviderKindNetwork}, true},
-		{"a rate limit", &poo.ProviderError{Kind: poo.ProviderKindRateLimited}, true},
-		{"a rate limit at MaxRetryAfter", &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: poo.MaxRetryAfter}, true},
-		{"a rate limit with a long wait", &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: poo.MaxRetryAfter + time.Second}, false},
-		{"a rejected request", &poo.ProviderError{Kind: poo.ProviderKindInvalidRequest}, false},
-		{"a rejected credential", &poo.ProviderError{Kind: poo.ProviderKindAuthFailed}, false},
-		{"an exhausted quota", &poo.ProviderError{Kind: poo.ProviderKindUsageLimit}, false},
-		{"an inactive plan", &poo.ProviderError{Kind: poo.ProviderKindPlanInactive}, false},
+		{"a server failure", &core.ProviderError{Kind: core.ProviderKindServer}, true},
+		{"a network failure", &core.ProviderError{Kind: core.ProviderKindNetwork}, true},
+		{"a rate limit", &core.ProviderError{Kind: core.ProviderKindRateLimited}, true},
+		{"a rate limit at MaxRetryAfter", &core.ProviderError{Kind: core.ProviderKindRateLimited, RetryAfter: core.MaxRetryAfter}, true},
+		{"a rate limit with a long wait", &core.ProviderError{Kind: core.ProviderKindRateLimited, RetryAfter: core.MaxRetryAfter + time.Second}, false},
+		{"a rejected request", &core.ProviderError{Kind: core.ProviderKindInvalidRequest}, false},
+		{"a rejected credential", &core.ProviderError{Kind: core.ProviderKindAuthFailed}, false},
+		{"an exhausted quota", &core.ProviderError{Kind: core.ProviderKindUsageLimit}, false},
+		{"an inactive plan", &core.ProviderError{Kind: core.ProviderKindPlanInactive}, false},
 		{"a failure that is not a provider error", errors.New("boom"), false},
 	}
 	for _, c := range cases {
@@ -96,7 +96,7 @@ func TestOnlyTheWorthwhileFailuresAreRetried(t *testing.T) {
 // short one waits no longer than the cap.
 func TestTheWaitIsCappedAtThirtySeconds(t *testing.T) {
 	policy := DefaultPolicy()
-	short := &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: 5 * time.Second}
+	short := &core.ProviderError{Kind: core.ProviderKindRateLimited, RetryAfter: 5 * time.Second}
 	wait, ok := policy.Delay(1, short)
 	if !ok {
 		t.Fatal("the rate limit is not retried, want a wait")
@@ -104,7 +104,7 @@ func TestTheWaitIsCappedAtThirtySeconds(t *testing.T) {
 	if wait != 5*time.Second {
 		t.Errorf("the wait is %v, want the endpoint's five seconds", wait)
 	}
-	long := &poo.ProviderError{Kind: poo.ProviderKindRateLimited, RetryAfter: 120 * time.Second}
+	long := &core.ProviderError{Kind: core.ProviderKindRateLimited, RetryAfter: 120 * time.Second}
 	if _, ok := policy.Delay(1, long); ok {
 		t.Error("the rate limit is retried, want the wait to be over the budget")
 	}
@@ -119,7 +119,7 @@ func TestNetworkFailuresGetADeeperBudget(t *testing.T) {
 	if policy.NetworkAttempts != 6 {
 		t.Errorf("the network budget is %d attempts, want 6", policy.NetworkAttempts)
 	}
-	network := &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: "hung"}
+	network := &core.ProviderError{Kind: core.ProviderKindNetwork, Message: "hung"}
 	for _, c := range []struct {
 		attempt int
 		want    time.Duration
@@ -152,7 +152,7 @@ func TestRateLimitFailuresGetADeeperBudget(t *testing.T) {
 	if policy.RateLimitAttempts != 6 {
 		t.Errorf("the rate-limit budget is %d attempts, want 6", policy.RateLimitAttempts)
 	}
-	rl := &poo.ProviderError{Kind: poo.ProviderKindRateLimited, Message: "too many concurrent requests"}
+	rl := &core.ProviderError{Kind: core.ProviderKindRateLimited, Message: "too many concurrent requests"}
 	for _, c := range []struct {
 		attempt int
 		want    time.Duration
@@ -175,7 +175,7 @@ func TestRateLimitFailuresGetADeeperBudget(t *testing.T) {
 	if _, ok := policy.Delay(6, rl); ok {
 		t.Error("the sixth rate-limit attempt is retried, want the budget to be spent")
 	}
-	pinned := policy.With(&poo.Retry{Attempts: 1})
+	pinned := policy.With(&core.Retry{Attempts: 1})
 	if _, ok := pinned.Delay(1, rl); ok {
 		t.Error("Attempts=1 override still retried a rate limit")
 	}
@@ -186,7 +186,7 @@ func TestRateLimitFailuresGetADeeperBudget(t *testing.T) {
 // request budget, and the backoff list carries the waits both need.
 func TestTheNetworkBudgetNeverShortensTheOthers(t *testing.T) {
 	policy := DefaultPolicy()
-	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
+	server := &core.ProviderError{Kind: core.ProviderKindServer, Message: "boom"}
 	if _, ok := policy.Delay(2, server); !ok {
 		t.Fatal("the second server attempt is not retried, want a wait")
 	}
@@ -199,29 +199,29 @@ func TestTheNetworkBudgetNeverShortensTheOthers(t *testing.T) {
 // that names an override gets it, and a model that names nothing keeps
 // the plan's own.
 func TestTheRetryOverrideReachesThePolicy(t *testing.T) {
-	policy := DefaultPolicy().With(&poo.Retry{Attempts: 2, NetworkAttempts: 8})
+	policy := DefaultPolicy().With(&core.Retry{Attempts: 2, NetworkAttempts: 8})
 	if policy.Attempts != 2 {
 		t.Errorf("the request budget is %d, want 2", policy.Attempts)
 	}
 	if policy.NetworkAttempts != 8 {
 		t.Errorf("the network budget is %d, want 8", policy.NetworkAttempts)
 	}
-	network := &poo.ProviderError{Kind: poo.ProviderKindNetwork}
+	network := &core.ProviderError{Kind: core.ProviderKindNetwork}
 	if _, ok := policy.Delay(2, network); !ok {
 		t.Error("the second network attempt is not retried, want the network budget to hold")
 	}
-	server := &poo.ProviderError{Kind: poo.ProviderKindServer}
+	server := &core.ProviderError{Kind: core.ProviderKindServer}
 	if _, ok := policy.Delay(2, server); ok {
 		t.Error("the second server attempt is retried, want the request budget to be spent")
 	}
 
-	quiet := DefaultPolicy().With(&poo.Retry{})
+	quiet := DefaultPolicy().With(&core.Retry{})
 	if quiet.Attempts != 3 || quiet.NetworkAttempts != 6 {
 		t.Errorf("an empty override changed the plan: %d and %d, want 3 and 6",
 			quiet.Attempts, quiet.NetworkAttempts)
 	}
 
-	networkOnly := DefaultPolicy().With(&poo.Retry{NetworkAttempts: 4})
+	networkOnly := DefaultPolicy().With(&core.Retry{NetworkAttempts: 4})
 	if networkOnly.Attempts != 3 {
 		t.Errorf("the request budget is %d, want the plan's 3", networkOnly.Attempts)
 	}
@@ -229,7 +229,7 @@ func TestTheRetryOverrideReachesThePolicy(t *testing.T) {
 		t.Errorf("the network budget is %d, want 4", networkOnly.NetworkAttempts)
 	}
 
-	pinned := DefaultPolicy().With(&poo.Retry{Attempts: 1})
+	pinned := DefaultPolicy().With(&core.Retry{Attempts: 1})
 	if pinned.Attempts != 1 || pinned.NetworkAttempts != 1 {
 		t.Errorf("an override that names attempts alone got %d and %d, want 1 and 1",
 			pinned.Attempts, pinned.NetworkAttempts)
@@ -240,11 +240,11 @@ func TestTheRetryOverrideReachesThePolicy(t *testing.T) {
 // that names milliseconds waits milliseconds, so a test that fails on
 // purpose does not sleep the plan's real schedule.
 func TestTheOverrideCarriesABackoff(t *testing.T) {
-	policy := DefaultPolicy().With(&poo.Retry{
+	policy := DefaultPolicy().With(&core.Retry{
 		Attempts:  3,
 		BackoffMS: []int{1, 1},
 	})
-	server := &poo.ProviderError{Kind: poo.ProviderKindServer, Message: "boom"}
+	server := &core.ProviderError{Kind: core.ProviderKindServer, Message: "boom"}
 	for _, c := range []struct {
 		attempt int
 		want    time.Duration
@@ -263,7 +263,7 @@ func TestTheOverrideCarriesABackoff(t *testing.T) {
 	}
 
 	// A model that names no backoff keeps the plan's schedule.
-	quiet := DefaultPolicy().With(&poo.Retry{Attempts: 3})
+	quiet := DefaultPolicy().With(&core.Retry{Attempts: 3})
 	wait, _ := quiet.Delay(1, server)
 	if wait != time.Second {
 		t.Errorf("the plan backoff became %v, want one second", wait)

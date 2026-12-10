@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -63,7 +63,7 @@ type openSession struct {
 	// tools are the tool classes the session was created with, by
 	// name. A tool that is not named here has no class, and its
 	// results are not synced.
-	tools map[string]poo.ToolKind
+	tools map[string]core.ToolKind
 	// seq is the number the session's next record is stamped with. The
 	// store keeps it so a write does not count the session's records
 	// first.
@@ -102,7 +102,7 @@ func WithClock(now func() time.Time) Option {
 // A session written by another build is loaded with a warning: the
 // records are still readable, but the binary that wrote them is not
 // this one.
-func WithBuild(build poo.BuildInfo) Option {
+func WithBuild(build core.BuildInfo) Option {
 	return func(s *Store) { s.recovery.Build = build }
 }
 
@@ -209,7 +209,7 @@ func (s *Store) now() time.Time { return s.recovery.Now() }
 // closes.
 //
 // The created record's mode must be a mode this build supports.
-func (s *Store) Create(ctx context.Context, created *poo.SessionCreatedRecord) (string, error) {
+func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -256,7 +256,7 @@ func (s *Store) Create(ctx context.Context, created *poo.SessionCreatedRecord) (
 		return "", err
 	}
 	nowT := s.now()
-	poo.Stamp(created, 1, nowT)
+	core.Stamp(created, 1, nowT)
 	line, err := s.codec.Encode(created)
 	if err != nil {
 		owner.Release()
@@ -437,7 +437,7 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 		ID:           id,
 		Metadata:     meta,
 		Records:      final,
-		Jobs:         poo.PendingJobResults(final),
+		Jobs:         core.PendingJobResults(final),
 		Continuation: continuation,
 		Warnings:     s.recovery.Warnings(meta),
 	}, nil
@@ -445,7 +445,7 @@ func (s *Store) loadLocked(ctx context.Context, id string, owner *LeaseAuthority
 
 // makeSink returns a sink that writes a session's recovery records to the
 // records table, continuing its numbering at the session's current count.
-func (s *Store) makeSink(ctx context.Context, id string) (poo.RecordSink, error) {
+func (s *Store) makeSink(ctx context.Context, id string) (core.RecordSink, error) {
 	var count int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM records WHERE session_id = ?`, id).Scan(&count); err != nil {
 		return nil, err
@@ -469,13 +469,13 @@ type recordSink struct {
 }
 
 // Append writes one record.
-func (r *recordSink) Append(ctx context.Context, rec poo.Record) error {
+func (r *recordSink) Append(ctx context.Context, rec core.Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	r.seq++
 	at := r.now()
-	poo.Stamp(rec, r.seq, at)
+	core.Stamp(rec, r.seq, at)
 	line, err := r.codec.Encode(rec)
 	if err != nil {
 		return err
@@ -509,7 +509,7 @@ func (r *recordSink) Flush(ctx context.Context) error {
 // The record is written as one transaction. A run's boundaries, a run's
 // resumption, and a side-effecting tool's start and result are synced
 // before the append returns: those are the records a crash must not lose.
-func (s *Store) Append(ctx context.Context, rec poo.Record) error {
+func (s *Store) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.open == nil {
@@ -523,7 +523,7 @@ func (s *Store) Append(ctx context.Context, rec poo.Record) error {
 	}
 	nextSeq := s.open.seq
 	at := s.now()
-	poo.Stamp(rec, nextSeq, at)
+	core.Stamp(rec, nextSeq, at)
 	line, err := s.codec.Encode(rec)
 	if err != nil {
 		return err
@@ -756,7 +756,7 @@ func (s *Store) deleteSession(ctx context.Context, id string) error {
 // It is the read side poo.RecordReader asks for: the session's history
 // tool and its strategies read what the store retains through it. The
 // records are whole rows, so a reader sees them whole.
-func (s *Store) ReadRecords(ctx context.Context) ([]poo.Record, error) {
+func (s *Store) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	s.mu.Lock()
 	if s.open == nil {
 		s.mu.Unlock()
@@ -772,13 +772,13 @@ func (s *Store) ReadRecords(ctx context.Context) ([]poo.Record, error) {
 }
 
 // recordsFor returns a session's records, in order, and their size.
-func (s *Store) recordsFor(ctx context.Context, id string) ([]poo.Record, int64, error) {
+func (s *Store) recordsFor(ctx context.Context, id string) ([]core.Record, int64, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT payload FROM records WHERE session_id = ? ORDER BY seq`, id)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	var recs []poo.Record
+	var recs []core.Record
 	var size int64
 	for rows.Next() {
 		var payload string
@@ -796,8 +796,8 @@ func (s *Store) recordsFor(ctx context.Context, id string) ([]poo.Record, int64,
 }
 
 // toolClasses returns the tool classes of a session, by name.
-func toolClasses(tools []poo.ToolInfo) map[string]poo.ToolKind {
-	out := make(map[string]poo.ToolKind, len(tools))
+func toolClasses(tools []core.ToolInfo) map[string]core.ToolKind {
+	out := make(map[string]core.ToolKind, len(tools))
 	for _, tool := range tools {
 		out[tool.Name] = tool.Class
 	}

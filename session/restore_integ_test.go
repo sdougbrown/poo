@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -32,56 +32,56 @@ const (
 )
 
 // testModel returns the model the sessions in this test talk to.
-func testModel() poo.ModelInfo {
-	return poo.ModelInfo{
+func testModel() core.ModelInfo {
+	return core.ModelInfo{
 		Name:         "test-model",
 		Endpoint:     "http://127.0.0.1:1/v1",
 		ModelID:      "test-model",
-		API:          poo.APIChatCompletions,
-		Ops:          []poo.Op{poo.OpChat},
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
 		ContextLimit: 8192,
 	}
 }
 
 // testToolInfo returns the record of a tool the session was built
 // with.
-func testToolInfo(tool poo.Tool) poo.ToolInfo {
+func testToolInfo(tool core.Tool) core.ToolInfo {
 	spec := tool.Spec()
-	return poo.ToolInfo{Name: spec.Name, Class: spec.Class, Background: spec.Background}
+	return core.ToolInfo{Name: spec.Name, Class: spec.Class, Background: spec.Background}
 }
 
 // testOptions returns the options a session in this test is built with.
 //
 // The options are the ones the caller of a restore has: the tools it
 // links, the models it offers and the profile it knows.
-func testOptions(id string, tool poo.Tool, transport poo.ChatTransport) poo.Options {
+func testOptions(id string, tool core.Tool, transport core.ChatTransport) core.Options {
 	model := testModel()
-	return poo.Options{
+	return core.Options{
 		Transport:    transport,
-		Tools:        map[string]poo.Tool{tool.Spec().Name: tool},
+		Tools:        map[string]core.Tool{tool.Spec().Name: tool},
 		ToolOrder:    []string{tool.Spec().Name},
 		SessionID:    id,
 		Model:        model,
-		Models:       map[string]poo.ModelInfo{model.Name: model},
-		Profiles:     []poo.Profile{{Name: testProfile, Tools: []poo.ToolInfo{testToolInfo(tool)}}},
+		Models:       map[string]core.ModelInfo{model.Name: model},
+		Profiles:     []core.Profile{{Name: testProfile, Tools: []core.ToolInfo{testToolInfo(tool)}}},
 		SettingsHash: testSettingsHash,
-		Build:        poo.BuildInfo{Name: "poo", Version: "test"},
+		Build:        core.BuildInfo{Name: "poo", Version: "test"},
 	}
 }
 
 // testHeader returns the header of the session the helper creates.
-func testHeader(id string, tool poo.Tool) *poo.SessionCreatedRecord {
+func testHeader(id string, tool core.Tool) *core.SessionCreatedRecord {
 	model := testModel()
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:    id,
 			Mode:         string(ModeLogged),
 			CreatedAt:    time.Now().UTC().Format(time.RFC3339Nano),
 			WorkingDir:   "/tmp",
 			Profile:      testProfile,
-			Roles:        poo.ModelRoles{Chat: &model},
-			Tools:        []poo.ToolInfo{testToolInfo(tool)},
-			SettingsHash: testSettingsHash, Build: poo.BuildInfo{Name: "poo", Version: "test"}, Model: poo.SessionModel{ModelID: model.ModelID, Endpoint: model.Endpoint},
+			Roles:        core.ModelRoles{Chat: &model},
+			Tools:        []core.ToolInfo{testToolInfo(tool)},
+			SettingsHash: testSettingsHash, Build: core.BuildInfo{Name: "poo", Version: "test"}, Model: core.SessionModel{ModelID: model.ModelID, Endpoint: model.Endpoint},
 			ContextLimit: model.ContextLimit,
 			ToolsMode:    "native"},
 	}
@@ -104,22 +104,22 @@ func newBlockingTool() *blockingTool {
 }
 
 // Spec describes the tool.
-func (t *blockingTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *blockingTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "blocker",
 		Description: "a tool that blocks until the test releases it",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		Class:       poo.ClassSideEffecting,
+		Class:       core.ClassSideEffecting,
 	}
 }
 
 // Prepare accepts the call.
-func (t *blockingTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *blockingTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return blockingArgs{}, nil
 }
 
 // Call blocks until the tool is released.
-func (t *blockingTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *blockingTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	select {
 	case t.started <- struct{}{}:
 	default:
@@ -127,9 +127,9 @@ func (t *blockingTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEn
 	select {
 	case <-t.release:
 	case <-ctx.Done():
-		return poo.ToolResult{Text: "the call was stopped"}, ctx.Err()
+		return core.ToolResult{Text: "the call was stopped"}, ctx.Err()
 	}
-	return poo.ToolResult{Text: "done"}, nil
+	return core.ToolResult{Text: "done"}, nil
 }
 
 // blockingArgs is a prepared call of the blocking tool.
@@ -153,7 +153,7 @@ func runBlockedTurn(ctx context.Context, store *FileStore, id string) error {
 	})
 	opts := testOptions(id, tool, transport)
 	opts.Sink = store
-	sess, err := poo.New(opts)
+	sess, err := core.New(opts)
 	if err != nil {
 		return err
 	}
@@ -197,8 +197,8 @@ func TestARecoveredJobIsQueuedAgain(t *testing.T) {
 	if queued.JobID != "j1" {
 		t.Errorf("the queued result is for %q, want j1", queued.JobID)
 	}
-	if queued.Outcome != poo.OutcomeInterrupted {
-		t.Errorf("the queued result's outcome is %q, want %q", queued.Outcome, poo.OutcomeInterrupted)
+	if queued.Outcome != core.OutcomeInterrupted {
+		t.Errorf("the queued result's outcome is %q, want %q", queued.Outcome, core.OutcomeInterrupted)
 	}
 	if !strings.Contains(queued.Text, "outcome unknown") {
 		t.Errorf("the queued result's text is %q, want it to say the outcome is unknown", queued.Text)
@@ -288,16 +288,16 @@ func TestAKilledSessionIsRestored(t *testing.T) {
 
 	// The synthetic records are there, and the settle is last.
 	recs := resumed.Loaded.Records
-	settled, ok := recs[len(recs)-1].(*poo.RunSettledRecord)
+	settled, ok := recs[len(recs)-1].(*core.RunSettledRecord)
 	if !ok {
 		t.Fatalf("the last record is %T, want a settle record", recs[len(recs)-1])
 	}
-	if settled.Reason != poo.ReasonInterrupted {
-		t.Errorf("the settle reason is %q, want %q", settled.Reason, poo.ReasonInterrupted)
+	if settled.Reason != core.ReasonInterrupted {
+		t.Errorf("the settle reason is %q, want %q", settled.Reason, core.ReasonInterrupted)
 	}
-	var interrupted *poo.ToolResultRecord
+	var interrupted *core.ToolResultRecord
 	for _, rec := range recs {
-		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Outcome == poo.OutcomeInterrupted {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Outcome == core.OutcomeInterrupted {
 			interrupted = r
 		}
 	}
@@ -312,11 +312,11 @@ func TestAKilledSessionIsRestored(t *testing.T) {
 	}
 	// The result is in the model's view: the message that carries it
 	// comes right before the settle.
-	carried, ok := recs[len(recs)-2].(*poo.MessageRecord)
+	carried, ok := recs[len(recs)-2].(*core.MessageRecord)
 	if !ok {
 		t.Fatalf("the record before the settle is %T, want the result's message", recs[len(recs)-2])
 	}
-	if len(carried.Content) != 1 || carried.Content[0].Kind != poo.ContentToolResult {
+	if len(carried.Content) != 1 || carried.Content[0].Kind != core.ContentToolResult {
 		t.Fatalf("the message holds %v, want the call's result", carried.Content)
 	}
 	if carried.Content[0].ToolCallID != testCallID {
@@ -347,9 +347,9 @@ func TestAKilledSessionIsRestored(t *testing.T) {
 	for _, msg := range requests[0].Messages {
 		for _, block := range msg.Content {
 			switch block.Kind {
-			case poo.ContentToolCall:
+			case core.ContentToolCall:
 				calls[block.ToolCallID] = true
-			case poo.ContentToolResult:
+			case core.ContentToolResult:
 				results[block.ToolCallID] = true
 			}
 		}
@@ -367,7 +367,7 @@ func TestAKilledSessionIsRestored(t *testing.T) {
 	// made is in the file the session was loaded from.
 	starts := 0
 	for _, rec := range logRecords(t, path) {
-		if _, ok := rec.(*poo.RunStartedRecord); ok {
+		if _, ok := rec.(*core.RunStartedRecord); ok {
 			starts++
 		}
 	}

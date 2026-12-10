@@ -11,16 +11,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/codex"
 )
 
 // The response side: what the stream reports.
 
 // readUntilFailure drains a stream that fails.
-func readUntilFailure(t *testing.T, reader poo.StreamReader) ([]poo.StreamItem, error) {
+func readUntilFailure(t *testing.T, reader core.StreamReader) ([]core.StreamItem, error) {
 	t.Helper()
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	for {
 		ev, err := reader.Next()
 		if errors.Is(err, io.EOF) {
@@ -52,9 +52,9 @@ func TestTheStreamReadsThinkingTextAndUsage(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -69,7 +69,7 @@ func TestTheStreamReadsThinkingTextAndUsage(t *testing.T) {
 	if got := textOf(events); got != "Hello" {
 		t.Errorf("the answer is %q, want Hello", got)
 	}
-	if got := finishOf(t, events); got != poo.FinishStop {
+	if got := finishOf(t, events); got != core.FinishStop {
 		t.Errorf("the stream finished with %q, want stop", got)
 	}
 	usage := usageOf(t, events)
@@ -101,9 +101,9 @@ func TestAToolCallArrivesAssembled(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -119,7 +119,7 @@ func TestAToolCallArrivesAssembled(t *testing.T) {
 	if calls[0].ID != "call_1" || calls[0].Name != "bash" {
 		t.Errorf("the first fragment names %q (%q), want the call the endpoint sent", calls[0].Name, calls[0].ID)
 	}
-	if calls[0].Origin != poo.CallOriginWire {
+	if calls[0].Origin != core.CallOriginWire {
 		t.Errorf("the call's origin is %q, want wire", calls[0].Origin)
 	}
 	assembled := ""
@@ -136,7 +136,7 @@ func TestAToolCallArrivesAssembled(t *testing.T) {
 	if arguments["command"] != "ls" {
 		t.Errorf("the assembled call runs %q, want ls", arguments["command"])
 	}
-	if got := finishOf(t, events); got != poo.FinishToolCalls {
+	if got := finishOf(t, events); got != core.FinishToolCalls {
 		t.Errorf("the stream finished with %q, want tool_calls", got)
 	}
 }
@@ -152,9 +152,9 @@ func TestAnItemThatArrivesWholeIsRead(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -192,9 +192,9 @@ func TestTheReasoningItemTravelsBackVerbatim(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -203,7 +203,7 @@ func TestTheReasoningItemTravelsBackVerbatim(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	reporter, ok := reader.(poo.ProviderBlockReporter)
+	reporter, ok := reader.(core.ProviderBlockReporter)
 	if !ok {
 		t.Fatalf("the reader is not a provider block reporter, so the reasoning cannot be kept")
 	}
@@ -212,7 +212,7 @@ func TestTheReasoningItemTravelsBackVerbatim(t *testing.T) {
 		t.Fatalf("the reader reports %d reasoning blocks, want one", len(blocks))
 	}
 	block := blocks[0]
-	if block.API != poo.APIResponses || block.Type != "reasoning" {
+	if block.API != core.APIResponses || block.Type != "reasoning" {
 		t.Errorf("the block is a %q %q block, want a Responses reasoning block", block.API, block.Type)
 	}
 	var got, want any
@@ -224,15 +224,15 @@ func TestTheReasoningItemTravelsBackVerbatim(t *testing.T) {
 
 	// The next request carries the block beside its thinking, and the
 	// endpoint receives the item it sent.
-	history := []poo.Message{
-		poo.NewTextMessage(poo.RoleUser, "hi"),
-		{Role: poo.RoleAssistant, Content: []poo.ContentBlock{
-			{Kind: poo.ContentThinking, Text: "weighing", Provider: &block},
-			{Kind: poo.ContentText, Text: "there"},
+	history := []core.Message{
+		core.NewTextMessage(core.RoleUser, "hi"),
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "weighing", Provider: &block},
+			{Kind: core.ContentText, Text: "there"},
 		}},
-		poo.NewTextMessage(poo.RoleUser, "carry on"),
+		core.NewTextMessage(core.RoleUser, "carry on"),
 	}
-	next, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	next, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		Messages:  history,
 		MaxTokens: 64,
@@ -262,9 +262,9 @@ func TestTheTerminalOutputAloneCarriesTheReasoningItem(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -273,7 +273,7 @@ func TestTheTerminalOutputAloneCarriesTheReasoningItem(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	reporter, ok := reader.(poo.ProviderBlockReporter)
+	reporter, ok := reader.(core.ProviderBlockReporter)
 	if !ok {
 		t.Fatalf("the reader is not a provider block reporter, so the reasoning cannot be kept")
 	}
@@ -295,46 +295,46 @@ func TestATerminalEventNamesTheFailure(t *testing.T) {
 	cases := []struct {
 		name     string
 		stream   string
-		wantKind poo.ProviderKind
+		wantKind core.ProviderKind
 		wantCode string
 	}{
 		{
 			name:     "an error event that names the plan",
 			stream:   frame(`{"type":"error","code":"usage_limit_reached","message":"out of budget"}`),
-			wantKind: poo.ProviderKindUsageLimit,
+			wantKind: core.ProviderKindUsageLimit,
 			wantCode: "usage_limit_reached",
 		},
 		{
 			name:     "an error event that names the failure in its own body",
 			stream:   frame(`{"type":"error","error":{"code":"rate_limit_exceeded","message":"slow down"}}`),
-			wantKind: poo.ProviderKindRateLimited,
+			wantKind: core.ProviderKindRateLimited,
 			wantCode: "rate_limit_exceeded",
 		},
 		{
 			name:     "an error event that names nothing",
 			stream:   frame(`{"type":"error"}`),
-			wantKind: poo.ProviderKindServer,
+			wantKind: core.ProviderKindServer,
 		},
 		{
 			name:     "a failed response",
 			stream:   frame(`{"type":"response.failed","response":{"status":"failed","error":{"code":"server_error","message":"the backend broke"}}}`),
-			wantKind: poo.ProviderKindServer,
+			wantKind: core.ProviderKindServer,
 			wantCode: "server_error",
 		},
 		{
 			name:     "a cancelled response",
 			stream:   frame(`{"type":"response.failed","response":{"status":"cancelled"}}`),
-			wantKind: poo.ProviderKindServer,
+			wantKind: core.ProviderKindServer,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			srv := newServer(t, c.stream)
-			tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
+			tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model:     "gpt-6.1-sol",
-				Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+				Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 				MaxTokens: 64,
 			})
 			if err != nil {
@@ -343,7 +343,7 @@ func TestATerminalEventNamesTheFailure(t *testing.T) {
 			defer reader.Close()
 			events, err := readUntilFailure(t, reader)
 
-			var perr *poo.ProviderError
+			var perr *core.ProviderError
 			if !errors.As(err, &perr) {
 				t.Fatalf("the stream failed with %v, want a provider failure", err)
 			}
@@ -369,9 +369,9 @@ func TestAnIncompleteResponseIsATruncationOrAFailure(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 99,
 	})
 	if err != nil {
@@ -379,7 +379,7 @@ func TestAnIncompleteResponseIsATruncationOrAFailure(t *testing.T) {
 	}
 	defer reader.Close()
 	events := read(t, reader)
-	if got := finishOf(t, events); got != poo.FinishLength {
+	if got := finishOf(t, events); got != core.FinishLength {
 		t.Errorf("the stream finished with %q, want length", got)
 	}
 	if usage := usageOf(t, events); usage.OutputTokens != 99 {
@@ -389,10 +389,10 @@ func TestAnIncompleteResponseIsATruncationOrAFailure(t *testing.T) {
 	blocked := newServer(t,
 		frame(`{"type":"response.incomplete","response":{"status":"incomplete","incomplete_details":{"reason":"content_filter"}}}`),
 	)
-	failing := newTransport(blocked.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	blockedReader, _, err := failing.Stream(context.Background(), poo.ChatRequest{
+	failing := newTransport(blocked.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	blockedReader, _, err := failing.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 99,
 	})
 	if err != nil {
@@ -400,7 +400,7 @@ func TestAnIncompleteResponseIsATruncationOrAFailure(t *testing.T) {
 	}
 	defer blockedReader.Close()
 	blockedEvents := read(t, blockedReader)
-	if got := finishOf(t, blockedEvents); got != poo.FinishRefusal {
+	if got := finishOf(t, blockedEvents); got != core.FinishRefusal {
 		t.Errorf("the blocked stream finished with %q, want refusal", got)
 	}
 }
@@ -410,11 +410,11 @@ func TestAnIncompleteResponseIsATruncationOrAFailure(t *testing.T) {
 // within the budget.
 func TestAStreamThatEndsEarlyIsAFailure(t *testing.T) {
 	partial := newServer(t, frame(`{"type":"response.output_text.delta","output_index":0,"delta":"half an ans"}`))
-	tr := newTransport(partial.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 3} })
+	tr := newTransport(partial.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 3} })
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -422,8 +422,8 @@ func TestAStreamThatEndsEarlyIsAFailure(t *testing.T) {
 	}
 	defer reader.Close()
 	_, failure := readUntilFailure(t, reader)
-	var perr *poo.ProviderError
-	if !errors.As(failure, &perr) || perr.Kind != poo.ProviderKindInterruptedStream {
+	var perr *core.ProviderError
+	if !errors.As(failure, &perr) || perr.Kind != core.ProviderKindInterruptedStream {
 		t.Fatalf("the stream failed with %v, want an interrupted stream", failure)
 	}
 	if n := partial.count(); n != 1 {
@@ -432,11 +432,11 @@ func TestAStreamThatEndsEarlyIsAFailure(t *testing.T) {
 
 	silent := newServer(t, frame(`{"type":"response.created","response":{"status":"in_progress"}}`))
 	failing := newTransport(silent.URL, func(o *codex.Options) {
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 3}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 3}
 	})
-	retrying, _, err := failing.Stream(context.Background(), poo.ChatRequest{
+	retrying, _, err := failing.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -444,7 +444,7 @@ func TestAStreamThatEndsEarlyIsAFailure(t *testing.T) {
 	}
 	defer retrying.Close()
 	_, failure = readUntilFailure(t, retrying)
-	if !errors.As(failure, &perr) || perr.Kind != poo.ProviderKindServer {
+	if !errors.As(failure, &perr) || perr.Kind != core.ProviderKindServer {
 		t.Fatalf("the stream failed with %v, want a server failure", failure)
 	}
 	if n := silent.count(); n != 3 {
@@ -473,14 +473,14 @@ func TestAFailureBeforeTheFirstDeltaIsRetried(t *testing.T) {
 	defer srv.Close()
 
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 2}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 2}
 	})
-	var reported []poo.Attempt
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	var reported []core.Attempt
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
-		OnAttempt: func(a poo.Attempt) { reported = append(reported, a) },
+		OnAttempt: func(a core.Attempt) { reported = append(reported, a) },
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -501,8 +501,8 @@ func TestAFailureBeforeTheFirstDeltaIsRetried(t *testing.T) {
 	if reported[0].Delay != 25*time.Millisecond {
 		t.Errorf("the attempt waits %v, want the endpoint's Retry-After of 25ms", reported[0].Delay)
 	}
-	var perr *poo.ProviderError
-	if !errors.As(reported[0].Err, &perr) || perr.Kind != poo.ProviderKindServer {
+	var perr *core.ProviderError
+	if !errors.As(reported[0].Err, &perr) || perr.Kind != core.ProviderKindServer {
 		t.Errorf("the attempt failed with %v, want a server failure", reported[0].Err)
 	}
 	for _, ev := range events {
@@ -524,17 +524,17 @@ func TestARateLimitCarriesTheWaitItAskedFor(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the request failed with %v, want a provider failure", err)
 	}
-	if perr.Kind != poo.ProviderKindRateLimited {
+	if perr.Kind != core.ProviderKindRateLimited {
 		t.Errorf("the failure is %q, want a rate limit", perr.Kind)
 	}
 	if perr.RetryAfter != 7*time.Second {
@@ -562,9 +562,9 @@ func TestCancellingTheRunEndsTheStream(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	tr := newTransport(srv.URL)
-	reader, _, err := tr.Stream(ctx, poo.ChatRequest{
+	reader, _, err := tr.Stream(ctx, core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -599,9 +599,9 @@ func TestAnUnknownEventIsSkipped(t *testing.T) {
 			frame(`{"type":"response.completed","response":{"status":"completed"}}`),
 	)
 	tr := newTransport(srv.URL)
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -625,10 +625,10 @@ func TestAFrameTheTransportCannotReadDoesNotPoisonTheStream(t *testing.T) {
 			`data: {"type":"response.output_text.delta","output_index":0,"delta":"the answer"}`+"\n"+
 			`data: {"type":"response.completed","response":{"status":"completed"}}`+"\n",
 	)
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -640,7 +640,7 @@ func TestAFrameTheTransportCannotReadDoesNotPoisonTheStream(t *testing.T) {
 	if got := textOf(events); got != "the answer" {
 		t.Errorf("the answer is %q, want the event after the unreadable frame", got)
 	}
-	if got := finishOf(t, events); got != poo.FinishStop {
+	if got := finishOf(t, events); got != core.FinishStop {
 		t.Errorf("the stream finished with %q, want stop", got)
 	}
 	if n := srv.count(); n != 1 {
@@ -658,10 +658,10 @@ func TestAMultiLineFrameIsJoinedWithoutABlankLine(t *testing.T) {
 			`data: "output_index":0,"delta":"split"}`+"\n"+
 			`data: {"type":"response.completed","response":{"status":"completed"}}`+"\n",
 	)
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -673,7 +673,7 @@ func TestAMultiLineFrameIsJoinedWithoutABlankLine(t *testing.T) {
 	if got := textOf(events); got != "split" {
 		t.Errorf("the answer is %q, want the payload the two lines hold", got)
 	}
-	if got := finishOf(t, events); got != poo.FinishStop {
+	if got := finishOf(t, events); got != core.FinishStop {
 		t.Errorf("the stream finished with %q, want stop", got)
 	}
 }
@@ -689,9 +689,9 @@ func TestAFinishedCallAtATakenIndexIsRead(t *testing.T) {
 			frame(`{"type":"response.completed","response":{"status":"completed"}}`),
 	)
 	tr := newTransport(srv.URL)
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -717,7 +717,7 @@ func TestAFinishedCallAtATakenIndexIsRead(t *testing.T) {
 	if assembled != "{}" {
 		t.Errorf("the call's arguments are %q, want the item's own", assembled)
 	}
-	if got := finishOf(t, events); got != poo.FinishToolCalls {
+	if got := finishOf(t, events); got != core.FinishToolCalls {
 		t.Errorf("the stream finished with %q, want tool_calls", got)
 	}
 }
@@ -727,10 +727,10 @@ func TestAFinishedCallAtATakenIndexIsRead(t *testing.T) {
 // its finish and its usage rather than a protocol error.
 func TestACompletedEventWithoutAResponseEndsTheStream(t *testing.T) {
 	srv := newServer(t, frame(`{"type":"response.completed"}`)+done)
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -739,7 +739,7 @@ func TestACompletedEventWithoutAResponseEndsTheStream(t *testing.T) {
 	defer reader.Close()
 	events := read(t, reader)
 
-	if got := finishOf(t, events); got != poo.FinishStop {
+	if got := finishOf(t, events); got != core.FinishStop {
 		t.Errorf("the stream finished with %q, want stop", got)
 	}
 	if usageOf(t, events) == nil {
@@ -771,18 +771,18 @@ func TestTheTimeoutBoundsTheWaitForTheFirstByte(t *testing.T) {
 
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.Timeout = 50 * time.Millisecond
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 1}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 1}
 	})
 	started := time.Now()
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	elapsed := time.Since(started)
 
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindNetwork {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindNetwork {
 		t.Fatalf("the request failed with %v, want a network failure", err)
 	}
 	if elapsed > 5*time.Second {
@@ -801,9 +801,9 @@ func TestTheUsageReportsTheWholePrompt(t *testing.T) {
 				`"input_tokens_details":{"cached_tokens":40,"cache_write_tokens":10}}}}`),
 	)
 	tr := newTransport(srv.URL)
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -834,10 +834,10 @@ func TestAnInterruptedStreamKeepsOnlyReplayableReasoning(t *testing.T) {
 				`"summary":[{"type":"summary_text","text":"think"}]}}`)+
 			frame(`{"type":"response.output_text.delta","output_index":1,"delta":"half an ans"}`),
 	)
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -846,8 +846,8 @@ func TestAnInterruptedStreamKeepsOnlyReplayableReasoning(t *testing.T) {
 	defer reader.Close()
 	events, failure := readUntilFailure(t, reader)
 
-	var perr *poo.ProviderError
-	if !errors.As(failure, &perr) || perr.Kind != poo.ProviderKindInterruptedStream {
+	var perr *core.ProviderError
+	if !errors.As(failure, &perr) || perr.Kind != core.ProviderKindInterruptedStream {
 		t.Fatalf("the stream failed with %v, want an interrupted stream", failure)
 	}
 	if got := thinkingOf(events); got != "think" {
@@ -856,7 +856,7 @@ func TestAnInterruptedStreamKeepsOnlyReplayableReasoning(t *testing.T) {
 	if got := textOf(events); got != "half an ans" {
 		t.Errorf("the answer is %q, want what the response streamed", got)
 	}
-	reporter, ok := reader.(interface{ ReportProviderBlocks() []poo.ProviderBlock })
+	reporter, ok := reader.(interface{ ReportProviderBlocks() []core.ProviderBlock })
 	if !ok {
 		t.Fatal("the reader reports no provider blocks")
 	}
@@ -872,10 +872,10 @@ func TestAnInterruptedStreamKeepsOnlyReplayableReasoning(t *testing.T) {
 			frame(`{"type":"response.output_item.done","output_index":0,"item":`+reasoningItem+`}`)+
 			frame(`{"type":"response.output_text.delta","output_index":1,"delta":"half an ans"}`),
 	)
-	keeping := newTransport(replayable.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
-	keepingReader, _, err := keeping.Stream(context.Background(), poo.ChatRequest{
+	keeping := newTransport(replayable.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
+	keepingReader, _, err := keeping.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -883,7 +883,7 @@ func TestAnInterruptedStreamKeepsOnlyReplayableReasoning(t *testing.T) {
 	}
 	defer keepingReader.Close()
 	_, _ = readUntilFailure(t, keepingReader)
-	if blocks := keepingReader.(interface{ ReportProviderBlocks() []poo.ProviderBlock }).ReportProviderBlocks(); len(blocks) != 1 {
+	if blocks := keepingReader.(interface{ ReportProviderBlocks() []core.ProviderBlock }).ReportProviderBlocks(); len(blocks) != 1 {
 		t.Fatalf("the reader reports %d blocks, want the reasoning item it can replay", len(blocks))
 	}
 }
@@ -903,9 +903,9 @@ func TestTheFinishedCallCarriesOnlyTheArgumentsTheDeltasMissed(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -943,9 +943,9 @@ func TestAFinishedCallThatDisagreesIsLeftAlone(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -974,9 +974,9 @@ func TestTheSnapshotCarriesNoOutputLimit(t *testing.T) {
 	)
 	tr := newTransport(srv.URL)
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {

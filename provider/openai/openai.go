@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/chat"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
@@ -32,7 +32,7 @@ import (
 // The transport reports every attempt, so a consumer can write the
 // attempt to the log and tell how a request ended. It is the core's
 // type: the core writes the attempts to the session's record.
-type Attempt = poo.Attempt
+type Attempt = core.Attempt
 
 // Options configures the transport.
 type Options struct {
@@ -51,7 +51,7 @@ type Options struct {
 	ReasoningEffort string
 	// ModelInfo is the model's info. It names the reasoning control,
 	// the temperature control, the tools mode and the quirks.
-	ModelInfo poo.ModelInfo
+	ModelInfo core.ModelInfo
 	// Reasoning is the reasoning setting: "default", "off", "minimal",
 	// "low", "medium", "high", or a number of thinking tokens. The
 	// default sends no reasoning field, and the endpoint's own thinking
@@ -59,7 +59,7 @@ type Options struct {
 	Reasoning string
 	// Sampling holds the sampling overrides. They win over the
 	// model info's own defaults, field by field.
-	Sampling poo.Sampling
+	Sampling core.Sampling
 	// Logger receives the transport's notes, such as a degenerate
 	// stream. A nil logger drops them.
 	Logger *slog.Logger
@@ -122,14 +122,14 @@ func New(cfg Options) *Transport {
 // A request that fails before the endpoint answered is retried within
 // the plan's budget, and a stream that breaks before it carried a delta
 // is retried too.
-func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	settings := t.requestSettings(req)
 	body, err := t.buildBodyWith(req, settings)
 	if err != nil {
-		return nil, poo.Rendered{}, err
+		return nil, core.Rendered{}, err
 	}
-	rendered := poo.Rendered{
-		API:       poo.APIChatCompletions,
+	rendered := core.Rendered{
+		API:       core.APIChatCompletions,
 		Body:      body,
 		Messages:  len(req.Messages),
 		Quirks:    settings.info.Quirks,
@@ -158,16 +158,16 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 // and only the two changed fields are rewritten.
 //
 // A fork is retried within the plan's budget, like any other request.
-func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
-	if prev.API != poo.APIChatCompletions {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
+	if prev.API != core.APIChatCompletions {
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: fmt.Sprintf("the request snapshot belongs to the %q API, not Chat Completions", prev.API),
 		}
 	}
 	if len(prev.Body) == 0 {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot holds no body to fork",
 		}
 	}
@@ -177,7 +177,7 @@ func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.
 	// The session is the snapshot's, because the fork belongs to the request
 	// it forks: a session header is what tells the gateway the two are one
 	// conversation.
-	settings := t.requestSettings(poo.ChatRequest{SessionID: prev.SessionID})
+	settings := t.requestSettings(core.ChatRequest{SessionID: prev.SessionID})
 	converted, err := chat.Messages(appended)
 	if err != nil {
 		return nil, err

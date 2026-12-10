@@ -4,8 +4,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/session/sqlite"
 )
@@ -28,7 +28,7 @@ func init() {
 // in the session directory, beside the files a file store would write,
 // and the directory is created when it is missing, the way the file
 // store creates its own.
-func openSqliteStore(dir string, settings config.DurableSettings, build poo.BuildInfo) (session.Store, error) {
+func openSqliteStore(dir string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, &session.Error{Code: session.CodeStoreError, Message: "creating " + dir, Err: err}
 	}

@@ -3,8 +3,8 @@ package config
 import (
 	"slices"
 
-	"github.com/sdougbrown/poo/exec"
-	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
+	lspmanifest "github.com/sdougbrown/poo/ext/lsp/manifest"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // CoreToolNames is the list of the tools the core adds by itself, for the

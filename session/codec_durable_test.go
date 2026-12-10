@@ -4,31 +4,31 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestCodecRoundTripsTheDurableSessionRecords covers the codec's
 // promise for the records a durable session adds: every field of a
 // record survives the encode and the decode.
 func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
-	records := []poo.Record{
-		&poo.ToolStartedRecord{
-			RecordMeta: poo.NewRecordMeta("tool.started"),
+	records := []core.Record{
+		&core.ToolStartedRecord{
+			RecordMeta: core.NewRecordMeta("tool.started"),
 			RunID:      "r1",
 			Turn:       2,
 			Handle:     "r3",
 			CallID:     "call_1",
 			Tool:       "bash",
 		},
-		&poo.RunResumedRecord{
-			RecordMeta:        poo.NewRecordMeta("run.resumed"),
+		&core.RunResumedRecord{
+			RecordMeta:        core.NewRecordMeta("run.resumed"),
 			RunID:             "r1",
 			ResumptionAttempt: 1,
-			FromPhase:         poo.StateExecuting,
+			FromPhase:         core.StateExecuting,
 			Turn:              2,
 		},
-		&poo.TurnHookRecord{
-			RecordMeta:  poo.NewRecordMeta("turn.hook"),
+		&core.TurnHookRecord{
+			RecordMeta:  core.NewRecordMeta("turn.hook"),
 			RunID:       "r1",
 			Turn:        2,
 			Phase:       "after_turn",
@@ -36,26 +36,26 @@ func TestCodecRoundTripsTheDurableSessionRecords(t *testing.T) {
 			HookIndex:   1,
 			Interrupted: true,
 		},
-		&poo.FeedSubscribedRecord{
-			RecordMeta: poo.NewRecordMeta("feed.subscribed"),
+		&core.FeedSubscribedRecord{
+			RecordMeta: core.NewRecordMeta("feed.subscribed"),
 			Feed:       "inbox",
 			Instance:   "i1",
 			Scope:      "all",
 			Prompt:     "watch the inbox",
 		},
-		&poo.FeedUnsubscribedRecord{
-			RecordMeta: poo.NewRecordMeta("feed.unsubscribed"),
+		&core.FeedUnsubscribedRecord{
+			RecordMeta: core.NewRecordMeta("feed.unsubscribed"),
 			Feed:       "inbox",
 			Instance:   "i1",
 		},
-		&poo.PermissionAskedRecord{
-			RecordMeta: poo.NewRecordMeta("permission.asked"),
+		&core.PermissionAskedRecord{
+			RecordMeta: core.NewRecordMeta("permission.asked"),
 			RunID:      "r1",
 			AskID:      "a1",
 			Tool:       "bash",
 			Summary:    "the command",
-			Class:      poo.ClassSideEffecting,
-			Reason:     poo.AskReasonPolicy,
+			Class:      core.ClassSideEffecting,
+			Reason:     core.AskReasonPolicy,
 			Deadline:   "2026-01-01T00:00:00.000000001Z",
 			Fallback:   "deny",
 		},

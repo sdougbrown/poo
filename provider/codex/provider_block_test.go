@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The provider-block side: the history may carry opaque data another
@@ -16,9 +16,9 @@ import (
 // request, and a required one makes the request impossible.
 
 // foreignBlock is a block another wire API produced.
-func foreignBlock(required bool) poo.ProviderBlock {
-	return poo.ProviderBlock{
-		API:      poo.APIAnthropicMessages,
+func foreignBlock(required bool) core.ProviderBlock {
+	return core.ProviderBlock{
+		API:      core.APIAnthropicMessages,
 		Type:     "thinking_signature",
 		Data:     json.RawMessage(`"foreign-payload"`),
 		Required: required,
@@ -27,22 +27,22 @@ func foreignBlock(required bool) poo.ProviderBlock {
 
 // providerMessage is an assistant message with one visible block and one
 // provider block.
-func providerMessage(block poo.ProviderBlock) poo.Message {
-	return poo.Message{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{
-			{Kind: poo.ContentText, Text: "visible"},
-			{Kind: poo.ContentProvider, Provider: &block},
+func providerMessage(block core.ProviderBlock) core.Message {
+	return core.Message{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentText, Text: "visible"},
+			{Kind: core.ContentProvider, Provider: &block},
 		},
 	}
 }
 
 // providerRequest is a history that holds the block.
-func providerRequest(block poo.ProviderBlock) poo.ChatRequest {
-	return poo.ChatRequest{
+func providerRequest(block core.ProviderBlock) core.ChatRequest {
+	return core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi"), providerMessage(block)},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi"), providerMessage(block)},
 	}
 }
 
@@ -77,27 +77,27 @@ func TestAnOptionalForeignBlockIsOmitted(t *testing.T) {
 
 // toolResultMessage is a tool message whose result carries the block
 // beside it.
-func toolResultMessage(block poo.ProviderBlock) poo.Message {
-	return poo.Message{Role: poo.RoleTool, Content: []poo.ContentBlock{
-		{Kind: poo.ContentToolResult, ToolCallID: "call_1", Text: "a.txt"},
-		{Kind: poo.ContentProvider, Provider: &block},
+func toolResultMessage(block core.ProviderBlock) core.Message {
+	return core.Message{Role: core.RoleTool, Content: []core.ContentBlock{
+		{Kind: core.ContentToolResult, ToolCallID: "call_1", Text: "a.txt"},
+		{Kind: core.ContentProvider, Provider: &block},
 	}}
 }
 
 // userMessage is a user message whose text carries the block beside it.
-func userMessage(block poo.ProviderBlock) poo.Message {
-	return poo.Message{Role: poo.RoleUser, Content: []poo.ContentBlock{
-		{Kind: poo.ContentText, Text: "hi"},
-		{Kind: poo.ContentProvider, Provider: &block},
+func userMessage(block core.ProviderBlock) core.Message {
+	return core.Message{Role: core.RoleUser, Content: []core.ContentBlock{
+		{Kind: core.ContentText, Text: "hi"},
+		{Kind: core.ContentProvider, Provider: &block},
 	}}
 }
 
 // systemMessage is a system message whose text carries the block beside
 // it.
-func systemMessage(block poo.ProviderBlock) poo.Message {
-	return poo.Message{Role: poo.RoleSystem, Content: []poo.ContentBlock{
-		{Kind: poo.ContentText, Text: "you are terse"},
-		{Kind: poo.ContentProvider, Provider: &block},
+func systemMessage(block core.ProviderBlock) core.Message {
+	return core.Message{Role: core.RoleSystem, Content: []core.ContentBlock{
+		{Kind: core.ContentText, Text: "you are terse"},
+		{Kind: core.ContentProvider, Provider: &block},
 	}}
 }
 
@@ -115,16 +115,16 @@ func TestARequiredForeignBlockFailsTheRequest(t *testing.T) {
 	}
 
 	// A fork's appended messages follow the same rule.
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	reader.Close()
-	_, err = tr.Fork(context.Background(), rendered, []poo.Message{providerMessage(foreignBlock(true))}, 64, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, []core.Message{providerMessage(foreignBlock(true))}, 64, core.ForkOptions{})
 	assertSessionIncompatible(t, err)
 }
 
@@ -133,13 +133,13 @@ func TestARequiredForeignBlockFailsTheRequest(t *testing.T) {
 func TestARequiredForeignCompanionFailsTheRequest(t *testing.T) {
 	block := foreignBlock(true)
 	tr := newTransport("http://127.0.0.1:1")
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages: []poo.Message{{
-			Role: poo.RoleAssistant,
-			Content: []poo.ContentBlock{
-				{Kind: poo.ContentThinking, Text: "hmm", Provider: &block},
+		Messages: []core.Message{{
+			Role: core.RoleAssistant,
+			Content: []core.ContentBlock{
+				{Kind: core.ContentThinking, Text: "hmm", Provider: &block},
 			},
 		}},
 	})
@@ -155,10 +155,10 @@ func TestARequiredBlockAfterAToolResultFailsTheRequest(t *testing.T) {
 	tr := newTransport(srv.URL)
 	message := toolResultMessage(foreignBlock(true))
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{message},
+		Messages:  []core.Message{message},
 	})
 	assertSessionIncompatible(t, err)
 	if n := srv.count(); n != 0 {
@@ -166,16 +166,16 @@ func TestARequiredBlockAfterAToolResultFailsTheRequest(t *testing.T) {
 	}
 
 	// A fork's appended messages follow the same rule.
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	reader.Close()
-	_, err = tr.Fork(context.Background(), rendered, []poo.Message{message}, 64, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, []core.Message{message}, 64, core.ForkOptions{})
 	assertSessionIncompatible(t, err)
 }
 
@@ -185,10 +185,10 @@ func TestAnOptionalBlockAfterAToolResultIsOmitted(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{toolResultMessage(foreignBlock(false))},
+		Messages:  []core.Message{toolResultMessage(foreignBlock(false))},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -218,10 +218,10 @@ func TestARequiredForeignBlockInAUserMessageFailsTheRequest(t *testing.T) {
 	tr := newTransport(srv.URL)
 	message := userMessage(foreignBlock(true))
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{message},
+		Messages:  []core.Message{message},
 	})
 	assertSessionIncompatible(t, err)
 	if n := srv.count(); n != 0 {
@@ -229,16 +229,16 @@ func TestARequiredForeignBlockInAUserMessageFailsTheRequest(t *testing.T) {
 	}
 
 	// A fork's appended messages follow the same rule.
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "go on")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "go on")},
 		MaxTokens: 64,
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	reader.Close()
-	_, err = tr.Fork(context.Background(), rendered, []poo.Message{message}, 64, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, []core.Message{message}, 64, core.ForkOptions{})
 	assertSessionIncompatible(t, err)
 }
 
@@ -248,10 +248,10 @@ func TestAnOptionalForeignBlockInAUserMessageIsOmitted(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{userMessage(foreignBlock(false))},
+		Messages:  []core.Message{userMessage(foreignBlock(false))},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -280,10 +280,10 @@ func TestARequiredForeignBlockInASystemMessageFailsTheRequest(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{systemMessage(foreignBlock(true))},
+		Messages:  []core.Message{systemMessage(foreignBlock(true))},
 	})
 	assertSessionIncompatible(t, err)
 	if n := srv.count(); n != 0 {
@@ -292,9 +292,9 @@ func TestARequiredForeignBlockInASystemMessageFailsTheRequest(t *testing.T) {
 }
 
 // emptyBlock is a block this API produced that carries no payload.
-func emptyBlock(required bool) poo.ProviderBlock {
-	return poo.ProviderBlock{
-		API:      poo.APIResponses,
+func emptyBlock(required bool) core.ProviderBlock {
+	return core.ProviderBlock{
+		API:      core.APIResponses,
 		Type:     "compaction",
 		Required: required,
 	}
@@ -307,19 +307,19 @@ func TestARequiredEmptyBlockFailsTheRequest(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{userMessage(emptyBlock(true))},
+		Messages:  []core.Message{userMessage(emptyBlock(true))},
 	})
 	assertSessionIncompatible(t, err)
 	if n := srv.count(); n != 0 {
 		t.Errorf("the endpoint received %d requests, want none: the history holds required data the request cannot drop", n)
 	}
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -328,7 +328,7 @@ func TestARequiredEmptyBlockFailsTheRequest(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	_, err = tr.Fork(context.Background(), rendered, []poo.Message{userMessage(emptyBlock(true))}, 64, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, []core.Message{userMessage(emptyBlock(true))}, 64, core.ForkOptions{})
 	assertSessionIncompatible(t, err)
 	if n := srv.count(); n != 1 {
 		t.Errorf("the endpoint received %d requests, want the one the fork was refused for", n)
@@ -341,10 +341,10 @@ func TestAnOptionalEmptyBlockIsOmitted(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		MaxTokens: 64,
-		Messages:  []poo.Message{userMessage(emptyBlock(false))},
+		Messages:  []core.Message{userMessage(emptyBlock(false))},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -367,11 +367,11 @@ func TestAnOptionalEmptyBlockIsOmitted(t *testing.T) {
 // this API cannot carry settles with.
 func assertSessionIncompatible(t *testing.T, err error) {
 	t.Helper()
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the error is %v, want a provider error", err)
 	}
-	if perr.Kind != poo.ProviderKindSessionIncompatible {
+	if perr.Kind != core.ProviderKindSessionIncompatible {
 		t.Errorf("the kind is %q, want session_incompatible", perr.Kind)
 	}
 	if perr.Retryable() {

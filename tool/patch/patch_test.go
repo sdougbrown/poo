@@ -7,15 +7,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
 )
 
 // call prepares and runs a patch in dir, returning the result.
-func call(t *testing.T, doc string, dir string) poo.ToolResult {
+func call(t *testing.T, doc string, dir string) core.ToolResult {
 	t.Helper()
 	tool := New()
-	env := poo.PrepareEnv{WorkingDir: dir}
+	env := core.PrepareEnv{WorkingDir: dir}
 	if strings.Contains(doc, "RESTRICT_PATCH") {
 		env.RestrictPatch = true
 	}
@@ -25,9 +25,9 @@ func call(t *testing.T, doc string, dir string) poo.ToolResult {
 	}
 	prepared, err := tool.Prepare(raw, env)
 	if err != nil {
-		return poo.ToolResult{Text: err.Error(), IsError: true}
+		return core.ToolResult{Text: err.Error(), IsError: true}
 	}
-	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: env})
+	res, err := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -250,9 +250,9 @@ func TestPrepareRefusesMalformedPatches(t *testing.T) {
 	for name, doc := range cases {
 		tool := New()
 		raw, _ := json.Marshal(map[string]any{"patch": doc})
-		prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+		prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 		if err == nil {
-			res, cerr := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+			res, cerr := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 			if cerr != nil {
 				t.Errorf("%s: the call errored instead of refusing: %v", name, cerr)
 			} else if !res.IsError {
@@ -266,7 +266,7 @@ func TestPrepareRefusesMalformedPatches(t *testing.T) {
 	}
 	// The add-exists case must be a Call refusal, not a Prepare one: it
 	// reads the disk.
-	if _, err := New().Prepare([]byte(`{"patch":"*** Add File: a.txt\n+x\n"}`), poo.PrepareEnv{WorkingDir: dir}); err != nil {
+	if _, err := New().Prepare([]byte(`{"patch":"*** Add File: a.txt\n+x\n"}`), core.PrepareEnv{WorkingDir: dir}); err != nil {
 		t.Errorf("add exists: the prepare refused before the disk read: %v", err)
 	}
 }
@@ -368,12 +368,12 @@ func TestAPatchRespectsItsOwnRestrictSetting(t *testing.T) {
 `
 	tool := New()
 	raw, _ := json.Marshal(map[string]any{"patch": doc})
-	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictPatch: true})
+	_, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir, RestrictPatch: true})
 	if err == nil || !strings.Contains(err.Error(), "outside the working directory") {
 		t.Errorf("the outside path prepared under RestrictPatch: %v", err)
 	}
 	// The edit flag does not govern patch.
-	_, err = tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictEdit: true})
+	_, err = tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir, RestrictEdit: true})
 	if err != nil {
 		t.Errorf("the edit flag reached patch: %v", err)
 	}
@@ -434,7 +434,7 @@ func TestAnUnknownArgumentIsRefused(t *testing.T) {
 		"patch":      "*** Add File: a.txt\n+x\n",
 		"sneaky_key": "value",
 	})
-	_, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	_, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err == nil {
 		t.Fatal("the call with an unknown argument prepared")
 	}
@@ -465,14 +465,14 @@ func TestACommitFailureRollsBack(t *testing.T) {
 	// Prepare first, then make the directory read-only: b.txt's rename
 	// fails at the commit, and the rollback must restore a.txt. The
 	// chmod after Prepare is what makes the failure deterministic.
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
-	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatalf("restoring chmod: %v", err)
 	}
@@ -513,7 +513,7 @@ func TestARollbackUndoesAMoveDestination(t *testing.T) {
 -block
 +BLOCK
 `})
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestARollbackUndoesAMoveDestination(t *testing.T) {
 	// the rollback must clean up.
 	failCommitAfter = 1
 	defer func() { failCommitAfter = 0 }()
-	res, err := tool.Call(t.Context(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := tool.Call(t.Context(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -568,7 +568,7 @@ func TestAnAddIntoANewDirectoryCreatesIt(t *testing.T) {
 func TestTargetsResolvesThePathsThePolicyReads(t *testing.T) {
 	dir := t.TempDir()
 	doc := "*** Add File: a.txt\n+one\n*** Add File: sub/b.txt\n+two\n*** Update File: moved.txt\n*** Move to: sub/renamed.txt\n+one\n+more\n"
-	value, err := New().Prepare([]byte(mustJSON(t, doc)), poo.PrepareEnv{WorkingDir: dir})
+	value, err := New().Prepare([]byte(mustJSON(t, doc)), core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}

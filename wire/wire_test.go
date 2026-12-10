@@ -14,10 +14,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -25,7 +25,7 @@ import (
 
 // The handshake tells the client what this binary can do.
 func TestInitializeReportsTheBinary(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 
 	result := h.initialize()
@@ -61,7 +61,7 @@ func TestInitializeReportsTheBinary(t *testing.T) {
 // The handshake names the default profile, and a session whose params
 // name no profile runs under it.
 func TestInitializeNamesTheDefaultProfile(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 
 	result := h.initialize()
@@ -100,7 +100,7 @@ func TestInitializeNamesTheDefaultProfile(t *testing.T) {
 
 // A method before the handshake is refused.
 func TestMethodBeforeTheHandshakeIsRefused(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 
 	_, rerr := h.call(protocol.MethodSessionGet, protocol.GetParams{SessionID: "nope"})
@@ -117,7 +117,7 @@ func TestMethodBeforeTheHandshakeIsRefused(t *testing.T) {
 
 // A client that speaks no common version is refused.
 func TestUnsupportedProtocolVersion(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 
 	_, rerr := h.call(protocol.MethodInitialize, protocol.InitializeParams{
@@ -137,7 +137,7 @@ func TestUnsupportedProtocolVersion(t *testing.T) {
 
 // A line that is not JSON is a parse error.
 func TestMalformedJSONIsAParseError(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 
 	h.writeRaw("{this is not json")
@@ -163,7 +163,7 @@ func TestMalformedJSONIsAParseError(t *testing.T) {
 
 // A params object with a field the method does not know is refused.
 func TestUnknownFieldIsRefused(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -181,7 +181,7 @@ func TestUnknownFieldIsRefused(t *testing.T) {
 
 // A params object that is null is refused.
 func TestExplicitNullIsRefused(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -196,7 +196,7 @@ func TestExplicitNullIsRefused(t *testing.T) {
 
 // A method the server does not have is refused.
 func TestUnknownMethodIsRefused(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -211,7 +211,7 @@ func TestUnknownMethodIsRefused(t *testing.T) {
 
 // The run of a session goes on while the client watches it.
 func TestPromptRunsAndSettles(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -241,7 +241,7 @@ func TestPromptRunsAndSettles(t *testing.T) {
 // The settled event carries the run's usage total.
 func TestTheSettledEventCarriesTheUsageTotal(t *testing.T) {
 	cached := 5
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{
 			Text: "hello", Finish: "stop",
 			InputTokens: 12, OutputTokens: 3, CacheReadTokens: &cached,
@@ -273,7 +273,7 @@ func TestTheSettledEventCarriesTheUsageTotal(t *testing.T) {
 
 // The events arrive in sequence order.
 func TestEventsArriveInOrder(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -303,7 +303,7 @@ func TestEventsArriveInOrder(t *testing.T) {
 // A second prompt while the run is going is refused as busy.
 func TestSecondPromptWhileRunningIsBusy(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -325,7 +325,7 @@ func TestSecondPromptWhileRunningIsBusy(t *testing.T) {
 
 // A message for a session with no run is refused as not_running.
 func TestMessageWithoutARunIsNotRunning(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -341,7 +341,7 @@ func TestMessageWithoutARunIsNotRunning(t *testing.T) {
 
 // A client that answers a permission ask allows the call.
 func TestPermissionAskAllowed(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -358,7 +358,7 @@ func TestPermissionAskAllowed(t *testing.T) {
 	if ask.Tool != "test" {
 		t.Errorf("the ask names the tool %q, want test", ask.Tool)
 	}
-	if ask.Class != string(poo.ClassSideEffecting) {
+	if ask.Class != string(core.ClassSideEffecting) {
 		t.Errorf("the ask names the class %q, want side_effecting", ask.Class)
 	}
 	h.answer(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, protocol.DecisionAllow)
@@ -376,7 +376,7 @@ func TestPermissionAskAllowed(t *testing.T) {
 
 // A client that answers a permission ask denies the call.
 func TestPermissionAskDenied(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -405,7 +405,7 @@ func TestPermissionAskDenied(t *testing.T) {
 // A client that never answers a permission ask defers it, and the
 // chain's fallback decides.
 func TestPermissionAskNeverAnswered(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -435,7 +435,7 @@ func TestPermissionAskNeverAnswered(t *testing.T) {
 // never asked, and it reads one warning with its session that says why
 // its asks fall back.
 func TestPermissionAskNeedsTheCapability(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -475,7 +475,7 @@ func TestPermissionAskNeedsTheCapability(t *testing.T) {
 // other side: a client that declared the capability reads no warning
 // with its session.
 func TestTheSessionIsSilentWhenTheClientDeclaredTheCapability(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -507,7 +507,7 @@ func createdSessionInfo(t *testing.T, h *harness) protocol.SessionInfo {
 // A client that answers a permission ask with a message has the
 // message shown to the model and kept in the answered record.
 func TestPermissionAskDeniedWithAMessage(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -552,7 +552,7 @@ func TestPermissionAskDeniedWithAMessage(t *testing.T) {
 // and the message kept in the answered record: a message longer than
 // the bound is cut at a rune boundary, in the event and in the record.
 func TestPermissionAskAllowedWithAMessage(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -598,7 +598,7 @@ func TestPermissionAskAllowedWithAMessage(t *testing.T) {
 // A client that answers without a message writes the records the older
 // core wrote: the log line carries no message field.
 func TestPermissionAskWithoutAMessageKeepsTheRecords(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -628,7 +628,7 @@ func TestPermissionAskWithoutAMessageKeepsTheRecords(t *testing.T) {
 // A message longer than the bound is cut at the bound, at a rune
 // boundary: the model sees a bounded note, whatever the client sent.
 func TestPermissionAskMessageIsBounded(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -679,7 +679,7 @@ func theAnsweredLine(t *testing.T, factory *testFactory, sessionID string) strin
 
 // The inspect pages through the events.
 func TestInspectPagesTheEvents(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -735,7 +735,7 @@ func TestInspectPagesTheEvents(t *testing.T) {
 // The inspect waits for a run to settle, and gives up with a timeout.
 func TestInspectTimeout(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -777,7 +777,7 @@ func TestInspectTimeout(t *testing.T) {
 // The inspect waits for a run to settle, and answers when it does.
 func TestInspectWaitsForTheSettle(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -837,7 +837,7 @@ func TestInspectWaitsForTheSettle(t *testing.T) {
 // A close ends the run and releases the session's lock.
 func TestCloseEndsTheRun(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -873,7 +873,7 @@ func TestCloseEndsTheRun(t *testing.T) {
 
 // A close that races a settling run gives the waiter the run's result.
 func TestCloseRacingASettlingRun(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -930,7 +930,7 @@ func TestCloseRacingASettlingRun(t *testing.T) {
 // closed.
 func TestCloseTellsAWaitingInspect(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -981,7 +981,7 @@ func TestCloseTellsAWaitingInspect(t *testing.T) {
 // answered too.
 func TestCancelIsIdempotent(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1021,7 +1021,7 @@ func TestCancelIsIdempotent(t *testing.T) {
 // reports no failure.
 func TestEOFTeardownEndsTheRun(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 
 	h.initialize()
@@ -1042,7 +1042,7 @@ func TestEOFTeardownEndsTheRun(t *testing.T) {
 
 // The client's stream ending with a pending ask tears the server down.
 func TestEOFTeardownWithAPendingAsk(t *testing.T) {
-	factory := permissionFactory(t, func() poo.ChatTransport {
+	factory := permissionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 		)
@@ -1069,7 +1069,7 @@ func TestEOFTeardownWithAPendingAsk(t *testing.T) {
 // fails.
 func TestQueueOverflowFailsTheTransport(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{QueueMessages: 1, QueueBytes: 1 << 20})
 
 	h.initialize()
@@ -1103,7 +1103,7 @@ func TestQueueOverflowFailsTheTransport(t *testing.T) {
 // A client that stopped reading and left the queue room stalls the
 // write, and the watchdog fails the transport.
 func TestWriteStallFailsTheTransport(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{QueueMessages: 1000, WriteStall: 100 * time.Millisecond})
@@ -1126,7 +1126,7 @@ func TestWriteStallFailsTheTransport(t *testing.T) {
 
 // The history pages backwards through the projection.
 func TestHistoryPagesBackwards(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -1173,7 +1173,7 @@ func TestHistoryPagesBackwards(t *testing.T) {
 
 // The history carries the call's summary, which is what a transcript shows.
 func TestTheHistoryCarriesAToolCallsSummary(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -1211,7 +1211,7 @@ func TestTheHistoryCarriesAToolCallsSummary(t *testing.T) {
 // The history carries each item's origin, so a client can tell a line
 // the person typed from one the session put there itself.
 func TestTheHistoryCarriesEachItemsOrigin(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -1245,11 +1245,11 @@ func TestTheHistoryCarriesEachItemsOrigin(t *testing.T) {
 			origins["tool call"] = item.Origin
 		}
 	}
-	if got := origins["user message"]; got != string(poo.OriginUser) {
-		t.Errorf("the typed message's origin is %q, want %q", got, poo.OriginUser)
+	if got := origins["user message"]; got != string(core.OriginUser) {
+		t.Errorf("the typed message's origin is %q, want %q", got, core.OriginUser)
 	}
-	if got := origins["tool call"]; got != string(poo.OriginModel) {
-		t.Errorf("the tool call's origin is %q, want %q", got, poo.OriginModel)
+	if got := origins["tool call"]; got != string(core.OriginModel) {
+		t.Errorf("the tool call's origin is %q, want %q", got, core.OriginModel)
 	}
 }
 
@@ -1277,17 +1277,17 @@ func TestTheHistoryItemsOriginIsOptional(t *testing.T) {
 // would leave the repl paging at a limit the server no longer enforces,
 // or refusing pages the server allows.
 func TestTheHistoryLimitsMatchTheProtocol(t *testing.T) {
-	if poo.DefaultHistoryLimit != protocol.DefaultHistoryLimit {
-		t.Errorf("the default limit is %d, want the protocol's %d", poo.DefaultHistoryLimit, protocol.DefaultHistoryLimit)
+	if core.DefaultHistoryLimit != protocol.DefaultHistoryLimit {
+		t.Errorf("the default limit is %d, want the protocol's %d", core.DefaultHistoryLimit, protocol.DefaultHistoryLimit)
 	}
-	if poo.MaxHistoryLimit != protocol.MaxHistoryLimit {
-		t.Errorf("the max limit is %d, want the protocol's %d", poo.MaxHistoryLimit, protocol.MaxHistoryLimit)
+	if core.MaxHistoryLimit != protocol.MaxHistoryLimit {
+		t.Errorf("the max limit is %d, want the protocol's %d", core.MaxHistoryLimit, protocol.MaxHistoryLimit)
 	}
 }
 
 // The session's state is reported.
 func TestSessionGetReportsTheState(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1335,14 +1335,14 @@ func TestSessionGetReportsTheState(t *testing.T) {
 
 // settleOf returns the source and the reason of the run that settled
 // last.
-func settleOf(sess *poo.Session) (string, string) {
+func settleOf(sess *core.Session) (string, string) {
 	var source, reason string
 	for _, evt := range sess.Events() {
-		if evt.Name != poo.EventRunSettled {
+		if evt.Name != core.EventRunSettled {
 			continue
 		}
 		reason, _ = evt.Payload["reason"].(string)
-		if detail, ok := evt.Payload["detail"].(poo.SettleDetail); ok {
+		if detail, ok := evt.Payload["detail"].(core.SettleDetail); ok {
 			source = detail.Source
 		}
 	}
@@ -1370,7 +1370,7 @@ func createSession(t *testing.T, h *harness) string {
 
 // permissionFactory returns a factory whose policy asks about every
 // side-effecting call.
-func permissionFactory(t *testing.T, transport func() poo.ChatTransport) *testFactory {
+func permissionFactory(t *testing.T, transport func() core.ChatTransport) *testFactory {
 	t.Helper()
 	factory := newTestFactory(t, transport)
 	factory.unmatched = perm.ActionAsk
@@ -1415,7 +1415,7 @@ func newBlockingTransport() *blockingTransport {
 }
 
 // Stream holds the request until the test releases it.
-func (b *blockingTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (b *blockingTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	b.mu.Lock()
 	b.count++
 	b.mu.Unlock()
@@ -1425,14 +1425,14 @@ func (b *blockingTransport) Stream(ctx context.Context, req poo.ChatRequest) (po
 	}
 	select {
 	case <-b.gate:
-		return nil, poo.Rendered{}, errors.New("the test released the transport")
+		return nil, core.Rendered{}, errors.New("the test released the transport")
 	case <-ctx.Done():
-		return nil, poo.Rendered{}, ctx.Err()
+		return nil, core.Rendered{}, ctx.Err()
 	}
 }
 
 // Fork is not used by the tests.
-func (b *blockingTransport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
+func (b *blockingTransport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
 	return nil, errors.New("the test transport does not fork")
 }
 
@@ -1453,7 +1453,7 @@ func (b *blockingTransport) release() {
 
 // A session the store does not hold is not found.
 func TestLoadOfAnUnknownSession(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1468,7 +1468,7 @@ func TestLoadOfAnUnknownSession(t *testing.T) {
 
 // A session another process holds is locked.
 func TestLoadOfALockedSession(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1500,7 +1500,7 @@ func TestCreateWithAPromptThatDoesNotRender(t *testing.T) {
 				t.Fatalf("loading the prompt file: %v", err)
 			}
 			transport := pootest.NewTransport()
-			factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+			factory := newTestFactory(t, func() core.ChatTransport { return transport })
 			factory.prompt = []func(*prompt.Builder){dir.Apply}
 			h := newHarness(t, factory, wire.Bounds{})
 			h.initialize()
@@ -1533,7 +1533,7 @@ func TestCreateListsTheSkillsAPersonCanInvoke(t *testing.T) {
 		skills []protocol.SkillInfo
 	}{{"skills", skills}, {"none", nil}} {
 		t.Run(tc.name, func(t *testing.T) {
-			factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+			factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 			factory.skills = tc.skills
 			h := newHarness(t, factory, wire.Bounds{})
 			h.initialize()
@@ -1558,7 +1558,7 @@ func TestCreateListsTheSkillsAPersonCanInvoke(t *testing.T) {
 
 // A mode this process does not serve is refused.
 func TestCreateInAnUnsupportedMode(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1584,7 +1584,7 @@ func TestADurableSessionSurvivesACrash(t *testing.T) {
 	// session finishes the run: the transport the loaded session gets
 	// is the turn the run ends on.
 	var built int
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		built++
 		if built == 1 {
 			return pootest.NewTransport(pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"})
@@ -1719,7 +1719,7 @@ func TestADurableSessionSurvivesACrash(t *testing.T) {
 
 // A model the settings do not name is refused.
 func TestConfigureWithAnUnknownModel(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1739,7 +1739,7 @@ func TestConfigureWithAnUnknownModel(t *testing.T) {
 // The server leaves no goroutine behind.
 func TestNoGoroutineIsLeftBehind(t *testing.T) {
 	before := runtime.NumGoroutine()
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -1792,7 +1792,7 @@ func TestUncodableResultAnswersAnError(t *testing.T) {
 // the prompt or finalizes its run, so the session has no run after the
 // close returns.
 func TestACloseRacingAPromptLeavesNoRun(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -1820,7 +1820,7 @@ func TestACloseRacingAPromptLeavesNoRun(t *testing.T) {
 // TestAnExplicitNullFieldIsInvalidParams covers the contract's rule:
 // an explicit null is invalid, at every depth the shapes define.
 func TestAnExplicitNullFieldIsInvalidParams(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1848,7 +1848,7 @@ func TestAnExplicitNullFieldIsInvalidParams(t *testing.T) {
 // TestARequestWithAnotherJSONRPCVersionIsInvalid covers the line's
 // jsonrpc field: the contract's requests say "2.0".
 func TestARequestWithAnotherJSONRPCVersionIsInvalid(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1870,7 +1870,7 @@ func TestARequestWithAnotherJSONRPCVersionIsInvalid(t *testing.T) {
 // TestModelsListReturnsTheCatalog covers models/list: the effective
 // catalog is what the factory offers.
 func TestModelsListReturnsTheCatalog(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1891,7 +1891,7 @@ func TestModelsListReturnsTheCatalog(t *testing.T) {
 // that is running refuses the change.
 func TestConfigureDuringARunIsBusy(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1914,7 +1914,7 @@ func TestConfigureDuringARunIsBusy(t *testing.T) {
 // TestCloseReportsAFlushError covers session/close: the flush failure
 // reaches the client instead of a successful empty result.
 func TestCloseReportsAFlushError(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	factory.flushErr = errors.New("the flush failed")
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
@@ -1941,7 +1941,7 @@ func dataCode(rerr *protocol.Error) string {
 // the wire: a client cannot make the server read outside the session
 // directory.
 func TestLoadWithAnInvalidSessionIDIsInvalidParams(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -1965,7 +1965,7 @@ func TestLoadWithAnInvalidSessionIDIsInvalidParams(t *testing.T) {
 // always moves.
 func TestTheInspectPageHoldsItsByteBudget(t *testing.T) {
 	big := strings.Repeat("x", 3000)
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: big, Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{EventPageBytes: 1024})
@@ -2051,7 +2051,7 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 	// notifications' own size makes the page check a race on the
 	// client's scheduling instead of a check on the clamp.
 	const queueBytes = 8192
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: strings.Repeat("x", 3000), Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{QueueBytes: queueBytes})
@@ -2159,7 +2159,7 @@ func TestThePageBudgetFollowsTheQueueBytes(t *testing.T) {
 // the last event holds no events, says nothing is left, and points at
 // the last event's sequence number.
 func TestTheInspectPastTheLastEvent(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -2205,7 +2205,7 @@ func TestTheInspectPastTheLastEvent(t *testing.T) {
 // the next request carries it.
 func TestConfigureTakesAReasoningLevel(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -2265,7 +2265,7 @@ func (w *wireLeaseStore) LeaseLost() <-chan struct{} { return w.lost }
 // session/load whose lease is lost before construction finishes answers with
 // data.code "lease_lost" rather than "internal_error".
 func TestLoadLeaseLostAtConstructionReturnsLeaseLost(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 	raw, rerr := h.call(protocol.MethodSessionCreate, protocol.CreateParams{
@@ -2283,10 +2283,10 @@ func TestLoadLeaseLostAtConstructionReturnsLeaseLost(t *testing.T) {
 		t.Fatalf("close failed: %v", rerr)
 	}
 
-	factory.wrapLoadStore = func(s session.Store) (session.Store, []poo.Option) {
+	factory.wrapLoadStore = func(s session.Store) (session.Store, []core.Option) {
 		lost := make(chan struct{})
-		return &wireLeaseStore{Store: s, lost: lost}, []poo.Option{
-			poo.WithSessionAttach(func(_ context.Context, _ *poo.Attach) (func() error, error) {
+		return &wireLeaseStore{Store: s, lost: lost}, []core.Option{
+			core.WithSessionAttach(func(_ context.Context, _ *core.Attach) (func() error, error) {
 				close(lost)
 				return nil, nil
 			}),

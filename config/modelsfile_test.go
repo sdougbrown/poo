@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -82,7 +82,7 @@ func TestASettingsFileImportsPIModels(t *testing.T) {
 	if len(model.Inputs) != 3 || model.Inputs[0] != "text" || model.Inputs[1] != "image" || model.Inputs[2] != "audio" {
 		t.Errorf("the model's inputs imported as %v", model.Inputs)
 	}
-	if model.Reasoning == nil || model.Reasoning.Mode != poo.ReasoningEffort || model.Reasoning.Param != "reasoning_effort" {
+	if model.Reasoning == nil || model.Reasoning.Mode != core.ReasoningEffort || model.Reasoning.Param != "reasoning_effort" {
 		t.Errorf("the model's reasoning imported as %+v", model.Reasoning)
 	}
 	// The import leaves ops unset: the catalog gives a model no family
@@ -154,7 +154,7 @@ func TestPIImportReadsTheMessagesAPI(t *testing.T) {
 		t.Fatalf("the settings did not read: %v", err)
 	}
 	model := settings.modelsFileLayer.Models["remote/model"]
-	if model.API != poo.APIAnthropicMessages {
+	if model.API != core.APIAnthropicMessages {
 		t.Errorf("the imported model speaks %q, want the Messages API", model.API)
 	}
 }
@@ -969,7 +969,7 @@ roles:
 	if model.ContextLimit != 32768 || model.MaxOutput != 4096 {
 		t.Errorf("the model's limits are %d and %d, want the file's", model.ContextLimit, model.MaxOutput)
 	}
-	if !model.Reads(poo.ModalityImage) {
+	if !model.Reads(core.ModalityImage) {
 		t.Error("the model does not read images, which the file says it does")
 	}
 	if model.Sampling.Temperature == nil || *model.Sampling.Temperature != 0.3 {
@@ -1259,7 +1259,7 @@ session:
 	if err != nil {
 		t.Fatalf("resolving jev/jev-latest: %v", err)
 	}
-	if !model.HasOp(poo.OpSystemOne) || model.HasOp(poo.OpChat) {
+	if !model.HasOp(core.OpSystemOne) || model.HasOp(core.OpChat) {
 		t.Errorf("the model's ops are %v, want the systemone operation alone", model.Ops)
 	}
 	if model.Source["ops"] != catalog.LayerModelsFile {
@@ -1269,7 +1269,7 @@ session:
 	if err != nil {
 		t.Fatalf("resolving jev/jev-preview: %v", err)
 	}
-	if !preview.HasOp(poo.OpChat) {
+	if !preview.HasOp(core.OpChat) {
 		t.Errorf("the unnamed model's ops are %v, want the catalog's default chat", preview.Ops)
 	}
 }

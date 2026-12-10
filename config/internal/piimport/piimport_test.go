@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config/internal/piimport"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/auth"
 )
 
@@ -69,7 +69,7 @@ func TestTheCodexAPIImportsForTheCodexProvider(t *testing.T) {
 		t.Fatalf("reading the models file: %v", err)
 	}
 	provider := file.Providers[auth.ProviderCodex]
-	if provider.API != string(poo.APIResponses) {
+	if provider.API != string(core.APIResponses) {
 		t.Errorf("the provider's API is %q, want the Responses API", provider.API)
 	}
 	if len(provider.Models) != 1 || provider.Models[0].ID != "gpt-6.1-sol" {

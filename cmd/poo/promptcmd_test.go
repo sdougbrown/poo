@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo/prompt"
-	"github.com/sdougbrown/poo/skill"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/skill"
 )
 
 func TestPromptPrettyFormatsSectionsAndSkills(t *testing.T) {

@@ -1,7 +1,7 @@
 package bash
 
 import (
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // The bash tool is one caller of the exec contract: a binary that links

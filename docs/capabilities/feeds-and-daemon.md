@@ -82,7 +82,7 @@ Each view feed instance is a row under `feeds` in the session's [live state](/ex
 
 #### Example: Avenor run status
 
-[`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json) feeds the run state of Avenor children into the footer:
+[`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json) feeds the run state of Avenor children into the footer:
 
 ```json
 {
@@ -211,7 +211,7 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 The command argv passes through literally, so the feed binds the scoped
 URL as an environment reference and a shell wrapper expands it into the
 positional the CLI requires. A complete example with setup steps lives in
-`examples/git-feedback/`.
+`_examples/git-feedback/`.
 
 How subscriptions work:
 
@@ -411,7 +411,7 @@ feeds:
 
 cli_registry:
   defaults: false
-  paths: [./examples/avenor/tools.json]
+  paths: [./_examples/avenor/tools.json]
 
 jobs:
   max_unattended_wakes: 10

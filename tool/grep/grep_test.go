@@ -9,29 +9,29 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/grep"
 )
 
 // call runs a grep through the tool and returns the result.
-func call(t *testing.T, tool *grep.Tool, args map[string]any, dir string) poo.ToolResult {
+func call(t *testing.T, tool *grep.Tool, args map[string]any, dir string) core.ToolResult {
 	t.Helper()
 	return callWith(t, tool, args, dir, nil)
 }
 
 // callWith runs a grep with protected paths and returns the result.
-func callWith(t *testing.T, tool *grep.Tool, args map[string]any, dir string, protected []string) poo.ToolResult {
+func callWith(t *testing.T, tool *grep.Tool, args map[string]any, dir string, protected []string) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: protected}
+	env := core.PrepareEnv{WorkingDir: dir, ProtectedPaths: protected}
 	prepared, err := tool.Prepare(raw, env)
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{PrepareEnv: env})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -351,11 +351,11 @@ func TestTheObservationCapHolds(t *testing.T) {
 // not compile.
 func TestAnInvalidPatternIsAValidationError(t *testing.T) {
 	tool := grep.New()
-	_, err := tool.Prepare(json.RawMessage(`{"pattern":"a("}`), poo.PrepareEnv{})
+	_, err := tool.Prepare(json.RawMessage(`{"pattern":"a("}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the invalid pattern was accepted")
 	}
-	if _, ok := err.(*poo.ErrInvalidArgs); !ok {
+	if _, ok := err.(*core.ErrInvalidArgs); !ok {
 		t.Errorf("the error is %T, want an ErrInvalidArgs", err)
 	}
 }
@@ -364,7 +364,7 @@ func TestAnInvalidPatternIsAValidationError(t *testing.T) {
 // exist.
 func TestAnUnknownModeIsAValidationError(t *testing.T) {
 	tool := grep.New()
-	if _, err := tool.Prepare(json.RawMessage(`{"pattern":"a","mode":"lines"}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"pattern":"a","mode":"lines"}`), core.PrepareEnv{}); err == nil {
 		t.Fatal("the unknown mode was accepted")
 	}
 }

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -66,9 +66,9 @@ func chunk(payload string) string {
 const done = "data: [DONE]\n\n"
 
 // read drains a stream and returns the events.
-func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
+func read(t *testing.T, reader core.StreamReader) []core.StreamItem {
 	t.Helper()
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	for {
 		ev, err := reader.Next()
 		if err == io.EOF {
@@ -82,7 +82,7 @@ func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
 }
 
 // textOf returns the text of the delta events.
-func textOf(events []poo.StreamItem) string {
+func textOf(events []core.StreamItem) string {
 	var b strings.Builder
 	for _, ev := range events {
 		if ev.Kind == "delta" && ev.Delta != nil && ev.Delta.Kind == "text" {
@@ -98,14 +98,14 @@ func textOf(events []poo.StreamItem) string {
 // the test that covers the backoff waits for it on purpose.
 func fastRetry(cfg openai.Options) openai.Options {
 	model := cfg.ModelInfo
-	model.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
+	model.Retry = &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 	cfg.ModelInfo = model
 	return cfg
 }
 
 // toolCallsOf returns the tool call events.
-func toolCallsOf(events []poo.StreamItem) []poo.ToolCallDelta {
-	var calls []poo.ToolCallDelta
+func toolCallsOf(events []core.StreamItem) []core.ToolCallDelta {
+	var calls []core.ToolCallDelta
 	for _, ev := range events {
 		if ev.Kind == "tool_call" && ev.ToolCall != nil {
 			calls = append(calls, *ev.ToolCall)
@@ -120,10 +120,10 @@ func TestANativeToolCallIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "native"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 1024,
-		Tools:     []poo.ToolSpec{{Name: "bash", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Tools:     []core.ToolSpec{{Name: "bash", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -161,20 +161,20 @@ func TestFinishReasonLengthIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
 	events := read(t, reader)
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range events {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
 		}
 	}
-	if finish != poo.FinishLength {
+	if finish != core.FinishLength {
 		t.Errorf("the finish reason is %q, want length", finish)
 	}
 	if textOf(events) != "partial" {
@@ -190,20 +190,20 @@ func TestAContentFilterIsReadAsARefusal(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
 	events := read(t, reader)
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range events {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
 		}
 	}
-	if finish != poo.FinishRefusal {
+	if finish != core.FinishRefusal {
 		t.Errorf("the finish reason is %q, want refusal", finish)
 	}
 }
@@ -215,15 +215,15 @@ func TestAContextLengthErrorIsMapped(t *testing.T) {
 	srv.status = http.StatusBadRequest
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want a context-length error")
 	}
-	pe, ok := err.(*poo.ProviderError)
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindContextLength {
+	if pe.Kind != core.ProviderKindContextLength {
 		t.Errorf("the error kind is %q, want context_length", pe.Kind)
 	}
 	if pe.Status != http.StatusBadRequest {
@@ -240,12 +240,12 @@ func TestAContextLengthErrorInTheMessageIsMapped(t *testing.T) {
 	srv.status = http.StatusBadRequest
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindContextLength {
+	if pe.Kind != core.ProviderKindContextLength {
 		t.Errorf("the error kind is %q, want context_length", pe.Kind)
 	}
 }
@@ -259,7 +259,7 @@ func TestReasoningContentDeltasDoNotBreakTheStream(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -288,14 +288,14 @@ func TestTheUsageChunkIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
 	events := read(t, reader)
-	var usage *poo.UsageReport
+	var usage *core.UsageReport
 	for _, ev := range events {
 		if ev.Kind == "usage" {
 			usage = ev.Usage
@@ -319,7 +319,7 @@ func TestTheCacheReadCountIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -346,7 +346,7 @@ func TestMaxTokensIsAlwaysSent(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 4096})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 4096})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -375,7 +375,7 @@ func TestAnAuthorizationHeaderIsSent(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", APIKey: "secret-token"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -397,7 +397,7 @@ func TestTheUserAgentNamesTheClient(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", UserAgent: "poo/test"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -420,8 +420,8 @@ func TestASessionHeaderCarriesTheRequestsSession(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	body := func(session string) poo.ChatRequest {
-		return poo.ChatRequest{Model: "m", MaxTokens: 16, SessionID: session}
+	body := func(session string) core.ChatRequest {
+		return core.ChatRequest{Model: "m", MaxTokens: 16, SessionID: session}
 	}
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", SessionHeader: "x-opencode-session"})
 
@@ -439,7 +439,7 @@ func TestASessionHeaderCarriesTheRequestsSession(t *testing.T) {
 	}
 	read(t, reader)
 	// The fork belongs to the request it forks, so it names the same session.
-	reader, err = tr.Fork(context.Background(), rendered, []poo.Message{poo.NewTextMessage(poo.RoleUser, "more")}, 16, poo.ForkOptions{})
+	reader, err = tr.Fork(context.Background(), rendered, []core.Message{core.NewTextMessage(core.RoleUser, "more")}, 16, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking the request: %v", err)
 	}
@@ -457,10 +457,10 @@ func TestTheTextModeSendsNoToolsAndParsesTheCall(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "text"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 1024,
-		Tools:     []poo.ToolSpec{{Name: "bash", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Tools:     []core.ToolSpec{{Name: "bash", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -488,12 +488,12 @@ func TestAnAuthFailureIsMapped(t *testing.T) {
 	srv.status = http.StatusUnauthorized
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindAuthFailed {
+	if pe.Kind != core.ProviderKindAuthFailed {
 		t.Errorf("the error kind is %q, want auth_failed", pe.Kind)
 	}
 }
@@ -503,12 +503,12 @@ func TestAServerFailureIsMapped(t *testing.T) {
 	srv.status = http.StatusInternalServerError
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindServer {
+	if pe.Kind != core.ProviderKindServer {
 		t.Errorf("the error kind is %q, want server", pe.Kind)
 	}
 }
@@ -518,7 +518,7 @@ func TestTheStreamStopsWhenTheContextEnds(t *testing.T) {
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
 	ctx, cancel := context.WithCancel(context.Background())
-	reader, _, err := tr.Stream(ctx, poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(ctx, core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -548,11 +548,11 @@ func TestTheRequestCarriesTheWholeHistory(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleSystem, "the system prompt"),
-			poo.NewTextMessage(poo.RoleUser, "the question"),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleSystem, "the system prompt"),
+			core.NewTextMessage(core.RoleUser, "the question"),
 		},
 		MaxTokens: 16,
 	})
@@ -580,10 +580,10 @@ func TestAToolResultMessageBecomesAToolMessage(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.ToolResultMessage("call_1", "bash", "the output", false, nil),
+		Messages: []core.Message{
+			core.ToolResultMessage("call_1", "bash", "the output", false, nil),
 		},
 		MaxTokens: 16,
 	})
@@ -611,11 +611,11 @@ func TestAToolResultImageBecomesAUserMessage(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	image := poo.Attachment{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{0x89, 0x50, 0x4e, 0x47}}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	image := core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{0x89, 0x50, 0x4e, 0x47}}
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.ToolResultMessage("call_1", "read", "read: shot.png (image, 4 bytes)", false, []poo.Attachment{image}),
+		Messages: []core.Message{
+			core.ToolResultMessage("call_1", "read", "read: shot.png (image, 4 bytes)", false, []core.Attachment{image}),
 		},
 		MaxTokens: 16,
 	})
@@ -666,10 +666,10 @@ func TestAToolResultWithoutImagesAddsNoMessage(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.ToolResultMessage("call_2", "bash", "the output", true, nil),
+		Messages: []core.Message{
+			core.ToolResultMessage("call_2", "bash", "the output", true, nil),
 		},
 		MaxTokens: 16,
 	})
@@ -695,7 +695,7 @@ func TestTheURLIsBuiltFromTheBase(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL + "/v1", Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -712,12 +712,12 @@ func TestAnAssistantToolCallBecomesAToolCallMessage(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{{
-			Role: poo.RoleAssistant,
-			Content: []poo.ContentBlock{{
-				Kind:       poo.ContentToolCall,
+		Messages: []core.Message{{
+			Role: core.RoleAssistant,
+			Content: []core.ContentBlock{{
+				Kind:       core.ContentToolCall,
 				ToolCallID: "call_1",
 				Name:       "bash",
 				Arguments:  json.RawMessage(`{"command":"ls"}`),
@@ -753,7 +753,7 @@ func TestAnErrorChunkEndsTheStream(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -780,7 +780,7 @@ func TestTheUsageChunkIsAskedForInTextMode(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "text"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -809,7 +809,7 @@ func TestTheTimeToTheFirstTokenIsMeasured(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -832,7 +832,7 @@ func TestTheRequestIsStreamed(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -853,7 +853,7 @@ func TestTheTransportUsesTheContext(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, _, err := tr.Stream(ctx, poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(ctx, core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		// The request may still have been answered in time. The test only
 		// fails when the context was ignored entirely.
@@ -874,7 +874,7 @@ func TestTheEndpointIsTrimmed(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL + "/v1/", Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -892,7 +892,7 @@ func TestTheStreamIgnoresAChunkItCannotRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -910,7 +910,7 @@ func TestTheStreamHandlesACommentLine(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -928,7 +928,7 @@ func TestTheRequestIsSentToTheChatCompletionsPath(t *testing.T) {
 	srv := newSSEServer(t, chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`)+done)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -950,8 +950,8 @@ func TestTheErrorBodyIsReadWhenTheStatusIsNotOK(t *testing.T) {
 	srv.status = http.StatusBadGateway
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
@@ -970,14 +970,14 @@ func TestEveryRequestHasAUsageReport(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
 	events := read(t, reader)
-	var usage *poo.UsageReport
+	var usage *core.UsageReport
 	for _, ev := range events {
 		if ev.Kind == "usage" {
 			usage = ev.Usage
@@ -1000,7 +1000,7 @@ func TestOnlyOneUsageReportIsProduced(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1028,7 +1028,7 @@ func TestTheChunkedArgumentsAreJoined(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1060,7 +1060,7 @@ func TestTheNativeToolCallWinsOverTheParsedOne(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "auto"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1087,7 +1087,7 @@ func TestTheNativeToolCallWinsOverAnUnclosedParsedOne(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "auto"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1112,7 +1112,7 @@ func TestTheTextToolCallStaysProseInNativeMode(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "native"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1133,10 +1133,10 @@ func TestTheAutoModeSendsTheToolsAndParsesTheText(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "auto"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		Tools:     []poo.ToolSpec{{Name: "bash", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Tools:     []core.ToolSpec{{Name: "bash", Description: "run", Schema: json.RawMessage(`{"type":"object"}`)}},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -1157,10 +1157,10 @@ func TestTheToolSchemaIsSentAsTheParameters(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "native"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		Tools: []poo.ToolSpec{{
+		Tools: []core.ToolSpec{{
 			Name:        "read",
 			Description: "read a file",
 			Schema:      json.RawMessage(`{"type":"object","properties":{"path":{"type":"string"}},"additionalProperties":false}`),
@@ -1192,10 +1192,10 @@ func TestTheRequestBodyIsValidJSON(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hello")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hello")},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -1221,13 +1221,13 @@ func TestTheReasoningEffortIsSentOnlyWhenSet(t *testing.T) {
 		tr := openai.New(openai.Options{
 			Endpoint: srv.URL,
 			Model:    "m",
-			ModelInfo: poo.ModelInfo{Reasoning: poo.ReasoningControl{
-				Mode: poo.ReasoningEffort,
+			ModelInfo: core.ModelInfo{Reasoning: core.ReasoningControl{
+				Mode: core.ReasoningEffort,
 			}},
 			ReasoningEffort: effort,
 		})
 
-		reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+		reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 		if err != nil {
 			t.Fatalf("starting the request: %v", err)
 		}
@@ -1269,14 +1269,14 @@ func TestAParallelBatchOfImagesKeepsOneToolTurn(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	first := poo.Attachment{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{1}}
-	second := poo.Attachment{Modality: poo.ModalityImage, MediaType: "image/jpeg", Data: []byte{2}}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	first := core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1}}
+	second := core.Attachment{Modality: core.ModalityImage, MediaType: "image/jpeg", Data: []byte{2}}
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "look at both"),
-			poo.ToolResultMessage("call_1", "read", "read: a.png", false, []poo.Attachment{first}),
-			poo.ToolResultMessage("call_2", "read", "read: b.jpg", false, []poo.Attachment{second}),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleUser, "look at both"),
+			core.ToolResultMessage("call_1", "read", "read: a.png", false, []core.Attachment{first}),
+			core.ToolResultMessage("call_2", "read", "read: b.jpg", false, []core.Attachment{second}),
 		},
 		MaxTokens: 16,
 	})
@@ -1323,12 +1323,12 @@ func TestTwoImagesInOneResultBothReachTheModel(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.ToolResultMessage("call_1", "read", "read: both", false, []poo.Attachment{
-				{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{1}},
-				{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{2}},
+		Messages: []core.Message{
+			core.ToolResultMessage("call_1", "read", "read: both", false, []core.Attachment{
+				{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1}},
+				{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{2}},
 			}),
 		},
 		MaxTokens: 16,
@@ -1358,15 +1358,15 @@ func TestAToolCallOnlyMessageOmitsItsContent(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	call := poo.ContentBlock{
-		Kind:       poo.ContentToolCall,
+	call := core.ContentBlock{
+		Kind:       core.ContentToolCall,
 		ToolCallID: "call_1",
 		Name:       "bash",
 		Arguments:  []byte(`{"command":"ls"}`),
 	}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
-		Messages:  []poo.Message{{Role: poo.RoleAssistant, Content: []poo.ContentBlock{call}}},
+		Messages:  []core.Message{{Role: core.RoleAssistant, Content: []core.ContentBlock{call}}},
 		MaxTokens: 16,
 	})
 	if err != nil {
@@ -1396,11 +1396,11 @@ func TestAToolResultAudioBecomesAnInputAudioPart(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	audio := poo.Attachment{Modality: poo.ModalityAudio, MediaType: "audio/wav", Data: []byte{1, 2, 3}}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	audio := core.Attachment{Modality: core.ModalityAudio, MediaType: "audio/wav", Data: []byte{1, 2, 3}}
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.ToolResultMessage("call_1", "read", "read: clip.wav (audio, 3 bytes)", false, []poo.Attachment{audio}),
+		Messages: []core.Message{
+			core.ToolResultMessage("call_1", "read", "read: clip.wav (audio, 3 bytes)", false, []core.Attachment{audio}),
 		},
 		MaxTokens: 16,
 	})
@@ -1439,13 +1439,13 @@ func TestAnImageAndAnAudioPartTogether(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	attachments := []poo.Attachment{
-		{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{1}},
-		{Modality: poo.ModalityAudio, MediaType: "audio/mpeg", Data: []byte{2}},
+	attachments := []core.Attachment{
+		{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1}},
+		{Modality: core.ModalityAudio, MediaType: "audio/mpeg", Data: []byte{2}},
 	}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
-		Messages:  []poo.Message{poo.ToolResultMessage("call_1", "read", "read: both", false, attachments)},
+		Messages:  []core.Message{core.ToolResultMessage("call_1", "read", "read: both", false, attachments)},
 		MaxTokens: 16,
 	})
 	if err != nil {
@@ -1483,13 +1483,13 @@ func TestAnAudioTypeTheTransportCannotNameFailsTheRequest(t *testing.T) {
 
 	// The message is built by hand: a result message filters the types the
 	// core does not accept, and this one is a block that bypassed it.
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{{
-			Role: poo.RoleTool,
-			Content: []poo.ContentBlock{
-				{Kind: poo.ContentToolResult, ToolCallID: "call_1", Name: "read", Text: "read: clip.ogg"},
-				{Kind: poo.ContentAudio, MediaType: "audio/ogg", Data: []byte{1, 2, 3}},
+		Messages: []core.Message{{
+			Role: core.RoleTool,
+			Content: []core.ContentBlock{
+				{Kind: core.ContentToolResult, ToolCallID: "call_1", Name: "read", Text: "read: clip.ogg"},
+				{Kind: core.ContentAudio, MediaType: "audio/ogg", Data: []byte{1, 2, 3}},
 			},
 		}},
 		MaxTokens: 16,
@@ -1518,7 +1518,7 @@ func TestTheDeepseekCacheHitCountIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1552,7 +1552,7 @@ func TestAnExplicitZeroDeepseekCacheHitCountIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1583,7 +1583,7 @@ func TestAnAbsentDeepseekCacheHitCountLeavesTheCountUnknown(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -1611,7 +1611,7 @@ func TestTheDetailsObjectWinsOverTheDeepseekTopLevelCount(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 1024})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 1024})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}

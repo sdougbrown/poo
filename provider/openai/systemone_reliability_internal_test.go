@@ -3,7 +3,7 @@ package openai
 import (
 	"testing"
 
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // predicateQuestionIn is a predicate question with the given id, for the

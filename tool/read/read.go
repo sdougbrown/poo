@@ -15,10 +15,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Defaults for the read tool.
@@ -36,12 +36,12 @@ const (
 	// OutputCapMax is the largest read output the model ever sees.
 	OutputCapMax = caps.ReadOutputMax
 	// CharsPerToken is the plan's estimate of characters per token.
-	CharsPerToken = poo.CharsPerToken
+	CharsPerToken = core.CharsPerToken
 	// BinarySniffBytes is how much of a file is read to decide whether it
 	// is binary.
 	BinarySniffBytes = 8 << 10
 	// MaxImageBytes is the largest image the tool returns.
-	MaxImageBytes = poo.MaxImageBytes
+	MaxImageBytes = core.MaxImageBytes
 	// MaxAudioBytes is the largest recording the tool returns. The audio part's
 	// own limit is 25 MB, so a larger file is refused here rather than sent to
 	// fail there.
@@ -63,7 +63,7 @@ type Tool struct {
 	OutputCap int
 	// inputs are the modalities the run's model reads, so a file of one is
 	// returned rather than refused.
-	inputs map[poo.Modality]bool
+	inputs map[core.Modality]bool
 }
 
 // Option sets up the read tool.
@@ -73,9 +73,9 @@ type Option func(*Tool)
 //
 // A model that reads none of them is told what the file is instead, so the
 // refusal costs a line and not a request the provider rejects.
-func WithInputs(modalities ...poo.Modality) Option {
+func WithInputs(modalities ...core.Modality) Option {
 	return func(t *Tool) {
-		t.inputs = make(map[poo.Modality]bool, len(modalities))
+		t.inputs = make(map[core.Modality]bool, len(modalities))
 		for _, modality := range modalities {
 			t.inputs[modality] = true
 		}
@@ -92,15 +92,15 @@ func New(opts ...Option) *Tool {
 }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
+func (t *Tool) Spec() core.ToolSpec {
 	description := "Read a range of lines from a file."
-	if t.inputs[poo.ModalityImage] {
+	if t.inputs[core.ModalityImage] {
 		description += " An image file is read as the image itself."
 	}
-	if t.inputs[poo.ModalityAudio] {
+	if t.inputs[core.ModalityAudio] {
 		description += " An audio file is read as the recording itself."
 	}
-	return poo.ToolSpec{
+	return core.ToolSpec{
 		Name:        "read",
 		Description: description,
 		Schema: json.RawMessage(`{
@@ -112,7 +112,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["path"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassReadOnly,
+		Class:      core.ClassReadOnly,
 		PrimaryArg: "path",
 	}
 }
@@ -161,36 +161,36 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 }
 
 // Prepare validates the arguments.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("read: %v", err)
+			return nil, core.InvalidArgsf("read: %v", err)
 		}
 	}
 	if strings.TrimSpace(a.Path) == "" {
-		return nil, poo.InvalidArgsf("read: path must not be empty")
+		return nil, core.InvalidArgsf("read: path must not be empty")
 	}
 	if a.Offset < 0 {
-		return nil, poo.InvalidArgsf("read: offset must not be negative")
+		return nil, core.InvalidArgsf("read: offset must not be negative")
 	}
 	if a.Limit < 0 {
-		return nil, poo.InvalidArgsf("read: limit must not be negative")
+		return nil, core.InvalidArgsf("read: limit must not be negative")
 	}
 	// The path is resolved once, so the file that is read is the file
 	// the protection check named.
 	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
 	if env.RestrictRead && !fileio.Reachable(env, abs) {
-		return nil, poo.InvalidArgsf("read: path is outside the working directory: %s", a.Path)
+		return nil, core.InvalidArgsf("read: path is outside the working directory: %s", a.Path)
 	}
 	// A protected path is refused before the file is opened, so the
 	// model never sees what it holds.
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
 	if err != nil {
-		return nil, poo.InvalidArgsf("read: %v", err)
+		return nil, core.InvalidArgsf("read: %v", err)
 	}
 	if protected {
-		return nil, poo.InvalidArgsf("read: path is protected by configuration: %s", a.Path)
+		return nil, core.InvalidArgsf("read: path is protected by configuration: %s", a.Path)
 	}
 	offset := a.Offset
 	if offset == 0 {
@@ -208,7 +208,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 // The run's model decides it, so a session that switched models answers for
 // the model it has now; the tool's own answer is the fallback for a caller
 // that names no model.
-func (t *Tool) accepts(modality poo.Modality, env poo.ToolEnv) bool {
+func (t *Tool) accepts(modality core.Modality, env core.ToolEnv) bool {
 	if env.Model.Inputs != nil {
 		return env.Model.Reads(modality)
 	}
@@ -217,20 +217,20 @@ func (t *Tool) accepts(modality poo.Modality, env poo.ToolEnv) bool {
 
 // attachmentType reports the modality and media type a file's head names, and
 // whether it names one the tool returns.
-func attachmentType(head []byte) (poo.Modality, string, bool) {
-	if media, ok := poo.ImageMediaType(head); ok && poo.IsMediaType(poo.ModalityImage, media) {
-		return poo.ModalityImage, media, true
+func attachmentType(head []byte) (core.Modality, string, bool) {
+	if media, ok := core.ImageMediaType(head); ok && core.IsMediaType(core.ModalityImage, media) {
+		return core.ModalityImage, media, true
 	}
-	if media, ok := audioMediaType(head); ok && poo.IsMediaType(poo.ModalityAudio, media) {
-		return poo.ModalityAudio, media, true
+	if media, ok := audioMediaType(head); ok && core.IsMediaType(core.ModalityAudio, media) {
+		return core.ModalityAudio, media, true
 	}
 	return "", "", false
 }
 
 // maxBytes names the largest file of a modality the tool returns.
-func maxBytes(modality poo.Modality) int64 {
+func maxBytes(modality core.Modality) int64 {
 	switch modality {
-	case poo.ModalityAudio:
+	case core.ModalityAudio:
 		return MaxAudioBytes
 	}
 	return MaxImageBytes
@@ -267,75 +267,75 @@ func mp3Head(head []byte) bool {
 // Call reads the file.
 //
 // The context is honoured: a cancelled run stops paying for the read.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("read: prepared value is not a read call")
+		return core.ToolResult{}, errors.New("read: prepared value is not a read call")
 	}
 
 	path := p.abs
 
 	f, err := os.Open(path)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}
 	defer f.Close()
 
 	info, err := f.Stat()
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}
 	if info.IsDir() {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %s is a directory", path), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %s is a directory", path), IsError: true}, nil
 	}
 
 	// A NUL byte in the first 8 KiB means the file is binary.
 	sniff := make([]byte, BinarySniffBytes)
 	n, err := f.Read(sniff)
 	if err != nil && !errors.Is(err, io.EOF) {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}
 	// An attachment carries NUL bytes, so it is recognised before the binary
 	// refusal, and the whole file is returned as what it is.
 	if modality, media, ok := attachmentType(sniff[:n]); ok {
 		if !t.accepts(modality, env) {
-			return poo.ToolResult{
+			return core.ToolResult{
 				Text: fmt.Sprintf("read: %s is %s (%s, %d bytes); this model does not accept %s input", path, modality, media, info.Size(), modality),
 			}, nil
 		}
 		if limit := maxBytes(modality); info.Size() > limit {
-			return poo.ToolResult{
+			return core.ToolResult{
 				Text: fmt.Sprintf("read: %s is %s of %d bytes; the limit is %d bytes", path, modality, info.Size(), limit),
 			}, nil
 		}
 		// The sniff moved the offset; the whole file is the attachment. A run
 		// stopped while the head was read does not pay for the rest.
 		if err := ctx.Err(); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 		}
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 		}
 		data, err := io.ReadAll(f)
 		if err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 		}
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:        fmt.Sprintf("read: %s (%s, %d bytes)", path, modality, len(data)),
-			Attachments: []poo.Attachment{{Modality: modality, MediaType: media, Data: data}},
+			Attachments: []core.Attachment{{Modality: modality, MediaType: media, Data: data}},
 		}, nil
 	}
 	if idx := indexNUL(sniff[:n]); idx >= 0 {
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:    fmt.Sprintf("read: %s is a binary file (%d bytes); use grep or a command instead", path, info.Size()),
 			IsError: true,
 		}, nil
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}
 
 	cap := t.OutputCap
@@ -348,7 +348,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 
 	body, total, first, last, capped, err := readRange(ctx, f, p.offset, p.limit, cap)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("read: %v", err), IsError: true}, nil
 	}
 
 	header := fmt.Sprintf("[%s · lines %d–%d of %d]", p.path, first, last, total)
@@ -361,7 +361,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}
 	text := header + "\n" + body
 
-	return poo.ToolResult{Text: text}, nil
+	return core.ToolResult{Text: text}, nil
 }
 
 // readRange reads the requested lines, honouring the output cap.

@@ -5,13 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // feedStarted is a feed's attempt that started and did not end.
-func feedStarted(feed string, attempt int, at string) *poo.FeedStartedRecord {
-	return &poo.FeedStartedRecord{
-		RecordMeta: poo.NewRecordMetaFrom("feed.started", poo.FeedOrigin(feed)),
+func feedStarted(feed string, attempt int, at string) *core.FeedStartedRecord {
+	return &core.FeedStartedRecord{
+		RecordMeta: core.NewRecordMetaFrom("feed.started", core.FeedOrigin(feed)),
 		SessionID:  "s1",
 		Feed:       feed,
 		Attempt:    attempt,
@@ -20,9 +20,9 @@ func feedStarted(feed string, attempt int, at string) *poo.FeedStartedRecord {
 }
 
 // feedEnded is a feed's attempt that ended.
-func feedEnded(feed string, attempt int, outcome poo.FeedOutcome, at string) *poo.FeedEndedRecord {
-	return &poo.FeedEndedRecord{
-		RecordMeta: poo.NewRecordMetaFrom("feed.ended", poo.FeedOrigin(feed)),
+func feedEnded(feed string, attempt int, outcome core.FeedOutcome, at string) *core.FeedEndedRecord {
+	return &core.FeedEndedRecord{
+		RecordMeta: core.NewRecordMetaFrom("feed.ended", core.FeedOrigin(feed)),
 		SessionID:  "s1",
 		Feed:       feed,
 		Attempt:    attempt,
@@ -40,19 +40,19 @@ func TestAnUnfinishedFeedAttemptIsInterrupted(t *testing.T) {
 	dir, store := newTestStore(t)
 	ctx := context.Background()
 
-	crash := []poo.Record{
+	crash := []core.Record{
 		createdRecord("s1"),
 		// The inbox has a closed attempt and an open one.
 		feedStarted("inbox", 1, "2026-10-20T00:00:00Z"),
-		feedEnded("inbox", 1, poo.FeedCancelled, "2026-10-20T00:00:01Z"),
+		feedEnded("inbox", 1, core.FeedCancelled, "2026-10-20T00:00:01Z"),
 		feedStarted("inbox", 2, "2026-10-20T00:00:02Z"),
 		// The digest's only attempt ended before the process stopped.
 		feedStarted("digest", 1, "2026-10-20T00:00:03Z"),
-		feedEnded("digest", 1, poo.FeedFailed, "2026-10-20T00:00:04Z"),
+		feedEnded("digest", 1, core.FeedFailed, "2026-10-20T00:00:04Z"),
 		// The job never finished, and the client's input never reached
 		// the model.
 		jobStarted("j1", "r1", "bash", "r1"),
-		inputQueued("in1", poo.Steer),
+		inputQueued("in1", core.Steer),
 	}
 	writeSession(t, dir, "s1", crash...)
 
@@ -67,15 +67,15 @@ func TestAnUnfinishedFeedAttemptIsInterrupted(t *testing.T) {
 		t.Fatalf("the recovery appended %v, want %v", names, want)
 	}
 
-	ended := appended[1].(*poo.FeedEndedRecord)
+	ended := appended[1].(*core.FeedEndedRecord)
 	if ended.Feed != "inbox" || ended.Attempt != 2 {
 		t.Errorf("the recovered end names %s attempt %d, want inbox attempt 2", ended.Feed, ended.Attempt)
 	}
-	if ended.Outcome != poo.FeedInterrupted {
-		t.Errorf("the attempt ended %q, want %q", ended.Outcome, poo.FeedInterrupted)
+	if ended.Outcome != core.FeedInterrupted {
+		t.Errorf("the attempt ended %q, want %q", ended.Outcome, core.FeedInterrupted)
 	}
-	if ended.Origin != poo.FeedOrigin("inbox") {
-		t.Errorf("the recovered end's origin is %q, want %q", ended.Origin, poo.FeedOrigin("inbox"))
+	if ended.Origin != core.FeedOrigin("inbox") {
+		t.Errorf("the recovered end's origin is %q, want %q", ended.Origin, core.FeedOrigin("inbox"))
 	}
 	// The attempt the log ended keeps its own end: the recovery adds one
 	// record, for the attempt that has none.
@@ -85,7 +85,7 @@ func TestAnUnfinishedFeedAttemptIsInterrupted(t *testing.T) {
 }
 
 // countRecord returns how many records of a name the log holds.
-func countRecord(recs []poo.Record, name string) int {
+func countRecord(recs []core.Record, name string) int {
 	n := 0
 	for _, rec := range recs {
 		if rec.Meta().Record == name {

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -33,7 +33,7 @@ type session struct {
 	// id identifies the session.
 	id string
 	// sess is the core session.
-	sess *poo.Session
+	sess *core.Session
 	// info is what the factory said about the session.
 	info *Info
 	// opening numbers this registration of the session on the wire. A
@@ -71,7 +71,7 @@ type session struct {
 }
 
 // newSession returns the server's entry for a session.
-func newSession(sess *poo.Session, info *Info) *session {
+func newSession(sess *core.Session, info *Info) *session {
 	return &session{
 		id:      sess.ID(),
 		sess:    sess,
@@ -94,7 +94,7 @@ func newSession(sess *poo.Session, info *Info) *session {
 func (s *session) record(evt protocol.Event) protocol.Event {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
-	if evt.Type == string(poo.EventRunSettled) {
+	if evt.Type == string(core.EventRunSettled) {
 		settled, isSettled = settledOf(evt)
 	}
 	s.mu.Lock()
@@ -144,7 +144,7 @@ func (s *session) eventsAfter(after int64, budget int) ([]protocol.Event, int64,
 			candidates = append(candidates, evt)
 		}
 	}
-	out, cut := poo.PageHeadWithinByteBudget(candidates, sizeOfEvent, budget)
+	out, cut := core.PageHeadWithinByteBudget(candidates, sizeOfEvent, budget)
 	next := last
 	if cut {
 		next = out[len(out)-1].Seq
@@ -221,7 +221,7 @@ func (s *session) awaitSettled(runID string, timeout time.Duration) {
 
 // settledOutcome converts a committed run result into the outcome the
 // waiters read.
-func settledOutcome(runID string, result poo.Result) protocol.Settled {
+func settledOutcome(runID string, result core.Result) protocol.Settled {
 	return protocol.Settled{
 		RunID:  runID,
 		Reason: string(result.Reason),
@@ -290,7 +290,7 @@ type observer struct {
 }
 
 // Observe records an event and sends it to the client.
-func (o *observer) Observe(ev poo.Event) error {
+func (o *observer) Observe(ev core.Event) error {
 	evt := protocol.Event{
 		Seq:     ev.Seq,
 		Type:    string(ev.Name),
@@ -369,14 +369,14 @@ func settledOf(evt protocol.Event) (protocol.Settled, bool) {
 		return protocol.Settled{}, false
 	}
 	settled := protocol.Settled{RunID: runID, Reason: reason}
-	if detail, ok := evt.Payload["detail"].(poo.SettleDetail); ok {
+	if detail, ok := evt.Payload["detail"].(core.SettleDetail); ok {
 		settled.Detail = detailOf(detail)
 	}
 	return settled, true
 }
 
 // detailOf converts a settle detail into the wire's shape.
-func detailOf(detail poo.SettleDetail) protocol.SettleDetail {
+func detailOf(detail core.SettleDetail) protocol.SettleDetail {
 	out := protocol.SettleDetail{
 		Source:  detail.Source,
 		Text:    detail.Text,

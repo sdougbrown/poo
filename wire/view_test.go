@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -60,7 +60,7 @@ func (f *fakeHost) viewConn() wire.ViewConn {
 	return f.conn
 }
 
-func (f *fakeHost) SessionOpened(sessionID string, sess *poo.Session, info protocol.SessionInfo) {
+func (f *fakeHost) SessionOpened(sessionID string, sess *core.Session, info protocol.SessionInfo) {
 	f.mu.Lock()
 	f.opened[sessionID] = sess != nil && info.SessionID == sessionID
 	hook := f.onOpened
@@ -130,7 +130,7 @@ var viewCaps = protocol.ClientCapabilities{
 // one session, waiting until its live-state pump is idle.
 func startViewHarness(t *testing.T, host *fakeHost, bounds wire.Bounds, hooks wire.HintHooks) (*harness, *controlledWriter, protocol.SessionInfo) {
 	t.Helper()
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	h, cw := newControlledHarnessWithView(t, factory, bounds, hooks, host.build)
@@ -231,7 +231,7 @@ func TestViewNegotiation(t *testing.T) {
 		{name: "no host", caps: viewCaps, refusal: protocol.DataMethodNotFound},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+			factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 			host := newFakeHost()
 			var view func(wire.ViewConn) wire.ViewHost
 			if tt.host {
@@ -258,7 +258,7 @@ func TestViewNegotiation(t *testing.T) {
 // refresh on a view-negotiated connection republishes the catalog to the
 // host, and a plain catalog read leaves the host alone.
 func TestAModelsRefreshTellsTheHost(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	host := newFakeHost()
 	h, _ := newControlledHarnessWithView(t, factory, wire.Bounds{}, wire.HintHooks{}, host.build)
 	h.initializeWithCaps(viewCaps)
@@ -297,7 +297,7 @@ func TestViewOpenOnAnUnknownSessionIsNotFound(t *testing.T) {
 // a load tells the host just as a create does.
 func TestASessionLoadReachesSessionOpened(t *testing.T) {
 	host := newFakeHost()
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h, _ := newControlledHarnessWithView(t, factory, wire.Bounds{}, wire.HintHooks{}, host.build)
 	h.initializeWithCaps(viewCaps)
 	info := openSession(t, h, "logged")
@@ -322,7 +322,7 @@ func TestASessionLoadReachesSessionOpened(t *testing.T) {
 // queue would deliver it ahead of that other answer.
 func TestViewOpenRaceFindsTheSessionKnown(t *testing.T) {
 	host := newFakeHost()
-	factory := newTestFactory(t, func() poo.ChatTransport { return pootest.NewTransport() })
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	entered := make(chan struct{})
 	gate := make(chan struct{})
 	var once sync.Once
@@ -483,7 +483,7 @@ func TestAReplacedViewLineCarriesBothUpdates(t *testing.T) {
 // hangs up.
 func TestTheHostHearsASessionsLifeInOrder(t *testing.T) {
 	host := newFakeHost()
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	h, _ := newControlledHarnessWithView(t, factory, wire.Bounds{}, wire.HintHooks{}, host.build)

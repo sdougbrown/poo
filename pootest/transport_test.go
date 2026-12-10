@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -17,9 +17,9 @@ import (
 // of each request and says so when the script runs out.
 
 // read drains a stream and returns the events.
-func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
+func read(t *testing.T, reader core.StreamReader) []core.StreamItem {
 	t.Helper()
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	for {
 		ev, err := reader.Next()
 		if errors.Is(err, io.EOF) {
@@ -42,7 +42,7 @@ func TestTheScriptedTransportServesTheScript(t *testing.T) {
 	)
 
 	for i, want := range []string{"first", "second"} {
-		reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+		reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 		if err != nil {
 			t.Fatalf("stream %d: %v", i, err)
 		}
@@ -58,7 +58,7 @@ func TestTheScriptedTransportServesTheScript(t *testing.T) {
 		reader.Close()
 	}
 
-	if _, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"}); !errors.Is(err, pootest.ErrScriptExhausted) {
+	if _, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"}); !errors.Is(err, pootest.ErrScriptExhausted) {
 		t.Errorf("the exhausted script returned %v, want ErrScriptExhausted", err)
 	}
 }
@@ -73,7 +73,7 @@ func TestTheScriptedTransportHandsOutToolCalls(t *testing.T) {
 		},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -98,18 +98,18 @@ func TestTheScriptedTransportHandsOutToolCalls(t *testing.T) {
 func TestTheScriptedTransportRecordsTheRequests(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
 
-	req := poo.ChatRequest{
+	req := core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 512,
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "the prompt"),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleUser, "the prompt"),
 		},
 	}
 	_, rendered, err := tr.Stream(context.Background(), req)
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	if rendered.API != poo.APIChatCompletions {
+	if rendered.API != core.APIChatCompletions {
 		t.Errorf("the snapshot's api is %q, want chat_completions", rendered.API)
 	}
 	if rendered.Messages != 1 {
@@ -139,7 +139,7 @@ func TestTheTransportWaitsOnTheRequestCount(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
 	ctx := context.Background()
 
-	if _, _, err := tr.Stream(ctx, poo.ChatRequest{Model: "m"}); err != nil {
+	if _, _, err := tr.Stream(ctx, core.ChatRequest{Model: "m"}); err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	if err := tr.WaitRequests(ctx, 1); err != nil {
@@ -149,7 +149,7 @@ func TestTheTransportWaitsOnTheRequestCount(t *testing.T) {
 	gate := make(chan struct{})
 	go func() {
 		<-gate
-		_, _, _ = tr.Stream(ctx, poo.ChatRequest{Model: "m"})
+		_, _, _ = tr.Stream(ctx, core.ChatRequest{Model: "m"})
 	}()
 	waitCtx, waitCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer waitCancel()
@@ -177,13 +177,13 @@ func TestTheScriptedTransportForks(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "main"})
 	tr.SetForkTurns(pootest.Turn{Text: "forked"})
 
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 
-	appended := []poo.Message{poo.NewTextMessage(poo.RoleUser, "the appended message")}
-	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, poo.ForkOptions{})
+	appended := []core.Message{core.NewTextMessage(core.RoleUser, "the appended message")}
+	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -220,17 +220,17 @@ func TestTheScriptedTransportForks(t *testing.T) {
 func TestTheRecordedRequestsAreCopies(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
 
-	req := poo.ChatRequest{
+	req := core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{{
-			Role: poo.RoleAssistant,
-			Content: []poo.ContentBlock{
-				{Kind: poo.ContentToolCall, ToolCallID: "call_1", Name: "bash", Arguments: json.RawMessage(`{"command":"ls"}`)},
+		Messages: []core.Message{{
+			Role: core.RoleAssistant,
+			Content: []core.ContentBlock{
+				{Kind: core.ContentToolCall, ToolCallID: "call_1", Name: "bash", Arguments: json.RawMessage(`{"command":"ls"}`)},
 				{
-					Kind: poo.ContentThinking,
+					Kind: core.ContentThinking,
 					Text: "the thinking",
-					Provider: &poo.ProviderBlock{
-						API:  poo.APIAnthropicMessages,
+					Provider: &core.ProviderBlock{
+						API:  core.APIAnthropicMessages,
 						Type: "thinking_signature",
 						Data: json.RawMessage(`"sig"`),
 					},
@@ -261,12 +261,12 @@ func TestTheRecordedForksAreCopies(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
 	tr.SetForkTurns(pootest.Turn{Text: "forked"})
 
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	appended := []poo.Message{poo.NewTextMessage(poo.RoleUser, "the appended message")}
-	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, poo.ForkOptions{})
+	appended := []core.Message{core.NewTextMessage(core.RoleUser, "the appended message")}
+	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -295,19 +295,19 @@ func TestTheScriptedTransportFinishesAToolCallTurn(t *testing.T) {
 		Calls: []pootest.Call{{Name: "bash", Arguments: json.RawMessage(`{"command":"ls"}`)}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range read(t, reader) {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
 		}
 	}
-	if finish != poo.FinishToolCalls {
+	if finish != core.FinishToolCalls {
 		t.Errorf("the turn finished %q, want tool_calls", finish)
 	}
 }
@@ -317,19 +317,19 @@ func TestTheScriptedTransportFinishesAToolCallTurn(t *testing.T) {
 func TestTheScriptedTransportFinishesAPlainTurnAsAStop(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "the answer"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range read(t, reader) {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
 		}
 	}
-	if finish != poo.FinishStop {
+	if finish != core.FinishStop {
 		t.Errorf("the turn finished %q, want stop", finish)
 	}
 }
@@ -342,13 +342,13 @@ func TestTheScriptedFinishReasonWins(t *testing.T) {
 		Finish: "length",
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range read(t, reader) {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
@@ -364,27 +364,27 @@ func TestTheScriptedFinishReasonWins(t *testing.T) {
 // tell a request with a tool call from one without, and one with
 // thinking from one without.
 func TestTheSnapshotDistinguishesTheRequestsItHolds(t *testing.T) {
-	call := poo.Message{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{{
-			Kind:       poo.ContentToolCall,
+	call := core.Message{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{{
+			Kind:       core.ContentToolCall,
 			ToolCallID: "call_1",
 			Name:       "bash",
 			Arguments:  json.RawMessage(`{"command":"ls"}`),
 		}},
 	}
-	thinking := poo.Message{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{
-			{Kind: poo.ContentThinking, Text: "the thinking"},
-			{Kind: poo.ContentText, Text: "the answer"},
+	thinking := core.Message{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "the thinking"},
+			{Kind: core.ContentText, Text: "the answer"},
 		},
 	}
-	plain := poo.NewTextMessage(poo.RoleAssistant, "the answer")
+	plain := core.NewTextMessage(core.RoleAssistant, "the answer")
 
-	bodyOf := func(messages ...poo.Message) string {
+	bodyOf := func(messages ...core.Message) string {
 		tr := pootest.NewTransport(pootest.Turn{Text: "ok"})
-		_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", Messages: messages})
+		_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", Messages: messages})
 		if err != nil {
 			t.Fatalf("starting the request: %v", err)
 		}
@@ -407,18 +407,18 @@ func TestTheSnapshotDistinguishesTheRequestsItHolds(t *testing.T) {
 
 	// A signature on the thinking and the error flag on a tool result
 	// change what the provider receives, so they change the body.
-	signed := poo.Message{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{
-			{Kind: poo.ContentThinking, Text: "the thinking", Provider: &poo.ProviderBlock{API: "anthropic_messages", Type: "thinking_signature", Data: json.RawMessage(`"sig"`)}},
-			{Kind: poo.ContentText, Text: "the answer"},
+	signed := core.Message{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "the thinking", Provider: &core.ProviderBlock{API: "anthropic_messages", Type: "thinking_signature", Data: json.RawMessage(`"sig"`)}},
+			{Kind: core.ContentText, Text: "the answer"},
 		},
 	}
 	if bodyOf(signed) == thinkingBody {
 		t.Errorf("a request with signed thinking has the same body as one without the signature: %s", thinkingBody)
 	}
-	result := func(isError bool) poo.Message {
-		return poo.Message{Role: poo.RoleTool, Content: []poo.ContentBlock{{Kind: poo.ContentToolResult, ToolCallID: "call_1", Text: "out", IsError: isError}}}
+	result := func(isError bool) core.Message {
+		return core.Message{Role: core.RoleTool, Content: []core.ContentBlock{{Kind: core.ContentToolResult, ToolCallID: "call_1", Text: "out", IsError: isError}}}
 	}
 	if bodyOf(result(true)) == bodyOf(result(false)) {
 		t.Errorf("a failed tool result has the same body as a successful one: %s", bodyOf(result(false)))
@@ -439,7 +439,7 @@ func TestTheSnapshotDistinguishesTheRequestsItHolds(t *testing.T) {
 func TestATurnWithoutTokenCountsReportsNoUsage(t *testing.T) {
 	counted := func(turn pootest.Turn) bool {
 		tr := pootest.NewTransport(turn)
-		reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+		reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 		if err != nil {
 			t.Fatalf("streaming: %v", err)
 		}
@@ -468,7 +468,7 @@ func TestATurnWithoutTokenCountsReportsNoUsage(t *testing.T) {
 // own Err.
 func TestTheTransportReturnsTheErrorsItWasTold(t *testing.T) {
 	boom := errors.New("boom")
-	req := poo.ChatRequest{Model: "m"}
+	req := core.ChatRequest{Model: "m"}
 
 	tr := pootest.NewTransport(pootest.Turn{Text: "never"})
 	tr.SetError(boom)
@@ -476,7 +476,7 @@ func TestTheTransportReturnsTheErrorsItWasTold(t *testing.T) {
 		t.Errorf("Stream returned %v, want the set error", err)
 	}
 	tr.SetForkTurns(pootest.Turn{Text: "never"})
-	if _, err := tr.Fork(context.Background(), poo.Rendered{}, nil, 1, poo.ForkOptions{}); !errors.Is(err, boom) {
+	if _, err := tr.Fork(context.Background(), core.Rendered{}, nil, 1, core.ForkOptions{}); !errors.Is(err, boom) {
 		t.Errorf("Fork returned %v, want the set error", err)
 	}
 
@@ -495,17 +495,17 @@ func TestTheTransportReturnsTheErrorsItWasTold(t *testing.T) {
 // fork past the last one.
 func TestAnExhaustedForkListIsTyped(t *testing.T) {
 	tr := pootest.NewTransport()
-	if _, err := tr.Fork(context.Background(), poo.Rendered{}, nil, 1, poo.ForkOptions{}); !errors.Is(err, pootest.ErrScriptExhausted) {
+	if _, err := tr.Fork(context.Background(), core.Rendered{}, nil, 1, core.ForkOptions{}); !errors.Is(err, pootest.ErrScriptExhausted) {
 		t.Errorf("an empty fork list returned %v, want ErrScriptExhausted", err)
 	}
 
 	tr.SetForkTurns(pootest.Turn{Text: "one"})
-	reader, err := tr.Fork(context.Background(), poo.Rendered{}, nil, 1, poo.ForkOptions{})
+	reader, err := tr.Fork(context.Background(), core.Rendered{}, nil, 1, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("the first fork failed: %v", err)
 	}
 	reader.Close()
-	if _, err := tr.Fork(context.Background(), poo.Rendered{}, nil, 1, poo.ForkOptions{}); !errors.Is(err, pootest.ErrScriptExhausted) {
+	if _, err := tr.Fork(context.Background(), core.Rendered{}, nil, 1, core.ForkOptions{}); !errors.Is(err, pootest.ErrScriptExhausted) {
 		t.Errorf("a fork past the list returned %v, want ErrScriptExhausted", err)
 	}
 	if got := len(tr.Forks()); got != 3 {
@@ -518,15 +518,15 @@ func TestAnExhaustedForkListIsTyped(t *testing.T) {
 func TestTheForkKeepsACopyOfWhatWasAppended(t *testing.T) {
 	tr := pootest.NewTransport()
 	tr.SetForkTurns(pootest.Turn{Text: "x"})
-	appended := []poo.Message{poo.NewTextMessage(poo.RoleUser, "original")}
-	reader, err := tr.Fork(context.Background(), poo.Rendered{Body: []byte("body")}, appended, 1, poo.ForkOptions{})
+	appended := []core.Message{core.NewTextMessage(core.RoleUser, "original")}
+	reader, err := tr.Fork(context.Background(), core.Rendered{Body: []byte("body")}, appended, 1, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
 	reader.Close()
 
 	appended[0].Content[0].Text = "changed"
-	appended[0] = poo.NewTextMessage(poo.RoleUser, "replaced")
+	appended[0] = core.NewTextMessage(core.RoleUser, "replaced")
 
 	if got := tr.Forks()[0].Appended[0].Text(); got != "original" {
 		t.Errorf("the recorded fork appended %q, want original", got)
@@ -541,7 +541,7 @@ func TestClosedStreamsCounts(t *testing.T) {
 	if n := tr.ClosedStreams(); n != 0 {
 		t.Fatalf("the transport counts %d closed streams before any, want 0", n)
 	}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{})
 	if err != nil {
 		t.Fatalf("streaming: %v", err)
 	}

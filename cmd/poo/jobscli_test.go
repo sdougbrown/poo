@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The one-shot's job behaviour at the command line: the flag that
@@ -91,9 +91,9 @@ func TestNoWaitJobsStopsTheRunningJob(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("the run did not settle after the interrupt")
 	}
-	if got.code != poo.ExitCode(poo.ReasonCancelled) {
+	if got.code != core.ExitCode(core.ReasonCancelled) {
 		t.Errorf("the exit code is %d, want %d; stderr: %s",
-			got.code, poo.ExitCode(poo.ReasonCancelled), got.stderr)
+			got.code, core.ExitCode(core.ReasonCancelled), got.stderr)
 	}
 
 	recs := readLog(t, logPath)
@@ -161,8 +161,8 @@ func TestTheExitCodeIsTheFirstNonZeroAcrossWakes(t *testing.T) {
 		"--log", logPath,
 		"start a job",
 	)
-	if code != poo.ExitCode(poo.ReasonMaxTurns) {
-		t.Fatalf("the exit code is %d, want %d; stderr: %s", code, poo.ExitCode(poo.ReasonMaxTurns), stderr)
+	if code != core.ExitCode(core.ReasonMaxTurns) {
+		t.Fatalf("the exit code is %d, want %d; stderr: %s", code, core.ExitCode(core.ReasonMaxTurns), stderr)
 	}
 	// The answer is the woken run's: the one-shot waits for the jobs
 	// before it picks what to print.
@@ -227,9 +227,9 @@ func TestTheInterruptWithAJobRunningSettlesCancelled(t *testing.T) {
 
 	select {
 	case got := <-done:
-		if got.code != poo.ExitCode(poo.ReasonCancelled) {
+		if got.code != core.ExitCode(core.ReasonCancelled) {
 			t.Errorf("the exit code is %d, want %d; stderr: %s",
-				got.code, poo.ExitCode(poo.ReasonCancelled), got.stderr)
+				got.code, core.ExitCode(core.ReasonCancelled), got.stderr)
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the run did not settle after the interrupt")
@@ -266,8 +266,8 @@ jobs:
 		"--log", logPath,
 		"start a job",
 	)
-	if code != poo.ExitCode(poo.ReasonMaxTurns) {
-		t.Fatalf("the exit code is %d, want %d; stderr: %s", code, poo.ExitCode(poo.ReasonMaxTurns), stderr)
+	if code != core.ExitCode(core.ReasonMaxTurns) {
+		t.Fatalf("the exit code is %d, want %d; stderr: %s", code, core.ExitCode(core.ReasonMaxTurns), stderr)
 	}
 	if !strings.Contains(stderr, "held") {
 		t.Errorf("stderr is %q, want it to name the held results", stderr)

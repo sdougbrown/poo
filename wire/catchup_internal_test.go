@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -21,12 +21,12 @@ type floodTransport struct {
 }
 
 // Stream hands out the deltas.
-func (t *floodTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
-	return &floodReader{left: t.deltas}, poo.Rendered{API: poo.APIChatCompletions}, nil
+func (t *floodTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	return &floodReader{left: t.deltas}, core.Rendered{API: core.APIChatCompletions}, nil
 }
 
 // Fork is not part of what this test drives.
-func (t *floodTransport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
+func (t *floodTransport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
 	return nil, errors.New("the flood transport does not fork")
 }
 
@@ -39,16 +39,16 @@ type floodReader struct {
 }
 
 // Next returns the next piece of the response.
-func (r *floodReader) Next() (poo.StreamItem, error) {
+func (r *floodReader) Next() (core.StreamItem, error) {
 	if r.left > 0 {
 		r.left--
-		return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: "x"}}, nil
+		return core.StreamItem{Kind: "delta", Delta: &core.Delta{Kind: "text", Text: "x"}}, nil
 	}
 	if r.finished {
-		return poo.StreamItem{}, io.EOF
+		return core.StreamItem{}, io.EOF
 	}
 	r.finished = true
-	return poo.StreamItem{Kind: "finish", FinishReason: poo.FinishStop}, nil
+	return core.StreamItem{Kind: "finish", FinishReason: core.FinishStop}, nil
 }
 
 // Close releases the response.
@@ -60,7 +60,7 @@ func (r *floodReader) Close() error { return nil }
 // contiguous sequence numbers and no event is missing.
 func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 	// More deltas than the observer's buffer holds, so the run overruns it.
-	const deltas = poo.DefaultObserverBuffer + 100
+	const deltas = core.DefaultObserverBuffer + 100
 	entry := &session{id: "s1", settled: map[string]protocol.Settled{}, changed: make(chan struct{})}
 	// stall holds every delivery from the moment it is closed, and
 	// release lets the observer finish them. delivered reports each event
@@ -82,12 +82,12 @@ func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 		}
 		return nil
 	}
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  &floodTransport{deltas: deltas},
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
-	}, poo.WithObserver(o))
+	}, core.WithObserver(o))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestASlowWireObserverStillLogsEveryEvent(t *testing.T) {
 		}
 		after = next
 	}
-	if published <= poo.DefaultObserverBuffer {
+	if published <= core.DefaultObserverBuffer {
 		t.Fatalf("the run published %d events, want more than the observer's buffer holds", published)
 	}
 	if len(seqs) != published {

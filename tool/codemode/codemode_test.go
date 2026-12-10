@@ -8,12 +8,12 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/codemode"
-	"github.com/sdougbrown/poo/codemode/quickjs"
-	"github.com/sdougbrown/poo/codemode/starlark"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/codemode"
+	"github.com/sdougbrown/poo/ext/codemode/quickjs"
+	"github.com/sdougbrown/poo/ext/codemode/starlark"
 	"github.com/sdougbrown/poo/internal/caps"
-	"github.com/sdougbrown/poo/prompt"
 	toolcodemode "github.com/sdougbrown/poo/tool/codemode"
 )
 
@@ -35,15 +35,15 @@ func (e *fakeEngine) Run(ctx context.Context, opts codemode.RunOptions) (codemod
 // never uses it.
 type noopNested struct{}
 
-func (noopNested) Call(ctx context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
-	return make([]poo.NestedResult, len(calls)), nil
+func (noopNested) Call(ctx context.Context, calls []core.NestedCall) ([]core.NestedResult, error) {
+	return make([]core.NestedResult, len(calls)), nil
 }
 
 // env builds the environment a call runs in, with the nested seam and
 // the tools the session offers.
-func env(nested poo.NestedCaller, settings poo.ToolSettings, tools ...poo.ToolInfo) poo.ToolEnv {
-	return poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: "/tmp"},
+func env(nested core.NestedCaller, settings core.ToolSettings, tools ...core.ToolInfo) core.ToolEnv {
+	return core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: "/tmp"},
 		Handle:     "r7",
 		Nested:     nested,
 		Tools:      tools,
@@ -52,13 +52,13 @@ func env(nested poo.NestedCaller, settings poo.ToolSettings, tools ...poo.ToolIn
 }
 
 // prepare validates a script for a call.
-func prepare(t *testing.T, script string) poo.Prepared {
+func prepare(t *testing.T, script string) core.Prepared {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{"script": script})
 	if err != nil {
 		t.Fatalf("marshalling the arguments: %v", err)
 	}
-	prepared, err := toolcodemode.New(&fakeEngine{}).Prepare(raw, poo.PrepareEnv{})
+	prepared, err := toolcodemode.New(&fakeEngine{}).Prepare(raw, core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
@@ -75,7 +75,7 @@ func TestTheToolRunsTheScriptOnItsEngine(t *testing.T) {
 		Calls:  3,
 	}}
 	tool := toolcodemode.New(engine)
-	res, err := tool.Call(context.Background(), prepare(t, "print('hi')"), env(noopNested{}, poo.ToolSettings{}, poo.ToolInfo{Name: "read", Class: poo.ClassReadOnly}))
+	res, err := tool.Call(context.Background(), prepare(t, "print('hi')"), env(noopNested{}, core.ToolSettings{}, core.ToolInfo{Name: "read", Class: core.ClassReadOnly}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -100,13 +100,13 @@ func TestTheToolRunsTheScriptOnItsEngine(t *testing.T) {
 
 type feedbackNested struct{}
 
-func (feedbackNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
-	results := make([]poo.NestedResult, len(calls))
+func (feedbackNested) Call(_ context.Context, calls []core.NestedCall) ([]core.NestedResult, error) {
+	results := make([]core.NestedResult, len(calls))
 	for i, call := range calls {
-		results[i] = map[string]poo.NestedResult{
-			"read": {Handle: "r8", Tool: "read", Outcome: poo.OutcomeOK, Text: "unprinted success"},
-			"edit": {Handle: "r9", Tool: "edit", Outcome: poo.OutcomeDenied, Text: "unprinted denial"},
-			"bash": {Handle: "r10", Tool: "bash", Outcome: poo.OutcomeOK, Text: "unprinted command output", Structured: json.RawMessage(`{"returncode":7,"timed_out":false,"output":"body"}`)},
+		results[i] = map[string]core.NestedResult{
+			"read": {Handle: "r8", Tool: "read", Outcome: core.OutcomeOK, Text: "unprinted success"},
+			"edit": {Handle: "r9", Tool: "edit", Outcome: core.OutcomeDenied, Text: "unprinted denial"},
+			"bash": {Handle: "r10", Tool: "bash", Outcome: core.OutcomeOK, Text: "unprinted command output", Structured: json.RawMessage(`{"returncode":7,"timed_out":false,"output":"body"}`)},
 		}[call.Tool]
 	}
 	return results, nil
@@ -114,18 +114,18 @@ func (feedbackNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.Nes
 
 type signaledNested struct{}
 
-func (signaledNested) Call(_ context.Context, calls []poo.NestedCall) ([]poo.NestedResult, error) {
+func (signaledNested) Call(_ context.Context, calls []core.NestedCall) ([]core.NestedResult, error) {
 	payload, _ := json.Marshal(map[string]any{"returncode": nil, "timed_out": false, "output": "", "signal": strings.Repeat("oversized signal\n", 1000)})
-	results := make([]poo.NestedResult, len(calls))
+	results := make([]core.NestedResult, len(calls))
 	for i := range results {
-		results[i] = poo.NestedResult{Handle: fmt.Sprintf("r%d", i), Tool: "bash", Outcome: poo.OutcomeError, IsError: true, Structured: payload}
+		results[i] = core.NestedResult{Handle: fmt.Sprintf("r%d", i), Tool: "bash", Outcome: core.OutcomeError, IsError: true, Structured: payload}
 	}
 	return results, nil
 }
 
 func TestFailureSummaryKeepsOnlyBoundedDiagnostics(t *testing.T) {
 	script := `await Promise.all(Array.from({length: 7}, () => tools.bash({}))); text("kept output");`
-	res, err := toolcodemode.New(quickjs.New()).Call(t.Context(), prepare(t, script), env(signaledNested{}, poo.ToolSettings{ObservationCapChars: 500}, poo.ToolInfo{Name: "bash"}))
+	res, err := toolcodemode.New(quickjs.New()).Call(t.Context(), prepare(t, script), env(signaledNested{}, core.ToolSettings{ObservationCapChars: 500}, core.ToolInfo{Name: "bash"}))
 	if err != nil || res.IsError || !strings.Contains(res.Text, "7 nested calls failed") || !strings.Contains(res.Text, "+2 more") || !strings.Contains(res.Text, "kept output") {
 		t.Fatalf("unexpected summary: %+v, %v", res, err)
 	}
@@ -144,8 +144,8 @@ func TestNestedFailuresAreVisibleWithoutPrintingTheirOutput(t *testing.T) {
 		{"starlark", starlark.New(), `exit([r["ok"] for r in gather([("read", {}), ("edit", {}), ("bash", {})])])`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			res, err := toolcodemode.New(tc.engine).Call(t.Context(), prepare(t, tc.script), env(feedbackNested{}, poo.ToolSettings{},
-				poo.ToolInfo{Name: "read"}, poo.ToolInfo{Name: "edit"}, poo.ToolInfo{Name: "bash"}))
+			res, err := toolcodemode.New(tc.engine).Call(t.Context(), prepare(t, tc.script), env(feedbackNested{}, core.ToolSettings{},
+				core.ToolInfo{Name: "read"}, core.ToolInfo{Name: "edit"}, core.ToolInfo{Name: "bash"}))
 			if err != nil || res.IsError {
 				t.Fatalf("a nested failure should not fail the script: %+v, %v", res, err)
 			}
@@ -167,7 +167,7 @@ func TestTheToolLimitsComeFromTheSettings(t *testing.T) {
 	engine := &fakeEngine{}
 	tool := toolcodemode.New(engine)
 	prepared := prepare(t, "x=1")
-	settings := poo.ToolSettings{CodemodeTimeoutS: 30, CodemodeScriptMaxBytes: 1000, CodemodeOutputCapChars: 500, CodemodeExecSteps: 999}
+	settings := core.ToolSettings{CodemodeTimeoutS: 30, CodemodeScriptMaxBytes: 1000, CodemodeOutputCapChars: 500, CodemodeExecSteps: 999}
 	if _, err := tool.Call(context.Background(), prepared, env(noopNested{}, settings)); err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestTheToolLimitsComeFromTheSettings(t *testing.T) {
 // at, not a failure that ends the run.
 func TestTheToolWithoutTheSeamIsARecoverableError(t *testing.T) {
 	tool := toolcodemode.New(&fakeEngine{})
-	res, err := tool.Call(context.Background(), prepare(t, "x=1"), poo.ToolEnv{Handle: "r7"})
+	res, err := tool.Call(context.Background(), prepare(t, "x=1"), core.ToolEnv{Handle: "r7"})
 	if err != nil {
 		t.Fatalf("the call failed: %v", err)
 	}
@@ -213,7 +213,7 @@ func TestTheToolKeepsWhatAFailedScriptDid(t *testing.T) {
 		err:    context.DeadlineExceeded,
 	}
 	tool := toolcodemode.New(engine)
-	res, err := tool.Call(context.Background(), prepare(t, "while True:\n    pass"), env(noopNested{}, poo.ToolSettings{}))
+	res, err := tool.Call(context.Background(), prepare(t, "while True:\n    pass"), env(noopNested{}, core.ToolSettings{}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestTheToolKeepsWhatAFailedScriptDid(t *testing.T) {
 func TestTheToolReportsACutOutput(t *testing.T) {
 	engine := &fakeEngine{result: codemode.RunResult{Output: []string{"first", "half a line"}, Truncated: true}}
 	tool := toolcodemode.New(engine)
-	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, poo.ToolSettings{}))
+	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, core.ToolSettings{}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestTheToolReportsACutOutput(t *testing.T) {
 	}
 
 	engine.result = codemode.RunResult{Output: []string{"first", "second"}}
-	res, err = tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, poo.ToolSettings{}))
+	res, err = tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, core.ToolSettings{}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestTheToolReportsACutOutput(t *testing.T) {
 func TestTheToolCapsItsOutput(t *testing.T) {
 	engine := &fakeEngine{result: codemode.RunResult{Output: []string{strings.Repeat("日本語", 100)}}}
 	tool := toolcodemode.New(engine)
-	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, poo.ToolSettings{ObservationCapChars: 100}))
+	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, core.ToolSettings{ObservationCapChars: 100}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -288,7 +288,7 @@ func TestTheToolCountsItsCapInCharacters(t *testing.T) {
 	printed := strings.Repeat("日本語", 10)
 	engine := &fakeEngine{result: codemode.RunResult{Output: []string{printed}}}
 	tool := toolcodemode.New(engine)
-	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, poo.ToolSettings{ObservationCapChars: 60}))
+	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, core.ToolSettings{ObservationCapChars: 60}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -306,7 +306,7 @@ func TestTheToolCountsItsCapInCharacters(t *testing.T) {
 func TestTheToolCapsItsOutputWithoutASetting(t *testing.T) {
 	engine := &fakeEngine{result: codemode.RunResult{Output: []string{strings.Repeat("x", 2*caps.ObservationMax)}}}
 	tool := toolcodemode.New(engine)
-	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, poo.ToolSettings{}))
+	res, err := tool.Call(context.Background(), prepare(t, "print('x')"), env(noopNested{}, core.ToolSettings{}))
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -322,10 +322,10 @@ func TestTheToolCapsItsOutputWithoutASetting(t *testing.T) {
 // script is refused before anything runs.
 func TestTheToolValidatesItsArguments(t *testing.T) {
 	tool := toolcodemode.New(&fakeEngine{})
-	if _, err := tool.Prepare(json.RawMessage(`{}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{}`), core.PrepareEnv{}); err == nil {
 		t.Error("an empty script prepared")
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"script": 42}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"script": 42}`), core.PrepareEnv{}); err == nil {
 		t.Error("a non-string script prepared")
 	}
 }

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/safety/hook"
 )
 
 // importHooksFiles reads the files the settings name as holding hook

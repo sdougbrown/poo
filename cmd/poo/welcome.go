@@ -11,9 +11,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/profile"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -127,7 +127,7 @@ func welcomeModel(settings *config.Settings, stderr io.Writer, in *bufio.Scanner
 	models := []string{}
 	cat := catalog.New(options)
 	for _, info := range cat.List() {
-		if info.HasOp(poo.OpChat) {
+		if info.HasOp(core.OpChat) {
 			models = append(models, info.Name)
 		}
 	}

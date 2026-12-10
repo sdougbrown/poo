@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Recording is a store that keeps the records it writes.
@@ -21,11 +21,11 @@ type Recording struct {
 	// mu guards the records.
 	mu sync.Mutex
 	// records are the records that were written, in order.
-	records []poo.Record
+	records []core.Record
 }
 
 // Append writes a record and keeps it.
-func (r *Recording) Append(ctx context.Context, rec poo.Record) error {
+func (r *Recording) Append(ctx context.Context, rec core.Record) error {
 	if r.Store != nil {
 		// The buffer is a copy of what the store accepted: a record the
 		// write refused is in neither.
@@ -46,13 +46,13 @@ func (r *Recording) Append(ctx context.Context, rec poo.Record) error {
 // the read: a session restored from an earlier one reads what the
 // store retained, not just what this process wrote. Without a readable
 // store, the memory is what there is.
-func (r *Recording) ReadRecords(ctx context.Context) ([]poo.Record, error) {
-	if reader, ok := r.Store.(poo.RecordReader); ok {
+func (r *Recording) ReadRecords(ctx context.Context) ([]core.Record, error) {
+	if reader, ok := r.Store.(core.RecordReader); ok {
 		return reader.ReadRecords(ctx)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]poo.Record, len(r.records))
+	out := make([]core.Record, len(r.records))
 	copy(out, r.records)
 	return out, nil
 }
@@ -61,18 +61,18 @@ func (r *Recording) ReadRecords(ctx context.Context) ([]poo.Record, error) {
 //
 // The copy is the caller's: a consumer that changes it does not change
 // what the store holds.
-func (r *Recording) Records() []poo.Record {
+func (r *Recording) Records() []core.Record {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]poo.Record(nil), r.records...)
+	return append([]core.Record(nil), r.records...)
 }
 
 // RecordsWith returns the records of a loaded session: the ones that
 // were read, and the ones that were written since.
-func (r *Recording) RecordsWith(loaded []poo.Record) []poo.Record {
+func (r *Recording) RecordsWith(loaded []core.Record) []core.Record {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]poo.Record, 0, len(loaded)+len(r.records))
+	out := make([]core.Record, 0, len(loaded)+len(r.records))
 	out = append(out, loaded...)
 	out = append(out, r.records...)
 	return out
@@ -86,7 +86,7 @@ func (r *Recording) RecordsWith(loaded []poo.Record) []poo.Record {
 // pass-through, the wire's sessions would keep running after their lease
 // was taken over, and only a refused write would stop them.
 func (r *Recording) LeaseLost() <-chan struct{} {
-	if watcher, ok := r.Store.(poo.LeaseLostWatch); ok {
+	if watcher, ok := r.Store.(core.LeaseLostWatch); ok {
 		return watcher.LeaseLost()
 	}
 	return nil

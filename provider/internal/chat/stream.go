@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
@@ -101,7 +101,7 @@ type Reader struct {
 	// a stream that the transport's timeout ended is a network failure.
 	parent context.Context
 	// pending holds events the reader has decoded but not yet returned.
-	pending []poo.StreamItem
+	pending []core.StreamItem
 	// done reports that the stream is finished.
 	done bool
 	// err holds the failure that ended the stream.
@@ -112,7 +112,7 @@ type Reader struct {
 	usageSent bool
 	// usage holds the usage report, so a stream that fails before its
 	// usage chunk arrives can still report what it knows.
-	usage *poo.UsageReport
+	usage *core.UsageReport
 	// sawToolCall reports that the response carried a tool call.
 	sawToolCall bool
 	// deferParsed reports that the calls the model writes as text wait
@@ -120,7 +120,7 @@ type Reader struct {
 	deferParsed bool
 	// deferred holds the calls the model wrote as text, waiting to see
 	// whether the response carries a native call.
-	deferred []poo.StreamItem
+	deferred []core.StreamItem
 	// dropReasoning reports that the server's reasoning is not the model's
 	// thinking and is left out of the answer.
 	dropReasoning bool
@@ -151,7 +151,7 @@ func (r *Reader) init() {
 }
 
 // Next returns the next event.
-func (r *Reader) Next() (poo.StreamItem, error) {
+func (r *Reader) Next() (core.StreamItem, error) {
 	r.init()
 
 	if len(r.pending) > 0 {
@@ -161,9 +161,9 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	}
 	if r.done {
 		if r.err != nil {
-			return poo.StreamItem{}, r.err
+			return core.StreamItem{}, r.err
 		}
-		return poo.StreamItem{}, io.EOF
+		return core.StreamItem{}, io.EOF
 	}
 
 	for {
@@ -222,7 +222,7 @@ func (r *Reader) dispatch(payload []byte) error {
 // The parser is flushed, so a text-mode tool call that arrived without a
 // trailing newline is not lost, and the usage report is produced, so every
 // request has one.
-func (r *Reader) close() (poo.StreamItem, error) {
+func (r *Reader) close() (core.StreamItem, error) {
 	// The calls the model wrote as text wait for a native call that
 	// would win over them. The endpoint sent one, so the calls the
 	// model wrote are not the ones it made.
@@ -239,17 +239,17 @@ func (r *Reader) close() (poo.StreamItem, error) {
 		return ev, nil
 	}
 	if r.err != nil {
-		return poo.StreamItem{}, r.err
+		return core.StreamItem{}, r.err
 	}
-	return poo.StreamItem{}, io.EOF
+	return core.StreamItem{}, io.EOF
 }
 
 // withoutToolCalls drops the tool call events from a list of events.
 //
 // The endpoint sent a call of its own, so a call the model wrote as
 // text is not one the model made.
-func withoutToolCalls(events []poo.StreamItem) []poo.StreamItem {
-	out := make([]poo.StreamItem, 0, len(events))
+func withoutToolCalls(events []core.StreamItem) []core.StreamItem {
+	out := make([]core.StreamItem, 0, len(events))
 	for _, ev := range events {
 		if ev.Kind == "tool_call" {
 			continue
@@ -264,21 +264,21 @@ func withoutToolCalls(events []poo.StreamItem) []poo.StreamItem {
 // The usage report follows the failure, so a consumer sees the request's
 // accounting even when the stream broke. The failure itself is returned by the
 // next call.
-func (r *Reader) fail(err error) (poo.StreamItem, error) {
+func (r *Reader) fail(err error) (core.StreamItem, error) {
 	r.done = true
 	r.err = err
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
 		return ev, nil
 	}
-	return poo.StreamItem{}, err
+	return core.StreamItem{}, err
 }
 
 // ReportUsage returns the usage report the reader holds.
 //
 // A stream that failed before its usage chunk arrived still produced
 // tokens, so the reader reports what it knows.
-func (r *Reader) ReportUsage() *poo.UsageReport {
+func (r *Reader) ReportUsage() *core.UsageReport {
 	return r.usage
 }
 
@@ -292,12 +292,12 @@ func (r *Reader) providerError(body *support.ErrorBody) error {
 	if message == "" {
 		message = "the endpoint returned an error"
 	}
-	return support.NewProviderError(0, code, body.Type, message, poo.ProviderKindServer)
+	return support.NewProviderError(0, code, body.Type, message, core.ProviderKindServer)
 }
 
 // events turns one chunk into the events it carries.
-func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
-	var out []poo.StreamItem
+func (r *Reader) events(chunk streamChunk) ([]core.StreamItem, error) {
+	var out []core.StreamItem
 
 	for _, choice := range chunk.Choices {
 		delta := choice.Delta
@@ -312,15 +312,15 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 		if !r.dropReasoning {
 			if thinking := delta.ReasoningContent; thinking != "" {
 				r.ttft.Mark()
-				out = append(out, poo.StreamItem{
+				out = append(out, core.StreamItem{
 					Kind:  "delta",
-					Delta: &poo.Delta{Kind: "thinking", Text: thinking},
+					Delta: &core.Delta{Kind: "thinking", Text: thinking},
 				})
 			} else if thinking := delta.Reasoning; thinking != "" {
 				r.ttft.Mark()
-				out = append(out, poo.StreamItem{
+				out = append(out, core.StreamItem{
 					Kind:  "delta",
-					Delta: &poo.Delta{Kind: "thinking", Text: thinking},
+					Delta: &core.Delta{Kind: "thinking", Text: thinking},
 				})
 			}
 		}
@@ -351,22 +351,22 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 			// text, so the parsed ones are dropped.
 			r.deferred = nil
 			complete := support.IsCompleteJSON(tc.Function.Arguments)
-			out = append(out, poo.StreamItem{
+			out = append(out, core.StreamItem{
 				Kind: "tool_call",
-				ToolCall: &poo.ToolCallDelta{
+				ToolCall: &core.ToolCallDelta{
 					Index:     tc.Index,
 					ID:        tc.ID,
 					Name:      tc.Function.Name,
 					Arguments: []byte(tc.Function.Arguments),
 					Complete:  complete,
 					// The endpoint sent the call in its own field.
-					Origin: poo.CallOriginWire,
+					Origin: core.CallOriginWire,
 				},
 			})
 		}
 
 		if choice.FinishReason != "" {
-			out = append(out, poo.StreamItem{
+			out = append(out, core.StreamItem{
 				Kind:         "finish",
 				FinishReason: finishReason(choice.FinishReason),
 			})
@@ -374,7 +374,7 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 	}
 
 	if chunk.Usage != nil {
-		u := &poo.UsageReport{
+		u := &core.UsageReport{
 			InputTokens:  chunk.Usage.PromptTokens,
 			OutputTokens: chunk.Usage.CompletionTokens,
 			TTFTMS:       r.ttft.MS(),
@@ -390,7 +390,7 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 		}
 		r.usage = u
 		r.usageSent = true
-		out = append(out, poo.StreamItem{Kind: "usage", Usage: u})
+		out = append(out, core.StreamItem{Kind: "usage", Usage: u})
 	}
 
 	return out, nil
@@ -401,11 +401,11 @@ func (r *Reader) events(chunk streamChunk) ([]poo.StreamItem, error) {
 // A content filter is the endpoint's refusal: the reply is withheld, so the
 // run must not read the partial text as an answer. Every other reason keeps
 // the endpoint's own word.
-func finishReason(reason string) poo.FinishReason {
+func finishReason(reason string) core.FinishReason {
 	if reason == "content_filter" {
-		return poo.FinishRefusal
+		return core.FinishRefusal
 	}
-	return poo.FinishReason(reason)
+	return core.FinishReason(reason)
 }
 
 // appendUsage adds the usage report to a list of events.
@@ -413,12 +413,12 @@ func finishReason(reason string) poo.FinishReason {
 // Every request gets one, so a consumer can see the time to the first
 // token even when the endpoint reports no token counts. A request whose
 // endpoint reported its own usage already has one.
-func (r *Reader) appendUsage(evs []poo.StreamItem) []poo.StreamItem {
+func (r *Reader) appendUsage(evs []core.StreamItem) []core.StreamItem {
 	if r.usageSent {
 		return evs
 	}
 	r.ensureUsage()
-	return append(evs, poo.StreamItem{Kind: "usage", Usage: r.usage})
+	return append(evs, core.StreamItem{Kind: "usage", Usage: r.usage})
 }
 
 // ensureUsage builds the usage report a request gets when the endpoint
@@ -427,7 +427,7 @@ func (r *Reader) ensureUsage() {
 	if r.usage != nil {
 		return
 	}
-	r.usage = &poo.UsageReport{TTFTMS: r.ttft.MS()}
+	r.usage = &core.UsageReport{TTFTMS: r.ttft.MS()}
 	r.usageSent = true
 }
 

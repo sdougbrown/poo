@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -113,34 +113,34 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 		answer.Probabilities = map[string]float64{"false": no, "true": 1 - no}
 		return []decide.Answer{answer}, nil
 	})
-	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, model))
+	sess, err := core.New(runtime.Options, core.WithDecider(core.ModelInfo{}, model))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = sess.Close() })
 	waitUntil(t, "the relevant message to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="inbox">required check failed</feed>`, poo.FeedOrigin("inbox"))
+		return theModelRead(transport, `<feed name="inbox">required check failed</feed>`, core.FeedOrigin("inbox"))
 	})
 	// The slow decision is still running at that point; its message must
 	// arrive after the filter's own budget ends the call.
 	waitUntil(t, "the message the decider hung on to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="inbox">slow</feed>`, poo.FeedOrigin("inbox"))
+		return theModelRead(transport, `<feed name="inbox">slow</feed>`, core.FeedOrigin("inbox"))
 	})
 	// The oversized message is delivered unasked: the decider is never
 	// given a message past the byte cap, so a confident no cannot drop it.
 	oversized := strings.Repeat("x", 8300)
 	waitUntil(t, "the oversized message to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="inbox">`+oversized+`</feed>`, poo.FeedOrigin("inbox"))
+		return theModelRead(transport, `<feed name="inbox">`+oversized+`</feed>`, core.FeedOrigin("inbox"))
 	})
 	var queued []string
 	var decisions int
 	for _, rec := range sink.Records() {
 		switch rec := rec.(type) {
-		case *poo.InputQueuedRecord:
-			if rec.Mode == poo.InputModeFeed {
+		case *core.InputQueuedRecord:
+			if rec.Mode == core.InputModeFeed {
 				queued = append(queued, rec.Text)
 			}
-		case *poo.DecisionRecord:
+		case *core.DecisionRecord:
 			decisions++
 		}
 	}
@@ -207,7 +207,7 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 	}
 	// The session's model reads images, so the feed's picture is one the
 	// admission takes.
-	runtime.Options.Model.Inputs = []poo.Modality{poo.ModalityText, poo.ModalityImage}
+	runtime.Options.Model.Inputs = []core.Modality{core.ModalityText, core.ModalityImage}
 	transport := pootest.NewTransport(pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"})
 	sink := pootest.NewSink()
 	runtime.Options.Transport = transport
@@ -233,7 +233,7 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"false": no, "true": 1 - no}}
 		return []decide.Answer{answer}, nil
 	})
-	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, model))
+	sess, err := core.New(runtime.Options, core.WithDecider(core.ModelInfo{}, model))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,15 +243,15 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 	// until every one of them is in the records before any snapshot is
 	// taken.
 	waitUntil(t, "the image messages to reach the chat model and both decisions to land", func() bool {
-		return theModelRead(transport, `<feed name="inbox">the look</feed>`, poo.FeedOrigin("inbox")) &&
-			theModelRead(transport, `<feed name="inbox"></feed>`, poo.FeedOrigin("inbox")) &&
+		return theModelRead(transport, `<feed name="inbox">the look</feed>`, core.FeedOrigin("inbox")) &&
+			theModelRead(transport, `<feed name="inbox"></feed>`, core.FeedOrigin("inbox")) &&
 			decisionCount(sink) == 2
 	})
 	var queued []string
 	for _, rec := range sink.Records() {
 		switch rec := rec.(type) {
-		case *poo.InputQueuedRecord:
-			if rec.Mode == poo.InputModeFeed {
+		case *core.InputQueuedRecord:
+			if rec.Mode == core.InputModeFeed {
 				queued = append(queued, rec.Text)
 			}
 			if len(rec.Attachments) != 1 || rec.Attachments[0].MediaType != "image/png" {
@@ -276,7 +276,7 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 func decisionCount(sink *pootest.Sink) int {
 	n := 0
 	for _, rec := range sink.Records() {
-		if _, ok := rec.(*poo.DecisionRecord); ok {
+		if _, ok := rec.(*core.DecisionRecord); ok {
 			n++
 		}
 	}
@@ -344,7 +344,7 @@ func TestAFeedFilterWithoutADeciderWarnsOnceAndDelivers(t *testing.T) {
 	runtime.Options.Sink = sink
 	capture := &warnCapture{}
 	runtime.Options.Logger = slog.New(capture)
-	sess, err := poo.New(runtime.Options)
+	sess, err := core.New(runtime.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,10 +352,10 @@ func TestAFeedFilterWithoutADeciderWarnsOnceAndDelivers(t *testing.T) {
 
 	// Both messages deliver: with no decider the filter fails open.
 	waitUntil(t, "the first message to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="chat" from="alice">the first message</feed>`, poo.FeedOrigin("chat"))
+		return theModelRead(transport, `<feed name="chat" from="alice">the first message</feed>`, core.FeedOrigin("chat"))
 	})
 	waitUntil(t, "the second message to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="chat">the second message</feed>`, poo.FeedOrigin("chat"))
+		return theModelRead(transport, `<feed name="chat">the second message</feed>`, core.FeedOrigin("chat"))
 	})
 	// The missing decider is named once on the feed's log, not per message.
 	waitUntil(t, "the missing decider to be named", func() bool {
@@ -377,7 +377,7 @@ func TestAFeedFilterWithoutADeciderWarnsOnceAndDelivers(t *testing.T) {
 // change both packages see.
 func feedScript(t *testing.T, name string) string {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("..", "feed", "testdata", "bin", name))
+	path, err := filepath.Abs(filepath.Join("..", "ext", "feed", "testdata", "bin", name))
 	if err != nil {
 		t.Fatalf("resolving the fixture feed %q: %v", name, err)
 	}
@@ -428,7 +428,7 @@ func waitUntil(t *testing.T, what string, cond func() bool) {
 
 // theModelRead reports whether the model's requests carry a message with
 // this text and origin.
-func theModelRead(tr *pootest.Transport, text string, origin poo.Origin) bool {
+func theModelRead(tr *pootest.Transport, text string, origin core.Origin) bool {
 	for _, request := range tr.Requests() {
 		for _, message := range request.Messages {
 			if message.Origin != origin || len(message.Content) == 0 {
@@ -458,15 +458,15 @@ func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "the answer"}, pootest.Turn{Text: "the answer"})
 	runtime.Options.Transport = transport
 
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-04T12:00:00Z",
 			WorkingDir: workDir,
 
 			Profile: "code",
-			Tools:   runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:   runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -478,7 +478,7 @@ func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 	// The feed's first message wakes an idle run, and the model reads it
 	// as the feed's input.
 	waitUntil(t, "the feed's message in the model's view", func() bool {
-		return theModelRead(transport, `<feed name="chat" from="alice">the first message</feed>`, poo.FeedOrigin("chat"))
+		return theModelRead(transport, `<feed name="chat" from="alice">the first message</feed>`, core.FeedOrigin("chat"))
 	})
 
 	// The feed is a job-shaped entry, under its origin and the feed tool.
@@ -488,8 +488,8 @@ func TestASessionRunsTheFeedItsSettingsName(t *testing.T) {
 			continue
 		}
 		listed = true
-		if job.Tool != poo.FeedToolName {
-			t.Errorf("the feed is listed as the tool %q, want %q", job.Tool, poo.FeedToolName)
+		if job.Tool != core.FeedToolName {
+			t.Errorf("the feed is listed as the tool %q, want %q", job.Tool, core.FeedToolName)
 		}
 	}
 	if !listed {
@@ -525,15 +525,15 @@ func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "the answer"}, pootest.Turn{Text: "the answer"})
 	runtime.Options.Transport = transport
 
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-04T12:00:00Z",
 			WorkingDir: sessionDir,
 
 			Profile: "code",
-			Tools:   runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:   runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -543,7 +543,7 @@ func TestASessionRunsItsFeedInItsOwnDirectory(t *testing.T) {
 	defer sess.Close()
 
 	waitUntil(t, "the feed's message in the model's view", func() bool {
-		return theModelRead(transport, `<feed name="here">`+want+`</feed>`, poo.FeedOrigin("here"))
+		return theModelRead(transport, `<feed name="here">`+want+`</feed>`, core.FeedOrigin("here"))
 	})
 }
 
@@ -563,15 +563,15 @@ func TestTwoSessionsResolveTheirOwnSessionID(t *testing.T) {
 	runtime.Options.Transport = transport
 
 	for _, id := range []string{"s1", "s2"} {
-		created := &poo.SessionCreatedRecord{
-			RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+		created := &core.SessionCreatedRecord{
+			RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 				SessionID:  id,
 				Mode:       "logged",
 				CreatedAt:  "2026-11-04T12:00:00Z",
 				WorkingDir: t.TempDir(),
 
 				Profile: "code",
-				Tools:   runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+				Tools:   runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 				ContextLimit: 32768},
 		}
 		sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -579,7 +579,7 @@ func TestTwoSessionsResolveTheirOwnSessionID(t *testing.T) {
 			t.Fatalf("creating the session %q: %v", id, err)
 		}
 		waitUntil(t, "the feed's message carrying "+id, func() bool {
-			return theModelRead(transport, `<feed name="sid">`+id+"</feed>", poo.FeedOrigin("sid"))
+			return theModelRead(transport, `<feed name="sid">`+id+"</feed>", core.FeedOrigin("sid"))
 		})
 		sess.Close()
 	}
@@ -599,15 +599,15 @@ func TestARestoredSessionResolvesTheSameSessionID(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "the answer"}, pootest.Turn{Text: "the answer"})
 	runtime.Options.Transport = transport
 
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-04T12:00:00Z",
 			WorkingDir: t.TempDir(),
 
 			Profile: "code",
-			Tools:   runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:   runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -615,7 +615,7 @@ func TestARestoredSessionResolvesTheSameSessionID(t *testing.T) {
 		t.Fatalf("creating the session: %v", err)
 	}
 	waitUntil(t, "the feed's message", func() bool {
-		return theModelRead(transport, `<feed name="sid">s1</feed>`, poo.FeedOrigin("sid"))
+		return theModelRead(transport, `<feed name="sid">s1</feed>`, core.FeedOrigin("sid"))
 	})
 	if err := sess.Close(); err != nil {
 		t.Fatalf("closing the session: %v", err)
@@ -635,13 +635,13 @@ func TestARestoredSessionResolvesTheSameSessionID(t *testing.T) {
 	restoredTransport := pootest.NewTransport(pootest.Turn{Text: "the answer"}, pootest.Turn{Text: "the answer"})
 	restoredOptions := runtime.Options
 	restoredOptions.Transport = restoredTransport
-	restored, _, err := poo.Restore(restoredOptions, loaded.Records)
+	restored, _, err := core.Restore(restoredOptions, loaded.Records)
 	if err != nil {
 		t.Fatalf("restoring the session: %v", err)
 	}
 	defer restored.Close()
 	waitUntil(t, "the restored feed's message", func() bool {
-		return theModelRead(restoredTransport, `<feed name="sid">s1</feed>`, poo.FeedOrigin("sid"))
+		return theModelRead(restoredTransport, `<feed name="sid">s1</feed>`, core.FeedOrigin("sid"))
 	})
 }
 
@@ -666,8 +666,8 @@ func TestTheSettingsExecutorRunsTheFeedCommand(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	err = feeds[0].Run(ctx, poo.FeedIO{
-		Emit: func(string, string, *poo.FeedImage, json.RawMessage) error {
+	err = feeds[0].Run(ctx, core.FeedIO{
+		Emit: func(string, string, *core.FeedImage, json.RawMessage) error {
 			cancel()
 			return nil
 		},
@@ -759,8 +759,8 @@ func TestAFeedCannotReachAScrubbedVariable(t *testing.T) {
 	}
 
 	emitted := 0
-	err = feeds[0].Run(context.Background(), poo.FeedIO{
-		Emit: func(string, string, *poo.FeedImage, json.RawMessage) error {
+	err = feeds[0].Run(context.Background(), core.FeedIO{
+		Emit: func(string, string, *core.FeedImage, json.RawMessage) error {
 			emitted++
 			return nil
 		},
@@ -828,8 +828,8 @@ func TestAFeedReachesADeclaredCredential(t *testing.T) {
 	var emitted []string
 	// The fixture prints once and exits, so the runner's own supervision of a
 	// finished command is not what this test is about.
-	err = feeds[0].Run(ctx, poo.FeedIO{
-		Emit: func(_, text string, _ *poo.FeedImage, _ json.RawMessage) error {
+	err = feeds[0].Run(ctx, core.FeedIO{
+		Emit: func(_, text string, _ *core.FeedImage, _ json.RawMessage) error {
 			emitted = append(emitted, text)
 			return nil
 		},

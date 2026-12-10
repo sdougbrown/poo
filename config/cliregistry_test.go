@@ -12,13 +12,13 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/base"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/base"
-	"github.com/sdougbrown/poo/profile/code"
-	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -161,10 +161,10 @@ func TestARegistryReachesTheSessionAndItsPrompt(t *testing.T) {
 		if spec.Description != "The "+name+" command" {
 			t.Errorf("the %q tool describes itself as %q", name, spec.Description)
 		}
-		if spec.Class != poo.ClassSideEffecting {
+		if spec.Class != core.ClassSideEffecting {
 			t.Errorf("the %q tool is %q, want side-effecting", name, spec.Class)
 		}
-		if spec.Background != poo.BackgroundAllowed {
+		if spec.Background != core.BackgroundAllowed {
 			t.Errorf("the %q tool may run in the background: %q", name, spec.Background)
 		}
 	}
@@ -189,7 +189,7 @@ func TestARegistryReachesTheSessionAndItsPrompt(t *testing.T) {
 		}
 	}
 
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	for _, unwanted := range []string{"Registered tools:", "deploy: The deploy command"} {
 		if strings.Contains(text, unwanted) {
 			t.Errorf("the prompt carries %q, and the model reads the tools themselves: %q", unwanted, text)
@@ -222,10 +222,10 @@ func TestAnEntrysBackgroundModeReachesTheSession(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 
-	for name, want := range map[string]poo.Background{
-		"watch-child": poo.BackgroundAlways,
-		"stamp-file":  poo.BackgroundNever,
-		"list-dir":    poo.BackgroundAllowed,
+	for name, want := range map[string]core.Background{
+		"watch-child": core.BackgroundAlways,
+		"stamp-file":  core.BackgroundNever,
+		"list-dir":    core.BackgroundAllowed,
 	} {
 		tool := runtime.Options.Tools[name]
 		if tool == nil {
@@ -261,7 +261,7 @@ func TestALargeRegistryIsSearchedInsteadOfListed(t *testing.T) {
 	if runtime.Options.Decider == nil {
 		t.Error("the session has no decision model to search with")
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "find_tool") {
 		t.Errorf("the prompt does not name the search: %q", text)
 	}
@@ -314,7 +314,7 @@ func TestASearchNeedsTheSessionsDecider(t *testing.T) {
 	if hasTool(runtime.Options.ToolOrder, "find_tool") {
 		t.Errorf("the session offers find_tool without a decider to ask: %v", runtime.Options.ToolOrder)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "entry-000:") {
 		t.Error("the prompt does not list the catalog the session can call")
 	}
@@ -327,7 +327,7 @@ func TestASearchNeedsTheSessionsDecider(t *testing.T) {
 	if tool == nil {
 		t.Fatal("the session has no call_cli tool")
 	}
-	_, err = tool.Prepare(json.RawMessage(`{"command":"nope"}`), poo.PrepareEnv{})
+	_, err = tool.Prepare(json.RawMessage(`{"command":"nope"}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("an unknown name prepared a call")
 	}
@@ -380,7 +380,7 @@ func TestAReadOnlyProfileStaysReadOnly(t *testing.T) {
 	}
 	// A session that cannot call a registered tool says nothing about the
 	// catalog.
-	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "deploy: The deploy command") {
+	if text := core.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "deploy: The deploy command") {
 		t.Errorf("the prompt lists a catalog the session cannot call: %q", text)
 	}
 }
@@ -406,15 +406,15 @@ func TestAResumedSessionKeepsOneCatalog(t *testing.T) {
 	defer runtime.Store.Close()
 	runtime.Options.Transport = pootest.NewTransport(pootest.Turn{Text: "done"})
 
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-10-22T12:00:00Z",
 			WorkingDir: runtime.Options.WorkingDir,
 
 			Profile: "code",
-			Tools:   runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:   runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	session, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -455,7 +455,7 @@ func TestTheOperatorsCatalogSectionWins(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "the operator's own catalog") {
 		t.Error("the prompt does not carry the operator's catalog section")
 	}
@@ -501,7 +501,7 @@ func TestTheFindThresholdIsThirtyEntries(t *testing.T) {
 			}
 			// Neither shape lists the entries in the prompt: the elevated one
 			// reads them from the tool list, and the searched one asks for them.
-			text := poo.PromptBuilder(runtime.Options).Render()
+			text := core.PromptBuilder(runtime.Options).Render()
 			if strings.Contains(text, "entry-000:") {
 				t.Errorf("the prompt lists the catalog: %q", text)
 			}
@@ -703,12 +703,12 @@ func TestAPromptDirectoriesCatalogFollowsTheSession(t *testing.T) {
 	}
 
 	code := buildPrompt(registrySettings(dir), false)
-	if text := poo.PromptBuilder(code.Options).Render(); !strings.Contains(text, "Call call_cli with the registered tools.") {
+	if text := core.PromptBuilder(code.Options).Render(); !strings.Contains(text, "Call call_cli with the registered tools.") {
 		t.Errorf("the code session's prompt does not carry the directory's catalog: %q", text)
 	}
 
 	readonly := buildPrompt(registrySettings(dir)+"profile: search\n", true)
-	text := poo.PromptBuilder(readonly.Options).Render()
+	text := core.PromptBuilder(readonly.Options).Render()
 	if strings.Contains(text, "Call call_cli") {
 		t.Errorf("the read-only session's prompt carries the directory's catalog: %q", text)
 	}
@@ -748,7 +748,7 @@ func TestAPromptDirectoriesCatalogLoadsWithoutARegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a binary that links call_cli could not load catalog.md for a session naming no registry: %v", err)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if strings.Contains(text, "Call call_cli") || strings.Contains(text, "Registered tools:") {
 		t.Errorf("a session that offers no catalog renders one: %q", text)
 	}
@@ -852,7 +852,7 @@ func TestAReadOnlyProfileSearchesOnlyWhatItsRulesLeave(t *testing.T) {
 			t.Errorf("the session offers the entry %s the rules withhold: %v", name, runtime.Options.ToolOrder)
 		}
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if strings.Contains(text, "Registered tools:") {
 		t.Errorf("the prompt lists a catalog the session offers natively: %q", text)
 	}
@@ -957,7 +957,7 @@ func TestADisabledSearchLeavesTheCatalogListed(t *testing.T) {
 	if hasTool(runtime.Options.ToolOrder, "find_tool") {
 		t.Errorf("the session offers a search the settings disable: %v", runtime.Options.ToolOrder)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "Call one with call_cli") {
 		t.Errorf("the catalog is not listed for a session that cannot search: %q", text)
 	}
@@ -970,7 +970,7 @@ func TestADisabledSearchLeavesTheCatalogListed(t *testing.T) {
 	if call == nil {
 		t.Fatal("the session has no call_cli tool")
 	}
-	_, err = call.Prepare(json.RawMessage(`{"command":"nope"}`), poo.PrepareEnv{})
+	_, err = call.Prepare(json.RawMessage(`{"command":"nope"}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("an unknown name prepared a call")
 	}
@@ -1031,13 +1031,13 @@ func TestAReadOnlyProfileIsOfferedTheEntriesItsRulesLeave(t *testing.T) {
 		t.Error("the built catalog offered no tool for the entry the rules leave")
 	}
 	// The prompt says nothing about a catalog: the model reads the tools.
-	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "Registered tools:") {
+	if text := core.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "Registered tools:") {
 		t.Errorf("the prompt lists a catalog the session offers natively: %q", text)
 	}
 
 	// The listing the binary offers says what the session does: the same
 	// profile earns the same tool there.
-	var listed *poo.Profile
+	var listed *core.Profile
 	for i := range runtime.Profiles {
 		if runtime.Profiles[i].Name == search.Name {
 			listed = &runtime.Profiles[i]
@@ -1099,7 +1099,7 @@ func TestARegistryThatGatesNothingStaysClosedToAReadOnlyProfile(t *testing.T) {
 	if runtime.Registry == nil || runtime.Registry.Len() != 1 {
 		t.Fatalf("the read-only build holds %v, want the one entry", runtime.Registry)
 	}
-	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "deploy") {
+	if text := core.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "deploy") {
 		t.Errorf("the read-only session's prompt lists the entry: %q", text)
 	}
 
@@ -1138,7 +1138,7 @@ func TestARegistryThatGatesNothingStaysClosedToAReadOnlyProfile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime for a profile that names call_cli: %v", err)
 	}
-	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "deploy") {
+	if text := core.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "deploy") {
 		t.Errorf("the prompt of a profile that names call_cli lists the entry: %q", text)
 	}
 }
@@ -1192,7 +1192,7 @@ func TestAProfileThatNamesCallCLIIsOfferedTheCatalogOnce(t *testing.T) {
 	}
 
 	// A profile that names the tool itself still earns the catalog it reads.
-	if text := poo.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "deploy: The deploy command") {
+	if text := core.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "deploy: The deploy command") {
 		t.Errorf("the prompt of a profile that names call_cli lists no catalog: %q", text)
 	}
 }
@@ -1230,7 +1230,7 @@ func TestAnEntryNamedLikeAToolTheSessionOffersKeepsTheCallTool(t *testing.T) {
 	if spec := bash.Spec(); spec.Description == "The bash command" {
 		t.Errorf("the catalog entry shadowed the bash tool the profile offers: %q", spec.Description)
 	}
-	if text := poo.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "Registered tools:") {
+	if text := core.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "Registered tools:") {
 		t.Errorf("a session that keeps the call tool does not list the catalog: %q", text)
 	}
 }
@@ -1275,7 +1275,7 @@ func TestARegistryThatWithholdsEveryEntryIsOfferedWhole(t *testing.T) {
 	if hasTool(runtime.Options.ToolOrder, cliregistry.CallToolName) {
 		t.Errorf("the session offers %v, and the rules leave no entry", runtime.Options.ToolOrder)
 	}
-	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "Registered tools:") {
+	if text := core.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "Registered tools:") {
 		t.Errorf("the prompt carries a catalog the rules emptied: %q", text)
 	}
 	// The build still holds the catalog the settings named.

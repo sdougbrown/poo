@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/lsp"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/lsp"
 )
 
 // TestLSPProfileSelectionCoversTheBuild proves the selection is the
@@ -236,14 +236,14 @@ lsp:
 	// would, with the session's own attach state. The options carry the
 	// codegraph tool the build linked, as a real session's would.
 	option := runtime.LSPAttachOption()
-	var opts poo.Options
+	var opts core.Options
 	option(&opts)
 	if opts.SessionAttach == nil {
 		t.Fatal("the option set no attach")
 	}
-	opts.Tools = map[string]poo.Tool{"codegraph": codegraphStub{}}
+	opts.Tools = map[string]core.Tool{"codegraph": codegraphStub{}}
 	opts.ToolOrder = append(opts.ToolOrder, "codegraph")
-	closeFn, err := opts.SessionAttach(context.Background(), &poo.Attach{
+	closeFn, err := opts.SessionAttach(context.Background(), &core.Attach{
 		SessionID:  "sess-attach",
 		WorkingDir: dir,
 		Options:    &opts,
@@ -274,12 +274,12 @@ lsp:
 		t.Fatal("attached locator lost its claim")
 	}
 	t.Logf("attached locator set: %v", attached.Set.Names())
-	env := poo.PrepareEnv{WorkingDir: dir}
+	env := core.PrepareEnv{WorkingDir: dir}
 	prepared, err := tool.Prepare([]byte(`{"verb":"defs","symbol":"run"}`), env)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	result, err := tool.Call(ctx, prepared, poo.ToolEnv{PrepareEnv: env})
+	result, err := tool.Call(ctx, prepared, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
@@ -380,9 +380,9 @@ func TestLSPAttachWithoutSelectionChangesNothing(t *testing.T) {
 	settings := parseSettings(t, theModelSettings, config.FormatYAML)
 	runtime := build(t, settings, config.Overrides{})
 	option := runtime.LSPAttachOption()
-	var opts poo.Options
+	var opts core.Options
 	option(&opts)
-	closeFn, err := opts.SessionAttach(context.Background(), &poo.Attach{
+	closeFn, err := opts.SessionAttach(context.Background(), &core.Attach{
 		SessionID:  "sess-plain",
 		WorkingDir: dir,
 		Options:    &opts,
@@ -399,12 +399,12 @@ func TestLSPAttachWithoutSelectionChangesNothing(t *testing.T) {
 // the attach rebuilds it over the session's locator.
 type codegraphStub struct{}
 
-func (codegraphStub) Spec() poo.ToolSpec { return poo.ToolSpec{Name: "codegraph"} }
-func (codegraphStub) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+func (codegraphStub) Spec() core.ToolSpec { return core.ToolSpec{Name: "codegraph"} }
+func (codegraphStub) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
 	return nil, nil
 }
-func (codegraphStub) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{}, nil
+func (codegraphStub) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{}, nil
 }
 
 // TestLSPDefaultDirectoryLoadsInTheOnDirection pins the primary case
@@ -439,7 +439,7 @@ profiles:
 func buildFixtureBinary(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "lsp-fixture")
-	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "lsp", "testdata", "server"))
+	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "ext", "lsp", "testdata", "server"))
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the fixture: %v\n%s", err, out)

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sdougbrown/poo/lsp"
+	"github.com/sdougbrown/poo/ext/lsp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,25 +14,25 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
-	"github.com/sdougbrown/poo/codemode"
-	"github.com/sdougbrown/poo/compact/mine"
-	"github.com/sdougbrown/poo/compact/pointer"
-	"github.com/sdougbrown/poo/compact/summary"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/base"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/codemode"
+	"github.com/sdougbrown/poo/ext/compact/mine"
+	"github.com/sdougbrown/poo/ext/compact/pointer"
+	"github.com/sdougbrown/poo/ext/compact/summary"
+	"github.com/sdougbrown/poo/ext/skill"
 	"github.com/sdougbrown/poo/internal/caps"
-	"github.com/sdougbrown/poo/perm"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/base"
-	"github.com/sdougbrown/poo/profile/code"
-	"github.com/sdougbrown/poo/profile/search"
-	"github.com/sdougbrown/poo/prompt"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/session"
-	"github.com/sdougbrown/poo/skill"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
@@ -57,27 +57,27 @@ func (stubEngine) Run(ctx context.Context, opts codemode.RunOptions) (codemode.R
 // theTools are the tools a binary links.
 func theTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"bash": func(opts config.ToolOptions) poo.Tool {
+		"bash": func(opts config.ToolOptions) core.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"codegraph": func(opts config.ToolOptions) poo.Tool {
+		"read": func(opts config.ToolOptions) core.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"codegraph": func(opts config.ToolOptions) core.Tool {
 			return codegraphtool.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
 		},
-		"grep":     func(config.ToolOptions) poo.Tool { return grep.New() },
-		"history":  func(config.ToolOptions) poo.Tool { return history.New() },
-		"edit":     func(config.ToolOptions) poo.Tool { return edit.New() },
-		"write":    func(config.ToolOptions) poo.Tool { return write.New() },
-		"patch":    func(config.ToolOptions) poo.Tool { return toolpatch.New() },
-		"codemode": func(config.ToolOptions) poo.Tool { return toolcodemode.New(stubEngine{}) },
-		"fetch":    func(config.ToolOptions) poo.Tool { return fetchtool.New() },
-		"call_cli": func(opts config.ToolOptions) poo.Tool {
+		"grep":     func(config.ToolOptions) core.Tool { return grep.New() },
+		"history":  func(config.ToolOptions) core.Tool { return history.New() },
+		"edit":     func(config.ToolOptions) core.Tool { return edit.New() },
+		"write":    func(config.ToolOptions) core.Tool { return write.New() },
+		"patch":    func(config.ToolOptions) core.Tool { return toolpatch.New() },
+		"codemode": func(config.ToolOptions) core.Tool { return toolcodemode.New(stubEngine{}) },
+		"fetch":    func(config.ToolOptions) core.Tool { return fetchtool.New() },
+		"call_cli": func(opts config.ToolOptions) core.Tool {
 			return cliregistry.NewCall(opts.Registry).WithSearch(opts.Search).WithExecutor(opts.Executor)
 		},
-		"find_tool": func(opts config.ToolOptions) poo.Tool {
+		"find_tool": func(opts config.ToolOptions) core.Tool {
 			return cliregistry.NewFind(opts.Offered)
 		},
-		"call_mcp": func(opts config.ToolOptions) poo.Tool {
+		"call_mcp": func(opts config.ToolOptions) core.Tool {
 			// The call's own catalog reads the offering once, when the
 			// tool is built: the prompt is rendered at the session's
 			// start and not again. A construction without an offering
@@ -243,10 +243,10 @@ func TestTheObservationCapsFollowTheInputCap(t *testing.T) {
 	runtime := build(t, settings, config.Overrides{})
 
 	prompt := runtime.Options.Model.PromptLimit()
-	if got, want := runtime.Options.Settings.ObservationCapChars, caps.Observation(prompt, poo.CharsPerToken); got != want {
+	if got, want := runtime.Options.Settings.ObservationCapChars, caps.Observation(prompt, core.CharsPerToken); got != want {
 		t.Errorf("the observation cap is %d, want the %d the %d-token prompt limit affords", got, want, prompt)
 	}
-	if got, want := runtime.Options.Settings.ReadOutputCapChars, caps.ReadOutput(prompt, poo.CharsPerToken); got != want {
+	if got, want := runtime.Options.Settings.ReadOutputCapChars, caps.ReadOutput(prompt, core.CharsPerToken); got != want {
 		t.Errorf("the read output cap is %d, want the %d the %d-token prompt limit affords", got, want, prompt)
 	}
 }
@@ -413,8 +413,8 @@ func TestTheBuildTakesTheUnmatchedActionFromTheProfile(t *testing.T) {
 		t.Fatal("the build has no policy")
 	}
 	// The code profile allows every call no rule covers.
-	decision, err := runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, poo.ToolCallInfo{
-		Spec: poo.ToolSpec{Name: "bash", Class: poo.ClassSideEffecting},
+	decision, err := runtime.Policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec: core.ToolSpec{Name: "bash", Class: core.ClassSideEffecting},
 	})
 	if err != nil {
 		t.Fatalf("asking the policy: %v", err)
@@ -426,8 +426,8 @@ func TestTheBuildTakesTheUnmatchedActionFromTheProfile(t *testing.T) {
 	asked := "ask"
 	settings.Permission.Unmatched = &asked
 	runtime = build(t, settings, config.Overrides{})
-	decision, err = runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, poo.ToolCallInfo{
-		Spec: poo.ToolSpec{Name: "bash", Class: poo.ClassSideEffecting},
+	decision, err = runtime.Policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec: core.ToolSpec{Name: "bash", Class: core.ClassSideEffecting},
 	})
 	if err != nil {
 		t.Fatalf("asking the policy: %v", err)
@@ -807,7 +807,7 @@ func TestTheSettingsPromptIsTheSessionPrompt(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 	runtime := build(t, settings, config.Overrides{})
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "the house style") {
 		t.Errorf("the prompt is %q, want the settings' section", text)
 	}
@@ -837,7 +837,7 @@ func TestTheProjectPromptSettingFillsTheProjectSection(t *testing.T) {
 	if instructions == nil {
 		t.Fatal("the setting asked for no instructions")
 	}
-	builder := poo.PromptBuilder(runtime.Options)
+	builder := core.PromptBuilder(runtime.Options)
 	instructions(builder)
 	if text := builder.Render(); !strings.Contains(text, "run the tests before you stop") {
 		t.Errorf("the prompt holds no project instructions: %q", text)
@@ -897,14 +897,14 @@ func TestASessionReadsTheInstructionsOfItsOwnDirectory(t *testing.T) {
 	defer store.Close()
 	transport := pootest.NewTransport(pootest.Turn{Text: "done"})
 	runtime.Options.Transport = transport
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "ephemeral",
 			CreatedAt:  "2026-10-22T12:00:00Z",
 			WorkingDir: asked,
 
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), store, created)
@@ -927,7 +927,7 @@ func TestASessionReadsTheInstructionsOfItsOwnDirectory(t *testing.T) {
 	}
 	system := ""
 	for _, message := range requests[0].Messages {
-		if message.Role == poo.RoleSystem {
+		if message.Role == core.RoleSystem {
 			system = message.Text()
 		}
 	}
@@ -988,7 +988,7 @@ func TestTheDurableOpenersCarryTheBuild(t *testing.T) {
 		Overrides:  config.Overrides{},
 		WorkingDir: t.TempDir(),
 		Executors:  theExecutors(),
-		Build:      poo.BuildInfo{Name: "poo", Version: "0.2.0-test"},
+		Build:      core.BuildInfo{Name: "poo", Version: "0.2.0-test"},
 	})
 
 	// The session's header names another build, and the store records the
@@ -998,7 +998,7 @@ func TestTheDurableOpenersCarryTheBuild(t *testing.T) {
 		t.Fatalf("opening the durable store: %v", err)
 	}
 	created := theDurableCreatedRecord("s1", "durable", dir)
-	created.Build = poo.BuildInfo{Name: "poo", Version: "0.1.0-test"}
+	created.Build = core.BuildInfo{Name: "poo", Version: "0.1.0-test"}
 	if _, err := store.Create(ctx, created); err != nil {
 		store.Close()
 		t.Fatalf("creating the session: %v", err)
@@ -1028,11 +1028,11 @@ func TestTheDurableOpenersCarryTheBuild(t *testing.T) {
 }
 
 // theDurableCreatedRecord is the header a test's store creates a session with.
-func theDurableCreatedRecord(id, mode, dir string) *poo.SessionCreatedRecord {
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+func theDurableCreatedRecord(id, mode, dir string) *core.SessionCreatedRecord {
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID: id, Mode: mode, CreatedAt: "2026-10-22T12:00:00Z",
-			WorkingDir: dir, Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+			WorkingDir: dir, Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 }
@@ -1071,7 +1071,7 @@ func TestADurableStoreNameIsChecked(t *testing.T) {
 func TestARegisteredStoreBackendIsUsed(t *testing.T) {
 	const name = "test_backend"
 	fake := &fakeStore{name: name}
-	t.Cleanup(config.RegisterStoreBackendForTest(name, func(string, config.DurableSettings, poo.BuildInfo) (session.Store, error) {
+	t.Cleanup(config.RegisterStoreBackendForTest(name, func(string, config.DurableSettings, core.BuildInfo) (session.Store, error) {
 		return fake, nil
 	}))
 	settings, err := config.Parse([]byte(theModelSettings+"session:\n  mode: durable\n  durable:\n    store: sqlite\n"), config.FormatYAML)
@@ -1174,7 +1174,7 @@ func TestSessionsMadeAtOnceKeepTheirOwnInstructions(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "done"}, pootest.Turn{Text: "done"})
 	runtime.Options.Transport = transport
 
-	sessions := make([]*poo.Session, len(dirs))
+	sessions := make([]*core.Session, len(dirs))
 	errs := make([]error, len(dirs))
 	var creating sync.WaitGroup
 	for i, dir := range dirs {
@@ -1187,10 +1187,10 @@ func TestSessionsMadeAtOnceKeepTheirOwnInstructions(t *testing.T) {
 				return
 			}
 			defer store.Close()
-			created := &poo.SessionCreatedRecord{
-				RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+			created := &core.SessionCreatedRecord{
+				RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 					SessionID: fmt.Sprintf("s%d", i), Mode: "ephemeral", CreatedAt: "2026-10-22T12:00:00Z",
-					WorkingDir: dir, Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+					WorkingDir: dir, Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 					ContextLimit: 32768},
 			}
 			sessions[i], errs[i] = runtime.CreateSession(context.Background(), store, created)
@@ -1220,7 +1220,7 @@ func TestSessionsMadeAtOnceKeepTheirOwnInstructions(t *testing.T) {
 	for i, request := range requests {
 		system := ""
 		for _, message := range request.Messages {
-			if message.Role == poo.RoleSystem {
+			if message.Role == core.RoleSystem {
 				system = message.Text()
 			}
 		}
@@ -1259,10 +1259,10 @@ func TestACreatedSessionRefusesInstructionsItCannotRead(t *testing.T) {
 		t.Fatalf("opening the store: %v", err)
 	}
 	defer store.Close()
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID: "s1", Mode: "ephemeral", CreatedAt: "2026-10-22T12:00:00Z", WorkingDir: asked,
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"}, ContextLimit: 32768},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"}, ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), store, created)
 	if err == nil {
@@ -1301,7 +1301,7 @@ func TestTheUserPromptSettingFillsTheUserSection(t *testing.T) {
 
 	// The project's instructions are the session's, so they join the
 	// build's render the way a session joins them.
-	builder := poo.PromptBuilder(runtime.Options)
+	builder := core.PromptBuilder(runtime.Options)
 	addProject, err := runtime.ProjectInstructions(dir)
 	if err != nil {
 		t.Fatalf("reading the project's instructions: %v", err)
@@ -1337,7 +1337,7 @@ func TestTheUserPromptNamesTheBinaryDefault(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 	runtime := buildWith(t, config.BuildOptions{Settings: settings, WorkingDir: t.TempDir(), UserPromptFile: userFile})
-	if text := poo.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "answer in British English") {
+	if text := core.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "answer in British English") {
 		t.Errorf("the prompt holds no user instructions: %q", text)
 	}
 }
@@ -1352,7 +1352,7 @@ func TestTheUserPromptDefaultFileMayBeAbsent(t *testing.T) {
 	}
 	missing := filepath.Join(t.TempDir(), "instructions.md")
 	runtime := buildWith(t, config.BuildOptions{Settings: settings, WorkingDir: t.TempDir(), UserPromptFile: missing})
-	if names := poo.PromptBuilder(runtime.Options).Names(); slices.Contains(names, config.UserSection) {
+	if names := core.PromptBuilder(runtime.Options).Names(); slices.Contains(names, config.UserSection) {
 		t.Errorf("the prompt holds a %q section: %v", config.UserSection, names)
 	}
 }
@@ -1370,7 +1370,7 @@ func TestTheUserPromptSkipsAnEmptyFile(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 	runtime := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
-	if names := poo.PromptBuilder(runtime.Options).Names(); slices.Contains(names, config.UserSection) {
+	if names := core.PromptBuilder(runtime.Options).Names(); slices.Contains(names, config.UserSection) {
 		t.Errorf("an empty file registered the %q section: %v", config.UserSection, names)
 	}
 }
@@ -1387,7 +1387,7 @@ func TestTheUserPromptFlagNamesTheFile(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 	runtime := buildIn(t, settings, config.Overrides{UserPromptFile: userFile}, t.TempDir(), theExecutors())
-	if text := poo.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "answer in British English") {
+	if text := core.PromptBuilder(runtime.Options).Render(); !strings.Contains(text, "answer in British English") {
 		t.Errorf("the prompt holds no user instructions: %q", text)
 	}
 }
@@ -1491,7 +1491,7 @@ func TestTheSkillsSettingsFillTheSkillsSection(t *testing.T) {
 	if runtime.Skills == nil || runtime.Skills.Len() != 1 {
 		t.Fatalf("the runtime offers %v skills, want one", runtime.Skills)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "review") || !strings.Contains(text, "Reviews a diff.") {
 		t.Errorf("the prompt holds no skills catalog: %q", text)
 	}
@@ -1735,7 +1735,7 @@ func TestTheSkillDirectoriesAreReadRootsEvenWhenAllAreHidden(t *testing.T) {
 	if runtime.Skills == nil || runtime.Skills.Len() != 1 || len(runtime.Skills.Catalog()) != 0 {
 		t.Errorf("the runtime offers %v skills, want the hidden one outside the catalog", runtime.Skills)
 	}
-	if text := poo.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "A private one") || strings.Contains(text, "available_skills") {
+	if text := core.PromptBuilder(runtime.Options).Render(); strings.Contains(text, "A private one") || strings.Contains(text, "available_skills") {
 		t.Errorf("the prompt names a hidden skill: %q", text)
 	}
 	if got := runtime.Options.ReadRoots; len(got) != 1 || got[0] != dir {
@@ -1790,7 +1790,7 @@ func TestSkillsOffersNothingWithoutASetting(t *testing.T) {
 	if runtime.Skills != nil {
 		t.Errorf("the runtime offers %v skills, want none", runtime.Skills)
 	}
-	if names := poo.PromptBuilder(runtime.Options).Names(); slices.Contains(names, skill.SectionName) {
+	if names := core.PromptBuilder(runtime.Options).Names(); slices.Contains(names, skill.SectionName) {
 		t.Errorf("the prompt holds a %q section: %v", skill.SectionName, names)
 	}
 }
@@ -1901,14 +1901,14 @@ func TestTheSessionWorksInTheDirectoryItsHeaderNames(t *testing.T) {
 	defer runtime.Store.Close()
 
 	workDir := t.TempDir()
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-10-22T12:00:00Z",
 			WorkingDir: workDir,
 
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -1939,15 +1939,15 @@ func TestCreateSessionPublishesTheModeItsHeaderNames(t *testing.T) {
 		t.Fatalf("the process runs in the %q mode, want the logged mode the settings leave", runtime.SessionMode)
 	}
 
-	created := func(id string) *poo.SessionCreatedRecord {
-		return &poo.SessionCreatedRecord{
-			RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := func(id string) *core.SessionCreatedRecord {
+		return &core.SessionCreatedRecord{
+			RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 				SessionID:  id,
 				Mode:       "ephemeral",
 				CreatedAt:  "2026-10-22T12:00:00Z",
 				WorkingDir: t.TempDir(),
 
-				Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+				Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 				ContextLimit: 32768},
 		}
 	}
@@ -1975,7 +1975,7 @@ func TestCreateSessionPublishesTheModeItsHeaderNames(t *testing.T) {
 	// stands: the factory names the mode rather than trusting each call site to
 	// pass the same string.
 	second := open()
-	moved, err := runtime.CreateSession(context.Background(), second, created("mode-2"), poo.WithOpening("durable"))
+	moved, err := runtime.CreateSession(context.Background(), second, created("mode-2"), core.WithOpening("durable"))
 	if err != nil {
 		t.Fatalf("creating the session with an opening option: %v", err)
 	}
@@ -2004,14 +2004,14 @@ func TestTheRuntimeCreatesAndResumesASession(t *testing.T) {
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
 
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-10-22T12:00:00Z",
 			WorkingDir: t.TempDir(),
 
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -2084,8 +2084,8 @@ func (r *stubRunning) Subscribes(server string) bool { return false }
 
 // ResourceFeed is never called: a handle that starts nothing holds no
 // resource a feed could read.
-func (r *stubRunning) ResourceFeed(server, uri string) poo.FeedRunner {
-	return func(context.Context, poo.FeedIO) error { return nil }
+func (r *stubRunning) ResourceFeed(server, uri string) core.FeedRunner {
+	return func(context.Context, core.FeedIO) error { return nil }
 }
 
 // closes returns how many times the handle was closed.
@@ -2098,9 +2098,9 @@ func (r *stubRunning) closes() int {
 // readOnlyTools are the tools a binary that can change nothing links.
 func readOnlyTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+		"read":    func(config.ToolOptions) core.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+		"history": func(config.ToolOptions) core.Tool { return history.New() },
 	}
 }
 
@@ -2214,8 +2214,8 @@ func TestACLIRegistryWithoutTheBashToolBuildsAnExecutor(t *testing.T) {
 			WorkingDir:     t.TempDir(),
 			DefaultProfile: files.Name,
 			Tools: map[string]config.ToolFactory{
-				"edit": func(config.ToolOptions) poo.Tool { return edit.New() },
-				"call_cli": func(opts config.ToolOptions) poo.Tool {
+				"edit": func(config.ToolOptions) core.Tool { return edit.New() },
+				"call_cli": func(opts config.ToolOptions) core.Tool {
 					got = opts.Executor
 					return cliregistry.NewCall(opts.Registry).WithExecutor(opts.Executor)
 				},
@@ -2332,14 +2332,14 @@ func TestTheDeclaredCredentialIsNotInAModelTool(t *testing.T) {
 	if !ok {
 		t.Fatalf("the session offers %v", runtime.Options.ToolOrder)
 	}
-	prepared, err := tool.Prepare(json.RawMessage(`{"command":"printenv POO_TEST_CREDENTIAL || echo ABSENT"}`), poo.PrepareEnv{
+	prepared, err := tool.Prepare(json.RawMessage(`{"command":"printenv POO_TEST_CREDENTIAL || echo ABSENT"}`), core.PrepareEnv{
 		WorkingDir: runtime.Options.WorkingDir,
 	})
 	if err != nil {
 		t.Fatalf("preparing the call: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: runtime.Options.WorkingDir},
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: runtime.Options.WorkingDir},
 		Env:        runtime.Options.Env,
 		Settings:   runtime.Options.Settings,
 	})
@@ -2384,11 +2384,11 @@ func TestTheSettingsDisableAProfileTool(t *testing.T) {
 	// The bash tool is still offered, so the core still adds the job tools
 	// the model needs to see and stop a job.
 	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName} {
-		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
+		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile lost the %q tool with a background tool still offered", name)
 		}
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if strings.Contains(text, "Grep:") {
 		t.Error("the prompt still carries the disabled tool's section")
 	}
@@ -2401,7 +2401,7 @@ func TestTheSettingsDisableAProfileTool(t *testing.T) {
 		if listed.Name != runtime.Profile.Name {
 			continue
 		}
-		if slices.ContainsFunc(listed.Tools, func(tool poo.ToolInfo) bool { return tool.Name == "grep" }) {
+		if slices.ContainsFunc(listed.Tools, func(tool core.ToolInfo) bool { return tool.Name == "grep" }) {
 			t.Error("the listed profile still offers the disabled tool")
 		}
 	}
@@ -2425,8 +2425,8 @@ func TestTheTimerKeepsTheJobToolsWhenBackgroundToolsAreDisabled(t *testing.T) {
 	if !slices.Equal(runtime.Options.ToolOrder, want) {
 		t.Errorf("the tools are %v, want %v", runtime.Options.ToolOrder, want)
 	}
-	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName, poo.SubscribeFeedToolName} {
-		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
+	for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName, core.SubscribeFeedToolName} {
+		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile offers no %q for the timer feed", name)
 		}
 	}
@@ -2451,7 +2451,7 @@ func TestOneBackgroundToolLeftKeepsTheJobTools(t *testing.T) {
 				t.Errorf("the disabled tool %q is still offered", test.gone)
 			}
 			for _, name := range []string{profile.JobsToolName, profile.CancelJobToolName} {
-				if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
+				if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 					t.Errorf("the profile does not offer %q with a background tool left", name)
 				}
 			}
@@ -2559,7 +2559,7 @@ func TestADisabledRegistryToolIsNotOffered(t *testing.T) {
 	if hasTool(runtime.Options.ToolOrder, "deploy") {
 		t.Errorf("the session offers the catalog's entry, and the settings disable the registry: %v", runtime.Options.ToolOrder)
 	}
-	if slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == "call_cli" }) {
+	if slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == "call_cli" }) {
 		t.Error("the profile still offers the disabled registry tool")
 	}
 	// The profile's own tools are untouched, so the setting removes the
@@ -2720,8 +2720,8 @@ func TestThePolicyGetsTheResolvedWorkingDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	if _, err := runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, poo.ToolCallInfo{
-		Spec: poo.ToolSpec{Name: "bash", Class: poo.ClassSideEffecting},
+	if _, err := runtime.Policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
+		Spec: core.ToolSpec{Name: "bash", Class: core.ClassSideEffecting},
 	}); err != nil {
 		t.Fatalf("asking the policy: %v", err)
 	}
@@ -2807,18 +2807,18 @@ func TestTheOutsideAskSettingReachesThePolicy(t *testing.T) {
 				tc.args["patch"] = doc
 			}
 			args, _ := json.Marshal(tc.args)
-			info := poo.ToolCallInfo{
-				Spec:      poo.ToolSpec{Name: tc.tool, Class: poo.ClassReadOnly},
+			info := core.ToolCallInfo{
+				Spec:      core.ToolSpec{Name: tc.tool, Class: core.ClassReadOnly},
 				Arguments: args,
 			}
 			if tc.tool == "patch" {
-				prepared, err := theTools()["patch"](config.ToolOptions{}).Prepare(args, poo.PrepareEnv{WorkingDir: cwd})
+				prepared, err := theTools()["patch"](config.ToolOptions{}).Prepare(args, core.PrepareEnv{WorkingDir: cwd})
 				if err != nil {
 					t.Fatalf("preparing the test patch: %v", err)
 				}
 				info.Prepared = prepared
 			}
-			if _, err := runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, info); err != nil {
+			if _, err := runtime.Policy.BeforeTool(core.HookContext{Context: context.Background()}, info); err != nil {
 				t.Fatalf("asking the policy: %v", err)
 			}
 			if len(client.asks) != tc.asks {
@@ -2856,10 +2856,10 @@ func TestTheFileToolsTakeTheirPathInThePathArgument(t *testing.T) {
 // reasoning_effort, which the Messages transport would send as a field
 // the API does not take.
 func TestTheLaunchEffortForcingKeepsTheWireSpelling(t *testing.T) {
-	model := poo.ModelInfo{
-		Reasoning: poo.ReasoningControl{
-			Mode:  poo.ReasoningEffort,
-			Param: poo.ReasoningPathMessagesEffort,
+	model := core.ModelInfo{
+		Reasoning: core.ReasoningControl{
+			Mode:  core.ReasoningEffort,
+			Param: core.ReasoningPathMessagesEffort,
 		},
 	}
 	resolution := &config.RoleResolution{
@@ -2867,35 +2867,35 @@ func TestTheLaunchEffortForcingKeepsTheWireSpelling(t *testing.T) {
 		ReasoningSource: "--reasoning-effort",
 	}
 	forced := config.LaunchChatReasoning(resolution, model)
-	if forced.Reasoning.Mode != poo.ReasoningEffort {
+	if forced.Reasoning.Mode != core.ReasoningEffort {
 		t.Errorf("the reasoning mode is %q, want the forced effort control", forced.Reasoning.Mode)
 	}
-	if forced.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+	if forced.Reasoning.Param != core.ReasoningPathMessagesEffort {
 		t.Errorf("the reasoning param is %q, want the model's own Messages spelling", forced.Reasoning.Param)
 	}
 
 	// A model with no control of its own still gets the chat wire's
 	// default spelling: there is nothing to keep.
-	bare := config.LaunchChatReasoning(resolution, poo.ModelInfo{})
-	if bare.Reasoning.Param != poo.ReasoningPathEffort {
+	bare := config.LaunchChatReasoning(resolution, core.ModelInfo{})
+	if bare.Reasoning.Param != core.ReasoningPathEffort {
 		t.Errorf("the bare model's reasoning param is %q, want the chat wire's default", bare.Reasoning.Param)
 	}
 
 	// A toggle-family model keeps nothing of its own switch either: the
 	// effort mode cannot reuse chat_template_kwargs.enable_thinking, so
 	// the forcing spells the chat wire's default.
-	toggled := config.LaunchChatReasoning(resolution, poo.ModelInfo{
-		Reasoning: poo.ReasoningControl{Mode: poo.ReasoningToggle, Param: poo.ReasoningPathToggle},
+	toggled := config.LaunchChatReasoning(resolution, core.ModelInfo{
+		Reasoning: core.ReasoningControl{Mode: core.ReasoningToggle, Param: core.ReasoningPathToggle},
 	})
-	if toggled.Reasoning.Param != poo.ReasoningPathEffort {
+	if toggled.Reasoning.Param != core.ReasoningPathEffort {
 		t.Errorf("the toggle model's reasoning param is %q, want the chat wire's default", toggled.Reasoning.Param)
 	}
 
 	// A Messages model with no record of its own gets the Messages API's
 	// spelling: the fallback keys on the model's API, so the forced level
 	// rides the field the Messages wire reads.
-	messages := config.LaunchChatReasoning(resolution, poo.ModelInfo{API: poo.APIAnthropicMessages})
-	if messages.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+	messages := config.LaunchChatReasoning(resolution, core.ModelInfo{API: core.APIAnthropicMessages})
+	if messages.Reasoning.Param != core.ReasoningPathMessagesEffort {
 		t.Errorf("the Messages model's reasoning param is %q, want output_config.effort", messages.Reasoning.Param)
 	}
 }
@@ -2920,7 +2920,7 @@ func TestTheCatalogSettingsCarryTheModelFields(t *testing.T) {
 				Inputs:       []string{"text"},
 				ContextLimit: 32768,
 				MaxOutput:    8192,
-				Reasoning:    &poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+				Reasoning:    &core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort},
 			},
 		},
 	}
@@ -2938,10 +2938,10 @@ func TestTheCatalogSettingsCarryTheModelFields(t *testing.T) {
 	if model.ModelID != "test-model" || model.ContextLimit != 32768 || model.MaxOutput != 8192 {
 		t.Errorf("the model's fields imported as %+v", model)
 	}
-	if len(model.Inputs) != 1 || model.Inputs[0] != poo.ModalityText {
+	if len(model.Inputs) != 1 || model.Inputs[0] != core.ModalityText {
 		t.Errorf("the model's inputs imported as %v", model.Inputs)
 	}
-	if model.Reasoning == nil || model.Reasoning.Mode != poo.ReasoningEffort || model.Reasoning.Param != poo.ReasoningPathEffort {
+	if model.Reasoning == nil || model.Reasoning.Mode != core.ReasoningEffort || model.Reasoning.Param != core.ReasoningPathEffort {
 		t.Errorf("the model's reasoning imported as %+v", model.Reasoning)
 	}
 }
@@ -3266,7 +3266,7 @@ func TestJobsAutoBackgroundFollowsSettings(t *testing.T) {
 		jobs string
 		want time.Duration
 	}{
-		{name: "unnamed takes the default", want: poo.DefaultAutoBackground},
+		{name: "unnamed takes the default", want: core.DefaultAutoBackground},
 		{name: "zero disables it", jobs: "jobs:\n  auto_background_s: 0\n", want: 0},
 		{name: "named", jobs: "jobs:\n  auto_background_s: 90\n", want: 90 * time.Second},
 	} {

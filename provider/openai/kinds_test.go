@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -26,12 +26,12 @@ import (
 //
 // The session is the core's, so the settle reason and the provider
 // detail are the core's own.
-func settleOf(t *testing.T, tr poo.ChatTransport) poo.Result {
+func settleOf(t *testing.T, tr core.ChatTransport) core.Result {
 	t.Helper()
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:    tr,
 		SessionID:    "s1",
-		Model:        poo.ModelInfo{ModelID: "m", ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "m", ContextLimit: 32768},
 		SystemPrompt: "the system prompt",
 		WorkingDir:   t.TempDir(),
 	})
@@ -90,7 +90,7 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 		fixture    string
 		header     map[string]string
 		wantKind   string
-		wantReason poo.Reason
+		wantReason core.Reason
 		wantCode   string
 	}{
 		{
@@ -98,7 +98,7 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusTooManyRequests,
 			fixture:    "429-quota.json",
 			wantKind:   "usage_limit",
-			wantReason: poo.ReasonProviderLimit,
+			wantReason: core.ReasonProviderLimit,
 			wantCode:   "insufficient_quota",
 		},
 		{
@@ -106,7 +106,7 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusTooManyRequests,
 			fixture:    "429-usage-limit.json",
 			wantKind:   "usage_limit",
-			wantReason: poo.ReasonProviderLimit,
+			wantReason: core.ReasonProviderLimit,
 			wantCode:   "usage_limit",
 		},
 		{
@@ -114,7 +114,7 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusTooManyRequests,
 			fixture:    "429-quota-rate-limit.json",
 			wantKind:   "usage_limit",
-			wantReason: poo.ReasonProviderLimit,
+			wantReason: core.ReasonProviderLimit,
 			wantCode:   "rate_limit_exceeded_quota",
 		},
 		{
@@ -122,7 +122,7 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusTooManyRequests,
 			fixture:    "429-rate-limited.json",
 			wantKind:   "rate_limited",
-			wantReason: poo.ReasonProviderError,
+			wantReason: core.ReasonProviderError,
 			wantCode:   "rate_limit_exceeded",
 		},
 		{
@@ -130,14 +130,14 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusPaymentRequired,
 			fixture:    "402-payment-required.json",
 			wantKind:   "plan_inactive",
-			wantReason: poo.ReasonProviderLimit,
+			wantReason: core.ReasonProviderLimit,
 		},
 		{
 			name:       "a billing code is an inactive plan",
 			status:     http.StatusBadRequest,
 			fixture:    "400-billing.json",
 			wantKind:   "plan_inactive",
-			wantReason: poo.ReasonProviderLimit,
+			wantReason: core.ReasonProviderLimit,
 			wantCode:   "billing_not_active",
 		},
 		{
@@ -145,7 +145,7 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusUnauthorized,
 			fixture:    "401-unauthorized.json",
 			wantKind:   "auth_failed",
-			wantReason: poo.ReasonProviderError,
+			wantReason: core.ReasonProviderError,
 			wantCode:   "invalid_api_key",
 		},
 		{
@@ -153,28 +153,28 @@ func TestTheErrorKindTableGivesTheSettleReason(t *testing.T) {
 			status:     http.StatusForbidden,
 			fixture:    "403-forbidden.json",
 			wantKind:   "auth_failed",
-			wantReason: poo.ReasonProviderError,
+			wantReason: core.ReasonProviderError,
 		},
 		{
 			name:       "another 4xx is a rejected request",
 			status:     http.StatusBadRequest,
 			fixture:    "400-invalid-request.json",
 			wantKind:   "invalid_request",
-			wantReason: poo.ReasonProviderError,
+			wantReason: core.ReasonProviderError,
 		},
 		{
 			name:       "a 5xx is the server's failure",
 			status:     http.StatusInternalServerError,
 			fixture:    "500-server.json",
 			wantKind:   "server",
-			wantReason: poo.ReasonProviderError,
+			wantReason: core.ReasonProviderError,
 		},
 		{
 			name:       "a context-length code is a context-length failure",
 			status:     http.StatusBadRequest,
 			fixture:    "400-context-length.json",
 			wantKind:   "context_length",
-			wantReason: poo.ReasonContextExhausted,
+			wantReason: core.ReasonContextExhausted,
 			wantCode:   "context_length_exceeded",
 		},
 	}
@@ -213,7 +213,7 @@ func TestANetworkFailureIsItsOwnRow(t *testing.T) {
 
 	tr := openai.New(fastRetry(openai.Options{Endpoint: url, Model: "m"}))
 	res := settleOf(t, tr)
-	if res.Reason != poo.ReasonProviderError {
+	if res.Reason != core.ReasonProviderError {
 		t.Errorf("the run settled %q, want provider_error", res.Reason)
 	}
 	if res.Detail.Provider == nil {
@@ -259,7 +259,7 @@ func TestARateLimitOverThirtySecondsIsAProviderLimit(t *testing.T) {
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 	res := settleOf(t, tr)
-	if res.Reason != poo.ReasonProviderLimit {
+	if res.Reason != core.ReasonProviderLimit {
 		t.Errorf("the run settled %q, want provider_limit", res.Reason)
 	}
 	if res.Detail.Provider == nil {
@@ -364,17 +364,17 @@ func TestATransportTimeoutIsANetworkFailure(t *testing.T) {
 		Endpoint:  srv.URL,
 		Model:     "m",
 		Timeout:   30 * time.Millisecond,
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want the timeout to end it")
 	}
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the failure is %T (%v), want a provider error", err, err)
 	}
-	if perr.Kind != poo.ProviderKindNetwork {
+	if perr.Kind != core.ProviderKindNetwork {
 		t.Errorf("the failure's kind is %q, want network", perr.Kind)
 	}
 }

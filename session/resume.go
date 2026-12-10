@@ -3,7 +3,7 @@ package session
 import (
 	"context"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Resumed is a session that was loaded and restored.
@@ -11,13 +11,13 @@ type Resumed struct {
 	// Session is the restored session. It writes to the store it was
 	// loaded from, so the session carries on in the file it was
 	// recorded in.
-	Session *poo.Session
+	Session *core.Session
 	// Loaded is what the load found: the records, the metadata and the
 	// warnings.
 	Loaded *Loaded
 	// Restored is what the restore made of the records: the runs, the
 	// messages and the job results that were queued again.
-	Restored poo.Restored
+	Restored core.Restored
 }
 
 // Resume loads a session from a store and restores it.
@@ -46,7 +46,7 @@ type Resumed struct {
 //
 // The options are the ones the session is built with: the hooks and the
 // observers a new session would carry.
-func Resume(ctx context.Context, store Store, id string, opts poo.Options, fns ...poo.Option) (*Resumed, error) {
+func Resume(ctx context.Context, store Store, id string, opts core.Options, fns ...core.Option) (*Resumed, error) {
 	loaded, err := store.Load(ctx, id)
 	if err != nil {
 		return nil, err
@@ -57,8 +57,8 @@ func Resume(ctx context.Context, store Store, id string, opts poo.Options, fns .
 	// because the core is what drives a run: the store plans, and the
 	// session resumes. The slice is the caller's, so the option is added
 	// to a copy.
-	fns = append(append([]poo.Option(nil), fns...), poo.WithContinuation(loaded.Continuation))
-	sess, restored, err := poo.Restore(opts, loaded.Records, fns...)
+	fns = append(append([]core.Option(nil), fns...), core.WithContinuation(loaded.Continuation))
+	sess, restored, err := core.Restore(opts, loaded.Records, fns...)
 	if err != nil {
 		return nil, err
 	}

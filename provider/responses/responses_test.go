@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/responses"
 )
 
@@ -66,9 +66,9 @@ const done = "data: [DONE]\n\n"
 const completed = `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10,"output_tokens":2}}}`
 
 // read drains a stream.
-func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
+func read(t *testing.T, reader core.StreamReader) []core.StreamItem {
 	t.Helper()
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	for {
 		ev, err := reader.Next()
 		if errors.Is(err, io.EOF) {
@@ -81,7 +81,7 @@ func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
 	}
 }
 
-func textOf(events []poo.StreamItem) string {
+func textOf(events []core.StreamItem) string {
 	out := ""
 	for _, ev := range events {
 		if ev.Kind == "delta" && ev.Delta != nil && ev.Delta.Kind == "text" {
@@ -115,19 +115,19 @@ func TestTheRequestIsTheStatelessResponsesShape(t *testing.T) {
 		APIKey:        "the-key",
 		SessionHeader: "x-session-id",
 		UserAgent:     "poo/test",
-		ModelInfo: poo.ModelInfo{
+		ModelInfo: core.ModelInfo{
 			ContextLimit:    131072,
 			MaxOutput:       8192,
-			Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+			Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort},
 			ReasoningLevels: []string{"low", "medium", "high"},
-			Sampling:        poo.Sampling{Temperature: &temperature, TopP: &topP},
+			Sampling:        core.Sampling{Temperature: &temperature, TopP: &topP},
 		},
 	})
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gemma4:31b",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-		Tools:     []poo.ToolSpec{{Name: "bash", Description: "run a command", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		Tools:     []core.ToolSpec{{Name: "bash", Description: "run a command", Schema: json.RawMessage(`{"type":"object"}`)}},
 		MaxTokens: 64,
 		SessionID: "s1",
 		Reasoning: "high",
@@ -136,7 +136,7 @@ func TestTheRequestIsTheStatelessResponsesShape(t *testing.T) {
 		t.Fatalf("starting the request: %v", err)
 	}
 	reader.Close()
-	if rendered.API != poo.APIResponses {
+	if rendered.API != core.APIResponses {
 		t.Errorf("the snapshot names the %q API, want responses", rendered.API)
 	}
 
@@ -218,9 +218,9 @@ func TestTheStreamReadsTheAnswer(t *testing.T) {
 		Endpoint: srv.URL + "/v1",
 		Model:    "gemma4:31b",
 	})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gemma4:31b",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 32,
 	})
 	if err != nil {
@@ -233,7 +233,7 @@ func TestTheStreamReadsTheAnswer(t *testing.T) {
 	}
 	finish := false
 	for _, ev := range events {
-		if ev.Kind == "finish" && ev.FinishReason == poo.FinishStop {
+		if ev.Kind == "finish" && ev.FinishReason == core.FinishStop {
 			finish = true
 		}
 		if ev.Kind == "usage" && ev.Usage.OutputTokens != 2 {
@@ -251,10 +251,10 @@ func TestAForkKeepsTheSnapshotAndClearsTheTools(t *testing.T) {
 	srv := newServer(t, frame(completed)+done)
 	tr := responses.New(responses.Options{Endpoint: srv.URL + "/v1", Model: "gemma4:31b"})
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gemma4:31b",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
-		Tools:     []poo.ToolSpec{{Name: "bash", Schema: json.RawMessage(`{"type":"object"}`)}},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		Tools:     []core.ToolSpec{{Name: "bash", Schema: json.RawMessage(`{"type":"object"}`)}},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -262,7 +262,7 @@ func TestAForkKeepsTheSnapshotAndClearsTheTools(t *testing.T) {
 	}
 	reader.Close()
 	fork, err := tr.Fork(context.Background(), rendered,
-		[]poo.Message{poo.NewTextMessage(poo.RoleUser, "and now?")}, 32, poo.ForkOptions{JSON: true})
+		[]core.Message{core.NewTextMessage(core.RoleUser, "and now?")}, 32, core.ForkOptions{JSON: true})
 	if err != nil {
 		t.Fatalf("forking the request: %v", err)
 	}

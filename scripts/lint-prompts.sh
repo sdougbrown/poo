@@ -22,13 +22,13 @@ cd "$(git rev-parse --show-toplevel)"
 version=v0.14.3
 
 mapfile -t files < <(git ls-files --cached --others --exclude-standard -- \
-  'prompt/*.md' \
+  'core/prompt/*.md' \
   'tool/*/*.md' \
-  'compact/*/prompts/*.md' \
-  'cli/*.md' \
+  'ext/compact/*/prompts/*.md' \
+  'ext/cli/*.md' \
   'cmd/poo/*.md' \
-  'jobs.md' \
-  'subscribe_feed.md' \
+  'core/jobs.md' \
+  'core/subscribe_feed.md' \
   'wire/conformance/testdata/readonly/prompts/*.md')
 
 if [ "${#files[@]}" -eq 0 ]; then

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // pruneNow is the clock the retention tests use.
@@ -26,11 +26,11 @@ func sessionAt(t *testing.T, dir, id string, at time.Time) string {
 	started.StartedAt = at.Format(time.RFC3339Nano)
 	// The run settled, so a load of the session recovers nothing and
 	// the session's last activity stays where it was.
-	settled := &poo.RunSettledRecord{
-		RecordMeta: poo.RecordMeta{Record: "run.settled", Seq: 3, TS: at.Format(time.RFC3339Nano)},
+	settled := &core.RunSettledRecord{
+		RecordMeta: core.RecordMeta{Record: "run.settled", Seq: 3, TS: at.Format(time.RFC3339Nano)},
 		RunID:      "r1",
-		Reason:     poo.ReasonEndTurn,
-		Detail:     poo.SettleDetail{Source: "model"},
+		Reason:     core.ReasonEndTurn,
+		Detail:     core.SettleDetail{Source: "model"},
 		SettledAt:  at.Format(time.RFC3339Nano),
 	}
 	return writeSession(t, dir, id, header, started, settled)

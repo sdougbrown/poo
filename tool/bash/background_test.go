@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -17,8 +17,8 @@ import (
 func TestTheToolMayRunInTheBackground(t *testing.T) {
 	tool := bash.New()
 	spec := tool.Spec()
-	if spec.Background != poo.BackgroundAllowed {
-		t.Errorf("the background mode is %q, want %q", spec.Background, poo.BackgroundAllowed)
+	if spec.Background != core.BackgroundAllowed {
+		t.Errorf("the background mode is %q, want %q", spec.Background, core.BackgroundAllowed)
 	}
 	if strings.Contains(string(spec.Schema), `"background"`) {
 		t.Errorf("the schema defines the reserved argument: %s", spec.Schema)

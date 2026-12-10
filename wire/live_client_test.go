@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -32,7 +32,7 @@ import (
 // accepted in the reloaded opening although its revision is no higher than the
 // one the retired opening applied.
 func TestTheClientWakesAndPullsFromTheRealPump(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	conn := startLiveClient(t, factory)

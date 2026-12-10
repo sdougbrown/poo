@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/perm"
 )
 
 // fixtureServer starts an HTTP server whose answers are the calls', in
@@ -58,13 +58,13 @@ type fixtureAnswer struct {
 
 // fetchCall prepares and runs one call against the tool, with the
 // settings a test names.
-func fetchCall(t *testing.T, tool *Tool, settings poo.ToolSettings, arguments string) poo.ToolResult {
+func fetchCall(t *testing.T, tool *Tool, settings core.ToolSettings, arguments string) core.ToolResult {
 	t.Helper()
-	prepared, err := tool.Prepare([]byte(arguments), poo.PrepareEnv{})
+	prepared, err := tool.Prepare([]byte(arguments), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("prepare %s: %v", arguments, err)
 	}
-	result, err := tool.Call(context.Background(), prepared, poo.ToolEnv{Settings: settings})
+	result, err := tool.Call(context.Background(), prepared, core.ToolEnv{Settings: settings})
 	if err != nil {
 		t.Fatalf("call %s: %v", arguments, err)
 	}
@@ -72,7 +72,7 @@ func fetchCall(t *testing.T, tool *Tool, settings poo.ToolSettings, arguments st
 }
 
 // structuredOf decodes a result's structured payload.
-func structuredOf(t *testing.T, result poo.ToolResult) map[string]any {
+func structuredOf(t *testing.T, result core.ToolResult) map[string]any {
 	t.Helper()
 	var structured map[string]any
 	if err := json.Unmarshal(result.Structured, &structured); err != nil {
@@ -91,7 +91,7 @@ func TestAFetchReturnsTheBodyAndTheHeader(t *testing.T) {
 		Body:        "hello",
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 
 	for _, want := range []string{
@@ -124,13 +124,13 @@ func TestAnHTMLPageComesBackAsMarkdownUnlessRaw(t *testing.T) {
 		Body:        "<html><body><h1>Title</h1><p>Hello</p></body></html>",
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !strings.Contains(result.Text, "# Title") || !strings.Contains(result.Text, "Hello") {
 		t.Errorf("the HTML page did not convert to Markdown: %q", result.Text)
 	}
 
-	raw := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	raw := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q, "format": "raw"}`, server.URL))
 	// The envelope's text is JSON, so the raw HTML arrives escaped; the
 	// structured payload carries it as the server sent it.
@@ -153,7 +153,7 @@ func TestARedirectNamesWhereTheBodyCameFrom(t *testing.T) {
 		Location: target.URL,
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !strings.Contains(result.Text, `"final_url": "`+target.URL+`"`) {
 		t.Errorf("the result is %q, want the final_url %q", result.Text, target.URL)
@@ -173,7 +173,7 @@ func TestABodyPastTheDownloadLimitIsCutAndSaysSo(t *testing.T) {
 		Body:        strings.Repeat("a", 100),
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{
+	result := fetchCall(t, tool, core.ToolSettings{
 		FetchAllowPrivateHosts: true,
 		FetchMaxBytes:          40,
 	}, fmt.Sprintf(`{"url": %q}`, server.URL))
@@ -202,7 +202,7 @@ func TestABodyPastTheCapKeepsItsHeadAndTail(t *testing.T) {
 		Body:        strings.Repeat("a", 10) + strings.Repeat("b", 2000) + strings.Repeat("c", 10),
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{
+	result := fetchCall(t, tool, core.ToolSettings{
 		FetchAllowPrivateHosts: true,
 		ObservationCapChars:    500,
 	}, fmt.Sprintf(`{"url": %q}`, server.URL))
@@ -229,7 +229,7 @@ func TestATimeoutFailsAsData(t *testing.T) {
 	}))
 	defer server.Close()
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchTimeoutS: 1, FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchTimeoutS: 1, FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !result.IsError {
 		t.Errorf("the result is %v, want an error the model reads", result)
@@ -249,7 +249,7 @@ func TestABinaryBodyComesBackAsMetadata(t *testing.T) {
 		Body:        "\x89PNG\r\n\x1a\nnot really an image",
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if result.IsError {
 		t.Errorf("the result is an error, want the metadata as data: %v", result)
@@ -277,7 +277,7 @@ func TestARefusedAddressFailsBeforeItDials(t *testing.T) {
 	}))
 	defer server.Close()
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{}, fmt.Sprintf(`{"url": %q}`, server.URL))
+	result := fetchCall(t, tool, core.ToolSettings{}, fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !result.IsError {
 		t.Errorf("the result is %v, want a refusal", result)
 	}
@@ -299,7 +299,7 @@ func TestARedirectToARefusedAddressIsRefused(t *testing.T) {
 		Location: "http://169.254.169.254/latest/meta-data/",
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !result.IsError {
 		t.Errorf("the result is %v, want the redirect refused", result)
@@ -325,11 +325,11 @@ func TestTheUserAgentFollowsTheSettings(t *testing.T) {
 	defer server.Close()
 	tool := New()
 
-	fetchCall(t, tool, poo.ToolSettings{
+	fetchCall(t, tool, core.ToolSettings{
 		FetchAllowPrivateHosts: true,
 		FetchUserAgent:         "probe/1.0",
 	}, fmt.Sprintf(`{"url": %q}`, server.URL))
-	fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 
 	mu.Lock()
@@ -350,30 +350,30 @@ func TestTheUserAgentFollowsTheSettings(t *testing.T) {
 // that differ in the query are two.
 func TestADoomLoopKeyMergesRespellingsButNotQueries(t *testing.T) {
 	tool := New()
-	first, err := tool.Prepare([]byte(`{"url": "https://Example.com/search?q=1"}`), poo.PrepareEnv{})
+	first, err := tool.Prepare([]byte(`{"url": "https://Example.com/search?q=1"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	respelled, err := tool.Prepare([]byte(`{"url": "https://example.com:443/search?q=1"}`), poo.PrepareEnv{})
+	respelled, err := tool.Prepare([]byte(`{"url": "https://example.com:443/search?q=1"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	otherQuery, err := tool.Prepare([]byte(`{"url": "https://example.com/search?q=2"}`), poo.PrepareEnv{})
+	otherQuery, err := tool.Prepare([]byte(`{"url": "https://example.com/search?q=2"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	otherFormat, err := tool.Prepare([]byte(`{"url": "https://example.com/search?q=1", "format": "raw"}`), poo.PrepareEnv{})
+	otherFormat, err := tool.Prepare([]byte(`{"url": "https://example.com/search?q=1", "format": "raw"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
-	if string(first.(poo.CanonicalKeyer).CanonicalKey()) != string(respelled.(poo.CanonicalKeyer).CanonicalKey()) {
-		t.Errorf("the respelled URL has a different key: %s vs %s", first.(poo.CanonicalKeyer).CanonicalKey(), respelled.(poo.CanonicalKeyer).CanonicalKey())
+	if string(first.(core.CanonicalKeyer).CanonicalKey()) != string(respelled.(core.CanonicalKeyer).CanonicalKey()) {
+		t.Errorf("the respelled URL has a different key: %s vs %s", first.(core.CanonicalKeyer).CanonicalKey(), respelled.(core.CanonicalKeyer).CanonicalKey())
 	}
-	if string(first.(poo.CanonicalKeyer).CanonicalKey()) == string(otherQuery.(poo.CanonicalKeyer).CanonicalKey()) {
-		t.Errorf("two queries share one key: %s", first.(poo.CanonicalKeyer).CanonicalKey())
+	if string(first.(core.CanonicalKeyer).CanonicalKey()) == string(otherQuery.(core.CanonicalKeyer).CanonicalKey()) {
+		t.Errorf("two queries share one key: %s", first.(core.CanonicalKeyer).CanonicalKey())
 	}
-	if string(first.(poo.CanonicalKeyer).CanonicalKey()) == string(otherFormat.(poo.CanonicalKeyer).CanonicalKey()) {
-		t.Errorf("two formats share one key: %s", first.(poo.CanonicalKeyer).CanonicalKey())
+	if string(first.(core.CanonicalKeyer).CanonicalKey()) == string(otherFormat.(core.CanonicalKeyer).CanonicalKey()) {
+		t.Errorf("two formats share one key: %s", first.(core.CanonicalKeyer).CanonicalKey())
 	}
 }
 
@@ -393,7 +393,7 @@ func TestARedirectChainPastTheLimitFails(t *testing.T) {
 	}))
 	defer server.Close()
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !result.IsError {
 		t.Errorf("the result is %v, want the chain refused", result)
@@ -416,7 +416,7 @@ func TestAReservedNetworkIsRefused(t *testing.T) {
 		"http://169.254.169.254/latest/meta-data/",
 		"http://[fec0::1]/",
 	} {
-		result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+		result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 			fmt.Sprintf(`{"url": %q}`, url))
 		if !result.IsError {
 			t.Errorf("the fetch of %s succeeded, want the range refused", url)
@@ -433,7 +433,7 @@ func TestAJSONBodyComesBackWhole(t *testing.T) {
 		Body:        `{"answer": 42}`,
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if got := structuredOf(t, result)["body"]; got != `{"answer": 42}` {
 		t.Errorf("the JSON body is %q, want the body as it came", got)
@@ -449,7 +449,7 @@ func TestABodyWithNoContentTypeIsTextWhenItsBytesAre(t *testing.T) {
 		Body:   "plain words, no header",
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !strings.Contains(result.Text, "plain words, no header") {
 		t.Errorf("the result is %q, want the untyped body", result.Text)
@@ -466,7 +466,7 @@ func TestABadCharsetFailsTheCallAsData(t *testing.T) {
 		Body:        "<p>words</p>",
 	})
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		fmt.Sprintf(`{"url": %q}`, server.URL))
 	if !result.IsError {
 		t.Errorf("the result is %v, want the conversion refused", result)
@@ -491,7 +491,7 @@ func TestAMultiHomedHostIsRefusedOnOneBadRecord(t *testing.T) {
 	defer func() { resolve = restore }()
 
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{}, `{"url": "http://multi.example.com/"}`)
+	result := fetchCall(t, tool, core.ToolSettings{}, `{"url": "http://multi.example.com/"}`)
 	if !result.IsError {
 		t.Errorf("the result is %v, want the host refused on its private record", result)
 	}
@@ -508,7 +508,7 @@ func TestAResolverFailureFailsClosed(t *testing.T) {
 	defer func() { resolve = restore }()
 
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{FetchAllowPrivateHosts: true},
+	result := fetchCall(t, tool, core.ToolSettings{FetchAllowPrivateHosts: true},
 		`{"url": "http://unreachable.example.com/"}`)
 	if !result.IsError {
 		t.Errorf("the result is %v, want the resolution failure as the error", result)
@@ -593,7 +593,7 @@ func TestKeepBodyDecidesByTheType(t *testing.T) {
 // failure alone would still be an error.
 func TestAPrivateAddressRefusalNamesTheSetting(t *testing.T) {
 	tool := New()
-	result := fetchCall(t, tool, poo.ToolSettings{}, `{"url": "http://10.0.0.7:8080/"}`)
+	result := fetchCall(t, tool, core.ToolSettings{}, `{"url": "http://10.0.0.7:8080/"}`)
 	if !result.IsError {
 		t.Errorf("the result is %v, want the private address refused", result)
 	}
@@ -614,11 +614,11 @@ func TestARuleMatchesTheURL(t *testing.T) {
 		t.Fatalf("the policy: %v", err)
 	}
 	for _, url := range []string{"https://docs.example.com/index.html", "https://docs.example.com/guide/intro.html"} {
-		info := poo.ToolCallInfo{
+		info := core.ToolCallInfo{
 			Spec:      spec,
 			Arguments: []byte(fmt.Sprintf(`{"url": %q}`, url)),
 		}
-		decision, err := policy.BeforeTool(poo.HookContext{}, info)
+		decision, err := policy.BeforeTool(core.HookContext{}, info)
 		if err != nil {
 			t.Fatalf("decide %s: %v", url, err)
 		}
@@ -627,11 +627,11 @@ func TestARuleMatchesTheURL(t *testing.T) {
 		}
 	}
 	// A fetch the rule does not match rides on the read-only class.
-	info := poo.ToolCallInfo{
+	info := core.ToolCallInfo{
 		Spec:      spec,
 		Arguments: []byte(`{"url": "https://other.example.com/"}`),
 	}
-	decision, err := policy.BeforeTool(poo.HookContext{}, info)
+	decision, err := policy.BeforeTool(core.HookContext{}, info)
 	if err != nil {
 		t.Fatalf("decide: %v", err)
 	}
@@ -653,7 +653,7 @@ func TestPrepareRefusesWhatItCannotFetch(t *testing.T) {
 		`{"url": "", "format": "raw"}`,
 		`{"url": "https://a/"} {"url": "https://b/"}`,
 	} {
-		if _, err := tool.Prepare([]byte(arguments), poo.PrepareEnv{}); err == nil {
+		if _, err := tool.Prepare([]byte(arguments), core.PrepareEnv{}); err == nil {
 			t.Errorf("prepare %s succeeded, want a failure the model corrects", arguments)
 		}
 	}

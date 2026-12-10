@@ -1,8 +1,8 @@
 package fileio
 
 import (
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Reachable reports whether the resolved path is one the session may open:
@@ -10,7 +10,7 @@ import (
 //
 // Every file tool answers through this one rule, so read and
 // codegraph reach the same files.
-func Reachable(env poo.PrepareEnv, abs string) bool {
+func Reachable(env core.PrepareEnv, abs string) bool {
 	if env.WorkingDir == "" {
 		return true
 	}

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // SystemOneConfig configures the systemone decider.
@@ -64,10 +64,10 @@ func NewSystemOneDecider(cfg SystemOneConfig) *SystemOneDecider {
 // names none, and the model must serve the systemone operation: a model
 // that does not cannot answer a question, and assigning it to the
 // decider's role is refused.
-func NewSystemOneDeciderFor(model poo.ModelInfo, cfg SystemOneConfig) (*SystemOneDecider, error) {
-	if !model.HasOp(poo.OpSystemOne) {
+func NewSystemOneDeciderFor(model core.ModelInfo, cfg SystemOneConfig) (*SystemOneDecider, error) {
+	if !model.HasOp(core.OpSystemOne) {
 		return nil, fmt.Errorf("openai: the model %q does not serve the %q operation",
-			modelName(model), poo.OpSystemOne)
+			modelName(model), core.OpSystemOne)
 	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = model.Endpoint
@@ -504,7 +504,7 @@ func deferred(err error) error {
 }
 
 // modelName names a model.
-func modelName(m poo.ModelInfo) string {
+func modelName(m core.ModelInfo) string {
 	if m.Name != "" {
 		return m.Name
 	}

@@ -30,7 +30,7 @@ Not every customization requires writing Go. `poo` separates operational configu
 
 ## Stdlib-Only Core
 
-The core packages — `poo`, `poo/prompt`, `poo/decide`, and `poo/wire/protocol` — depend on the Go standard library only. `internal/depcheck` enforces this boundary in `go test`.
+The core packages — `poo/core`, `poo/core/prompt`, `poo/core/decide`, and `poo/wire/protocol` — depend on the Go standard library only. `internal/depcheck` enforces this boundary in `go test`.
 
 Opt-in packages (YAML/TOML config, MCP SDK, QuickJS/Starlark codemode, SQLite, readline) live outside the core. Consumers embedding `poo` only pull in the dependencies they actually link.
 

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	storesession "github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -24,31 +24,31 @@ func codeOf(err error) string {
 		return ""
 	}
 	switch {
-	case errors.Is(err, poo.ErrBusy):
+	case errors.Is(err, core.ErrBusy):
 		return protocol.DataBusy
-	case errors.Is(err, poo.ErrNotRunning):
+	case errors.Is(err, core.ErrNotRunning):
 		return protocol.DataNotRunning
-	case errors.Is(err, poo.ErrCallNotBackgroundable):
+	case errors.Is(err, core.ErrCallNotBackgroundable):
 		return protocol.DataCallNotBackgroundable
-	case errors.Is(err, poo.ErrSessionClosed):
+	case errors.Is(err, core.ErrSessionClosed):
 		return protocol.DataSessionClosed
-	case errors.Is(err, poo.ErrSessionBroken):
+	case errors.Is(err, core.ErrSessionBroken):
 		return protocol.DataSessionBroken
-	case errors.Is(err, poo.ErrLeaseLost):
+	case errors.Is(err, core.ErrLeaseLost):
 		return protocol.DataLeaseLost
-	case errors.Is(err, poo.ErrUnknownProfile):
+	case errors.Is(err, core.ErrUnknownProfile):
 		return protocol.DataUnknownProfile
-	case errors.Is(err, poo.ErrUnknownModel):
+	case errors.Is(err, core.ErrUnknownModel):
 		return protocol.DataUnknownModel
-	case errors.Is(err, poo.ErrSessionIncompatible):
+	case errors.Is(err, core.ErrSessionIncompatible):
 		return protocol.DataSessionIncompatible
-	case errors.Is(err, poo.ErrUnansweredCall):
+	case errors.Is(err, core.ErrUnansweredCall):
 		return protocol.DataUnansweredCall
-	case errors.Is(err, poo.ErrUnsupportedMode):
+	case errors.Is(err, core.ErrUnsupportedMode):
 		return protocol.DataUnsupportedMode
-	case errors.Is(err, poo.ErrPromptRender):
+	case errors.Is(err, core.ErrPromptRender):
 		return protocol.DataInvalidSettings
-	case errors.Is(err, poo.ErrNoSessionHeader), errors.Is(err, poo.ErrCodecVersion):
+	case errors.Is(err, core.ErrNoSessionHeader), errors.Is(err, core.ErrCodecVersion):
 		return protocol.DataCodecMismatch
 	case errors.Is(err, storesession.ErrInvalidSessionID):
 		return protocol.DataInvalidParams
@@ -70,13 +70,13 @@ func codeOf(err error) string {
 	}
 	// An input the session refused: an unknown message id, or a
 	// delivery note that does not describe a number of characters.
-	var invalid *poo.ErrInvalidInput
+	var invalid *core.ErrInvalidInput
 	if errors.As(err, &invalid) {
 		return protocol.DataInvalidParams
 	}
 	// A provider error that says the session does not fit this build.
-	var perr *poo.ProviderError
-	if errors.As(err, &perr) && perr.Kind == poo.ProviderKindSessionIncompatible {
+	var perr *core.ProviderError
+	if errors.As(err, &perr) && perr.Kind == core.ProviderKindSessionIncompatible {
 		return protocol.DataSessionIncompatible
 	}
 	return protocol.DataInternalError

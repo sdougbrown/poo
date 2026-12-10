@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/tool/read"
 )
 
@@ -57,7 +57,7 @@ func TestAudioIsReturnedAsTheSound(t *testing.T) {
 	data := wavData(0.5)
 	path, size := writeAudio(t, dir, "clip.wav", data)
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityAudio)), map[string]any{"path": "clip.wav"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityAudio)), map[string]any{"path": "clip.wav"}, dir)
 	if res.IsError {
 		t.Fatalf("reading audio failed: %s", res.Text)
 	}
@@ -65,7 +65,7 @@ func TestAudioIsReturnedAsTheSound(t *testing.T) {
 		t.Fatalf("the read returned %d attachments, want one", len(res.Attachments))
 	}
 	attachment := res.Attachments[0]
-	if attachment.Modality != poo.ModalityAudio {
+	if attachment.Modality != core.ModalityAudio {
 		t.Errorf("the attachment's modality is %q, want audio", attachment.Modality)
 	}
 	if attachment.MediaType != "audio/wav" {
@@ -84,7 +84,7 @@ func TestAudioIsRefusedForAModelThatCannotReadIt(t *testing.T) {
 	dir := t.TempDir()
 	writeAudio(t, dir, "clip.wav", wavData(0.25))
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityImage)), map[string]any{"path": "clip.wav"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityImage)), map[string]any{"path": "clip.wav"}, dir)
 	if len(res.Attachments) != 0 {
 		t.Fatalf("a text-only model was given %d attachments", len(res.Attachments))
 	}
@@ -106,7 +106,7 @@ func TestAnMP3AndItsHeaderAreRecognised(t *testing.T) {
 	body := append([]byte("ID3\x04\x00\x00"), make([]byte, 64)...)
 	writeAudio(t, dir, "clip.mp3", body)
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityAudio)), map[string]any{"path": "clip.mp3"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityAudio)), map[string]any{"path": "clip.mp3"}, dir)
 	if len(res.Attachments) != 1 {
 		t.Fatalf("the read returned %d attachments, want one: %s", len(res.Attachments), res.Text)
 	}
@@ -122,14 +122,14 @@ func TestAnOversizedRecordingIsRefused(t *testing.T) {
 	head := []byte("ID3\x04\x00\x00")
 	exact := append(append([]byte(nil), head...), make([]byte, read.MaxAudioBytes-len(head))...)
 	writeAudio(t, dir, "exact.mp3", exact)
-	if res := call(t, read.New(read.WithInputs(poo.ModalityAudio)), map[string]any{"path": "exact.mp3"}, dir); len(res.Attachments) != 1 {
+	if res := call(t, read.New(read.WithInputs(core.ModalityAudio)), map[string]any{"path": "exact.mp3"}, dir); len(res.Attachments) != 1 {
 		t.Fatalf("a recording of exactly the limit was refused: %s", res.Text)
 	}
 
 	body := append(append([]byte(nil), head...), make([]byte, read.MaxAudioBytes-len(head)+1)...)
 	writeAudio(t, dir, "big.mp3", body)
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityAudio)), map[string]any{"path": "big.mp3"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityAudio)), map[string]any{"path": "big.mp3"}, dir)
 	if len(res.Attachments) != 0 {
 		t.Fatal("an oversized recording was returned")
 	}
@@ -146,7 +146,7 @@ func TestAMp3WithoutATagIsRecognised(t *testing.T) {
 	body := append([]byte{0xff, 0xfb, 0x90, 0x00}, make([]byte, 400)...)
 	writeAudio(t, dir, "clip.mp3", body)
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityAudio)), map[string]any{"path": "clip.mp3"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityAudio)), map[string]any{"path": "clip.mp3"}, dir)
 	if len(res.Attachments) != 1 {
 		t.Fatalf("the read returned %d attachments, want one: %s", len(res.Attachments), res.Text)
 	}
@@ -160,7 +160,7 @@ func TestAMp3WithoutATagIsRecognised(t *testing.T) {
 // the use.
 func TestTheAudioDescriptionIsOnlyOfferedToAModelThatReadsIt(t *testing.T) {
 	without := read.New()
-	with := read.New(read.WithInputs(poo.ModalityAudio))
+	with := read.New(read.WithInputs(core.ModalityAudio))
 	if strings.Contains(without.Spec().Description, "audio") {
 		t.Errorf("a model that cannot read audio is offered it: %q", without.Spec().Description)
 	}
@@ -185,7 +185,7 @@ func TestAnAdtsStreamIsNotAnMp3(t *testing.T) {
 	body := append([]byte{0xff, 0xf9, 0x50, 0x80, 0x00}, make([]byte, 400)...)
 	writeAudio(t, dir, "clip.aac", body)
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityAudio)), map[string]any{"path": "clip.aac"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityAudio)), map[string]any{"path": "clip.aac"}, dir)
 	if len(res.Attachments) != 0 {
 		t.Fatalf("an ADTS stream was returned as %+v", res.Attachments[0])
 	}
@@ -195,7 +195,7 @@ func TestAnAdtsStreamIsNotAnMp3(t *testing.T) {
 // change enables: one line for each modality, in the description and in the
 // guidance.
 func TestAModelThatReadsBothModalitiesIsToldBoth(t *testing.T) {
-	both := read.New(read.WithInputs(poo.ModalityImage, poo.ModalityAudio))
+	both := read.New(read.WithInputs(core.ModalityImage, core.ModalityAudio))
 	description := both.Spec().Description
 	if !strings.Contains(description, "image") || !strings.Contains(description, "audio") {
 		t.Errorf("the description offers one modality only: %q", description)

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // A user message can carry a provider block this API produced: the
@@ -18,9 +18,9 @@ import (
 const compactionItem = `{"type":"compaction","id":"cmp_1","encrypted_content":"gAAAA-encrypted-window","summary":[{"type":"summary_text","text":"earlier turns"}]}`
 
 // compactionBlock is the required block that carries compactionItem.
-func compactionBlock() poo.ProviderBlock {
-	return poo.ProviderBlock{
-		API:      poo.APIResponses,
+func compactionBlock() core.ProviderBlock {
+	return core.ProviderBlock{
+		API:      core.APIResponses,
 		Type:     "compaction",
 		Data:     json.RawMessage(compactionItem),
 		Required: true,
@@ -29,19 +29,19 @@ func compactionBlock() poo.ProviderBlock {
 
 // windowMessage is the message the core installs for a provider window: a
 // user message made only of required provider blocks.
-func windowMessage(blocks ...poo.ProviderBlock) poo.Message {
-	content := make([]poo.ContentBlock, 0, len(blocks))
+func windowMessage(blocks ...core.ProviderBlock) core.Message {
+	content := make([]core.ContentBlock, 0, len(blocks))
 	for i := range blocks {
-		content = append(content, poo.ContentBlock{Kind: poo.ContentProvider, Provider: &blocks[i]})
+		content = append(content, core.ContentBlock{Kind: core.ContentProvider, Provider: &blocks[i]})
 	}
-	return poo.Message{Role: poo.RoleUser, Origin: poo.OriginCompaction, Content: content}
+	return core.Message{Role: core.RoleUser, Origin: core.OriginCompaction, Content: content}
 }
 
 // reasoningBlock is the required block for a reasoning item the endpoint
 // returned.
-func reasoningBlock() poo.ProviderBlock {
-	return poo.ProviderBlock{
-		API:      poo.APIResponses,
+func reasoningBlock() core.ProviderBlock {
+	return core.ProviderBlock{
+		API:      core.APIResponses,
 		Type:     "reasoning",
 		Data:     json.RawMessage(reasoningItem),
 		Required: true,
@@ -56,12 +56,12 @@ func TestAProviderWindowRidesAsItsOwnItems(t *testing.T) {
 	srv := newServer(t, completedStream)
 	tr := newTransport(srv.URL)
 
-	history := []poo.Message{
+	history := []core.Message{
 		windowMessage(compactionBlock(), reasoningBlock()),
-		poo.NewTextMessage(poo.RoleUser, poo.CompactionMarkerText),
-		poo.NewTextMessage(poo.RoleUser, "go on"),
+		core.NewTextMessage(core.RoleUser, core.CompactionMarkerText),
+		core.NewTextMessage(core.RoleUser, "go on"),
 	}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
 		Messages:  history,
 		MaxTokens: 64,
@@ -86,7 +86,7 @@ func TestAProviderWindowRidesAsItsOwnItems(t *testing.T) {
 	want := []string{
 		compactionItem,
 		reasoningItem,
-		`{"type":"message","role":"user","content":[{"type":"input_text","text":"` + poo.CompactionMarkerText + `"}]}`,
+		`{"type":"message","role":"user","content":[{"type":"input_text","text":"` + core.CompactionMarkerText + `"}]}`,
 		`{"type":"message","role":"user","content":[{"type":"input_text","text":"go on"}]}`,
 	}
 	if len(input) != len(want) {
@@ -106,19 +106,19 @@ func TestAUserMessageKeepsTheOrderOfItsOpaqueBlocks(t *testing.T) {
 	tr := newTransport(srv.URL)
 
 	compaction := compactionBlock()
-	message := poo.Message{Role: poo.RoleUser, Content: []poo.ContentBlock{
-		{Kind: poo.ContentText, Text: "before"},
-		{Kind: poo.ContentImage, MediaType: "image/png", Data: []byte("PNG")},
-		{Kind: poo.ContentProvider, Provider: &compaction},
-		{Kind: poo.ContentText, Text: "after"},
+	message := core.Message{Role: core.RoleUser, Content: []core.ContentBlock{
+		{Kind: core.ContentText, Text: "before"},
+		{Kind: core.ContentImage, MediaType: "image/png", Data: []byte("PNG")},
+		{Kind: core.ContentProvider, Provider: &compaction},
+		{Kind: core.ContentText, Text: "after"},
 	}}
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "gpt-6.1-sol",
-		ModelInfo: poo.ModelInfo{
+		ModelInfo: core.ModelInfo{
 			ModelID: "gpt-6.1-sol",
-			Inputs:  []poo.Modality{poo.ModalityText, poo.ModalityImage},
+			Inputs:  []core.Modality{core.ModalityText, core.ModalityImage},
 		},
-		Messages:  []poo.Message{message},
+		Messages:  []core.Message{message},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -149,9 +149,9 @@ func TestAForkCarriesAnAppendedOpaqueBlock(t *testing.T) {
 	srv := newServer(t, completedStream, completedStream)
 	tr := newTransport(srv.URL)
 
-	reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "gpt-6.1-sol",
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 64,
 	})
 	if err != nil {
@@ -160,7 +160,7 @@ func TestAForkCarriesAnAppendedOpaqueBlock(t *testing.T) {
 	read(t, reader)
 	reader.Close()
 
-	forked, err := tr.Fork(context.Background(), rendered, []poo.Message{windowMessage(compactionBlock())}, 64, poo.ForkOptions{})
+	forked, err := tr.Fork(context.Background(), rendered, []core.Message{windowMessage(compactionBlock())}, 64, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}

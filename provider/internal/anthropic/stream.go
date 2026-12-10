@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
@@ -79,7 +79,7 @@ type Reader struct {
 	// parent is the context the transport's own timeout was applied to.
 	parent context.Context
 	// pending holds events the reader has decoded but not yet returned.
-	pending []poo.StreamItem
+	pending []core.StreamItem
 	// done reports that the stream is finished.
 	done bool
 	// err holds the failure that ended the stream.
@@ -88,7 +88,7 @@ type Reader struct {
 	ttft support.TTFT
 	// usage holds the usage report, so a stream that fails before its last
 	// event arrives can still report what it knows.
-	usage *poo.UsageReport
+	usage *core.UsageReport
 	// usageSent reports that the usage report has been produced.
 	usageSent bool
 	// progress restarts the stream's progress bound.
@@ -96,7 +96,7 @@ type Reader struct {
 	// calls holds the tool calls the blocks have made so far, by the index
 	// of the block that carries them, so the arguments a call accumulates
 	// stay with the call they belong to.
-	calls map[int]*poo.ToolCallDelta
+	calls map[int]*core.ToolCallDelta
 	// signature holds the first thinking signature the response carried.
 	//
 	// The core attaches one signature to the one thinking block it keeps,
@@ -115,12 +115,12 @@ func NewReader(stream support.Stream) *Reader {
 		parent:   stream.Parent,
 		ttft:     stream.TTFT,
 		progress: stream.Progress,
-		calls:    map[int]*poo.ToolCallDelta{},
+		calls:    map[int]*core.ToolCallDelta{},
 	}
 }
 
 // Next returns the next event.
-func (r *Reader) Next() (poo.StreamItem, error) {
+func (r *Reader) Next() (core.StreamItem, error) {
 	if len(r.pending) > 0 {
 		ev := r.pending[0]
 		r.pending = r.pending[1:]
@@ -128,9 +128,9 @@ func (r *Reader) Next() (poo.StreamItem, error) {
 	}
 	if r.done {
 		if r.err != nil {
-			return poo.StreamItem{}, r.err
+			return core.StreamItem{}, r.err
 		}
-		return poo.StreamItem{}, io.EOF
+		return core.StreamItem{}, io.EOF
 	}
 
 	for {
@@ -190,19 +190,19 @@ func (r *Reader) dispatch(payload []byte) error {
 		switch event.ContentBlock.Type {
 		case "tool_use":
 			r.ttft.Mark()
-			call := &poo.ToolCallDelta{
+			call := &core.ToolCallDelta{
 				Index: event.Index,
 				ID:    event.ContentBlock.ID,
 				Name:  event.ContentBlock.Name,
 				// The endpoint sent the call in its own block.
-				Origin: poo.CallOriginWire,
+				Origin: core.CallOriginWire,
 			}
 			r.calls[event.Index] = call
 			// The event carries a copy, not the call itself: the call is
 			// the one the fragments accumulate into, and an event that
 			// shares it would change as the block goes on.
 			out := *call
-			r.pending = append(r.pending, poo.StreamItem{Kind: "tool_call", ToolCall: &out})
+			r.pending = append(r.pending, core.StreamItem{Kind: "tool_call", ToolCall: &out})
 		}
 	case "content_block_delta":
 		if event.Delta == nil {
@@ -212,17 +212,17 @@ func (r *Reader) dispatch(payload []byte) error {
 		case "text_delta":
 			if event.Delta.Text != "" {
 				r.ttft.Mark()
-				r.pending = append(r.pending, poo.StreamItem{
+				r.pending = append(r.pending, core.StreamItem{
 					Kind:  "delta",
-					Delta: &poo.Delta{Kind: "text", Text: event.Delta.Text},
+					Delta: &core.Delta{Kind: "text", Text: event.Delta.Text},
 				})
 			}
 		case "thinking_delta":
 			if event.Delta.Thinking != "" {
 				r.ttft.Mark()
-				r.pending = append(r.pending, poo.StreamItem{
+				r.pending = append(r.pending, core.StreamItem{
 					Kind:  "delta",
-					Delta: &poo.Delta{Kind: "thinking", Text: event.Delta.Thinking},
+					Delta: &core.Delta{Kind: "thinking", Text: event.Delta.Thinking},
 				})
 			}
 		case "signature_delta":
@@ -237,8 +237,8 @@ func (r *Reader) dispatch(payload []byte) error {
 			r.ttft.Mark()
 			call.Arguments = append(call.Arguments, event.Delta.PartialJSON...)
 			if len(call.Arguments) > maxToolArguments {
-				return &poo.ProviderError{
-					Kind:    poo.ProviderKindServer,
+				return &core.ProviderError{
+					Kind:    core.ProviderKindServer,
 					Message: "the tool arguments a block accumulated exceed the bound a request accepts",
 				}
 			}
@@ -247,7 +247,7 @@ func (r *Reader) dispatch(payload []byte) error {
 			out := *call
 			out.Arguments = []byte(event.Delta.PartialJSON)
 			out.Complete = support.IsCompleteJSON(string(call.Arguments))
-			r.pending = append(r.pending, poo.StreamItem{Kind: "tool_call", ToolCall: &out})
+			r.pending = append(r.pending, core.StreamItem{Kind: "tool_call", ToolCall: &out})
 		}
 	case "content_block_stop":
 		if call, ok := r.calls[event.Index]; ok && !call.Complete {
@@ -257,14 +257,14 @@ func (r *Reader) dispatch(payload []byte) error {
 			out := *call
 			out.Arguments = nil
 			out.Complete = true
-			r.pending = append(r.pending, poo.StreamItem{Kind: "tool_call", ToolCall: &out})
+			r.pending = append(r.pending, core.StreamItem{Kind: "tool_call", ToolCall: &out})
 		}
 	case "message_delta":
 		if event.Usage != nil {
 			r.recordUsage(event.Usage)
 		}
 		if event.Delta != nil && event.Delta.StopReason != "" {
-			r.pending = append(r.pending, poo.StreamItem{
+			r.pending = append(r.pending, core.StreamItem{
 				Kind:         "finish",
 				FinishReason: finish(event.Delta.StopReason),
 			})
@@ -277,16 +277,16 @@ func (r *Reader) dispatch(payload []byte) error {
 }
 
 // finish maps the API's stop reason to the reason the core names.
-func finish(reason string) poo.FinishReason {
+func finish(reason string) core.FinishReason {
 	switch reason {
 	case "max_tokens":
-		return poo.FinishLength
+		return core.FinishLength
 	case "tool_use":
-		return poo.FinishToolCalls
+		return core.FinishToolCalls
 	case "refusal":
-		return poo.FinishRefusal
+		return core.FinishRefusal
 	default:
-		return poo.FinishStop
+		return core.FinishStop
 	}
 }
 
@@ -298,7 +298,7 @@ func finish(reason string) poo.FinishReason {
 // and the run charges the whole prompt, so the cached counts fold in.
 func (r *Reader) recordUsage(u *Usage) {
 	if r.usage == nil {
-		r.usage = &poo.UsageReport{}
+		r.usage = &core.UsageReport{}
 	}
 	if u.InputTokens > 0 {
 		r.usage.InputTokens = u.InputTokens
@@ -318,15 +318,15 @@ func (r *Reader) recordUsage(u *Usage) {
 //
 // The usage report is produced, so every request has one, and the signatures
 // the thinking blocks carried are the provider blocks the response produced.
-func (r *Reader) close() (poo.StreamItem, error) {
+func (r *Reader) close() (core.StreamItem, error) {
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
 		return ev, nil
 	}
 	if r.err != nil {
-		return poo.StreamItem{}, r.err
+		return core.StreamItem{}, r.err
 	}
-	return poo.StreamItem{}, io.EOF
+	return core.StreamItem{}, io.EOF
 }
 
 // fail ends the stream with a failure.
@@ -334,34 +334,34 @@ func (r *Reader) close() (poo.StreamItem, error) {
 // The usage report follows the failure, so a consumer sees the request's
 // accounting even when the stream broke. The failure itself is returned by
 // the next call.
-func (r *Reader) fail(err error) (poo.StreamItem, error) {
+func (r *Reader) fail(err error) (core.StreamItem, error) {
 	r.done = true
 	r.err = err
 	r.pending = r.appendUsage(r.pending)
 	if ev, ok := support.Take(&r.pending); ok {
 		return ev, nil
 	}
-	return poo.StreamItem{}, err
+	return core.StreamItem{}, err
 }
 
 // appendUsage adds the usage report to a list of events.
-func (r *Reader) appendUsage(evs []poo.StreamItem) []poo.StreamItem {
+func (r *Reader) appendUsage(evs []core.StreamItem) []core.StreamItem {
 	if r.usageSent {
 		return evs
 	}
 	if r.usage == nil {
-		r.usage = &poo.UsageReport{}
+		r.usage = &core.UsageReport{}
 	}
 	r.usage.TTFTMS = r.ttft.MS()
 	r.usageSent = true
-	return append(evs, poo.StreamItem{Kind: "usage", Usage: r.usage})
+	return append(evs, core.StreamItem{Kind: "usage", Usage: r.usage})
 }
 
 // ReportUsage returns the usage report the reader holds.
 //
 // A stream that failed before its last event arrived still produced tokens,
 // so the reader reports what it knows.
-func (r *Reader) ReportUsage() *poo.UsageReport {
+func (r *Reader) ReportUsage() *core.UsageReport {
 	return r.usage
 }
 
@@ -372,7 +372,7 @@ func (r *Reader) ReportUsage() *poo.UsageReport {
 // the harness carries it beside the thinking it signed. The first signature
 // is the one reported, because the core keeps one thinking block and
 // attaches one companion to it.
-func (r *Reader) ReportProviderBlocks() []poo.ProviderBlock {
+func (r *Reader) ReportProviderBlocks() []core.ProviderBlock {
 	if r.signature == "" {
 		return nil
 	}
@@ -380,8 +380,8 @@ func (r *Reader) ReportProviderBlocks() []poo.ProviderBlock {
 	if err != nil {
 		return nil
 	}
-	return []poo.ProviderBlock{{
-		API:      poo.APIAnthropicMessages,
+	return []core.ProviderBlock{{
+		API:      core.APIAnthropicMessages,
 		Type:     "thinking_signature",
 		Data:     encoded,
 		Required: true,
@@ -398,7 +398,7 @@ func (r *Reader) providerError(body *support.ErrorBody) error {
 	if message == "" {
 		message = "the endpoint returned an error"
 	}
-	return support.NewProviderError(0, code, body.Type, message, poo.ProviderKindServer)
+	return support.NewProviderError(0, code, body.Type, message, core.ProviderKindServer)
 }
 
 // Close releases the response.

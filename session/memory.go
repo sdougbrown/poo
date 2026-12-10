@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Memory is the ephemeral store.
@@ -18,7 +18,7 @@ import (
 type Memory struct {
 	mu sync.Mutex
 	// records holds the records, in order.
-	records []poo.Record
+	records []core.Record
 	// seq numbers the records the memory stamped.
 	seq int64
 }
@@ -31,14 +31,14 @@ func NewMemory() *Memory { return &Memory{} }
 // The write is serialized, so a concurrent append never interleaves two
 // records. The record is stamped with the memory's own sequence number
 // and timestamp, as a store does.
-func (m *Memory) Append(ctx context.Context, rec poo.Record) error {
+func (m *Memory) Append(ctx context.Context, rec core.Record) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	m.seq++
-	poo.Stamp(rec, m.seq, time.Now())
+	core.Stamp(rec, m.seq, time.Now())
 	m.records = append(m.records, rec)
 	return nil
 }
@@ -48,7 +48,7 @@ func (m *Memory) Flush(ctx context.Context) error { return nil }
 
 // ReadRecords reads the memory's records back, oldest first. It is the
 // read side the session's history tool reads through.
-func (m *Memory) ReadRecords(ctx context.Context) ([]poo.Record, error) {
+func (m *Memory) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	return m.Records(), nil
 }
 
@@ -56,17 +56,17 @@ func (m *Memory) ReadRecords(ctx context.Context) ([]poo.Record, error) {
 //
 // The slice is a copy, but the records in it are the memory's own: they
 // are live.
-func (m *Memory) Records() []poo.Record {
+func (m *Memory) Records() []core.Record {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return append([]poo.Record(nil), m.records...)
+	return append([]core.Record(nil), m.records...)
 }
 
 // Create starts a session in the memory.
 //
 // The session's records are kept in memory, like every other record: the
 // memory is a store without a file.
-func (m *Memory) Create(ctx context.Context, created *poo.SessionCreatedRecord) (string, error) {
+func (m *Memory) Create(ctx context.Context, created *core.SessionCreatedRecord) (string, error) {
 	if created == nil {
 		return "", &Error{Code: CodeStoreError, Message: "the session has no header"}
 	}
@@ -77,7 +77,7 @@ func (m *Memory) Create(ctx context.Context, created *poo.SessionCreatedRecord) 
 		return "", &Error{Code: CodeStoreError, Message: "the session has no id"}
 	}
 	if created.Format == "" {
-		created.Format = poo.FormatVersion
+		created.Format = core.FormatVersion
 	}
 	if created.CreatedAt == "" {
 		created.CreatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -119,7 +119,7 @@ func (m *Memory) List(ctx context.Context) ([]Listing, error) {
 	if len(recs) == 0 {
 		return nil, nil
 	}
-	created, ok := recs[0].(*poo.SessionCreatedRecord)
+	created, ok := recs[0].(*core.SessionCreatedRecord)
 	if !ok {
 		return nil, &Error{Code: CodeCorruptLog, Message: "the session does not start with a session"}
 	}

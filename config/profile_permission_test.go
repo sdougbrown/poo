@@ -7,13 +7,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // policyCall runs a call through the runtime's policy with the real
 // spec of the named tool.
-func policyCall(t *testing.T, runtime *config.Runtime, tool string, args map[string]string) poo.ToolDecision {
+func policyCall(t *testing.T, runtime *config.Runtime, tool string, args map[string]string) core.ToolDecision {
 	t.Helper()
 	offered, ok := runtime.Options.Tools[tool]
 	if !ok {
@@ -23,7 +23,7 @@ func policyCall(t *testing.T, runtime *config.Runtime, tool string, args map[str
 	if err != nil {
 		t.Fatalf("encoding the %s arguments: %v", tool, err)
 	}
-	decision, err := runtime.Policy.BeforeTool(poo.HookContext{Context: context.Background()}, poo.ToolCallInfo{
+	decision, err := runtime.Policy.BeforeTool(core.HookContext{Context: context.Background()}, core.ToolCallInfo{
 		Spec:      offered.Spec(),
 		Arguments: raw,
 	})

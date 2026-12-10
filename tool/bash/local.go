@@ -7,7 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/safety/exec"
 	"sync"
 	"syscall"
 	"time"

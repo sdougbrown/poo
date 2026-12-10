@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/auth"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/provider/codex"
@@ -140,7 +140,7 @@ func buildCodex(t *testing.T, settings *config.Settings, client *http.Client) (*
 		HTTPClient:     client,
 		// The binary names itself on the requests it makes, so a build's
 		// transports and probes carry a name a test can read.
-		Build: poo.BuildInfo{Name: "poo", Version: "test"},
+		Build: core.BuildInfo{Name: "poo", Version: "test"},
 	})
 }
 
@@ -180,19 +180,19 @@ roles:
 	if model.Endpoint != codex.DefaultEndpoint {
 		t.Errorf("the endpoint is %q, want %q", model.Endpoint, codex.DefaultEndpoint)
 	}
-	if model.API != poo.APIResponses {
+	if model.API != core.APIResponses {
 		t.Errorf("the API is %q, want the Responses API", model.API)
 	}
 	if model.ContextLimit != 500000 || model.MaxOutput != 128000 {
 		t.Errorf("the limits are %d/%d, want the built-in 500000/128000", model.ContextLimit, model.MaxOutput)
 	}
-	if model.Tools.Mode != poo.ToolsNative {
+	if model.Tools.Mode != core.ToolsNative {
 		t.Errorf("the tools mode is %q, want native", model.Tools.Mode)
 	}
-	if !model.HasOp(poo.OpChat) {
+	if !model.HasOp(core.OpChat) {
 		t.Errorf("the model's ops are %v, want chat", model.Ops)
 	}
-	if !model.Reads(poo.ModalityImage) {
+	if !model.Reads(core.ModalityImage) {
 		t.Errorf("the model's inputs are %v, want image", model.Inputs)
 	}
 	levels := strings.Join(model.ReasoningLevels, ",")
@@ -215,9 +215,9 @@ roles:
 	if _, ok := transport.(*codex.Transport); !ok {
 		t.Fatalf("the transport is %T, want the Codex transport", transport)
 	}
-	reader, _, err := transport.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := transport.Stream(context.Background(), core.ChatRequest{
 		Model:     model.ModelID,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 32,
 	})
 	if err != nil {
@@ -321,9 +321,9 @@ roles:
 	if _, ok := transport.(*codex.Transport); !ok {
 		t.Fatalf("the transport is %T, want the Codex transport", transport)
 	}
-	reader, _, err := transport.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := transport.Stream(context.Background(), core.ChatRequest{
 		Model:     model.ModelID,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 32,
 	})
 	if err != nil {
@@ -460,7 +460,7 @@ roles:
 
 // catalogModel resolves a model the settings' catalog holds, for the tests that
 // read what a models file contributed.
-func catalogModel(t *testing.T, settings *config.Settings, name string) poo.ModelInfo {
+func catalogModel(t *testing.T, settings *config.Settings, name string) core.ModelInfo {
 	t.Helper()
 	model, err := catalog.New(settings.CatalogOptions()).Resolve(name)
 	if err != nil {
@@ -812,7 +812,7 @@ roles:
 	if builtin.ContextLimit != 272000 || builtin.MaxOutput != 128000 {
 		t.Errorf("the surviving built-in model's limits are %d/%d, want 272000/128000", builtin.ContextLimit, builtin.MaxOutput)
 	}
-	if builtin.Tools.Mode != poo.ToolsNative {
+	if builtin.Tools.Mode != core.ToolsNative {
 		t.Errorf("the surviving built-in model's tools mode is %q, want native", builtin.Tools.Mode)
 	}
 
@@ -994,9 +994,9 @@ roles:
 	if err != nil {
 		t.Fatalf("building the transport: %v", err)
 	}
-	reader, _, err := transport.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := transport.Stream(context.Background(), core.ChatRequest{
 		Model:     model.ModelID,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 32,
 	})
 	if err != nil {
@@ -1077,9 +1077,9 @@ roles:
 	if err != nil {
 		t.Fatalf("building the transport: %v", err)
 	}
-	reader, _, err := transport.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := transport.Stream(context.Background(), core.ChatRequest{
 		Model:     model.ModelID,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
 		MaxTokens: 32,
 	})
 	if err != nil {

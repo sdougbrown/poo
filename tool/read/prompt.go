@@ -3,9 +3,9 @@ package read
 import (
 	_ "embed"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core/prompt"
 )
 
 //go:embed prompt.md
@@ -15,11 +15,11 @@ var sectionText string
 // read returns the file itself, so the model is told it can look at one or
 // listen to one.
 var modalityLines = []struct {
-	modality poo.Modality
+	modality core.Modality
 	text     string
 }{
-	{poo.ModalityImage, "- An image file comes back as the image itself, so a screenshot is examined rather than described."},
-	{poo.ModalityAudio, "- An audio file comes back as the recording itself, so a clip is listened to rather than transcribed first."},
+	{core.ModalityImage, "- An image file comes back as the image itself, so a screenshot is examined rather than described."},
+	{core.ModalityAudio, "- An audio file comes back as the recording itself, so a clip is listened to rather than transcribed first."},
 }
 
 // section is the guidance the tool brings to the system prompt.

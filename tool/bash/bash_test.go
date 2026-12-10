@@ -12,18 +12,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
 // call runs a command through the tool and returns the result.
-func call(t *testing.T, tool *bash.Tool, command string, env poo.ToolEnv) poo.ToolResult {
+func call(t *testing.T, tool *bash.Tool, command string, env core.ToolEnv) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: env.WorkingDir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: env.WorkingDir})
 	if err != nil {
 		t.Fatalf("preparing %q: %v", command, err)
 	}
@@ -35,7 +35,7 @@ func call(t *testing.T, tool *bash.Tool, command string, env poo.ToolEnv) poo.To
 }
 
 // structured decodes the result's structured payload.
-func structured(t *testing.T, res poo.ToolResult) map[string]any {
+func structured(t *testing.T, res core.ToolResult) map[string]any {
 	t.Helper()
 	var out map[string]any
 	if err := json.Unmarshal(res.Structured, &out); err != nil {
@@ -49,8 +49,8 @@ func TestOutputLargerThanTheCapIsElidedHeadAndTail(t *testing.T) {
 	tool := &bash.Tool{ObservationCap: 200}
 
 	// 1000 numbered lines, so the head and the tail are both recognisable.
-	res := call(t, tool, "for i in $(seq 1 1000); do echo line-$i; done", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "for i in $(seq 1 1000); do echo line-$i; done", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 
@@ -84,8 +84,8 @@ func TestATimeoutReturnsPartialOutputWithTimedOut(t *testing.T) {
 
 	// A timed-out call is a recoverable error: the model has to see that
 	// it failed, with the partial output it produced before the kill.
-	res := call(t, tool, "echo before-the-sleep; sleep 30; echo after-the-sleep", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "echo before-the-sleep; sleep 30; echo after-the-sleep", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	if !res.IsError {
@@ -116,8 +116,8 @@ func TestABackgroundJobDoesNotSurviveTheCall(t *testing.T) {
 
 	// The shell prints the pid and exits. The child must not outlive the
 	// call.
-	res := call(t, tool, "sleep 300 & echo $! > pid.txt; echo started", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "sleep 300 & echo $! > pid.txt; echo started", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	obs := structured(t, res)
@@ -150,8 +150,8 @@ func TestATermIgnoringBackgroundJobDoesNotSurviveTheCall(t *testing.T) {
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 300 * time.Millisecond}
 
-	res := call(t, tool, "trap '' TERM; sleep 300 & echo $! > pid.txt; echo started", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "trap '' TERM; sleep 300 & echo $! > pid.txt; echo started", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	obs := structured(t, res)
@@ -191,14 +191,14 @@ func TestACancelledCallReturnsBeforeItsTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
 
 	start := time.Now()
-	res, err := tool.Call(ctx, prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res, err := tool.Call(ctx, prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	elapsed := time.Since(start)
@@ -245,8 +245,8 @@ func TestAHugeOutputCommandDoesNotBlock(t *testing.T) {
 	// A runaway producer writes far more than the capture cap. The call
 	// must still return, and the captured output must be capped.
 	start := time.Now()
-	res := call(t, tool, "yes abcdefghijklmnopqrstuvwxyz | head -c 20000000", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "yes abcdefghijklmnopqrstuvwxyz | head -c 20000000", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	elapsed := time.Since(start)
@@ -283,8 +283,8 @@ func TestTheAPIKeyVariableIsScrubbed(t *testing.T) {
 	env := append(os.Environ(), "POO_TEST_API_KEY=super-secret-value")
 	env = bash.ChildEnv(env, []string{"POO_TEST_API_KEY"})
 
-	res := call(t, tool, "echo \"key=[${POO_TEST_API_KEY}]\"; echo \"path=[$PATH]\"", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "echo \"key=[${POO_TEST_API_KEY}]\"; echo \"path=[$PATH]\"", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
 
@@ -311,7 +311,7 @@ func TestPrepareRejectsUnknownFieldsAndEmptyCommands(t *testing.T) {
 		`{}`,
 		`not json`,
 	} {
-		if _, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{}); err == nil {
+		if _, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{}); err == nil {
 			t.Errorf("Prepare accepted %s", raw)
 		}
 	}
@@ -321,8 +321,8 @@ func TestTheEnvelopeNamesTheExitCode(t *testing.T) {
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 5 * time.Second}
 
-	res := call(t, tool, "echo hello; exit 3", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "echo hello; exit 3", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 
@@ -346,7 +346,7 @@ func TestTheCommandRunsInTheWorkingDirectory(t *testing.T) {
 	dir := t.TempDir()
 	tool := bash.New()
 
-	res := call(t, tool, "pwd", poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
+	res := call(t, tool, "pwd", core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
 	obs := structured(t, res)
 	output, _ := obs["output"].(string)
 	got := strings.TrimSpace(output)
@@ -363,8 +363,8 @@ func TestTheShellIsFreshForEveryCall(t *testing.T) {
 	dir := t.TempDir()
 	tool := bash.New()
 
-	call(t, tool, "cd /tmp; export MARKER=set", poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
-	res := call(t, tool, "echo \"marker=[$MARKER]\"; pwd", poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
+	call(t, tool, "cd /tmp; export MARKER=set", core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
+	res := call(t, tool, "echo \"marker=[$MARKER]\"; pwd", core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}, Env: os.Environ()})
 
 	obs := structured(t, res)
 	output, _ := obs["output"].(string)
@@ -386,8 +386,8 @@ func TestObservationCapIsContextRelative(t *testing.T) {
 func TestAProcessKilledBySignalIsAnError(t *testing.T) {
 	tool := &bash.Tool{Timeout: 5 * time.Second}
 
-	res := call(t, tool, "echo about-to-die; kill -9 $$", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: t.TempDir()},
+	res := call(t, tool, "echo about-to-die; kill -9 $$", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: t.TempDir()},
 		Env:        os.Environ(),
 	})
 
@@ -406,8 +406,8 @@ func TestAProcessKilledBySignalIsAnError(t *testing.T) {
 func TestATimeoutOmitsSignal(t *testing.T) {
 	tool := &bash.Tool{Timeout: 100 * time.Millisecond}
 
-	res := call(t, tool, "sleep 10", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: t.TempDir()},
+	res := call(t, tool, "sleep 10", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: t.TempDir()},
 		Env:        os.Environ(),
 	})
 
@@ -427,8 +427,8 @@ func TestStderrJoinsTheOutput(t *testing.T) {
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 5 * time.Second}
 
-	res := call(t, tool, "echo to-the-stdout; echo to-the-stderr 1>&2", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "echo to-the-stdout; echo to-the-stderr 1>&2", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 
@@ -450,35 +450,35 @@ func TestTheTimeoutComesFromTheSettingsOrTheTool(t *testing.T) {
 	cases := []struct {
 		name         string
 		tool         bash.Tool
-		settings     poo.ToolSettings
+		settings     core.ToolSettings
 		sleep        string
 		wantTimedOut bool
 	}{
 		{
 			name:         "the tool's timeout, with the settings empty",
 			tool:         bash.Tool{Timeout: 300 * time.Millisecond},
-			settings:     poo.ToolSettings{},
+			settings:     core.ToolSettings{},
 			sleep:        "1",
 			wantTimedOut: true,
 		},
 		{
 			name:         "the settings fill what the tool leaves unset",
 			tool:         bash.Tool{},
-			settings:     poo.ToolSettings{BashTimeoutS: 1},
+			settings:     core.ToolSettings{BashTimeoutS: 1},
 			sleep:        "2",
 			wantTimedOut: true,
 		},
 		{
 			name:         "the settings override a set tool field",
 			tool:         bash.Tool{Timeout: time.Second},
-			settings:     poo.ToolSettings{BashTimeoutS: 2},
+			settings:     core.ToolSettings{BashTimeoutS: 2},
 			sleep:        "1.5",
 			wantTimedOut: false,
 		},
 		{
 			name:         "neither, so the default holds",
 			tool:         bash.Tool{},
-			settings:     poo.ToolSettings{},
+			settings:     core.ToolSettings{},
 			sleep:        "2",
 			wantTimedOut: false,
 		},
@@ -486,8 +486,8 @@ func TestTheTimeoutComesFromTheSettingsOrTheTool(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			res := call(t, &c.tool, "printf 'late'; sleep "+c.sleep, poo.ToolEnv{
-				PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+			res := call(t, &c.tool, "printf 'late'; sleep "+c.sleep, core.ToolEnv{
+				PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 				Env:        os.Environ(),
 				Settings:   c.settings,
 			})
@@ -506,39 +506,39 @@ func TestTheObservationCapChain(t *testing.T) {
 	cases := []struct {
 		name       string
 		tool       bash.Tool
-		settings   poo.ToolSettings
+		settings   core.ToolSettings
 		wantElided float64
 	}{
 		{
 			name:       "the tool's cap, with the settings empty",
 			tool:       bash.Tool{ObservationCap: 6},
-			settings:   poo.ToolSettings{},
+			settings:   core.ToolSettings{},
 			wantElided: 4,
 		},
 		{
 			name:       "the settings fill what the tool leaves unset",
 			tool:       bash.Tool{},
-			settings:   poo.ToolSettings{ObservationCapChars: 8},
+			settings:   core.ToolSettings{ObservationCapChars: 8},
 			wantElided: 2,
 		},
 		{
 			name:       "a set tool cap wins over the settings",
 			tool:       bash.Tool{ObservationCap: 6},
-			settings:   poo.ToolSettings{ObservationCapChars: 8},
+			settings:   core.ToolSettings{ObservationCapChars: 8},
 			wantElided: 4,
 		},
 		{
 			name:       "neither, so the default holds",
 			tool:       bash.Tool{},
-			settings:   poo.ToolSettings{},
+			settings:   core.ToolSettings{},
 			wantElided: 0,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			res := call(t, &c.tool, "printf '0123456789'", poo.ToolEnv{
-				PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+			res := call(t, &c.tool, "printf '0123456789'", core.ToolEnv{
+				PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 				Env:        os.Environ(),
 				Settings:   c.settings,
 			})
@@ -559,8 +559,8 @@ func TestACallThatExitsBeforeTheDeadlineIsNotATimeout(t *testing.T) {
 	tool := &bash.Tool{Timeout: 500 * time.Millisecond}
 
 	start := time.Now()
-	res := call(t, tool, `trap '' TERM; sleep 30 & printf completed`, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, `trap '' TERM; sleep 30 & printf completed`, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	took := time.Since(start)
@@ -587,39 +587,39 @@ func TestACallThatExitsBeforeTheDeadlineIsNotATimeout(t *testing.T) {
 // or read the description.
 func TestADescriptionIsTheSummaryAndNeverThePermissionAsk(t *testing.T) {
 	tool := bash.New()
-	plain, err := tool.Prepare([]byte(`{"command":"ls"}`), poo.PrepareEnv{})
+	plain, err := tool.Prepare([]byte(`{"command":"ls"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	described, err := tool.Prepare([]byte(`{"command":"ls","description":"list the directory"}`), poo.PrepareEnv{})
+	described, err := tool.Prepare([]byte(`{"command":"ls","description":"list the directory"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("Prepare rejected a description: %v", err)
 	}
-	empty, err := tool.Prepare([]byte(`{"command":"ls","description":""}`), poo.PrepareEnv{})
+	empty, err := tool.Prepare([]byte(`{"command":"ls","description":""}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("Prepare rejected an empty description: %v", err)
 	}
-	blank, err := tool.Prepare([]byte(`{"command":"ls","description":"   "}`), poo.PrepareEnv{})
+	blank, err := tool.Prepare([]byte(`{"command":"ls","description":"   "}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("Prepare rejected a blank description: %v", err)
 	}
-	for _, p := range []poo.Prepared{described, empty, blank} {
-		if a, b := plain.(poo.CanonicalKeyer).CanonicalKey(), p.(poo.CanonicalKeyer).CanonicalKey(); string(a) != string(b) {
+	for _, p := range []core.Prepared{described, empty, blank} {
+		if a, b := plain.(core.CanonicalKeyer).CanonicalKey(), p.(core.CanonicalKeyer).CanonicalKey(); string(a) != string(b) {
 			t.Errorf("the description changed the canonical key: %s vs %s", a, b)
 		}
-		if a, b := plain.(poo.EvidenceArgumenter).EvidenceArguments(), p.(poo.EvidenceArgumenter).EvidenceArguments(); string(a) != string(b) {
+		if a, b := plain.(core.EvidenceArgumenter).EvidenceArguments(), p.(core.EvidenceArgumenter).EvidenceArguments(); string(a) != string(b) {
 			t.Errorf("the description changed the evidence: %s vs %s", a, b)
 		}
 	}
 	if got := described.Summary(); got != "list the directory" {
 		t.Errorf("the summary is %q, want the description", got)
 	}
-	for name, p := range map[string]poo.Prepared{"missing": plain, "empty": empty, "blank": blank} {
+	for name, p := range map[string]core.Prepared{"missing": plain, "empty": empty, "blank": blank} {
 		if got := p.Summary(); got != "ls" {
 			t.Errorf("a %s description made the summary %q, want the command", name, got)
 		}
 	}
-	asked, ok := described.(poo.AskSummaryer)
+	asked, ok := described.(core.AskSummaryer)
 	if !ok {
 		t.Fatal("the described call does not say what a permission ask shows")
 	}
@@ -641,7 +641,7 @@ func TestARunningBashReportsProgress(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing the command: %v", err)
 	}
@@ -649,8 +649,8 @@ func TestARunningBashReportsProgress(t *testing.T) {
 	progress := make(chan func() string, 1)
 	done := make(chan error, 1)
 	go func() {
-		_, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-			PrepareEnv:  poo.PrepareEnv{WorkingDir: dir},
+		_, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+			PrepareEnv:  core.PrepareEnv{WorkingDir: dir},
 			Env:         os.Environ(),
 			SetProgress: func(fn func() string) { progress <- fn },
 		})
@@ -695,8 +695,8 @@ func TestTheChildEnvSetsTheEditorDefaults(t *testing.T) {
 	env := bash.ScrubEnv(os.Environ(), bash.Scrub{Set: map[string]string{"POO_TEST_MARK": "1"}})
 	env = bash.ChildEnv(env, nil)
 
-	res := call(t, tool, `echo "git_editor=[$GIT_EDITOR] editor=[$EDITOR] visual=[$VISUAL] mark=[$POO_TEST_MARK]"`, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, `echo "git_editor=[$GIT_EDITOR] editor=[$EDITOR] visual=[$VISUAL] mark=[$POO_TEST_MARK]"`, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
 
@@ -724,8 +724,8 @@ func TestTheSetMapOverridesAnEditorDefault(t *testing.T) {
 	env := append(os.Environ(), "POO_TEST_KEEP=1")
 	env = bash.ChildEnv(env, nil)
 
-	res := call(t, tool, `echo "editor=[$EDITOR] git_editor=[$GIT_EDITOR] keep=[$POO_TEST_KEEP]"`, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, `echo "editor=[$EDITOR] git_editor=[$GIT_EDITOR] keep=[$POO_TEST_KEEP]"`, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
 
@@ -751,8 +751,8 @@ func TestAPassthroughLeavesAnEditorNameToTheSession(t *testing.T) {
 	// With EDITOR on the passthrough list, the child's EDITOR is the
 	// session's own — whatever the host held — and never the no-op the
 	// defaults would write. The other two editor names still get it.
-	res := call(t, claimed, `echo "editor=[$EDITOR]"`, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, claimed, `echo "editor=[$EDITOR]"`, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
 	obs := structured(t, res)
@@ -764,8 +764,8 @@ func TestAPassthroughLeavesAnEditorNameToTheSession(t *testing.T) {
 	// Without the passthrough, the editor name is the no-op the
 	// defaults write, replacing the value the session held.
 	unclaimedEnv := append(bash.ChildEnv(os.Environ(), nil), "EDITOR=vi-from-session")
-	res = call(t, unclaimed, `echo "editor=[$EDITOR]"`, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res = call(t, unclaimed, `echo "editor=[$EDITOR]"`, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        unclaimedEnv,
 	})
 	obs = structured(t, res)
@@ -792,8 +792,8 @@ func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
 	// one: the no-op editor accepts the message git prepared, and the
 	// commit keeps it. Removing the editor defaults wedges this call
 	// until the timeout kills it.
-	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && git config commit.gpgsign false && : > f.txt && git add f.txt && git commit -q -m original && echo more >> f.txt && git add f.txt && git commit --amend -q && git log --format=%s -1`, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && git config commit.gpgsign false && : > f.txt && git add f.txt && git commit -q -m original && echo more >> f.txt && git add f.txt && git commit --amend -q && git log --format=%s -1`, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
 

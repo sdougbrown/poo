@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -123,10 +123,10 @@ func TestTheBuiltinTypesafeModelIsOfferedOnItsKey(t *testing.T) {
 	if model.Endpoint != "https://api.typesafe.ai/v1" {
 		t.Errorf("the endpoint is %q, want the TypeSafe one", model.Endpoint)
 	}
-	if !model.HasOp(poo.OpSystemOne) {
+	if !model.HasOp(core.OpSystemOne) {
 		t.Error("the model does not serve the systemone operation, want a decider")
 	}
-	if model.HasOp(poo.OpChat) {
+	if model.HasOp(core.OpChat) {
 		t.Error("the model serves a chat op, want a decisions-only model")
 	}
 	if model.ContextLimit != 64000 {

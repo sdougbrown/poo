@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestResolveTimeout covers the bound a call runs under: a call's own
@@ -73,8 +73,8 @@ func TestRequestedJobTimeout(t *testing.T) {
 	}{
 		{"two hours", float64((2 * time.Hour).Milliseconds()), 2 * time.Hour},
 		{"past the foreground ceiling", 900000, 15 * time.Minute},
-		{"past the job ceiling", float64((poo.MaxJobTimeout + time.Hour).Milliseconds()), poo.MaxJobTimeout},
-		{"huge", 1e100, poo.MaxJobTimeout},
+		{"past the job ceiling", float64((core.MaxJobTimeout + time.Hour).Milliseconds()), core.MaxJobTimeout},
+		{"huge", 1e100, core.MaxJobTimeout},
 		{"zero", 0, 0},
 		{"negative", -1, 0},
 	} {
@@ -95,18 +95,18 @@ func TestRequestedJobTimeout(t *testing.T) {
 // reports zero.
 func TestJobTimeoutIsTheCallsAsk(t *testing.T) {
 	tool := New()
-	asked, err := tool.Prepare(json.RawMessage(`{"command": "true", "timeout": 7200000}`), poo.PrepareEnv{})
+	asked, err := tool.Prepare(json.RawMessage(`{"command": "true", "timeout": 7200000}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	if got := tool.JobTimeout(asked, poo.ToolSettings{}); got != 2*time.Hour {
+	if got := tool.JobTimeout(asked, core.ToolSettings{}); got != 2*time.Hour {
 		t.Errorf("job timeout = %v, want 2h", got)
 	}
-	plain, err := tool.Prepare(json.RawMessage(`{"command": "true"}`), poo.PrepareEnv{})
+	plain, err := tool.Prepare(json.RawMessage(`{"command": "true"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	if got := tool.JobTimeout(plain, poo.ToolSettings{}); got != 0 {
+	if got := tool.JobTimeout(plain, core.ToolSettings{}); got != 0 {
 		t.Errorf("job timeout = %v, want 0", got)
 	}
 }

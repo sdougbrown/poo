@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -24,7 +24,7 @@ func TestAnEventSplitOverTwoDataLinesIsRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestTheTimeToTheFirstTokenIgnoresARoleOnlyChunk(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestTheTimeoutBoundsTheWholeRequest(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", Timeout: 60 * time.Millisecond})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -106,14 +106,14 @@ func TestTheTimeoutBoundsTheWholeRequest(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > time.Second {
 		t.Errorf("the stream ran for %v, want the 60ms timeout to end it", elapsed)
 	}
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(last, &perr) {
 		t.Fatalf("the stream ended with %T (%v), want a provider error", last, last)
 	}
-	if perr.Kind != poo.ProviderKindInterruptedStream {
+	if perr.Kind != core.ProviderKindInterruptedStream {
 		t.Errorf("the failure's kind is %q, want interrupted_stream", perr.Kind)
 	}
-	if perr.Code != string(poo.ProviderKindNetwork) {
+	if perr.Code != string(core.ProviderKindNetwork) {
 		t.Errorf("the failure's code is %q, want the original network kind", perr.Code)
 	}
 }
@@ -134,7 +134,7 @@ func TestACancelledStreamEndsWithTheContextsError(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	reader, _, err := tr.Stream(ctx, poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(ctx, core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestAStreamThatFailsAfterItsDeltasStillReportsItsUsage(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestTheEventAfterTheUsageIsTheEndOfTheStream(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestAContextLengthErrorInAStreamChunkIsMapped(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -246,11 +246,11 @@ func TestAContextLengthErrorInAStreamChunkIsMapped(t *testing.T) {
 
 	for {
 		if _, err := reader.Next(); err != nil {
-			pe, ok := err.(*poo.ProviderError)
+			pe, ok := err.(*core.ProviderError)
 			if !ok {
 				t.Fatalf("the error is %T, want a provider error", err)
 			}
-			if pe.Kind != poo.ProviderKindContextLength {
+			if pe.Kind != core.ProviderKindContextLength {
 				t.Errorf("the error kind is %q, want context_length", pe.Kind)
 			}
 			return
@@ -265,12 +265,12 @@ func TestAContextLengthErrorInAServerResponseIsMapped(t *testing.T) {
 	srv.status = http.StatusInternalServerError
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindContextLength {
+	if pe.Kind != core.ProviderKindContextLength {
 		t.Errorf("the error kind is %q, want context_length", pe.Kind)
 	}
 }
@@ -282,7 +282,7 @@ func TestAnErrorChunkWithoutAMessageIsStillAnError(t *testing.T) {
 		t.Run(errBody, func(t *testing.T) {
 			srv := newSSEServer(t, chunk(errBody))
 			tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -294,7 +294,7 @@ func TestAnErrorChunkWithoutAMessageIsStillAnError(t *testing.T) {
 					last = err
 				}
 			}
-			var pe *poo.ProviderError
+			var pe *core.ProviderError
 			if !errors.As(last, &pe) {
 				t.Fatalf("the stream ended with %v, want a provider error", last)
 			}
@@ -328,12 +328,12 @@ func TestAnErrorBodyIsReadBeforeTheTimeoutIsReleased(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			srv := slowErrorServer(t, status, first, rest)
 			tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", Timeout: 5 * time.Second})
-			_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-			var pe *poo.ProviderError
+			_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+			var pe *core.ProviderError
 			if !errors.As(err, &pe) {
 				t.Fatalf("the error is %v, want a provider error", err)
 			}
-			if pe.Kind != poo.ProviderKindContextLength {
+			if pe.Kind != core.ProviderKindContextLength {
 				t.Errorf("the kind is %q (%s), want the context-length kind", pe.Kind, pe.Message)
 			}
 		})
@@ -348,7 +348,7 @@ func TestAnEventLineOver64KiBIsRead(t *testing.T) {
 		chunk(`{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -378,7 +378,7 @@ func TestAFinalMessageChunkIsRead(t *testing.T) {
 	srv := newSSEServer(t, chunk(`{"choices":[{"index":0,"message":{"role":"assistant","content":"the answer"}}]}`))
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -410,7 +410,7 @@ func TestAStreamThatBreaksAfterItsDeltaKeepsItsKind(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -427,14 +427,14 @@ func TestAStreamThatBreaksAfterItsDeltaKeepsItsKind(t *testing.T) {
 	if last == nil {
 		t.Fatal("the stream did not fail")
 	}
-	pe, ok := last.(*poo.ProviderError)
+	pe, ok := last.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the failure is %T, want a provider error", last)
 	}
-	if pe.Kind != poo.ProviderKindInterruptedStream {
+	if pe.Kind != core.ProviderKindInterruptedStream {
 		t.Errorf("the failure's kind is %q, want interrupted_stream", pe.Kind)
 	}
-	if pe.Code != string(poo.ProviderKindNetwork) {
+	if pe.Code != string(core.ProviderKindNetwork) {
 		t.Errorf("the failure's code is %q, want the original kind network", pe.Code)
 	}
 }
@@ -456,7 +456,7 @@ func TestAStreamThatBreaksBeforeItsDeltaIsNetwork(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -473,11 +473,11 @@ func TestAStreamThatBreaksBeforeItsDeltaIsNetwork(t *testing.T) {
 	if last == nil {
 		t.Fatal("the stream did not fail")
 	}
-	pe, ok := last.(*poo.ProviderError)
+	pe, ok := last.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the failure is %T, want a provider error", last)
 	}
-	if pe.Kind != poo.ProviderKindNetwork {
+	if pe.Kind != core.ProviderKindNetwork {
 		t.Errorf("the failure's kind is %q, want network", pe.Kind)
 	}
 }
@@ -495,7 +495,7 @@ func TestTextWithAToolCallsFinishIsNotAFailure(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}

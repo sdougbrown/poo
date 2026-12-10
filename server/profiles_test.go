@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/edit"
 	"github.com/sdougbrown/poo/tool/grep"
@@ -34,7 +34,7 @@ func TestCreateRejectsUnknownProfileBeforeModelLookup(t *testing.T) {
 		_, _, err := srv.Create(context.Background(), protocol.CreateParams{
 			Profile: "unknown-profile", Models: &protocol.ModelRoles{Chat: model},
 		}, wire.FactoryEnv{Client: silentClient{}})
-		if !errors.Is(err, poo.ErrUnknownProfile) {
+		if !errors.Is(err, core.ErrUnknownProfile) {
 			t.Errorf("creating a session with an unknown profile and model %q: got %v, want unknown profile", model, err)
 		}
 	}
@@ -58,10 +58,10 @@ func TestConfiguredProfilesKeepGlobalToolExclusions(t *testing.T) {
 	srv, err := server.New(server.Options{
 		Settings: settings, WorkingDir: dir, Profiles: []profile.Profile{base},
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
-			"edit":    func(config.ToolOptions) poo.Tool { return edit.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
+			"edit":    func(config.ToolOptions) core.Tool { return edit.New() },
 		},
 	})
 	if err != nil {
@@ -123,7 +123,7 @@ func TestConfiguredProfilesReadTheirOwnPromptAtSessionCreation(t *testing.T) {
 	workspace := t.TempDir()
 	instructions := filepath.Join(workspace, "AGENTS.md")
 	write(instructions, "Use the project's test command.")
-	create := func(name string) (*poo.Session, *wire.Info, error) {
+	create := func(name string) (*core.Session, *wire.Info, error) {
 		t.Helper()
 		sess, info, err := srv.Create(ctx, protocol.CreateParams{
 			Profile: name, WorkingDir: workspace, SessionDir: dir,
@@ -136,7 +136,7 @@ func TestConfiguredProfilesReadTheirOwnPromptAtSessionCreation(t *testing.T) {
 		}
 		return sess, info, err
 	}
-	assertSession := func(name, text string, wantGrep bool) *poo.Session {
+	assertSession := func(name, text string, wantGrep bool) *core.Session {
 		t.Helper()
 		sess, info, err := create(name)
 		if err != nil {
@@ -213,10 +213,10 @@ func TestConfiguredProfilesReadTheirOwnPromptAtSessionCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := poo.ModelInfo{
-		Name: "chat-model", ModelID: "chat-model", API: poo.APIChatCompletions,
-		Ops: []poo.Op{poo.OpChat}, Inputs: []poo.Modality{poo.ModalityText},
-		ContextLimit: 32768, Tools: poo.ToolCalling{Mode: poo.ToolsNative},
+	model := core.ModelInfo{
+		Name: "chat-model", ModelID: "chat-model", API: core.APIChatCompletions,
+		Ops: []core.Op{core.OpChat}, Inputs: []core.Modality{core.ModalityText},
+		ContextLimit: 32768, Tools: core.ToolCalling{Mode: core.ToolsNative},
 	}
 	if _, err := logged.SetModel(model, pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})); err != nil {
 		t.Fatal(err)

@@ -5,18 +5,18 @@ import (
 	"encoding/json"
 	"os"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
-	"github.com/sdougbrown/poo/codemode/quickjs"
-	codemodestarlark "github.com/sdougbrown/poo/codemode/starlark"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/lsp"
-	"github.com/sdougbrown/poo/mcp"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/base"
-	"github.com/sdougbrown/poo/profile/code"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/base"
+	"github.com/sdougbrown/poo/config/profile/code"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/codemode/quickjs"
+	codemodestarlark "github.com/sdougbrown/poo/ext/codemode/starlark"
+	"github.com/sdougbrown/poo/ext/lsp"
+	"github.com/sdougbrown/poo/ext/mcp"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
@@ -49,14 +49,14 @@ func addFinishTool(runtime *config.Runtime) error {
 		return err
 	}
 	if runtime.Options.Tools == nil {
-		runtime.Options.Tools = map[string]poo.Tool{}
+		runtime.Options.Tools = map[string]core.Tool{}
 	}
-	runtime.Options.Tools[poo.FinishToolName] = tool
-	runtime.Options.ToolOrder = append(runtime.Options.ToolOrder, poo.FinishToolName)
+	runtime.Options.Tools[core.FinishToolName] = tool
+	runtime.Options.ToolOrder = append(runtime.Options.ToolOrder, core.FinishToolName)
 	runtime.Options.FinishSchema = runtime.FinishSchema
-	runtime.Profile.Tools = append(runtime.Profile.Tools, poo.ToolInfo{
-		Name:  poo.FinishToolName,
-		Class: poo.ClassReadOnly,
+	runtime.Profile.Tools = append(runtime.Profile.Tools, core.ToolInfo{
+		Name:  core.FinishToolName,
+		Class: core.ClassReadOnly,
 	})
 	return nil
 }
@@ -87,19 +87,19 @@ func linkedProfiles() []profile.Profile {
 // needs nothing from the settings ignores them.
 func linkedTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"bash": func(opts config.ToolOptions) poo.Tool {
+		"bash": func(opts config.ToolOptions) core.Tool {
 			return bash.New(bash.WithExecutor(opts.Executor), bash.WithScrub(opts.Scrub))
 		},
-		"read": func(opts config.ToolOptions) poo.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
-		"grep": func(config.ToolOptions) poo.Tool { return grep.New() },
-		"codegraph": func(opts config.ToolOptions) poo.Tool {
+		"read": func(opts config.ToolOptions) core.Tool { return read.New(read.WithInputs(opts.Inputs...)) },
+		"grep": func(config.ToolOptions) core.Tool { return grep.New() },
+		"codegraph": func(opts config.ToolOptions) core.Tool {
 			return codegraph.New().WithEmbedder(opts.Embedder).WithLocator(opts.LSP)
 		},
-		"history": func(config.ToolOptions) poo.Tool { return history.New() },
-		"edit":    func(opts config.ToolOptions) poo.Tool { return edit.New() },
-		"write":   func(opts config.ToolOptions) poo.Tool { return write.New() },
-		"patch":   func(config.ToolOptions) poo.Tool { return patch.New() },
-		"codemode": func(opts config.ToolOptions) poo.Tool {
+		"history": func(config.ToolOptions) core.Tool { return history.New() },
+		"edit":    func(opts config.ToolOptions) core.Tool { return edit.New() },
+		"write":   func(opts config.ToolOptions) core.Tool { return write.New() },
+		"patch":   func(config.ToolOptions) core.Tool { return patch.New() },
+		"codemode": func(opts config.ToolOptions) core.Tool {
 			// An unset engine is the settings' default one, the same
 			// value the settings check judges limits by. Starlark is the
 			// engine a settings file has to name.
@@ -112,20 +112,20 @@ func linkedTools() map[string]config.ToolFactory {
 			}
 			return codemode.New(quickjs.New())
 		},
-		"fetch": func(config.ToolOptions) poo.Tool {
+		"fetch": func(config.ToolOptions) core.Tool {
 			return fetch.New()
 		},
-		"call_cli": func(opts config.ToolOptions) poo.Tool {
+		"call_cli": func(opts config.ToolOptions) core.Tool {
 			return cliregistry.NewCall(opts.Registry).WithSearch(opts.Search).WithSessionTools(opts.ToolNames).WithExecutor(opts.Executor)
 		},
-		"find_tool": func(opts config.ToolOptions) poo.Tool {
+		"find_tool": func(opts config.ToolOptions) core.Tool {
 			// The search narrows the session's offering, read as it is
 			// now: the catalog's entries, and the MCP tools behind
 			// call_mcp. Those are already the entries the session can
 			// reach, so the search offers nothing the model cannot call.
 			return cliregistry.NewFind(opts.Offered)
 		},
-		config.ToolCallMCP: func(opts config.ToolOptions) poo.Tool {
+		config.ToolCallMCP: func(opts config.ToolOptions) core.Tool {
 			// The call's own catalog reads the offering once, when the
 			// tool is built: the prompt is rendered at the session's
 			// start and not again. A construction without an offering
@@ -177,11 +177,11 @@ func (h *mcpSession) Close() error { return h.group.Close() }
 func (h *mcpSession) Subscribes(server string) bool { return h.group.Subscribes(server) }
 
 // ResourceFeed returns the runner of one resource the named server holds.
-func (h *mcpSession) ResourceFeed(server, uri string) poo.FeedRunner {
+func (h *mcpSession) ResourceFeed(server, uri string) core.FeedRunner {
 	return mcp.ResourceFeed(h.group, server, uri)
 }
 
-func (h *mcpSession) ChannelFeed(server string) poo.FeedRunner {
+func (h *mcpSession) ChannelFeed(server string) core.FeedRunner {
 	return mcp.ChannelFeed(h.group, server)
 }
 

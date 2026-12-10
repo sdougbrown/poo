@@ -9,8 +9,8 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -345,14 +345,14 @@ func (f *endpointFlags) apply(settings *config.Settings) {
 	}
 	toolsMode := f.toolsMode
 	if toolsMode == "" {
-		toolsMode = string(poo.ToolsNative)
+		toolsMode = string(core.ToolsNative)
 	}
 	settings.Models[name] = config.Model{
 		Endpoint:     name,
 		ModelID:      f.modelID,
-		API:          string(poo.APIChatCompletions),
-		ToolsMode:    poo.ToolsMode(toolsMode),
-		Ops:          []string{string(poo.OpChat)},
+		API:          string(core.APIChatCompletions),
+		ToolsMode:    core.ToolsMode(toolsMode),
+		Ops:          []string{string(core.OpChat)},
 		ContextLimit: f.contextLimit,
 	}
 	settings.Roles[string(catalog.RoleChat)] = name

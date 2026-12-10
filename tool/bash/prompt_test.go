@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 

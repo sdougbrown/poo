@@ -15,7 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // ToolName is the name the model calls the tool by.
@@ -49,7 +49,7 @@ func New(schema json.RawMessage) (*Tool, error) {
 // The plan's call is finish({result: <object>}), so the advertised
 // arguments wrap the consumer's schema in the result property. The
 // consumer's schema describes the result, not the call's arguments.
-func (t *Tool) Spec() poo.ToolSpec {
+func (t *Tool) Spec() core.ToolSpec {
 	result := t.schema
 	if result == nil {
 		result = map[string]any{"type": "object", "additionalProperties": false}
@@ -64,11 +64,11 @@ func (t *Tool) Spec() poo.ToolSpec {
 	if err != nil {
 		raw = json.RawMessage(`{"type":"object","properties":{"result":{"type":"object"}},"required":["result"],"additionalProperties":false}`)
 	}
-	return poo.ToolSpec{
+	return core.ToolSpec{
 		Name:        ToolName,
 		Description: "Finish the task and report the result. Call it exactly once, when the task is done.",
 		Schema:      raw,
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 	}
 }
 
@@ -77,20 +77,20 @@ func (t *Tool) Spec() poo.ToolSpec {
 // The result is validated against the schema here, so a failure is a
 // recoverable error the model can fix: it sees the message and may call
 // again.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var args struct {
 		Result json.RawMessage `json:"result"`
 	}
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&args); err != nil {
-		return nil, poo.InvalidArgsf("finish: the arguments are not valid: %v", err)
+		return nil, core.InvalidArgsf("finish: the arguments are not valid: %v", err)
 	}
 	if len(args.Result) == 0 {
-		return nil, poo.InvalidArgsf("finish: the call has no result")
+		return nil, core.InvalidArgsf("finish: the call has no result")
 	}
 	if err := t.validate(args.Result); err != nil {
-		return nil, poo.InvalidArgsf("finish: %v", err)
+		return nil, core.InvalidArgsf("finish: %v", err)
 	}
 	return prepared{result: args.Result}, nil
 }
@@ -99,12 +99,12 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 //
 // The result is the tool's whole work: the core reads it off the
 // prepared call when the batch completes.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(prepared)
 	if !ok {
-		return poo.ToolResult{}, poo.InvalidArgsf("finish: the call was not prepared")
+		return core.ToolResult{}, core.InvalidArgsf("finish: the call was not prepared")
 	}
-	return poo.ToolResult{
+	return core.ToolResult{
 		Text:       "The result was recorded.",
 		Structured: p.result,
 	}, nil
@@ -128,8 +128,8 @@ func (p prepared) FinishResult() json.RawMessage { return p.result }
 // PreparedResult returns the validated result of a prepared finish call.
 //
 // It is nil when the call is not a finish call.
-func PreparedResult(p poo.Prepared) json.RawMessage {
-	r, ok := p.(poo.FinishResult)
+func PreparedResult(p core.Prepared) json.RawMessage {
+	r, ok := p.(core.FinishResult)
 	if !ok {
 		return nil
 	}

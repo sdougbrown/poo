@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/tui"
+	"github.com/sdougbrown/poo/ui/tui"
 )
 
 // TestTheUIFollowsTheSettings covers the ui a bare invocation

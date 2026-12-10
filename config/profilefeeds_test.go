@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/profile"
+	"github.com/sdougbrown/poo/config/profile"
 )
 
 // theFeedsProfileSettings are the settings the declared-feeds tests

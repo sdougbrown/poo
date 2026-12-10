@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/config"
-	pooexec "github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/hook"
 	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/hook"
 )
 
 // TestTheStockServeServesViews covers the link: the stock binary announces

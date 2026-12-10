@@ -3,7 +3,7 @@ package transport
 import (
 	"fmt"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // CarryError reports whether a request for one wire API can carry a
@@ -23,7 +23,7 @@ import (
 // produced, so a required block without one is refused too. That is the
 // shape a window item takes when the core installs a provider window: the
 // payload has to be there for the item to be worth sending.
-func CarryError(requested poo.API, accepts bool, p *poo.ProviderBlock) error {
+func CarryError(requested core.API, accepts bool, p *core.ProviderBlock) error {
 	if p == nil || !p.Required {
 		return nil
 	}
@@ -34,8 +34,8 @@ func CarryError(requested poo.API, accepts bool, p *poo.ProviderBlock) error {
 	if accepts && p.API == requested {
 		reason = fmt.Sprintf("a required %q block (%s) with no payload", p.Type, p.API)
 	}
-	return &poo.ProviderError{
-		Kind: poo.ProviderKindSessionIncompatible,
+	return &core.ProviderError{
+		Kind: core.ProviderKindSessionIncompatible,
 		Message: fmt.Sprintf("the history holds %s, which a %s request cannot carry",
 			reason, requested),
 	}

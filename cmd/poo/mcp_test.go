@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/mcp/manifest"
+	"github.com/sdougbrown/poo/ext/mcp/manifest"
 	"github.com/sdougbrown/poo/pootest"
 )
 

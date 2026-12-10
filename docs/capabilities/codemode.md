@@ -12,7 +12,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 ## How it works
 
 1. The model invokes the `codemode` tool with a `script` argument.
-2. `poo` runs the script inside a sandboxed engine (`poo/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
+2. `poo` runs the script inside a sandboxed engine (`poo/ext/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
 3. Each tool call the script makes is dispatched through `poo.NestedCaller`:
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.
    - **Doom-loop detection:** A script's calls do not count toward the session's doom-loop thresholds; a runaway script is bounded by its own `exec_steps` and timeout instead.
@@ -23,11 +23,11 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 
 ## Engines
 
-`poo` ships two engines behind the `poo/codemode.Engine` interface. A custom binary that links no engine offers no `codemode` tool; see [Build Your Own Binary](/extending/custom-binary) for wiring engines.
+`poo` ships two engines behind the `poo/ext/codemode.Engine` interface. A custom binary that links no engine offers no `codemode` tool; see [Build Your Own Binary](/extending/custom-binary) for wiring engines.
 
 ### QuickJS (default)
 
-`poo/codemode/quickjs` runs QuickJS-NG compiled to WebAssembly under `wazero`. It requires no Node.js installation, mounts an inert null filesystem, and provides no network or timer APIs.
+`poo/ext/codemode/quickjs` runs QuickJS-NG compiled to WebAssembly under `wazero`. It requires no Node.js installation, mounts an inert null filesystem, and provides no network or timer APIs.
 
 A script is the body of an async JavaScript function:
 
@@ -62,7 +62,7 @@ Key primitives:
 
 ### Starlark
 
-`poo/codemode/starlark` runs scripts in Starlark, a deterministic Python-like dialect with no file, network, clock, module-loading, or recursion capabilities, and an explicit execution-step budget (`exec_steps`).
+`poo/ext/codemode/starlark` runs scripts in Starlark, a deterministic Python-like dialect with no file, network, clock, module-loading, or recursion capabilities, and an explicit execution-step budget (`exec_steps`).
 
 Enable it with `tools.codemode.engine: starlark`:
 

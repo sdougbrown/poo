@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/read"
 )
 
@@ -114,7 +114,7 @@ func TestPrepareRejectsTrailingData(t *testing.T) {
 		`{"path":"a.txt"}{"path":"b.txt"}`,
 		`{"path":"a.txt"} {"path":"b.txt"}`,
 	} {
-		if _, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{}); err == nil {
+		if _, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{}); err == nil {
 			t.Errorf("Prepare accepted %s", raw)
 		}
 	}

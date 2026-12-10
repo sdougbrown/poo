@@ -14,9 +14,9 @@
 package config
 
 import (
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/safety/hook"
 )
 
 //go:generate go run github.com/umpire-tools/umpire-go-gen@v0.3.1 -i schema/settings.umpire.json -output-file settings_gen.go -pkg config
@@ -221,7 +221,7 @@ type Model struct {
 	API string `json:"api,omitempty"`
 	// ToolsMode is how the run asks for tool calls. Empty means
 	// whatever the model needs.
-	ToolsMode poo.ToolsMode `json:"tools_mode,omitempty"`
+	ToolsMode core.ToolsMode `json:"tools_mode,omitempty"`
 	// Ops are the operations the model serves.
 	Ops []string `json:"ops,omitempty"`
 	// Inputs are the modalities the model reads.
@@ -234,7 +234,7 @@ type Model struct {
 	// MaxOutput is the most tokens the model writes in one response.
 	MaxOutput int `json:"max_output,omitempty"`
 	// Reasoning is how the model's reasoning is controlled.
-	Reasoning *poo.ReasoningControl `json:"reasoning,omitempty"`
+	Reasoning *core.ReasoningControl `json:"reasoning,omitempty"`
 	// ReasoningLevels are the reasoning levels the model accepts, lowest
 	// first, e.g. off, minimal, low, medium, high, xhigh. A model that
 	// names none is set by its reasoning control alone. A word the model
@@ -250,7 +250,7 @@ type Model struct {
 	PromptVariant string `json:"prompt_variant,omitempty"`
 	// Retry overrides the transport's retry budget. Nil means the plan's
 	// own.
-	Retry *poo.Retry `json:"retry,omitempty"`
+	Retry *core.Retry `json:"retry,omitempty"`
 }
 
 // Decider are the decider's settings.

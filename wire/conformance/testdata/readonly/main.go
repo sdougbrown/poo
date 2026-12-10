@@ -20,10 +20,10 @@ import (
 	iofs "io/fs"
 	"os"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
@@ -102,12 +102,12 @@ func run(args []string) int {
 		DefaultProfile: search.Name,
 		PromptFS:       prompts,
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
-		Build:    poo.BuildInfo{Name: "poo-readonly", Version: version},
+		Build:    core.BuildInfo{Name: "poo-readonly", Version: version},
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-readonly: %v\n", err)

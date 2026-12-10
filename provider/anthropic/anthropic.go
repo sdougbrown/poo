@@ -21,7 +21,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/anthropic"
 	"github.com/sdougbrown/poo/provider/internal/support"
 	"github.com/sdougbrown/poo/provider/internal/transport"
@@ -34,7 +34,7 @@ const APIVersion = "2023-06-01"
 //
 // It is the openai transport's own type, aliased here so a consumer reads
 // one type for the same thing.
-type Attempt = poo.Attempt
+type Attempt = core.Attempt
 
 // Options configures the transport.
 type Options struct {
@@ -47,7 +47,7 @@ type Options struct {
 	APIKey string
 	// ModelInfo is the model's info. It names the reasoning control, the
 	// temperature control and the modalities.
-	ModelInfo poo.ModelInfo
+	ModelInfo core.ModelInfo
 	// Reasoning is the reasoning setting: "default", a named level,
 	// "off", or a number of thinking tokens. The default sends no
 	// reasoning field, and the endpoint's own thinking applies. A model
@@ -55,7 +55,7 @@ type Options struct {
 	Reasoning string
 	// Sampling holds the sampling overrides. They win over the model
 	// info's own defaults, field by field.
-	Sampling poo.Sampling
+	Sampling core.Sampling
 	// DisablePromptCache turns off the prompt-cache breakpoints the
 	// transport marks by default. An endpoint that rejects or ignores
 	// cache_control needs it.
@@ -113,13 +113,13 @@ func New(cfg Options) *Transport {
 //
 // The snapshot is the serialized request body, exactly as it went out. A
 // fork is built from it, so the fork sends the same prefix.
-func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	body, err := t.buildBody(req)
 	if err != nil {
-		return nil, poo.Rendered{}, err
+		return nil, core.Rendered{}, err
 	}
-	rendered := poo.Rendered{
-		API:       poo.APIAnthropicMessages,
+	rendered := core.Rendered{
+		API:       core.APIAnthropicMessages,
 		Body:      body,
 		Messages:  len(req.Messages),
 		SessionID: req.SessionID,
@@ -145,16 +145,16 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 // appended messages added after the last one. The session is the snapshot's,
 // because the fork belongs to the request it forks: a session header is what
 // tells the gateway the two are one conversation.
-func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
-	if prev.API != poo.APIAnthropicMessages {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
+	if prev.API != core.APIAnthropicMessages {
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: fmt.Sprintf("the request snapshot belongs to the %q API, not the Messages API", prev.API),
 		}
 	}
 	if len(prev.Body) == 0 {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot holds no body to fork",
 		}
 	}
@@ -183,7 +183,7 @@ func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.
 }
 
 // buildBody turns a request into the wire body it is sent as.
-func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
+func (t *Transport) buildBody(req core.ChatRequest) ([]byte, error) {
 	info := t.modelInfo(req)
 	messages, system, err := anthropic.Messages(req.Messages)
 	if err != nil {
@@ -213,7 +213,7 @@ func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
 
 // modelInfo returns the model info a request is shaped by: the request's
 // own, or the transport's when the request names none.
-func (t *Transport) modelInfo(req poo.ChatRequest) poo.ModelInfo {
+func (t *Transport) modelInfo(req core.ChatRequest) core.ModelInfo {
 	if transport.ZeroModelInfo(req.ModelInfo) {
 		return t.cfg.ModelInfo
 	}
@@ -223,9 +223,9 @@ func (t *Transport) modelInfo(req poo.ChatRequest) poo.ModelInfo {
 // takesNativeTools reports whether the model's own tools mode carries calls
 // on the wire. A model that names no mode takes them natively, which is what
 // the Messages API serves.
-func takesNativeTools(info poo.ModelInfo) bool {
+func takesNativeTools(info core.ModelInfo) bool {
 	switch info.Tools.Mode {
-	case poo.ToolsNative, poo.ToolsAuto, "":
+	case core.ToolsNative, core.ToolsAuto, "":
 		return true
 	}
 	return false
@@ -237,7 +237,7 @@ func takesNativeTools(info poo.ModelInfo) bool {
 // core's own rule — the model's limit or the default, clamped to the window
 // its context leaves — floored at one token, the way the Chat Completions
 // transport answers the same question.
-func maxTokens(req poo.ChatRequest, info poo.ModelInfo) int {
+func maxTokens(req core.ChatRequest, info core.ModelInfo) int {
 	if req.MaxTokens > 0 {
 		return req.MaxTokens
 	}
@@ -250,7 +250,7 @@ func maxTokens(req poo.ChatRequest, info poo.ModelInfo) int {
 
 // params returns the request's named parameters: the reasoning the request
 // asks the model to run at, and the sampling the model takes.
-func (t *Transport) params(req poo.ChatRequest, info poo.ModelInfo) (map[string]json.RawMessage, error) {
+func (t *Transport) params(req core.ChatRequest, info core.ModelInfo) (map[string]json.RawMessage, error) {
 	params := map[string]json.RawMessage{}
 	fields, err := info.ReasoningFields(t.reasoningSetting(req))
 	if err != nil {
@@ -303,7 +303,7 @@ func (t *Transport) params(req poo.ChatRequest, info poo.ModelInfo) (map[string]
 // The request's own level wins: it is the session's, and a session that
 // changed it between the runs means it. A request that carries none falls
 // back to the transport's configuration.
-func (t *Transport) reasoningSetting(req poo.ChatRequest) string {
+func (t *Transport) reasoningSetting(req core.ChatRequest) string {
 	if req.Reasoning != "" {
 		return req.Reasoning
 	}
@@ -311,7 +311,7 @@ func (t *Transport) reasoningSetting(req poo.ChatRequest) string {
 }
 
 // model returns the model identifier a request names.
-func model(req poo.ChatRequest, fallback string) string {
+func model(req core.ChatRequest, fallback string) string {
 	if req.Model != "" {
 		return req.Model
 	}

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
@@ -69,8 +69,8 @@ func TestStreamProgressTimeoutAbortsAKeepAliveOnlyStream(t *testing.T) {
 	reader := openKeepAliveStream(t)
 
 	_, err := reader.Next()
-	var pe *poo.ProviderError
-	if !errors.As(err, &pe) || pe.Kind != poo.ProviderKindNetwork {
+	var pe *core.ProviderError
+	if !errors.As(err, &pe) || pe.Kind != core.ProviderKindNetwork {
 		t.Fatalf("Next failed with %v, want a retryable network failure", err)
 	}
 	if !strings.Contains(pe.Message, "stream progress timeout") {

@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -53,7 +53,7 @@ func newHeldRequestTransport(turns ...pootest.Turn) *heldRequestTransport {
 }
 
 // Stream holds the request until the test releases it.
-func (h *heldRequestTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (h *heldRequestTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	select {
 	case h.started <- struct{}{}:
 	default:
@@ -61,7 +61,7 @@ func (h *heldRequestTransport) Stream(ctx context.Context, req poo.ChatRequest) 
 	select {
 	case <-h.gate:
 	case <-ctx.Done():
-		return nil, poo.Rendered{}, ctx.Err()
+		return nil, core.Rendered{}, ctx.Err()
 	}
 	return h.Transport.Stream(ctx, req)
 }
@@ -86,7 +86,7 @@ func TestTheWireCancelIsGuardedByTheRunID(t *testing.T) {
 		pootest.Turn{Text: "the answer", Finish: "stop"},
 		pootest.Turn{Text: "the next answer", Finish: "stop"},
 	)
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 

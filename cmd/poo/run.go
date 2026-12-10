@@ -16,9 +16,9 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
 )
@@ -181,7 +181,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 		// asker alone, and it is there only when a decider model is
 		// configured.
 		Askers: []string{"decide"},
-		Build:  poo.BuildInfo{Name: "poo", Version: buildVersion().String()},
+		Build:  core.BuildInfo{Name: "poo", Version: buildVersion().String()},
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
@@ -313,8 +313,8 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 type warningObserver struct{ w io.Writer }
 
 // Observe prints the warnings the one-shot cares about.
-func (o warningObserver) Observe(ev poo.Event) error {
-	if ev.Name != poo.EventModelOutputLimit {
+func (o warningObserver) Observe(ev core.Event) error {
+	if ev.Name != core.EventModelOutputLimit {
 		return nil
 	}
 	message, _ := ev.Payload["message"].(string)
@@ -371,7 +371,7 @@ func watchInterrupts(interrupts <-chan os.Signal, cancel context.CancelFunc, clo
 // The catalog resolves the model and the build applies the launch's
 // reasoning control; the flags change what it resolved: the ceiling is
 // the operator's.
-func modelWithFlags(runtime *config.Runtime, o *runOptions) poo.ModelInfo {
+func modelWithFlags(runtime *config.Runtime, o *runOptions) core.ModelInfo {
 	model := runtime.Options.Model
 	if o.maxOutput > 0 {
 		model.MaxOutput = o.maxOutput
@@ -525,17 +525,17 @@ func (o *runOptions) workingDirectory() (string, error) {
 // does not render in that environment is the settings' failure: it
 // carries the build's message and takes the build's exit code. Every
 // other construction failure is the run's own.
-func newSession(runtime *config.Runtime, mode string) (*poo.Session, int, error) {
+func newSession(runtime *config.Runtime, mode string) (*core.Session, int, error) {
 	edits, err := runtime.SessionPrompt(runtime.Options.WorkingDir)
 	if err != nil {
 		return nil, 2, err
 	}
 	runtime.Options.Prompt = append(runtime.Options.Prompt, edits...)
-	sess, err := poo.New(runtime.Options, poo.WithPolicy(runtime.Policy), runtime.HooksAttachOption(), runtime.LSPAttachOption(), runtime.MCPAttachOption(), poo.WithOpening(mode))
+	sess, err := core.New(runtime.Options, core.WithPolicy(runtime.Policy), runtime.HooksAttachOption(), runtime.LSPAttachOption(), runtime.MCPAttachOption(), core.WithOpening(mode))
 	if err == nil {
 		return sess, 0, nil
 	}
-	if errors.Is(err, poo.ErrPromptRender) {
+	if errors.Is(err, core.ErrPromptRender) {
 		return nil, 2, config.PromptRenderError(err)
 	}
 	return nil, 1, err
@@ -545,7 +545,7 @@ func newSession(runtime *config.Runtime, mode string) (*poo.Session, int, error)
 //
 // The command's own sections come after the settings': the flags come
 // last, so they change what the settings file said.
-func promptMutation(runtime *config.Runtime, model poo.ModelInfo) func(*prompt.Builder) {
+func promptMutation(runtime *config.Runtime, model core.ModelInfo) func(*prompt.Builder) {
 	tools := runtime.ToolSpecs()
 	toolsMode := string(model.Tools.Mode)
 	return systemPrompt(model.ModelID, tools, toolsMode)
@@ -555,7 +555,7 @@ func promptMutation(runtime *config.Runtime, model poo.ModelInfo) func(*prompt.B
 //
 // The records go to the log the caller asked for, or to the store the
 // settings name. An ephemeral session writes nothing.
-func openSink(ctx context.Context, runtime *config.Runtime, created *poo.SessionCreatedRecord, logPath, workDir string) (*sink, error) {
+func openSink(ctx context.Context, runtime *config.Runtime, created *core.SessionCreatedRecord, logPath, workDir string) (*sink, error) {
 	if logPath != "" {
 		if !filepath.IsAbs(logPath) {
 			logPath = filepath.Join(workDir, logPath)
@@ -599,14 +599,14 @@ type sink struct {
 	mu sync.Mutex
 	// records are the records this process wrote, in order, for the
 	// history tool's read side.
-	records []poo.Record
+	records []core.Record
 }
 
 // recordsSnapshot returns the records this process wrote.
-func (s *sink) recordsSnapshot() []poo.Record {
+func (s *sink) recordsSnapshot() []core.Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]poo.Record, len(s.records))
+	out := make([]core.Record, len(s.records))
 	copy(out, s.records)
 	return out
 }
@@ -615,7 +615,7 @@ func (s *sink) recordsSnapshot() []poo.Record {
 func (s *sink) sessionDir() string { return s.recordDir }
 
 // Append writes one record.
-func (s *sink) Append(ctx context.Context, rec poo.Record) error {
+func (s *sink) Append(ctx context.Context, rec core.Record) error {
 	// A log or a store owns the records: the write is the only copy.
 	// With neither, the fallback owns them itself and keeps them.
 	switch {
@@ -631,7 +631,7 @@ func (s *sink) Append(ctx context.Context, rec poo.Record) error {
 
 // keep holds a record in the fallback's own buffer. Nothing else owns
 // the records here, so the buffer is the read side's whole supply.
-func (s *sink) keep(rec poo.Record) {
+func (s *sink) keep(rec core.Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.records = append(s.records, rec)
@@ -655,7 +655,7 @@ func (s *sink) Flush(ctx context.Context) error {
 // history tool reads what the store retained. The log path reads its
 // file; the store path reads through the store's open session; with
 // neither, the fallback's own buffer is the whole supply.
-func (s *sink) ReadRecords(ctx context.Context) ([]poo.Record, error) {
+func (s *sink) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	switch {
 	case s.log != nil:
 		return s.log.ReadRecords(ctx)
@@ -687,7 +687,7 @@ func (s *sink) Close() error {
 //
 // The finish result is the typed answer when the run produced one, and
 // the last assistant message is the answer otherwise.
-func finalAnswer(sess *poo.Session, res poo.Result) string {
+func finalAnswer(sess *core.Session, res core.Result) string {
 	if res.Detail.Result != nil {
 		return string(res.Detail.Result)
 	}
@@ -700,7 +700,7 @@ func finalAnswer(sess *poo.Session, res poo.Result) string {
 // across the wait. Without one, the answer is the last run's final
 // assistant message, which is only known once the jobs and their wakes
 // are done.
-func runOutput(ctx context.Context, sess *poo.Session, res poo.Result, noWaitJobs bool) (string, error) {
+func runOutput(ctx context.Context, sess *core.Session, res core.Result, noWaitJobs bool) (string, error) {
 	if !noWaitJobs {
 		if err := sess.WaitJobs(ctx); err != nil {
 			// The wait failed, but the run itself may have finished:

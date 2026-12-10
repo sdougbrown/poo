@@ -9,10 +9,10 @@ import (
 	"io"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/feed"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/ext/feed"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // maxFeedFilterBytes is the most sender and text bytes a filter is asked
@@ -36,7 +36,7 @@ const filterDecisionTimeout = 1500 * time.Millisecond
 // with a question the manifest wrote, or none, may be given one by the
 // model while it runs, so the wrapper reads the instance's prompt every
 // time it is asked.
-func filterEmitter(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex exec.Executor, env func(string) (string, bool), session func(scope, name string) (string, error)) func(string, string, *poo.FeedImage, json.RawMessage) error {
+func filterEmitter(ctx context.Context, io core.FeedIO, spec feed.Spec, ex exec.Executor, env func(string) (string, bool), session func(scope, name string) (string, error)) func(string, string, *core.FeedImage, json.RawMessage) error {
 	switch {
 	case spec.Filter == nil:
 		return filterEmit(ctx, io, spec.Name, nil)
@@ -53,9 +53,9 @@ func filterEmitter(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex exec.E
 // A question fails open, so the wrapper only ever answers whether the
 // message is delivered: the record's data is not the question's, and a
 // filtered feed's data comes from a command filter.
-func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.Filter) func(string, string, *poo.FeedImage, json.RawMessage) error {
+func filterEmit(ctx context.Context, io core.FeedIO, name string, manifest *feed.Filter) func(string, string, *core.FeedImage, json.RawMessage) error {
 	warned := false
-	return func(from, text string, image *poo.FeedImage, data json.RawMessage) error {
+	return func(from, text string, image *core.FeedImage, data json.RawMessage) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -124,24 +124,24 @@ func filterEmit(ctx context.Context, io poo.FeedIO, name string, manifest *feed.
 // the manifest's threshold applies, and the default when the manifest names
 // no question either. The second result is false when no question applies
 // to the record, and the message is delivered unasked.
-func questionOf(io poo.FeedIO, manifest *feed.Filter) (poo.FeedFilterPrompt, bool) {
-	var prompt poo.FeedFilterPrompt
+func questionOf(io core.FeedIO, manifest *feed.Filter) (core.FeedFilterPrompt, bool) {
+	var prompt core.FeedFilterPrompt
 	set := false
 	if io.FilterPrompt != nil {
 		prompt, set = io.FilterPrompt()
 	}
 	if !set {
 		if manifest == nil {
-			return poo.FeedFilterPrompt{}, false
+			return core.FeedFilterPrompt{}, false
 		}
-		return poo.FeedFilterPrompt{Question: manifest.Question, MinNoProbability: manifest.MinNoProbability}, true
+		return core.FeedFilterPrompt{Question: manifest.Question, MinNoProbability: manifest.MinNoProbability}, true
 	}
 	if prompt.MinNoProbability != 0 {
 		return prompt, true
 	}
 	// The manifest's threshold is always above 0.5: readFilter enforces
 	// it. A zero here would overwrite the default and drop every message.
-	prompt.MinNoProbability = poo.DefaultPromptMinNoProbability
+	prompt.MinNoProbability = core.DefaultPromptMinNoProbability
 	if manifest != nil {
 		prompt.MinNoProbability = manifest.MinNoProbability
 	}
@@ -183,7 +183,7 @@ const maxFilterRecords = 256
 // that cannot be read, for one — ends the attempt with the records
 // already emitted standing, as a plain error rather than a fault, and
 // the feed's restart policy may re-fan the same source.
-func commandFilterEmit(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex exec.Executor, env func(string) (string, bool), session func(scope, name string) (string, error)) func(string, string, *poo.FeedImage, json.RawMessage) error {
+func commandFilterEmit(ctx context.Context, io core.FeedIO, spec feed.Spec, ex exec.Executor, env func(string) (string, bool), session func(scope, name string) (string, error)) func(string, string, *core.FeedImage, json.RawMessage) error {
 	filter := *spec.Filter
 	// The environment resolves once per attempt, the way the feed's own
 	// does: a reference that does not resolve is the attempt's failure
@@ -196,7 +196,7 @@ func commandFilterEmit(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex ex
 	// fault log is the whole attempt's, so a record that fails carries
 	// what the filters before it said as well.
 	stderr := &limitedBuffer{limit: maxFilterStderrBytes}
-	return func(from, text string, image *poo.FeedImage, data json.RawMessage) error {
+	return func(from, text string, image *core.FeedImage, data json.RawMessage) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -205,8 +205,8 @@ func commandFilterEmit(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex ex
 		}
 		record, err := filterRecord(from, text, image)
 		if err != nil {
-			return &poo.FeedFault{
-				Code:    poo.FeedFaultRecord,
+			return &core.FeedFault{
+				Code:    core.FeedFaultRecord,
 				Message: err.Error(),
 				Stderr:  stderr.bytes(),
 			}
@@ -224,8 +224,8 @@ func commandFilterEmit(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex ex
 			return ctx.Err()
 		}
 		if code != 0 {
-			return &poo.FeedFault{
-				Code:    poo.FeedFaultExit,
+			return &core.FeedFault{
+				Code:    core.FeedFaultExit,
 				Message: fmt.Sprintf("the filter exited with status %d", code),
 				Stderr:  stderr.bytes(),
 			}
@@ -236,9 +236,9 @@ func commandFilterEmit(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex ex
 			return fault
 		}
 		for _, message := range messages {
-			var deliveredImage *poo.FeedImage
+			var deliveredImage *core.FeedImage
 			if message.Image != nil {
-				deliveredImage = &poo.FeedImage{Path: message.Image.Path, MediaType: message.Image.MediaType}
+				deliveredImage = &core.FeedImage{Path: message.Image.Path, MediaType: message.Image.MediaType}
 			}
 			if err := io.Emit(message.From, message.Text, deliveredImage, message.Data); err != nil {
 				return err
@@ -250,7 +250,7 @@ func commandFilterEmit(ctx context.Context, io poo.FeedIO, spec feed.Spec, ex ex
 
 // filterRecord renders the record a filter reads on its standard input: the
 // record the feed emitted, as the session saw it.
-func filterRecord(from, text string, image *poo.FeedImage) (string, error) {
+func filterRecord(from, text string, image *core.FeedImage) (string, error) {
 	record := filterMessage{From: from, Text: text}
 	if image != nil {
 		record.Image = &feed.Image{Path: image.Path, MediaType: image.MediaType}
@@ -299,7 +299,7 @@ type filterMessage struct {
 // whole output undelivered, and the fault is the one that suspends the
 // feed. The fault carries no diagnostics: the caller that holds them
 // attaches them.
-func filterOutput(out []byte) ([]filterMessage, *poo.FeedFault) {
+func filterOutput(out []byte) ([]filterMessage, *core.FeedFault) {
 	var messages []filterMessage
 	decoder := json.NewDecoder(bytes.NewReader(out))
 	for {
@@ -316,26 +316,26 @@ func filterOutput(out []byte) ([]filterMessage, *poo.FeedFault) {
 			if errors.Is(err, io.EOF) {
 				return messages, nil
 			}
-			return nil, &poo.FeedFault{
-				Code:    poo.FeedFaultOutput,
+			return nil, &core.FeedFault{
+				Code:    core.FeedFaultOutput,
 				Message: fmt.Sprintf("the filter's output is not a record: %v", err),
 			}
 		}
 		if size := decoder.InputOffset() - start; size > feed.MaxLineBytes {
-			return nil, &poo.FeedFault{
-				Code:    poo.FeedFaultRecord,
+			return nil, &core.FeedFault{
+				Code:    core.FeedFaultRecord,
 				Message: fmt.Sprintf("the filter wrote more than the %d bytes a record is", feed.MaxLineBytes),
 			}
 		}
 		if message.Text == "" && message.Image == nil {
-			return nil, &poo.FeedFault{
-				Code:    poo.FeedFaultOutput,
+			return nil, &core.FeedFault{
+				Code:    core.FeedFaultOutput,
 				Message: "the filter's record has no text",
 			}
 		}
 		if message.Image != nil && message.Image.Path == "" {
-			return nil, &poo.FeedFault{
-				Code:    poo.FeedFaultOutput,
+			return nil, &core.FeedFault{
+				Code:    core.FeedFaultOutput,
 				Message: "the filter's record names an image with no path",
 			}
 		}
@@ -346,14 +346,14 @@ func filterOutput(out []byte) ([]filterMessage, *poo.FeedFault) {
 			message.Data = nil
 		}
 		if len(message.Data) > 0 && !isJSONObject(message.Data) {
-			return nil, &poo.FeedFault{
-				Code:    poo.FeedFaultOutput,
+			return nil, &core.FeedFault{
+				Code:    core.FeedFaultOutput,
 				Message: "the filter's record has a data that is not an object",
 			}
 		}
 		if len(messages) == maxFilterRecords {
-			return nil, &poo.FeedFault{
-				Code:    poo.FeedFaultOutput,
+			return nil, &core.FeedFault{
+				Code:    core.FeedFaultOutput,
 				Message: fmt.Sprintf("the filter wrote more than the %d records one filter run may", maxFilterRecords),
 			}
 		}
@@ -388,8 +388,8 @@ func runFilter(ctx context.Context, ex exec.Executor, command exec.Command, stde
 		return nil, code, err
 	}
 	if out.overflowed() {
-		return nil, code, &poo.FeedFault{
-			Code:    poo.FeedFaultOutput,
+		return nil, code, &core.FeedFault{
+			Code:    core.FeedFaultOutput,
 			Message: fmt.Sprintf("the filter wrote more than the %d bytes one filter run may", maxFilterOutputBytes),
 			Stderr:  stderr.bytes(),
 		}

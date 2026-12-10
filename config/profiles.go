@@ -6,8 +6,8 @@ import (
 	"os"
 	"slices"
 
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core/prompt"
 )
 
 // HasProfile reports whether the runtime knows the name, even if settings

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	pooexec "github.com/sdougbrown/poo/exec"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 

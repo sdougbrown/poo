@@ -16,13 +16,13 @@ import (
 	"strings"
 
 	gts "github.com/odvcencio/gotreesitter"
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/embed"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/lsp"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/fileio"
 	"github.com/sdougbrown/poo/internal/jsonutil"
-	"github.com/sdougbrown/poo/lsp"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/provider/embed"
+	"github.com/sdougbrown/poo/safety/protect"
 	"github.com/sdougbrown/poo/tool/outline"
 )
 
@@ -69,9 +69,9 @@ func (t *Tool) WithLocator(l Locator) *Tool {
 	return t
 }
 
-func (*Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
-		Name: Name, Class: poo.ClassReadOnly, PrimaryArg: "symbol",
+func (*Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
+		Name: Name, Class: core.ClassReadOnly, PrimaryArg: "symbol",
 		Description: "Find where a symbol is declared, referenced, or called across source files, or list one file's declarations. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust: with a symbol it finds where that symbol is declared, and with a path naming a file it lists what that file declares. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved.",
 		Schema: json.RawMessage(`{
   "type": "object",
@@ -143,10 +143,10 @@ func (p prepared) EvidenceArguments() json.RawMessage {
 	return args
 }
 
-func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (*Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("%s: %v", Name, err)
+		return nil, core.InvalidArgsf("%s: %v", Name, err)
 	}
 	p, err := prepare(a, env)
 	if err != nil {
@@ -155,17 +155,17 @@ func (*Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, err
 	return p, nil
 }
 
-func prepare(a args, env poo.PrepareEnv) (prepared, error) {
+func prepare(a args, env core.PrepareEnv) (prepared, error) {
 	if strings.TrimSpace(a.Symbol) == "" {
 		if a.Verb != "defs" || a.Path == "" {
-			return prepared{}, poo.InvalidArgsf("%s: symbol is required", Name)
+			return prepared{}, core.InvalidArgsf("%s: symbol is required", Name)
 		}
 		a.Symbol = ""
 	}
 	switch a.Verb {
 	case "defs", "refs", "callers", "semantic":
 	default:
-		return prepared{}, poo.InvalidArgsf("%s: verb must be defs, refs, callers or semantic", Name)
+		return prepared{}, core.InvalidArgsf("%s: verb must be defs, refs, callers or semantic", Name)
 	}
 	root := env.WorkingDir
 	if a.Path != "" {
@@ -173,18 +173,18 @@ func prepare(a args, env poo.PrepareEnv) (prepared, error) {
 	}
 	abs := protect.Resolve(root)
 	if env.RestrictRead && !reachable(env, abs) {
-		return prepared{}, poo.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
+		return prepared{}, core.InvalidArgsf("%s: path is outside the working directory: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
 	if err != nil {
-		return prepared{}, poo.InvalidArgsf("%s: %v", Name, err)
+		return prepared{}, core.InvalidArgsf("%s: %v", Name, err)
 	}
 	if protected {
-		return prepared{}, poo.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
+		return prepared{}, core.InvalidArgsf("%s: path is protected by configuration: %s", Name, displayPath(abs, env.WorkingDir))
 	}
 	info, err := os.Stat(abs)
 	if err != nil {
-		return prepared{}, poo.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
+		return prepared{}, core.InvalidArgsf("%s: %v", Name, displayPath(abs, env.WorkingDir))
 	}
 	p := prepared{verb: a.Verb, symbol: a.Symbol, path: a.Path, abs: abs}
 	if !info.IsDir() {
@@ -215,10 +215,10 @@ type row struct {
 // the walk in the defs voice, since a file's declarations are what the
 // walk's defs lists. A defs with a symbol, and every other verb,
 // dispatches by name.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(prepared)
 	if !ok {
-		return poo.ToolResult{}, fmt.Errorf("%s: unexpected prepared input", Name)
+		return core.ToolResult{}, fmt.Errorf("%s: unexpected prepared input", Name)
 	}
 	if err := ctx.Err(); err != nil {
 		return failure(err)
@@ -266,7 +266,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			// A server's rows pass the same gates the walk's own do,
 			// shared with the walk so the two tiers can never disagree
 			// about one file.
-			resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
+			resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
 				WorkingDir: env.WorkingDir, ReadRoots: env.ReadRoots, RestrictRead: env.RestrictRead,
 			}, env.ProtectedPaths, path)
 			if !reachable || (gerr == nil && guarded) {
@@ -379,7 +379,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			shown = append(shown, "To browse declarations in this directory, call codegraph with "+string(call)+".")
 		}
 	}
-	return poo.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
+	return core.ToolResult{Text: render(header+"]", shown, env.Settings.ObservationCapChars)}, nil
 }
 
 // lspSymbolKind renders a protocol symbol kind for a row's label: the
@@ -420,7 +420,7 @@ func symbolKindName(kind int) string {
 // the caller that counts such a file separately from one it cannot
 // read. A guard error leaves the row reachable: the caller that can
 // fail the search on it does.
-func readGates(env poo.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
+func readGates(env core.PrepareEnv, protected []string, path string) (resolved string, reachable bool, guarded bool, gerr error) {
 	// The read resolves symlinks, so the gates check the resolved
 	// target: a link named outside a protected glob must not read a
 	// protected file through it.
@@ -444,7 +444,7 @@ func search(ctx context.Context, p prepared, base string, protected []string, re
 	processFile := func(path string) (found []row, ok bool, blocked bool, gerr error) {
 		// The gates read the resolved target, the way the lsp rows'
 		// do — one sequence, shared, so the tiers agree on every file.
-		resolved, reachable, guarded, gerr := readGates(poo.PrepareEnv{
+		resolved, reachable, guarded, gerr := readGates(core.PrepareEnv{
 			WorkingDir: base, ReadRoots: readRoots, RestrictRead: restrictRead,
 		}, protected, path)
 		if gerr != nil {
@@ -942,13 +942,13 @@ func pluralS(n int) string {
 	return "s"
 }
 
-func failure(err error) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
+func failure(err error) (core.ToolResult, error) {
+	return core.ToolResult{Text: Name + ": " + err.Error(), IsError: true}, nil
 }
 
 // reachable reports whether the resolved path is one the session may open.
 // The rule is read's, so the file tools reach the same files.
-func reachable(env poo.PrepareEnv, abs string) bool {
+func reachable(env core.PrepareEnv, abs string) bool {
 	if env.WorkingDir == "" {
 		return true
 	}

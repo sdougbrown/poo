@@ -8,24 +8,24 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	writetool "github.com/sdougbrown/poo/tool/write"
 )
 
 // call runs a write through the tool and returns the result.
-func call(t *testing.T, args map[string]any, dir string, protected []string) poo.ToolResult {
+func call(t *testing.T, args map[string]any, dir string, protected []string) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
 	tool := writetool.New()
-	env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: protected}
+	env := core.PrepareEnv{WorkingDir: dir, ProtectedPaths: protected}
 	prepared, err := tool.Prepare(raw, env)
 	if err != nil {
-		return poo.ToolResult{Text: err.Error(), IsError: true}
+		return core.ToolResult{Text: err.Error(), IsError: true}
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{PrepareEnv: env})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestAWriteOutsideTheWorkingDirectoryIsRefused(t *testing.T) {
 		t.Fatalf("marshalling: %v", err)
 	}
 	tool := writetool.New()
-	_, err = tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir, RestrictWrite: true})
+	_, err = tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir, RestrictWrite: true})
 	if err == nil {
 		t.Fatal("the write outside the working directory was prepared, want a refusal")
 	}

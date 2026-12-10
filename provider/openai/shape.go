@@ -3,7 +3,7 @@ package openai
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/chat"
 	"github.com/sdougbrown/poo/provider/internal/support"
 	"github.com/sdougbrown/poo/provider/internal/transport"
@@ -24,7 +24,7 @@ import (
 // one.
 type requestSettings struct {
 	// info is the model's info.
-	info poo.ModelInfo
+	info core.ModelInfo
 	// quirks are the profiles the model info named, in its order.
 	quirks []quirkProfile
 	// sessionID is the session the request belongs to, empty when the
@@ -33,7 +33,7 @@ type requestSettings struct {
 }
 
 // requestSettings returns the settings a request is shaped by.
-func (t *Transport) requestSettings(req poo.ChatRequest) requestSettings {
+func (t *Transport) requestSettings(req core.ChatRequest) requestSettings {
 	info := req.ModelInfo
 	if transport.ZeroModelInfo(info) {
 		info = t.cfg.ModelInfo
@@ -47,7 +47,7 @@ func (t *Transport) requestSettings(req poo.ChatRequest) requestSettings {
 // changed it between the runs means it. A request that carries none falls
 // back to the transport's configuration, and the model info's reasoning
 // control decides how the setting is spelled.
-func (t *Transport) reasoningSetting(req poo.ChatRequest) string {
+func (t *Transport) reasoningSetting(req core.ChatRequest) string {
 	if req.Reasoning != "" {
 		return req.Reasoning
 	}
@@ -65,7 +65,7 @@ func (t *Transport) reasoningSetting(req poo.ChatRequest) string {
 //
 // A setting the model cannot honour is a configuration error, and the
 // request never goes out.
-func (t *Transport) shapeReasoning(req poo.ChatRequest, info poo.ModelInfo, shape *requestShape) error {
+func (t *Transport) shapeReasoning(req core.ChatRequest, info core.ModelInfo, shape *requestShape) error {
 	fields, err := info.ReasoningFields(t.reasoningSetting(req))
 	if err != nil {
 		return support.ConfigErrorf("%s", support.ReasonError(err))
@@ -81,7 +81,7 @@ func (t *Transport) shapeReasoning(req poo.ChatRequest, info poo.ModelInfo, shap
 // The model info holds the rule: the model's own defaults are the
 // base, the configured overrides win over them, and a model that takes
 // no temperature never gets one.
-func (t *Transport) shapeSampling(info poo.ModelInfo, shape *requestShape) {
+func (t *Transport) shapeSampling(info core.ModelInfo, shape *requestShape) {
 	sampling := info.EffectiveSampling(t.cfg.Sampling)
 	if v := sampling.Temperature; v != nil {
 		shape.setParam("temperature", *v)
@@ -102,13 +102,13 @@ func (t *Transport) shapeSampling(info poo.ModelInfo, shape *requestShape) {
 // The payload is shaped in three passes: the request's own fields, the
 // model info's controls (the reasoning parameter, the sampling
 // parameters), and the quirks the model info named, in its order.
-func (t *Transport) buildBody(req poo.ChatRequest) ([]byte, error) {
+func (t *Transport) buildBody(req core.ChatRequest) ([]byte, error) {
 	return t.buildBodyWith(req, t.requestSettings(req))
 }
 
 // buildBodyWith turns a request into the wire payload under the settings
 // the caller already resolved.
-func (t *Transport) buildBodyWith(req poo.ChatRequest, settings requestSettings) ([]byte, error) {
+func (t *Transport) buildBodyWith(req core.ChatRequest, settings requestSettings) ([]byte, error) {
 	model := req.Model
 	if model == "" {
 		model = t.cfg.Model
@@ -168,7 +168,7 @@ func (t *Transport) buildBodyWith(req poo.ChatRequest, settings requestSettings)
 //
 // The limit is at least one token: a request asks for room, and a
 // room of zero is no room at all.
-func (t *Transport) maxTokens(req poo.ChatRequest, info poo.ModelInfo) int {
+func (t *Transport) maxTokens(req core.ChatRequest, info core.ModelInfo) int {
 	if req.MaxTokens > 0 {
 		return req.MaxTokens
 	}

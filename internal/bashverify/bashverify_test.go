@@ -23,10 +23,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/exec/bwrap"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -71,18 +71,18 @@ func executorCases(t *testing.T) []executorCase {
 }
 
 // call runs a command through the tool and returns the result.
-func call(t *testing.T, tool *bash.Tool, command, dir string, env []string) poo.ToolResult {
+func call(t *testing.T, tool *bash.Tool, command, dir string, env []string) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(map[string]string{"command": command})
 	if err != nil {
 		t.Fatalf("marshalling the arguments: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing %q: %v", command, err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
 	if err != nil {
@@ -92,7 +92,7 @@ func call(t *testing.T, tool *bash.Tool, command, dir string, env []string) poo.
 }
 
 // observation decodes the result's structured payload.
-func observation(t *testing.T, res poo.ToolResult) map[string]any {
+func observation(t *testing.T, res core.ToolResult) map[string]any {
 	t.Helper()
 	var out map[string]any
 	if err := json.Unmarshal(res.Structured, &out); err != nil {
@@ -102,7 +102,7 @@ func observation(t *testing.T, res poo.ToolResult) map[string]any {
 }
 
 // output returns the observation's output.
-func output(t *testing.T, res poo.ToolResult) string {
+func output(t *testing.T, res core.ToolResult) string {
 	t.Helper()
 	text, _ := observation(t, res)["output"].(string)
 	return text
@@ -377,7 +377,7 @@ func TestPrepareRejectsUnknownFields(t *testing.T) {
 				`{}`,
 				`not json`,
 			} {
-				if _, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{}); err == nil {
+				if _, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{}); err == nil {
 					t.Errorf("Prepare accepted %s", raw)
 				}
 			}
@@ -415,13 +415,13 @@ func TestABackgroundJobIsStoppedByCancelJob(t *testing.T) {
 				pootest.Turn{Text: "the job is cancelled"},
 			)
 			sink := pootest.NewSink()
-			s, err := poo.New(poo.Options{
+			s, err := core.New(core.Options{
 				Transport:  tr,
-				Tools:      map[string]poo.Tool{"bash": tool},
+				Tools:      map[string]core.Tool{"bash": tool},
 				ToolOrder:  []string{"bash"},
 				Sink:       sink,
 				SessionID:  "s1",
-				Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+				Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 				WorkingDir: dir,
 			})
 			if err != nil {
@@ -475,22 +475,22 @@ type hostEnvTool struct {
 	env []string
 }
 
-func (h *hostEnvTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (h *hostEnvTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "host",
 		Description: "A tool that runs in poo's own process.",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 	}
 }
 
-func (h *hostEnvTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (h *hostEnvTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return hostPrepared{}, nil
 }
 
-func (h *hostEnvTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (h *hostEnvTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	h.env = env.Env
-	return poo.ToolResult{Text: "the host tool ran"}, nil
+	return core.ToolResult{Text: "the host tool ran"}, nil
 }
 
 // hostPrepared is a validated host tool call.
@@ -520,13 +520,13 @@ func TestAScrubbedVariableStaysVisibleToAHostTool(t *testing.T) {
 				}}},
 				pootest.Turn{Text: "done"},
 			)
-			s, err := poo.New(poo.Options{
+			s, err := core.New(core.Options{
 				Transport:  tr,
-				Tools:      map[string]poo.Tool{"bash": bashTool, "host": host},
+				Tools:      map[string]core.Tool{"bash": bashTool, "host": host},
 				ToolOrder:  []string{"bash", "host"},
 				Sink:       pootest.NewSink(),
 				SessionID:  "s1",
-				Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+				Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 				WorkingDir: dir,
 				Env:        []string{"POO_TEST_API_KEY=super-secret-value", "PATH=/usr/bin"},
 			})
@@ -566,7 +566,7 @@ func TestAScrubbedVariableStaysVisibleToAHostTool(t *testing.T) {
 func resultTexts(sink *pootest.Sink, text string) int {
 	count := 0
 	for _, rec := range sink.Records() {
-		result, ok := rec.(*poo.ToolResultRecord)
+		result, ok := rec.(*core.ToolResultRecord)
 		if !ok {
 			continue
 		}

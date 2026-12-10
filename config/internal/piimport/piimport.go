@@ -16,7 +16,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/auth"
 )
 
@@ -245,10 +245,10 @@ func wireAPI(provider, api string) (string, error) {
 		return "", nil
 	case "openai-codex-responses":
 		if provider == auth.ProviderCodex {
-			return string(poo.APIResponses), nil
+			return string(core.APIResponses), nil
 		}
 	case "anthropic-messages":
-		return string(poo.APIAnthropicMessages), nil
+		return string(core.APIAnthropicMessages), nil
 	}
 	return "", fmt.Errorf("the provider %s speaks %q, which poo does not know", provider, api)
 }
@@ -256,7 +256,7 @@ func wireAPI(provider, api string) (string, error) {
 // inputs checks a model's input modalities.
 func inputs(provider, id string, names []string) ([]string, error) {
 	for _, name := range names {
-		if !poo.ModalityKnown(name) {
+		if !core.ModalityKnown(name) {
 			return nil, fmt.Errorf("the model %s/%s reads %q, which poo does not know", provider, id, name)
 		}
 	}

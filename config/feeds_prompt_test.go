@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -66,7 +66,7 @@ func (d *promptDecider) questions() []string {
 // session comes from the test's own prompt. The turns are the calls each of
 // those runs makes; the script acknowledges what the session delivers in
 // between.
-func promptFeedSession(t *testing.T, name string, entry map[string]any, decider decide.Decider, turns ...pootest.Turn) (*poo.Session, *pootest.Sink) {
+func promptFeedSession(t *testing.T, name string, entry map[string]any, decider decide.Decider, turns ...pootest.Turn) (*core.Session, *pootest.Sink) {
 	t.Helper()
 	encoded, err := json.Marshal(map[string]any{"version": 1, "feeds": map[string]any{name: entry}})
 	if err != nil {
@@ -85,7 +85,7 @@ func promptFeedSession(t *testing.T, name string, entry map[string]any, decider 
 	sink := pootest.NewSink()
 	runtime.Options.Sink = sink
 	runtime.Options.SessionDir = t.TempDir()
-	sess, err := poo.New(runtime.Options, poo.WithDecider(poo.ModelInfo{}, decider))
+	sess, err := core.New(runtime.Options, core.WithDecider(core.ModelInfo{}, decider))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func subscribePromptTurn(name string, args map[string]any) pootest.Turn {
 		call[key] = value
 	}
 	raw, _ := json.Marshal(call)
-	return pootest.Turn{Calls: []pootest.Call{{Name: poo.SubscribeFeedToolName, Arguments: raw, ID: "c1"}}}
+	return pootest.Turn{Calls: []pootest.Call{{Name: core.SubscribeFeedToolName, Arguments: raw, ID: "c1"}}}
 }
 
 // ackTurn is the turn that ends a run after the tool call.
@@ -129,7 +129,7 @@ type promptScript struct {
 
 // Stream serves the next scripted call to the test's own prompt, and an
 // acknowledgement to anything else.
-func (p *promptScript) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (p *promptScript) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	turn := ackTurn
 	p.mu.Lock()
 	if carriesThePrompt(req) && p.index < len(p.calls) {
@@ -141,23 +141,23 @@ func (p *promptScript) Stream(ctx context.Context, req poo.ChatRequest) (poo.Str
 }
 
 // Fork refuses: the prompt tests never compact.
-func (p *promptScript) Fork(context.Context, poo.Rendered, []poo.Message, int, poo.ForkOptions) (poo.StreamReader, error) {
+func (p *promptScript) Fork(context.Context, core.Rendered, []core.Message, int, core.ForkOptions) (core.StreamReader, error) {
 	return nil, errNoFork
 }
 
 // carriesThePrompt reports whether the request answers the test's own
 // prompt, rather than something the session delivered while the run was
 // open.
-func carriesThePrompt(req poo.ChatRequest) bool {
+func carriesThePrompt(req core.ChatRequest) bool {
 	if len(req.Messages) == 0 {
 		return false
 	}
 	last := req.Messages[len(req.Messages)-1]
-	return last.Role == poo.RoleUser && last.Origin == poo.OriginUser
+	return last.Role == core.RoleUser && last.Origin == core.OriginUser
 }
 
 // promptRun runs one turn of the session and waits for it to end.
-func promptRun(t *testing.T, sess *poo.Session, text string) {
+func promptRun(t *testing.T, sess *core.Session, text string) {
 	t.Helper()
 	if _, err := sess.Prompt(context.Background(), text); err != nil {
 		t.Fatalf("prompting %q: %v", text, err)
@@ -170,11 +170,11 @@ func promptRun(t *testing.T, sess *poo.Session, text string) {
 // stopFeed stops the feed the session lists and waits for its attempt to
 // end, so a later subscription re-arms the instance instead of reaching the
 // one that is running.
-func stopFeed(t *testing.T, sess *poo.Session, sink *pootest.Sink, ended int) {
+func stopFeed(t *testing.T, sess *core.Session, sink *pootest.Sink, ended int) {
 	t.Helper()
 	id := ""
 	for _, job := range sess.Jobs() {
-		if job.Tool == poo.FeedToolName {
+		if job.Tool == core.FeedToolName {
 			id = job.JobID
 		}
 	}
@@ -191,7 +191,7 @@ func stopFeed(t *testing.T, sess *poo.Session, sink *pootest.Sink, ended int) {
 func feedEndCount(sink *pootest.Sink) int {
 	n := 0
 	for _, rec := range sink.Records() {
-		if _, ok := rec.(*poo.FeedEndedRecord); ok {
+		if _, ok := rec.(*core.FeedEndedRecord); ok {
 			n++
 		}
 	}
@@ -210,10 +210,10 @@ func queuedFeedTexts(sink *pootest.Sink) []string {
 
 // subscribeResults returns the results the session recorded for the
 // subscribe_feed tool, in order.
-func subscribeResults(sink *pootest.Sink) []*poo.ToolResultRecord {
-	var out []*poo.ToolResultRecord
+func subscribeResults(sink *pootest.Sink) []*core.ToolResultRecord {
+	var out []*core.ToolResultRecord
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == poo.SubscribeFeedToolName {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == core.SubscribeFeedToolName {
 			out = append(out, r)
 		}
 	}
@@ -234,7 +234,7 @@ func waitForQueued(t *testing.T, sink *pootest.Sink, want int) []string {
 	if err := sink.WaitRecords(ctx, "input.queued", want); err != nil {
 		have := 0
 		for _, rec := range sink.Records() {
-			if _, ok := rec.(*poo.InputQueuedRecord); ok {
+			if _, ok := rec.(*core.InputQueuedRecord); ok {
 				have++
 			}
 		}
@@ -506,7 +506,7 @@ func TestTheFilterPromptIsRefusedWhenTheFeedCannotTakeIt(t *testing.T) {
 			// The refusal is the whole of the call: nothing started, and
 			// the decider was asked nothing.
 			for _, rec := range sink.Records() {
-				if _, ok := rec.(*poo.FeedStartedRecord); ok {
+				if _, ok := rec.(*core.FeedStartedRecord); ok {
 					t.Error("the refused call started the feed")
 				}
 			}

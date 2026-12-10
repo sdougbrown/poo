@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -25,7 +25,7 @@ import (
 // record a filter reads is a change both packages see.
 func filterScript(t *testing.T, name string) string {
 	t.Helper()
-	path, err := filepath.Abs(filepath.Join("..", "feed", "testdata", "bin", name))
+	path, err := filepath.Abs(filepath.Join("..", "ext", "feed", "testdata", "bin", name))
 	if err != nil {
 		t.Fatalf("resolving the fixture filter %q: %v", name, err)
 	}
@@ -35,7 +35,7 @@ func filterScript(t *testing.T, name string) string {
 // filterFeedSession builds a session whose one feed is the manifest entry
 // given, and returns it with its transport, its sink and the directory its
 // own files are in.
-func filterFeedSession(t *testing.T, name string, entry map[string]any) (*poo.Session, *pootest.Transport, *pootest.Sink, string, *config.Runtime) {
+func filterFeedSession(t *testing.T, name string, entry map[string]any) (*core.Session, *pootest.Transport, *pootest.Sink, string, *config.Runtime) {
 	t.Helper()
 	encoded, err := json.Marshal(map[string]any{"version": 1, "feeds": map[string]any{name: entry}})
 	if err != nil {
@@ -60,7 +60,7 @@ func filterFeedSession(t *testing.T, name string, entry map[string]any) (*poo.Se
 	runtime.Options.Transport = transport
 	runtime.Options.Sink = sink
 	runtime.Options.SessionDir = dir
-	sess, err := poo.New(runtime.Options)
+	sess, err := core.New(runtime.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,10 +70,10 @@ func filterFeedSession(t *testing.T, name string, entry map[string]any) (*poo.Se
 
 // queuedFeedInputs returns what the session accepted as a feed's input, in
 // acceptance order.
-func queuedFeedInputs(sink *pootest.Sink) []*poo.InputQueuedRecord {
-	var out []*poo.InputQueuedRecord
+func queuedFeedInputs(sink *pootest.Sink) []*core.InputQueuedRecord {
+	var out []*core.InputQueuedRecord
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*poo.InputQueuedRecord); ok && r.Mode == poo.InputModeFeed {
+		if r, ok := rec.(*core.InputQueuedRecord); ok && r.Mode == core.InputModeFeed {
 			out = append(out, r)
 		}
 	}
@@ -82,9 +82,9 @@ func queuedFeedInputs(sink *pootest.Sink) []*poo.InputQueuedRecord {
 
 // deliveredFeedMessage returns the message a feed's record was delivered
 // as, or nil when none was.
-func deliveredFeedMessage(sink *pootest.Sink) *poo.MessageRecord {
+func deliveredFeedMessage(sink *pootest.Sink) *core.MessageRecord {
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*poo.MessageRecord); ok && poo.IsFeedOrigin(r.Origin) {
+		if r, ok := rec.(*core.MessageRecord); ok && core.IsFeedOrigin(r.Origin) {
 			return r
 		}
 	}
@@ -104,8 +104,8 @@ func TestAScriptFilterPassesTheRecordItReads(t *testing.T) {
 	})
 
 	waitUntil(t, "both records to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="chat" from="alice">the first message</feed>`, poo.FeedOrigin("chat")) &&
-			theModelRead(transport, `<feed name="chat">the second message</feed>`, poo.FeedOrigin("chat"))
+		return theModelRead(transport, `<feed name="chat" from="alice">the first message</feed>`, core.FeedOrigin("chat")) &&
+			theModelRead(transport, `<feed name="chat">the second message</feed>`, core.FeedOrigin("chat"))
 	})
 	// The filter saw one record per line, exactly as the feed wrote it, and
 	// the sender rode the record in.
@@ -176,11 +176,11 @@ func TestAScriptFilterPassesAnImageThrough(t *testing.T) {
 	runtime := build(t, settings, config.Overrides{})
 	// The session's model reads images, so the feed's picture is one the
 	// admission takes.
-	runtime.Options.Model.Inputs = []poo.Modality{poo.ModalityText, poo.ModalityImage}
+	runtime.Options.Model.Inputs = []core.Modality{core.ModalityText, core.ModalityImage}
 	sink := pootest.NewSink()
 	runtime.Options.Transport = pootest.NewTransport(pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"})
 	runtime.Options.Sink = sink
-	sess, err := poo.New(runtime.Options)
+	sess, err := core.New(runtime.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestAScriptFilterPassesAnImageThrough(t *testing.T) {
 		t.Errorf("the queued input holds %+v, want the png the filter's record names", queued[0].Attachments)
 	}
 	message := deliveredFeedMessage(sink)
-	if len(message.Content) != 2 || message.Content[1].Kind != poo.ContentImage ||
+	if len(message.Content) != 2 || message.Content[1].Kind != core.ContentImage ||
 		message.Content[1].MediaType != "image/png" || !bytes.Equal(message.Content[1].Data, png) {
 		t.Errorf("the delivered message holds %+v, want the text and its png", message.Content)
 	}
@@ -252,7 +252,7 @@ func TestAScriptFilterAddsStructuredData(t *testing.T) {
 		"filter":  map[string]any{"command": []string{filterScript(t, "filter-data")}},
 	})
 	waitUntil(t, "the structured record to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="chat" from="alice">a structured record</feed>`, poo.FeedOrigin("chat"))
+		return theModelRead(transport, `<feed name="chat" from="alice">a structured record</feed>`, core.FeedOrigin("chat"))
 	})
 	queued := queuedFeedInputs(sink)
 	if len(queued) == 0 {
@@ -308,7 +308,7 @@ func TestAScriptFilterFailureSuspendsTheFeed(t *testing.T) {
 	text := deliveredFeedMessage(sink).Content[0].Text
 	for _, want := range []string{
 		`name="chat"`,
-		`fault="` + poo.FeedFaultExit + `"`,
+		`fault="` + core.FeedFaultExit + `"`,
 		"the filter exited with status 4",
 		// The remedy: this feed is one the session starts itself, so this
 		// stage offers no call that starts it again.
@@ -339,8 +339,8 @@ func TestAScriptFilterFailureSuspendsTheFeed(t *testing.T) {
 	if len(ends) != 1 {
 		t.Fatalf("the log holds %d feed.ended records, want the one attempt", len(ends))
 	}
-	if ends[0].Outcome != poo.FeedSuspended {
-		t.Errorf("the attempt ended %q, want %q", ends[0].Outcome, poo.FeedSuspended)
+	if ends[0].Outcome != core.FeedSuspended {
+		t.Errorf("the attempt ended %q, want %q", ends[0].Outcome, core.FeedSuspended)
 	}
 	if ends[0].RestartInMS != 0 {
 		t.Errorf("the attempt scheduled a restart in %dms, want none", ends[0].RestartInMS)
@@ -351,7 +351,7 @@ func TestAScriptFilterFailureSuspendsTheFeed(t *testing.T) {
 	// The jobs listing says the feed is suspended.
 	suspended := false
 	for _, job := range sess.Jobs() {
-		if job.Tool == poo.FeedToolName && job.Status == poo.JobSuspended {
+		if job.Tool == core.FeedToolName && job.Status == core.JobSuspended {
 			suspended = true
 		}
 	}
@@ -373,10 +373,10 @@ func TestAScriptFilterRefusesOutputThatIsNotARecord(t *testing.T) {
 		return deliveredFeedMessage(sink) != nil
 	})
 	text := deliveredFeedMessage(sink).Content[0].Text
-	if !strings.Contains(text, `fault="`+poo.FeedFaultOutput+`"`) {
+	if !strings.Contains(text, `fault="`+core.FeedFaultOutput+`"`) {
 		t.Errorf("the fault report %q does not name the output fault", text)
 	}
-	if ends := feedEndsOf(sink); len(ends) != 1 || ends[0].Outcome != poo.FeedSuspended {
+	if ends := feedEndsOf(sink); len(ends) != 1 || ends[0].Outcome != core.FeedSuspended {
 		t.Fatalf("the attempts ended %+v, want one suspended attempt", ends)
 	}
 }
@@ -395,10 +395,10 @@ func TestAScriptFilterRefusesOutputPastTheRecordCap(t *testing.T) {
 		return deliveredFeedMessage(sink) != nil
 	})
 	text := deliveredFeedMessage(sink).Content[0].Text
-	if !strings.Contains(text, `fault="`+poo.FeedFaultRecord+`"`) {
+	if !strings.Contains(text, `fault="`+core.FeedFaultRecord+`"`) {
 		t.Errorf("the fault report %q does not name the record fault", text)
 	}
-	if ends := feedEndsOf(sink); len(ends) != 1 || ends[0].Outcome != poo.FeedSuspended {
+	if ends := feedEndsOf(sink); len(ends) != 1 || ends[0].Outcome != core.FeedSuspended {
 		t.Fatalf("the attempts ended %+v, want one suspended attempt", ends)
 	}
 }
@@ -412,7 +412,7 @@ func TestAFeedWithoutAFilterIgnoresData(t *testing.T) {
 		"on_idle": "wake",
 	})
 	waitUntil(t, "the message to reach the chat model", func() bool {
-		return theModelRead(transport, `<feed name="chat" from="alice">the message</feed>`, poo.FeedOrigin("chat"))
+		return theModelRead(transport, `<feed name="chat" from="alice">the message</feed>`, core.FeedOrigin("chat"))
 	})
 	queued := queuedFeedInputs(sink)
 	if len(queued) != 1 {
@@ -452,14 +452,14 @@ func TestAFilterDataSurvivesASessionRestart(t *testing.T) {
 	transport := pootest.NewTransport(pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"})
 	runtime.Options.Transport = transport
 
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-04T12:00:00Z",
 			WorkingDir: t.TempDir(),
 			Profile:    "code",
-			Tools:      runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:      runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -475,7 +475,7 @@ func TestAFilterDataSurvivesASessionRestart(t *testing.T) {
 			return false
 		}
 		for _, rec := range loaded.Records {
-			if _, ok := rec.(*poo.InputHeldRecord); ok {
+			if _, ok := rec.(*core.InputHeldRecord); ok {
 				return true
 			}
 		}
@@ -495,7 +495,7 @@ func TestAFilterDataSurvivesASessionRestart(t *testing.T) {
 	restoredOptions.Transport = restoredTransport
 	restoredSink := pootest.NewSink()
 	restoredOptions.Sink = restoredSink
-	restored, _, err := poo.Restore(restoredOptions, loaded.Records)
+	restored, _, err := core.Restore(restoredOptions, loaded.Records)
 	if err != nil {
 		t.Fatalf("restoring the session: %v", err)
 	}
@@ -504,7 +504,7 @@ func TestAFilterDataSurvivesASessionRestart(t *testing.T) {
 	// so the prompt waits for the re-hold.
 	waitUntil(t, "the restored input to be held", func() bool {
 		for _, rec := range restoredSink.Records() {
-			if _, ok := rec.(*poo.InputHeldRecord); ok {
+			if _, ok := rec.(*core.InputHeldRecord); ok {
 				return true
 			}
 		}
@@ -542,10 +542,10 @@ func attributeOf(t *testing.T, text, name string) string {
 }
 
 // feedEndsOf returns the feed.ended records a sink holds.
-func feedEndsOf(sink *pootest.Sink) []*poo.FeedEndedRecord {
-	var out []*poo.FeedEndedRecord
+func feedEndsOf(sink *pootest.Sink) []*core.FeedEndedRecord {
+	var out []*core.FeedEndedRecord
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*poo.FeedEndedRecord); ok {
+		if r, ok := rec.(*core.FeedEndedRecord); ok {
 			out = append(out, r)
 		}
 	}
@@ -557,7 +557,7 @@ func feedEndsOf(sink *pootest.Sink) []*poo.FeedEndedRecord {
 func feedStartsOf(sink *pootest.Sink) int {
 	n := 0
 	for _, rec := range sink.Records() {
-		if _, ok := rec.(*poo.FeedStartedRecord); ok {
+		if _, ok := rec.(*core.FeedStartedRecord); ok {
 			n++
 		}
 	}
@@ -588,14 +588,14 @@ func TestAFaultLogOfASessionTheRuntimeCreatedLandsBesideItsRecords(t *testing.T)
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
 	runtime.Options.Transport = pootest.NewTransport(pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"})
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-04T12:00:00Z",
 			WorkingDir: t.TempDir(),
 			Profile:    "code",
-			Tools:      runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:      runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created)

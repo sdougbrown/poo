@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // SSEScanner returns a scanner for SSE lines.
@@ -100,9 +100,9 @@ func (t *TTFT) MS() float64 {
 //
 // A reader queues the events an SSE frame produced, so they leave it in the
 // order the endpoint sent them.
-func Take(pending *[]poo.StreamItem) (poo.StreamItem, bool) {
+func Take(pending *[]core.StreamItem) (core.StreamItem, bool) {
 	if len(*pending) == 0 {
-		return poo.StreamItem{}, false
+		return core.StreamItem{}, false
 	}
 	ev := (*pending)[0]
 	*pending = (*pending)[1:]

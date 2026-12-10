@@ -33,7 +33,7 @@ Not every customization requires writing Go. `poo` separates operational configu
 
 ## Stdlib-Only Core
 
-The core packages — `poo`, `poo/prompt`, `poo/decide`, and `poo/wire/protocol` — depend on the Go standard library only. `internal/depcheck` enforces this boundary in `go test`.
+The core packages — `poo/core`, `poo/core/prompt`, `poo/core/decide`, and `poo/wire/protocol` — depend on the Go standard library only. `internal/depcheck` enforces this boundary in `go test`.
 
 Opt-in packages (YAML/TOML config, MCP SDK, QuickJS/Starlark codemode, SQLite, readline) live outside the core. Consumers embedding `poo` only pull in the dependencies they actually link.
 
@@ -180,22 +180,22 @@ roles:
 
 ## Starter settings files
 
-The repository includes annotated starter configs under `examples/`:
+The repository includes annotated starter configs under `_examples/`:
 
 | File | Use case |
 |---|---|
-| `examples/code.settings.yaml` | Local OpenAI-compatible endpoint (`gemma4`), `code` profile, `decide` asker, `bwrap` executor, `summary` compaction. |
-| `examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
-| `examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
-| `examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
-| `examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
-| `examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
-| `examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
+| `_examples/code.settings.yaml` | Local OpenAI-compatible endpoint (`gemma4`), `code` profile, `decide` asker, `bwrap` executor, `summary` compaction. |
+| `_examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
+| `_examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
+| `_examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
+| `_examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `_examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
+| `_examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
 
 Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The three manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
 
 ```bash
-poo run --settings examples/code.settings.yaml "Run go test ./... and summarize any failures."
+poo run --settings _examples/code.settings.yaml "Run go test ./... and summarize any failures."
 ```
 
 ## Preflight with `poo roles`
@@ -1840,7 +1840,7 @@ Each view feed instance is a row under `feeds` in the session's [live state](/ex
 
 #### Example: Avenor run status
 
-[`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json) feeds the run state of Avenor children into the footer:
+[`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json) feeds the run state of Avenor children into the footer:
 
 ```json
 {
@@ -1969,7 +1969,7 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 The command argv passes through literally, so the feed binds the scoped
 URL as an environment reference and a shell wrapper expands it into the
 positional the CLI requires. A complete example with setup steps lives in
-`examples/git-feedback/`.
+`_examples/git-feedback/`.
 
 How subscriptions work:
 
@@ -2169,7 +2169,7 @@ feeds:
 
 cli_registry:
   defaults: false
-  paths: [./examples/avenor/tools.json]
+  paths: [./_examples/avenor/tools.json]
 
 jobs:
   max_unattended_wakes: 10
@@ -2414,7 +2414,7 @@ roles:
 
 `poo` supports a dedicated **decision model** (`roles.decider`) alongside the chat model (see [Roles and Required Operations](/configuration/models-and-catalog#roles-and-required-operations)). Instead of free-form prose, it takes a state payload and typed questions and returns a probability distribution over the allowed answers. Questions can be `Predicate` (true/false), `Choice` (up to 26 typed choices), or `Score` (2 to 10 labelled levels). The vocabulary is OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions), and the System One transport maps to it.
 
-Every call through a session's decider is wrapped by `decide.Recorded` (`poo/decide`), which writes a `decision` record to the [session log](/reference/session-log-v0). Each record includes the caller origin, `state_hash`, questions, answers, outcome (`ok`, `deferred`, or `invalid`), latency, and wire request count.
+Every call through a session's decider is wrapped by `decide.Recorded` (`poo/core/decide`), which writes a `decision` record to the [session log](/reference/session-log-v0). Each record includes the caller origin, `state_hash`, questions, answers, outcome (`ok`, `deferred`, or `invalid`), latency, and wire request count.
 
 The permission chain logs separately. See `attempts` on [`permission.answered`](/reference/session-log-v0#permission-answered) for each asker's outcome and any validated allow probability.
 
@@ -2511,12 +2511,12 @@ roles:
 Today, four built-in subsystems call `roles.decider` when it is configured.
 
 ::: info Growing surface
-This subsystem set is not the end of the road. `poo` is under active development, and more decision-backed capabilities and integrations will be added over time. Custom Go binaries can also call `poo/decide.Decider` directly from their own [hooks](/extending/architecture).
+This subsystem set is not the end of the road. `poo` is under active development, and more decision-backed capabilities and integrations will be added over time. Custom Go binaries can also call `poo/core/decide.Decider` directly from their own [hooks](/extending/architecture).
 :::
 
-### 1. Permission asker (`perm/decide`)
+### 1. Permission asker (`safety/perm/decide`)
 
-The `decide` permission asker (`poo/perm/decide`) sits in the [permission asker chain](/operations/permissions-and-safety) to judge unmatched side-effecting tool calls automatically.
+The `decide` permission asker (`poo/safety/perm/decide`) sits in the [permission asker chain](/operations/permissions-and-safety) to judge unmatched side-effecting tool calls automatically.
 
 When asked, it sends one `Predicate` question (`allow`) along with a bounded evidence payload framed as data, not instructions:
 
@@ -2571,7 +2571,7 @@ Sessions with [CLI Registry](/capabilities/cli-registry) manifests and [MCP serv
 
 When the model calls `find_tool` with a natural-language `intent`, `poo` asks the decision model one `Predicate` question per offered entry. Requests batch up to 64 questions each, with up to 4 requests in flight. `find_tool` returns the top 8 matching entries ranked best-first with their schemas. If the search fails or the decider is unavailable, `find_tool` returns a short notice instead of dumping the catalog.
 
-### 4. Declarative hooks (`hook/`)
+### 4. Declarative hooks (`safety/hook/`)
 
 A [decision hook](/capabilities/decision-hooks) is a policy file that declares its own questions and the decision each answer takes. Hook steps are `predicate`, `choice`, or `score` questions with their own instructions, and each branch checks the answer's probability against `min_probability`. Profiles with active hooks fail to build without `roles.decider` rather than failing open at runtime.
 
@@ -2805,7 +2805,7 @@ Hooks without command probes report themselves as idempotent, allowing durable s
 
 You do not need to build a custom Go binary to give `poo` new tools. Drop a JSON manifest into `~/.config/poo/cli-registry/`, or point `cli_registry.paths` at a manifest directory. `poo` compiles the argument schema and validates calls before starting a process. It then runs the command through the session's executor, sandbox, permissions, and background jobs.
 
-The manifest format is powered by `github.com/sdougbrown/cli-registry` (`poo/cli` and `poo/tool/cliregistry`).
+The manifest format is powered by `github.com/sdougbrown/cli-registry` (`poo/ext/cli` and `poo/tool/cliregistry`).
 
 ## Walkthrough: wrapping a CLI without recompiling
 
@@ -2986,7 +2986,7 @@ Once manifests declare `availability` conditions:
 Every registered command runs where `bash` runs:
 
 - **Executor & sandbox**: Runs through the session's configured executor (local or [bubblewrap](/operations/sandbox)), in the session's working directory unless the manifest fixes a directory.
-- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
+- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`_examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
 
@@ -3045,7 +3045,7 @@ Non-CLI script tools join the exact same catalog, 30-entry promotion threshold, 
 
 ## Example: a scratch SQLite database
 
-[`examples/scratchdb/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/tools.json) gives the model a SQLite database for its own working state, such as task status, notes, and claims on work. It needs no Go code: two entries wrap the `sqlite3` CLI.
+[`_examples/scratchdb/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/scratchdb/tools.json) gives the model a SQLite database for its own working state, such as task status, notes, and claims on work. It needs no Go code: two entries wrap the `sqlite3` CLI.
 
 - `scratch_query` opens the database read-only and prints rows as JSON. `scratch_exec` writes. Split tools let a [permission rule](/operations/permissions-and-safety) allow reads and ask about writes.
 - The SQL arrives through a `stdin` binding, and the wrapper passes it to `sqlite3` as one argument. No shell parses it.
@@ -3059,7 +3059,7 @@ The state survives [compaction](/capabilities/compaction) because it lives outsi
 The [bubblewrap sandbox](/operations/sandbox) does not mount `$HOME`. A directory created there lives in the sandbox's own root and disappears when the command exits. The example therefore refuses to run when the scratch directory is missing rather than creating it. Create the directory once, and add it to `tools.bwrap.rw_binds` for a sandboxed session.
 :::
 
-See the [example README](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/README.md) for setup.
+See the [example README](https://github.com/sdougbrown/poo/blob/main/_examples/scratchdb/README.md) for setup.
 
 ## Related
 
@@ -3090,7 +3090,7 @@ Directories contribute their `.json` files and skip non-`.json` files; an explic
 ```yaml
 mcp:
   paths:
-    - examples/avenor-mcp
+    - _examples/avenor-mcp
   defaults: false   # ignore ~/.config/poo/mcp/
 ```
 
@@ -3247,13 +3247,13 @@ If a running MCP server exits unexpectedly during a session, `poo` relaunches it
 
 ## Example: Avenor over MCP
 
-The repository includes a complete working example in [`examples/avenor-mcp/`](https://github.com/sdougbrown/poo/tree/main/examples/avenor-mcp):
+The repository includes a complete working example in [`_examples/avenor-mcp/`](https://github.com/sdougbrown/poo/tree/main/_examples/avenor-mcp):
 
-- [`examples/avenor-mcp/mcp.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor-mcp/mcp.json) launches `avenor mcp --bind-host poo --bind-session ${session:id}` and subscribes to `avenor://inbox` with a `jq` filter that fans out batched messages and attaches reply instructions for asks.
-- [`examples/avenor-mcp/settings.yaml`](https://github.com/sdougbrown/poo/blob/main/examples/avenor-mcp/settings.yaml) loads `examples/avenor-mcp`, selects `mcp_servers: [avenor]` on a profile, and disables ambient `mcp`, `feeds`, and `cli_registry` defaults so the MCP inbox does not contend with the older CLI+feed example in `examples/avenor/`.
+- [`_examples/avenor-mcp/mcp.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/mcp.json) launches `avenor mcp --bind-host poo --bind-session ${session:id}` and subscribes to `avenor://inbox` with a `jq` filter that fans out batched messages and attaches reply instructions for asks.
+- [`_examples/avenor-mcp/settings.yaml`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/settings.yaml) loads `_examples/avenor-mcp`, selects `mcp_servers: [avenor]` on a profile, and disables ambient `mcp`, `feeds`, and `cli_registry` defaults so the MCP inbox does not contend with the older CLI+feed example in `_examples/avenor/`.
 
 ```sh
-poo run --settings examples/avenor-mcp/settings.yaml \
+poo run --settings _examples/avenor-mcp/settings.yaml \
   "spawn a child to run the test suite, then answer its questions"
 ```
 
@@ -3402,7 +3402,7 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 ## How it works
 
 1. The model invokes the `codemode` tool with a `script` argument.
-2. `poo` runs the script inside a sandboxed engine (`poo/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
+2. `poo` runs the script inside a sandboxed engine (`poo/ext/codemode.Engine`) that exposes no host filesystem, network, or timers — only the session's offered tools.
 3. Each tool call the script makes is dispatched through `poo.NestedCaller`:
    - **Permissions:** Every nested call is judged individually by the [permission policy and asker chain](/operations/permissions-and-safety). A refusal or error is returned to the script as structured data (`outcome`, `is_error`, `ok`) rather than crashing the run.
    - **Doom-loop detection:** A script's calls do not count toward the session's doom-loop thresholds; a runaway script is bounded by its own `exec_steps` and timeout instead.
@@ -3413,11 +3413,11 @@ In `poo`, codemode is not a privileged escape hatch: it is wired through `poo`'s
 
 ## Engines
 
-`poo` ships two engines behind the `poo/codemode.Engine` interface. A custom binary that links no engine offers no `codemode` tool; see [Build Your Own Binary](/extending/custom-binary) for wiring engines.
+`poo` ships two engines behind the `poo/ext/codemode.Engine` interface. A custom binary that links no engine offers no `codemode` tool; see [Build Your Own Binary](/extending/custom-binary) for wiring engines.
 
 ### QuickJS (default)
 
-`poo/codemode/quickjs` runs QuickJS-NG compiled to WebAssembly under `wazero`. It requires no Node.js installation, mounts an inert null filesystem, and provides no network or timer APIs.
+`poo/ext/codemode/quickjs` runs QuickJS-NG compiled to WebAssembly under `wazero`. It requires no Node.js installation, mounts an inert null filesystem, and provides no network or timer APIs.
 
 A script is the body of an async JavaScript function:
 
@@ -3452,7 +3452,7 @@ Key primitives:
 
 ### Starlark
 
-`poo/codemode/starlark` runs scripts in Starlark, a deterministic Python-like dialect with no file, network, clock, module-loading, or recursion capabilities, and an explicit execution-step budget (`exec_steps`).
+`poo/ext/codemode/starlark` runs scripts in Starlark, a deterministic Python-like dialect with no file, network, clock, module-loading, or recursion capabilities, and an explicit execution-step budget (`exec_steps`).
 
 Enable it with `tools.codemode.engine: starlark`:
 
@@ -3711,13 +3711,13 @@ The state, published values, and timer schedule are per session: two sessions se
 
 ## A complete footer: dougpro
 
-[`examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory to use it. It shows:
+[`_examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/_examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory to use it. It shows:
 
 - **Theme tokens:** `theme(...)` sets the palette, and segments name tokens rather than raw colors.
 - **A run spinner:** an `every("120ms", ..., when = "run_active")` timer steps the logo through a color list. An idle footer draws the logo in the `raised` token, so the timer needs no reset when the run ends.
 - **Repository markers:** `footer.left` shows the directory, the branch, and markers for untracked, staged, unstaged, ahead, and behind. It skips them outside a repository.
 - **Narrow widths:** the cache segment sets `drop_below = 55` and `priority = 1`. The host always sends it; the client drops it from a slot narrower than 55 columns.
-- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and draws the running runs and the errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
+- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and draws the running runs and the errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
 
 ---
 
@@ -4046,7 +4046,7 @@ jobs:
 
 # Permissions & Safety
 
-Every tool call passes through the permission policy (`poo/perm`) before it executes, except the read-only probes a hook runs (see [Hook Probes](#hook-probes)). The policy runs as the first before-tool hook and resolves each call to either **allow** or **deny**. Calls configured to **ask** block on the asker chain until an asker answers or the chain falls back.
+Every tool call passes through the permission policy (`poo/safety/perm`) before it executes, except the read-only probes a hook runs (see [Hook Probes](#hook-probes)). The policy runs as the first before-tool hook and resolves each call to either **allow** or **deny**. Calls configured to **ask** block on the asker chain until an asker answers or the chain falls back.
 
 ## Evaluation Order
 
@@ -4268,7 +4268,7 @@ executor decides where the command runs. There are two:
 | Executor | Package | What it contains |
 |---|---|---|
 | `local` (default) | `poo/tool/bash` | nothing: the command runs in poo's own process space, and it can reach anything poo can |
-| `bwrap` | `poo/exec/bwrap` | a bubblewrap sandbox: a namespace of its own, with a filesystem of its own |
+| `bwrap` | `poo/safety/exec/bwrap` | a bubblewrap sandbox: a namespace of its own, with a filesystem of its own |
 
 The `bwrap` executor is Linux-only, and it is opt-in: a binary links the
 executors it wants, and a session picks one by name. A name the binary
@@ -4323,7 +4323,7 @@ tools from wandering; with the `local` executor, `bash` reaches
 everything the process can.
 
 The paths are the settings' `tools.protected_paths`, and
-`examples/code.settings.yaml` shows the setting with a commented
+`_examples/code.settings.yaml` shows the setting with a commented
 example: the operator's own secrets, protected from a model that goes
 looking.
 
@@ -4690,12 +4690,12 @@ Packages are grouped by subsystem:
 
 | Package | Role |
 |---|---|
-| `poo` | Core agent loop FSM, tool registry, hooks, event stream, and session lifecycle |
-| `poo/prompt` | System prompt vocabulary: named sections, variants, and template environment |
-| `poo/decide` | Decision-model contract: questions, answers, `Decider`, and recording wrapper |
-| `poo/exec` | Executor contract (`Executor`, `Command`, `Process`), registry, and env scrubbing |
-| `poo/hook` | Declarative decision hooks: the spec check, the probe runner, and the runner that adapts a hook to the five points |
-| `poo/protect` | Protected-path matcher shared by tools and permission policy |
+| `poo/core` | Core agent loop FSM, tool registry, hooks, event stream, and session lifecycle |
+| `poo/core/prompt` | System prompt vocabulary: named sections, variants, and template environment |
+| `poo/core/decide` | Decision-model contract: questions, answers, `Decider`, and recording wrapper |
+| `poo/safety/exec` | Executor contract (`Executor`, `Command`, `Process`), registry, and env scrubbing |
+| `poo/safety/hook` | Declarative decision hooks: the spec check, the probe runner, and the runner that adapts a hook to the five points |
+| `poo/safety/protect` | Protected-path matcher shared by tools and permission policy |
 | `poo/pootest` | Exported test helpers: scripted transport, in-memory sink, stub decider, scripted compactor |
 
 ### Tools and execution
@@ -4703,61 +4703,65 @@ Packages are grouped by subsystem:
 | Package | Role |
 |---|---|
 | `poo/tool/*` | Opt-in tools: `read`, `edit`, `write`, `grep`, `bash`, `cliregistry`, `callmcp`, `codemode`, `fetch`, `finish` |
-| `poo/exec/bwrap` | Linux bubblewrap sandboxing executor |
-| `poo/codemode/*` | Opt-in codemode engines (`quickjs`, `starlark`) |
-| `poo/profile/*` | Named tool profiles (`code`, `search`, etc.) with default prompt and permission posture |
+| `poo/safety/exec/bwrap` | Linux bubblewrap sandboxing executor |
+| `poo/ext/codemode/*` | Opt-in codemode engines (`quickjs`, `starlark`) |
+| `poo/config/profile/*` | Named tool profiles (`code`, `search`, etc.) with default prompt and permission posture |
 
 ### Providers, permissions, and persistence
 
 | Package | Role |
 |---|---|
-| `poo/provider/*` | Provider seam, model catalog (`provider/catalog`), and wire transports (OpenAI, Anthropic, etc.) |
-| `poo/perm` | Permission engine: tool call policy, doom-loop detection, and asker chain |
-| `poo/perm/decide` | Permission asker backed by a decision model |
+| `poo/provider/*` | Provider seam, model catalog (`provider/catalog`), embeddings (`provider/embed`), and wire transports (OpenAI, Anthropic, etc.) |
+| `poo/safety/perm` | Permission engine: tool call policy, doom-loop detection, and asker chain |
+| `poo/safety/perm/decide` | Permission asker backed by a decision model |
 | `poo/session` | Session persistence seam: store, versioned codec, history projection, and locking |
 | `poo/session/sqlite` | Opt-in SQLite session store |
 
-### Capabilities and integrations
+### Extensions and integrations
 
 | Package | Role |
 |---|---|
-| `poo/cli` | CLI registry catalog and manifest loader |
-| `poo/feed` | Feed manifest loader, environment builder, and stdout record runner |
-| `poo/mcp` | MCP client: server lifecycle, tool dispatch, resource feeds, and relaunch loop |
-| `poo/mcp/manifest` | `mcp.json` manifest loader, launch templates, and resource feed declarations |
-| `poo/skill` | Skill directory discovery and `SKILL.md` frontmatter loader |
+| `poo/ext/cli` | CLI registry catalog and manifest loader |
+| `poo/ext/compact/*` | Context compaction strategies (`mine`, `pointer`, `summary`, `handoff`, `native`) |
+| `poo/ext/feed` | Feed manifest loader, environment builder, and stdout record runner |
+| `poo/ext/lsp` | LSP client and manifest loader |
+| `poo/ext/mcp` | MCP client: server lifecycle, tool dispatch, resource feeds, and relaunch loop |
+| `poo/ext/mcp/manifest` | `mcp.json` manifest loader, launch templates, and resource feed declarations |
+| `poo/ext/skill` | Skill directory discovery and `SKILL.md` frontmatter loader |
 
-### Server, wire, and CLI
+### Server, wire, UI, and CLI
 
 | Package | Role |
 |---|---|
 | `poo/wire/protocol` | Public JSON-RPC 2.0 wire contract: method names, error codes, and request/result DTOs |
 | `poo/wire` | JSON-RPC 2.0 server over stdio |
 | `poo/wire/conformance` | Black-box protocol conformance suite and exported fake provider endpoint |
+| `poo/client` | Shared wire-protocol client connection, state, and intents |
+| `poo/ui/*` | Interactive frontends (`ui/tui`, `ui/repl`, `ui/viewhost`) |
 | `poo/server` | `wire.Factory` implementation bridging `config` and `wire` |
 | `poo/config` | Opt-in settings loading, schema validation, and runtime assembly |
 | `poo/cmd/poo` | Reference headless CLI and `poo serve` binary |
 
 ## Stdlib-only core rule
 
-The core package (`poo`) depends only on the Go standard library plus `poo/prompt`, `poo/decide`, and `poo/scopeschema`—each of which imports only the standard library. Several contract packages are also strictly standard-library-only so clients and extensions can depend on them without pulling in the rest of the module:
+The core package (`poo/core`) depends only on the Go standard library plus `poo/core/prompt`, `poo/core/decide`, and `poo/internal/scopeschema`—each of which imports only the standard library. Several contract packages are also strictly standard-library-only so clients and extensions can depend on them without pulling in the rest of the module:
 
 - `poo/wire/protocol`
-- `poo/prompt` and `poo/prompt/agentsmd`
-- `poo/decide`
-- `poo/exec`
-- `poo/protect`
-- `poo/caps`
-- `poo/scopeschema`
-- `poo/mcp/wire`
+- `poo/core/prompt` and `poo/core/prompt/agentsmd`
+- `poo/core/decide`
+- `poo/safety/exec`
+- `poo/safety/protect`
+- `poo/internal/caps`
+- `poo/internal/scopeschema`
+- `poo/ext/mcp/wire`
 
-`internal/depcheck` enforces these boundaries during `go test`. It inspects each checked package's non-test dependency closure via `go list -e -deps -json`. The test suite fails if any package imports an unapproved internal or third-party dependency. For example, only `poo/mcp` may import the MCP Go SDK. A binary that omits an MCP launcher never links that SDK.
+`internal/depcheck` enforces these boundaries during `go test`. It inspects each checked package's non-test dependency closure via `go list -e -deps -json`. The test suite fails if any package imports an unapproved internal or third-party dependency. For example, only `poo/ext/mcp` may import the MCP Go SDK. A binary that omits an MCP launcher never links that SDK.
 
 See [Build Your Own Binary](/extending/custom-binary#the-closure-gate) for how custom binaries enforce their own dependency exclusions.
 
 ## Session FSM
 
-A session moves through a closed set of explicit states (`poo.State`). Consumers add behavior through hooks rather than introducing new states.
+A session moves through a closed set of explicit states (`core.State`). Consumers add behavior through hooks rather than introducing new states.
 
 | State | Meaning |
 |---|---|
@@ -4770,7 +4774,7 @@ A session moves through a closed set of explicit states (`poo.State`). Consumers
 | `settling` | The run is finalizing and recording its settle outcome. |
 | `settled` | The run has completed; a new prompt transitions back to `requesting`. |
 
-All state changes pass through a single transition function checked against the legal transition table (`poo.IsLegal`):
+All state changes pass through a single transition function checked against the legal transition table (`core.IsLegal`):
 
 | From | Allowed next states |
 |---|---|
@@ -4787,7 +4791,7 @@ Once a run enters `settling` or `settled`, background work from the ending run c
 
 ## Hook points
 
-Hooks extend the session lifecycle without altering the FSM. Every hook receives a `poo.HookContext` carrying the session ID, run ID, turn number, read-only `HistoryView`, `ContextBudget`, and optional `Decider`. Hooks may append to history through their return decisions, never mutate prior messages in place. The context also carries `WorkingDir`, the directory the session's tools work in, and `ReadOnlyTools`, a bounded probe over the `read`, `grep` and `history` tools.
+Hooks extend the session lifecycle without altering the FSM. Every hook receives a `core.HookContext` carrying the session ID, run ID, turn number, read-only `HistoryView`, `ContextBudget`, and optional `Decider`. Hooks may append to history through their return decisions, never mutate prior messages in place. The context also carries `WorkingDir`, the directory the session's tools work in, and `ReadOnlyTools`, a bounded probe over the `read`, `grep` and `history` tools.
 
 | Option / Interface | When it runs | Decisions / Effect |
 |---|---|---|
@@ -4802,11 +4806,11 @@ Hooks extend the session lifecycle without altering the FSM. Every hook receives
 | `WithObserver` (`Observer`) | On every session event, in order | Read-only observation; never settles a run |
 | `WithSessionAttach` (`AttachFunc`) | Once during live session construction (including resume), before feeds or runs | Attach session-owned subsystems (such as MCP servers) and return a close function |
 
-Hooks that are safe to re-run after a crash mid-hook on durable sessions may implement `poo.IdempotentHook`. Hooks that do not implement it are never re-executed on recovery.
+Hooks that are safe to re-run after a crash mid-hook on durable sessions may implement `core.IdempotentHook`. Hooks that do not implement it are never re-executed on recovery.
 
 `WithObserver` is not a hook: an observer sees the session's events, and nothing it returns changes a run. While the session is open it receives every event once and in order. The close gives it two seconds to finish the backlog it was handed. The close then gives up on the observer: the events it has not taken stay in the [session log](/reference/session-log-v0). No `Observe` call starts after the close that stopped the bus returns, and a call already running when the budget ran out may still be running. A second `Close` that runs while the first is still stopping the bus returns at once.
 
-`HookContext.WorkingDir` is the directory the session's tools work in, which a session may choose for itself. `HookContext.ReadOnlyTools` runs a bounded probe over the session's own `read`, `grep` and `history` tools: the probe starts no tracked call, writes no record, and raises no permission ask. A declarative [decision hook](/capabilities/decision-hooks) receives both fields, and the `hook/` package runs it at one of these points.
+`HookContext.WorkingDir` is the directory the session's tools work in, which a session may choose for itself. `HookContext.ReadOnlyTools` runs a bounded probe over the session's own `read`, `grep` and `history` tools: the probe starts no tracked call, writes no record, and raises no permission ask. A declarative [decision hook](/capabilities/decision-hooks) receives both fields, and the `safety/hook/` package runs it at one of these points.
 
 ## Provider-neutral message model
 
@@ -4838,12 +4842,12 @@ srv, err := server.New(server.Options{
 	WorkingDir:     dir,
 	DefaultProfile: search.Name,
 	Tools: map[string]config.ToolFactory{
-		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+		"read":    func(config.ToolOptions) core.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+		"history": func(config.ToolOptions) core.Tool { return history.New() },
 	},
 	Profiles: []profile.Profile{search.Profile()},
-	Build:    poo.BuildInfo{Name: "poo-readonly", Version: version},
+	Build:    core.BuildInfo{Name: "poo-readonly", Version: version},
 })
 if err != nil {
 	return err
@@ -4865,7 +4869,7 @@ return wire.Serve(wire.Options{
 `wire.Factory` is the seam between the wire transport (`poo/wire`) and your binary's runtime configuration. The wire server never reads settings or constructs sessions directly; it delegates to the factory:
 
 - `Profiles()`, `DefaultProfile()`, `Capabilities()`, `Roles()`: reported during the `poo/initialize` handshake.
-- `Create(...)` and `Load(...)`: construct or resume a `*poo.Session` for a client request, receiving a `wire.FactoryEnv` with the server's `Observer` and permission `Client`.
+- `Create(...)` and `Load(...)`: construct or resume a `*core.Session` for a client request, receiving a `wire.FactoryEnv` with the server's `Observer` and permission `Client`.
 - `Configure(...)`: applies between-run session updates (model, reasoning, prompt variant, etc.).
 - `Models(...)` and `Settings(...)`: serve `models/list` and `settings/get`.
 
@@ -4940,10 +4944,10 @@ for _, excluded := range []string{
 	"tool/cliregistry",
 	"tool/codemode",
 	"tool/fetch",
-	"codemode/starlark",
-	"codemode/quickjs",
-	"exec/bwrap",
-	"mcp",
+	"ext/codemode/starlark",
+	"ext/codemode/quickjs",
+	"safety/exec/bwrap",
+	"ext/mcp",
 	"tool/callmcp",
 } {
 	if slices.Contains(deps, modulePath+"/"+excluded) {
@@ -5141,7 +5145,7 @@ Layers apply in order, with later layers winning:
 
 `system_prompt.replace` clears the `PromptFS` sections; if the session offers registry tools, the embedded catalog section is restored after replacement. The [Skills](/capabilities/skills) catalog is a separate section rendered between `catalog` and `environment`. See [Profiles & Prompts](/configuration/profiles-and-prompts) for operator-level prompt settings.
 
-## Custom executors (`poo/exec`)
+## Custom executors (`poo/safety/exec`)
 
 Tools that run subprocesses (`bash`, `call_cli`, feeds) never spawn OS processes directly—they delegate to an `exec.Executor`:
 
@@ -5502,7 +5506,7 @@ When scripted turns are exhausted, the endpoint repeats its final turn so client
 
 ## In-process test helpers (`poo/pootest`)
 
-`poo/pootest` exports in-process test doubles for Go unit tests that construct a `poo.Session` directly. It imports only `poo`, `poo/decide`, and the standard library.
+`poo/pootest` exports in-process test doubles for Go unit tests that construct a `core.Session` directly. It imports only `poo/core`, `poo/core/decide`, and the standard library.
 
 ### Scripted transport (`pootest.Transport`)
 
@@ -5565,7 +5569,7 @@ When scripted turns are exhausted, the endpoint repeats its final turn so client
 - **Exception-driven control flow.** `poo` uses an explicit [session FSM](/extending/architecture) with a closed [settle-reason enum](/operations/limits-and-exit-codes). The [wire protocol](/extending/wire-protocol), `run/inspect`, and session replay all depend on a known state set.
 - **Format-error retry counters.** `poo` returns malformed tool calls to the model as recoverable validation errors and bounds retries with `max_continuations`.
 - **Control messages inside the transcript.** `poo` keeps the message list to model and tool turns and records control outcomes as typed [session log records](/reference/session-log-v0).
-- **Heavy core dependencies.** `poo`'s core packages (`poo`, `poo/prompt`, `poo/decide`, `poo/wire/protocol`) depend only on the Go standard library, enforced by `internal/depcheck`. Opt-in packages (such as the [REPL](/getting-started/repl), SQLite store, and QuickJS engine) carry their own dependencies only when linked.
+- **Heavy core dependencies.** `poo`'s core packages (`poo/core`, `poo/core/prompt`, `poo/core/decide`, `poo/wire/protocol`) depend only on the Go standard library, enforced by `internal/depcheck`. Opt-in packages (such as the [REPL](/getting-started/repl), SQLite store, and QuickJS engine) carry their own dependencies only when linked.
 
 ## `pi-durable`
 

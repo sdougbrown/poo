@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/mcp"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/mcp"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/callmcp"
 )
 
@@ -54,7 +54,7 @@ func relaunchLauncher(group **mcp.Group, backoff time.Duration) config.MCPLaunch
 // reads back what every generation was launched with, and the settings
 // name a decider role so the session is offered the search over the
 // tools its server lists.
-func relaunchSession(t *testing.T, backoff time.Duration, failStarts bool, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *mcp.Group, string, string) {
+func relaunchSession(t *testing.T, backoff time.Duration, failStarts bool, turns ...pootest.Turn) (*core.Session, *pootest.Transport, *mcp.Group, string, string) {
 	t.Helper()
 	binary := fixtureServer(t)
 	dir := t.TempDir()

@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"sync"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -25,7 +25,7 @@ type ViewHost interface {
 	// session, so a view/open the client sends the moment it reads it
 	// finds the session known. The host reads the session's live state
 	// through sess.
-	SessionOpened(sessionID string, sess *poo.Session, info protocol.SessionInfo)
+	SessionOpened(sessionID string, sess *core.Session, info protocol.SessionInfo)
 	// Event says the server sent the client one of the session's events.
 	// It may arrive after SessionClosed; the host ignores it then.
 	Event(sessionID string, evt protocol.Event)
