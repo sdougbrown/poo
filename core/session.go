@@ -1649,8 +1649,7 @@ type RepeatCounts struct {
 	// Exact is how many times the model made this exact call
 	// consecutively, within the streak's window of recent calls.
 	Exact int `json:"exact"`
-	// Near is how many times the model made a call with the same
-	// primary argument, consecutively within the window.
+	// Near counts consecutive calls with the same near key within the window.
 	Near int `json:"near"`
 }
 
