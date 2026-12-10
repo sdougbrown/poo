@@ -20,6 +20,7 @@ description: Side-by-side schema reference for feeds, cli_registry, mcp.json, an
 | **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` | `$XDG_CONFIG_HOME/poo/lsp/` |
 | **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` | `lsp.paths`, `lsp.defaults` |
 | **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults`, `profiles.<name>.mcp_servers` | `profiles.<name>.lsp_servers` |
+| **Skills catalog** | `profiles.<name>.skills_defaults: false` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; the settings' global `skills.paths` still load | | | |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
 | **Activation** | Feeds start at once; `optional` via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |

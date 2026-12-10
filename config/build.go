@@ -1132,6 +1132,12 @@ func (r *Runtime) hasOptionalFeeds() bool {
 // error, because the directory was offered on purpose.
 func (r *Runtime) resolveSkills(opts BuildOptions, workingDir string) error {
 	settings := r.Settings.Skills
+	// The profile's word turns the settings' own catalog off: the
+	// default directory and the person's user_path are both settings'
+	// words, and skills.paths load whatever the word says.
+	if chosen := r.chosenProfile(opts); chosen.skillsDefaults != nil && !*chosen.skillsDefaults {
+		settings.Default, settings.UserPath = nil, nil
+	}
 	dirs := make([]string, 0, len(settings.Paths)+1)
 	switch {
 	case settings.UserPath != nil && *settings.UserPath != "":
@@ -4576,6 +4582,15 @@ func (r *Runtime) resolveUserPrompt(opts BuildOptions) error {
 	settings := r.Settings
 	path, field := "", ""
 	named := true
+	// The profile's word turns the settings' own sources off: the
+	// session.user_prompt_file and session.user_prompt keys are the
+	// settings' words, and the invocation's --user-prompt-file still
+	// wins over the profile's, the way it wins over the settings'.
+	if opts.Overrides.UserPromptFile == "" {
+		if chosen := r.chosenProfile(opts); chosen.userPrompt != nil && !*chosen.userPrompt {
+			return nil
+		}
+	}
 	if opts.Overrides.UserPromptFile != "" {
 		path, field = opts.Overrides.UserPromptFile, "--user-prompt-file"
 	} else if value := settings.Session.UserPromptFile; value != nil && *value != "" {

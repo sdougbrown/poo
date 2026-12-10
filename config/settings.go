@@ -351,6 +351,23 @@ type ProfileSettings struct {
 	// settings' mcp.defaults; a key the profile does not name leaves the
 	// settings' word standing.
 	MCPDefaults *bool `json:"mcp_defaults,omitempty"`
+	// SkillsDefaults says whether the settings' own skills catalog —
+	// the skills.default directory and the skills.user_path one — loads
+	// for a session under this profile. False turns the settings'
+	// catalog sources off, and true restores them when a base profile
+	// suppressed them; it never force-enables what the settings turned
+	// off. The settings' global skills.paths load whatever the word
+	// says.
+	SkillsDefaults *bool `json:"skills_defaults,omitempty"`
+	// UserPrompt says whether the operator's instructions fill the
+	// prompt's user section for a session under this profile. False
+	// turns the settings' sources off, and true restores them when a
+	// base profile suppressed them; it never force-enables what the
+	// settings turned off. An explicit --user-prompt-file on the
+	// invocation still wins over the profile's word, and a user
+	// section set through system_prompt.sections is not the word's to
+	// drop.
+	UserPrompt *bool `json:"user_prompt,omitempty"`
 	// MCPServers are the MCP servers the profile's sessions start, by
 	// server name. They add to the base's selection, kept once each, in
 	// the order of first appearance. The settings' mcp.paths still
