@@ -526,6 +526,9 @@ func TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves(t *testing.T) {
 	oldRoot := "/home/me/Code/poo"
 	focusRoot := "/home/me/Code/_wt/poo-focus"
 	releaseOld := make(chan struct{})
+	// The session's own directory is read the full way, so the runner answers
+	// porcelain for it. A focus root is read for its metadata only, so the
+	// runner answers the argv that read makes.
 	th := newTestHost(t, Options{Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
 		if dir == oldRoot {
 			select {
@@ -534,6 +537,9 @@ func TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+		}
+		if len(argv) > 1 && (argv[1] == "rev-parse" || argv[1] == "rev-list") {
+			return []byte("new-branch\n"), nil
 		}
 		return []byte("# branch.head new-branch\n"), nil
 	}}, idleState())

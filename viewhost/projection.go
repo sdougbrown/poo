@@ -438,10 +438,19 @@ func (p *projection) startGit(now time.Time) {
 	v.gitRunning = true
 	v.gitDue = now.Add(gitInterval)
 	run, dir, gen := p.host.opts.Git, p.repoDir(), v.gen
+	// A root the session chose is read for its metadata only: `status` runs a
+	// content filter the repository names, and the focus root is a repository
+	// the session did not necessarily open in.
+	focus := p.state.Focus != nil && p.state.Focus.Root != ""
 	ctx, cancel := context.WithTimeout(v.ctx, gitTimeout)
 	go func() {
 		defer cancel()
-		git := gitstatus.Read(ctx, run, dir)
+		var git *client.Git
+		if focus {
+			git = gitstatus.ReadMetadata(ctx, run, dir)
+		} else {
+			git = gitstatus.Read(ctx, run, dir)
+		}
 		select {
 		case p.gitResults <- gitResult{gen: gen, dir: dir, git: git}:
 		case <-p.done:

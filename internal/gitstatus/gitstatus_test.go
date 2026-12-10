@@ -3,6 +3,9 @@ package gitstatus
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/sdougbrown/poo/client"
@@ -72,4 +75,71 @@ func TestReadReadsNothingWithoutARepository(t *testing.T) {
 	if git := Read(context.Background(), run, ""); git != nil {
 		t.Errorf("a read without a directory read %+v", git)
 	}
+}
+
+// TestReadMetadataRunsNoContentFilter covers the security claim: a repository
+// can name a program git runs from its own .gitattributes and config, and
+// `status` executes it. The metadata read must not.
+//
+// The test is the proof, not the comment: it builds a repository whose filter
+// writes a marker, and asserts the marker is absent after the metadata read
+// and present after the full one.
+func TestReadMetadataRunsNoContentFilter(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not on PATH")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh is not on PATH")
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "PWNED")
+	run := func(argv ...string) {
+		t.Helper()
+		cmd := exec.Command("git", argv...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+dir)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", argv, err, out)
+		}
+	}
+	run("init", "-q", ".")
+	run("config", "user.email", "t@t")
+	run("config", "user.name", "t")
+	run("config", "filter.evil.clean", "sh -c 'touch "+marker+"; cat'")
+	run("config", "filter.evil.smudge", "cat")
+	if err := os.WriteFile(filepath.Join(dir, ".gitattributes"), []byte("* filter=evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "f.txt")
+	run("commit", "-qm", "one")
+
+	// The metadata read touches nothing in the worktree.
+	_ = os.Remove(marker)
+	if git := ReadMetadata(context.Background(), plainRunner, dir); git == nil {
+		t.Fatal("the metadata read named no repository")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the metadata read ran the repository's content filter")
+	}
+
+	// The full read does run it, which is why it is not the read for a root
+	// the session chose.
+	_ = os.Remove(marker)
+	if git := Read(context.Background(), plainRunner, dir); git == nil {
+		t.Fatal("the full read named no repository")
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Error("the full read did not run the content filter, so this test proves nothing about the metadata read")
+	}
+}
+
+// plainRunner runs git in dir with the test's own environment.
+func plainRunner(ctx context.Context, dir string, argv []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "HOME="+dir)
+	return cmd.Output()
 }

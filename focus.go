@@ -397,11 +397,12 @@ func (t *focusTracker) rootOf(path string) string {
 	t.mu.Lock()
 	cached, ok := t.cache[dir]
 	t.mu.Unlock()
-	// A walk that found no repository is not cached forever. The directory
-	// can become one while the session runs — a `git init`, or a worktree
-	// added at a path a call had already written to — and a negative answer
-	// pinned for the session's life would never see it.
-	if ok && cached != "" {
+	// A cached answer is only good while nothing has been created between
+	// the directory and the root it named. A `git init`, or a worktree added
+	// at a path a call had already written to, makes a nearer root that the
+	// old answer would hide. Checking the directories on the way up is a
+	// stat each, which is what the walk would cost anyway.
+	if ok && cacheStillHolds(dir, cached) {
 		return cached
 	}
 	root, linked := repositoryRootOf(dir)
@@ -412,6 +413,30 @@ func (t *focusTracker) rootOf(path string) string {
 	}
 	t.mu.Unlock()
 	return root
+}
+
+// cacheStillHolds reports whether a cached root is still the nearest one for
+// dir: no directory between dir and the root has become a repository since.
+//
+// A cached root of the empty string never holds: the directory itself may
+// have become a repository, so the walk is taken again.
+func cacheStillHolds(dir, root string) bool {
+	if root == "" {
+		return false
+	}
+	current := dir
+	for current != "" && current != root {
+		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil {
+			// A nearer repository exists, and the cached answer is stale.
+			return false
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	return true
 }
 
 // repositoryRootOf returns the nearest directory at or above path that
@@ -619,15 +644,6 @@ func (s *Session) SetFocus(dir string) (Focus, bool) {
 	focus := s.focus.setPin(root, linked)
 	s.commitFocusLocked(focus)
 	return focus, true
-}
-
-// publishFocusRow publishes the focus as a revision of its own, outside any
-// call. A person's change and a cleared pin take this path; a call's own
-// touch publishes beside the call.
-func (s *Session) publishFocusRow(focus Focus) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.commitFocusLocked(focus)
 }
 
 // ClearFocus drops a pin, so the derivation follows the session's own

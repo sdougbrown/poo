@@ -204,6 +204,22 @@ func (l *live) repoDirLocked() string {
 	return l.state.Session.WorkingDir
 }
 
+// readRepo reads dir for the row.
+//
+// A root the session chose is read for its metadata only: `status` runs a
+// content filter the repository names, and a focus root is a repository the
+// repl did not necessarily open in. The session's own directory is read the
+// full way, so its worktree counts stay on the row.
+func (l *live) readRepo(ctx context.Context, dir string) *client.Git {
+	l.mu.Lock()
+	focus := l.state.Focus != nil && l.state.Focus.Root != ""
+	l.mu.Unlock()
+	if focus {
+		return gitstatus.ReadMetadata(ctx, execGit, dir)
+	}
+	return gitstatus.Read(ctx, execGit, dir)
+}
+
 // applyGitRead reads dir and folds the result in, clearing a repository
 // the read could not name.
 //
@@ -211,7 +227,7 @@ func (l *live) repoDirLocked() string {
 // footer that hangs with it. A focus that moved while the read ran is not
 // overwritten with the read of the root it left.
 func (l *live) applyGitRead(ctx context.Context, dir string) {
-	git := gitstatus.Read(ctx, execGit, dir)
+	git := l.readRepo(ctx, dir)
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.repoDirLocked() != dir {

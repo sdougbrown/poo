@@ -455,3 +455,24 @@ func TestAPinSuppressesTheModelQuestion(t *testing.T) {
 		t.Error("the tie was not offered to the model with no pin holding the focus")
 	}
 }
+
+// TestANestedRepositoryCreatedLaterIsFound covers the positive cache: a path
+// cached to its checkout must not keep answering that checkout once a
+// repository appears between the path and it.
+func TestANestedRepositoryCreatedLaterIsFound(t *testing.T) {
+	outer := repoAt(t, filepath.Join(t.TempDir(), "outer"), false)
+	nested := filepath.Join(outer, "sub")
+	if err := os.MkdirAll(nested, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tracker := newFocusTracker()
+	file := filepath.Join(nested, "a.go")
+	if got := tracker.rootOf(file); got != outer {
+		t.Fatalf("the path resolved to %q, want the outer checkout %q", got, outer)
+	}
+	// The same directory becomes its own repository while the session runs.
+	repoAt(t, nested, false)
+	if got := tracker.rootOf(file); got != nested {
+		t.Errorf("after the nested repository appeared the path resolved to %q, want %q", got, nested)
+	}
+}
