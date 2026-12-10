@@ -222,9 +222,18 @@ func (s *Session) decideCall(owner *callOwner, turn int, p *callPlan) {
 	if p.shorthand != nil {
 		nearArgs = p.shorthand
 	}
+	// A tool that names no primary argument has nothing for the near key
+	// to read, so the call's own exact key is the fallback. A tool that
+	// names one keeps the older rule: only an explicit CanonicalKeyer
+	// supplies the fallback, so a call that omits its primary argument
+	// is still the same loop as the tool's other calls. A history
+	// turn-read names no pattern, and reading five turns in a row is
+	// the repeat the near threshold is for.
 	var fallback string
 	if p.prepared != nil {
-		fallback = exact
+		if _, ok := p.prepared.(CanonicalKeyer); ok || primary == "" {
+			fallback = exact
+		}
 	}
 	near := nearKeyOf(p.call.Name, primary, nearArgs, fallback, p.invalid)
 	if p.invalid {
