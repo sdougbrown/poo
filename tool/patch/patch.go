@@ -42,7 +42,7 @@ func (t *Tool) Spec() poo.ToolSpec {
 		Schema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "patch": {"type": "string", "description": "The patch document: one or more *** Add File, *** Update File, or *** Delete File sections, each hunk anchored on context lines that must match the file."}
+    "patch": {"type": "string", "description": "A patch document with *** Add File, *** Update File, or *** Delete File sections. Context must match the file. Each @@ hunk needs at least one + or - line."}
   },
   "required": ["patch"]
 ,"additionalProperties":false}`),
@@ -244,7 +244,7 @@ func Parse(text string) ([]section, error) {
 					return nil, fmt.Errorf("update file %s: %v", path, err)
 				}
 				if h.empty() {
-					return nil, fmt.Errorf("update file %s holds a hunk that changes nothing", path)
+					return nil, fmt.Errorf("update file %s has a context-only hunk: remove it or add a + or - line", path)
 				}
 				s.hunks = append(s.hunks, h)
 				i = next

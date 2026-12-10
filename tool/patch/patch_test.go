@@ -150,6 +150,23 @@ func TestAnAmbiguousHunkIsRefused(t *testing.T) {
 	}
 }
 
+func TestContextOnlyHunkNamesTheFix(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "a.txt", "one\ntwo\n")
+	res := call(t, `*** Begin Patch
+*** Update File: a.txt
+@@ one
++new
+@@ two
+`, dir)
+	if !res.IsError || !strings.Contains(res.Text, "remove it or add a + or - line") {
+		t.Fatalf("want a refusal with retry instructions, got %q", res.Text)
+	}
+	if got := readFile(t, path); got != "one\ntwo\n" {
+		t.Fatalf("file holds %q after rejected patch", got)
+	}
+}
+
 // TestAMissingHunkContextIsRefused covers the stale picture: the
 // context is not in the file, the refusal says to re-read.
 func TestAMissingHunkContextIsRefused(t *testing.T) {
