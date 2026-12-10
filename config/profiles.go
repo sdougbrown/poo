@@ -32,7 +32,13 @@ type resolvedProfile struct {
 	FeedsDefaults    *bool
 	RegistryDefaults *bool
 	ModelFamily      *bool
-	DisabledTools    []string
+	// skillsDefaults is the profile chain's word on the settings' own
+	// skills catalog, or nil when no profile in it sets one.
+	skillsDefaults *bool
+	// userPrompt is the profile chain's word on the operator's
+	// instructions, or nil when no profile in it sets one.
+	userPrompt    *bool
+	DisabledTools []string
 	// mcpServers are the MCP servers the profile selects: its base
 	// chain's selection followed by its own, each name once, in the order
 	// of first appearance.
@@ -186,6 +192,8 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			FeedsDefaults:        parent.FeedsDefaults,
 			RegistryDefaults:     parent.RegistryDefaults,
 			ModelFamily:          parent.ModelFamily,
+			skillsDefaults:       parent.skillsDefaults,
+			userPrompt:           parent.userPrompt,
 			DisabledTools:        slices.Clone(parent.DisabledTools),
 			mcpServers:           slices.Clone(parent.mcpServers),
 			mcpDefaults:          parent.mcpDefaults,
@@ -205,6 +213,12 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 		if definition.MCPDefaults != nil {
 			merged.mcpDefaults = definition.MCPDefaults
+		}
+		if definition.SkillsDefaults != nil {
+			merged.skillsDefaults = definition.SkillsDefaults
+		}
+		if definition.UserPrompt != nil {
+			merged.userPrompt = definition.UserPrompt
 		}
 		if definition.ModelFamily != nil {
 			merged.ModelFamily = definition.ModelFamily

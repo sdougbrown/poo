@@ -73,6 +73,8 @@ profiles:
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
 | `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning rather than failing the session; a loaded state/view feed does not answer it. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
+| `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, while the profile's own `skills.paths` still load. Omitting it keeps the top-level setting. |
+| `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `cli_registry_commands` | list of argv lists | Commands whose stdout is this profile's registry manifests. Omitting it inherits the base chain's list, then `cli_registry.commands`. An explicit `[]` runs none; a list replaces the inherited one whole. |
 | `feeds_commands` | list of argv lists | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
@@ -175,7 +177,7 @@ The system prompt is composed from named sections rendered in this order:
 6. `catalog` — [CLI registry](/capabilities/cli-registry) catalog (when applicable)
 7. `skills` — [skills](/capabilities/skills) catalog
 8. `environment` — working directory, OS, and session date (`YYYY-MM-DD`)
-9. `user` — operator instructions (`session.user_prompt` / `session.user_prompt_file`)
+9. `user` — operator instructions (`session.user_prompt` / `session.user_prompt_file`; a profile's `user_prompt: false` drops it)
 10. `project` — project instructions (`session.project_prompt`)
 11. Custom sections added via `system_prompt.sections` (in insertion order)
 
@@ -232,6 +234,7 @@ session:
 - `session.user_prompt: true` reads `AGENTS.md` from poo's platform config directory. If that default file does not exist, it is silently skipped.
 - `session.user_prompt_file` (or `--user-prompt-file`) names an explicit file (supports `~/`) and enables user instructions without setting `session.user_prompt: true`. Because an explicit path is a promise, a missing file fails the build.
 - Precedence: `--user-prompt-file` > `session.user_prompt_file` > `session.user_prompt`.
+- A profile's `user_prompt: false` drops the section for sessions under it, unless the invocation named `--user-prompt-file`.
 
 ## Inspecting the rendered prompt
 

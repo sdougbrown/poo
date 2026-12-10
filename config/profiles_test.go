@@ -10,6 +10,7 @@ import (
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/profile/code"
+	"github.com/sdougbrown/poo/skill"
 )
 
 func TestInvalidProfileSettingsIdentifyTheField(t *testing.T) {
@@ -686,5 +687,157 @@ func TestNoVariantFamilyWarningRequiresDebug(t *testing.T) {
 	debugRuntime := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
 	if !strings.Contains(debugRuntime.Warning, "renders with no variant") {
 		t.Errorf("got warning %q under POO_DEBUG=true, want no-variant note", debugRuntime.Warning)
+	}
+}
+
+// TestProfileDropsTheSkillsCatalog covers skills_defaults: false — the
+// settings' own skills catalog (the default directory and the person's
+// user_path) does not load for a session under the profile, the
+// profile's own skills.paths still do, and a profile that names no
+// paths renders no skills section at all.
+func TestProfileDropsTheSkillsCatalog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeSkillFile(t, filepath.Join(home, ".agents", "skills", "review"), "Reviews a diff.\n")
+	profileDir := t.TempDir()
+	writeSkillFile(t, filepath.Join(profileDir, "team"), "The team's own guidance.\n")
+	off := false
+
+	settings, err := config.Parse([]byte(theModelSettings+`
+skills:
+  default: true
+profiles:
+  bare:
+    base: code
+    skills_defaults: false
+  team:
+    base: code
+    skills_defaults: false
+    prompt_append: Team session.
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	settings.Profile = "code"
+	base := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if base.Skills == nil || base.Skills.Len() != 1 {
+		t.Fatalf("the base session offers %v skills, want the home directory's", base.Skills)
+	}
+	if names := poo.PromptBuilder(base.Options).Names(); !slices.Contains(names, skill.SectionName) {
+		t.Errorf("the base prompt holds no %q section: %v", skill.SectionName, names)
+	}
+
+	// A profile that names no paths: the catalog is gone, and with it
+	// the section.
+	settings.Profile = "bare"
+	bare := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if bare.Skills != nil {
+		t.Errorf("the bare session offers %v skills, want none", bare.Skills)
+	}
+	if names := poo.PromptBuilder(bare.Options).Names(); slices.Contains(names, skill.SectionName) {
+		t.Errorf("the bare prompt still holds a %q section: %v", skill.SectionName, names)
+	}
+
+	// A profile whose own paths load: the paths' skills ride in, and
+	// the settings' catalog's do not.
+	settings.Profiles["team"] = config.ProfileSettings{
+		Base:           "code",
+		SkillsDefaults: &off,
+		PromptAppend:   "Team session.",
+	}
+	settings.Skills.Paths = []string{profileDir}
+	team := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if team.Skills == nil || team.Skills.Len() != 1 {
+		t.Fatalf("the team session offers %v skills, want only the profile's own path", team.Skills)
+	}
+	if got := team.Skills.Skills(); got[0].Name != "team" {
+		t.Errorf("the skill is %q, want the profile's team", got[0].Name)
+	}
+	render := poo.PromptBuilder(team.Options).Render()
+	if strings.Contains(render, "Reviews a diff.") {
+		t.Errorf("the team prompt carries the settings' catalog: %q", render)
+	}
+	if !strings.Contains(render, "The team's own guidance.") {
+		t.Errorf("the team prompt holds none of the profile's skills: %q", render)
+	}
+}
+
+// TestProfileInheritsSkillsDefaults covers the inheritance: a profile
+// inherits its base chain's skills_defaults word, and a child that names
+// its own word wins over the base's.
+func TestProfileInheritsSkillsDefaults(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	writeSkillFile(t, filepath.Join(home, ".agents", "skills", "review"), "Reviews a diff.\n")
+
+	settings, err := config.Parse([]byte(theModelSettings+`
+skills:
+  default: true
+profiles:
+  quiet:
+    base: code
+    skills_defaults: false
+  loud:
+    base: quiet
+    skills_defaults: true
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	settings.Profile = "quiet"
+	quiet := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if quiet.Skills != nil {
+		t.Errorf("quiet offers %v skills, want none (inherited skills_defaults: false)", quiet.Skills)
+	}
+
+	settings.Profile = "loud"
+	loud := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if loud.Skills == nil || loud.Skills.Len() != 1 {
+		t.Errorf("loud offers %v skills, want the catalog's (own skills_defaults: true)", loud.Skills)
+	}
+}
+
+// TestProfileDropsTheUserSection covers user_prompt: false — the
+// operator's instructions do not fill the prompt's user section for a
+// session under the profile, and an explicit --user-prompt-file on the
+// invocation still wins over the profile's word.
+func TestProfileDropsTheUserSection(t *testing.T) {
+	dir := t.TempDir()
+	userFile := filepath.Join(dir, "instructions.md")
+	if err := os.WriteFile(userFile, []byte("answer in British English"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	settings, err := config.Parse([]byte(theModelSettings+`
+session:
+  user_prompt_file: `+userFile+`
+profiles:
+  bare:
+    base: code
+    user_prompt: false
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	settings.Profile = "code"
+	base := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if text := poo.PromptBuilder(base.Options).Render(); !strings.Contains(text, "answer in British English") {
+		t.Errorf("the base prompt holds no user instructions: %q", text)
+	}
+
+	settings.Profile = "bare"
+	bare := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if names := poo.PromptBuilder(bare.Options).Names(); slices.Contains(names, config.UserSection) {
+		t.Errorf("the bare prompt still holds a %q section: %v", config.UserSection, names)
+	}
+
+	// The flag is the invocation's own word: it sits above the
+	// profile's, the way it sits above the settings'.
+	flagged := buildIn(t, settings, config.Overrides{UserPromptFile: userFile}, t.TempDir(), theExecutors())
+	if text := poo.PromptBuilder(flagged.Options).Render(); !strings.Contains(text, "answer in British English") {
+		t.Errorf("the flagged prompt lost the user instructions: %q", text)
 	}
 }
