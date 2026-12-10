@@ -16,7 +16,8 @@ writes, or offer one without the other.
 
 ## Set up
 
-1. Put `sqlite3` on `PATH`. It needs `-safe` mode (SQLite 3.37 or later).
+1. Put `sqlite3` 3.40.1 or later on `PATH`. Earlier releases accept
+   `-safe` but still let `readfile()` and `writefile()` reach any file.
 
 2. Create the scratch directory. The tools do not create it, and they
    fail when it is missing. That keeps a sandboxed command from writing
@@ -48,10 +49,15 @@ writes, or offer one without the other.
        rw_binds: [~/.local/state/poo/scratch]
    ```
 
+   Use `$XDG_STATE_HOME/poo/scratch` instead when you set
+   `XDG_STATE_HOME`.
+
 ## Where the database lives
 
 Each session gets its own file,
-`$XDG_STATE_HOME/poo/scratch/<session-id>.db`. Because a resume keeps
+`$XDG_STATE_HOME/poo/scratch/<session-id>.db`, or
+`~/.local/state/poo/scratch/<session-id>.db` when `XDG_STATE_HOME` is
+unset. Because a resume keeps
 the session ID, a resumed session finds its tables again.
 
 To share one database between sessions, set `POO_SCRATCH_DB` to a file
@@ -59,7 +65,8 @@ path in each session's environment. A parent that dispatches children
 with the same `POO_SCRATCH_DB` shares its tables with them; a child
 started without the tools in its profile has no access. When the shared
 file sits outside the scratch directory, it is that file's directory
-that must exist, and be bound under the sandbox.
+that must exist, and be bound under the sandbox. A shared file takes
+one writer at a time; a write waits up to five seconds for the lock.
 
 Delete the files you no longer need; nothing prunes them.
 
@@ -70,11 +77,18 @@ Delete the files you no longer need; nothing prunes them.
   `POO_SCRATCH_DB` are forwarded through `env?:` bindings, and
   `session:id` supplies the session ID. The `sh -c` wrapper builds the
   database path from them.
-- The SQL reaches `sqlite3` on stdin, so no shell parses it.
-- `-safe` refuses dot-commands such as `.shell` and `ATTACH`, so the
-  tools reach only their own database and cannot become a shell.
-  `-readonly` makes `scratch_query` refuse writes, and `-bail` stops at
-  the first failing statement.
+- The SQL arrives on stdin, and the wrapper passes it to `sqlite3` as
+  one argument, after `--`. No shell parses it. A one-argument script
+  runs as SQL, with one exception: a leading `.` makes it a
+  dot-command, so the wrapper refuses SQL that starts with `.`. That
+  matters because `-safe` still allows `.trace` and `.testcase`, which
+  write files.
+- `-safe` refuses `ATTACH`, `load_extension()`, `readfile()`, and
+  `writefile()`. Together with the dot-command guard, the tools reach
+  only their own database. `-readonly` makes `scratch_query` refuse
+  writes.
+- The argument holds the whole script, so one call's SQL stays under
+  the kernel's 128 KiB argument limit.
 - The model does not need to remember its schema across a compaction:
   the database describes itself, and the query tool's description tells
   the model to read `sqlite_master` when unsure.

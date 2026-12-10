@@ -6,7 +6,7 @@
       "command": [
         "sh",
         "-c",
-        "db=\"${SCRATCH_DB:-${XDG_STATE_HOME:-$HOME/.local/state}/poo/scratch/$SCRATCH_SESSION_ID.db}\"; dir=$(dirname \"$db\"); [ -d \"$dir\" ] || { echo \"scratch: $dir does not exist, so the scratch database is not set up for this session. Stop using the scratch tools and tell the user.\" >&2; exit 1; }; [ -e \"$db\" ] || { echo '[]'; exit 0; }; out=$(sqlite3 -safe -bail -readonly -json \"$db\") || exit; printf '%s\\n' \"${out:-[]}\""
+        "db=\"${SCRATCH_DB:-${XDG_STATE_HOME:-$HOME/.local/state}/poo/scratch/$SCRATCH_SESSION_ID.db}\"; dir=$(dirname -- \"$db\"); [ -d \"$dir\" ] || { echo \"scratch: $dir does not exist, so the scratch database is not set up for this session. Stop using the scratch tools and tell the user.\" >&2; exit 1; }; sql=$(cat) || exit; case \"$sql\" in .*) echo \"scratch: dot-commands are not allowed; send SQL only.\" >&2; exit 1;; esac; [ -e \"$db\" ] || { echo '[]'; exit 0; }; out=$(sqlite3 -safe -bail -readonly -json -cmd '.timeout 5000' -- \"$db\" \"$sql\") || exit; printf '%s\\n' \"${out:-[]}\""
       ],
       "env": {
         "SCRATCH_DB": "env?:POO_SCRATCH_DB",
@@ -42,7 +42,7 @@
       "command": [
         "sh",
         "-c",
-        "db=\"${SCRATCH_DB:-${XDG_STATE_HOME:-$HOME/.local/state}/poo/scratch/$SCRATCH_SESSION_ID.db}\"; dir=$(dirname \"$db\"); [ -d \"$dir\" ] || { echo \"scratch: $dir does not exist, so the scratch database is not set up for this session. Stop using the scratch tools and tell the user.\" >&2; exit 1; }; exec sqlite3 -safe -bail -json \"$db\""
+        "db=\"${SCRATCH_DB:-${XDG_STATE_HOME:-$HOME/.local/state}/poo/scratch/$SCRATCH_SESSION_ID.db}\"; dir=$(dirname -- \"$db\"); [ -d \"$dir\" ] || { echo \"scratch: $dir does not exist, so the scratch database is not set up for this session. Stop using the scratch tools and tell the user.\" >&2; exit 1; }; sql=$(cat) || exit; case \"$sql\" in .*) echo \"scratch: dot-commands are not allowed; send SQL only.\" >&2; exit 1;; esac; exec sqlite3 -safe -bail -json -cmd '.timeout 5000' -- \"$db\" \"$sql\""
       ],
       "env": {
         "SCRATCH_DB": "env?:POO_SCRATCH_DB",
