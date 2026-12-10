@@ -749,7 +749,7 @@ func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
 	env := append(os.Environ(), "PATH="+gitPath)
 	env = bash.ChildEnv(env, nil)
 
-	res := call(t, tool, `GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git init -q . && touch f.txt && git add f.txt && git commit -q -m one && echo more >> f.txt && git add f.txt && git commit --amend -q -m amended && git log --format=%s -1`, poo.ToolEnv{
+	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && touch f.txt && git add f.txt && git commit -q -m one && echo more >> f.txt && git add f.txt && git commit --amend -q -m amended && git log --format=%s -1`, poo.ToolEnv{
 		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
