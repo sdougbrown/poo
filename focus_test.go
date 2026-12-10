@@ -184,34 +184,50 @@ func TestFocusKeepsTheFirstRootToReachTheThreshold(t *testing.T) {
 	}
 }
 
-// TestOneCallCountsOncePerRepository covers the per-call count: a patch that
-// writes three files in one repository is one call that worked there, not
-// three. Counting each path would let one patch outvote a session that had
-// worked elsewhere twice.
+// TestOneCallCountsOncePerRepository covers the per-call count through the
+// path production takes: one prepared call naming three files in one
+// repository is one touch of it, not three. Counting each path would let one
+// patch outvote a session that had worked elsewhere twice.
 func TestOneCallCountsOncePerRepository(t *testing.T) {
-	own := repoAt(t, filepath.Join(t.TempDir(), "own"), false)
+	own := repoAt(t, filepath.Join(t.TempDir(), "checkout"), false)
 	worktree := repoAt(t, filepath.Join(t.TempDir(), "wt", "feature"), true)
-	tracker := newFocusTracker()
-	seen := map[string]bool{}
 	paths := []string{"a.go", "b.go", "c.go"}
 	for _, name := range paths {
-		root := tracker.rootOf(filepath.Join(worktree, name))
-		if seen[root] {
-			continue
+		if err := os.WriteFile(filepath.Join(worktree, name), []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
 		}
-		seen[root] = true
-		tracker.touch(root, own)
 	}
-	tracker.mu.Lock()
-	got := tracker.touches[worktree]
-	tracker.mu.Unlock()
-	if got != 1 {
-		t.Errorf("one patch of %d files in one repository counted %d touches, want 1", len(paths), got)
+	plan := callPlan{prepared: targetsOf{abs: []string{
+		filepath.Join(worktree, "a.go"),
+		filepath.Join(worktree, "b.go"),
+		filepath.Join(worktree, "c.go"),
+	}}}
+	s := &Session{focus: newFocusTracker(), opts: Options{WorkingDir: own}}
+	// A live owner: a sealed one owns no focus, so it publishes nothing.
+	s.noteFocus(&callOwner{}, plan)
+
+	roots := s.FocusRoots()
+	if len(roots) != 1 || roots[0] != worktree {
+		t.Fatalf("the call named the roots %v, want the one repository it wrote in", roots)
 	}
-	if focus := tracker.focusOf(); focus.Root != "" {
-		t.Errorf("one call moved the focus to %q, want the second touch to be the one that moves it", focus.Root)
+	// The count itself is what a missing dedup would inflate, and
+	// FocusRoots only lists the roots. The touch count is the tracker's.
+	s.focus.mu.Lock()
+	touches := s.focus.touches[worktree]
+	s.focus.mu.Unlock()
+	if touches != 1 {
+		t.Errorf("one call of %d files counted %d touches of the repository, want 1", len(paths), touches)
+	}
+	if focus := s.CurrentFocus(); focus.Root != "" {
+		t.Errorf("one call moved the focus to %q, want the second touch to move it", focus.Root)
 	}
 }
+
+// targetsOf is a prepared call that names the paths it writes.
+type targetsOf struct{ abs []string }
+
+func (t targetsOf) Summary() string   { return "test call" }
+func (t targetsOf) Targets() []string { return t.abs }
 
 // TestASessionOpenedInASubdirectoryKnowsItsOwnRoot covers the opening
 // directory: a session opened in a subdirectory of a checkout works in that
@@ -297,16 +313,42 @@ func TestClearingAPinRestoresTheDeterministicFocus(t *testing.T) {
 		t.Errorf("after clearing the pin the focus is %q, want the derivation's %q", got.Root, only)
 	}
 
-	// With two established roots the derivation names none, and clearing the
-	// pin leaves none rather than a root that was never chosen.
+	// With two established roots the derivation falls back to the one that
+	// reached the threshold first, not to a blank row.
 	second := repoAt(t, filepath.Join(t.TempDir(), "wt", "two"), true)
 	for i := 0; i < focusThreshold; i++ {
 		writeInto(tracker, filepath.Join(second, "a.go"), own)
 	}
-	tracker.setPin(only, true)
+	tracker.setPin(second, true)
 	tracker.clearPin()
-	if got := tracker.focusOf(); got.Root != "" {
-		t.Errorf("after clearing a pin over two established roots the focus is %q, want none", got.Root)
+	if got := tracker.focusOf(); got.Root != only {
+		t.Errorf("after clearing a pin over two established roots the focus is %q, want the first %q", got.Root, only)
+	}
+}
+
+// TestTheFallbackIsFirstToTheThresholdNotMostTouched covers the root the
+// fallback names: a later root touched more often does not displace the one
+// that reached the threshold first.
+func TestTheFallbackIsFirstToTheThresholdNotMostTouched(t *testing.T) {
+	own := repoAt(t, filepath.Join(t.TempDir(), "own"), false)
+	first := repoAt(t, filepath.Join(t.TempDir(), "wt", "one"), true)
+	later := repoAt(t, filepath.Join(t.TempDir(), "wt", "two"), true)
+	tracker := newFocusTracker()
+	for i := 0; i < focusThreshold; i++ {
+		writeInto(tracker, filepath.Join(first, "a.go"), own)
+	}
+	for i := 0; i < 5; i++ {
+		writeInto(tracker, filepath.Join(later, "a.go"), own)
+	}
+	// The focus stays on the first root, since it was already held.
+	if got := tracker.focusOf(); got.Root != first {
+		t.Fatalf("the focus is %q, want the first root %q", got.Root, first)
+	}
+	// Clearing restores the first-to-threshold, not the busier root.
+	tracker.setPin(later, true)
+	tracker.clearPin()
+	if got := tracker.focusOf(); got.Root != first {
+		t.Errorf("the fallback is %q, want the first root %q rather than the busier one", got.Root, first)
 	}
 }
 
@@ -338,5 +380,23 @@ func TestTheRootCacheKeysOnWhereTheWalkStarts(t *testing.T) {
 	}
 	if got := reverse.rootOf(worktree); got != worktree {
 		t.Errorf("the worktree resolved to %q after the file, want %q", got, worktree)
+	}
+}
+
+// TestASealedRunCountsNoFocus covers the cancelled call: a run that settled
+// while the filesystem walk ran owns no focus, so the tracker is not touched
+// and the finalization's row is not overwritten.
+func TestASealedRunCountsNoFocus(t *testing.T) {
+	own := repoAt(t, filepath.Join(t.TempDir(), "checkout"), false)
+	worktree := repoAt(t, filepath.Join(t.TempDir(), "wt", "feature"), true)
+	s := &Session{focus: newFocusTracker(), opts: Options{WorkingDir: own}}
+	sealed := &callOwner{sealed: true}
+	s.noteFocus(sealed, callPlan{prepared: targetsOf{abs: []string{filepath.Join(worktree, "a.go")}}})
+
+	if roots := s.FocusRoots(); len(roots) != 0 {
+		t.Errorf("a sealed run's call counted the roots %v, want none", roots)
+	}
+	if focus := s.CurrentFocus(); focus.Root != "" {
+		t.Errorf("a sealed run's call moved the focus to %q", focus.Root)
 	}
 }

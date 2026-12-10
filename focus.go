@@ -72,21 +72,37 @@ type focusTracker struct {
 	// was given. One call is in flight at a time: a tie that is already
 	// being judged does not start a second request.
 	asking bool
-	// asked is the root set the last answer was about, so the same tie is
-	// not put to the model twice.
-	asked []string
+	// asked is the root set the last answer was about, with the generation it
+	// was asked at, so the same tie is not put to the model twice while that
+	// state still holds. A person's change steps the generation and lets the
+	// tie be asked again.
+	asked   []string
+	askedAt int
+	// first is the root that reached the threshold first, and it keeps that
+	// place. A later root that is touched more often does not displace it:
+	// "first to the threshold" is what the derivation falls back to, and
+	// most-touched is a different question.
+	first string
 }
 
 // claimQuestion reports whether this tie is one the model has not already
-// answered, and marks it as being asked.
+// answered for the focus that currently holds.
+//
+// The answer is remembered with the generation it was given at. A person's
+// pin or clear steps that generation, so the same roots are asked again
+// rather than suppressed by an answer about a state that no longer holds.
 func (t *focusTracker) claimQuestion(roots []string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.asking || slices.Equal(t.asked, roots) {
+	if t.asking {
+		return false
+	}
+	if slices.Equal(t.asked, roots) && t.askedAt == t.generation {
 		return false
 	}
 	t.asking = true
 	t.asked = slices.Clone(roots)
+	t.askedAt = t.generation
 	return true
 }
 
@@ -164,18 +180,19 @@ func (t *focusTracker) clearPin() Focus {
 	return t.focus
 }
 
-// deriveLocked is the focus the arithmetic alone names: the single root at
-// the threshold, and no focus when two or more are established.
+// deriveLocked is the focus the arithmetic alone names: the root that
+// reached the threshold first, and none before any root has.
 //
-// It is the deterministic answer that survives everything a person or the
-// model undoes. The caller holds t.mu.
+// It is the answer that survives a person's clear, and the one a session
+// without a decision model relies on. A later root with more touches does not
+// displace it: most-touched answers a different question, and a footer that
+// moved on every busier repository is the flapping the threshold exists to
+// stop. The caller holds t.mu.
 func (t *focusTracker) deriveLocked() Focus {
-	established, many := t.establishedLocked()
-	if many || len(established) == 0 {
+	if t.first == "" {
 		return Focus{}
 	}
-	root := established[0]
-	return Focus{Root: root, Linked: t.roots[root]}
+	return Focus{Root: t.first, Linked: t.roots[t.first]}
 }
 
 // touch records one call's write into a root and returns the focus to
@@ -196,6 +213,9 @@ func (t *focusTracker) touch(root, own string) *Focus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.touches[root]++
+	if t.touches[root] == focusThreshold && t.first == "" {
+		t.first = root
+	}
 	if t.pinned {
 		return nil
 	}
@@ -207,10 +227,13 @@ func (t *focusTracker) touch(root, own string) *Focus {
 	if t.touches[root] < focusThreshold {
 		return nil
 	}
-	// Another root at the threshold is a contest the derivation does not
-	// settle: two repositories the session works in evenly are the case
-	// the decision model answers, and the focus waits for it.
-	if t.contestedLocked(root) {
+	// The first root to reach the threshold holds the focus. A later root
+	// that reaches it does not take the focus back: the work is already
+	// somewhere, and moving on each new repository is the flapping the
+	// threshold exists to stop. The contest is still reported, so a decision
+	// model can pick between them when one is configured; without one, this
+	// is the answer, and the PR's own text says so.
+	if t.focus.Root != "" {
 		return nil
 	}
 	t.focus = Focus{Root: root, Linked: t.roots[root]}
@@ -490,8 +513,14 @@ func (s *Session) noteFocus(owner *callOwner, plan callPlan) {
 func (s *Session) observeFocus(owner *callOwner, root, own string) *Focus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A run that settled while the walk ran owns no focus: the tracker is
+	// not touched, so a cancelled call neither counts nor drops a row that
+	// the finalization has already published.
+	if owner.sealed || s.closed {
+		return nil
+	}
 	focus := s.focus.touch(root, own)
-	if focus == nil || owner.sealed {
+	if focus == nil {
 		return nil
 	}
 	s.commitFocusLocked(*focus)
