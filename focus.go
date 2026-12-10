@@ -81,20 +81,19 @@ type focusTracker struct {
 	first string
 }
 
-// claimQuestion reports whether this tie is one the model has not already
-// answered for the focus that currently holds.
-//
-// The answer is remembered with the generation it was given at. A person's
-// pin or clear steps that generation, so the same roots are asked again
-// rather than suppressed by an answer about a state that no longer holds.
 // claimQuestion reports whether this tie is one to put to the model, and the
 // generation to ask at.
 //
 // A person's pin settles the focus, so no question is asked while one holds:
 // the answer would be rejected at the commit and the request billed for
-// nothing. The generation is captured under the same lock, so the answer is
-// judged against the state the question was asked about rather than one a
-// later call happened to find.
+// nothing. An answer already given for the same roots is not asked again,
+// and the generation it was asked at is remembered with it: a person's pin
+// or clear steps that generation, so the same tie is asked again rather than
+// suppressed by an answer about a state that no longer holds.
+//
+// The generation is captured under the same lock, so the answer is judged
+// against the state the question was asked about rather than one a later
+// call happened to find.
 func (t *focusTracker) claimQuestion(roots []string) (int, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

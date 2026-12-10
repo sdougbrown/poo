@@ -76,9 +76,10 @@ type args struct {
 type prepared struct {
 	patch    string
 	sections []section
-	// targets are the paths the patch writes to, resolved, one per
-	// section that names a path and one per move target.
-	targets []string
+	// workingDir is what a path resolves against. Targets resolves the
+	// patch's own paths with it, so the list of paths is written once, in
+	// Paths, and the resolved form is derived from it.
+	workingDir string
 }
 
 // Summary describes the call for a human reader.
@@ -123,9 +124,14 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 // spelling: every section's file, then every move target. The policy
 // reads them for its ask-outside boundary, and the ask covers the
 // whole patch because the first one is the primary.
-func (p *prepared) Paths() []string {
+func (p *prepared) Paths() []string { return pathsOf(p.sections) }
+
+// pathsOf is the one list of paths a patch touches, in the model's own
+// spelling. Both readers read it: the policy judges these strings, and
+// Targets resolves the same ones.
+func pathsOf(sections []section) []string {
 	var paths []string
-	for _, s := range p.sections {
+	for _, s := range sections {
 		paths = append(paths, s.path)
 		if s.moveTo != "" {
 			paths = append(paths, s.moveTo)
@@ -370,31 +376,38 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if err != nil {
 		return nil, poo.InvalidArgsf("patch: %v", err)
 	}
-	var targets []string
-	for _, s := range sections {
-		for _, path := range []string{s.path, s.moveTo} {
-			if path == "" {
-				continue
-			}
-			abs := protect.Resolve(fileio.Resolve(path, env.WorkingDir))
-			if env.RestrictPatch && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
-				return nil, poo.InvalidArgsf("patch: path is outside the working directory: %s", path)
-			}
-			protected, err := protect.Guarded(env.ProtectedPaths, abs)
-			if err != nil {
-				return nil, poo.InvalidArgsf("patch: %v", err)
-			}
-			if protected {
-				return nil, poo.InvalidArgsf("patch: path is protected by configuration: %s", path)
-			}
-			targets = append(targets, abs)
+	for _, path := range pathsOf(sections) {
+		abs := protect.Resolve(fileio.Resolve(path, env.WorkingDir))
+		if env.RestrictPatch && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
+			return nil, poo.InvalidArgsf("patch: path is outside the working directory: %s", path)
+		}
+		protected, err := protect.Guarded(env.ProtectedPaths, abs)
+		if err != nil {
+			return nil, poo.InvalidArgsf("patch: %v", err)
+		}
+		if protected {
+			return nil, poo.InvalidArgsf("patch: path is protected by configuration: %s", path)
 		}
 	}
-	return &prepared{patch: a.Patch, sections: sections, targets: targets}, nil
+	return &prepared{patch: a.Patch, sections: sections, workingDir: env.WorkingDir}, nil
 }
 
 // Targets returns the paths the patch writes to, resolved.
-func (p *prepared) Targets() []string { return p.targets }
+//
+// It reads Paths and resolves what it finds: the list of paths is written
+// once, so a section that gains a path reaches the policy and the focus
+// through one edit.
+func (p *prepared) Targets() []string {
+	paths := p.Paths()
+	out := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		out = append(out, protect.Resolve(fileio.Resolve(path, p.workingDir)))
+	}
+	return out
+}
 
 // staged is one file's work: the bytes to write or the file to delete,
 // beside the bytes the file held before the patch, for the rollback.

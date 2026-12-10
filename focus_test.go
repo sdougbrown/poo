@@ -354,14 +354,15 @@ func TestTheFallbackIsFirstToTheThresholdNotMostTouched(t *testing.T) {
 	}
 }
 
-// TestTheRootCacheKeysOnWhereTheWalkStarts covers the cache: a directory
-// argument and a file under it must resolve to the same root, whichever is
-// asked for first.
+// TestANestedWorktreeAndItsParentResolveApart covers the walk in both
+// directions: a worktree under a checkout is its own root, and a file beside
+// it belongs to the checkout, whichever is asked for first.
 //
-// A cache keyed by the caller's parent rather than the walk's start answers a
-// file from the directory's own resolution, so a linked worktree answers for
-// its parent and a file beside it lands in the worktree.
-func TestTheRootCacheKeysOnWhereTheWalkStarts(t *testing.T) {
+// The order matters because the answer is the nearest .git, and a walk that
+// started from the caller's parent rather than the path would answer a file
+// from its directory's own resolution — the worktree answering for its
+// parent, or a file beside it landing inside the worktree.
+func TestANestedWorktreeAndItsParentResolveApart(t *testing.T) {
 	parent := repoAt(t, filepath.Join(t.TempDir(), "checkout"), false)
 	worktree := repoAt(t, filepath.Join(parent, "wt"), true)
 	file := filepath.Join(parent, "a.go")

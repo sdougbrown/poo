@@ -83,6 +83,21 @@ type CatalogEntry struct {
 	ContextLimit int `json:"context_limit,omitempty"`
 }
 
+// RepoDir is the directory the session's repository is the one to read:
+// the focus root when it works in another repository, and its own working
+// directory otherwise.
+//
+// One definition, because three surfaces draw one row from it. The footer
+// names the folder and branch, and the repl and the view host read the
+// repository; a surface that decided this for itself could pair one
+// repository's folder with another's branch.
+func (s State) RepoDir() string {
+	if s.Focus != nil && s.Focus.Root != "" {
+		return s.Focus.Root
+	}
+	return s.Session.WorkingDir
+}
+
 // ApplyGit sets the repository state the client read for the session's
 // directory.
 //

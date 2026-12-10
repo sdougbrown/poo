@@ -46,15 +46,7 @@ func FooterLeft(state client.State) []protocol.Line {
 // of a copy of it.
 func FooterPlace(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
-	dir := state.Session.WorkingDir
-	focus := state.Focus
-	if focus != nil && focus.Root != "" {
-		// The session works in another repository: the folder and the
-		// branch are that repository's, so the row says where the work
-		// is rather than where the session was opened.
-		dir = focus.Root
-	}
-	if dir != "" {
+	if dir := state.RepoDir(); dir != "" {
 		segs = append(segs, footerSegment("⌂ "+filepath.Base(dir), "muted", 1))
 	}
 	if git := state.Git; git != nil && git.Branch != "" {

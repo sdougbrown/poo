@@ -543,3 +543,40 @@ func TestAnAddIntoANewDirectoryCreatesIt(t *testing.T) {
 		t.Errorf("the file holds %q, want the added text", got)
 	}
 }
+
+// TestTargetsResolvesThePathsThePolicyReads covers the one list of paths: the
+// policy judges the model's spelling, and the focus reads the same paths
+// resolved. A path that reaches one and not the other would let a call write
+// into a repository the policy never judged.
+func TestTargetsResolvesThePathsThePolicyReads(t *testing.T) {
+	dir := t.TempDir()
+	doc := "*** Add File: a.txt\n+one\n*** Add File: sub/b.txt\n+two\n*** Update File: moved.txt\n*** Move to: sub/renamed.txt\n+one\n+more\n"
+	value, err := New().Prepare([]byte(mustJSON(t, doc)), poo.PrepareEnv{WorkingDir: dir})
+	if err != nil {
+		t.Fatalf("preparing: %v", err)
+	}
+	p, ok := value.(*prepared)
+	if !ok {
+		t.Fatal("the prepared value is not a patch")
+	}
+	paths, targets := p.Paths(), p.Targets()
+	if len(paths) != len(targets) {
+		t.Fatalf("Paths named %d paths and Targets resolved %d: %v vs %v", len(paths), len(targets), paths, targets)
+	}
+	for i, path := range paths {
+		want := filepath.Join(dir, path)
+		if targets[i] != want {
+			t.Errorf("Targets[%d] is %q, want the resolved form of Paths[%d] %q", i, targets[i], i, want)
+		}
+	}
+}
+
+// mustJSON encodes a patch argument.
+func mustJSON(t *testing.T, doc string) []byte {
+	t.Helper()
+	raw, err := json.Marshal(map[string]string{"patch": doc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}

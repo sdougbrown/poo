@@ -117,10 +117,10 @@ type repoRead struct {
 
 // readRequestLocked is the read the state calls for. The caller holds l.mu.
 func (l *live) readRequestLocked() repoRead {
-	if focus := l.state.Focus; focus != nil && focus.Root != "" {
-		return repoRead{dir: focus.Root, metadata: true}
+	return repoRead{
+		dir:      l.state.RepoDir(),
+		metadata: l.state.Focus != nil && l.state.Focus.Root != "",
 	}
-	return repoRead{dir: l.state.Session.WorkingDir}
 }
 
 // applyGit reads a repository into the state through the shared git reader.
