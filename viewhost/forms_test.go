@@ -342,7 +342,7 @@ func TestTheSettingsFormNeverCarriesFreeText(t *testing.T) {
 		"version": 1,
 		"ui": "tui",
 		"system_prompt": {"append": "the key is ` + secret + `"},
-		"tools": {"fetch": {"user_agent": "` + secret + `"}, "env": {"passthrough": ["HOME", "PATH"]}},
+		"tools": {"fetch": {"user_agent": "` + secret + `"}, "env": {"passthrough": ["HOME", "PATH"], "set": {"EDITOR": "` + secret + `"}}},
 		"endpoints": {"home": {"endpoint": "http://localhost:1", "api_key": "` + secret + `"}}
 	}`)
 	th := newFormHost(t, Options{DisplaySettings: config.DisplaySettings}, nil, settings)
@@ -355,7 +355,7 @@ func TestTheSettingsFormNeverCarriesFreeText(t *testing.T) {
 	if strings.Contains(string(encoded), secret) {
 		t.Fatalf("the serialized settings form carries the secret: %s", encoded)
 	}
-	for _, name := range []string{"system_prompt.append", "tools.fetch.user_agent"} {
+	for _, name := range []string{"system_prompt.append", "tools.fetch.user_agent", "tools.env.set"} {
 		i := slices.IndexFunc(snapshot.Fields, func(f protocol.FormField) bool { return f.Name == name })
 		if i < 0 || !snapshot.Fields[i].Masked {
 			t.Errorf("%s is not a masked field", name)

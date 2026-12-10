@@ -41,10 +41,11 @@ func stopped(err error) result {
 }
 
 // editorDefaults are the variables the child gets unless the operator's
-// set map names them: editors that do nothing. A command that opens one
-// answers instead of waiting on a terminal the child does not have.
-// Git confirming a commit message mid-rebase is the reported case. A
-// headless harness never enters an interactive editor.
+// set map names them or a passthrough list claims the name: editors
+// that do nothing. A command that opens one answers instead of waiting
+// on a terminal the child does not have. Git confirming a commit
+// message mid-rebase is the reported case. A headless harness never
+// enters an interactive editor.
 //
 // The value is the shell's no-op builtin rather than the true binary:
 // a command's PATH may lack one. The shell that runs the editor command
@@ -56,37 +57,25 @@ var editorDefaults = map[string]string{
 }
 
 // childEnv builds the child's environment: the scrub and set rules, with
-// the editor defaults added underneath — an operator's set name wins over
-// one of these, so `tools.env.set: {EDITOR: vi}` is honored.
+// the editor defaults added underneath. An operator's set name wins over
+// one of these, so `tools.env.set: {EDITOR: vi}` is honored, and a name
+// a passthrough list claims is left to the session, so `passthrough:
+// [EDITOR]` gives the child the session's EDITOR rather than the
+// no-op.
 func (t *Tool) childEnv(base []string) []string {
-	set := t.Scrub.Set
-	if len(set) == 0 {
-		set = editorDefaults
-	} else {
-		set = mergeSet(editorDefaults, set)
+	set := make(map[string]string, len(editorDefaults)+len(t.Scrub.Set))
+	for name, value := range editorDefaults {
+		set[name] = value
 	}
-	return ScrubEnv(base, Scrub{
-		Names:       t.Scrub.Names,
-		Globs:       t.Scrub.Globs,
-		Passthrough: t.Scrub.Passthrough,
-		Set:         set,
-	})
-}
-
-// mergeSet returns the defaults the operator's set map does not name,
-// each of the operator's entries, in one map. The operator's value
-// wins.
-func mergeSet(defaults, set map[string]string) map[string]string {
-	merged := make(map[string]string, len(defaults)+len(set))
-	for name, value := range defaults {
-		if _, named := set[name]; !named {
-			merged[name] = value
-		}
+	for name, value := range t.Scrub.Set {
+		set[name] = value
 	}
-	for name, value := range set {
-		merged[name] = value
+	for _, name := range t.Scrub.Passthrough {
+		delete(set, name)
 	}
-	return merged
+	scrub := t.Scrub
+	scrub.Set = set
+	return ScrubEnv(base, scrub)
 }
 
 // run executes the command through the tool's executor and collects its

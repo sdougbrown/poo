@@ -738,6 +738,43 @@ func TestTheSetMapOverridesAnEditorDefault(t *testing.T) {
 	}
 }
 
+func TestAPassthroughLeavesAnEditorNameToTheSession(t *testing.T) {
+	dir := t.TempDir()
+	claimed := &bash.Tool{
+		Timeout: 5 * time.Second,
+		Scrub:   bash.Scrub{Passthrough: []string{"EDITOR"}},
+	}
+	unclaimed := &bash.Tool{Timeout: 5 * time.Second}
+
+	env := append(bash.ChildEnv(os.Environ(), nil), "EDITOR=vi-from-session")
+
+	// With EDITOR on the passthrough list, the child's EDITOR is the
+	// session's own — whatever the host held — and never the no-op the
+	// defaults would write. The other two editor names still get it.
+	res := call(t, claimed, `echo "editor=[$EDITOR]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	if strings.Contains(output, "editor=[:]") {
+		t.Errorf("the passthrough name got the no-op instead of the session's value: %q", output)
+	}
+
+	// Without the passthrough, the editor name is the no-op the
+	// defaults write, replacing the value the session held.
+	unclaimedEnv := append(bash.ChildEnv(os.Environ(), nil), "EDITOR=vi-from-session")
+	res = call(t, unclaimed, `echo "editor=[$EDITOR]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        unclaimedEnv,
+	})
+	obs = structured(t, res)
+	output, _ = obs["output"].(string)
+	if !strings.Contains(output, "editor=[:]") {
+		t.Errorf("the unclaimed editor name is not the no-op: %q", output)
+	}
+}
+
 func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
 	dir := t.TempDir()
 	tool := &bash.Tool{Timeout: 5 * time.Second}
@@ -749,7 +786,11 @@ func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
 	env := append(os.Environ(), "PATH="+gitPath)
 	env = bash.ChildEnv(env, nil)
 
-	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && touch f.txt && git add f.txt && git commit -q -m one && echo more >> f.txt && git add f.txt && git commit --amend -q -m amended && git log --format=%s -1`, poo.ToolEnv{
+	// The amend names no message, so git runs $GIT_EDITOR to confirm
+	// one: the no-op editor accepts the message git prepared, and the
+	// commit keeps it. Removing the editor defaults wedges this call
+	// until the timeout kills it.
+	res := call(t, tool, `git init -q . && git config user.email t@t && git config user.name t && touch f.txt && git add f.txt && git commit -q -m original && echo more >> f.txt && git add f.txt && git commit --amend -q && git log --format=%s -1`, poo.ToolEnv{
 		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
 		Env:        env,
 	})
@@ -760,7 +801,7 @@ func TestTheGitEditorRunsOnAPathWithoutBinaries(t *testing.T) {
 	if code != 0 {
 		t.Errorf("the amend on a PATH without binaries failed: %q", output)
 	}
-	if !strings.Contains(output, "amended") {
+	if !strings.Contains(output, "original") {
 		t.Errorf("the editor prompt did not answer itself: %q", output)
 	}
 }
