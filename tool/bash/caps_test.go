@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -20,8 +20,8 @@ func TestTheObservationCapCountsCharacters(t *testing.T) {
 	// 100 euro signs: 100 characters, 300 bytes. The cap is 99, so the
 	// output must elide: the head and the tail each hold 49 characters
 	// (half the cap) and the middle holds the other two.
-	res := call(t, tool, "for i in $(seq 1 100); do printf '€'; done", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "for i in $(seq 1 100); do printf '€'; done", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 
@@ -55,8 +55,8 @@ func TestTheElidedCountIsInCharacters(t *testing.T) {
 	tool := &bash.Tool{ObservationCap: 10, Timeout: 5 * time.Second}
 
 	// 100 euro signs: 100 characters, 300 bytes.
-	res := call(t, tool, "for i in $(seq 1 100); do printf '€'; done", poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res := call(t, tool, "for i in $(seq 1 100); do printf '€'; done", core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 
@@ -76,7 +76,7 @@ func TestPrepareRejectsTrailingData(t *testing.T) {
 		`{"command":"ls"}{"command":"rm -rf /"}`,
 		`{"command":"ls"} {"command":"rm -rf /"}`,
 	} {
-		if _, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{}); err == nil {
+		if _, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{}); err == nil {
 			t.Errorf("Prepare accepted %s", raw)
 		}
 	}
@@ -87,9 +87,9 @@ func TestPrepareRejectsTrailingData(t *testing.T) {
 // whole, even when what was kept fits under the observation cap.
 func TestACutCaptureSaysSo(t *testing.T) {
 	dir := t.TempDir()
-	tool := &bash.Tool{ObservationCap: poo.NestedOutputCapChars, Timeout: 10 * time.Second}
-	env := poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	tool := &bash.Tool{ObservationCap: core.NestedOutputCapChars, Timeout: 10 * time.Second}
+	env := core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	}
 

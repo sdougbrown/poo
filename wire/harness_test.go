@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/perm"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -555,19 +555,19 @@ type testFactory struct {
 	// dir is where the session logs live.
 	dir string
 	// transport builds the transport of a session.
-	transport func() poo.ChatTransport
+	transport func() core.ChatTransport
 	// unmatched is the action for a side-effecting call no rule covers.
 	unmatched perm.Action
 	// onCreate fires an event while a session is created, when it is
 	// set.
-	onCreate func(poo.Observer)
+	onCreate func(core.Observer)
 	// onCreateSession runs against the newly built session before Create returns.
-	onCreateSession func(*poo.Session)
+	onCreateSession func(*core.Session)
 	// onLoad fires an event while a session is loaded, when it is set.
-	onLoad func(poo.Observer)
+	onLoad func(core.Observer)
 	// wrapLoadStore wraps the opened store and adds extra options on Load,
 	// when it is set.
-	wrapLoadStore func(session.Store) (session.Store, []poo.Option)
+	wrapLoadStore func(session.Store) (session.Store, []core.Option)
 	// onRelease runs after store.Close inside Release, when it is set.
 	onRelease func()
 	// autoResume enables WithAutoResume(true) on Load when set.
@@ -577,7 +577,7 @@ type testFactory struct {
 	// onCall runs inside every test tool call, when it is set.
 	onCall func()
 	// toolClass overrides testTool's class when non-empty (defaults to side_effecting).
-	toolClass poo.ToolKind
+	toolClass core.ToolKind
 	// disableLiveState turns off Capabilities().LiveState when set.
 	disableLiveState bool
 	// skills are the skills the factory's sessions list.
@@ -590,7 +590,7 @@ type testFactory struct {
 	// mu guards the fields below it.
 	mu sync.Mutex
 	// sessions are the sessions the factory built.
-	sessions []*poo.Session
+	sessions []*core.Session
 	// crashStore is the store the factory opened last, for a crash
 	// simulation: a close of it is the process dying.
 	crashStore session.Store
@@ -605,7 +605,7 @@ type testFactory struct {
 }
 
 // newTestFactory returns a factory over a temporary directory.
-func newTestFactory(t *testing.T, transport func() poo.ChatTransport) *testFactory {
+func newTestFactory(t *testing.T, transport func() core.ChatTransport) *testFactory {
 	t.Helper()
 	return &testFactory{
 		t:         t,
@@ -647,7 +647,7 @@ func (f *testFactory) Roles() protocol.ModelRoles {
 }
 
 // Create builds a session.
-func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*poo.Session, *wire.Info, error) {
+func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	mode := params.Mode
 	if mode == "" {
 		mode = "logged"
@@ -666,8 +666,8 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	}
 	f.mu.Unlock()
 	model := f.model()
-	if _, err := store.Create(ctx, &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	if _, err := store.Create(ctx, &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  id,
 			Mode:       mode,
 			CreatedAt:  time.Now().UTC().Format(time.RFC3339Nano),
@@ -676,7 +676,7 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 			Tools: f.pooTools(),
 
 			Profile: "code",
-			Roles:   poo.ModelRoles{Chat: &model}, Model: poo.SessionModel{ModelID: "test-model"},
+			Roles:   core.ModelRoles{Chat: &model}, Model: core.SessionModel{ModelID: "test-model"},
 
 			ContextLimit: 8192,
 			ToolsMode:    "native"},
@@ -689,7 +689,7 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 		_ = store.Close()
 		return nil, nil, err
 	}
-	var sink poo.RecordSink = recorder
+	var sink core.RecordSink = recorder
 	if f.flushErr != nil {
 		sink = &flushErrorSink{RecordSink: recorder, err: f.flushErr}
 	}
@@ -697,20 +697,20 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 	if workDir == "" {
 		workDir = f.dir
 	}
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  f.transport(),
-		Tools:      map[string]poo.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
+		Tools:      map[string]core.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
 		ToolOrder:  []string{"test"},
 		Sink:       sink,
 		SessionID:  id,
 		Model:      f.model(),
 		Profile:    "code",
-		Profiles:   []poo.Profile{{Name: "code", Tools: f.pooTools()}},
-		Build:      poo.BuildInfo{Name: "poo-test", Version: "test"},
+		Profiles:   []core.Profile{{Name: "code", Tools: f.pooTools()}},
+		Build:      core.BuildInfo{Name: "poo-test", Version: "test"},
 		WorkingDir: workDir,
 		ToolsMode:  "native",
 		Prompt:     f.prompt,
-	}, poo.WithObserver(env.Observer), poo.WithPolicy(policy))
+	}, core.WithObserver(env.Observer), core.WithPolicy(policy))
 	if err != nil {
 		_ = store.Close()
 		return nil, nil, err
@@ -751,7 +751,7 @@ func (f *testFactory) Create(ctx context.Context, params protocol.CreateParams, 
 }
 
 // Load opens a recorded session.
-func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env wire.FactoryEnv) (*poo.Session, *wire.Info, error) {
+func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	// The store is the session's own mode: a durable session's
 	// unsettled run is planned for a continuation by the store's
 	// recovery, and the plan needs the store's durable options.
@@ -764,9 +764,9 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		return nil, nil, err
 	}
 	loadStore := store
-	loadOpts := []poo.Option{poo.WithObserver(env.Observer)}
+	loadOpts := []core.Option{core.WithObserver(env.Observer)}
 	if f.wrapLoadStore != nil {
-		var extra []poo.Option
+		var extra []core.Option
 		loadStore, extra = f.wrapLoadStore(store)
 		loadOpts = append(loadOpts, extra...)
 	}
@@ -776,17 +776,17 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		_ = store.Close()
 		return nil, nil, err
 	}
-	loadOpts = append(loadOpts, poo.WithPolicy(policy))
+	loadOpts = append(loadOpts, core.WithPolicy(policy))
 	if f.autoResume {
-		loadOpts = append(loadOpts, poo.WithAutoResume(true))
+		loadOpts = append(loadOpts, core.WithAutoResume(true))
 	}
-	resumed, err := session.Resume(ctx, recorder, params.SessionID, poo.Options{
+	resumed, err := session.Resume(ctx, recorder, params.SessionID, core.Options{
 		Transport:  f.transport(),
-		Tools:      map[string]poo.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
+		Tools:      map[string]core.Tool{"test": testTool{onCall: f.onCall, class: f.effectiveToolClass()}},
 		ToolOrder:  []string{"test"},
 		Model:      f.model(),
-		Profiles:   []poo.Profile{{Name: "code", Tools: f.pooTools()}},
-		Build:      poo.BuildInfo{Name: "poo-test", Version: "test"},
+		Profiles:   []core.Profile{{Name: "code", Tools: f.pooTools()}},
+		Build:      core.BuildInfo{Name: "poo-test", Version: "test"},
 		WorkingDir: f.dir,
 		ToolsMode:  "native",
 	}, loadOpts...)
@@ -816,7 +816,7 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		InterruptedRuns:  resumed.Restored.Interrupted,
 		Warnings:         resumed.Restored.Warnings,
 		HistoryBeforeSeq: lastSeq + 1,
-		Records:          func() []poo.Record { return recorder.RecordsWith(loaded.Records) },
+		Records:          func() []core.Record { return recorder.RecordsWith(loaded.Records) },
 		Release: func() error {
 			err := store.Close()
 			if f.onRelease != nil {
@@ -835,9 +835,9 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 }
 
 // Configure applies a configuration change to a session.
-func (f *testFactory) Configure(ctx context.Context, sess *poo.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
+func (f *testFactory) Configure(ctx context.Context, sess *core.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
 	if params.Models != nil && params.Models.Chat != "" && params.Models.Chat != "test-model" {
-		return protocol.ConfigureResult{}, poo.ErrUnknownModel
+		return protocol.ConfigureResult{}, core.ErrUnknownModel
 	}
 	if params.Reasoning != "" {
 		if err := sess.SetReasoning(params.Reasoning); err != nil {
@@ -853,8 +853,8 @@ func (f *testFactory) Models(ctx context.Context, refresh bool) ([]protocol.Mode
 	return []protocol.ModelInfo{{
 		Name:            "test-model",
 		ModelID:         "test-model",
-		API:             string(poo.APIChatCompletions),
-		Ops:             []string{string(poo.OpChat)},
+		API:             string(core.APIChatCompletions),
+		Ops:             []string{string(core.OpChat)},
 		ContextLimit:    8192,
 		ToolsMode:       "native",
 		ReasoningLevels: model.ReasoningLevels,
@@ -874,7 +874,7 @@ func (f *testFactory) openStore(mode string) (session.Store, error) {
 	if mode == string(session.ModeEphemeral) {
 		return session.NewMemory(), nil
 	}
-	build := session.WithBuild(poo.BuildInfo{Name: "poo-test", Version: "test"})
+	build := session.WithBuild(core.BuildInfo{Name: "poo-test", Version: "test"})
 	if mode == string(session.ModeDurable) {
 		return session.NewStore(f.dir, build, session.WithDurableOptions(session.DurableOptions{}))
 	}
@@ -907,30 +907,30 @@ func (f *testFactory) policy(env wire.FactoryEnv) (*perm.Policy, error) {
 }
 
 // model returns the descriptor of the chat model.
-func (f *testFactory) model() poo.ModelInfo {
+func (f *testFactory) model() core.ModelInfo {
 	levels := f.reasoningLevels
 	if len(levels) == 0 {
 		levels = []string{"off", "low", "high"}
 	}
-	return poo.ModelInfo{
+	return core.ModelInfo{
 		ModelID:      "test-model",
-		API:          poo.APIChatCompletions,
-		Ops:          []poo.Op{poo.OpChat},
+		API:          core.APIChatCompletions,
+		Ops:          []core.Op{core.OpChat},
 		ContextLimit: 8192,
-		Tools:        poo.ToolCalling{Mode: poo.ToolsNative},
+		Tools:        core.ToolCalling{Mode: core.ToolsNative},
 		// The model thinks when it is asked to, at the levels its endpoint
 		// knows: a wire test cycles them the way a client does.
-		Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+		Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort},
 		ReasoningLevels: levels,
 	}
 }
 
 // effectiveToolClass returns the class of the test tool.
-func (f *testFactory) effectiveToolClass() poo.ToolKind {
+func (f *testFactory) effectiveToolClass() core.ToolKind {
 	if f.toolClass != "" {
 		return f.toolClass
 	}
-	return poo.ClassSideEffecting
+	return core.ClassSideEffecting
 }
 
 // toolInfos returns the tools the sessions offer.
@@ -938,21 +938,21 @@ func (f *testFactory) toolInfos() []protocol.ToolInfo {
 	return []protocol.ToolInfo{{
 		Name:       "test",
 		Class:      string(f.effectiveToolClass()),
-		Background: string(poo.BackgroundNever),
+		Background: string(core.BackgroundNever),
 	}}
 }
 
 // pooTools returns the tools the sessions link.
-func (f *testFactory) pooTools() []poo.ToolInfo {
-	return []poo.ToolInfo{{
+func (f *testFactory) pooTools() []core.ToolInfo {
+	return []core.ToolInfo{{
 		Name:       "test",
 		Class:      f.effectiveToolClass(),
-		Background: poo.BackgroundNever,
+		Background: core.BackgroundNever,
 	}}
 }
 
 // lastSession returns the session the factory built last.
-func (f *testFactory) lastSession() *poo.Session {
+func (f *testFactory) lastSession() *core.Session {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.sessions) == 0 {
@@ -970,7 +970,7 @@ func (f *testFactory) releasedSessions() int {
 
 // flushErrorSink wraps a sink whose flush fails.
 type flushErrorSink struct {
-	poo.RecordSink
+	core.RecordSink
 	err error
 }
 
@@ -982,16 +982,16 @@ type testTool struct {
 	// onCall runs inside the call, when it is set.
 	onCall func()
 	// class is the tool's class; defaults to side_effecting when empty.
-	class poo.ToolKind
+	class core.ToolKind
 }
 
 // Spec describes the tool.
-func (t testTool) Spec() poo.ToolSpec {
+func (t testTool) Spec() core.ToolSpec {
 	class := t.class
 	if class == "" {
-		class = poo.ClassSideEffecting
+		class = core.ClassSideEffecting
 	}
-	return poo.ToolSpec{
+	return core.ToolSpec{
 		Name:        "test",
 		Description: "a tool the tests call",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
@@ -1000,16 +1000,16 @@ func (t testTool) Spec() poo.ToolSpec {
 }
 
 // Prepare validates the call's arguments.
-func (testTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (testTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return testPrepared{}, nil
 }
 
 // Call runs the tool.
-func (t testTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t testTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if t.onCall != nil {
 		t.onCall()
 	}
-	return poo.ToolResult{Text: "the tool ran"}, nil
+	return core.ToolResult{Text: "the tool ran"}, nil
 }
 
 // testPrepared is a validated call of the test tool.

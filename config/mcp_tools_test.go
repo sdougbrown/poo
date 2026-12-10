@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/mcp"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/mcp"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 	"slices"
@@ -101,7 +101,7 @@ func mcpCatalogOf(t *testing.T, runtime *config.Runtime) string {
 	if tool == nil {
 		t.Fatal("the session offers no call_mcp tool")
 	}
-	contributor, ok := tool.(poo.PromptContributor)
+	contributor, ok := tool.(core.PromptContributor)
 	if !ok {
 		t.Fatalf("the tool %T contributes no prompt section", tool)
 	}
@@ -139,7 +139,7 @@ func TestMCPSelectionOffersTheCallAndTheSearch(t *testing.T) {
 	if spec.Name != config.ToolCallMCP {
 		t.Errorf("the tool calls itself %q, want %q", spec.Name, config.ToolCallMCP)
 	}
-	if spec.Class != poo.ClassSideEffecting {
+	if spec.Class != core.ClassSideEffecting {
 		t.Errorf("the call is %q, want side-effecting", spec.Class)
 	}
 	if spec.PrimaryArg != callmcp.NameArgument {
@@ -432,14 +432,14 @@ func (h *listedSession) Subscribes(server string) bool {
 // ResourceFeed returns the started group's own runner when the launch
 // ran the real client; a listed session's servers that hold no process
 // have none to read.
-func (h *listedSession) ResourceFeed(server, uri string) poo.FeedRunner {
+func (h *listedSession) ResourceFeed(server, uri string) core.FeedRunner {
 	if h.group == nil {
-		return func(context.Context, poo.FeedIO) error { return nil }
+		return func(context.Context, core.FeedIO) error { return nil }
 	}
 	return mcp.ResourceFeed(h.group, server, uri)
 }
 
-func (h *listedSession) ChannelFeed(server string) poo.FeedRunner {
+func (h *listedSession) ChannelFeed(server string) core.FeedRunner {
 	return mcp.ChannelFeed(h.group, server)
 }
 
@@ -894,8 +894,8 @@ func (h *bareSession) Subscribes(server string) bool { return false }
 
 // ResourceFeed returns a runner of nothing: the bare handle holds no
 // resource a feed could read.
-func (h *bareSession) ResourceFeed(server, uri string) poo.FeedRunner {
-	return func(context.Context, poo.FeedIO) error { return nil }
+func (h *bareSession) ResourceFeed(server, uri string) core.FeedRunner {
+	return func(context.Context, core.FeedIO) error { return nil }
 }
 
 // Close stops the servers the launch started.

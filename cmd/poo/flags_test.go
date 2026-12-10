@@ -12,8 +12,8 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -295,13 +295,13 @@ func TestThePruneOlderThanFlagDeletesTheOldSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opening the store: %v", err)
 	}
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID: "old-session",
 			Mode:      "logged",
 			CreatedAt: old.UTC().Format(time.RFC3339Nano),
 
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"}},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"}},
 	}
 	if _, err := store.Create(context.Background(), created); err != nil {
 		t.Fatalf("creating the session: %v", err)

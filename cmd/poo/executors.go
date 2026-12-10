@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/exec/bwrap"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 

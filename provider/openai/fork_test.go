@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -56,11 +56,11 @@ func TestTheForkSendsTheSamePrefix(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	req := poo.ChatRequest{
+	req := core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 1024,
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "the prompt"),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleUser, "the prompt"),
 		},
 	}
 	_, rendered, err := tr.Stream(context.Background(), req)
@@ -71,8 +71,8 @@ func TestTheForkSendsTheSamePrefix(t *testing.T) {
 		t.Fatal("the snapshot holds no body")
 	}
 
-	appended := []poo.Message{poo.NewTextMessage(poo.RoleUser, "the appended message")}
-	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, poo.ForkOptions{})
+	appended := []core.Message{core.NewTextMessage(core.RoleUser, "the appended message")}
+	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -128,7 +128,7 @@ func TestTheForkWithoutASnapshotIsRefused(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	if _, err := tr.Fork(context.Background(), poo.Rendered{}, nil, 0, poo.ForkOptions{}); err == nil {
+	if _, err := tr.Fork(context.Background(), core.Rendered{}, nil, 0, core.ForkOptions{}); err == nil {
 		t.Error("the fork of an empty snapshot succeeded, want a failure")
 	}
 }
@@ -139,11 +139,11 @@ func TestTheForkKeepsTheBodyKeyOrder(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	req := poo.ChatRequest{
+	req := core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 1024,
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "the prompt"),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleUser, "the prompt"),
 		},
 	}
 	_, rendered, err := tr.Stream(context.Background(), req)
@@ -151,7 +151,7 @@ func TestTheForkKeepsTheBodyKeyOrder(t *testing.T) {
 		t.Fatalf("starting the request: %v", err)
 	}
 
-	reader, err := tr.Fork(context.Background(), rendered, nil, 0, poo.ForkOptions{})
+	reader, err := tr.Fork(context.Background(), rendered, nil, 0, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -173,9 +173,9 @@ func TestAForkOfAnotherAPIsSnapshotIsRefused(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, err := tr.Fork(context.Background(), poo.Rendered{API: poo.APIResponses, Body: []byte(`{"messages":[]}`)}, nil, 16, poo.ForkOptions{})
-	var pe *poo.ProviderError
-	if !errors.As(err, &pe) || pe.Kind != poo.ProviderKindInvalidRequest {
+	_, err := tr.Fork(context.Background(), core.Rendered{API: core.APIResponses, Body: []byte(`{"messages":[]}`)}, nil, 16, core.ForkOptions{})
+	var pe *core.ProviderError
+	if !errors.As(err, &pe) || pe.Kind != core.ProviderKindInvalidRequest {
 		t.Fatalf("the error is %v, want an invalid_request provider error", err)
 	}
 	if len(srv.bodies) != 0 {
@@ -225,14 +225,14 @@ func TestTheForkDiffersOnlyInTheMessagesAndTheCeiling(t *testing.T) {
 	srv := newFix1BodyServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "native"})
 
-	req := poo.ChatRequest{
+	req := core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 1024,
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "the prompt"),
-			poo.NewTextMessage(poo.RoleAssistant, "an answer"),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleUser, "the prompt"),
+			core.NewTextMessage(core.RoleAssistant, "an answer"),
 		},
-		Tools: []poo.ToolSpec{{
+		Tools: []core.ToolSpec{{
 			Name:        "echo",
 			Description: "echo",
 			Schema:      []byte(`{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}`),
@@ -242,9 +242,9 @@ func TestTheForkDiffersOnlyInTheMessagesAndTheCeiling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	reader, err := tr.Fork(context.Background(), rendered, []poo.Message{
-		poo.NewTextMessage(poo.RoleUser, "the appended message"),
-	}, 2048, poo.ForkOptions{})
+	reader, err := tr.Fork(context.Background(), rendered, []core.Message{
+		core.NewTextMessage(core.RoleUser, "the appended message"),
+	}, 2048, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -291,11 +291,11 @@ func TestAForkCarriesAnAppendedImage(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	req := poo.ChatRequest{
+	req := core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 1024,
-		Messages: []poo.Message{
-			poo.NewTextMessage(poo.RoleUser, "the prompt"),
+		Messages: []core.Message{
+			core.NewTextMessage(core.RoleUser, "the prompt"),
 		},
 	}
 	_, rendered, err := tr.Stream(context.Background(), req)
@@ -303,9 +303,9 @@ func TestAForkCarriesAnAppendedImage(t *testing.T) {
 		t.Fatalf("starting the request: %v", err)
 	}
 
-	appended := []poo.Message{poo.ToolResultMessage("call_1", "read", "read: shot.png", false,
-		[]poo.Attachment{{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{1, 2, 3}}})}
-	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, poo.ForkOptions{})
+	appended := []core.Message{core.ToolResultMessage("call_1", "read", "read: shot.png", false,
+		[]core.Attachment{{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1, 2, 3}}})}
+	reader, err := tr.Fork(context.Background(), rendered, appended, 2048, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}

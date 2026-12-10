@@ -48,29 +48,29 @@ func TestFixtures(t *testing.T) {
 	}{
 		{
 			name: "direct",
-			want: []string{m + "direct imports " + m + "direct/forbidden"},
+			want: []string{m + "direct/core imports " + m + "direct/forbidden"},
 		},
 		{
 			name: "internalpkg",
-			want: []string{m + "internalpkg imports " + m + "internalpkg/session"},
+			want: []string{m + "internalpkg/core imports " + m + "internalpkg/session"},
 		},
 		{
 			// prompt is allowed for core but may not import decide or helper;
 			// helper is not a checked package and may not import extra.
 			name: "transitive",
 			want: []string{
-				m + "transitive/helper imports " + m + "transitive/extra (in the closure of " + m + "transitive)",
-				m + "transitive/helper imports " + m + "transitive/extra (in the closure of " + m + "transitive/prompt)",
-				m + "transitive/prompt imports " + m + "transitive/decide",
-				m + "transitive/prompt imports " + m + "transitive/helper",
+				m + "transitive/core/prompt imports " + m + "transitive/core/decide",
+				m + "transitive/core/prompt imports " + m + "transitive/helper",
+				m + "transitive/helper imports " + m + "transitive/extra (in the closure of " + m + "transitive/core)",
+				m + "transitive/helper imports " + m + "transitive/extra (in the closure of " + m + "transitive/core/prompt)",
 			},
 		},
 		{
 			name: "cycle",
 			want: []string{
+				"cannot check " + m + "cycle/core: import cycle not allowed",
 				"cannot check " + m + "cycle/session: import cycle not allowed",
-				"cannot check " + m + "cycle: import cycle not allowed",
-				m + "cycle imports " + m + "cycle/session",
+				m + "cycle/core imports " + m + "cycle/session",
 			},
 		},
 		{
@@ -81,7 +81,7 @@ func TestFixtures(t *testing.T) {
 			// only, so the helper it reaches for is a finding.
 			name: "agentsmd",
 			want: []string{
-				m + "agentsmd/prompt/agentsmd imports " + m + "agentsmd/helper",
+				m + "agentsmd/core/prompt/agentsmd imports " + m + "agentsmd/helper",
 			},
 		},
 		{
@@ -100,7 +100,7 @@ func TestFixtures(t *testing.T) {
 		},
 		{
 			name: "unresolvable",
-			want: []string{"cannot resolve " + m + "unresolvable/missing (imported by " + m + "unresolvable)"},
+			want: []string{"cannot resolve " + m + "unresolvable/missing (imported by " + m + "unresolvable/core)"},
 		},
 		{
 			name: "unparseable",
@@ -114,7 +114,7 @@ func TestFixtures(t *testing.T) {
 			// no more.
 			name: "perm",
 			want: []string{
-				m + "perm/perm imports " + m + "perm/extra",
+				m + "perm/safety/perm imports " + m + "perm/extra",
 			},
 		},
 		{
@@ -124,8 +124,8 @@ func TestFixtures(t *testing.T) {
 			// executor is not.
 			name: "feeds",
 			want: []string{
-				m + "feeds/feed imports " + m + "feeds",
-				m + "feeds/feed imports " + m + "feeds/helper",
+				m + "feeds/ext/feed imports " + m + "feeds/core",
+				m + "feeds/ext/feed imports " + m + "feeds/helper",
 			},
 		},
 		{
@@ -154,7 +154,7 @@ func TestFixtures(t *testing.T) {
 			// so the imports are not cycles.
 			name: "sqlite_boundary",
 			want: []string{
-				m + "sqlite_boundary imports " + m + "sqlite_boundary/session/sqlite",
+				m + "sqlite_boundary/core imports " + m + "sqlite_boundary/session/sqlite",
 				m + "sqlite_boundary/session imports " + m + "sqlite_boundary/session/sqlite",
 			},
 		},
@@ -166,7 +166,7 @@ func TestFixtures(t *testing.T) {
 		},
 		{
 			name: "ignoreddep",
-			want: []string{"cannot resolve " + m + "ignoreddep/gen (imported by " + m + "ignoreddep)"},
+			want: []string{"cannot resolve " + m + "ignoreddep/gen (imported by " + m + "ignoreddep/core)"},
 		},
 	}
 	for _, tt := range tests {
@@ -183,50 +183,52 @@ func TestFixtures(t *testing.T) {
 // table's packages, none of which the fixture's testdata holds. A fixture adds
 // the entry its own directory produces.
 func wantSkipped(m string, extra ...string) []string {
-	return append([]string{
-		m + "/cli (does not exist yet)",
+	out := append([]string{
 		m + "/client (does not exist yet)",
 		m + "/client/base (does not exist yet)",
 		m + "/config/schema (does not exist yet)",
-		m + "/decide (does not exist yet)",
-		m + "/exec (does not exist yet)",
-		m + "/exec/bwrap (does not exist yet)",
-		m + "/feed (does not exist yet)",
-		m + "/hook (does not exist yet)",
+		m + "/core/decide (does not exist yet)",
+		m + "/core/prompt (does not exist yet)",
+		m + "/core/prompt/agentsmd (does not exist yet)",
+		m + "/ext/cli (does not exist yet)",
+		m + "/ext/feed (does not exist yet)",
+		m + "/ext/lsp (does not exist yet)",
+		m + "/ext/lsp/manifest (does not exist yet)",
+		m + "/ext/lsp/wire (does not exist yet)",
+		m + "/ext/mcp (does not exist yet)",
+		m + "/ext/mcp/manifest (does not exist yet)",
+		m + "/ext/mcp/wire (does not exist yet)",
+		m + "/ext/skill (does not exist yet)",
+		m + "/ext/skill/mention (does not exist yet)",
 		m + "/internal/caps (does not exist yet)",
 		m + "/internal/jsonutil (does not exist yet)",
 		m + "/internal/schematext (does not exist yet)",
-		m + "/lsp (does not exist yet)",
-		m + "/lsp/manifest (does not exist yet)",
-		m + "/lsp/wire (does not exist yet)",
-		m + "/mcp (does not exist yet)",
-		m + "/mcp/manifest (does not exist yet)",
-		m + "/mcp/wire (does not exist yet)",
-		m + "/perm (does not exist yet)",
-		m + "/perm/decide (does not exist yet)",
-		m + "/prompt (does not exist yet)",
-		m + "/prompt/agentsmd (does not exist yet)",
-		m + "/protect (does not exist yet)",
+		m + "/internal/scopeschema (does not exist yet)",
 		m + "/provider/catalog (does not exist yet)",
 		m + "/provider/internal/anthropic (does not exist yet)",
 		m + "/provider/internal/chat (does not exist yet)",
 		m + "/provider/internal/responses (does not exist yet)",
 		m + "/provider/internal/support (does not exist yet)",
 		m + "/provider/internal/transport (does not exist yet)",
-		m + "/scopeschema (does not exist yet)",
+		m + "/safety/exec (does not exist yet)",
+		m + "/safety/exec/bwrap (does not exist yet)",
+		m + "/safety/hook (does not exist yet)",
+		m + "/safety/perm (does not exist yet)",
+		m + "/safety/perm/decide (does not exist yet)",
+		m + "/safety/protect (does not exist yet)",
 		m + "/server (does not exist yet)",
 		m + "/session (does not exist yet)",
 		m + "/session/sqlite (does not exist yet)",
-		m + "/skill (does not exist yet)",
-		m + "/skill/mention (does not exist yet)",
 		m + "/tool/callmcp (does not exist yet)",
 		m + "/tool/cliregistry (does not exist yet)",
 		m + "/tool/fetch (does not exist yet)",
-		m + "/viewhost (does not exist yet)",
+		m + "/ui/viewhost (does not exist yet)",
 		m + "/wire (does not exist yet)",
 		m + "/wire/conformance (does not exist yet)",
 		m + "/wire/protocol (does not exist yet)",
 	}, extra...)
+	slices.Sort(out)
+	return out
 }
 
 // TestSkippedPackages checks that a checked package whose directory is
@@ -237,8 +239,8 @@ func TestSkippedPackages(t *testing.T) {
 	// The only-tests package holds test files and nothing else.
 	want := wantSkipped(m)
 	for i, skip := range want {
-		if strings.HasPrefix(skip, m+"/decide ") {
-			want[i] = m + "/decide (no non-test Go files)"
+		if strings.HasPrefix(skip, m+"/core/decide ") {
+			want[i] = m + "/core/decide (no non-test Go files)"
 		}
 	}
 	if !slices.Equal(res.Skipped, want) {
@@ -252,9 +254,8 @@ func TestSkippedPackages(t *testing.T) {
 func TestABuildIgnoredFileIsSkipped(t *testing.T) {
 	const m = "example.com/poo/depcheck/ignored"
 	res := checkModule(t, filepath.Join("testdata", "ignored"), m)
-	// The root package holds only a build-ignored file.
-	want := wantSkipped(m)
-	want = append([]string{m + " (no non-test Go files)"}, want...)
+	// The core package holds only a build-ignored file.
+	want := wantSkipped(m, m+"/core (no non-test Go files)")
 	if !slices.Equal(res.Skipped, want) {
 		t.Errorf("skipped %q, want %q", res.Skipped, want)
 	}

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
@@ -44,13 +44,13 @@ func TestCodegraphSemanticReranksByEmbedding(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	env := poo.PrepareEnv{WorkingDir: dir}
+	env := core.PrepareEnv{WorkingDir: dir}
 	tool := codegraph.New().WithEmbedder(&fakeEmbedder{high: "rate limits"})
 	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"how do we rate limit requests"}`), env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	r, err := tool.Call(context.Background(), p, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,13 +71,13 @@ func TestCodegraphSemanticSkipsDotDirectories(t *testing.T) {
 	}
 	source(t, dir, "visible.go", "package app\n// rate limits the requests\n")
 	source(t, hidden, "cached.go", "package app\n// rate limits the requests\n")
-	env := poo.PrepareEnv{WorkingDir: dir}
+	env := core.PrepareEnv{WorkingDir: dir}
 	tool := codegraph.New().WithEmbedder(&fakeEmbedder{high: "rate limits"})
 	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"rate limits"}`), env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := tool.Call(t.Context(), p, poo.ToolEnv{PrepareEnv: env})
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
 	if err != nil || r.IsError || !strings.Contains(r.Text, "visible.go") || strings.Contains(r.Text, "cached.go") {
 		t.Fatalf("semantic search should exclude dot-directories: %q, %v", r.Text, err)
 	}
@@ -88,7 +88,7 @@ func TestCodegraphSemanticWithoutEmbedderRefuses(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package app\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	env := poo.PrepareEnv{WorkingDir: dir}
+	env := core.PrepareEnv{WorkingDir: dir}
 	got := query(t, env, `{"verb":"semantic","symbol":"anything"}`)
 	if !got.IsError || !strings.Contains(got.Text, "embed role") {
 		t.Fatalf("missing embedder must refuse with the reason: %q", got.Text)

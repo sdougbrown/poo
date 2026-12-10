@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/lsp"
-	"github.com/sdougbrown/poo/lsp/manifest"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/lsp"
+	"github.com/sdougbrown/poo/ext/lsp/manifest"
+	"github.com/sdougbrown/poo/safety/exec"
 	codegraph "github.com/sdougbrown/poo/tool/codegraph"
 )
 
@@ -23,7 +23,7 @@ import (
 func buildFixture(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "lsp-fixture")
-	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "..", "lsp", "testdata", "server"))
+	cmd := osexec.Command("go", "build", "-o", binary, filepath.Join("..", "..", "ext", "lsp", "testdata", "server"))
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the fixture: %v\n%s", err, out)
@@ -81,14 +81,14 @@ func newStoppedLocator(t *testing.T, set *manifest.Set) *lsp.Locator {
 
 // call runs one codegraph call through the tool the way the session
 // would: the tool's own Prepare, then Call with the working dir.
-func call(t *testing.T, tool *codegraph.Tool, dir, args string) poo.ToolResult {
+func call(t *testing.T, tool *codegraph.Tool, dir, args string) core.ToolResult {
 	t.Helper()
-	env := poo.PrepareEnv{WorkingDir: dir}
+	env := core.PrepareEnv{WorkingDir: dir}
 	p, err := tool.Prepare([]byte(args), env)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	result, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	result, err := tool.Call(context.Background(), p, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}
@@ -449,7 +449,7 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 	tool := codegraph.New().WithLocator(newStoppedLocator(t, set))
 
 	t.Run("restrictReadDropsOutsideRootRows", func(t *testing.T) {
-		env := poo.PrepareEnv{WorkingDir: dir, RestrictRead: true}
+		env := core.PrepareEnv{WorkingDir: dir, RestrictRead: true}
 		result := callEnv(t, tool, env, `{"verb":"defs","symbol":"run"}`)
 		if strings.Contains(result.Text, "outside/leak.py") {
 			t.Fatalf("a server row outside the read roots leaked: %s", result.Text)
@@ -466,7 +466,7 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 		// The server answered for a file a protected glob covers: the
 		// row must not reach the answer.
 		protected := filepath.Join(dir, "pkg")
-		env := poo.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{protected}}
+		env := core.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{protected}}
 		result := callEnv(t, tool, env, `{"verb":"defs","symbol":"run"}`)
 		if strings.Contains(result.Text, "pkg/app.py") {
 			t.Fatalf("a protected path's server row leaked: %s", result.Text)
@@ -476,13 +476,13 @@ func TestToolLSPRowsRespectReadGates(t *testing.T) {
 
 // callEnv runs one codegraph call with a fully-specified environment,
 // for the tests that exercise the read gates.
-func callEnv(t *testing.T, tool *codegraph.Tool, env poo.PrepareEnv, args string) poo.ToolResult {
+func callEnv(t *testing.T, tool *codegraph.Tool, env core.PrepareEnv, args string) core.ToolResult {
 	t.Helper()
 	p, err := tool.Prepare([]byte(args), env)
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	result, err := tool.Call(context.Background(), p, poo.ToolEnv{PrepareEnv: env})
+	result, err := tool.Call(context.Background(), p, core.ToolEnv{PrepareEnv: env})
 	if err != nil {
 		t.Fatalf("Call: %v", err)
 	}

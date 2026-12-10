@@ -17,9 +17,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Tool is the patch tool.
@@ -35,8 +35,8 @@ var failCommitAfter int
 func New() *Tool { return &Tool{} }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "patch",
 		Description: "Apply a multi-file patch: insertions, updates and deletions across files, written as one all-or-nothing change.",
 		Schema: json.RawMessage(`{
@@ -46,7 +46,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["patch"]
 ,"additionalProperties":false}`),
-		Class: poo.ClassSideEffecting,
+		Class: core.ClassSideEffecting,
 	}
 }
 
@@ -347,7 +347,7 @@ func splitLines(text string) []string {
 
 // Prepare decodes the arguments and parses the patch document. The
 // parse has no effect of its own: the apply refuses again per file.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	// Unknown top-level arguments are refused here, not left to the
 	// schema: a key the schema ignores cannot be allowed to sit beside
 	// the patch, because what the model writes beside it must not
@@ -355,38 +355,38 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	var keys map[string]json.RawMessage
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &keys); err != nil {
-			return nil, poo.InvalidArgsf("patch: %v", err)
+			return nil, core.InvalidArgsf("patch: %v", err)
 		}
 		for k := range keys {
 			if k != "patch" {
-				return nil, poo.InvalidArgsf("patch: unknown argument %q; the patch tool takes only the patch document", k)
+				return nil, core.InvalidArgsf("patch: unknown argument %q; the patch tool takes only the patch document", k)
 			}
 		}
 	}
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("patch: %v", err)
+			return nil, core.InvalidArgsf("patch: %v", err)
 		}
 	}
 	if strings.TrimSpace(a.Patch) == "" {
-		return nil, poo.InvalidArgsf("patch: the patch document must not be empty")
+		return nil, core.InvalidArgsf("patch: the patch document must not be empty")
 	}
 	sections, err := Parse(a.Patch)
 	if err != nil {
-		return nil, poo.InvalidArgsf("patch: %v", err)
+		return nil, core.InvalidArgsf("patch: %v", err)
 	}
 	for _, path := range pathsOf(sections) {
 		abs := protect.Resolve(fileio.Resolve(path, env.WorkingDir))
 		if env.RestrictPatch && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
-			return nil, poo.InvalidArgsf("patch: path is outside the working directory: %s", path)
+			return nil, core.InvalidArgsf("patch: path is outside the working directory: %s", path)
 		}
 		protected, err := protect.Guarded(env.ProtectedPaths, abs)
 		if err != nil {
-			return nil, poo.InvalidArgsf("patch: %v", err)
+			return nil, core.InvalidArgsf("patch: %v", err)
 		}
 		if protected {
-			return nil, poo.InvalidArgsf("patch: path is protected by configuration: %s", path)
+			return nil, core.InvalidArgsf("patch: path is protected by configuration: %s", path)
 		}
 	}
 	return &prepared{patch: a.Patch, sections: sections, workingDir: env.WorkingDir}, nil
@@ -432,13 +432,13 @@ type pending struct {
 // Call applies the patch: every section is matched against the files
 // on disk first, and every file is written only after all of them
 // matched. A failure anywhere leaves every file untouched.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 	}
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("patch: prepared value is not a patch call")
+		return core.ToolResult{}, errors.New("patch: prepared value is not a patch call")
 	}
 
 	// The reservations are taken for every path before any content is
@@ -460,7 +460,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				for _, r := range reservations {
 					r.release()
 				}
-				return poo.ToolResult{
+				return core.ToolResult{
 					Text:       fmt.Sprintf("patch: another write is in progress for %s; re-read the file before retrying", name),
 					Structured: json.RawMessage(`{"code":"edit_conflict"}`),
 					IsError:    true,
@@ -487,7 +487,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		case "add":
 			_, _, exists, err := read(abs)
 			if err != nil {
-				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
 			if exists {
 				return refusal(p, i, fmt.Sprintf("%s already exists", s.path))
@@ -496,13 +496,13 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			// the common case: the parent is made before staging, the
 			// same behavior the write tool has.
 			if err := os.MkdirAll(filepath.Dir(abs), fileio.DirMode); err != nil {
-				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
 			writes = append(writes, staged{abs: abs, path: s.path, content: joinLines(s.added, false, true), mode: 0o644, add: true})
 		case "delete":
 			_, mode, exists, err := read(abs)
 			if err != nil {
-				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
 			if !exists {
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
@@ -511,7 +511,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		case "update":
 			content, mode, exists, err := read(abs)
 			if err != nil {
-				return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+				return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 			}
 			if !exists {
 				return refusal(p, i, fmt.Sprintf("%s does not exist", s.path))
@@ -543,13 +543,13 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 				moveAbs := protect.Resolve(fileio.Resolve(s.moveTo, env.WorkingDir))
 				_, _, destExists, err := read(moveAbs)
 				if err != nil {
-					return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
 				if destExists {
 					return refusal(p, i, fmt.Sprintf("the move destination %s exists; a move cannot overwrite a file no hunk matched", s.moveTo))
 				}
 				if err := os.MkdirAll(filepath.Dir(moveAbs), fileio.DirMode); err != nil {
-					return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+					return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 				}
 				writes = append(writes, staged{abs: moveAbs, path: s.moveTo, content: joinLines(lines, crlf[s.path], trailingNewline[s.path]), mode: mode, add: true})
 				writes = append(writes, staged{abs: abs, path: s.path, mode: mode, delete: true, original: content, existed: true})
@@ -575,7 +575,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			for _, p := range stagedWrites {
 				fileio.CloseStage(p.file)
 			}
-			return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
 		stagedWrites = append(stagedWrites, pending{file: st, src: w})
 	}
@@ -603,7 +603,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if failures > 0 {
 				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
 			}
-			return poo.ToolResult{Text: msg, IsError: true}, nil
+			return core.ToolResult{Text: msg, IsError: true}, nil
 		}
 		if err := fileio.CommitStage(p.file); err != nil {
 			for _, other := range stagedWrites[i+1:] {
@@ -614,7 +614,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 			if failures > 0 {
 				msg += fmt.Sprintf("; %d restore(s) failed: the patch cannot promise past a broken disk", failures)
 			}
-			return poo.ToolResult{Text: msg, IsError: true}, nil
+			return core.ToolResult{Text: msg, IsError: true}, nil
 		}
 		committed++
 	}
@@ -622,17 +622,17 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// renames that replace it have landed.
 	for _, d := range deletes {
 		if err := fileio.Delete(d); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("patch: %v", err), IsError: true}, nil
 		}
 	}
-	return poo.ToolResult{Text: fmt.Sprintf("applied patch: %s", p.Summary())}, nil
+	return core.ToolResult{Text: fmt.Sprintf("applied patch: %s", p.Summary())}, nil
 }
 
 // refusal builds the batch's all-or-nothing failure: the hunk that
 // failed, what the file holds instead, and the promise the other files
 // are untouched.
-func refusal(p *prepared, i int, why string) (poo.ToolResult, error) {
-	return poo.ToolResult{
+func refusal(p *prepared, i int, why string) (core.ToolResult, error) {
+	return core.ToolResult{
 		Text:    fmt.Sprintf("patch: section %d (%s) failed: %s; no file was changed", i+1, p.sections[i].path, why),
 		IsError: true,
 	}, nil

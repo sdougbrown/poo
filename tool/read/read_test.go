@@ -9,23 +9,23 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/read"
 )
 
 // call runs a read through the tool and returns the result.
-func call(t *testing.T, tool *read.Tool, args map[string]any, dir string) poo.ToolResult {
+func call(t *testing.T, tool *read.Tool, args map[string]any, dir string) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -183,7 +183,7 @@ func TestPrepareRejectsBadArguments(t *testing.T) {
 		`{"path":"a.txt","limit":-1}`,
 		`not json`,
 	} {
-		if _, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{}); err == nil {
+		if _, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{}); err == nil {
 			t.Errorf("Prepare accepted %s", raw)
 		}
 	}
@@ -241,12 +241,12 @@ func TestACancelledReadIsAnErrorBeforeItScans(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	prepared, err := read.New().Prepare(json.RawMessage(raw), poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := read.New().Prepare(json.RawMessage(raw), core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := read.New().Call(ctx, prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res, err := read.New().Call(ctx, prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 		Env:        os.Environ(),
 	})
 	if err != nil {
@@ -264,31 +264,31 @@ func TestTheOutputCapChain(t *testing.T) {
 	cases := []struct {
 		name       string
 		tool       read.Tool
-		settings   poo.ToolSettings
+		settings   core.ToolSettings
 		wantCapped bool
 	}{
 		{
 			name:       "the tool's cap, with the settings empty",
 			tool:       read.Tool{OutputCap: 40},
-			settings:   poo.ToolSettings{},
+			settings:   core.ToolSettings{},
 			wantCapped: true,
 		},
 		{
 			name:       "the settings fill what the tool leaves unset",
 			tool:       read.Tool{},
-			settings:   poo.ToolSettings{ReadOutputCapChars: 40},
+			settings:   core.ToolSettings{ReadOutputCapChars: 40},
 			wantCapped: true,
 		},
 		{
 			name:       "a set tool cap wins over the settings",
 			tool:       read.Tool{OutputCap: 40},
-			settings:   poo.ToolSettings{ReadOutputCapChars: 400},
+			settings:   core.ToolSettings{ReadOutputCapChars: 400},
 			wantCapped: true,
 		},
 		{
 			name:       "neither, so the default holds",
 			tool:       read.Tool{},
-			settings:   poo.ToolSettings{},
+			settings:   core.ToolSettings{},
 			wantCapped: false,
 		},
 	}
@@ -301,12 +301,12 @@ func TestTheOutputCapChain(t *testing.T) {
 			if err != nil {
 				t.Fatalf("marshalling args: %v", err)
 			}
-			prepared, err := c.tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{WorkingDir: dir})
+			prepared, err := c.tool.Prepare(json.RawMessage(raw), core.PrepareEnv{WorkingDir: dir})
 			if err != nil {
 				t.Fatalf("preparing: %v", err)
 			}
-			res, err := c.tool.Call(context.Background(), prepared, poo.ToolEnv{
-				PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+			res, err := c.tool.Call(context.Background(), prepared, core.ToolEnv{
+				PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 				Settings:   c.settings,
 			})
 			if err != nil {

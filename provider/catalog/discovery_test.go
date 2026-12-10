@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -151,16 +151,16 @@ func TestTheProbeReadsTheLimitsAndCapabilitiesAGatewayReports(t *testing.T) {
 	if glm.ContextLimit != 1000000 || glm.MaxOutput != 131072 {
 		t.Errorf("the limits are %d/%d, want the reported 1000000/131072", glm.ContextLimit, glm.MaxOutput)
 	}
-	if glm.Tools.Mode != poo.ToolsNative {
+	if glm.Tools.Mode != core.ToolsNative {
 		t.Errorf("the tools mode is %q, want native", glm.Tools.Mode)
 	}
-	if glm.Reasoning.Mode != poo.ReasoningEffort {
+	if glm.Reasoning.Mode != core.ReasoningEffort {
 		t.Errorf("the reasoning mode is %q, want effort", glm.Reasoning.Mode)
 	}
 	if strings.Join(glm.ReasoningLevels, ",") != "low,high,max" {
 		t.Errorf("the reasoning levels are %v, want the reported ones", glm.ReasoningLevels)
 	}
-	for _, modality := range []poo.Modality{poo.ModalityText, poo.ModalityImage, poo.ModalityAudio} {
+	for _, modality := range []core.Modality{core.ModalityText, core.ModalityImage, core.ModalityAudio} {
 		if !glm.Reads(modality) {
 			t.Errorf("the inputs are %v, want %v among them", glm.Inputs, modality)
 		}
@@ -180,7 +180,7 @@ func TestTheProbeReadsTheLimitsAndCapabilitiesAGatewayReports(t *testing.T) {
 	if plain.ContextLimit != 0 || plain.MaxOutput != 0 {
 		t.Errorf("the limits are %d/%d, want none reported", plain.ContextLimit, plain.MaxOutput)
 	}
-	if plain.Tools.Mode != poo.ToolsNone {
+	if plain.Tools.Mode != core.ToolsNone {
 		t.Errorf("the tools mode is %q, want none", plain.Tools.Mode)
 	}
 	if plain.Reasoning.Mode != "" {
@@ -211,7 +211,7 @@ func TestTheProbeReadsTheLimitsAndCapabilitiesAGatewayReports(t *testing.T) {
 	if strings.Join(stored.ReasoningLevels, ",") != "low,high,max" {
 		t.Errorf("the cached reasoning levels are %v, want the reported ones", stored.ReasoningLevels)
 	}
-	if !stored.Reads(poo.ModalityImage) {
+	if !stored.Reads(core.ModalityImage) {
 		t.Errorf("the cached inputs are %v, want the image the list reported", stored.Inputs)
 	}
 }
@@ -506,14 +506,14 @@ func TestAnUnknownListedLimitLeavesTheContextToLlamaCPP(t *testing.T) {
 // on an endpoint that declares none keeps the chat-completions default.
 func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	server := vllmServer(t, "glm-5.3", 32768)
-	settings := func(api poo.API) catalog.Settings {
+	settings := func(api core.API) catalog.Settings {
 		return catalog.Settings{
 			Endpoints: map[string]catalog.EndpointSettings{
 				"gateway": {Endpoint: server.URL + "/v1", API: api},
 			},
 		}
 	}
-	declared := catalog.New(catalog.Options{Settings: settings(poo.APIAnthropicMessages), StateDir: t.TempDir()})
+	declared := catalog.New(catalog.Options{Settings: settings(core.APIAnthropicMessages), StateDir: t.TempDir()})
 	if err := declared.Refresh(context.Background()); err != nil {
 		t.Fatalf("the refresh: %v", err)
 	}
@@ -521,7 +521,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if model.API != poo.APIAnthropicMessages {
+	if model.API != core.APIAnthropicMessages {
 		t.Errorf("the API is %q, want the endpoint's", model.API)
 	}
 	// The Messages API reads the effort in its output config, and the
@@ -529,8 +529,8 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	// reasoning_effort is the other wire's spelling, which is what the
 	// glm family rule names when no record chose the path. The merge
 	// spells it the endpoint's way.
-	if model.Reasoning.Param != poo.ReasoningPathMessagesEffort {
-		t.Errorf("the reasoning param is %q, want the Messages API's %s", model.Reasoning.Param, poo.ReasoningPathMessagesEffort)
+	if model.Reasoning.Param != core.ReasoningPathMessagesEffort {
+		t.Errorf("the reasoning param is %q, want the Messages API's %s", model.Reasoning.Param, core.ReasoningPathMessagesEffort)
 	}
 
 	plain := catalog.New(catalog.Options{Settings: settings(""), StateDir: t.TempDir()})
@@ -541,7 +541,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if model.API != poo.APIChatCompletions {
+	if model.API != core.APIChatCompletions {
 		t.Errorf("the API is %q, want the chat-completions default", model.API)
 	}
 
@@ -550,10 +550,10 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	// models no layer named.
 	named := catalog.Settings{
 		Endpoints: map[string]catalog.EndpointSettings{
-			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+			"gateway": {Endpoint: server.URL + "/v1", API: core.APIAnthropicMessages},
 		},
 		Models: map[string]catalog.ModelSettings{
-			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", API: poo.APIChatCompletions},
+			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", API: core.APIChatCompletions},
 		},
 	}
 	overridden := catalog.New(catalog.Options{Settings: named, StateDir: t.TempDir()})
@@ -564,7 +564,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if named2.API != poo.APIChatCompletions {
+	if named2.API != core.APIChatCompletions {
 		t.Errorf("the API is %q, want the model's own word", named2.API)
 	}
 
@@ -575,7 +575,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	// spelling — the remap translates, it does not re-source.
 	reported := catalog.Settings{
 		Endpoints: map[string]catalog.EndpointSettings{
-			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+			"gateway": {Endpoint: server.URL + "/v1", API: core.APIAnthropicMessages},
 		},
 		Models: map[string]catalog.ModelSettings{
 			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", ReasoningLevels: []string{"low", "high", "max"}},
@@ -589,7 +589,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if discoveredModel.Reasoning.Mode != poo.ReasoningEffort || discoveredModel.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+	if discoveredModel.Reasoning.Mode != core.ReasoningEffort || discoveredModel.Reasoning.Param != core.ReasoningPathMessagesEffort {
 		t.Errorf("the discovered model's reasoning is %+v, want effort at the Messages spelling", discoveredModel.Reasoning)
 	}
 	if discoveredModel.Source["reasoning.param"] != catalog.LayerCurated {
@@ -615,7 +615,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	t.Cleanup(reporting.Close)
 	listed := catalog.New(catalog.Options{Settings: catalog.Settings{
 		Endpoints: map[string]catalog.EndpointSettings{
-			"gateway": {Endpoint: reporting.URL + "/v1", API: poo.APIAnthropicMessages},
+			"gateway": {Endpoint: reporting.URL + "/v1", API: core.APIAnthropicMessages},
 		},
 	}, StateDir: t.TempDir()})
 	if err := listed.Refresh(context.Background()); err != nil {
@@ -625,7 +625,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if listedModel.Reasoning.Mode != poo.ReasoningEffort || listedModel.Reasoning.Param != poo.ReasoningPathMessagesEffort {
+	if listedModel.Reasoning.Mode != core.ReasoningEffort || listedModel.Reasoning.Param != core.ReasoningPathMessagesEffort {
 		t.Errorf("the listed model's reasoning is %+v, want effort at the Messages spelling", listedModel.Reasoning)
 	}
 	if listedModel.Source["reasoning.param"] != catalog.LayerDiscovery {
@@ -642,12 +642,12 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	// default.
 	written := catalog.Settings{
 		Endpoints: map[string]catalog.EndpointSettings{
-			"gateway": {Endpoint: server.URL + "/v1", API: poo.APIAnthropicMessages},
+			"gateway": {Endpoint: server.URL + "/v1", API: core.APIAnthropicMessages},
 		},
 		Models: map[string]catalog.ModelSettings{
-			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", Reasoning: &poo.ReasoningControl{
-				Mode:  poo.ReasoningEffort,
-				Param: poo.ReasoningPathEffort,
+			"gateway/glm-5.3": {Endpoint: "gateway", ModelID: "glm-5.3", Reasoning: &core.ReasoningControl{
+				Mode:  core.ReasoningEffort,
+				Param: core.ReasoningPathEffort,
 			}},
 		},
 	}
@@ -659,7 +659,7 @@ func TestADiscoveredModelSpeaksItsEndpointsAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if spelledModel.Reasoning.Param != poo.ReasoningPathEffort {
+	if spelledModel.Reasoning.Param != core.ReasoningPathEffort {
 		t.Errorf("the reasoning param is %q, want the model file's own reasoning_effort", spelledModel.Reasoning.Param)
 	}
 	if spelledModel.Source["reasoning.param"] != catalog.LayerSettings {
@@ -820,17 +820,17 @@ func TestTheOllamaProbeReadsTheThinkingCapability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if info.Reasoning.Mode != poo.ReasoningEffort {
+	if info.Reasoning.Mode != core.ReasoningEffort {
 		t.Errorf("the reasoning control is %q, want effort", info.Reasoning.Mode)
 	}
-	if info.Reasoning.Param != poo.ReasoningPathEffort {
-		t.Errorf("the reasoning parameter is %q, want %q", info.Reasoning.Param, poo.ReasoningPathEffort)
+	if info.Reasoning.Param != core.ReasoningPathEffort {
+		t.Errorf("the reasoning parameter is %q, want %q", info.Reasoning.Param, core.ReasoningPathEffort)
 	}
 	want := []string{"none", "low", "medium", "high"}
 	if !slices.Equal(info.ReasoningLevels, want) {
 		t.Errorf("the reasoning levels are %v, want %v", info.ReasoningLevels, want)
 	}
-	if info.Tools.Mode != poo.ToolsNative {
+	if info.Tools.Mode != core.ToolsNative {
 		t.Errorf("the tools mode is %q, want native", info.Tools.Mode)
 	}
 }
@@ -891,7 +891,7 @@ func TestTheTemplateControlsTheThinkingOverTheCapability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if info.Reasoning.Mode != poo.ReasoningToggle {
+	if info.Reasoning.Mode != core.ReasoningToggle {
 		t.Errorf("the reasoning control is %q, want the template's toggle", info.Reasoning.Mode)
 	}
 }
@@ -1479,7 +1479,7 @@ func TestTheShowProbeReadsEveryModelTheListServes(t *testing.T) {
 			t.Errorf("%s has the context limit %d, want the 65536 its own report names",
 				id, info.ContextLimit)
 		}
-		if info.Tools.Mode != poo.ToolsNative {
+		if info.Tools.Mode != core.ToolsNative {
 			t.Errorf("%s has the tools mode %q, want native", id, info.Tools.Mode)
 		}
 	}
@@ -1562,7 +1562,7 @@ func TestAShowThatFailsForOneModelKeepsTheRest(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the model %q the list named did not resolve: %v", name, err)
 		}
-		if info.Tools.Mode != poo.ToolsNative {
+		if info.Tools.Mode != core.ToolsNative {
 			t.Errorf("%s has the tools mode %q, want native", name, info.Tools.Mode)
 		}
 	}
@@ -1806,13 +1806,13 @@ func TestTheProbeReadsTheShapeTheOfficialDeepseekListReports(t *testing.T) {
 	if flash.ContextLimit != 1048576 || flash.MaxOutput != 393216 {
 		t.Errorf("the limits are %d/%d, want the reported 1048576/393216", flash.ContextLimit, flash.MaxOutput)
 	}
-	if flash.Reasoning.Mode != poo.ReasoningEffort {
+	if flash.Reasoning.Mode != core.ReasoningEffort {
 		t.Errorf("the reasoning mode is %q, want effort", flash.Reasoning.Mode)
 	}
 	if strings.Join(flash.ReasoningLevels, ",") != "low,high,max" {
 		t.Errorf("the reasoning levels are %v, want low,high,max", flash.ReasoningLevels)
 	}
-	if !flash.Reads(poo.ModalityText) || !flash.Reads(poo.ModalityImage) {
+	if !flash.Reads(core.ModalityText) || !flash.Reads(core.ModalityImage) {
 		t.Errorf("the inputs are %v, want text and image among them", flash.Inputs)
 	}
 
@@ -1906,10 +1906,10 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 	if flagship.ContextLimit != 1000000 || flagship.MaxOutput != 128000 {
 		t.Errorf("the limits are %d/%d, want the reported 1000000/128000", flagship.ContextLimit, flagship.MaxOutput)
 	}
-	if flagship.Reasoning.Mode != poo.ReasoningEffort || !slices.Equal(flagship.ReasoningLevels, []string{"low", "high", "max"}) {
+	if flagship.Reasoning.Mode != core.ReasoningEffort || !slices.Equal(flagship.ReasoningLevels, []string{"low", "high", "max"}) {
 		t.Errorf("the reasoning is %+v at %v, want the effort parameter at low, high and max", flagship.Reasoning, flagship.ReasoningLevels)
 	}
-	if flagship.Tools.Mode != poo.ToolsNative {
+	if flagship.Tools.Mode != core.ToolsNative {
 		t.Errorf("the tools mode is %q, want native", flagship.Tools.Mode)
 	}
 
@@ -1920,10 +1920,10 @@ func TestTheProbeReadsAVersionedBaseAndTheGLMFamilyRule(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if !future.HasOp(poo.OpChat) {
+	if !future.HasOp(core.OpChat) {
 		t.Errorf("the model serves %v, want the chat op", future.Ops)
 	}
-	if future.Reasoning.Mode != poo.ReasoningEffort || !slices.Equal(future.ReasoningLevels, []string{"low", "high", "max"}) {
+	if future.Reasoning.Mode != core.ReasoningEffort || !slices.Equal(future.ReasoningLevels, []string{"low", "high", "max"}) {
 		t.Errorf("the reasoning is %+v at %v, want the family's effort levels", future.Reasoning, future.ReasoningLevels)
 	}
 	if future.Source["reasoning.mode"] != catalog.LayerCurated {

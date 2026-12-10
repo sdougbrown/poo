@@ -5,7 +5,7 @@ description: Configure permission rules, asker chains, doom-loop detection, prot
 
 # Permissions & Safety
 
-Every tool call passes through the permission policy (`poo/perm`) before it executes, except the read-only probes a hook runs (see [Hook Probes](#hook-probes)). The policy runs as the first before-tool hook and resolves each call to either **allow** or **deny**. Calls configured to **ask** block on the asker chain until an asker answers or the chain falls back.
+Every tool call passes through the permission policy (`poo/safety/perm`) before it executes, except the read-only probes a hook runs (see [Hook Probes](#hook-probes)). The policy runs as the first before-tool hook and resolves each call to either **allow** or **deny**. Calls configured to **ask** block on the asker chain until an asker answers or the chain falls back.
 
 ## Evaluation Order
 

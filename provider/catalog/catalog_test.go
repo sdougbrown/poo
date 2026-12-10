@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -40,16 +40,16 @@ func TestTheCuratedLayerDescribesTheLocalModel(t *testing.T) {
 	if info.ContextLimit != 262144 {
 		t.Errorf("the context limit is %d, want 262144", info.ContextLimit)
 	}
-	if info.Tools.Mode != poo.ToolsAuto {
+	if info.Tools.Mode != core.ToolsAuto {
 		t.Errorf("the tools mode is %q, want auto", info.Tools.Mode)
 	}
-	if info.Reasoning.Mode != poo.ReasoningToggle {
+	if info.Reasoning.Mode != core.ReasoningToggle {
 		t.Errorf("the reasoning control is %q, want toggle", info.Reasoning.Mode)
 	}
-	if info.Reasoning.Param != poo.ReasoningPathToggle {
-		t.Errorf("the reasoning parameter is %q, want %q", info.Reasoning.Param, poo.ReasoningPathToggle)
+	if info.Reasoning.Param != core.ReasoningPathToggle {
+		t.Errorf("the reasoning parameter is %q, want %q", info.Reasoning.Param, core.ReasoningPathToggle)
 	}
-	if !info.HasOp(poo.OpChat) || !info.HasOp(poo.OpSystemOne) {
+	if !info.HasOp(core.OpChat) || !info.HasOp(core.OpSystemOne) {
 		t.Errorf("the operations are %v, want chat and systemone", info.Ops)
 	}
 	if info.Endpoint != "http://localhost:4000/v1" {
@@ -116,7 +116,7 @@ func TestTheSamplingOverrideReachesTheModel(t *testing.T) {
 	settings := localSettings()
 	temperature := 0.2
 	model := settings.Models["gemma4"]
-	model.Sampling = poo.Sampling{Temperature: &temperature}
+	model.Sampling = core.Sampling{Temperature: &temperature}
 	settings.Models["gemma4"] = model
 	c := catalog.New(catalog.Options{Settings: settings})
 	info, err := c.Resolve("gemma4")
@@ -228,7 +228,7 @@ func TestARoleNeedsTheOperation(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Ops:      []poo.Op{poo.OpChat},
+		Ops:      []core.Op{core.OpChat},
 	}
 	settings.Roles = map[string]string{"chat": "gemma4", "decider": "gemma4"}
 	c := catalog.New(catalog.Options{Settings: settings})
@@ -243,7 +243,7 @@ func TestARoleNeedsTheOperation(t *testing.T) {
 	if opErr.Role != catalog.RoleDecider {
 		t.Errorf("the error names the %q role, want decider", opErr.Role)
 	}
-	if len(opErr.Ops) != 2 || opErr.Ops[0] != poo.OpSystemOne || opErr.Ops[1] != poo.OpDecisions {
+	if len(opErr.Ops) != 2 || opErr.Ops[0] != core.OpSystemOne || opErr.Ops[1] != core.OpDecisions {
 		t.Errorf("the error names the operations %v, want systemone and decisions", opErr.Ops)
 	}
 }
@@ -255,7 +255,7 @@ func TestTheCompactionRoleNeedsTheChatOperation(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Ops:      []poo.Op{poo.OpSystemOne},
+		Ops:      []core.Op{core.OpSystemOne},
 	}
 	settings.Roles = map[string]string{"compaction": "gemma4"}
 	c := catalog.New(catalog.Options{Settings: settings})
@@ -267,7 +267,7 @@ func TestTheCompactionRoleNeedsTheChatOperation(t *testing.T) {
 	if op.Role != catalog.RoleCompaction {
 		t.Errorf("the error names the %q role, want compaction", op.Role)
 	}
-	if len(op.Ops) != 1 || op.Ops[0] != poo.OpChat {
+	if len(op.Ops) != 1 || op.Ops[0] != core.OpChat {
 		t.Errorf("the error names the operations %v, want chat", op.Ops)
 	}
 }
@@ -277,7 +277,7 @@ func TestTheChatRoleNeedsTheChatOperation(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Ops:      []poo.Op{poo.OpSystemOne},
+		Ops:      []core.Op{core.OpSystemOne},
 	}
 	settings.Roles = map[string]string{"chat": "gemma4"}
 	c := catalog.New(catalog.Options{Settings: settings})
@@ -286,7 +286,7 @@ func TestTheChatRoleNeedsTheChatOperation(t *testing.T) {
 	if !errors.As(err, &opErr) {
 		t.Fatalf("the error is %v, want an operation error", err)
 	}
-	if len(opErr.Ops) != 1 || opErr.Ops[0] != poo.OpChat {
+	if len(opErr.Ops) != 1 || opErr.Ops[0] != core.OpChat {
 		t.Errorf("the error names the operations %v, want chat", opErr.Ops)
 	}
 }
@@ -368,8 +368,8 @@ func TestTheReasoningSettingReachesTheRequest(t *testing.T) {
 	if len(fields) != 1 {
 		t.Fatalf("the fields are %v, want one", fields)
 	}
-	if fields[0].Path != poo.ReasoningPathToggle {
-		t.Errorf("the field is %q, want %q", fields[0].Path, poo.ReasoningPathToggle)
+	if fields[0].Path != core.ReasoningPathToggle {
+		t.Errorf("the field is %q, want %q", fields[0].Path, core.ReasoningPathToggle)
 	}
 	if fields[0].Value != true {
 		t.Errorf("the value is %v, want true", fields[0].Value)
@@ -382,13 +382,13 @@ func TestTheReasoningSettingOfAModelThatCannotDoIt(t *testing.T) {
 	settings.Models["plain"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "plain",
-		Reasoning: &poo.ReasoningControl{
-			Mode: poo.ReasoningNone,
+		Reasoning: &core.ReasoningControl{
+			Mode: core.ReasoningNone,
 		},
 	}
 	c := catalog.New(catalog.Options{Settings: settings})
 	_, err := c.ReasoningFields("plain")
-	var cfg *poo.ConfigError
+	var cfg *core.ConfigError
 	if !errors.As(err, &cfg) {
 		t.Fatalf("the error is %v, want a config error", err)
 	}
@@ -569,7 +569,7 @@ func TestAModelNoFamilyKnowsServesChat(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the chat model: %v", err)
 	}
-	if len(info.Ops) != 1 || info.Ops[0] != poo.OpChat {
+	if len(info.Ops) != 1 || info.Ops[0] != core.OpChat {
 		t.Errorf("the model serves %v, want the chat op", info.Ops)
 	}
 }
@@ -589,7 +589,7 @@ func TestAFamilyModelKeepsItsOps(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the model: %v", err)
 	}
-	if !info.HasOp(poo.OpChat) || !info.HasOp(poo.OpSystemOne) {
+	if !info.HasOp(core.OpChat) || !info.HasOp(core.OpSystemOne) {
 		t.Errorf("the model serves %v, want the family's chat and systemone", info.Ops)
 	}
 }
@@ -766,7 +766,7 @@ func TestARoleNeedsTheModelToServeIt(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Ops:      []poo.Op{poo.OpSystemOne},
+		Ops:      []core.Op{core.OpSystemOne},
 	}
 	settings.Roles = map[string]string{"chat": "gemma4"}
 	c := catalog.New(catalog.Options{Settings: settings})
@@ -775,7 +775,7 @@ func TestARoleNeedsTheModelToServeIt(t *testing.T) {
 	if !errors.As(err, &op) {
 		t.Fatalf("the role is %v, want an OpError", err)
 	}
-	if len(op.Ops) != 1 || op.Ops[0] != poo.OpChat {
+	if len(op.Ops) != 1 || op.Ops[0] != core.OpChat {
 		t.Errorf("the operations are %v, want chat", op.Ops)
 	}
 }
@@ -787,12 +787,12 @@ func TestARoleNeedsTheModelToServeIt(t *testing.T) {
 func TestADeciderServesTheRoleWithEitherOperation(t *testing.T) {
 	for _, c := range []struct {
 		name string
-		ops  []poo.Op
+		ops  []core.Op
 		want bool
 	}{
-		{name: "systemone", ops: []poo.Op{poo.OpSystemOne}, want: true},
-		{name: "decisions through chat", ops: []poo.Op{poo.OpDecisions}, want: true},
-		{name: "chat alone", ops: []poo.Op{poo.OpChat}, want: false},
+		{name: "systemone", ops: []core.Op{core.OpSystemOne}, want: true},
+		{name: "decisions through chat", ops: []core.Op{core.OpDecisions}, want: true},
+		{name: "chat alone", ops: []core.Op{core.OpChat}, want: false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			settings := localSettings()
@@ -819,7 +819,7 @@ func TestTheModelRetryOverrideReachesTheModelInfo(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Retry:    &poo.Retry{Attempts: 5, NetworkAttempts: 9},
+		Retry:    &core.Retry{Attempts: 5, NetworkAttempts: 9},
 	}
 	c := catalog.New(catalog.Options{Settings: settings})
 	info, err := c.Resolve("gemma4")
@@ -854,7 +854,7 @@ func TestTheRetryLayersMergeFieldByField(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Retry:    &poo.Retry{Attempts: 5},
+		Retry:    &core.Retry{Attempts: 5},
 	}
 	c := catalog.New(catalog.Options{
 		Settings: settings,
@@ -863,7 +863,7 @@ func TestTheRetryLayersMergeFieldByField(t *testing.T) {
 				"gemma4": {
 					Endpoint: "grace",
 					ModelID:  "gemma4",
-					Retry:    &poo.Retry{NetworkAttempts: 9},
+					Retry:    &core.Retry{NetworkAttempts: 9},
 				},
 			},
 		},
@@ -888,7 +888,7 @@ func TestTheExplainNamesTheBackoffOverride(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Retry:    &poo.Retry{Attempts: 3, BackoffMS: []int{500, 1000}},
+		Retry:    &core.Retry{Attempts: 3, BackoffMS: []int{500, 1000}},
 	}
 	c := catalog.New(catalog.Options{Settings: settings})
 	info, explanations, err := c.Explain("gemma4")
@@ -918,7 +918,7 @@ func TestTheRetryAttributionIsPerField(t *testing.T) {
 	settings.Models["gemma4"] = catalog.ModelSettings{
 		Endpoint: "grace",
 		ModelID:  "gemma4",
-		Retry:    &poo.Retry{NetworkAttempts: 9},
+		Retry:    &core.Retry{NetworkAttempts: 9},
 	}
 	c := catalog.New(catalog.Options{
 		Settings: settings,
@@ -927,7 +927,7 @@ func TestTheRetryAttributionIsPerField(t *testing.T) {
 				"gemma4": {
 					Endpoint: "grace",
 					ModelID:  "gemma4",
-					Retry:    &poo.Retry{Attempts: 5},
+					Retry:    &core.Retry{Attempts: 5},
 				},
 			},
 		},

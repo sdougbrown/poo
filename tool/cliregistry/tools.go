@@ -7,9 +7,9 @@ import (
 
 	registry "github.com/sdougbrown/cli-registry"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/jsonutil"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // Tools returns one tool per catalog entry, in name order.
@@ -21,12 +21,12 @@ import (
 // catalog and executor, so an entry offered this way runs exactly where and
 // how the call over the catalog runs it, and reaches exactly the entries the
 // call can reach.
-func (t *CallTool) Tools() []poo.Tool {
+func (t *CallTool) Tools() []core.Tool {
 	entries := t.catalog.Entries()
 	if len(entries) == 0 {
 		return nil
 	}
-	tools := make([]poo.Tool, 0, len(entries))
+	tools := make([]core.Tool, 0, len(entries))
 	for _, entry := range entries {
 		tools = append(tools, &entryTool{catalog: t.catalog, entry: entry, executor: t.executor})
 	}
@@ -57,13 +57,13 @@ type entryTool struct {
 func (*entryTool) CanBackgroundRunningCall() bool { return true }
 
 // Spec describes the tool.
-func (t *entryTool) Spec() poo.ToolSpec {
+func (t *entryTool) Spec() core.ToolSpec {
 	schema := entrySchema(t.entry.Schema)
-	spec := poo.ToolSpec{
+	spec := core.ToolSpec{
 		Name:        t.entry.Name,
 		Description: t.entry.Description,
 		Schema:      schema,
-		Class:       poo.ClassSideEffecting,
+		Class:       core.ClassSideEffecting,
 		// A registered tool runs where bash runs, so it leaves the turn
 		// the same way: a background-capable entry turns a call asked for
 		// in the background into a job.
@@ -73,8 +73,8 @@ func (t *entryTool) Spec() poo.ToolSpec {
 	// background and refuses a tool whose schema already defines it. A
 	// manifest that declares the name keeps its own argument, and the entry
 	// runs in the turn rather than failing the session.
-	if poo.SchemaDefinesBackground(schema) {
-		spec.Background = poo.BackgroundNever
+	if core.SchemaDefinesBackground(schema) {
+		spec.Background = core.BackgroundNever
 	}
 	return spec
 }
@@ -83,14 +83,14 @@ func (t *entryTool) Spec() poo.ToolSpec {
 // vocabularies do not meet on a string cast: the library writes "never"
 // where poo keeps the zero value, so a tool that never leaves the turn must
 // not arrive as one that said nothing.
-func entryBackground(mode registry.Background) poo.Background {
+func entryBackground(mode registry.Background) core.Background {
 	switch mode {
 	case registry.BackgroundNever:
-		return poo.BackgroundNever
+		return core.BackgroundNever
 	case registry.BackgroundAlways:
-		return poo.BackgroundAlways
+		return core.BackgroundAlways
 	default:
-		return poo.BackgroundAllowed
+		return core.BackgroundAllowed
 	}
 }
 
@@ -100,9 +100,9 @@ func entryBackground(mode registry.Background) poo.Background {
 // a direct tool has no command to name. The plan is the command and nothing
 // else, and a value that does not fit the entry's schema is refused here,
 // before a process exists.
-func (t *entryTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *entryTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	if t.catalog == nil {
-		return nil, poo.InvalidArgsf("%s: no CLI registry is configured", t.entry.Name)
+		return nil, core.InvalidArgsf("%s: no CLI registry is configured", t.entry.Name)
 	}
 	args, err := entryArgs(t.entry.Name, raw)
 	if err != nil {
@@ -120,7 +120,7 @@ func (t *entryTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepar
 }
 
 // Call runs the planned command through the session's executor.
-func (t *entryTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *entryTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	return runCall(ctx, t.entry.Name, t.executor, in, env)
 }
 
@@ -137,10 +137,10 @@ func entryArgs(name string, raw json.RawMessage) (map[string]any, error) {
 		return args, nil
 	}
 	if string(trimmed) == "null" {
-		return nil, poo.InvalidArgsf("%s: the arguments must be an object, not null", name)
+		return nil, core.InvalidArgsf("%s: the arguments must be an object, not null", name)
 	}
 	if err := json.Unmarshal(trimmed, &args); err != nil {
-		return nil, poo.InvalidArgsf("%s: the arguments must be an object: %v", name, err)
+		return nil, core.InvalidArgsf("%s: the arguments must be an object: %v", name, err)
 	}
 	return args, nil
 }

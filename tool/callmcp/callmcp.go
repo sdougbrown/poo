@@ -38,13 +38,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/mcp"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/internal/jsonutil"
 	"github.com/sdougbrown/poo/internal/schematext"
-	"github.com/sdougbrown/poo/mcp"
-	"github.com/sdougbrown/poo/prompt"
 )
 
 // CallToolName is the name of the tool that calls an MCP tool.
@@ -87,7 +87,7 @@ type Tool struct {
 	search bool
 	// inputs are the modalities the session's model reads, for a caller that
 	// names no model of its own.
-	inputs map[poo.Modality]bool
+	inputs map[core.Modality]bool
 	// catalog is the servers' catalog section, compiled once when the tool is
 	// built. Its data closure reads the tool's fields at render time, so a
 	// compile here is the one the instance ever does.
@@ -191,8 +191,8 @@ func (t *Tool) WithSearch(search bool) *Tool {
 //
 // A model that reads none of them is told what the tool returned instead, so
 // an image costs a line and not a request the provider rejects.
-func (t *Tool) WithInputs(modalities ...poo.Modality) *Tool {
-	t.inputs = make(map[poo.Modality]bool, len(modalities))
+func (t *Tool) WithInputs(modalities ...core.Modality) *Tool {
+	t.inputs = make(map[core.Modality]bool, len(modalities))
 	for _, modality := range modalities {
 		t.inputs[modality] = true
 	}
@@ -216,8 +216,8 @@ const callDescription = CallToolName + " runs one of the tools the MCP servers t
 func (*Tool) CanBackgroundRunningCall() bool { return true }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        CallToolName,
 		Description: callDescription,
 		Schema: json.RawMessage(`{
@@ -228,12 +228,12 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["` + NameArgument + `"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassSideEffecting,
+		Class:      core.ClassSideEffecting,
 		PrimaryArg: NameArgument,
 		// A tool server runs beside the session, so a call leaves the turn
 		// the same way a command does. Background true turns the call into a
 		// job, and the result arrives as a message.
-		Background: poo.BackgroundAllowed,
+		Background: core.BackgroundAllowed,
 	}
 }
 
@@ -319,15 +319,15 @@ func (p *preparedCall) EvidenceArguments() json.RawMessage { return p.key }
 // session's and may change under it. The arguments are the tool's own object;
 // a value that does not fit its schema is the server's to refuse, and its
 // refusal is what the model reads.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a callArgs
 	if err := jsonutil.DecodeStrict(raw, &a); err != nil {
-		return nil, poo.InvalidArgsf("%s: %v", CallToolName, err)
+		return nil, core.InvalidArgsf("%s: %v", CallToolName, err)
 	}
 	name := strings.TrimSpace(a.Name)
 	server, tool, ok := strings.Cut(name, "/")
 	if !ok || strings.TrimSpace(server) == "" || strings.TrimSpace(tool) == "" {
-		return nil, poo.InvalidArgsf("%s: %q is not a tool's qualified name; name one as \"<server>/<tool>\", "+
+		return nil, core.InvalidArgsf("%s: %q is not a tool's qualified name; name one as \"<server>/<tool>\", "+
 			"the way the MCP catalog writes it", CallToolName, name)
 	}
 	args := map[string]any{}
@@ -337,10 +337,10 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		// arguments is called with the name alone. An explicit null is not
 		// the same thing: the property's type is an object.
 		if trimmed == "null" {
-			return nil, poo.InvalidArgsf("%s: %s: args must be an object, not null", CallToolName, name)
+			return nil, core.InvalidArgsf("%s: %s: args must be an object, not null", CallToolName, name)
 		}
 		if err := json.Unmarshal([]byte(trimmed), &args); err != nil {
-			return nil, poo.InvalidArgsf("%s: %s: args must be an object: %v", CallToolName, name, err)
+			return nil, core.InvalidArgsf("%s: %s: args must be an object: %v", CallToolName, name, err)
 		}
 	}
 	return &preparedCall{
@@ -364,28 +364,28 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 // own failures. And a call that reached a server is never retried, whatever
 // it answered: the server may have had effects, and a repeat is the model's
 // word.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*preparedCall)
 	if !ok {
-		return poo.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", CallToolName, CallToolName)
+		return core.ToolResult{}, fmt.Errorf("%s: prepared value is not a %s call", CallToolName, CallToolName)
 	}
 	server := t.server(p.server)
 	if server == nil {
-		return poo.ToolResult{}, poo.InvalidArgsf("%s: the session started no mcp server named %q; %s",
+		return core.ToolResult{}, core.InvalidArgsf("%s: the session started no mcp server named %q; %s",
 			CallToolName, p.server, t.namesHint())
 	}
 	res, err := server.CallTool(ctx, p.tool, p.args)
 	switch {
 	case errors.Is(err, mcp.ErrUnknownTool):
-		return poo.ToolResult{}, poo.InvalidArgsf("%s: %q is no tool of the mcp server %q; %s",
+		return core.ToolResult{}, core.InvalidArgsf("%s: %q is no tool of the mcp server %q; %s",
 			CallToolName, p.name, p.server, t.namesHint())
 	case errors.Is(err, mcp.ErrServerDown):
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:    fmt.Sprintf("server %s is down", p.server),
 			IsError: true,
 		}, nil
 	case err != nil:
-		return poo.ToolResult{}, fmt.Errorf("%s: %w", CallToolName, err)
+		return core.ToolResult{}, fmt.Errorf("%s: %w", CallToolName, err)
 	}
 	return t.result(res, env), nil
 }
@@ -423,7 +423,7 @@ func (t *Tool) namesHint() string {
 // the value the server returned. An image becomes an attachment only when
 // the run's model reads one and it fits under the size a request may carry.
 // Whatever is left out is said in one line.
-func (t *Tool) result(res mcp.CallResult, env poo.ToolEnv) poo.ToolResult {
+func (t *Tool) result(res mcp.CallResult, env core.ToolEnv) core.ToolResult {
 	cap := env.Settings.ObservationCapChars
 	if cap <= 0 {
 		cap = caps.ObservationMax
@@ -443,24 +443,24 @@ func (t *Tool) result(res mcp.CallResult, env poo.ToolEnv) poo.ToolResult {
 		}
 	}
 
-	var attachments []poo.Attachment
+	var attachments []core.Attachment
 	for _, image := range res.Images {
-		if !poo.IsMediaType(poo.ModalityImage, image.MediaType) {
+		if !core.IsMediaType(core.ModalityImage, image.MediaType) {
 			notes = append(notes, fmt.Sprintf("the tool returned an image of type %q, which poo cannot hand a model, so it was left out", image.MediaType))
 			continue
 		}
-		if !t.accepts(poo.ModalityImage, env) {
+		if !t.accepts(core.ModalityImage, env) {
 			notes = append(notes, fmt.Sprintf("the tool returned an image (%s, %d bytes), and this run's model does not accept image input, so it was left out",
 				image.MediaType, len(image.Data)))
 			continue
 		}
-		if len(image.Data) > poo.MaxImageBytes {
+		if len(image.Data) > core.MaxImageBytes {
 			notes = append(notes, fmt.Sprintf("the tool returned an image (%s, %d bytes), and it is larger than the %d bytes a model takes, so it was left out",
-				image.MediaType, len(image.Data), poo.MaxImageBytes))
+				image.MediaType, len(image.Data), core.MaxImageBytes))
 			continue
 		}
-		attachments = append(attachments, poo.Attachment{
-			Modality:  poo.ModalityImage,
+		attachments = append(attachments, core.Attachment{
+			Modality:  core.ModalityImage,
 			MediaType: image.MediaType,
 			Data:      image.Data,
 		})
@@ -473,7 +473,7 @@ func (t *Tool) result(res mcp.CallResult, env poo.ToolEnv) poo.ToolResult {
 		}
 		text += "\n" + note
 	}
-	return poo.ToolResult{Text: text, Structured: structured, Attachments: attachments, IsError: res.IsError}
+	return core.ToolResult{Text: text, Structured: structured, Attachments: attachments, IsError: res.IsError}
 }
 
 // accepts reports whether the model this call runs for reads a modality.
@@ -481,7 +481,7 @@ func (t *Tool) result(res mcp.CallResult, env poo.ToolEnv) poo.ToolResult {
 // The run's model decides it, so a session that switched models answers for
 // the model it has now; the tool's own answer is the fallback for a caller
 // that names no model.
-func (t *Tool) accepts(modality poo.Modality, env poo.ToolEnv) bool {
+func (t *Tool) accepts(modality core.Modality, env core.ToolEnv) bool {
 	if env.Model.Inputs != nil {
 		return env.Model.Reads(modality)
 	}

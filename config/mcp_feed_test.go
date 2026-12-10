@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/mcp"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/mcp"
 	"github.com/sdougbrown/poo/pootest"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,12 +57,12 @@ func theFeedSettings(t *testing.T, path string) string {
 // server with its declared feed, over the client the test links. The
 // session's chat model answers with the scripted turns, and the
 // started group comes back so the test can push to the resource.
-func feedSession(t *testing.T, manifest string, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
+func feedSession(t *testing.T, manifest string, turns ...pootest.Turn) (*core.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
 	t.Helper()
 	return feedSessionWithLogger(t, manifest, nil, turns...)
 }
 
-func feedSessionWithLogger(t *testing.T, manifest string, logger *slog.Logger, turns ...pootest.Turn) (*poo.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
+func feedSessionWithLogger(t *testing.T, manifest string, logger *slog.Logger, turns ...pootest.Turn) (*core.Session, *pootest.Transport, *config.Runtime, *mcp.Group) {
 	t.Helper()
 	settings, err := config.Parse([]byte(theFeedSettings(t, manifest)), config.FormatYAML)
 	if err != nil {
@@ -281,8 +281,8 @@ func TestMCPFeedIsAJob(t *testing.T) {
 			continue
 		}
 		listed = true
-		if job.Tool != poo.FeedToolName {
-			t.Errorf("the feed is listed as the tool %q, want %q", job.Tool, poo.FeedToolName)
+		if job.Tool != core.FeedToolName {
+			t.Errorf("the feed is listed as the tool %q, want %q", job.Tool, core.FeedToolName)
 		}
 	}
 	if !listed {
@@ -423,7 +423,7 @@ func TestAnMCPResourceFeedKeepsTheTimerTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, want := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+	for _, want := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
 		if !offered[want] {
 			t.Errorf("the profile offers no %s for the core's timer", want)
 		}
@@ -447,7 +447,7 @@ func (s *closingServer) Offered() []cli.Offered { return nil }
 
 func (s *closingServer) Subscribes(server string) bool { return s.group.Subscribes(server) }
 
-func (s *closingServer) ResourceFeed(server, uri string) poo.FeedRunner {
+func (s *closingServer) ResourceFeed(server, uri string) core.FeedRunner {
 	return mcp.ResourceFeed(s.group, server, uri)
 }
 
@@ -492,7 +492,7 @@ func theStoreHolds(t *testing.T, runtime *config.Runtime, message string) bool {
 		t.Fatalf("reading the session's records: %v", err)
 	}
 	for _, rec := range records {
-		if queued, ok := rec.(*poo.InputQueuedRecord); ok && queued.Mode == poo.InputModeFeed &&
+		if queued, ok := rec.(*core.InputQueuedRecord); ok && queued.Mode == core.InputModeFeed &&
 			queued.Text == message {
 			return true
 		}
@@ -508,7 +508,7 @@ func theFeedWasRead(transport *pootest.Transport, message string) bool {
 			if len(msg.Content) == 0 {
 				continue
 			}
-			if msg.Origin == poo.FeedOrigin("inbox") && msg.Content[0].Text == message {
+			if msg.Origin == core.FeedOrigin("inbox") && msg.Content[0].Text == message {
 				return true
 			}
 		}

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestADeadlineDuringTheRunSettlesCancelled covers a run whose deadline
@@ -57,8 +57,8 @@ func TestADeadlineDuringTheRunSettlesCancelled(t *testing.T) {
 		t.Errorf("the settle reason is %v, want cancelled", settled["reason"])
 	}
 	detail, _ := settled["detail"].(map[string]any)
-	if detail["source"] != poo.SourceCancelDeadline {
-		t.Errorf("the settle source is %v, want %s", detail["source"], poo.SourceCancelDeadline)
+	if detail["source"] != core.SourceCancelDeadline {
+		t.Errorf("the settle source is %v, want %s", detail["source"], core.SourceCancelDeadline)
 	}
 	// The run started, so the run settled: the log never holds a
 	// run.started without a run.settled after it.
@@ -212,7 +212,7 @@ func TestAnExistingLogPathIsRefused(t *testing.T) {
 // contract: the native mode's prompt never tells the model to write a
 // text tool call.
 func TestTheNativeModePromptDoesNotAskForATextCall(t *testing.T) {
-	tools := []poo.ToolSpec{
+	tools := []core.ToolSpec{
 		{Name: "bash", Description: "Run a shell command."},
 		{Name: "read", Description: "Read a range of lines from a file."},
 	}
@@ -231,7 +231,7 @@ func TestTheNativeModePromptDoesNotAskForATextCall(t *testing.T) {
 // TestTheTextModePromptAsksForATextCall covers the other half: the text
 // and auto modes tell the model how to write a call.
 func TestTheTextModePromptAsksForATextCall(t *testing.T) {
-	tools := []poo.ToolSpec{
+	tools := []core.ToolSpec{
 		{Name: "bash", Description: "Run a shell command."},
 		{Name: "read", Description: "Read a range of lines from a file."},
 	}

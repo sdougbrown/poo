@@ -3,7 +3,7 @@ package chat
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
@@ -21,8 +21,8 @@ func AppendMessages(body []byte, messages []Message, maxTokens int) ([]byte, err
 	for _, cm := range messages {
 		raw, err := json.Marshal(cm)
 		if err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the appended message does not encode",
 			}
 		}
@@ -44,8 +44,8 @@ func WithoutTools(body []byte) ([]byte, error) {
 func JSONResponse(body []byte) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}

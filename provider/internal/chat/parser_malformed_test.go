@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestAnUnclosedMalformedCallKeepsItsText covers a block that never
@@ -141,7 +141,7 @@ func TestAFencedBlockThatIsNotACallComesBackOnceWhenStreamed(t *testing.T) {
 			p := NewParser(mode, "")
 			var prose strings.Builder
 			var calls int
-			collect := func(evs []poo.StreamItem) {
+			collect := func(evs []core.StreamItem) {
 				for _, ev := range evs {
 					switch ev.Kind {
 					case "delta":
@@ -177,7 +177,7 @@ func TestAFencedCallStillParsesWhenStreamed(t *testing.T) {
 		p := NewParser("text", "")
 		var calls []string
 		var prose strings.Builder
-		collect := func(evs []poo.StreamItem) {
+		collect := func(evs []core.StreamItem) {
 			for _, ev := range evs {
 				switch ev.Kind {
 				case "delta":

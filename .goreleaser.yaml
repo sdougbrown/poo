@@ -34,7 +34,7 @@ archives:
     files:
       - README.md
       - LICENSE
-      - examples/*
+      - _examples/*
 
 checksum:
   name_template: checksums.txt

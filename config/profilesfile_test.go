@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // writeProfilesFixture writes a file into the test's directory.
@@ -39,7 +39,7 @@ func renderedProfilePrompt(t *testing.T, settings *config.Settings, profile stri
 	}
 	opts := runtime.Options
 	opts.Prompt = append(opts.Prompt[len(opts.Prompt):], edits...)
-	builder := poo.PromptBuilder(opts)
+	builder := core.PromptBuilder(opts)
 	return builder.Render()
 }
 

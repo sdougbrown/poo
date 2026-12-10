@@ -3,9 +3,9 @@ package config
 import (
 	"slices"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
-	"github.com/sdougbrown/poo/profile"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
 )
 
 // generatedToolset is the seam a tool over the cli catalog implements when it
@@ -18,7 +18,7 @@ import (
 // one adapter, and no new import or registration reaches this package.
 type generatedToolset interface {
 	// Tools returns one tool per catalog entry, in name order.
-	Tools() []poo.Tool
+	Tools() []core.Tool
 }
 
 // reservedToolNames returns the names a catalog entry may not take as a
@@ -38,7 +38,7 @@ func reservedToolNames(opts BuildOptions) []string {
 	}
 	return append(names,
 		profile.JobsToolName, profile.CancelJobToolName,
-		poo.SubscribeFeedToolName, poo.FinishToolName,
+		core.SubscribeFeedToolName, core.FinishToolName,
 		cli.CallToolName, cli.FindToolName)
 }
 
@@ -62,7 +62,7 @@ func reservedToolNames(opts BuildOptions) []string {
 // The tools are the ones the binary's own call tool generates: a binary that
 // links no call tool, or one whose tool offers no entries, gets nil and keeps
 // whatever the ordinary path gives it.
-func elevatedRegistryTools(opts BuildOptions, catalog *cli.Catalog, existing []poo.ToolInfo, disabled []string) []poo.ToolInfo {
+func elevatedRegistryTools(opts BuildOptions, catalog *cli.Catalog, existing []core.ToolInfo, disabled []string) []core.ToolInfo {
 	if catalog == nil || catalog.Len() == 0 || catalog.Len() > cli.FindThreshold {
 		return nil
 	}
@@ -86,19 +86,19 @@ func elevatedRegistryTools(opts BuildOptions, catalog *cli.Catalog, existing []p
 	if len(tools) == 0 {
 		return nil
 	}
-	elevated := make([]poo.ToolInfo, 0, len(tools))
+	elevated := make([]core.ToolInfo, 0, len(tools))
 	reserved := reservedToolNames(opts)
 	for _, tool := range tools {
 		spec := tool.Spec()
 		if spec.Name == "" || slices.Contains(reserved, spec.Name) || offersToolName(existing, spec.Name) {
 			return nil
 		}
-		elevated = append(elevated, poo.ToolInfo{Name: spec.Name, Class: spec.Class, Background: spec.Background, Idempotent: spec.Idempotent})
+		elevated = append(elevated, core.ToolInfo{Name: spec.Name, Class: spec.Class, Background: spec.Background, Idempotent: spec.Idempotent})
 	}
 	return elevated
 }
 
 // offersToolName reports whether a set of tools already answers to a name.
-func offersToolName(tools []poo.ToolInfo, name string) bool {
-	return slices.ContainsFunc(tools, func(tool poo.ToolInfo) bool { return tool.Name == name })
+func offersToolName(tools []core.ToolInfo, name string) bool {
+	return slices.ContainsFunc(tools, func(tool core.ToolInfo) bool { return tool.Name == name })
 }

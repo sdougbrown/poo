@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/chat"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
@@ -50,12 +50,12 @@ func TestAMaxTokensRejectionInAStreamIsAnOutputLimit(t *testing.T) {
 	defer reader.Close()
 
 	err := nextError(t, reader)
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the failure is %v, want a provider error", err)
 	}
-	if perr.Kind != poo.ProviderKindOutputLimit {
-		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindOutputLimit)
+	if perr.Kind != core.ProviderKindOutputLimit {
+		t.Errorf("the failure is %q, want %q", perr.Kind, core.ProviderKindOutputLimit)
 	}
 	if perr.OutputLimit != 16384 {
 		t.Errorf("the cap is %d, want 16384", perr.OutputLimit)
@@ -71,12 +71,12 @@ func TestAStreamErrorNamingOnlyMaxTokensKeepsItsClass(t *testing.T) {
 	defer reader.Close()
 
 	err := nextError(t, reader)
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !errors.As(err, &perr) {
 		t.Fatalf("the failure is %v, want a provider error", err)
 	}
-	if perr.Kind != poo.ProviderKindServer {
-		t.Errorf("the failure is %q, want %q", perr.Kind, poo.ProviderKindServer)
+	if perr.Kind != core.ProviderKindServer {
+		t.Errorf("the failure is %q, want %q", perr.Kind, core.ProviderKindServer)
 	}
 }
 

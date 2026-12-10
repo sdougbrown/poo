@@ -8,15 +8,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
 // directTools returns the catalog's entries as tools of their own, by name.
-func directTools(t *testing.T, tool *cliregistry.CallTool) map[string]poo.Tool {
+func directTools(t *testing.T, tool *cliregistry.CallTool) map[string]core.Tool {
 	t.Helper()
-	byName := map[string]poo.Tool{}
+	byName := map[string]core.Tool{}
 	for _, entry := range tool.Tools() {
 		byName[entry.Spec().Name] = entry
 	}
@@ -62,11 +62,11 @@ func TestADirectToolCarriesTheManifestsSchema(t *testing.T) {
 		t.Fatal("the fixture catalog holds no say entry")
 	}
 	spec := directTools(t, cliregistry.NewCall(catalog))["say"].Spec()
-	if spec.Class != poo.ClassSideEffecting {
+	if spec.Class != core.ClassSideEffecting {
 		t.Errorf("the say tool is %q, want side-effecting", spec.Class)
 	}
-	if spec.Background != poo.BackgroundAllowed {
-		t.Errorf("the say tool's background mode is %q, want %q", spec.Background, poo.BackgroundAllowed)
+	if spec.Background != core.BackgroundAllowed {
+		t.Errorf("the say tool's background mode is %q, want %q", spec.Background, core.BackgroundAllowed)
 	}
 	want, err := json.Marshal(entry.Schema)
 	if err != nil {
@@ -115,9 +115,9 @@ func TestADirectToolKeepsItsOwnBackgroundArgument(t *testing.T) {
 		},
 	})
 	spec := directTools(t, cliregistry.NewCall(load(t, path)))["reserved"].Spec()
-	if spec.Background != poo.BackgroundNever {
+	if spec.Background != core.BackgroundNever {
 		t.Errorf("the tool's background mode is %q, want %q: poo would add a second background argument",
-			spec.Background, poo.BackgroundNever)
+			spec.Background, core.BackgroundNever)
 	}
 }
 
@@ -128,12 +128,12 @@ func TestADirectToolTakesTheArgumentsThemselves(t *testing.T) {
 	catalog := fixtureCatalog(t)
 	tool := directTools(t, cliregistry.NewCall(catalog))["say"]
 
-	prepared, err := tool.Prepare(json.RawMessage(`{"name":"ada"}`), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(`{"name":"ada"}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing a direct call: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: bash.ObservationCapMax},
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: bash.ObservationCapMax},
 	})
 	if err != nil {
 		t.Fatalf("running the direct call: %v", err)
@@ -155,7 +155,7 @@ func TestADirectToolTakesTheArgumentsThemselves(t *testing.T) {
 // schema, with the schema's own words, before anything runs.
 func TestADirectToolRefusesTheWrappedArguments(t *testing.T) {
 	tool := directTools(t, cliregistry.NewCall(fixtureCatalog(t)))["say"]
-	_, err := tool.Prepare(json.RawMessage(`{"command":"say","args":{"name":"ada"}}`), poo.PrepareEnv{})
+	_, err := tool.Prepare(json.RawMessage(`{"command":"say","args":{"name":"ada"}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("a wrapped call prepared a direct tool")
 	}
@@ -174,7 +174,7 @@ func TestADirectToolRefusesTheWrappedArguments(t *testing.T) {
 // an object.
 func TestADirectToolRefusesANullArgumentObject(t *testing.T) {
 	tool := directTools(t, cliregistry.NewCall(fixtureCatalog(t)))["say"]
-	_, err := tool.Prepare(json.RawMessage(`null`), poo.PrepareEnv{})
+	_, err := tool.Prepare(json.RawMessage(`null`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("a null argument object prepared a direct tool")
 	}
@@ -188,7 +188,7 @@ func TestADirectToolRefusesANullArgumentObject(t *testing.T) {
 func TestADirectToolTakesNoArgumentsWhenNoneAreGiven(t *testing.T) {
 	tool := directTools(t, cliregistry.NewCall(fixtureCatalog(t)))["list"]
 	for _, raw := range []string{``, `{}`} {
-		prepared, err := tool.Prepare(json.RawMessage(raw), poo.PrepareEnv{})
+		prepared, err := tool.Prepare(json.RawMessage(raw), core.PrepareEnv{})
 		if err != nil {
 			t.Fatalf("preparing %q: %v", raw, err)
 		}
@@ -219,11 +219,11 @@ func TestADirectToolKeepsTheManifestsBindings(t *testing.T) {
 		},
 	})
 	tool := directTools(t, cliregistry.NewCall(load(t, path)))["echo"]
-	prepared, err := tool.Prepare(json.RawMessage(`{"words":["one","two"]}`), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(`{"words":["one","two"]}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing the direct call: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("running the direct call: %v", err)
 	}

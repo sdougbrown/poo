@@ -8,8 +8,8 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo/repl"
-	"github.com/sdougbrown/poo/tui"
+	"github.com/sdougbrown/poo/ui/repl"
+	"github.com/sdougbrown/poo/ui/tui"
 )
 
 // TestTheTUIBindsTheReplsFlags covers the fullscreen door's line: it is the

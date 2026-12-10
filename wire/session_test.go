@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -19,7 +19,7 @@ import (
 // A client that serves several sessions reads one stream, so every
 // notification says which session it is about.
 func TestTheNotificationNamesTheSession(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -44,7 +44,7 @@ func TestTheNotificationNamesTheSession(t *testing.T) {
 // it, so the waiter reads the outcome and not a refusal.
 func TestTheCloseReleasesTheWaiterWithTheOutcome(t *testing.T) {
 	transport := newBlockingTransport()
-	factory := newTestFactory(t, func() poo.ChatTransport { return transport })
+	factory := newTestFactory(t, func() core.ChatTransport { return transport })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 

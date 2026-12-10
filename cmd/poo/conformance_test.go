@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo/exec/bwrap"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/wire/conformance"
 )
 

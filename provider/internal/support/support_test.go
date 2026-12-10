@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
@@ -24,36 +24,36 @@ func TestTheFailureClassTheUnionAdded(t *testing.T) {
 		status   int
 		code     string
 		message  string
-		wantKind poo.ProviderKind
+		wantKind core.ProviderKind
 	}{
 		{
 			name:     "a quota code",
 			status:   http.StatusTooManyRequests,
 			code:     "usage_not_included",
-			wantKind: poo.ProviderKindUsageLimit,
+			wantKind: core.ProviderKindUsageLimit,
 		},
 		{
 			name:     "a balance in the message",
 			status:   http.StatusTooManyRequests,
 			message:  "your available balance is too low for this request",
-			wantKind: poo.ProviderKindUsageLimit,
+			wantKind: core.ProviderKindUsageLimit,
 		},
 		{
 			name:     "a budget in the message",
 			status:   http.StatusTooManyRequests,
 			message:  "the account is out of budget",
-			wantKind: poo.ProviderKindUsageLimit,
+			wantKind: core.ProviderKindUsageLimit,
 		},
 		{
 			name:     "a rate limit that says nothing about a quota",
 			status:   http.StatusTooManyRequests,
 			code:     "rate_limit_exceeded",
-			wantKind: poo.ProviderKindRateLimited,
+			wantKind: core.ProviderKindRateLimited,
 		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := support.FailureKind(c.status, c.code, "", c.message, poo.ProviderKindServer)
+			got := support.FailureKind(c.status, c.code, "", c.message, core.ProviderKindServer)
 			if got != c.wantKind {
 				t.Errorf("the failure is %q, want %q", got, c.wantKind)
 			}
@@ -71,70 +71,70 @@ func TestAnOutputCapRejectionIsItsOwnKind(t *testing.T) {
 		name      string
 		status    int
 		message   string
-		wantKind  poo.ProviderKind
+		wantKind  core.ProviderKind
 		wantLimit int
 	}{
 		{
 			name:      "OpenAI",
 			message:   "max_tokens is too large: 32768. This model supports at most 16384 completion tokens, whereas you provided 32768.",
-			wantKind:  poo.ProviderKindOutputLimit,
+			wantKind:  core.ProviderKindOutputLimit,
 			wantLimit: 16384,
 		},
 		{
 			name:      "DeepSeek",
 			message:   "Invalid max_tokens value, the valid range of max_tokens is [1, 8192]",
-			wantKind:  poo.ProviderKindOutputLimit,
+			wantKind:  core.ProviderKindOutputLimit,
 			wantLimit: 8192,
 		},
 		{
 			name:      "Anthropic",
 			message:   "max_tokens: 32768 > 8192, which is the maximum allowed number of output tokens for claude-3-5-sonnet-20241022",
-			wantKind:  poo.ProviderKindOutputLimit,
+			wantKind:  core.ProviderKindOutputLimit,
 			wantLimit: 8192,
 		},
 		{
 			name:      "DashScope",
 			message:   "Range of max_tokens should be [1, 8192]",
-			wantKind:  poo.ProviderKindOutputLimit,
+			wantKind:  core.ProviderKindOutputLimit,
 			wantLimit: 8192,
 		},
 		{
 			name:      "a cap in max_completion_tokens",
 			message:   "Invalid 'max_completion_tokens': integer above maximum value. Expected a value less than or equal to 4096, but got 32768 instead.",
-			wantKind:  poo.ProviderKindOutputLimit,
+			wantKind:  core.ProviderKindOutputLimit,
 			wantLimit: 4096,
 		},
 		{
 			name:      "a 422 that calls max_tokens too large",
 			status:    http.StatusUnprocessableEntity,
 			message:   "max_tokens is too large: 32768. This model supports at most 16384 completion tokens.",
-			wantKind:  poo.ProviderKindOutputLimit,
+			wantKind:  core.ProviderKindOutputLimit,
 			wantLimit: 16384,
 		},
 		{
 			name:     "a cap the message does not state",
 			message:  "max_tokens is too large for this model",
-			wantKind: poo.ProviderKindOutputLimit,
+			wantKind: core.ProviderKindOutputLimit,
 		},
 		{
 			name:     "an input plus max_tokens that exceeds the model's limit",
 			message:  "This request's input plus max_tokens exceeds the model's limit",
-			wantKind: poo.ProviderKindInvalidRequest,
+			wantKind: core.ProviderKindInvalidRequest,
 		},
 		{
 			name:     "a context overflow that names max_tokens",
 			message:  "'max_tokens' or 'max_completion_tokens' is too large: 32768. This model's maximum context length is 40960 tokens and your request has 12000 input tokens (32768 > 40960 - 12000).",
-			wantKind: poo.ProviderKindContextLength,
+			wantKind: core.ProviderKindContextLength,
 		},
 		{
 			name:     "a context overflow in the OpenAI words",
 			message:  "This model's maximum context length is 8192 tokens. However, you requested 9000 tokens (5000 in the messages, 4000 in the completion).",
-			wantKind: poo.ProviderKindContextLength,
+			wantKind: core.ProviderKindContextLength,
 		},
 		{
 			name:     "a max_tokens that is not a number",
 			message:  "max_tokens must be a positive integer",
-			wantKind: poo.ProviderKindInvalidRequest,
+			wantKind: core.ProviderKindInvalidRequest,
 		},
 	}
 	for _, c := range cases {
@@ -153,7 +153,7 @@ func TestAnOutputCapRejectionIsItsOwnKind(t *testing.T) {
 				Header:     http.Header{},
 				Body:       io.NopCloser(bytes.NewReader(body)),
 			}
-			var perr *poo.ProviderError
+			var perr *core.ProviderError
 			if err := support.ClassifyStatus(resp); !errors.As(err, &perr) {
 				t.Fatalf("the failure is %v, want a provider error", err)
 			}
@@ -176,30 +176,30 @@ func TestAContextRejectionCarriesItsPromptCount(t *testing.T) {
 	cases := []struct {
 		name     string
 		message  string
-		wantKind poo.ProviderKind
+		wantKind core.ProviderKind
 		want     int
 	}{
 		{
 			name:     "vLLM states the prompt's share of the request",
 			message:  "This model's maximum context length is 4096 tokens. However, you requested 5829 tokens (3000 in the messages, 2829 in the completion). Please reduce the length of the messages or completion.",
-			wantKind: poo.ProviderKindContextLength,
+			wantKind: core.ProviderKindContextLength,
 			want:     3000,
 		},
 		{
 			name:     "the Messages API states the prompt and the completion",
 			message:  "input length and max_tokens exceed context limit: 3000 + 2829 > 4096",
-			wantKind: poo.ProviderKindContextLength,
+			wantKind: core.ProviderKindContextLength,
 			want:     3000,
 		},
 		{
 			name:     "a refusal that states no count",
 			message:  "the prompt is too long",
-			wantKind: poo.ProviderKindContextLength,
+			wantKind: core.ProviderKindContextLength,
 		},
 		{
 			name:     "an output cap states no prompt",
 			message:  "max_tokens is too large: 32768. This model supports at most 16384 completion tokens.",
-			wantKind: poo.ProviderKindOutputLimit,
+			wantKind: core.ProviderKindOutputLimit,
 		},
 	}
 	for _, c := range cases {
@@ -214,7 +214,7 @@ func TestAContextRejectionCarriesItsPromptCount(t *testing.T) {
 				Header:     http.Header{},
 				Body:       io.NopCloser(bytes.NewReader(body)),
 			}
-			var perr *poo.ProviderError
+			var perr *core.ProviderError
 			if err := support.ClassifyStatus(resp); !errors.As(err, &perr) {
 				t.Fatalf("the failure is %v, want a provider error", err)
 			}
@@ -232,9 +232,9 @@ func TestAContextRejectionCarriesItsPromptCount(t *testing.T) {
 // words under a 500 are a server failure, because only a 400 is the
 // endpoint rejecting the request's own max_tokens.
 func TestAnOutputCapRejectionNeedsABadRequest(t *testing.T) {
-	got := support.FailureKind(http.StatusInternalServerError, "", "", "max_tokens is too large: 32768", poo.ProviderKindServer)
-	if got != poo.ProviderKindServer {
-		t.Errorf("the failure is %q, want %q", got, poo.ProviderKindServer)
+	got := support.FailureKind(http.StatusInternalServerError, "", "", "max_tokens is too large: 32768", core.ProviderKindServer)
+	if got != core.ProviderKindServer {
+		t.Errorf("the failure is %q, want %q", got, core.ProviderKindServer)
 	}
 }
 
@@ -276,15 +276,15 @@ func TestRetryAfterReadsTheMillisecondHeader(t *testing.T) {
 // long limit into three quick attempts.
 func TestTheMillisecondWaitIsCappedByThePolicy(t *testing.T) {
 	policy := support.DefaultPolicy()
-	long := &poo.ProviderError{
-		Kind:       poo.ProviderKindRateLimited,
+	long := &core.ProviderError{
+		Kind:       core.ProviderKindRateLimited,
 		RetryAfter: 300 * time.Second,
 	}
 	if wait, ok := policy.Delay(1, long); ok {
 		t.Errorf("a five-minute limit is retried after %v, want the run to settle", wait)
 	}
-	short := &poo.ProviderError{
-		Kind:       poo.ProviderKindRateLimited,
+	short := &core.ProviderError{
+		Kind:       core.ProviderKindRateLimited,
 		RetryAfter: 400 * time.Millisecond,
 	}
 	wait, ok := policy.Delay(1, short)
@@ -301,14 +301,14 @@ func TestTheMillisecondWaitIsCappedByThePolicy(t *testing.T) {
 // names neither keeps the plan's.
 func TestThePolicyTakesTheConsumersOverrides(t *testing.T) {
 	base := support.DefaultPolicy()
-	override := base.With(&poo.Retry{Attempts: 5, NetworkAttempts: 9})
+	override := base.With(&core.Retry{Attempts: 5, NetworkAttempts: 9})
 	if override.Attempts != 5 {
 		t.Errorf("the attempts are %d, want the consumer's five", override.Attempts)
 	}
 	if override.NetworkAttempts != 9 {
 		t.Errorf("the network budget is %d, want the consumer's nine", override.NetworkAttempts)
 	}
-	if kept := base.With(&poo.Retry{}); kept.Attempts != 3 || kept.NetworkAttempts != 6 {
+	if kept := base.With(&core.Retry{}); kept.Attempts != 3 || kept.NetworkAttempts != 6 {
 		t.Errorf("a consumer that names neither lost the defaults: %+v", kept)
 	}
 }
@@ -318,23 +318,23 @@ func TestThePolicyTakesTheConsumersOverrides(t *testing.T) {
 // the same kind for the same cause, and a failure after the first token is the
 // interrupted stream the retry layer will not repeat.
 func TestAFailureAfterTheFirstDeltaIsAnInterruptedStream(t *testing.T) {
-	boom := &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: "the stream broke"}
+	boom := &core.ProviderError{Kind: core.ProviderKindNetwork, Message: "the stream broke"}
 
 	atOpen := support.ContextError(context.Background(), context.Background(), false, boom)
-	var openErr *poo.ProviderError
-	if !errors.As(atOpen, &openErr) || openErr.Kind != poo.ProviderKindNetwork {
+	var openErr *core.ProviderError
+	if !errors.As(atOpen, &openErr) || openErr.Kind != core.ProviderKindNetwork {
 		t.Fatalf("a failure with no token is %v, want the network failure it was", atOpen)
 	}
 
 	afterDelta := support.ContextError(context.Background(), context.Background(), true, boom)
-	var streamErr *poo.ProviderError
+	var streamErr *core.ProviderError
 	if !errors.As(afterDelta, &streamErr) {
 		t.Fatalf("a failure after the first token is %v, want a provider failure", afterDelta)
 	}
-	if streamErr.Kind != poo.ProviderKindInterruptedStream {
+	if streamErr.Kind != core.ProviderKindInterruptedStream {
 		t.Errorf("the kind is %q, want interrupted_stream", streamErr.Kind)
 	}
-	if streamErr.Code != string(poo.ProviderKindNetwork) {
+	if streamErr.Code != string(core.ProviderKindNetwork) {
 		t.Errorf("the code is %q, want the kind it had before the reclassification", streamErr.Code)
 	}
 }

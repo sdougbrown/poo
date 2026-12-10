@@ -11,8 +11,8 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/repl"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/ui/repl"
 )
 
 // door is the interactive interface a line opens: the repl or the tui. Each

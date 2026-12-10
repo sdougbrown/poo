@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/provider/codex"
 )
@@ -16,23 +16,23 @@ import (
 type echoTool struct{}
 
 // Spec describes the tool.
-func (e *echoTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (e *echoTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "echo",
 		Description: "echo the argument back",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}`),
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 	}
 }
 
 // Prepare accepts the call.
-func (e *echoTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (e *echoTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return echoPrepared{}, nil
 }
 
 // Call answers with the argument.
-func (e *echoTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: "echoed"}, nil
+func (e *echoTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "echoed"}, nil
 }
 
 // echoPrepared is a prepared echo call.
@@ -53,7 +53,7 @@ func TestASessionRunsOnTheTransport(t *testing.T) {
 		frame(`{"type":"response.output_text.delta","output_index":0,"delta":"the answer"}`)+
 			frame(`{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":40,"output_tokens":3}}}`),
 	)
-	session, err := poo.New(sessionOptions(t, srv.URL, nil))
+	session, err := core.New(sessionOptions(t, srv.URL, nil))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestASessionRunsOnTheTransport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if result.Reason != poo.ReasonEndTurn {
+	if result.Reason != core.ReasonEndTurn {
 		t.Errorf("the run settled %q, want end_turn", result.Reason)
 	}
 	if result.Turns != 2 {
@@ -121,17 +121,17 @@ const reasoningTurn = `data: {"type":"response.output_item.done","output_index":
 	`data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":30,"output_tokens":5}}}` + "\n\n" + done
 
 // sessionOptions builds the options a Codex session test runs with.
-func sessionOptions(t *testing.T, endpoint string, sink poo.RecordSink) poo.Options {
+func sessionOptions(t *testing.T, endpoint string, sink core.RecordSink) core.Options {
 	t.Helper()
-	return poo.Options{
+	return core.Options{
 		Transport: newTransport(endpoint),
-		Tools:     map[string]poo.Tool{"echo": &echoTool{}},
+		Tools:     map[string]core.Tool{"echo": &echoTool{}},
 		ToolOrder: []string{"echo"},
 		Sink:      sink,
 		SessionID: "s1",
-		Model: poo.ModelInfo{
+		Model: core.ModelInfo{
 			ModelID:      "gpt-6.1-sol",
-			API:          poo.APIResponses,
+			API:          core.APIResponses,
 			ContextLimit: 32768,
 			MaxOutput:    4096,
 		},
@@ -146,7 +146,7 @@ func sessionOptions(t *testing.T, endpoint string, sink poo.RecordSink) poo.Opti
 // ahead of the call it reasoned about.
 func TestASessionCarriesTheReasoningItemIntoTheNextRequest(t *testing.T) {
 	srv := newServer(t, reasoningTurn, completedStream)
-	session, err := poo.New(sessionOptions(t, srv.URL, nil))
+	session, err := core.New(sessionOptions(t, srv.URL, nil))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestASessionCarriesTheReasoningItemIntoTheNextRequest(t *testing.T) {
 func TestARestoredSessionCarriesTheReasoningItemBack(t *testing.T) {
 	sink := pootest.NewSink()
 	first := newServer(t, reasoningTurn, completedStream)
-	session, err := poo.New(sessionOptions(t, first.URL, sink))
+	session, err := core.New(sessionOptions(t, first.URL, sink))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -197,8 +197,8 @@ func TestARestoredSessionCarriesTheReasoningItemBack(t *testing.T) {
 	}
 
 	resumed := newServer(t, completedStream)
-	records := append([]poo.Record{sessionHeader()}, sink.Records()...)
-	restored, _, err := poo.Restore(sessionOptions(t, resumed.URL, pootest.NewSink()), records)
+	records := append([]core.Record{sessionHeader()}, sink.Records()...)
+	restored, _, err := core.Restore(sessionOptions(t, resumed.URL, pootest.NewSink()), records)
 	if err != nil {
 		t.Fatalf("restoring the session: %v", err)
 	}
@@ -226,23 +226,23 @@ func TestARestoredSessionCarriesTheReasoningItemBack(t *testing.T) {
 
 // sessionHeader is the header record a consumer writes for a session it
 // starts, with the tools and the model the test's session ran with.
-func sessionHeader() *poo.SessionCreatedRecord {
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{
-			Format:     poo.FormatVersion,
+func sessionHeader() *core.SessionCreatedRecord {
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:     core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-01-01T00:00:00Z",
 			WorkingDir: "/tmp",
-			Roles: poo.ModelRoles{Chat: &poo.ModelInfo{
+			Roles: core.ModelRoles{Chat: &core.ModelInfo{
 				Name:         "gpt-6.1-sol",
 				ModelID:      "gpt-6.1-sol",
-				API:          poo.APIResponses,
+				API:          core.APIResponses,
 				ContextLimit: 32768,
 				MaxOutput:    4096,
 			}},
-			Tools: []poo.ToolInfo{{Name: "echo", Class: poo.ClassReadOnly}},
+			Tools: []core.ToolInfo{{Name: "echo", Class: core.ClassReadOnly}},
 		},
 	}
 }
@@ -266,7 +266,7 @@ const reasoningTurnTerminalOnly = `data: {"type":"response.output_item.done","ou
 // carries it back all the same.
 func TestTheTerminalOutputCarriesTheEncryptedReasoning(t *testing.T) {
 	srv := newServer(t, reasoningTurnTerminalOnly, completedStream)
-	session, err := poo.New(sessionOptions(t, srv.URL, nil))
+	session, err := core.New(sessionOptions(t, srv.URL, nil))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestTheRecordedUsageIsTheEndpointsOwn(t *testing.T) {
 				`{"input_tokens":100,"output_tokens":7,"total_tokens":107,`+
 				`"input_tokens_details":{"cached_tokens":40}}}}`),
 	)
-	session, err := poo.New(sessionOptions(t, srv.URL, sink))
+	session, err := core.New(sessionOptions(t, srv.URL, sink))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -314,9 +314,9 @@ func TestTheRecordedUsageIsTheEndpointsOwn(t *testing.T) {
 		t.Fatalf("waiting for the run: %v", err)
 	}
 
-	var usage *poo.UsageRecord
+	var usage *core.UsageRecord
 	for _, rec := range sink.Records() {
-		if u, ok := rec.(*poo.UsageRecord); ok {
+		if u, ok := rec.(*core.UsageRecord); ok {
 			usage = u
 		}
 	}
@@ -373,10 +373,10 @@ func TestTheRecordedUsageCountsEveryAttempt(t *testing.T) {
 			srv := newServer(t, append(tc.failures, answer)...)
 			opts := sessionOptions(t, srv.URL, sink)
 			tr := newTransport(srv.URL, func(o *codex.Options) {
-				o.ModelInfo.Retry = &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
+				o.ModelInfo.Retry = &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}
 			})
 			opts.Transport = tr
-			session, err := poo.New(opts)
+			session, err := core.New(opts)
 			if err != nil {
 				t.Fatalf("building the session: %v", err)
 			}
@@ -389,17 +389,17 @@ func TestTheRecordedUsageCountsEveryAttempt(t *testing.T) {
 			if err != nil {
 				t.Fatalf("waiting for the run: %v", err)
 			}
-			if result.Reason != poo.ReasonEndTurn {
+			if result.Reason != core.ReasonEndTurn {
 				t.Errorf("the run settled %q, want end_turn", result.Reason)
 			}
 			if n := srv.count(); n != len(tc.failures)+1 {
 				t.Fatalf("the endpoint received %d requests, want the failed attempts and the one that answered", n)
 			}
 
-			var usage *poo.UsageRecord
+			var usage *core.UsageRecord
 			records := 0
 			for _, rec := range sink.Records() {
-				if u, ok := rec.(*poo.UsageRecord); ok {
+				if u, ok := rec.(*core.UsageRecord); ok {
 					usage = u
 					records++
 				}
@@ -430,7 +430,7 @@ const truncatedTurn = `data: {"type":"response.reasoning_summary_text.delta","ou
 func TestARunCutShortKeepsTheReasoningItCanReplay(t *testing.T) {
 	sink := pootest.NewSink()
 	srv := newServer(t, truncatedTurn, completedStream)
-	session, err := poo.New(sessionOptions(t, srv.URL, sink))
+	session, err := core.New(sessionOptions(t, srv.URL, sink))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -443,22 +443,22 @@ func TestARunCutShortKeepsTheReasoningItCanReplay(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if result.Reason != poo.ReasonEndTurn {
+	if result.Reason != core.ReasonEndTurn {
 		t.Fatalf("the run settled %q, want end_turn after retry", result.Reason)
 	}
 
 	// The partial message the run kept carries the reasoning item beside
 	// the thinking text it belongs to.
-	var partial *poo.MessageRecord
+	var partial *core.MessageRecord
 	for _, msg := range sink.Messages() {
-		if msg.Role == poo.RoleAssistant && msg.Partial {
+		if msg.Role == core.RoleAssistant && msg.Partial {
 			partial = msg
 		}
 	}
 	if partial == nil {
 		t.Fatal("the run recorded no partial assistant message")
 	}
-	var companion *poo.ProviderBlock
+	var companion *core.ProviderBlock
 	for _, block := range partial.Content {
 		if block.Provider != nil {
 			companion = block.Provider

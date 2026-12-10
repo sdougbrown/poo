@@ -7,10 +7,10 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/prompt"
-	"github.com/sdougbrown/poo/skill"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/skill"
 )
 
 // promptOptions are the flags of `poo prompt`.
@@ -75,7 +75,7 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		// The command shows a prompt, and a prompt does not need a
 		// model: the prompt names the model, and a name may be empty.
 		NoChatModel: true,
-		Build:       poo.BuildInfo{Name: "poo", Version: buildVersion().String()},
+		Build:       core.BuildInfo{Name: "poo", Version: buildVersion().String()},
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
@@ -92,7 +92,7 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 
 	// The build rendered the prompt; the sections the command adds after
 	// it are its own fixed templates, so the render cannot fail here.
-	builder := poo.PromptBuilder(runtime.Options)
+	builder := core.PromptBuilder(runtime.Options)
 	if !o.pretty {
 		_, _ = io.WriteString(stdout, builder.Render())
 		return exit{}

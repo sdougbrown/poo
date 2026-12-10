@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/responses"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
@@ -29,7 +29,7 @@ import (
 //
 // It is the openai transport's own type, aliased here so a consumer reads one
 // type for the same thing.
-type Attempt = poo.Attempt
+type Attempt = core.Attempt
 
 // Options configures the transport.
 type Options struct {
@@ -47,7 +47,7 @@ type Options struct {
 	ToolsMode string
 	// ModelInfo is the model's info. It names the reasoning control, the
 	// temperature control and the modalities.
-	ModelInfo poo.ModelInfo
+	ModelInfo core.ModelInfo
 	// Reasoning is the reasoning setting: "default", a named level,
 	// "off", or a number of thinking tokens. The default sends no
 	// reasoning field, and the endpoint's own effort applies. A model
@@ -59,7 +59,7 @@ type Options struct {
 	ReasoningSummary string
 	// Sampling holds the sampling overrides. They win over the model
 	// info's own defaults, field by field.
-	Sampling poo.Sampling
+	Sampling core.Sampling
 	// Logger receives the transport's notes. A nil logger drops them.
 	Logger *slog.Logger
 	// OnAttempt is called for every attempt that failed, so a consumer
@@ -111,13 +111,13 @@ func New(cfg Options) *Transport {
 //
 // The snapshot is the serialized request body, exactly as it went out. A
 // fork is built from it, so the fork sends the same prefix.
-func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	body, err := t.buildBody(req)
 	if err != nil {
-		return nil, poo.Rendered{}, err
+		return nil, core.Rendered{}, err
 	}
-	rendered := poo.Rendered{
-		API:       poo.APIResponses,
+	rendered := core.Rendered{
+		API:       core.APIResponses,
 		Body:      body,
 		Messages:  len(req.Messages),
 		Inputs:    responses.ModalitiesOf(t.modelInfo(req)).Inputs(),
@@ -145,16 +145,16 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 // The model info a request was shaped for is not part of the body. The
 // snapshot's inputs therefore say which attachments the model reads. Its
 // session is the one the fork names.
-func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
-	if prev.API != poo.APIResponses {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
+	if prev.API != core.APIResponses {
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: fmt.Sprintf("the request snapshot belongs to the %q API, not the Responses API", prev.API),
 		}
 	}
 	if len(prev.Body) == 0 {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot holds no body to fork",
 		}
 	}

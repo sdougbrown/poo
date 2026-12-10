@@ -9,7 +9,7 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -76,7 +76,7 @@ func handleModels(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 }
 
 // printModels prints the catalog as a table.
-func printModels(models []poo.ModelInfo, stdout io.Writer) {
+func printModels(models []core.ModelInfo, stdout io.Writer) {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tMODEL\tENDPOINT\tAPI\tCONTEXT\tOPS")
 	for _, model := range models {
@@ -110,7 +110,7 @@ func explainModel(cat *catalog.Catalog, name string, stdout, stderr io.Writer) e
 }
 
 // joinOps renders the operations a model serves.
-func joinOps(ops []poo.Op) string {
+func joinOps(ops []core.Op) string {
 	out := ""
 	for i, op := range ops {
 		if i > 0 {

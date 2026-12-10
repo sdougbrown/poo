@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // The sink is a decide.Sink.

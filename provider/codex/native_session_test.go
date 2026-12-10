@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/compact/native"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/compact/native"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -26,9 +26,9 @@ func TestASessionCompactsNativelyOverTheCodexEndpoint(t *testing.T) {
 	sink := &pootest.Sink{}
 	opts := sessionOptions(t, srv.URL, sink)
 	opts.Model.ContextLimit = 1000
-	opts.Model.Ops = []poo.Op{poo.OpChat, poo.OpCompact}
+	opts.Model.Ops = []core.Op{core.OpChat, core.OpCompact}
 	opts.Compactor = native.New(native.Options{})
-	session, err := poo.New(opts)
+	session, err := core.New(opts)
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -41,7 +41,7 @@ func TestASessionCompactsNativelyOverTheCodexEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if result.Reason != poo.ReasonEndTurn {
+	if result.Reason != core.ReasonEndTurn {
 		t.Errorf("the run settled %q, want end_turn", result.Reason)
 	}
 	if result.Turns != 2 {

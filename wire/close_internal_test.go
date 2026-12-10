@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -26,13 +26,13 @@ const closeSignalCap = 10 * time.Second
 type holdingTransport struct{}
 
 // Stream holds the request until the run's context ends.
-func (t *holdingTransport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (t *holdingTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	<-ctx.Done()
-	return nil, poo.Rendered{}, ctx.Err()
+	return nil, core.Rendered{}, ctx.Err()
 }
 
 // Fork is not part of what this test drives.
-func (t *holdingTransport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
+func (t *holdingTransport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
 	return nil, context.Canceled
 }
 
@@ -53,12 +53,12 @@ func TestTheCloseAnswersAWaiterWhoseSettleEventWasNeverDelivered(t *testing.T) {
 	srv := newServer(Options{Bounds: Bounds{SettleWait: time.Minute}})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  &holdingTransport{},
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
-	}, poo.WithObserver(o))
+	}, core.WithObserver(o))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -89,12 +89,12 @@ func TestTheCloseAnswersAWaiterWhoseSettleEventWasNeverDelivered(t *testing.T) {
 	if settled.RunID != runID {
 		t.Fatalf("the waiter got the outcome of run %q, want %q", settled.RunID, runID)
 	}
-	if settled.Reason != string(poo.ReasonCancelled) {
-		t.Fatalf("the run settled %q, want %q", settled.Reason, poo.ReasonCancelled)
+	if settled.Reason != string(core.ReasonCancelled) {
+		t.Fatalf("the run settled %q, want %q", settled.Reason, core.ReasonCancelled)
 	}
 	logged, _, _ := entry.eventsAfter(0, 1<<20)
 	for _, evt := range logged {
-		if evt.Type == string(poo.EventRunSettled) {
+		if evt.Type == string(core.EventRunSettled) {
 			t.Fatalf("the entry's log holds a %s event the observer never delivered", evt.Type)
 		}
 	}
@@ -112,28 +112,28 @@ type blockingTool struct {
 }
 
 // Spec describes the tool.
-func (t *blockingTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *blockingTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "hold",
 		Description: "a tool that holds its call",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		Class:       poo.ClassSideEffecting,
+		Class:       core.ClassSideEffecting,
 	}
 }
 
 // Prepare validates the call's arguments.
-func (t *blockingTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *blockingTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return heldCall{}, nil
 }
 
 // Call holds the call until the test releases it.
-func (t *blockingTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *blockingTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	select {
 	case t.started <- struct{}{}:
 	default:
 	}
 	<-t.release
-	return poo.ToolResult{Text: "the tool ran"}, nil
+	return core.ToolResult{Text: "the tool ran"}, nil
 }
 
 // heldCall is a validated call of the blocking tool.
@@ -154,7 +154,7 @@ type flushSink struct {
 }
 
 // Append accepts every record.
-func (s *flushSink) Append(ctx context.Context, rec poo.Record) error { return nil }
+func (s *flushSink) Append(ctx context.Context, rec core.Record) error { return nil }
 
 // Flush reports the first flush.
 func (s *flushSink) Flush(ctx context.Context) error {
@@ -186,22 +186,22 @@ func TestTheCloseAnswersTheWaiterOfARunStillFinalizing(t *testing.T) {
 	settling := make(chan struct{})
 	var once sync.Once
 	o.deliver = func(_ *session, evt protocol.Event) error {
-		if evt.Type == string(poo.EventRunSettling) {
+		if evt.Type == string(core.EventRunSettling) {
 			once.Do(func() { close(settling) })
 		}
 		return nil
 	}
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport: pootest.NewTransport(pootest.Turn{
 			Calls: []pootest.Call{{Name: "hold", Arguments: json.RawMessage(`{}`)}},
 		}),
-		Tools:      map[string]poo.Tool{"hold": tool},
+		Tools:      map[string]core.Tool{"hold": tool},
 		ToolOrder:  []string{"hold"},
 		Sink:       sink,
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
-	}, poo.WithObserver(o))
+	}, core.WithObserver(o))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -291,22 +291,22 @@ func TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun(t *testing.T) {
 	settling := make(chan struct{})
 	var once sync.Once
 	o.deliver = func(_ *session, evt protocol.Event) error {
-		if evt.Type == string(poo.EventRunSettling) {
+		if evt.Type == string(core.EventRunSettling) {
 			once.Do(func() { close(settling) })
 		}
 		return nil
 	}
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport: pootest.NewTransport(pootest.Turn{
 			Calls: []pootest.Call{{Name: "hold", Arguments: json.RawMessage(`{}`)}},
 		}),
-		Tools:      map[string]poo.Tool{"hold": tool},
+		Tools:      map[string]core.Tool{"hold": tool},
 		ToolOrder:  []string{"hold"},
 		Sink:       sink,
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
-	}, poo.WithObserver(o))
+	}, core.WithObserver(o))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -378,12 +378,12 @@ func TestTheWaiterReadsTheOutcomeOfARunThatSettledBeforeTheClose(t *testing.T) {
 	srv := newServer(Options{})
 	o := &observer{srv: srv}
 	o.deliver = func(*session, protocol.Event) error { return nil }
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  pootest.NewTransport(pootest.Turn{Text: "done"}),
 		SessionID:  "s1",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
-	}, poo.WithObserver(o))
+	}, core.WithObserver(o))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -426,7 +426,7 @@ func TestTheWaiterReadsTheOutcomeOfARunThatSettledBeforeTheClose(t *testing.T) {
 func TestTheTwoSettleOutcomesAgree(t *testing.T) {
 	cases := []struct {
 		name      string
-		transport poo.ChatTransport
+		transport core.ChatTransport
 		cancel    bool
 	}{
 		{"an ended run", pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop", InputTokens: 12, OutputTokens: 3}), false},
@@ -434,10 +434,10 @@ func TestTheTwoSettleOutcomesAgree(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			sess, err := poo.New(poo.Options{
+			sess, err := core.New(core.Options{
 				Transport:  c.transport,
 				SessionID:  "s1",
-				Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+				Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 				WorkingDir: t.TempDir(),
 			})
 			if err != nil {
@@ -461,7 +461,7 @@ func TestTheTwoSettleOutcomesAgree(t *testing.T) {
 			var fromEvent protocol.Settled
 			found := false
 			for _, ev := range sess.Events() {
-				if ev.Name != poo.EventRunSettled {
+				if ev.Name != core.EventRunSettled {
 					continue
 				}
 				fromEvent, found = settledOf(protocol.Event{Type: string(ev.Name), Payload: ev.Payload})

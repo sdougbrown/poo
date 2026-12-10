@@ -4,15 +4,15 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/anthropic"
 )
 
 func TestTheSystemPromptTravelsAlone(t *testing.T) {
-	msgs := []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "be brief"),
-		poo.NewTextMessage(poo.RoleSystem, "stay kind"),
-		poo.NewTextMessage(poo.RoleUser, "hi"),
+	msgs := []core.Message{
+		core.NewTextMessage(core.RoleSystem, "be brief"),
+		core.NewTextMessage(core.RoleSystem, "stay kind"),
+		core.NewTextMessage(core.RoleUser, "hi"),
 	}
 	messages, system, err := anthropic.Messages(msgs)
 	if err != nil {
@@ -27,11 +27,11 @@ func TestTheSystemPromptTravelsAlone(t *testing.T) {
 }
 
 func TestAToolResultAnswersItsCall(t *testing.T) {
-	toolCall := poo.ContentBlock{Kind: poo.ContentToolCall, ToolCallID: "toolu_1", Name: "get_weather", Arguments: json.RawMessage(`{"city":"Paris"}`)}
-	resultBlock0 := poo.ContentBlock{Kind: poo.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}
-	msgs := []poo.Message{
-		{Role: poo.RoleAssistant, Content: []poo.ContentBlock{toolCall}},
-		{Role: poo.RoleTool, Content: []poo.ContentBlock{resultBlock0}},
+	toolCall := core.ContentBlock{Kind: core.ContentToolCall, ToolCallID: "toolu_1", Name: "get_weather", Arguments: json.RawMessage(`{"city":"Paris"}`)}
+	resultBlock0 := core.ContentBlock{Kind: core.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}
+	msgs := []core.Message{
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{toolCall}},
+		{Role: core.RoleTool, Content: []core.ContentBlock{resultBlock0}},
 	}
 	messages, _, err := anthropic.Messages(msgs)
 	if err != nil {
@@ -61,8 +61,8 @@ func TestAToolResultAnswersItsCall(t *testing.T) {
 }
 
 func TestAnAttachmentRidesAsBase64(t *testing.T) {
-	msgs := []poo.Message{{Role: poo.RoleUser, Content: []poo.ContentBlock{{
-		Kind:      poo.ContentImage,
+	msgs := []core.Message{{Role: core.RoleUser, Content: []core.ContentBlock{{
+		Kind:      core.ContentImage,
 		MediaType: "image/png",
 		Data:      []byte("by"),
 	}}}}
@@ -80,8 +80,8 @@ func TestAnAttachmentRidesAsBase64(t *testing.T) {
 }
 
 func TestSoundIsLeftOutOfTheMessage(t *testing.T) {
-	msgs := []poo.Message{{Role: poo.RoleUser, Content: []poo.ContentBlock{{
-		Kind:      poo.ContentAudio,
+	msgs := []core.Message{{Role: core.RoleUser, Content: []core.ContentBlock{{
+		Kind:      core.ContentAudio,
 		MediaType: "audio/wav",
 		Data:      []byte("by"),
 	}}}}
@@ -98,8 +98,8 @@ func TestAHistoryThatOpensWithAResultAnswersAsOneMessage(t *testing.T) {
 	// A history that starts with a tool result has no message to add to,
 	// so the result opens one instead of reaching for a place that is
 	// not there.
-	result := poo.ContentBlock{Kind: poo.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}
-	msgs := []poo.Message{{Role: poo.RoleTool, Content: []poo.ContentBlock{result}}}
+	result := core.ContentBlock{Kind: core.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}
+	msgs := []core.Message{{Role: core.RoleTool, Content: []core.ContentBlock{result}}}
 	messages, _, err := anthropic.Messages(msgs)
 	if err != nil {
 		t.Fatalf("converting: %v", err)
@@ -116,15 +116,15 @@ func TestTheResultsOfABatchAnswerAsOneMessage(t *testing.T) {
 	// A turn with two calls returns two tool messages, and the Messages
 	// API alternates roles: both answers ride in the one user message that
 	// answers the assistant message that asked.
-	calls := poo.Message{Role: poo.RoleAssistant, Content: []poo.ContentBlock{
-		{Kind: poo.ContentToolCall, ToolCallID: "toolu_1", Name: "get_weather", Arguments: json.RawMessage(`{}`)},
-		{Kind: poo.ContentToolCall, ToolCallID: "toolu_2", Name: "get_time", Arguments: json.RawMessage(`{}`)},
+	calls := core.Message{Role: core.RoleAssistant, Content: []core.ContentBlock{
+		{Kind: core.ContentToolCall, ToolCallID: "toolu_1", Name: "get_weather", Arguments: json.RawMessage(`{}`)},
+		{Kind: core.ContentToolCall, ToolCallID: "toolu_2", Name: "get_time", Arguments: json.RawMessage(`{}`)},
 	}}
-	results := []poo.Message{
-		{Role: poo.RoleTool, Content: []poo.ContentBlock{{Kind: poo.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}}},
-		{Role: poo.RoleTool, Content: []poo.ContentBlock{{Kind: poo.ContentToolResult, ToolCallID: "toolu_2", Text: "14:00"}}},
+	results := []core.Message{
+		{Role: core.RoleTool, Content: []core.ContentBlock{{Kind: core.ContentToolResult, ToolCallID: "toolu_1", Text: "sunny"}}},
+		{Role: core.RoleTool, Content: []core.ContentBlock{{Kind: core.ContentToolResult, ToolCallID: "toolu_2", Text: "14:00"}}},
 	}
-	msgs := append([]poo.Message{poo.NewTextMessage(poo.RoleUser, "Paris?")}, calls)
+	msgs := append([]core.Message{core.NewTextMessage(core.RoleUser, "Paris?")}, calls)
 	msgs = append(msgs, results...)
 	messages, _, err := anthropic.Messages(msgs)
 	if err != nil {
@@ -143,10 +143,10 @@ func TestTheResultsOfABatchAnswerAsOneMessage(t *testing.T) {
 }
 
 func TestARequiredForeignBlockIsRefused(t *testing.T) {
-	msgs := []poo.Message{{Role: poo.RoleAssistant, Content: []poo.ContentBlock{{
-		Kind: poo.ContentProvider,
-		Provider: &poo.ProviderBlock{
-			API:      poo.APIResponses,
+	msgs := []core.Message{{Role: core.RoleAssistant, Content: []core.ContentBlock{{
+		Kind: core.ContentProvider,
+		Provider: &core.ProviderBlock{
+			API:      core.APIResponses,
 			Type:     "reasoning",
 			Data:     json.RawMessage(`{}`),
 			Required: true,
@@ -158,11 +158,11 @@ func TestARequiredForeignBlockIsRefused(t *testing.T) {
 }
 
 func TestARequiredForeignCompanionIsRefusedToo(t *testing.T) {
-	msgs := []poo.Message{{Role: poo.RoleAssistant, Content: []poo.ContentBlock{{
-		Kind: poo.ContentThinking,
+	msgs := []core.Message{{Role: core.RoleAssistant, Content: []core.ContentBlock{{
+		Kind: core.ContentThinking,
 		Text: "Let me consider",
-		Provider: &poo.ProviderBlock{
-			API:      poo.APIResponses,
+		Provider: &core.ProviderBlock{
+			API:      core.APIResponses,
 			Type:     "reasoning",
 			Data:     json.RawMessage(`{}`),
 			Required: true,
@@ -174,8 +174,8 @@ func TestARequiredForeignCompanionIsRefusedToo(t *testing.T) {
 }
 
 func TestAPdfRidesAsADocument(t *testing.T) {
-	msgs := []poo.Message{{Role: poo.RoleUser, Content: []poo.ContentBlock{{
-		Kind:      poo.ContentImage,
+	msgs := []core.Message{{Role: core.RoleUser, Content: []core.ContentBlock{{
+		Kind:      core.ContentImage,
 		MediaType: "application/pdf",
 		Data:      []byte("by"),
 	}}}}

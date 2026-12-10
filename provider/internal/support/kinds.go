@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The error-kind table.
@@ -61,33 +61,33 @@ type ErrorResponse struct {
 //	401, 403                               → auth_failed
 //	other 4xx                              → invalid_request
 //	5xx                                    → server
-func FailureKind(status int, code, errType, message string, fallback poo.ProviderKind) poo.ProviderKind {
+func FailureKind(status int, code, errType, message string, fallback core.ProviderKind) core.ProviderKind {
 	switch {
 	case isContextLength(code, message):
-		return poo.ProviderKindContextLength
+		return core.ProviderKindContextLength
 	case isOutputLimit(status, message):
-		return poo.ProviderKindOutputLimit
+		return core.ProviderKindOutputLimit
 	case isQuota(code, message):
-		return poo.ProviderKindUsageLimit
+		return core.ProviderKindUsageLimit
 	case isBilling(code, errType):
-		return poo.ProviderKindPlanInactive
+		return core.ProviderKindPlanInactive
 	case isRateLimit(code, errType, message):
-		return poo.ProviderKindRateLimited
+		return core.ProviderKindRateLimited
 	}
 
 	switch status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return poo.ProviderKindAuthFailed
+		return core.ProviderKindAuthFailed
 	case http.StatusPaymentRequired:
-		return poo.ProviderKindPlanInactive
+		return core.ProviderKindPlanInactive
 	case http.StatusTooManyRequests:
-		return poo.ProviderKindRateLimited
+		return core.ProviderKindRateLimited
 	}
 	switch {
 	case status >= 400 && status < 500:
-		return poo.ProviderKindInvalidRequest
+		return core.ProviderKindInvalidRequest
 	case status >= 500:
-		return poo.ProviderKindServer
+		return core.ProviderKindServer
 	}
 	return fallback
 }
@@ -99,9 +99,9 @@ func FailureKind(status int, code, errType, message string, fallback poo.Provide
 // token count come from the message, so every path that turns a wire
 // failure into an error — a rejected response, an error body, an error
 // event in a stream — carries the same numbers to the session.
-func NewProviderError(status int, code, errType, message string, fallback poo.ProviderKind) *poo.ProviderError {
+func NewProviderError(status int, code, errType, message string, fallback core.ProviderKind) *core.ProviderError {
 	kind := FailureKind(status, code, errType, message, fallback)
-	return &poo.ProviderError{
+	return &core.ProviderError{
 		Kind:         kind,
 		Message:      message,
 		Status:       status,
@@ -272,8 +272,8 @@ var outputLimitPatterns = []*regexp.Regexp{
 
 // outputLimitOf returns the largest output-token count a rejection
 // states, or zero when it states none.
-func outputLimitOf(kind poo.ProviderKind, message string) int {
-	if kind != poo.ProviderKindOutputLimit {
+func outputLimitOf(kind core.ProviderKind, message string) int {
+	if kind != core.ProviderKindOutputLimit {
 		return 0
 	}
 	lower := strings.ToLower(message)
@@ -301,8 +301,8 @@ var promptTokenPatterns = []*regexp.Regexp{
 
 // promptTokensOf returns the prompt's token count a context-length
 // rejection states, or zero when it states none.
-func promptTokensOf(kind poo.ProviderKind, message string) int {
-	if kind != poo.ProviderKindContextLength {
+func promptTokensOf(kind core.ProviderKind, message string) int {
+	if kind != core.ProviderKindContextLength {
 		return 0
 	}
 	lower := strings.ToLower(message)
@@ -457,7 +457,7 @@ func ClassifyStatus(resp *http.Response) error {
 		message = resp.Status
 	}
 
-	perr := NewProviderError(resp.StatusCode, code, er.Error.Type, message, poo.ProviderKindServer)
+	perr := NewProviderError(resp.StatusCode, code, er.Error.Type, message, core.ProviderKindServer)
 	perr.RetryAfter = RetryAfter(resp)
 	perr.ResetsAt = resetAt(resp.Header, body)
 	return perr
@@ -468,7 +468,7 @@ func ClassifyStatus(resp *http.Response) error {
 //
 // A body that names no failure is not one: the endpoint answered with
 // something the transport cannot read, and the caller says so.
-func ErrorInBody(body []byte, status int, header http.Header) (*poo.ProviderError, bool) {
+func ErrorInBody(body []byte, status int, header http.Header) (*core.ProviderError, bool) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return nil, false
@@ -484,7 +484,7 @@ func ErrorInBody(body []byte, status int, header http.Header) (*poo.ProviderErro
 	if message == "" {
 		message = "the endpoint returned an error"
 	}
-	perr := NewProviderError(status, code, payload.Error.Type, message, poo.ProviderKindInvalidRequest)
+	perr := NewProviderError(status, code, payload.Error.Type, message, core.ProviderKindInvalidRequest)
 	perr.ResetsAt = resetAt(header, body)
 	return perr, true
 }
@@ -513,7 +513,7 @@ func ClassifyTransportError(parent, request context.Context, err error) error {
 		return parent.Err()
 	}
 	if request != nil && request.Err() != nil {
-		return &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: request.Err().Error()}
+		return &core.ProviderError{Kind: core.ProviderKindNetwork, Message: request.Err().Error()}
 	}
-	return &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+	return &core.ProviderError{Kind: core.ProviderKindNetwork, Message: err.Error()}
 }

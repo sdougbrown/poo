@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 

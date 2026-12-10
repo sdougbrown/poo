@@ -21,9 +21,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/internal/urlnorm"
-	"github.com/sdougbrown/poo/prompt"
 )
 
 // Defaults for the fetch tool.
@@ -71,8 +71,8 @@ type Tool struct {
 func New() *Tool { return &Tool{} }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "fetch",
 		Description: "Fetch a URL over HTTP(S) and return its body; HTML pages come back as Markdown.",
 		Schema: json.RawMessage(`{
@@ -84,7 +84,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   "required": ["url"],
   "additionalProperties": false
 }`),
-		Class:      poo.ClassReadOnly,
+		Class:      core.ClassReadOnly,
 		PrimaryArg: "url",
 	}
 }
@@ -142,26 +142,26 @@ func (p *prepared) EvidenceArguments() json.RawMessage { return p.CanonicalKey()
 // The structural checks are the schema's: unknown fields, the format's
 // enum, and the required url. The domain checks stay here, since a URL
 // that parses is not one the fetch can make.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("fetch: %v", err)
+			return nil, core.InvalidArgsf("fetch: %v", err)
 		}
 	}
 	if strings.TrimSpace(a.URL) == "" {
-		return nil, poo.InvalidArgsf("fetch: url is empty")
+		return nil, core.InvalidArgsf("fetch: url is empty")
 	}
 	parsed, err := url.Parse(a.URL)
 	if err != nil {
-		return nil, poo.InvalidArgsf("fetch: the url %q is malformed: %v", a.URL, err)
+		return nil, core.InvalidArgsf("fetch: the url %q is malformed: %v", a.URL, err)
 	}
 	switch parsed.Scheme {
 	case "http", "https":
 	case "":
-		return nil, poo.InvalidArgsf("fetch: the url %q has no scheme", a.URL)
+		return nil, core.InvalidArgsf("fetch: the url %q has no scheme", a.URL)
 	default:
-		return nil, poo.InvalidArgsf("fetch: the url %q is not http or https", a.URL)
+		return nil, core.InvalidArgsf("fetch: the url %q is not http or https", a.URL)
 	}
 	return &prepared{raw: a.URL, parsed: parsed, format: a.Format}, nil
 }
@@ -171,10 +171,10 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 // The result text is a header of fields, then the body; the structured
 // payload holds the same fields as JSON. A body the cap cannot hold is
 // elided the way the bash observation is, and the header says so.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, fmt.Errorf("fetch: prepared value is not a fetch call")
+		return core.ToolResult{}, fmt.Errorf("fetch: prepared value is not a fetch call")
 	}
 
 	timeout := DefaultTimeoutS
@@ -203,7 +203,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// here and at every redirect.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.parsed.String(), nil)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("fetch: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("fetch: %v", err), IsError: true}, nil
 	}
 	req.Header.Set("User-Agent", userAgent)
 	req.Header.Set("Accept", "*/*")
@@ -213,13 +213,13 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	// guard is the check, and the host resolves once, not twice.
 	if len(proxyHosts()) > 0 {
 		if err := checkHost(ctx, p.parsed.Hostname(), env.Settings.FetchAllowPrivateHosts); err != nil {
-			return poo.ToolResult{Text: err.Error(), IsError: true}, nil
+			return core.ToolResult{Text: err.Error(), IsError: true}, nil
 		}
 	}
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("fetch: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("fetch: %v", err), IsError: true}, nil
 	}
 	defer resp.Body.Close()
 
@@ -231,7 +231,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 
 	body, truncated, err := readBody(resp.Body, maxBytes)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("fetch: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("fetch: %v", err), IsError: true}, nil
 	}
 	observation.Truncated = truncated
 	observation.Size = int64(len(body))
@@ -247,7 +247,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		if format == FormatMarkdown {
 			markdown, convErr := convert(body, observation.ContentType)
 			if convErr != nil {
-				return poo.ToolResult{Text: "fetch: " + convErr.Error(), IsError: true}, nil
+				return core.ToolResult{Text: "fetch: " + convErr.Error(), IsError: true}, nil
 			}
 			observation.Body = markdown
 		} else {
@@ -256,7 +256,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	}
 
 	text, structured := render(observation, env.Settings.ObservationCapChars)
-	return poo.ToolResult{Text: text, Structured: structured}, nil
+	return core.ToolResult{Text: text, Structured: structured}, nil
 }
 
 // defaultFormat picks the format a response comes back in when the

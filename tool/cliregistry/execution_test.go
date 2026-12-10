@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/exec/bwrap"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -63,11 +63,11 @@ func sandbox(t *testing.T) *bwrap.Executor {
 }
 
 // runCall prepares and runs one call with no arguments.
-func runCall(t *testing.T, tool *cliregistry.CallTool, env poo.ToolEnv) (poo.ToolResult, error) {
+func runCall(t *testing.T, tool *cliregistry.CallTool, env core.ToolEnv) (core.ToolResult, error) {
 	t.Helper()
 	prepared, err := prepare(t, tool, `{"command":"probe","args":{}}`)
 	if err != nil {
-		return poo.ToolResult{}, err
+		return core.ToolResult{}, err
 	}
 	return tool.Call(context.Background(), prepared, env)
 }
@@ -99,7 +99,7 @@ func TestTheCLIRunsInTheSessionDirectory(t *testing.T) {
 	dir := t.TempDir()
 	tool := execTool(t, []string{"/bin/pwd"}, nil)
 
-	res, err := runCall(t, tool, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := runCall(t, tool, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestTheManifestDirectoryWins(t *testing.T) {
 		"cwd": map[string]any{"mode": "allow", "roots": []string{dir}},
 	})
 
-	res, err := runCall(t, tool, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: t.TempDir()}})
+	res, err := runCall(t, tool, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: t.TempDir()}})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestAScrubbedVariableIsNotResolved(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := runCall(t, tool, poo.ToolEnv{Env: c.env})
+			_, err := runCall(t, tool, core.ToolEnv{Env: c.env})
 			if err == nil {
 				t.Fatalf("the call resolved a variable the session's environment does not hold")
 			}
@@ -162,7 +162,7 @@ func TestAScrubbedVariableIsNotResolved(t *testing.T) {
 	// The same call with the variable in the session's environment
 	// reads it there and nowhere else.
 	t.Run("present", func(t *testing.T) {
-		res, err := runCall(t, tool, poo.ToolEnv{Env: os.Environ()})
+		res, err := runCall(t, tool, core.ToolEnv{Env: os.Environ()})
 		if err != nil {
 			t.Fatalf("running the tool: %v", err)
 		}
@@ -183,7 +183,7 @@ func TestASessionReferenceResolvesAtTheCall(t *testing.T) {
 		"env": map[string]string{"WHINNY_SESSION_ID": "session:id"},
 	})
 	for _, sessionID := range []string{"sess-one", "sess-two"} {
-		res, err := runCall(t, tool, poo.ToolEnv{SessionID: sessionID, Env: bash.ScrubEnv(os.Environ(), bash.Scrub{Passthrough: []string{"PATH"}})})
+		res, err := runCall(t, tool, core.ToolEnv{SessionID: sessionID, Env: bash.ScrubEnv(os.Environ(), bash.Scrub{Passthrough: []string{"PATH"}})})
 		if err != nil {
 			t.Fatalf("running the tool for %q: %v", sessionID, err)
 		}
@@ -201,7 +201,7 @@ func TestASessionReferenceResolvesAtTheCall(t *testing.T) {
 	unknown := execTool(t, []string{"/bin/sh", "-c", "touch $0", marker}, map[string]any{
 		"env": map[string]string{"SESSION": "session:id"},
 	})
-	_, err := runCall(t, unknown, poo.ToolEnv{Env: os.Environ()})
+	_, err := runCall(t, unknown, core.ToolEnv{Env: os.Environ()})
 	if err == nil || !strings.Contains(err.Error(), "no session id") {
 		t.Errorf("the call without a session ID returned %v, want the fail-closed error", err)
 	}
@@ -229,8 +229,8 @@ func TestTheCLIRunsUnderBothExecutors(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tool := execTool(t, command, nil).WithExecutor(c.executor)
-			res, err := runCall(t, tool, poo.ToolEnv{
-				PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+			res, err := runCall(t, tool, core.ToolEnv{
+				PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 				Env:        bash.ScrubEnv(os.Environ(), bash.Scrub{Names: []string{name}}),
 			})
 			if err != nil {
@@ -284,8 +284,8 @@ func assertProcfsSecret(t *testing.T, executor exec.Executor, want bool) {
 		tool := execTool(t, []string{"/bin/sh", "-c",
 			`tr '\0' '\n' < "/proc/$PPID/environ" | grep '^` + procKey + `='`, "probe"}, nil).
 			WithExecutor(executor)
-		res, err := runCall(t, tool, poo.ToolEnv{
-			PrepareEnv: poo.PrepareEnv{WorkingDir: t.TempDir()},
+		res, err := runCall(t, tool, core.ToolEnv{
+			PrepareEnv: core.PrepareEnv{WorkingDir: t.TempDir()},
 			Env:        os.Environ(),
 		})
 		if err != nil {
@@ -323,7 +323,7 @@ func assertProcfsSecret(t *testing.T, executor exec.Executor, want bool) {
 func TestAFailedCLIReportsBothStreams(t *testing.T) {
 	tool := execTool(t, []string{"/bin/sh", "-c", "printf failed-stdout; printf failed-stderr >&2; exit 3"}, nil)
 
-	res, err := runCall(t, tool, poo.ToolEnv{})
+	res, err := runCall(t, tool, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -351,7 +351,7 @@ func TestATimedOutCLIReportsItsPartialOutput(t *testing.T) {
 		map[string]any{"timeout": "200ms"})
 
 	start := time.Now()
-	res, err := runCall(t, tool, poo.ToolEnv{})
+	res, err := runCall(t, tool, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -389,7 +389,7 @@ func TestASpaceArrayBindingIsOneFlagPerElement(t *testing.T) {
 		"bindings": []any{map[string]any{"property": "tags", "style": "space", "flag": "--tag"}},
 	})
 
-	res := call(t, tool, `{"command":"probe","args":{"tags":["one","two"]}}`, poo.ToolEnv{})
+	res := call(t, tool, `{"command":"probe","args":{"tags":["one","two"]}}`, core.ToolEnv{})
 	if output, _ := observation(t, res)[bash.EnvelopeOutput].(string); output != "<--tag>\n<one>\n<--tag>\n<two>\n" {
 		t.Errorf("the space-bound array is %q, want one flag and one value per element", output)
 	}
@@ -422,7 +422,7 @@ func TestADashLeadingValueCannotBecomeAFlag(t *testing.T) {
 	if err == nil {
 		t.Fatal("a value that looks like an option prepared")
 	}
-	var invalid *poo.ErrInvalidArgs
+	var invalid *core.ErrInvalidArgs
 	if !errors.As(err, &invalid) {
 		t.Fatalf("the failure is %T, want a *poo.ErrInvalidArgs: %v", err, err)
 	}
@@ -442,7 +442,7 @@ func TestADashLeadingValueCannotBecomeAFlag(t *testing.T) {
 		},
 		"bindings": []any{map[string]any{"property": "words", "style": "positional"}},
 	})
-	res := call(t, positional, `{"command":"probe","args":{"words":["ok","-rf"]}}`, poo.ToolEnv{})
+	res := call(t, positional, `{"command":"probe","args":{"words":["ok","-rf"]}}`, core.ToolEnv{})
 	if output, _ := observation(t, res)[bash.EnvelopeOutput].(string); output != "<ok>\n<-->\n<-rf>\n" {
 		t.Errorf("the positional value was not escaped: %q", output)
 	}
@@ -468,7 +468,7 @@ func TestACancelledCallStopsTheCLI(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = tool.Call(ctx, prepared, poo.ToolEnv{})
+		_, _ = tool.Call(ctx, prepared, core.ToolEnv{})
 	}()
 	pid := waitForPID(t, pidPath)
 	defer func() {
@@ -499,7 +499,7 @@ func TestAClosedSessionStopsTheCLI(t *testing.T) {
 	})
 
 	policy, err := perm.New(perm.Options{
-		Rules: []perm.Rule{{Class: poo.ClassSideEffecting, Action: perm.ActionAllow}},
+		Rules: []perm.Rule{{Class: core.ClassSideEffecting, Action: perm.ActionAllow}},
 	})
 	if err != nil {
 		t.Fatalf("building the policy: %v", err)
@@ -511,14 +511,14 @@ func TestAClosedSessionStopsTheCLI(t *testing.T) {
 		}}},
 		pootest.Turn{Text: "done"},
 	)
-	session, err := poo.New(poo.Options{
+	session, err := core.New(core.Options{
 		Transport: transport,
-		Tools:     map[string]poo.Tool{cliregistry.CallToolName: tool},
+		Tools:     map[string]core.Tool{cliregistry.CallToolName: tool},
 		ToolOrder: []string{cliregistry.CallToolName},
 		Sink:      pootest.NewSink(),
 		SessionID: "s1",
-		Model:     poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-	}, poo.WithPolicy(policy))
+		Model:     core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+	}, core.WithPolicy(policy))
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
 	}
@@ -555,7 +555,7 @@ func TestASameGroupChildDoesNotOutliveTheCall(t *testing.T) {
 		map[string]any{"timeout": "2s"})
 
 	start := time.Now()
-	res, err := runCall(t, tool, poo.ToolEnv{})
+	res, err := runCall(t, tool, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -601,7 +601,7 @@ func TestAnAlreadyCancelledCallStartsNothing(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	res, err := tool.Call(ctx, prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := tool.Call(ctx, prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -639,7 +639,7 @@ func TestAnAlreadyCancelledSandboxDoesNotExecute(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for i := 0; i < 3; i++ {
-		res, err := tool.Call(ctx, prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+		res, err := tool.Call(ctx, prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 		if err != nil {
 			t.Fatalf("running the tool: %v", err)
 		}
@@ -673,7 +673,7 @@ func TestACLIThatExitsBeforeTheDeadlineIsNotATimeout(t *testing.T) {
 		"probe", ready}, map[string]any{"timeout": "500ms"})
 
 	start := time.Now()
-	res, err := runCall(t, tool, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := runCall(t, tool, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("running the tool: %v", err)
 	}
@@ -710,8 +710,8 @@ func TestACutCaptureSaysSo(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := execTool(t, []string{"/bin/sh", "-c", tc.command}, tc.extra)
-			res, err := runCall(t, tool, poo.ToolEnv{
-				Settings: poo.ToolSettings{ObservationCapChars: poo.NestedOutputCapChars},
+			res, err := runCall(t, tool, core.ToolEnv{
+				Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
 			})
 			if err != nil {
 				t.Fatalf("running the tool: %v", err)
@@ -745,7 +745,7 @@ func TestARunningCLIReportsProgress(t *testing.T) {
 
 	progress := make(chan func() string, 1)
 	done := make(chan error, 1)
-	env := poo.ToolEnv{SetProgress: func(fn func() string) { progress <- fn }}
+	env := core.ToolEnv{SetProgress: func(fn func() string) { progress <- fn }}
 	go func() {
 		_, err := tool.Call(context.Background(), prepared, env)
 		done <- err

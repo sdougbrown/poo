@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
@@ -69,7 +69,7 @@ type ToolCall struct {
 // message carrying them: the Chat Completions API takes an image only in a user
 // message's parts, unlike the Responses and Messages APIs, which take one inside
 // the tool result itself.
-func Messages(msgs []poo.Message) ([]Message, error) {
+func Messages(msgs []core.Message) ([]Message, error) {
 	out := make([]Message, 0, len(msgs))
 	var pending []ContentPart
 	flush := func() {
@@ -99,36 +99,36 @@ func Messages(msgs []poo.Message) ([]Message, error) {
 }
 
 // message turns one core message into the wire shape.
-func message(m poo.Message) (Message, []ContentPart, error) {
+func message(m core.Message) (Message, []ContentPart, error) {
 	cm := Message{Role: string(m.Role)}
 
 	var text strings.Builder
 	var calls []ToolCall
-	var attachments []poo.ContentBlock
+	var attachments []core.ContentBlock
 	toolResult := false
 	// The provider blocks are checked in a pass of their own, so a block
 	// after a tool result is checked too.
 	for _, c := range m.Content {
 		if c.Provider != nil {
-			if err := transport.CarryError(poo.APIChatCompletions, false, c.Provider); err != nil {
+			if err := transport.CarryError(core.APIChatCompletions, false, c.Provider); err != nil {
 				return Message{}, nil, err
 			}
 		}
 	}
 	for _, c := range m.Content {
 		switch c.Kind {
-		case poo.ContentProvider:
+		case core.ContentProvider:
 			// The block's payload is opaque and has no wire field here.
 			// CarryError has already refused a required block, so
 			// what is left is optional and omitted. The plan's "the
 			// omission is recorded" is the loop's responsibility: the
 			// wire cannot write records.
-		case poo.ContentText:
+		case core.ContentText:
 			text.WriteString(c.Text)
-		case poo.ContentThinking:
+		case core.ContentThinking:
 			// The wire shape has no separate thinking field, so thinking is
 			// dropped rather than merged into the answer.
-		case poo.ContentToolCall:
+		case core.ContentToolCall:
 			var ct ToolCall
 			ct.Index = len(calls)
 			ct.ID = c.ToolCallID
@@ -136,9 +136,9 @@ func message(m poo.Message) (Message, []ContentPart, error) {
 			ct.Function.Name = c.Name
 			ct.Function.Arguments = string(c.Arguments)
 			calls = append(calls, ct)
-		case poo.ContentImage, poo.ContentAudio:
+		case core.ContentImage, core.ContentAudio:
 			attachments = append(attachments, c)
-		case poo.ContentToolResult:
+		case core.ContentToolResult:
 			// The loop keeps going: an attachment the tool returned follows
 			// its result block, in the same message.
 			toolResult = true
@@ -154,7 +154,7 @@ func message(m poo.Message) (Message, []ContentPart, error) {
 
 	if text.Len() > 0 {
 		cm.Content = text.String()
-	} else if cm.Role == string(poo.RoleAssistant) && len(calls) == 0 {
+	} else if cm.Role == string(core.RoleAssistant) && len(calls) == 0 {
 		// An assistant message with neither content nor tool calls is out of
 		// spec: the API only makes content optional when tool_calls are
 		// present, and a strict server answers the bare message with a 400.
@@ -172,19 +172,19 @@ func message(m poo.Message) (Message, []ContentPart, error) {
 // A block the wire cannot render fails the request: an attachment the core
 // accepts and this wire leaves out is a picture or a recording the model never
 // hears about, and a silent drop is worse than a loud one.
-func attachmentParts(attachments []poo.ContentBlock) ([]ContentPart, error) {
+func attachmentParts(attachments []core.ContentBlock) ([]ContentPart, error) {
 	if len(attachments) == 0 {
 		return nil, nil
 	}
 	parts := make([]ContentPart, 0, len(attachments))
 	for _, attachment := range attachments {
 		switch attachment.Kind {
-		case poo.ContentImage:
+		case core.ContentImage:
 			parts = append(parts, ContentPart{
 				Type:     "image_url",
 				ImageURL: &ImageURL{URL: transport.AttachmentDataURL(attachment)},
 			})
-		case poo.ContentAudio:
+		case core.ContentAudio:
 			format := transport.AudioFormat(attachment.MediaType)
 			if format == "" {
 				return nil, fmt.Errorf("the Chat Completions wire has no format name for %q", attachment.MediaType)

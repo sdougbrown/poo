@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 

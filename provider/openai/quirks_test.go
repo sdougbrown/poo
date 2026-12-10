@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -27,10 +27,10 @@ func TestTheThinkTagsAreStrippedIntoThinking(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkThinkTags}},
+		ModelInfo: core.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkThinkTags}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -71,10 +71,10 @@ func TestTheOpaqueReasoningIsDropped(t *testing.T) {
 			tr := openai.New(openai.Options{
 				Endpoint:  srv.URL,
 				Model:     "subq-savant-1.4",
-				ModelInfo: poo.ModelInfo{Name: "subq-savant-1.4", Quirks: c.quirks},
+				ModelInfo: core.ModelInfo{Name: "subq-savant-1.4", Quirks: c.quirks},
 			})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "subq-savant-1.4", MaxTokens: 200})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "subq-savant-1.4", MaxTokens: 200})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -107,10 +107,10 @@ func TestTheChatTemplateThinkingIsAskedFor(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkChatTemplateThinking}},
+		ModelInfo: core.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkChatTemplateThinking}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -134,13 +134,13 @@ func TestTheToolSchemasAreSimplified(t *testing.T) {
 		Endpoint:  srv.URL,
 		Model:     "m",
 		ToolsMode: "native",
-		ModelInfo: poo.ModelInfo{Name: "weak", Quirks: []string{openai.QuirkSimplifyToolSchemas}},
+		ModelInfo: core.ModelInfo{Name: "weak", Quirks: []string{openai.QuirkSimplifyToolSchemas}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		Tools: []poo.ToolSpec{{
+		Tools: []core.ToolSpec{{
 			Name:        "read",
 			Description: "read a file",
 			Schema: json.RawMessage(`{"type":"object","properties":{"path":{"type":"string","description":"the path"},"additionalProperties":false},` +
@@ -186,10 +186,10 @@ func TestTheDegenerateStreamIsOnlyLogged(t *testing.T) {
 		Endpoint:  srv.URL,
 		Model:     "m",
 		Logger:    slog.New(slog.NewTextHandler(&log, nil)),
-		ModelInfo: poo.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkDegenerateStream}},
+		ModelInfo: core.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkDegenerateStream}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -213,10 +213,10 @@ func TestTheTextToolCallsAreReadInNativeMode(t *testing.T) {
 		Endpoint:  srv.URL,
 		Model:     "m",
 		ToolsMode: "native",
-		ModelInfo: poo.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkTextToolCalls}},
+		ModelInfo: core.ModelInfo{Name: "gemma4", Quirks: []string{openai.QuirkTextToolCalls}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -238,13 +238,13 @@ func TestTheQuirksAreAppliedInTheDescriptorsOrder(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint: srv.URL,
 		Model:    "m",
-		ModelInfo: poo.ModelInfo{
+		ModelInfo: core.ModelInfo{
 			Name:   "gemma4",
 			Quirks: []string{openai.QuirkChatTemplateThinking, openai.QuirkSimplifyToolSchemas},
 		},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -266,10 +266,10 @@ func TestAnUnknownQuirkIsNoted(t *testing.T) {
 		Endpoint:  srv.URL,
 		Model:     "m",
 		Logger:    slog.New(slog.NewTextHandler(&log, nil)),
-		ModelInfo: poo.ModelInfo{Name: "gemma4", Quirks: []string{"not_a_quirk"}},
+		ModelInfo: core.ModelInfo{Name: "gemma4", Quirks: []string{"not_a_quirk"}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -302,14 +302,14 @@ func TestTheAudioURLQuirkSendsAURL(t *testing.T) {
 			tr := openai.New(openai.Options{
 				Endpoint:  srv.URL,
 				Model:     "m",
-				ModelInfo: poo.ModelInfo{Name: "m", Quirks: []string{openai.QuirkAudioURL}},
+				ModelInfo: core.ModelInfo{Name: "m", Quirks: []string{openai.QuirkAudioURL}},
 			})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 				Model: "m",
-				Messages: []poo.Message{
-					poo.ToolResultMessage("call_1", "read", "read: clip", false,
-						[]poo.Attachment{{Modality: poo.ModalityAudio, MediaType: tc.mediaType, Data: []byte{1, 2, 3}}}),
+				Messages: []core.Message{
+					core.ToolResultMessage("call_1", "read", "read: clip", false,
+						[]core.Attachment{{Modality: core.ModalityAudio, MediaType: tc.mediaType, Data: []byte{1, 2, 3}}}),
 				},
 				MaxTokens: 16,
 			})
@@ -352,15 +352,15 @@ func TestTheAudioURLQuirkLeavesAnImagePartAlone(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Name: "m", Quirks: []string{openai.QuirkAudioURL}},
+		ModelInfo: core.ModelInfo{Name: "m", Quirks: []string{openai.QuirkAudioURL}},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
-		Messages: []poo.Message{
-			poo.ToolResultMessage("call_1", "read", "read: both", false, []poo.Attachment{
-				{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{1}},
-				{Modality: poo.ModalityAudio, MediaType: "audio/wav", Data: []byte{2, 3, 4}},
+		Messages: []core.Message{
+			core.ToolResultMessage("call_1", "read", "read: both", false, []core.Attachment{
+				{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1}},
+				{Modality: core.ModalityAudio, MediaType: "audio/wav", Data: []byte{2, 3, 4}},
 			}),
 		},
 		MaxTokens: 16,

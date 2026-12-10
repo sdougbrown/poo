@@ -6,7 +6,7 @@ import (
 	"io"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The retry policy.
@@ -50,7 +50,7 @@ func DefaultPolicy() Policy {
 		Backoff: []time.Duration{
 			time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second,
 		},
-		MaxRetryAfter: poo.MaxRetryAfter,
+		MaxRetryAfter: core.MaxRetryAfter,
 	}
 }
 
@@ -59,7 +59,7 @@ func DefaultPolicy() Policy {
 // it, except that naming attempts alone pins the network and rate-limit
 // budgets to it too: an operator who asks for one attempt per request
 // means one, not six.
-func (p Policy) With(retry *poo.Retry) Policy {
+func (p Policy) With(retry *core.Retry) Policy {
 	if retry == nil {
 		return p
 	}
@@ -91,14 +91,14 @@ func (p Policy) With(retry *poo.Retry) Policy {
 // settles with it.
 func (p Policy) Delay(attempt int, err error) (time.Duration, bool) {
 	budget := p.Attempts
-	var pe *poo.ProviderError
+	var pe *core.ProviderError
 	if errors.As(err, &pe) {
 		switch pe.Kind {
-		case poo.ProviderKindNetwork:
+		case core.ProviderKindNetwork:
 			if p.NetworkAttempts > 0 {
 				budget = p.NetworkAttempts
 			}
-		case poo.ProviderKindRateLimited:
+		case core.ProviderKindRateLimited:
 			if p.RateLimitAttempts > 0 {
 				budget = p.RateLimitAttempts
 			}
@@ -168,8 +168,8 @@ func WaitFor(ctx context.Context, d time.Duration) error {
 // core's, embedded rather than restated: a member the core's interfaces
 // grow is a member here too.
 type Reader interface {
-	poo.StreamReader
-	poo.UsageReporter
+	core.StreamReader
+	core.UsageReporter
 }
 
 // ReportAttempt tells the request's reporter about an attempt that
@@ -177,11 +177,11 @@ type Reader interface {
 //
 // The retried flag says whether another attempt followed: the last
 // attempt of a request is reported too, and nothing follows it.
-func ReportAttempt(report func(poo.Attempt), attempt int, err error, delay time.Duration, retried bool) {
+func ReportAttempt(report func(core.Attempt), attempt int, err error, delay time.Duration, retried bool) {
 	if report == nil {
 		return
 	}
-	report(poo.Attempt{Number: attempt, Err: err, Delay: delay, Retried: retried})
+	report(core.Attempt{Number: attempt, Err: err, Delay: delay, Retried: retried})
 }
 
 // Opener opens one attempt of a request.
@@ -194,7 +194,7 @@ type Opener func(ctx context.Context) (Reader, error)
 // and the wait between the attempts is cancellable. The opener resolves
 // everything an attempt needs — a credential included — so a failure
 // that is worth another attempt is asked again.
-func OpenWithRetry(ctx context.Context, policy Policy, open Opener, report func(poo.Attempt)) (Reader, int, error) {
+func OpenWithRetry(ctx context.Context, policy Policy, open Opener, report func(core.Attempt)) (Reader, int, error) {
 	attempt := 0
 	for {
 		attempt++
@@ -234,7 +234,7 @@ type Retrying struct {
 	open Opener
 	// report is the request's own reporter: it hears every attempt that
 	// failed.
-	report func(poo.Attempt)
+	report func(core.Attempt)
 	// attempt is the number of the attempt in flight.
 	attempt int
 	// current is the reader of the attempt in flight.
@@ -246,13 +246,13 @@ type Retrying struct {
 	seen bool
 	// usage is the total the attempts spent, so a request that is
 	// retried reports every attempt's cost and not only the answer's.
-	usage *poo.UsageReport
+	usage *core.UsageReport
 	// counted is the attempt's usage report that is already in usage.
-	counted *poo.UsageReport
+	counted *core.UsageReport
 }
 
 // NewRetrying returns a wrapper around the attempt that answered.
-func NewRetrying(ctx context.Context, policy Policy, open Opener, report func(poo.Attempt), current Reader, attempt int) *Retrying {
+func NewRetrying(ctx context.Context, policy Policy, open Opener, report func(core.Attempt), current Reader, attempt int) *Retrying {
 	return &Retrying{
 		policy:  policy,
 		ctx:     ctx,
@@ -267,7 +267,7 @@ func NewRetrying(ctx context.Context, policy Policy, open Opener, report func(po
 //
 // A failure that arrives before the response carried a delta is retried,
 // so the caller sees the events of the attempt that answered.
-func (s *Retrying) Next() (poo.StreamItem, error) {
+func (s *Retrying) Next() (core.StreamItem, error) {
 	for {
 		if s.current == nil {
 			reader, err := s.open(s.ctx)
@@ -275,11 +275,11 @@ func (s *Retrying) Next() (poo.StreamItem, error) {
 				wait, ok := s.policy.Delay(s.attempt, err)
 				if !ok {
 					ReportAttempt(s.report, s.attempt, err, 0, false)
-					return poo.StreamItem{}, err
+					return core.StreamItem{}, err
 				}
 				if werr := WaitFor(s.ctx, wait); werr != nil {
 					ReportAttempt(s.report, s.attempt, err, 0, false)
-					return poo.StreamItem{}, werr
+					return core.StreamItem{}, werr
 				}
 				ReportAttempt(s.report, s.attempt, err, wait, true)
 				s.attempt++
@@ -301,12 +301,12 @@ func (s *Retrying) Next() (poo.StreamItem, error) {
 			return ev, nil
 		}
 		if errors.Is(err, io.EOF) {
-			return poo.StreamItem{}, io.EOF
+			return core.StreamItem{}, io.EOF
 		}
 		// The request's own context ended: the run is stopping, and the
 		// failure is the context's.
 		if s.ctx.Err() != nil {
-			return poo.StreamItem{}, err
+			return core.StreamItem{}, err
 		}
 		if s.seen {
 			// The attempt carried part of the answer, so the request
@@ -322,7 +322,7 @@ func (s *Retrying) Next() (poo.StreamItem, error) {
 				s.current = nil
 				if werr := WaitFor(s.ctx, wait); werr != nil {
 					ReportAttempt(s.report, s.attempt, err, 0, false)
-					return poo.StreamItem{}, werr
+					return core.StreamItem{}, werr
 				}
 				ReportAttempt(s.report, s.attempt, err, wait, true)
 				s.attempt++
@@ -332,7 +332,7 @@ func (s *Retrying) Next() (poo.StreamItem, error) {
 		// The attempt that failed and was not tried again: it is the
 		// last one, and the record holds it too.
 		ReportAttempt(s.report, s.attempt, err, 0, false)
-		return poo.StreamItem{}, err
+		return core.StreamItem{}, err
 	}
 }
 
@@ -341,21 +341,21 @@ func (s *Retrying) Next() (poo.StreamItem, error) {
 //
 // The original kind stays in the error's code, where the plan keeps it.
 func InterruptedStreamError(err error) error {
-	var pe *poo.ProviderError
+	var pe *core.ProviderError
 	if !errors.As(err, &pe) || !pe.Retryable() {
 		return err
 	}
 	out := *pe
 	out.Code = string(pe.Kind)
-	out.Kind = poo.ProviderKindInterruptedStream
+	out.Kind = core.ProviderKindInterruptedStream
 	return &out
 }
 
 // addUsage adds one attempt's usage to the request's total and returns
 // a snapshot of the total.
-func (s *Retrying) addUsage(report *poo.UsageReport) *poo.UsageReport {
+func (s *Retrying) addUsage(report *core.UsageReport) *core.UsageReport {
 	if s.usage == nil {
-		s.usage = &poo.UsageReport{}
+		s.usage = &core.UsageReport{}
 	}
 	s.usage.InputTokens += report.InputTokens
 	s.usage.OutputTokens += report.OutputTokens
@@ -374,7 +374,7 @@ func (s *Retrying) addUsage(report *poo.UsageReport) *poo.UsageReport {
 }
 
 // CloneUsage returns a copy of a usage report.
-func CloneUsage(report *poo.UsageReport) *poo.UsageReport {
+func CloneUsage(report *core.UsageReport) *core.UsageReport {
 	if report == nil {
 		return nil
 	}
@@ -398,7 +398,7 @@ func (s *Retrying) Close() error {
 //
 // A request that failed before its usage arrived still produced tokens,
 // so the wrapper reports what it knows.
-func (s *Retrying) ReportUsage() *poo.UsageReport {
+func (s *Retrying) ReportUsage() *core.UsageReport {
 	if s.current != nil {
 		if usage := s.current.ReportUsage(); usage != nil && usage != s.counted {
 			return s.addUsage(usage)
@@ -411,11 +411,11 @@ func (s *Retrying) ReportUsage() *poo.UsageReport {
 //
 // The core asks the reader the transport handed it, so a wrapper that
 // did not forward the report would lose the response's reasoning.
-func (s *Retrying) ReportProviderBlocks() []poo.ProviderBlock {
+func (s *Retrying) ReportProviderBlocks() []core.ProviderBlock {
 	if s.current == nil {
 		return nil
 	}
-	reporter, ok := s.current.(poo.ProviderBlockReporter)
+	reporter, ok := s.current.(core.ProviderBlockReporter)
 	if !ok {
 		return nil
 	}
@@ -428,11 +428,11 @@ func (s *Retrying) ReportProviderBlocks() []poo.ProviderBlock {
 // the core writes the attempt to the session's record. Both hear every attempt
 // that failed, in that order, and a request with no reporter of its own leaves
 // the transport's.
-func Reporter(own, request func(poo.Attempt)) func(poo.Attempt) {
+func Reporter(own, request func(core.Attempt)) func(core.Attempt) {
 	if own == nil {
 		return request
 	}
-	return func(a poo.Attempt) {
+	return func(a core.Attempt) {
 		own(a)
 		if request != nil {
 			request(a)

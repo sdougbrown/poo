@@ -10,8 +10,8 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // runCLI runs the command with the given arguments and returns its exit
@@ -397,7 +397,7 @@ func TestTheSystemPromptStatesTheOperatingContract(t *testing.T) {
 func TestTheTextModePromptNamesTheToolsAndTheCallFormat(t *testing.T) {
 	// In the text mode the model cannot call a tool through the wire
 	// format, so the prompt has to say how to write one.
-	tools := []poo.ToolSpec{
+	tools := []core.ToolSpec{
 		{Name: "bash", Description: "Run a shell command."},
 		{Name: "read", Description: "Read a range of lines from a file."},
 	}

@@ -10,8 +10,8 @@ import (
 	"runtime"
 	"sort"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config/internal/piimport"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -535,7 +535,7 @@ type modelsModel struct {
 	ModelID string `json:"model_id,omitempty"`
 	// Ops are the operations the model serves. Empty leaves the model's
 	// operations to the catalog's own answer.
-	Ops []poo.Op `json:"ops,omitempty"`
+	Ops []core.Op `json:"ops,omitempty"`
 	// Inputs are the modalities the model reads.
 	Inputs []string `json:"inputs,omitempty"`
 	// ContextLimit is the model's context window.
@@ -546,20 +546,20 @@ type modelsModel struct {
 	// MaxOutput is the most tokens the model writes in one response.
 	MaxOutput int `json:"max_output,omitempty"`
 	// Reasoning is how the model's reasoning is controlled.
-	Reasoning *poo.ReasoningControl `json:"reasoning,omitempty"`
+	Reasoning *core.ReasoningControl `json:"reasoning,omitempty"`
 	// ReasoningLevels are the reasoning levels the model accepts, lowest first.
 	ReasoningLevels []string `json:"reasoning_levels,omitempty"`
 	// ToolsMode is how the run asks for tool calls.
-	ToolsMode poo.ToolsMode `json:"tools_mode,omitempty"`
+	ToolsMode core.ToolsMode `json:"tools_mode,omitempty"`
 	// PromptVariant selects the prompt sections' variant text the model
 	// renders: the model family's section keys on it.
 	PromptVariant string `json:"prompt_variant,omitempty"`
 	// Quirks are the transport's named adaptations this model needs.
 	Quirks []string `json:"quirks,omitempty"`
 	// Sampling are the model's own sampling defaults.
-	Sampling poo.Sampling `json:"sampling,omitempty"`
+	Sampling core.Sampling `json:"sampling,omitempty"`
 	// Retry overrides the transport's retry budget.
-	Retry *poo.Retry `json:"retry,omitempty"`
+	Retry *core.Retry `json:"retry,omitempty"`
 }
 
 // modelsLayer reads poo's own models file and returns the layer it declares.
@@ -607,7 +607,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 		}
 		out.Endpoints[name] = catalog.EndpointSettings{
 			Endpoint:                endpoint.Endpoint,
-			API:                     poo.API(endpoint.API),
+			API:                     core.API(endpoint.API),
 			APIKeyEnv:               endpoint.APIKeyEnv,
 			SessionHeader:           endpoint.SessionHeader,
 			SkipProbe:               endpoint.SkipProbe,
@@ -629,7 +629,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 				return catalog.FileSettings{}, err
 			}
 			if err := model.Retry.Validate(); err != nil {
-				var ce *poo.ConfigError
+				var ce *core.ConfigError
 				if errors.As(err, &ce) {
 					return catalog.FileSettings{}, fmt.Errorf("the model %s names a negative retry budget: retry.%s must not be negative", name+"/"+id, ce.Field)
 				}
@@ -638,7 +638,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 			out.Models[name+"/"+id] = catalog.ModelSettings{
 				Endpoint:        name,
 				ModelID:         modelID,
-				API:             poo.API(endpoint.API),
+				API:             core.API(endpoint.API),
 				ToolsMode:       model.ToolsMode,
 				Ops:             model.Ops,
 				Inputs:          inputs,
@@ -662,13 +662,13 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 //
 // A modality nothing reads would be a model that says it takes images while
 // nothing sends it one, so the name is refused where it is written.
-func modalitiesNamed(endpoint, modelID string, names []string) ([]poo.Modality, error) {
-	out := make([]poo.Modality, 0, len(names))
+func modalitiesNamed(endpoint, modelID string, names []string) ([]core.Modality, error) {
+	out := make([]core.Modality, 0, len(names))
 	for _, name := range names {
-		if !poo.ModalityKnown(name) {
+		if !core.ModalityKnown(name) {
 			return nil, fmt.Errorf("the model %s/%s reads %q, which poo does not know", endpoint, modelID, name)
 		}
-		out = append(out, poo.Modality(name))
+		out = append(out, core.Modality(name))
 	}
 	return out, nil
 }

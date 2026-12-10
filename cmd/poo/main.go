@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	clicontract "github.com/sdougbrown/cli-contract"
-	"github.com/sdougbrown/poo/tui"
+	"github.com/sdougbrown/poo/ui/tui"
 	// Embed fallback root CAs so static binaries can verify TLS in minimal
 	// containers that ship no system certificate bundle.
 	_ "golang.org/x/crypto/x509roots/fallback"

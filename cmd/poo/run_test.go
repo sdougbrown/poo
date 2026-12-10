@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	clicontract "github.com/sdougbrown/cli-contract"
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -841,10 +841,10 @@ func TestTheSinkReadSideCoversItsThreeSupplies(t *testing.T) {
 	// The fallback: the buffer is the whole supply, in write order.
 	buffered := &sink{}
 	for _, text := range []string{"first", "second"} {
-		if err := buffered.Append(context.Background(), &poo.MessageRecord{
-			RecordMeta: poo.NewRecordMeta("message"),
+		if err := buffered.Append(context.Background(), &core.MessageRecord{
+			RecordMeta: core.NewRecordMeta("message"),
 			Role:       "user",
-			Content:    []poo.ContentBlock{{Kind: poo.ContentText, Text: "the " + text + " thing"}},
+			Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "the " + text + " thing"}},
 		}); err != nil {
 			t.Fatalf("appending %q: %v", text, err)
 		}
@@ -853,7 +853,7 @@ func TestTheSinkReadSideCoversItsThreeSupplies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the buffer: %v", err)
 	}
-	if len(read) != 2 || read[0].(*poo.MessageRecord).Content[0].Text != "the first thing" || read[1].(*poo.MessageRecord).Content[0].Text != "the second thing" {
+	if len(read) != 2 || read[0].(*core.MessageRecord).Content[0].Text != "the first thing" || read[1].(*core.MessageRecord).Content[0].Text != "the second thing" {
 		t.Errorf("the buffer read back %d records, want first then second", len(read))
 	}
 
@@ -865,10 +865,10 @@ func TestTheSinkReadSideCoversItsThreeSupplies(t *testing.T) {
 	}
 	t.Cleanup(func() { log.Close() })
 	logged := &sink{log: log}
-	if err := logged.Append(context.Background(), &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMeta("message"),
+	if err := logged.Append(context.Background(), &core.MessageRecord{
+		RecordMeta: core.NewRecordMeta("message"),
 		Role:       "user",
-		Content:    []poo.ContentBlock{{Kind: poo.ContentText, Text: "through the log"}},
+		Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "through the log"}},
 	}); err != nil {
 		t.Fatalf("appending through the log: %v", err)
 	}
@@ -876,7 +876,7 @@ func TestTheSinkReadSideCoversItsThreeSupplies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading the log: %v", err)
 	}
-	if len(read) != 1 || read[0].(*poo.MessageRecord).Content[0].Text != "through the log" {
+	if len(read) != 1 || read[0].(*core.MessageRecord).Content[0].Text != "through the log" {
 		t.Errorf("the log read back %v, want the record it wrote", len(read))
 	}
 
@@ -886,17 +886,17 @@ func TestTheSinkReadSideCoversItsThreeSupplies(t *testing.T) {
 		t.Fatalf("opening the store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if _, err := store.Create(context.Background(), &poo.SessionCreatedRecord{
-		RecordMeta:      poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{SessionID: "s1", Format: poo.FormatVersion, Mode: string(session.ModeLogged)},
+	if _, err := store.Create(context.Background(), &core.SessionCreatedRecord{
+		RecordMeta:      core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{SessionID: "s1", Format: core.FormatVersion, Mode: string(session.ModeLogged)},
 	}); err != nil {
 		t.Fatalf("creating the store session: %v", err)
 	}
 	stored := &sink{store: store}
-	if err := stored.Append(context.Background(), &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMeta("message"),
+	if err := stored.Append(context.Background(), &core.MessageRecord{
+		RecordMeta: core.NewRecordMeta("message"),
 		Role:       "user",
-		Content:    []poo.ContentBlock{{Kind: poo.ContentText, Text: "through the store"}},
+		Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "through the store"}},
 	}); err != nil {
 		t.Fatalf("appending through the store: %v", err)
 	}
@@ -909,7 +909,7 @@ func TestTheSinkReadSideCoversItsThreeSupplies(t *testing.T) {
 	if len(read) != 2 {
 		t.Fatalf("the store read back %d records, want the header and the message", len(read))
 	}
-	msg, ok := read[1].(*poo.MessageRecord)
+	msg, ok := read[1].(*core.MessageRecord)
 	if !ok || msg.Content[0].Text != "through the store" {
 		t.Errorf("the store read back %T, want the message it wrote", read[1])
 	}

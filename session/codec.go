@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Codec reads and writes the records of a session log.
@@ -17,9 +17,9 @@ type Codec interface {
 	// Version is the format the codec writes, e.g. "poo-session-v0".
 	Version() string
 	// Encode returns a record's line, without the newline.
-	Encode(rec poo.Record) ([]byte, error)
+	Encode(rec core.Record) ([]byte, error)
 	// Decode returns the record a line holds.
-	Decode(line []byte) (poo.Record, error)
+	Decode(line []byte) (core.Record, error)
 	// Migrate returns the lines of a log written in another format, in
 	// the codec's own format. It returns ErrCodecMismatch when the
 	// codec cannot read that format.
@@ -41,10 +41,10 @@ type JSONLCodec struct{}
 func NewCodec() Codec { return JSONLCodec{} }
 
 // Version returns the format the codec writes.
-func (JSONLCodec) Version() string { return poo.FormatVersion }
+func (JSONLCodec) Version() string { return core.FormatVersion }
 
 // Encode returns a record's line, without the newline.
-func (JSONLCodec) Encode(rec poo.Record) ([]byte, error) {
+func (JSONLCodec) Encode(rec core.Record) ([]byte, error) {
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return nil, &Error{Code: CodeStoreError, Message: "encoding " + rec.Meta().Record, Err: err}
@@ -53,7 +53,7 @@ func (JSONLCodec) Encode(rec poo.Record) ([]byte, error) {
 }
 
 // Decode returns the record a line holds.
-func (JSONLCodec) Decode(line []byte) (poo.Record, error) {
+func (JSONLCodec) Decode(line []byte) (core.Record, error) {
 	var envelope struct {
 		Record string `json:"record"`
 	}
@@ -83,38 +83,38 @@ func (JSONLCodec) Migrate(from string, lines [][]byte) ([][]byte, error) {
 //
 // The names are the log's vocabulary. A record type that is added to the
 // core is added here too, so a log that carries it can be read.
-var recordTypes = map[string]func() poo.Record{
-	"session.created":        func() poo.Record { return &poo.SessionCreatedRecord{} },
-	"run.started":            func() poo.Record { return &poo.RunStartedRecord{} },
-	"run.settled":            func() poo.Record { return &poo.RunSettledRecord{} },
-	"system_prompt":          func() poo.Record { return &poo.SystemPromptRecord{} },
-	"message":                func() poo.Record { return &poo.MessageRecord{} },
-	"tool.call":              func() poo.Record { return &poo.ToolCallRecord{} },
-	"tool.result":            func() poo.Record { return &poo.ToolResultRecord{} },
-	"permission.asked":       func() poo.Record { return &poo.PermissionAskedRecord{} },
-	"permission.answered":    func() poo.Record { return &poo.PermissionAnsweredRecord{} },
-	"observer.dropped":       func() poo.Record { return &poo.ObserverDroppedRecord{} },
-	"usage":                  func() poo.Record { return &poo.UsageRecord{} },
-	"provider.attempt":       func() poo.Record { return &poo.ProviderAttemptRecord{} },
-	"compaction":             func() poo.Record { return &poo.CompactionRecord{} },
-	"handoff":                func() poo.Record { return &poo.HandoffRecord{} },
-	"session.models_changed": func() poo.Record { return &poo.ModelsChangedRecord{} },
-	"model.output_limit":     func() poo.Record { return &poo.OutputLimitLearnedRecord{} },
-	"decision":               func() poo.Record { return &poo.DecisionRecord{} },
-	"input.queued":           func() poo.Record { return &poo.InputQueuedRecord{} },
-	"input.delivered":        func() poo.Record { return &poo.InputDeliveredRecord{} },
-	"input.dropped":          func() poo.Record { return &poo.InputDroppedRecord{} },
-	"input.held":             func() poo.Record { return &poo.InputHeldRecord{} },
-	"turn.interrupted":       func() poo.Record { return &poo.TurnInterruptedRecord{} },
-	"job.started":            func() poo.Record { return &poo.JobStartedRecord{} },
-	"job.ended":              func() poo.Record { return &poo.JobEndedRecord{} },
-	"feed.started":           func() poo.Record { return &poo.FeedStartedRecord{} },
-	"feed.ended":             func() poo.Record { return &poo.FeedEndedRecord{} },
-	"tool.started":           func() poo.Record { return &poo.ToolStartedRecord{} },
-	"run.resumed":            func() poo.Record { return &poo.RunResumedRecord{} },
-	"turn.hook":              func() poo.Record { return &poo.TurnHookRecord{} },
-	"feed.subscribed":        func() poo.Record { return &poo.FeedSubscribedRecord{} },
-	"feed.unsubscribed":      func() poo.Record { return &poo.FeedUnsubscribedRecord{} },
+var recordTypes = map[string]func() core.Record{
+	"session.created":        func() core.Record { return &core.SessionCreatedRecord{} },
+	"run.started":            func() core.Record { return &core.RunStartedRecord{} },
+	"run.settled":            func() core.Record { return &core.RunSettledRecord{} },
+	"system_prompt":          func() core.Record { return &core.SystemPromptRecord{} },
+	"message":                func() core.Record { return &core.MessageRecord{} },
+	"tool.call":              func() core.Record { return &core.ToolCallRecord{} },
+	"tool.result":            func() core.Record { return &core.ToolResultRecord{} },
+	"permission.asked":       func() core.Record { return &core.PermissionAskedRecord{} },
+	"permission.answered":    func() core.Record { return &core.PermissionAnsweredRecord{} },
+	"observer.dropped":       func() core.Record { return &core.ObserverDroppedRecord{} },
+	"usage":                  func() core.Record { return &core.UsageRecord{} },
+	"provider.attempt":       func() core.Record { return &core.ProviderAttemptRecord{} },
+	"compaction":             func() core.Record { return &core.CompactionRecord{} },
+	"handoff":                func() core.Record { return &core.HandoffRecord{} },
+	"session.models_changed": func() core.Record { return &core.ModelsChangedRecord{} },
+	"model.output_limit":     func() core.Record { return &core.OutputLimitLearnedRecord{} },
+	"decision":               func() core.Record { return &core.DecisionRecord{} },
+	"input.queued":           func() core.Record { return &core.InputQueuedRecord{} },
+	"input.delivered":        func() core.Record { return &core.InputDeliveredRecord{} },
+	"input.dropped":          func() core.Record { return &core.InputDroppedRecord{} },
+	"input.held":             func() core.Record { return &core.InputHeldRecord{} },
+	"turn.interrupted":       func() core.Record { return &core.TurnInterruptedRecord{} },
+	"job.started":            func() core.Record { return &core.JobStartedRecord{} },
+	"job.ended":              func() core.Record { return &core.JobEndedRecord{} },
+	"feed.started":           func() core.Record { return &core.FeedStartedRecord{} },
+	"feed.ended":             func() core.Record { return &core.FeedEndedRecord{} },
+	"tool.started":           func() core.Record { return &core.ToolStartedRecord{} },
+	"run.resumed":            func() core.Record { return &core.RunResumedRecord{} },
+	"turn.hook":              func() core.Record { return &core.TurnHookRecord{} },
+	"feed.subscribed":        func() core.Record { return &core.FeedSubscribedRecord{} },
+	"feed.unsubscribed":      func() core.Record { return &core.FeedUnsubscribedRecord{} },
 }
 
 // String returns the codec's format.

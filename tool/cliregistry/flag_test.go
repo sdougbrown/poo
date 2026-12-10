@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -61,7 +61,7 @@ func TestASeparateValueBindingRefusesADelimiter(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a call that passes -- as a value prepared: %v", prepared)
 	}
-	var invalid *poo.ErrInvalidArgs
+	var invalid *core.ErrInvalidArgs
 	if !errors.As(err, &invalid) {
 		t.Fatalf("the failure is %T, want a *poo.ErrInvalidArgs: %v", err, err)
 	}
@@ -98,7 +98,7 @@ func TestASeparateValueBindingRefusesANegativeNumber(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s prepared a call: %v", args, prepared)
 		}
-		var invalid *poo.ErrInvalidArgs
+		var invalid *core.ErrInvalidArgs
 		if !errors.As(err, &invalid) {
 			t.Fatalf("%s failed with %T, want a *poo.ErrInvalidArgs: %v", args, err, err)
 		}
@@ -131,7 +131,7 @@ func TestAnEqualsBindingAcceptsAValueThatLooksLikeAFixedOption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("an equals-bound --ignore=--recursive was refused: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("calling the tool: %v", err)
 	}

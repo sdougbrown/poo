@@ -1,7 +1,7 @@
 package catalog
 
 import (
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Settings are the settings the catalog reads.
@@ -38,7 +38,7 @@ type EndpointSettings struct {
 	Endpoint string
 	// API is the wire API the endpoint speaks, which a model no layer
 	// named inherits. Empty means chat completions.
-	API poo.API
+	API core.API
 	// APIKeyEnv names the environment variable holding the key.
 	APIKeyEnv string
 	// APIKey is a key written in the settings themselves.
@@ -68,14 +68,14 @@ type ModelSettings struct {
 	ModelID string
 	// API is the wire API the model is reached through. Empty means
 	// chat completions.
-	API poo.API
+	API core.API
 	// ToolsMode is how the run asks for tool calls. Empty means
 	// whatever the model needs.
-	ToolsMode poo.ToolsMode
+	ToolsMode core.ToolsMode
 	// Ops are the operations the model serves.
-	Ops []poo.Op
+	Ops []core.Op
 	// Inputs are the modalities the model reads.
-	Inputs []poo.Modality
+	Inputs []core.Modality
 	// ContextLimit is the model's context window.
 	ContextLimit int
 	// InputLimit is the largest prompt the endpoint accepts.
@@ -83,34 +83,34 @@ type ModelSettings struct {
 	// MaxOutput is the model's output limit.
 	MaxOutput int
 	// Reasoning is how the model's reasoning is controlled.
-	Reasoning *poo.ReasoningControl
+	Reasoning *core.ReasoningControl
 	// ReasoningLevels are the reasoning levels the model accepts, lowest
 	// first. A model that names none is set by its reasoning control
 	// alone.
 	ReasoningLevels []string
 	// Temperature is whether the model accepts a temperature.
-	Temperature poo.TempMode
+	Temperature core.TempMode
 	// PrefixCache reports whether the endpoint caches prompt prefixes.
 	PrefixCache *bool
 	// PromptCache is how the model's prompt cache is used.
-	PromptCache poo.CacheMode
+	PromptCache core.CacheMode
 	// PromptVariant selects the prompt sections' variant text.
 	PromptVariant string
 	// Quirks are the named quirk profiles the transport applies.
 	Quirks []string
 	// Sampling are the model's own sampling defaults. A model that names none
 	// takes whatever the request asks for.
-	Sampling poo.Sampling
+	Sampling core.Sampling
 	// Retry overrides the transport's retry budget. Nil means the plan's
 	// own.
-	Retry *poo.Retry
+	Retry *core.Retry
 }
 
 // layer turns a model into the fields of one layer.
 //
 // A field the model leaves empty is left out, so the earlier layers keep it.
-func (m ModelSettings) layer(name, endpointURL string) poo.ModelInfo {
-	info := poo.ModelInfo{
+func (m ModelSettings) layer(name, endpointURL string) core.ModelInfo {
+	info := core.ModelInfo{
 		Name:            name,
 		Endpoint:        endpointURL,
 		ModelID:         m.ModelID,

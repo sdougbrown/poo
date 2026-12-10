@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
@@ -88,22 +88,22 @@ type Modalities struct {
 }
 
 // ModalitiesOf returns the attachments the model reads.
-func ModalitiesOf(info poo.ModelInfo) Modalities {
+func ModalitiesOf(info core.ModelInfo) Modalities {
 	return Modalities{
-		Image: info.Reads(poo.ModalityImage),
-		Audio: info.Reads(poo.ModalityAudio),
+		Image: info.Reads(core.ModalityImage),
+		Audio: info.Reads(core.ModalityAudio),
 	}
 }
 
 // ModalitiesFrom returns the attachments a snapshot's inputs say the model
 // reads.
-func ModalitiesFrom(inputs []poo.Modality) Modalities {
+func ModalitiesFrom(inputs []core.Modality) Modalities {
 	var out Modalities
 	for _, input := range inputs {
 		switch input {
-		case poo.ModalityImage:
+		case core.ModalityImage:
 			out.Image = true
-		case poo.ModalityAudio:
+		case core.ModalityAudio:
 			out.Audio = true
 		}
 	}
@@ -112,13 +112,13 @@ func ModalitiesFrom(inputs []poo.Modality) Modalities {
 
 // Inputs returns the attachments a request shaped for these modalities was
 // shaped for, in the shape the snapshot carries.
-func (m Modalities) Inputs() []poo.Modality {
-	var out []poo.Modality
+func (m Modalities) Inputs() []core.Modality {
+	var out []core.Modality
 	if m.Image {
-		out = append(out, poo.ModalityImage)
+		out = append(out, core.ModalityImage)
 	}
 	if m.Audio {
-		out = append(out, poo.ModalityAudio)
+		out = append(out, core.ModalityAudio)
 	}
 	return out
 }
@@ -138,18 +138,18 @@ func (m Modalities) Inputs() []poo.Modality {
 // optional one is left out. The pass covers the instructions, a caller-built
 // user message and a tool result, as well as the assistant message the
 // endpoint returned.
-func InputItems(messages []poo.Message, reads Modalities, firstID int) ([]json.RawMessage, string, error) {
+func InputItems(messages []core.Message, reads Modalities, firstID int) ([]json.RawMessage, string, error) {
 	var items []json.RawMessage
 	instructions := ""
 	next := firstID
 	for i, m := range messages {
 		for _, c := range m.Content {
-			if err := transport.CarryError(poo.APIResponses, true, c.Provider); err != nil {
+			if err := transport.CarryError(core.APIResponses, true, c.Provider); err != nil {
 				return nil, "", err
 			}
 		}
 		switch m.Role {
-		case poo.RoleSystem:
+		case core.RoleSystem:
 			if i == 0 && instructions == "" {
 				instructions = m.Text()
 				continue
@@ -166,19 +166,19 @@ func InputItems(messages []poo.Message, reads Modalities, firstID int) ([]json.R
 				return nil, "", encodeError("an instruction item")
 			}
 			items = append(items, raw)
-		case poo.RoleUser:
+		case core.RoleUser:
 			converted, err := userItems(m, reads)
 			if err != nil {
 				return nil, "", err
 			}
 			items = append(items, converted...)
-		case poo.RoleAssistant:
+		case core.RoleAssistant:
 			converted, err := assistantItems(m, &next)
 			if err != nil {
 				return nil, "", err
 			}
 			items = append(items, converted...)
-		case poo.RoleTool:
+		case core.RoleTool:
 			converted, err := toolResultItems(m, reads)
 			if err != nil {
 				return nil, "", err
@@ -196,7 +196,7 @@ func InputItems(messages []poo.Message, reads Modalities, firstID int) ([]json.R
 // stay on either side, in the order the history holds them. A block this API
 // cannot carry leaves the message's parts unchanged. The core's provider window
 // is this shape with no parts.
-func userItems(m poo.Message, reads Modalities) ([]json.RawMessage, error) {
+func userItems(m core.Message, reads Modalities) ([]json.RawMessage, error) {
 	var items []json.RawMessage
 	var parts []inputPart
 	flush := func() error {
@@ -212,7 +212,7 @@ func userItems(m poo.Message, reads Modalities) ([]json.RawMessage, error) {
 		return nil
 	}
 	for _, c := range m.Content {
-		if c.Kind == poo.ContentProvider {
+		if c.Kind == core.ContentProvider {
 			raw, ok, err := providerItem(c.Provider)
 			if err != nil {
 				return nil, err
@@ -226,7 +226,7 @@ func userItems(m poo.Message, reads Modalities) ([]json.RawMessage, error) {
 			items = append(items, raw)
 			continue
 		}
-		parts = append(parts, inputParts([]poo.ContentBlock{c}, reads)...)
+		parts = append(parts, inputParts([]core.ContentBlock{c}, reads)...)
 	}
 	if err := flush(); err != nil {
 		return nil, err
@@ -239,11 +239,11 @@ func userItems(m poo.Message, reads Modalities) ([]json.RawMessage, error) {
 // A message is one item on the wire only when it carries text. A tool call
 // and a reasoning item ride beside it, in the order the blocks appear. The API
 // matches a call to its output by position as well as by id.
-func assistantItems(m poo.Message, next *int) ([]json.RawMessage, error) {
+func assistantItems(m core.Message, next *int) ([]json.RawMessage, error) {
 	var items []json.RawMessage
 	for _, c := range m.Content {
 		switch c.Kind {
-		case poo.ContentProvider:
+		case core.ContentProvider:
 			raw, ok, err := providerItem(c.Provider)
 			if err != nil {
 				return nil, err
@@ -251,7 +251,7 @@ func assistantItems(m poo.Message, next *int) ([]json.RawMessage, error) {
 			if ok {
 				items = append(items, raw)
 			}
-		case poo.ContentThinking:
+		case core.ContentThinking:
 			// The reasoning text has no field of its own here: the item
 			// the endpoint returned is what carries it back, verbatim.
 			raw, ok, err := providerItem(c.Provider)
@@ -261,7 +261,7 @@ func assistantItems(m poo.Message, next *int) ([]json.RawMessage, error) {
 			if ok {
 				items = append(items, raw)
 			}
-		case poo.ContentText:
+		case core.ContentText:
 			if c.Text == "" {
 				continue
 			}
@@ -277,7 +277,7 @@ func assistantItems(m poo.Message, next *int) ([]json.RawMessage, error) {
 			}
 			*next = *next + 1
 			items = append(items, raw)
-		case poo.ContentToolCall:
+		case core.ContentToolCall:
 			arguments := strings.TrimSpace(string(c.Arguments))
 			if arguments == "" {
 				arguments = "{}"
@@ -302,17 +302,17 @@ func assistantItems(m poo.Message, next *int) ([]json.RawMessage, error) {
 // A tool result is a top-level item, and the attachments that follow it
 // in the same message are its own. The API carries them inside the
 // result's output, rather than in a message of their own.
-func toolResultItems(m poo.Message, reads Modalities) ([]json.RawMessage, error) {
+func toolResultItems(m core.Message, reads Modalities) ([]json.RawMessage, error) {
 	var items []json.RawMessage
 	for i := 0; i < len(m.Content); i++ {
 		result := m.Content[i]
-		if result.Kind != poo.ContentToolResult {
+		if result.Kind != core.ContentToolResult {
 			continue
 		}
-		var attachments []poo.ContentBlock
+		var attachments []core.ContentBlock
 		j := i + 1
 		for ; j < len(m.Content); j++ {
-			if c := m.Content[j]; c.Kind != poo.ContentImage && c.Kind != poo.ContentAudio {
+			if c := m.Content[j]; c.Kind != core.ContentImage && c.Kind != core.ContentAudio {
 				break
 			}
 			attachments = append(attachments, m.Content[j])
@@ -340,7 +340,7 @@ func toolResultItems(m poo.Message, reads Modalities) ([]json.RawMessage, error)
 // Text alone rides as a string. A result that carries an attachment the
 // model reads rides as a list of parts. The attachment then travels inside
 // the result, rather than in a message of its own.
-func toolOutput(text string, attachments []poo.ContentBlock, reads Modalities) (json.RawMessage, error) {
+func toolOutput(text string, attachments []core.ContentBlock, reads Modalities) (json.RawMessage, error) {
 	parts := inputParts(attachments, reads)
 	hasText := strings.TrimSpace(text) != ""
 	if len(parts) == 0 {
@@ -380,21 +380,21 @@ func marshalOutput(text string) (json.RawMessage, error) {
 //
 // An attachment the model does not read is left out: a data URL the
 // endpoint refuses would fail every request the history carries.
-func inputParts(blocks []poo.ContentBlock, reads Modalities) []inputPart {
+func inputParts(blocks []core.ContentBlock, reads Modalities) []inputPart {
 	var parts []inputPart
 	for _, c := range blocks {
 		switch c.Kind {
-		case poo.ContentText:
+		case core.ContentText:
 			if c.Text == "" {
 				continue
 			}
 			parts = append(parts, inputPart{Type: "input_text", Text: c.Text})
-		case poo.ContentImage:
+		case core.ContentImage:
 			if !reads.Image {
 				continue
 			}
 			parts = append(parts, inputPart{Type: "input_image", Detail: "auto", ImageURL: transport.AttachmentDataURL(c)})
-		case poo.ContentAudio:
+		case core.ContentAudio:
 			if !reads.Audio {
 				continue
 			}
@@ -417,13 +417,13 @@ func inputParts(blocks []poo.ContentBlock, reads Modalities) []inputPart {
 // The payload is opaque: this package never interprets it, it only gives
 // it back to the API that produced it. An empty payload leaves nothing to
 // send.
-func providerItem(p *poo.ProviderBlock) (json.RawMessage, bool, error) {
-	if p == nil || p.API != poo.APIResponses || len(p.Data) == 0 {
+func providerItem(p *core.ProviderBlock) (json.RawMessage, bool, error) {
+	if p == nil || p.API != core.APIResponses || len(p.Data) == 0 {
 		return nil, false, nil
 	}
 	if !json.Valid(p.Data) {
-		return nil, false, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, false, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: fmt.Sprintf("the history holds a %q provider block whose payload is not JSON", p.Type),
 		}
 	}

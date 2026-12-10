@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -215,7 +215,7 @@ func TestTheDecisionsDeciderKeepsATypedChoiceValue(t *testing.T) {
 // a model that does not serve the decisions operation cannot be the
 // decider's model.
 func TestTheDecisionsDeciderRefusesAnUnservedModel(t *testing.T) {
-	model := poo.ModelInfo{Name: "gemma4", ModelID: "gemma4", Ops: []poo.Op{poo.OpChat}}
+	model := core.ModelInfo{Name: "gemma4", ModelID: "gemma4", Ops: []core.Op{core.OpChat}}
 	if _, err := openai.NewDecisionsDeciderFor(model, openai.DecisionsConfig{}); err == nil {
 		t.Fatal("the decider was built for a model without the decisions operation")
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/provider/catalog"
-	"github.com/sdougbrown/poo/repl"
+	"github.com/sdougbrown/poo/ui/repl"
 )
 
 // TestMain runs the tests the way a package under this helper does,

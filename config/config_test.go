@@ -536,7 +536,7 @@ func asError(err error, target **config.Error) bool {
 // TestTheExampleSettingsDecode covers the example: the settings file
 // the repository ships decodes, so it stays in step with the settings.
 func TestTheExampleSettingsDecode(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "examples", "code.settings.yaml"))
+	data, err := os.ReadFile(filepath.Join("..", "_examples", "code.settings.yaml"))
 	if err != nil {
 		t.Fatalf("reading the example: %v", err)
 	}
@@ -556,7 +556,7 @@ func TestTheExampleSettingsDecode(t *testing.T) {
 // file the repository ships decodes, so they stay in step with the
 // settings as the schema moves.
 func TestEveryExampleSettingsDecode(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "examples", "*.settings.yaml"))
+	files, err := filepath.Glob(filepath.Join("..", "_examples", "*.settings.yaml"))
 	if err != nil {
 		t.Fatalf("listing the examples: %v", err)
 	}

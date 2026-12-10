@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -75,7 +75,7 @@ func TestARetryBeforeTheFirstDeltaSucceeds(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -99,7 +99,7 @@ func TestAFailedRequestsAttemptsAreAllCounted(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -116,17 +116,17 @@ func TestAFailedRequestsAttemptsAreAllCounted(t *testing.T) {
 	if last == nil {
 		t.Fatal("the stream did not fail")
 	}
-	var pe *poo.ProviderError
+	var pe *core.ProviderError
 	if !asProviderError(last, &pe) {
 		t.Fatalf("the error is %T, want a provider error", last)
 	}
-	if pe.Kind != poo.ProviderKindServer {
+	if pe.Kind != core.ProviderKindServer {
 		t.Errorf("the failure's kind is %q, want server", pe.Kind)
 	}
 	if len(srv.requests) != 3 {
 		t.Errorf("the endpoint got %d requests, want 3: the failure is retried", len(srv.requests))
 	}
-	reporter, ok := reader.(poo.UsageReporter)
+	reporter, ok := reader.(core.UsageReporter)
 	if !ok {
 		t.Fatal("the reader reports no usage")
 	}
@@ -147,15 +147,15 @@ func TestTheBudgetIsThreeAttempts(t *testing.T) {
 	srv := newCountingServer(t, http.StatusInternalServerError, `{"error":{"message":"boom"}}`)
 
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want a failure")
 	}
-	var pe *poo.ProviderError
+	var pe *core.ProviderError
 	if !asProviderError(err, &pe) {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindServer {
+	if pe.Kind != core.ProviderKindServer {
 		t.Errorf("the failure's kind is %q, want server", pe.Kind)
 	}
 	if got := srv.Requests(); got != 3 {
@@ -170,7 +170,7 @@ func TestTheBudgetExhaustionSettlesTheRun(t *testing.T) {
 
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 	res := settleOf(t, tr)
-	if res.Reason != poo.ReasonProviderError {
+	if res.Reason != core.ReasonProviderError {
 		t.Errorf("the run settled %q, want provider_error", res.Reason)
 	}
 	if got := srv.Requests(); got != 3 {
@@ -186,7 +186,7 @@ func TestAnErrorAfterADeltaIsNotRetried(t *testing.T) {
 	srv := newSSEServer(t, body)
 
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -220,12 +220,12 @@ func TestTheCallsOfABrokenStreamAreNotRun(t *testing.T) {
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 	tool := &echoTool{}
 
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:    tr,
-		Tools:        map[string]poo.Tool{"echo": tool},
+		Tools:        map[string]core.Tool{"echo": tool},
 		ToolOrder:    []string{"echo"},
 		SessionID:    "s1",
-		Model:        poo.ModelInfo{ModelID: "m", ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "m", ContextLimit: 32768},
 		SystemPrompt: "the system prompt",
 		WorkingDir:   t.TempDir(),
 	})
@@ -241,7 +241,7 @@ func TestTheCallsOfABrokenStreamAreNotRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonProviderError {
+	if res.Reason != core.ReasonProviderError {
 		t.Errorf("the run settled %q, want provider_error", res.Reason)
 	}
 	if calls := tool.Calls(); len(calls) != 0 {
@@ -261,7 +261,7 @@ func TestACancellationDuringTheBackoffEndsTheRun(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{500, 500}}},
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{500, 500}}},
 	})
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -270,10 +270,10 @@ func TestACancellationDuringTheBackoffEndsTheRun(t *testing.T) {
 		cancel()
 	}()
 
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:    tr,
 		SessionID:    "s1",
-		Model:        poo.ModelInfo{ModelID: "m", ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "m", ContextLimit: 32768},
 		SystemPrompt: "the system prompt",
 		WorkingDir:   t.TempDir(),
 	})
@@ -289,7 +289,7 @@ func TestACancellationDuringTheBackoffEndsTheRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonCancelled {
+	if res.Reason != core.ReasonCancelled {
 		t.Errorf("the run settled %q, want cancelled", res.Reason)
 	}
 	if got := srv.Requests(); got != 1 {
@@ -325,7 +325,7 @@ func TestTheRetryAfterOverridesTheBackoff(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		OnAttempt: func(a openai.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -336,7 +336,7 @@ func TestTheRetryAfterOverridesTheBackoff(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	reader, _, err := tr.Stream(ctx, poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(ctx, core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestTheAttemptsAreReported(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 		OnAttempt: func(a openai.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -375,7 +375,7 @@ func TestTheAttemptsAreReported(t *testing.T) {
 		},
 	})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want a failure")
 	}
@@ -412,17 +412,17 @@ func TestTheRequestHearsTheAttempts(t *testing.T) {
 	srv := newCountingServer(t, http.StatusInternalServerError, `{"error":{"message":"boom"}}`)
 
 	var mu sync.Mutex
-	var attempts []poo.Attempt
+	var attempts []core.Attempt
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 3, BackoffMS: []int{1, 1}}},
 	})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		OnAttempt: func(a poo.Attempt) {
+		OnAttempt: func(a core.Attempt) {
 			mu.Lock()
 			defer mu.Unlock()
 			attempts = append(attempts, a)
@@ -448,8 +448,8 @@ func TestTheRequestHearsTheAttempts(t *testing.T) {
 
 // asProviderError reports whether the error is a provider error, and
 // puts it in the target.
-func asProviderError(err error, target **poo.ProviderError) bool {
-	pe, ok := err.(*poo.ProviderError)
+func asProviderError(err error, target **core.ProviderError) bool {
+	pe, ok := err.(*core.ProviderError)
 	if ok {
 		*target = pe
 	}
@@ -471,27 +471,27 @@ func (t *echoTool) Calls() []string {
 }
 
 // Spec describes the tool.
-func (t *echoTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *echoTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "echo",
 		Description: "echo the argument back",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}`),
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 	}
 }
 
 // Prepare accepts anything.
-func (t *echoTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *echoTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return echoPrepared{text: string(raw)}, nil
 }
 
 // Call records the call and returns the result.
-func (t *echoTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *echoTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	p := in.(echoPrepared)
 	t.mu.Lock()
 	t.calls = append(t.calls, p.text)
 	t.mu.Unlock()
-	return poo.ToolResult{Text: p.text}, nil
+	return core.ToolResult{Text: p.text}, nil
 }
 
 // echoPrepared is a prepared echo call.
@@ -518,19 +518,19 @@ func TestAStoppedWaitDoesNotClaimARetry(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Retry: &poo.Retry{Attempts: 2, BackoffMS: []int{500, 500}}},
+		ModelInfo: core.ModelInfo{Retry: &core.Retry{Attempts: 2, BackoffMS: []int{500, 500}}},
 	})
 	var mu sync.Mutex
-	var attempts []poo.Attempt
+	var attempts []core.Attempt
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 	}()
-	_, _, err := tr.Stream(ctx, poo.ChatRequest{
+	_, _, err := tr.Stream(ctx, core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		OnAttempt: func(a poo.Attempt) {
+		OnAttempt: func(a core.Attempt) {
 			mu.Lock()
 			attempts = append(attempts, a)
 			mu.Unlock()

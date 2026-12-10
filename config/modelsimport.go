@@ -1,8 +1,8 @@
 package config
 
 import (
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config/internal/piimport"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
@@ -28,16 +28,16 @@ func piLayer(file piimport.File) catalog.FileSettings {
 			entry := catalog.ModelSettings{
 				Endpoint:     name,
 				ModelID:      model.ID,
-				API:          poo.API(provider.API),
-				ToolsMode:    poo.ToolsMode(provider.ToolsMode),
+				API:          core.API(provider.API),
+				ToolsMode:    core.ToolsMode(provider.ToolsMode),
 				Inputs:       modalities(model.Inputs),
 				ContextLimit: model.ContextWindow,
 				MaxOutput:    model.MaxTokens,
 			}
 			if model.Reasoning && model.SupportsReasoningEffort {
-				entry.Reasoning = &poo.ReasoningControl{
-					Mode:  poo.ReasoningEffort,
-					Param: poo.ReasoningPathEffort,
+				entry.Reasoning = &core.ReasoningControl{
+					Mode:  core.ReasoningEffort,
+					Param: core.ReasoningPathEffort,
 				}
 				entry.ReasoningLevels = model.Levels
 			}

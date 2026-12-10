@@ -14,12 +14,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
 	"github.com/sdougbrown/poo/config"
-	pooexec "github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/mcp/manifest"
-	"github.com/sdougbrown/poo/mcp/wire"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/mcp/manifest"
+	"github.com/sdougbrown/poo/ext/mcp/wire"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 )
 
 // The shipped examples are settings and manifests an operator runs as they
@@ -29,7 +29,7 @@ import (
 // theAvenorMCPExample returns the example's directory, absolute.
 func theAvenorMCPExample(t *testing.T) string {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("..", "examples", "avenor-mcp"))
+	dir, err := filepath.Abs(filepath.Join("..", "_examples", "avenor-mcp"))
 	if err != nil {
 		t.Fatalf("resolving the example's directory: %v", err)
 	}
@@ -62,7 +62,7 @@ func theExampleSettings(t *testing.T, dir string) *config.Settings {
 }
 
 // profileToolNames returns the names a profile's tool list offers.
-func profileToolNames(tools []poo.ToolInfo) []string {
+func profileToolNames(tools []core.ToolInfo) []string {
 	names := make([]string, 0, len(tools))
 	for _, tool := range tools {
 		names = append(names, tool.Name)
@@ -115,11 +115,11 @@ func (r *exampleRunning) Subscribes(string) bool { return true }
 
 // ResourceFeed records the resource the feed subscribed to, and holds the
 // attempt open until the session ends it.
-func (r *exampleRunning) ResourceFeed(server, uri string) poo.FeedRunner {
+func (r *exampleRunning) ResourceFeed(server, uri string) core.FeedRunner {
 	r.mu.Lock()
 	r.feeds = append(r.feeds, uri)
 	r.mu.Unlock()
-	return func(ctx context.Context, io poo.FeedIO) error {
+	return func(ctx context.Context, io core.FeedIO) error {
 		<-ctx.Done()
 		return ctx.Err()
 	}

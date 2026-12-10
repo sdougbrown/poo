@@ -3,7 +3,7 @@ package catalog
 import (
 	"fmt"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Role is a job a model is assigned to.
@@ -70,7 +70,7 @@ type Endpoint struct {
 	Endpoint string
 	// API is the wire API the endpoint speaks, which a model no layer
 	// named inherits.
-	API poo.API
+	API core.API
 	// SessionHeader is the name of a header that carries the session's id, for
 	// a gateway that routes one conversation's requests together. Empty means
 	// the endpoint asks for none.
@@ -98,7 +98,7 @@ type OpError struct {
 	Model string
 	// Ops are the operations the role accepts: a model serves the role with any
 	// one of them.
-	Ops []poo.Op
+	Ops []core.Op
 }
 
 func (e *OpError) Error() string {
@@ -119,7 +119,7 @@ func (e *OpError) Error() string {
 // A role with no operations needs nothing. A role that names several is served by a
 // model that serves any one of them, which is what the decider does: it answers
 // through the systemone API or through chat, whichever the model has.
-func servesRole(info poo.ModelInfo, role Role) bool {
+func servesRole(info core.ModelInfo, role Role) bool {
 	ops := OpsForRole(role)
 	if len(ops) == 0 {
 		return true
@@ -189,16 +189,16 @@ func quoteList(names []string) string {
 // The chat role needs a chat completion. The decider role is served by a
 // model that answers systemone questions, or by a model that makes the
 // decisions through chat.
-func OpsForRole(role Role) []poo.Op {
+func OpsForRole(role Role) []core.Op {
 	switch role {
 	case RoleChat:
-		return []poo.Op{poo.OpChat}
+		return []core.Op{core.OpChat}
 	case RoleDecider:
-		return []poo.Op{poo.OpSystemOne, poo.OpDecisions}
+		return []core.Op{core.OpSystemOne, core.OpDecisions}
 	case RoleCompaction:
-		return []poo.Op{poo.OpChat}
+		return []core.Op{core.OpChat}
 	case RoleEmbed:
-		return []poo.Op{poo.OpEmbed}
+		return []core.Op{core.OpEmbed}
 	}
 	return nil
 }

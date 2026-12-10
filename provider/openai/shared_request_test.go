@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -30,13 +30,13 @@ func TestAForksTimeToTheFirstTokenIncludesTheWaitForHeaders(t *testing.T) {
 	defer srv.Close()
 
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 
 	delay = 100 * time.Millisecond
-	reader, err := tr.Fork(context.Background(), rendered, nil, 16, poo.ForkOptions{})
+	reader, err := tr.Fork(context.Background(), rendered, nil, 16, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -80,19 +80,19 @@ func TestABodyThatBreaksMidReadIsANetworkFailure(t *testing.T) {
 
 	check := func(t *testing.T, err error) {
 		t.Helper()
-		var pe *poo.ProviderError
+		var pe *core.ProviderError
 		if !errors.As(err, &pe) {
 			t.Fatalf("the error is %v, want a provider error", err)
 		}
-		if pe.Kind != poo.ProviderKindNetwork {
+		if pe.Kind != core.ProviderKindNetwork {
 			t.Errorf("the kind is %q, want network", pe.Kind)
 		}
 	}
 
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	check(t, err)
 
-	_, err = tr.Fork(context.Background(), rendered, nil, 16, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, nil, 16, core.ForkOptions{})
 	check(t, err)
 }
 
@@ -120,12 +120,12 @@ func TestASlowErrorBodyIsReadUnderTheTimeout(t *testing.T) {
 	for _, status := range []int{http.StatusOK, http.StatusBadRequest} {
 		srv := slowTwoWriteErrorServer(t, status)
 		tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", Timeout: 5 * time.Second})
-		_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-		var pe *poo.ProviderError
+		_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+		var pe *core.ProviderError
 		if !errors.As(err, &pe) {
 			t.Fatalf("status %d: the error is %v, want a provider error", status, err)
 		}
-		if pe.Kind != poo.ProviderKindInvalidRequest || pe.Message != "slow body" || pe.Status != status {
+		if pe.Kind != core.ProviderKindInvalidRequest || pe.Message != "slow body" || pe.Status != status {
 			t.Errorf("status %d: got kind %q, message %q, status %d; want invalid_request, %q, %d",
 				status, pe.Kind, pe.Message, pe.Status, "slow body", status)
 		}

@@ -28,7 +28,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The names the Source map uses for a model's fields.
@@ -67,7 +67,7 @@ const (
 	// LayerModelsFile is what the operator's models file declares.
 	LayerModelsFile = "models_file"
 	// LayerSettings is the user's own configuration.
-	LayerSettings = poo.LayerSettings
+	LayerSettings = core.LayerSettings
 	// LayerDefault is a value no layer set and the catalog filled in.
 	LayerDefault = "default"
 )
@@ -160,10 +160,10 @@ type entry struct {
 	// notes are the curated notes about the model's family.
 	notes []string
 	// curated, discovery, file and settings hold the fields each layer set.
-	curated   poo.ModelInfo
-	discovery poo.ModelInfo
-	file      poo.ModelInfo
-	settings  poo.ModelInfo
+	curated   core.ModelInfo
+	discovery core.ModelInfo
+	file      core.ModelInfo
+	settings  core.ModelInfo
 }
 
 // New returns a catalog with the curated and the settings layers
@@ -333,7 +333,7 @@ func (c *Catalog) entryForModel(endpoint, modelID string) *entry {
 }
 
 // List returns the effective models, sorted by name.
-func (c *Catalog) List() []poo.ModelInfo {
+func (c *Catalog) List() []core.ModelInfo {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	names := make([]string, 0, len(c.entries))
@@ -341,7 +341,7 @@ func (c *Catalog) List() []poo.ModelInfo {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	out := make([]poo.ModelInfo, 0, len(names))
+	out := make([]core.ModelInfo, 0, len(names))
 	for _, name := range names {
 		out = append(out, c.effective(name))
 	}
@@ -352,11 +352,11 @@ func (c *Catalog) List() []poo.ModelInfo {
 //
 // A name the catalog does not hold is an error: the caller asked for a
 // model that does not exist.
-func (c *Catalog) Resolve(name string) (poo.ModelInfo, error) {
+func (c *Catalog) Resolve(name string) (core.ModelInfo, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if _, ok := c.entries[name]; !ok {
-		return poo.ModelInfo{}, &UnresolvedError{Name: name}
+		return core.ModelInfo{}, &UnresolvedError{Name: name}
 	}
 	return c.effective(name), nil
 }
@@ -368,7 +368,7 @@ func (c *Catalog) Resolve(name string) (poo.ModelInfo, error) {
 // control says how it is carried. A model that cannot do what the
 // setting asks for is a configuration error, and the error names the
 // setting.
-func (c *Catalog) ReasoningFields(name string) ([]poo.ReasoningField, error) {
+func (c *Catalog) ReasoningFields(name string) ([]core.ReasoningField, error) {
 	info, err := c.Resolve(name)
 	if err != nil {
 		return nil, err
@@ -392,12 +392,12 @@ type Explanation struct {
 //
 // The fields come in the order of the model info, so the explanation
 // reads like the model info it explains.
-func (c *Catalog) Explain(name string) (poo.ModelInfo, []Explanation, error) {
+func (c *Catalog) Explain(name string) (core.ModelInfo, []Explanation, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	e, ok := c.entries[name]
 	if !ok {
-		return poo.ModelInfo{}, nil, &UnresolvedError{Name: name}
+		return core.ModelInfo{}, nil, &UnresolvedError{Name: name}
 	}
 	info, source := c.merge(e)
 	out := []Explanation{
@@ -464,19 +464,19 @@ func (c *Catalog) Notes(name string) []string {
 // A role that no model is assigned to is an error, and so is a model that is in the
 // catalog but does not serve what the role needs: a caller that asks a role for its
 // model is asking what a session would run, and a session refuses the second.
-func (c *Catalog) Role(role Role) (poo.ModelInfo, error) {
+func (c *Catalog) Role(role Role) (core.ModelInfo, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	name, ok := c.roles[role]
 	if !ok {
-		return poo.ModelInfo{}, c.unassignedRole(role)
+		return core.ModelInfo{}, c.unassignedRole(role)
 	}
 	if _, ok := c.entries[name]; !ok {
-		return poo.ModelInfo{}, c.unresolved(name, role)
+		return core.ModelInfo{}, c.unresolved(name, role)
 	}
 	info := c.effective(name)
 	if !servesRole(info, role) {
-		return poo.ModelInfo{}, &OpError{Role: role, Model: name, Ops: OpsForRole(role)}
+		return core.ModelInfo{}, &OpError{Role: role, Model: name, Ops: OpsForRole(role)}
 	}
 	return info, nil
 }
@@ -610,7 +610,7 @@ func (c *Catalog) CredentialEnvNames() []string {
 }
 
 // effective returns the model's effective model info.
-func (c *Catalog) effective(name string) poo.ModelInfo {
+func (c *Catalog) effective(name string) core.ModelInfo {
 	e := c.entries[name]
 	info, _ := c.merge(e)
 	return info
@@ -622,8 +622,8 @@ func (c *Catalog) effective(name string) poo.ModelInfo {
 // The curated layer comes first, the discovery layer next and the
 // settings layer last, so a later layer wins field by field. A field no
 // layer set keeps the catalog's default.
-func (c *Catalog) merge(e *entry) (poo.ModelInfo, map[string]string) {
-	out := poo.ModelInfo{}
+func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
+	out := core.ModelInfo{}
 	source := map[string]string{}
 	applyLayer(&out, source, LayerCurated, e.curated)
 	applyLayer(&out, source, LayerDiscovery, e.discovery)
@@ -636,11 +636,11 @@ func (c *Catalog) merge(e *entry) (poo.ModelInfo, map[string]string) {
 		if endpoint, ok := c.endpoints[e.endpoint]; ok && endpoint.API != "" {
 			out.API = endpoint.API
 		} else {
-			out.API = poo.APIChatCompletions
+			out.API = core.APIChatCompletions
 		}
 		source[fieldAPI] = LayerDefault
 	}
-	if out.API == poo.APIAnthropicMessages && out.Reasoning.Param == poo.ReasoningPathEffort &&
+	if out.API == core.APIAnthropicMessages && out.Reasoning.Param == core.ReasoningPathEffort &&
 		(source["reasoning.param"] == LayerCurated || source["reasoning.param"] == LayerDiscovery) {
 		// The Messages API reads the effort in its output config, and the
 		// transport pairs that path with adaptive thinking: a bare
@@ -649,7 +649,7 @@ func (c *Catalog) merge(e *entry) (poo.ModelInfo, map[string]string) {
 		// only when the spelling came from a rule or a report — the source
 		// map says which — so an operator's own reasoning_effort in the
 		// settings or a models file stands, with its attribution.
-		out.Reasoning.Param = poo.ReasoningPathMessagesEffort
+		out.Reasoning.Param = core.ReasoningPathMessagesEffort
 	}
 	if out.Name == "" {
 		out.Name = e.name
@@ -673,7 +673,7 @@ func (c *Catalog) merge(e *entry) (poo.ModelInfo, map[string]string) {
 		// poo speaks are chat-completions, and a role naming it has to
 		// resolve. A model a family knows keeps the family's ops, since
 		// only a layer that set them reaches here.
-		out.Ops = []poo.Op{poo.OpChat}
+		out.Ops = []core.Op{core.OpChat}
 		source[fieldOps] = LayerDefault
 	}
 	out.Source = source
@@ -684,7 +684,7 @@ func (c *Catalog) merge(e *entry) (poo.ModelInfo, map[string]string) {
 //
 // A field the layer did not set leaves the merged model alone, and a
 // field it did set replaces what the earlier layers said.
-func applyLayer(dst *poo.ModelInfo, source map[string]string, layer string, src poo.ModelInfo) {
+func applyLayer(dst *core.ModelInfo, source map[string]string, layer string, src core.ModelInfo) {
 	if src.Name != "" {
 		dst.Name = src.Name
 		source[fieldName] = layer
@@ -782,7 +782,7 @@ func applyLayer(dst *poo.ModelInfo, source map[string]string, layer string, src 
 		source[fieldQuirks] = layer
 	}
 	if src.Retry != nil {
-		merged := poo.Retry{}
+		merged := core.Retry{}
 		if dst.Retry != nil {
 			merged = *dst.Retry
 		}
@@ -811,7 +811,7 @@ func (c *Catalog) warn(msg string, args ...any) {
 }
 
 // joinOps renders the operations for an explanation.
-func joinOps(ops []poo.Op) string {
+func joinOps(ops []core.Op) string {
 	out := make([]string, 0, len(ops))
 	for _, op := range ops {
 		out = append(out, string(op))
@@ -820,7 +820,7 @@ func joinOps(ops []poo.Op) string {
 }
 
 // joinInputs renders the modalities for an explanation.
-func joinInputs(inputs []poo.Modality) string {
+func joinInputs(inputs []core.Modality) string {
 	out := make([]string, 0, len(inputs))
 	for _, input := range inputs {
 		out = append(out, string(input))

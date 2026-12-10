@@ -3,8 +3,8 @@ package main
 import (
 	_ "embed"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 )
 
 // The system prompt is assembled from named sections, and the builder
@@ -38,7 +38,7 @@ func environmentTemplate(modelID string) *prompt.Template {
 //
 // Tools are the tool specs the run offers, in offer order.
 type toolCallsData struct {
-	Tools []poo.ToolSpec
+	Tools []core.ToolSpec
 }
 
 // systemPrompt returns the sections the command brings to the prompt.
@@ -54,7 +54,7 @@ type toolCallsData struct {
 // transport's parser reads. The native mode needs neither: the
 // transport sends the tools in the request, so the prompt says nothing
 // about them.
-func systemPrompt(modelID string, tools []poo.ToolSpec, toolsMode string) func(*prompt.Builder) {
+func systemPrompt(modelID string, tools []core.ToolSpec, toolsMode string) func(*prompt.Builder) {
 	return func(b *prompt.Builder) {
 		if len(tools) > 0 && toolsMode != "native" {
 			b.SetTemplate("tool-calls", toolCallsTemplate(tools))
@@ -68,7 +68,7 @@ func systemPrompt(modelID string, tools []poo.ToolSpec, toolsMode string) func(*
 //
 // The section is empty in the native mode: the transport sends the
 // tools in the request, so the model reads them there.
-func toolCallsTemplate(tools []poo.ToolSpec) *prompt.Template {
+func toolCallsTemplate(tools []core.ToolSpec) *prompt.Template {
 	return prompt.MustCompile("tool-calls", toolCallsText, func(prompt.Env) any {
 		return toolCallsData{Tools: tools}
 	})

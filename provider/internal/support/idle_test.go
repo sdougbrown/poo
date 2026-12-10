@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
 
@@ -29,17 +29,17 @@ func newLineReader(s support.Stream) *lineReader {
 	}
 }
 
-func (r *lineReader) Next() (poo.StreamItem, error) {
+func (r *lineReader) Next() (core.StreamItem, error) {
 	payload, err := r.scan.Next()
 	if err != nil {
 		if errors.Is(err, io.EOF) {
-			return poo.StreamItem{}, io.EOF
+			return core.StreamItem{}, io.EOF
 		}
-		return poo.StreamItem{}, support.ContextError(r.stream.Parent, r.stream.Context, r.stream.TTFT.Arrived(), err)
+		return core.StreamItem{}, support.ContextError(r.stream.Parent, r.stream.Context, r.stream.TTFT.Arrived(), err)
 	}
 	r.stream.TTFT.Mark()
 	r.stream.Progress.Mark()
-	return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: string(payload)}}, nil
+	return core.StreamItem{Kind: "delta", Delta: &core.Delta{Kind: "text", Text: string(payload)}}, nil
 }
 
 func (r *lineReader) Close() error {
@@ -49,7 +49,7 @@ func (r *lineReader) Close() error {
 	return r.stream.Body.Close()
 }
 
-func (r *lineReader) ReportUsage() *poo.UsageReport { return nil }
+func (r *lineReader) ReportUsage() *core.UsageReport { return nil }
 
 // TestStreamIdleTimeoutBeforeFirstByteRetries covers the silent-hang case
 // after HTTP 200 headers: OpenStream aborts as a retryable network error and
@@ -191,8 +191,8 @@ func TestStreamIdleTimeoutMidStreamAborts(t *testing.T) {
 		t.Fatalf("first event = (%+v, %v), want (%q, nil)", ev.Delta, err, `{"text":"first"}`)
 	}
 	_, err = reader.Next()
-	var pe *poo.ProviderError
-	if !errors.As(err, &pe) || pe.Kind != poo.ProviderKindInterruptedStream || pe.Code != string(poo.ProviderKindNetwork) {
+	var pe *core.ProviderError
+	if !errors.As(err, &pe) || pe.Kind != core.ProviderKindInterruptedStream || pe.Code != string(core.ProviderKindNetwork) {
 		t.Fatalf("mid-stream stall error = %v, want ProviderKindInterruptedStream (code=network)", err)
 	}
 	if !strings.Contains(pe.Message, "stream idle timeout") {

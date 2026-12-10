@@ -10,22 +10,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 	"mvdan.cc/sh/v3/syntax"
 )
 
 func TestSleepWaitGuard(t *testing.T) {
 	tool := bash.New()
-	withJobs := poo.PrepareEnv{RunningJobs: []string{"j36"}}
-	noJobs := poo.PrepareEnv{}
+	withJobs := core.PrepareEnv{RunningJobs: []string{"j36"}}
+	noJobs := core.PrepareEnv{}
 
 	tests := []struct {
 		name    string
 		command string
-		env     poo.PrepareEnv
+		env     core.PrepareEnv
 		refuse  bool
 	}{
 		// No running jobs: never refused.
@@ -108,7 +108,7 @@ func TestSleepWaitGuard(t *testing.T) {
 				if err == nil {
 					t.Fatalf("Prepare(%q) succeeded, want refusal", tt.command)
 				}
-				var invalid *poo.ErrInvalidArgs
+				var invalid *core.ErrInvalidArgs
 				if !errors.As(err, &invalid) {
 					t.Fatalf("Prepare(%q) error = %T, want *poo.ErrInvalidArgs", tt.command, err)
 				}
@@ -116,7 +116,7 @@ func TestSleepWaitGuard(t *testing.T) {
 				if !strings.Contains(msg, "j36") {
 					t.Errorf("refusal %q does not name running job j36", msg)
 				}
-				if !strings.Contains(msg, poo.EndTurnWaitsText) {
+				if !strings.Contains(msg, core.EndTurnWaitsText) {
 					t.Errorf("refusal %q does not include shared EndTurnWaitsText", msg)
 				}
 				if !strings.Contains(msg, "end your turn") {
@@ -137,7 +137,7 @@ func TestSleepWaitGuard(t *testing.T) {
 func TestSleepWaitGuardMultipleJobsMessage(t *testing.T) {
 	tool := bash.New()
 	raw, _ := json.Marshal(map[string]any{"command": "sleep 60; tail build.log"})
-	_, err := tool.Prepare(raw, poo.PrepareEnv{RunningJobs: []string{"j3", "j4"}})
+	_, err := tool.Prepare(raw, core.PrepareEnv{RunningJobs: []string{"j3", "j4"}})
 	if err == nil {
 		t.Fatal("Prepare succeeded, want refusal")
 	}
@@ -161,7 +161,7 @@ func (c *countingExecutor) Start(ctx context.Context, cmd exec.Command, out io.W
 func countToolResults(sink *pootest.Sink, toolName string) int {
 	n := 0
 	for _, rec := range sink.Records() {
-		if tr, ok := rec.(*poo.ToolResultRecord); ok && tr.Tool == toolName {
+		if tr, ok := rec.(*core.ToolResultRecord); ok && tr.Tool == toolName {
 			n++
 		}
 	}
@@ -172,7 +172,7 @@ func countToolResults(sink *pootest.Sink, toolName string) int {
 // that while a background job is running, the session refuses foreground,
 // background:true, and trailing-& sleep-wait calls without starting bash.
 func TestSessionRefusesSleepWaitForegroundAndBackground(t *testing.T) {
-	jobTool := pootest.NewJobTool("work", poo.BackgroundAllowed)
+	jobTool := pootest.NewJobTool("work", core.BackgroundAllowed)
 
 	counter := &countingExecutor{Executor: bash.NewLocal()}
 	bashTool := bash.New(bash.WithExecutor(counter))
@@ -198,13 +198,13 @@ func TestSessionRefusesSleepWaitForegroundAndBackground(t *testing.T) {
 	)
 
 	sink := pootest.NewSink()
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  tr,
-		Tools:      map[string]poo.Tool{"work": jobTool, "bash": bashTool},
+		Tools:      map[string]core.Tool{"work": jobTool, "bash": bashTool},
 		ToolOrder:  []string{"work", "bash"},
 		Sink:       sink,
 		SessionID:  "s-sleepwait",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
 	})
 	if err != nil {
@@ -230,7 +230,7 @@ func TestSessionRefusesSleepWaitForegroundAndBackground(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonEndTurn {
+	if res.Reason != core.ReasonEndTurn {
 		t.Errorf("the run settled %q (detail: %s), want end_turn", res.Reason, res.Detail.Text)
 	}
 	if got := counter.starts.Load(); got != 0 {
@@ -239,7 +239,7 @@ func TestSessionRefusesSleepWaitForegroundAndBackground(t *testing.T) {
 
 	bashResults := 0
 	for _, rec := range sink.Records() {
-		r, ok := rec.(*poo.ToolResultRecord)
+		r, ok := rec.(*core.ToolResultRecord)
 		if !ok || r.Tool != "bash" {
 			continue
 		}
@@ -269,7 +269,7 @@ func TestSleepWaitGuardEnvPrefixShape(t *testing.T) {
 
 	tool := bash.New()
 	raw, _ := json.Marshal(map[string]any{"command": command})
-	if _, err := tool.Prepare(raw, poo.PrepareEnv{RunningJobs: []string{"j36"}}); err == nil {
+	if _, err := tool.Prepare(raw, core.PrepareEnv{RunningJobs: []string{"j36"}}); err == nil {
 		t.Fatal("Prepare succeeded, want the env-prefixed sleep refused")
 	}
 

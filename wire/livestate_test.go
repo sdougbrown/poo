@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -185,7 +185,7 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 		PendingRun      *protocol.PendingRunInfo `json:"pending_run,omitempty"`
 	}
 
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
 	factory.nextSessionID = "sess-golden"
@@ -315,7 +315,7 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 	}); rerr != nil {
 		t.Fatalf("run/prompt: %v", rerr)
 	}
-	h.event(string(poo.EventRunSettled))
+	h.event(string(core.EventRunSettled))
 
 	if _, rerr := h.call(protocol.MethodSessionClose, protocol.CloseParams{
 		SessionID: created.SessionID,
@@ -357,11 +357,11 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 }
 
 func TestAPublicationBeforeThePumpStartsIsOffered(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	// Publish a revision before Create even returns (before registration or pump start).
-	factory.onCreateSession = func(sess *poo.Session) {
+	factory.onCreateSession = func(sess *core.Session) {
 		if err := sess.SetReasoning("high"); err != nil {
 			t.Errorf("SetReasoning during create: %v", err)
 		}
@@ -416,7 +416,7 @@ func TestAPublicationBeforeThePumpStartsIsOffered(t *testing.T) {
 }
 
 func TestTheFinalRevisionArrivesAfterADrain(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	settingsEntered := make(chan struct{})
@@ -557,7 +557,7 @@ drainRefused:
 }
 
 func TestHintsNeverFailReliableTraffic(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	// Reliable responses are ~280 bytes each so two of them plus queued hints
@@ -596,7 +596,7 @@ func TestHintsNeverFailReliableTraffic(t *testing.T) {
 	type opened struct {
 		id      string
 		opening int64
-		sess    *poo.Session
+		sess    *core.Session
 	}
 	var sessions []opened
 	for i := 0; i < numSessions; i++ {
@@ -707,7 +707,7 @@ drainHooks:
 }
 
 func TestAReloadFencesTheOldOpening(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	releaseEntered := make(chan struct{})
@@ -845,7 +845,7 @@ func TestAReloadFencesTheOldOpening(t *testing.T) {
 
 func TestTheHistoryBoundaryPagesNoRecordFromTheWrongOpening(t *testing.T) {
 	var built int
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		built++
 		if built == 1 {
 			return pootest.NewTransport(pootest.Turn{
@@ -868,7 +868,7 @@ func TestTheHistoryBoundaryPagesNoRecordFromTheWrongOpening(t *testing.T) {
 		}
 	}
 	factory.autoResume = true
-	factory.toolClass = poo.ClassReadOnly
+	factory.toolClass = core.ClassReadOnly
 	defer close(toolRelease)
 
 	h := newHarness(t, factory, wire.Bounds{})
@@ -906,7 +906,7 @@ func TestTheHistoryBoundaryPagesNoRecordFromTheWrongOpening(t *testing.T) {
 	}
 	// Consume the first opening's tool.call event before crashing so beforeLoad
 	// excludes it and replayedMatch only inspects events from the reloaded opening.
-	h.event(string(poo.EventToolCall))
+	h.event(string(core.EventToolCall))
 
 	// Simulate process crash while the run is unsettled.
 	factory.crash()
@@ -933,7 +933,7 @@ func TestTheHistoryBoundaryPagesNoRecordFromTheWrongOpening(t *testing.T) {
 
 	// Wait for the auto-resumed run to settle, appending records in the new
 	// opening.
-	h.event(string(poo.EventRunSettled))
+	h.event(string(core.EventRunSettled))
 
 	// Page history using the boundary from session/load.
 	rawBounded, rerr := h.call(protocol.MethodSessionHistory, protocol.HistoryParams{
@@ -955,7 +955,7 @@ func TestTheHistoryBoundaryPagesNoRecordFromTheWrongOpening(t *testing.T) {
 		if item.Seq >= loaded.HistoryBeforeSeq {
 			t.Errorf("bounded history returned item seq %d >= history_before_seq %d (from new opening)", item.Seq, loaded.HistoryBeforeSeq)
 		}
-		if item.Type == poo.HistoryToolCall {
+		if item.Type == core.HistoryToolCall {
 			recordedRunID = item.RunID
 			recordedHandle = item.Handle
 		}
@@ -991,7 +991,7 @@ func TestTheHistoryBoundaryPagesNoRecordFromTheWrongOpening(t *testing.T) {
 	// session/load so the client can reconcile it.
 	replayedMatch := false
 	for _, evt := range h.allEvents()[beforeLoad:] {
-		if evt.Type == string(poo.EventToolCall) && evt.RunID == recordedRunID {
+		if evt.Type == string(core.EventToolCall) && evt.RunID == recordedRunID {
 			if handle, _ := evt.Fields["handle"].(string); handle == recordedHandle {
 				replayedMatch = true
 				break
@@ -1007,7 +1007,7 @@ func TestASmallFrameGetsTheMinimalFormOrARefusal(t *testing.T) {
 	// Case 0: the line budget overflows the full state (bloated non-identity
 	// payload, not session identity) while fitting the summary form.
 	t.Run("summary form", func(t *testing.T) {
-		factory := newTestFactory(t, func() poo.ChatTransport {
+		factory := newTestFactory(t, func() core.ChatTransport {
 			return pootest.NewTransport(
 				pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"},
 				pootest.Turn{Text: "done", Finish: "stop"},
@@ -1115,7 +1115,7 @@ func TestASmallFrameGetsTheMinimalFormOrARefusal(t *testing.T) {
 
 	// Case 1: the line budget fits the minimal form and not the full state.
 	t.Run("minimal form", func(t *testing.T) {
-		factory := newTestFactory(t, func() poo.ChatTransport {
+		factory := newTestFactory(t, func() core.ChatTransport {
 			return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 		})
 		// Make working_dir long enough that the full state and the summary
@@ -1169,7 +1169,7 @@ func TestASmallFrameGetsTheMinimalFormOrARefusal(t *testing.T) {
 
 	// Case 2: even the minimal form outgrows the line budget.
 	t.Run("refusal", func(t *testing.T) {
-		factory := newTestFactory(t, func() poo.ChatTransport {
+		factory := newTestFactory(t, func() core.ChatTransport {
 			return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 		})
 		// A session id is never cut, so an id this long outgrows the line budget
@@ -1216,7 +1216,7 @@ func TestASmallFrameGetsTheMinimalFormOrARefusal(t *testing.T) {
 }
 
 func TestLiveStateOnAClosingSession(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	releaseEntered := make(chan struct{})
@@ -1287,7 +1287,7 @@ func TestLiveStateOnAClosingSession(t *testing.T) {
 }
 
 func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"},
 			pootest.Turn{Text: "done", Finish: "stop"},
@@ -1324,7 +1324,7 @@ func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
 		t.Fatalf("decoding ask id: %v", err)
 	}
 	h1.answer(ask, protocol.DecisionAllow)
-	h1.event(string(poo.EventRunSettled))
+	h1.event(string(core.EventRunSettled))
 
 	// Negotiated live_state client sees ask_id on permission history items.
 	rawHist1, rerr := h1.call(protocol.MethodSessionHistory, protocol.HistoryParams{
@@ -1339,7 +1339,7 @@ func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
 	}
 	permCount := 0
 	for _, item := range hist1.Items {
-		if item.Type == poo.HistoryPermission {
+		if item.Type == core.HistoryPermission {
 			permCount++
 			if item.AskID != askID {
 				t.Errorf("negotiated permission history item ask_id = %q, want %q", item.AskID, askID)
@@ -1380,7 +1380,7 @@ func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
 	for _, item := range hist2Raw.Items {
 		var typ string
 		_ = json.Unmarshal(item["type"], &typ)
-		if typ == poo.HistoryPermission {
+		if typ == core.HistoryPermission {
 			permRawCount++
 			if _, hasAskID := item["ask_id"]; hasAskID {
 				t.Errorf("non-negotiated permission history item unexpectedly has ask_id: %v", item)
@@ -1393,7 +1393,7 @@ func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
 }
 
 func TestHistoryPageBudgetForNonNegotiatedClientMatchesToday(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(
 			pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"},
 			pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"},
@@ -1426,7 +1426,7 @@ func TestHistoryPageBudgetForNonNegotiatedClientMatchesToday(t *testing.T) {
 		ask := h1.ask()
 		h1.answer(ask, protocol.DecisionAllow)
 	}
-	h1.event(string(poo.EventRunSettled))
+	h1.event(string(core.EventRunSettled))
 
 	// Get the full unbudgeted history as a non-negotiated client to compute
 	// today's exact item sizes (without ask_id) vs sizes with ask_id.
@@ -1452,7 +1452,7 @@ func TestHistoryPageBudgetForNonNegotiatedClientMatchesToday(t *testing.T) {
 	// with ask_id overflows the budget and drops at least one item.
 	firstPermIdx := -1
 	for i, item := range full.Items {
-		if item.Type == poo.HistoryPermission {
+		if item.Type == core.HistoryPermission {
 			firstPermIdx = i
 			break
 		}
@@ -1531,7 +1531,7 @@ func TestHistoryPageBudgetForNonNegotiatedClientMatchesToday(t *testing.T) {
 }
 
 func TestFactoryOwnsLiveStateCapability(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	factory.disableLiveState = true
@@ -1589,7 +1589,7 @@ func TestFactoryOwnsLiveStateCapability(t *testing.T) {
 }
 
 func TestWireLiveStateMatchesCoreSnapshotShape(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	h := newHarness(t, factory, wire.Bounds{})
@@ -1634,7 +1634,7 @@ func TestWireLiveStateMatchesCoreSnapshotShape(t *testing.T) {
 }
 
 func TestHintRetiresAtMarkClosingAndPumpStops(t *testing.T) {
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
 	})
 	releaseEntered := make(chan struct{})
@@ -1770,7 +1770,7 @@ drainQueued:
 
 func TestReinitializeUpdatesClientInfoWhileFreezingLiveState(t *testing.T) {
 	t.Run("non-negotiated client flips permission_answers", func(t *testing.T) {
-		factory := newTestFactory(t, func() poo.ChatTransport {
+		factory := newTestFactory(t, func() core.ChatTransport {
 			return pootest.NewTransport(
 				pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"},
 				pootest.Turn{Text: "done", Finish: "stop"},
@@ -1814,10 +1814,10 @@ func TestReinitializeUpdatesClientInfoWhileFreezingLiveState(t *testing.T) {
 			select {
 			case ask := <-h.asks:
 				h.answer(ask, protocol.DecisionAllow)
-				h.event(string(poo.EventRunSettled))
+				h.event(string(core.EventRunSettled))
 				return
 			case evt := <-h.events:
-				if evt.Type == string(poo.EventRunSettled) {
+				if evt.Type == string(core.EventRunSettled) {
 					t.Fatal("run settled without sending permission/ask after re-initialize flipped permission_answers to true")
 				}
 			case <-deadline:
@@ -1827,7 +1827,7 @@ func TestReinitializeUpdatesClientInfoWhileFreezingLiveState(t *testing.T) {
 	})
 
 	t.Run("negotiated client keeps live_state across re-initialize", func(t *testing.T) {
-		factory := newTestFactory(t, func() poo.ChatTransport {
+		factory := newTestFactory(t, func() core.ChatTransport {
 			return pootest.NewTransport(
 				pootest.Turn{Calls: []pootest.Call{{Name: "test"}}, Finish: "tool_calls"},
 				pootest.Turn{Text: "done", Finish: "stop"},
@@ -1912,10 +1912,10 @@ func TestReinitializeUpdatesClientInfoWhileFreezingLiveState(t *testing.T) {
 			select {
 			case ask := <-h.asks:
 				h.answer(ask, protocol.DecisionAllow)
-				h.event(string(poo.EventRunSettled))
+				h.event(string(core.EventRunSettled))
 				return
 			case evt := <-h.events:
-				if evt.Type == string(poo.EventRunSettled) {
+				if evt.Type == string(core.EventRunSettled) {
 					t.Fatal("run settled without sending permission/ask after re-initialize flipped permission_answers to true")
 				}
 			case <-deadline:
@@ -1925,7 +1925,7 @@ func TestReinitializeUpdatesClientInfoWhileFreezingLiveState(t *testing.T) {
 	})
 
 	t.Run("non-negotiated client keeps live_state off across re-initialize", func(t *testing.T) {
-		factory := newTestFactory(t, func() poo.ChatTransport {
+		factory := newTestFactory(t, func() core.ChatTransport {
 			return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 		})
 

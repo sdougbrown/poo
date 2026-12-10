@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -48,7 +48,7 @@ func prepareDeploy(t *testing.T, args string) error {
 	t.Helper()
 	path := writeManifest(t, t.TempDir(), "deploy.json", map[string]any{"deploy": deployTool(t)})
 	tool := cliregistry.NewCall(load(t, path))
-	_, err := tool.Prepare(json.RawMessage(args), poo.PrepareEnv{})
+	_, err := tool.Prepare(json.RawMessage(args), core.PrepareEnv{})
 	if err == nil {
 		t.Fatalf("the call %s was accepted, want a refusal", args)
 	}
@@ -96,7 +96,7 @@ func TestABadConstNamesTheValue(t *testing.T) {
 		map[string]any{"property": "channel", "style": "equals", "flag": "--channel"})
 	path := writeManifest(t, t.TempDir(), "deploy.json", map[string]any{"deploy": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"deploy","args":{"env":"staging","channel":"other"}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"deploy","args":{"env":"staging","channel":"other"}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the off-const value was accepted")
 	}
@@ -162,7 +162,7 @@ func TestABoundArgumentNamesTheBound(t *testing.T) {
 		{`{"command":"tune","args":{"env":"staging","tags":[]}}`, `"tags" has fewer than 1 items`},
 		{`{"command":"tune","args":{"env":"staging","ids":["a","b","c","d"]}}`, `"ids" has more than 3 items`},
 	} {
-		_, err := tool2.Prepare(json.RawMessage(tc.args), poo.PrepareEnv{})
+		_, err := tool2.Prepare(json.RawMessage(tc.args), core.PrepareEnv{})
 		if err == nil {
 			t.Errorf("the call %s was accepted, want a refusal", tc.args)
 			continue
@@ -221,7 +221,7 @@ func TestABadDiscriminatorNamesTheBranchValues(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "send.json", map[string]any{"send": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"send","args":{"kind":"video"}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"send","args":{"kind":"video"}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the unmatched discriminator was accepted")
 	}
@@ -256,7 +256,7 @@ func TestANonObjectAgainstATaggedOneOfNamesTheType(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "ship.json", map[string]any{"ship": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"ship","args":{"build":7}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"ship","args":{"build":7}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the non-object value was accepted")
 	}
@@ -299,7 +299,7 @@ func TestATypelessOneOfNamesTheType(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "send.json", map[string]any{"send": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"send","args":{"build":7}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"send","args":{"build":7}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the non-object value was accepted")
 	}
@@ -344,7 +344,7 @@ func TestATypeSiblingBesideAOneOfRendersTheObjectSemantics(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "send.json", map[string]any{"send": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"send","args":{"build":7}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"send","args":{"build":7}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the non-object value was accepted")
 	}
@@ -380,7 +380,7 @@ func TestARefPropertyRendersThroughTheDefinition(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "label.json", map[string]any{"label": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"label","args":{"color":"blue"}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"label","args":{"color":"blue"}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the off-enum value was accepted")
 	}
@@ -414,7 +414,7 @@ func TestATwoHopReferenceDegradesToThePath(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "label.json", map[string]any{"label": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"label","args":{"color":"blue"}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"label","args":{"color":"blue"}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the off-enum value was accepted")
 	}
@@ -453,7 +453,7 @@ func TestANestedUnknownArgumentScopesTheParent(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "ship.json", map[string]any{"ship": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"ship","args":{"build":{"targit":"x"}}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"ship","args":{"build":{"targit":"x"}}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the nested unknown argument was accepted")
 	}
@@ -487,7 +487,7 @@ func TestAnArrayItemConstraintNamesTheItem(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "tag.json", map[string]any{"tag": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"tag","args":{"tags":["red","blue"]}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"tag","args":{"tags":["red","blue"]}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the off-enum item was accepted")
 	}
@@ -579,7 +579,7 @@ func TestTheAcceptedArgumentsListKeepsNameOrder(t *testing.T) {
 	}
 	path := writeManifest(t, t.TempDir(), "order.json", map[string]any{"order": tool})
 	tool2 := cliregistry.NewCall(load(t, path))
-	_, err := tool2.Prepare(json.RawMessage(`{"command":"order","args":{"zzz":1}}`), poo.PrepareEnv{})
+	_, err := tool2.Prepare(json.RawMessage(`{"command":"order","args":{"zzz":1}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the unknown argument was accepted")
 	}

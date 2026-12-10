@@ -22,7 +22,7 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 
 	deps := listDeps(t, root, "./wire/conformance/testdata/readonly")
 
-	for _, excluded := range []string{"tool/bash", "tool/edit", "tool/cliregistry", "tool/codemode", "tool/fetch", "codemode/starlark", "codemode/quickjs", "exec/bwrap", "mcp", "tool/callmcp", "viewhost", "viewhost/plugin", "tui"} {
+	for _, excluded := range []string{"tool/bash", "tool/edit", "tool/cliregistry", "tool/codemode", "tool/fetch", "ext/codemode/starlark", "ext/codemode/quickjs", "safety/exec/bwrap", "ext/mcp", "tool/callmcp", "ui/viewhost", "ui/viewhost/plugin", "ui/tui"} {
 		if slices.Contains(deps, modulePath+"/"+excluded) {
 			t.Errorf("the read-only binary links %s", modulePath+"/"+excluded)
 		}
@@ -62,7 +62,7 @@ func TestAReadOnlyBinaryLinksNoToolItDidNotLink(t *testing.T) {
 	for _, included := range []string{
 		"config",
 		"server",
-		"profile/search",
+		"config/profile/search",
 		"tool/read",
 		"tool/grep",
 		"tool/history",

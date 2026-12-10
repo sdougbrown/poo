@@ -12,10 +12,10 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/repl"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session"
+	"github.com/sdougbrown/poo/ui/repl"
 )
 
 // theLoadedSettings loads the settings a reopen test hands resumeID, so
@@ -236,16 +236,16 @@ func recordSession(t *testing.T, dir, id, workingDir string, at time.Time) {
 		t.Fatalf("opening the store: %v", err)
 	}
 	defer store.Close()
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{
-			Format:     poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:     core.FormatVersion,
 			SessionID:  id,
 			Mode:       "logged",
 			CreatedAt:  at.UTC().Format(time.RFC3339Nano),
 			WorkingDir: workingDir,
 			Profile:    "code",
-			Model:      poo.SessionModel{ModelID: "test-model"},
+			Model:      core.SessionModel{ModelID: "test-model"},
 		},
 	}
 	if _, err := store.Create(context.Background(), created); err != nil {

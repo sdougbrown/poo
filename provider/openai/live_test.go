@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -25,10 +25,10 @@ func TestTheChatTransportTalksToALiveEndpoint(t *testing.T) {
 		Model:    model,
 		APIKey:   os.Getenv("POO_CHAT_API_KEY"),
 	})
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model:     model,
 		MaxTokens: 16,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "Say hello in one word.")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "Say hello in one word.")},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)

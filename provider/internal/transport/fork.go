@@ -3,7 +3,7 @@ package transport
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // AppendMessagesToBody appends serialized messages to a serialized request
@@ -22,8 +22,8 @@ import (
 func AppendMessagesToBody(body []byte, messages [][]byte, maxTokens int) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}
@@ -32,8 +32,8 @@ func AppendMessagesToBody(body []byte, messages [][]byte, maxTokens int) ([]byte
 		var items []json.RawMessage
 		if existing, ok := payload["messages"]; ok {
 			if err := json.Unmarshal(existing, &items); err != nil {
-				return nil, &poo.ProviderError{
-					Kind:    poo.ProviderKindInvalidRequest,
+				return nil, &core.ProviderError{
+					Kind:    core.ProviderKindInvalidRequest,
 					Message: "the request snapshot's messages do not decode",
 				}
 			}
@@ -43,8 +43,8 @@ func AppendMessagesToBody(body []byte, messages [][]byte, maxTokens int) ([]byte
 		}
 		encoded, err := json.Marshal(items)
 		if err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the messages do not encode",
 			}
 		}
@@ -54,8 +54,8 @@ func AppendMessagesToBody(body []byte, messages [][]byte, maxTokens int) ([]byte
 	if maxTokens > 0 {
 		raw, err := json.Marshal(maxTokens)
 		if err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the output limit does not encode",
 			}
 		}
@@ -81,8 +81,8 @@ func AppendMessagesToBody(body []byte, messages [][]byte, maxTokens int) ([]byte
 func SetToolChoice(body []byte, value json.RawMessage) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}

@@ -8,11 +8,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
@@ -44,11 +44,11 @@ func TestServersKeepTheirEnvironmentForLaterSessions(t *testing.T) {
 	executors := bash.NewRegistry()
 	executors.Register("local", func(exec.Options) (exec.Executor, error) { return bash.NewLocal(), nil })
 	opts := server.Options{Settings: servedSettings(t, search.Name, `{"chat":"chat-model"}`), DefaultProfile: search.Name, WorkingDir: t.TempDir(), Overrides: config.Overrides{FeedsPaths: feeds, CLIRegistryPaths: registries}, Executors: executors, Profiles: []profile.Profile{search.Profile()}, Tools: map[string]config.ToolFactory{
-		"read": func(config.ToolOptions) poo.Tool { return read.New() }, "grep": func(config.ToolOptions) poo.Tool { return grep.New() }, "history": func(config.ToolOptions) poo.Tool { return history.New() },
-		"call_cli": func(o config.ToolOptions) poo.Tool {
+		"read": func(config.ToolOptions) core.Tool { return read.New() }, "grep": func(config.ToolOptions) core.Tool { return grep.New() }, "history": func(config.ToolOptions) core.Tool { return history.New() },
+		"call_cli": func(o config.ToolOptions) core.Tool {
 			return cliregistry.NewCall(o.Registry).WithSearch(o.Search).WithExecutor(o.Executor)
 		},
-		"find_tool": func(o config.ToolOptions) poo.Tool { return cliregistry.NewFind(o.Offered) },
+		"find_tool": func(o config.ToolOptions) core.Tool { return cliregistry.NewFind(o.Offered) },
 	}}
 	servers := make([]*server.Server, 0, 2)
 	seen := make([][]string, 2)

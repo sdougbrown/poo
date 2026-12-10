@@ -27,7 +27,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Log is an append-only session log.
@@ -143,7 +143,7 @@ func (l *Log) Path() string { return l.path }
 // A context that is already done is refused before any write work,
 // without consuming a sequence number, so the log's numbering stays
 // dense. The closed-log check below is a precondition, not write work.
-func (l *Log) Append(ctx context.Context, rec poo.Record) error {
+func (l *Log) Append(ctx context.Context, rec core.Record) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.f == nil {
@@ -161,7 +161,7 @@ func (l *Log) Append(ctx context.Context, rec poo.Record) error {
 	if l.now != nil {
 		at = l.now()
 	}
-	poo.Stamp(rec, l.seq, at)
+	core.Stamp(rec, l.seq, at)
 
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -199,7 +199,7 @@ func (l *Log) Flush(ctx context.Context) error {
 // The lock covers the sync and the file read; the decode runs outside
 // it, so a reader of a long session does not stall the appends for the
 // whole parse.
-func (l *Log) ReadRecords(ctx context.Context) ([]poo.Record, error) {
+func (l *Log) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	l.mu.Lock()
 	if err := ctx.Err(); err != nil {
 		l.mu.Unlock()
@@ -217,7 +217,7 @@ func (l *Log) ReadRecords(ctx context.Context) ([]poo.Record, error) {
 		return nil, fmt.Errorf("session: reading %s: %w", l.path, err)
 	}
 	codec := JSONLCodec{}
-	var recs []poo.Record
+	var recs []core.Record
 	for _, line := range bytesLines(data) {
 		if len(line) == 0 {
 			continue

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // reserve holds a path the way a concurrent call does, from its Reserve
@@ -24,18 +24,18 @@ func reserve(t *testing.T, dir, path string) {
 }
 
 // runCall prepares and runs a write through the tool.
-func runCall(t *testing.T, args map[string]any, dir string) poo.ToolResult {
+func runCall(t *testing.T, args map[string]any, dir string) core.ToolResult {
 	t.Helper()
 	raw, err := json.Marshal(args)
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
 	tool := New()
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}

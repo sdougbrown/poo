@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // planNow is the clock the durable planner's tests run on.
@@ -22,17 +22,17 @@ func planClock() time.Time { return planNow }
 // durableTools are the tools a durable fixture session was created with: a
 // plain side-effecting tool, a read-only one, and one that declares its
 // repetition safe.
-func durableTools() []poo.ToolInfo {
-	return []poo.ToolInfo{
-		{Name: "bash", Class: poo.ClassSideEffecting},
-		{Name: "read", Class: poo.ClassReadOnly},
-		{Name: "write", Class: poo.ClassSideEffecting, Idempotent: true},
+func durableTools() []core.ToolInfo {
+	return []core.ToolInfo{
+		{Name: "bash", Class: core.ClassSideEffecting},
+		{Name: "read", Class: core.ClassReadOnly},
+		{Name: "write", Class: core.ClassSideEffecting, Idempotent: true},
 	}
 }
 
 // durableHeader returns a durable session's header, with the tools the
 // planner's fallback lookup reads.
-func durableHeader(id string, tools ...poo.ToolInfo) *poo.SessionCreatedRecord {
+func durableHeader(id string, tools ...core.ToolInfo) *core.SessionCreatedRecord {
 	rec := createdRecord(id)
 	rec.Mode = string(ModeDurable)
 	rec.Tools = tools
@@ -47,13 +47,13 @@ func durableHeader(id string, tools ...poo.ToolInfo) *poo.SessionCreatedRecord {
 // A sink with failAfter set refuses every append after that many, which is
 // the state a crash in the middle of a recovery leaves.
 type planSink struct {
-	records   []poo.Record
+	records   []core.Record
 	failAfter int
 	appends   int
 }
 
 // Append collects one record.
-func (s *planSink) Append(_ context.Context, rec poo.Record) error {
+func (s *planSink) Append(_ context.Context, rec core.Record) error {
 	if s.failAfter > 0 && s.appends >= s.failAfter {
 		return errInjected
 	}
@@ -71,7 +71,7 @@ func planOptions() DurableOptions {
 }
 
 // planOf plans the pending operations of some records.
-func planOf(t *testing.T, recs []poo.Record, opts DurableOptions) (*ContinuationPlan, *planSink) {
+func planOf(t *testing.T, recs []core.Record, opts DurableOptions) (*ContinuationPlan, *planSink) {
 	t.Helper()
 	sink := &planSink{}
 	plan, err := DurablePlanner{Options: opts}.Plan(context.Background(), sink, pendingOf("s1", recs))
@@ -82,8 +82,8 @@ func planOf(t *testing.T, recs []poo.Record, opts DurableOptions) (*Continuation
 }
 
 // recordNamed returns the records of a name a plan wrote, in order.
-func recordNamed(recs []poo.Record, name string) []poo.Record {
-	var out []poo.Record
+func recordNamed(recs []core.Record, name string) []core.Record {
+	var out []core.Record
 	for _, rec := range recs {
 		if rec.Meta().Record == name {
 			out = append(out, rec)
@@ -93,9 +93,9 @@ func recordNamed(recs []poo.Record, name string) []poo.Record {
 }
 
 // toolStarted returns the write-ahead record of a call that began.
-func toolStarted(runID string, turn int, handle, tool, callID string) *poo.ToolStartedRecord {
-	return &poo.ToolStartedRecord{
-		RecordMeta: poo.NewRecordMeta("tool.started"),
+func toolStarted(runID string, turn int, handle, tool, callID string) *core.ToolStartedRecord {
+	return &core.ToolStartedRecord{
+		RecordMeta: core.NewRecordMeta("tool.started"),
 		RunID:      runID,
 		Turn:       turn,
 		Handle:     handle,
@@ -105,9 +105,9 @@ func toolStarted(runID string, turn int, handle, tool, callID string) *poo.ToolS
 }
 
 // runResumed returns a record of a run that resumed.
-func runResumed(runID string, attempt int, from poo.State, turn int) *poo.RunResumedRecord {
-	return &poo.RunResumedRecord{
-		RecordMeta:        poo.NewRecordMeta("run.resumed"),
+func runResumed(runID string, attempt int, from core.State, turn int) *core.RunResumedRecord {
+	return &core.RunResumedRecord{
+		RecordMeta:        core.NewRecordMeta("run.resumed"),
 		RunID:             runID,
 		ResumptionAttempt: attempt,
 		FromPhase:         from,
@@ -116,9 +116,9 @@ func runResumed(runID string, attempt int, from poo.State, turn int) *poo.RunRes
 }
 
 // turnHookRecord returns a turn hook's start or end record.
-func turnHookRecord(runID string, turn int, phase, status string, index int, interrupted bool) *poo.TurnHookRecord {
-	return &poo.TurnHookRecord{
-		RecordMeta:  poo.NewRecordMeta("turn.hook"),
+func turnHookRecord(runID string, turn int, phase, status string, index int, interrupted bool) *core.TurnHookRecord {
+	return &core.TurnHookRecord{
+		RecordMeta:  core.NewRecordMeta("turn.hook"),
 		RunID:       runID,
 		Turn:        turn,
 		Phase:       phase,
@@ -129,20 +129,20 @@ func turnHookRecord(runID string, turn int, phase, status string, index int, int
 }
 
 // askedAt returns a permission ask with a deadline and a fallback.
-func askedAt(runID, askID, tool, deadline, fallback string) *poo.PermissionAskedRecord {
+func askedAt(runID, askID, tool, deadline, fallback string) *core.PermissionAskedRecord {
 	rec := permissionAsked(runID, askID, tool)
 	rec.Summary = "the call writes a file"
-	rec.Class = poo.ClassSideEffecting
-	rec.Reason = poo.AskReasonPolicy
+	rec.Class = core.ClassSideEffecting
+	rec.Reason = core.AskReasonPolicy
 	rec.Deadline = deadline
 	rec.Fallback = fallback
 	return rec
 }
 
 // feedSubscribed returns the record of a feed instance that subscribed.
-func feedSubscribed(feed, instance, scope, prompt string) *poo.FeedSubscribedRecord {
-	return &poo.FeedSubscribedRecord{
-		RecordMeta: poo.NewRecordMetaFrom("feed.subscribed", poo.FeedOrigin(feed)),
+func feedSubscribed(feed, instance, scope, prompt string) *core.FeedSubscribedRecord {
+	return &core.FeedSubscribedRecord{
+		RecordMeta: core.NewRecordMetaFrom("feed.subscribed", core.FeedOrigin(feed)),
 		Feed:       feed,
 		Instance:   instance,
 		Scope:      scope,
@@ -151,25 +151,25 @@ func feedSubscribed(feed, instance, scope, prompt string) *poo.FeedSubscribedRec
 }
 
 // feedUnsubscribed returns the record of a feed instance that unsubscribed.
-func feedUnsubscribed(feed, instance string) *poo.FeedUnsubscribedRecord {
-	return &poo.FeedUnsubscribedRecord{
-		RecordMeta: poo.NewRecordMetaFrom("feed.unsubscribed", poo.FeedOrigin(feed)),
+func feedUnsubscribed(feed, instance string) *core.FeedUnsubscribedRecord {
+	return &core.FeedUnsubscribedRecord{
+		RecordMeta: core.NewRecordMetaFrom("feed.unsubscribed", core.FeedOrigin(feed)),
 		Feed:       feed,
 		Instance:   instance,
 	}
 }
 
 // assistantMessage returns an assistant message, partial when asked for.
-func assistantMessage(runID string, turn int, callID, tool string, partial bool) *poo.MessageRecord {
-	return &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+func assistantMessage(runID string, turn int, callID, tool string, partial bool) *core.MessageRecord {
+	return &core.MessageRecord{
+		RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
 		RunID:      runID,
 		Turn:       turn,
-		Role:       poo.RoleAssistant,
+		Role:       core.RoleAssistant,
 		MessageID:  "m1",
 		Partial:    partial,
-		Content: []poo.ContentBlock{{
-			Kind:       poo.ContentToolCall,
+		Content: []core.ContentBlock{{
+			Kind:       core.ContentToolCall,
 			ToolCallID: callID,
 			Name:       tool,
 			Arguments:  json.RawMessage(`{"text":"one"}`),
@@ -178,9 +178,9 @@ func assistantMessage(runID string, turn int, callID, tool string, partial bool)
 }
 
 // compacted returns a run's compaction record.
-func compacted(runID string) *poo.CompactionRecord {
-	return &poo.CompactionRecord{
-		RecordMeta:   poo.NewRecordMeta("compaction"),
+func compacted(runID string) *core.CompactionRecord {
+	return &core.CompactionRecord{
+		RecordMeta:   core.NewRecordMeta("compaction"),
 		RunID:        runID,
 		Strategy:     "window",
 		Form:         "window",
@@ -190,8 +190,8 @@ func compacted(runID string) *poo.CompactionRecord {
 }
 
 // queuedFollowUp returns the record of a queued follow-up.
-func queuedFollowUp(inputID, text string, note *poo.DeliveryNote) *poo.InputQueuedRecord {
-	rec := inputQueued(inputID, poo.FollowUp)
+func queuedFollowUp(inputID, text string, note *core.DeliveryNote) *core.InputQueuedRecord {
+	rec := inputQueued(inputID, core.FollowUp)
 	rec.Text = text
 	rec.DeliveryNote = note
 	return rec
@@ -204,20 +204,20 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 	deadline := planNow.Add(-time.Minute).Format(time.RFC3339Nano)
 	cases := []struct {
 		name  string
-		recs  []poo.Record
-		phase poo.State
+		recs  []core.Record
+		phase core.State
 		hook  *HookResume
 		check func(t *testing.T, plan *ContinuationPlan, sink *planSink)
 	}{
 		{
 			name: "no unsettled run",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
-				&poo.RunSettledRecord{
-					RecordMeta: poo.NewRecordMeta("run.settled"),
+				&core.RunSettledRecord{
+					RecordMeta: core.NewRecordMeta("run.settled"),
 					RunID:      "r1",
-					Reason:     poo.ReasonEndTurn,
-					Detail:     poo.SettleDetail{Source: "model"},
+					Reason:     core.ReasonEndTurn,
+					Detail:     core.SettleDetail{Source: "model"},
 					SettledAt:  "2026-10-20T00:00:01Z",
 				},
 			},
@@ -232,51 +232,51 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 		},
 		{
 			name: "the run stopped in an after-turn hook",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "call_1", "read", false),
 				toolCallWithID("r1", 1, "r1", "read", "call_1"),
-				toolResult("r1", 1, "r1", "read", poo.OutcomeOK),
+				toolResult("r1", 1, "r1", "read", core.OutcomeOK),
 				turnHookRecord("r1", 1, hookPhaseAfterTurn, "started", 1, false),
 			},
-			phase: poo.StateExecuting,
+			phase: core.StateExecuting,
 			hook:  &HookResume{Phase: hookPhaseAfterTurn, HookIndex: 1},
 		},
 		{
 			name: "the run stopped in a hook of an interrupted turn",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				turnHookRecord("r1", 1, hookPhaseAfterTurn, "started", 0, true),
 			},
-			phase: poo.StateExecuting,
+			phase: core.StateExecuting,
 			hook:  &HookResume{Phase: hookPhaseAfterTurn, Interrupted: true},
 		},
 		{
 			name: "the run stopped in a settle hook",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "", "", false),
 				turnHookRecord("r1", 1, hookPhaseBeforeSettle, "started", 0, false),
 			},
-			phase: poo.StateRequesting,
+			phase: core.StateRequesting,
 			hook:  &HookResume{Phase: hookPhaseBeforeSettle, HookIndex: 0},
 		},
 		{
 			name: "a hook that ended leaves no hook to resume",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				turnHookRecord("r1", 1, hookPhaseAfterTurn, "started", 0, false),
 				turnHookRecord("r1", 1, hookPhaseAfterTurn, "ended", 0, false),
 			},
-			phase: poo.StateRequesting,
+			phase: core.StateRequesting,
 		},
 		{
 			name: "a job holds the run open",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				jobStarted("j1", "r1", "bash", "r1"),
 			},
-			phase: poo.StateWaiting,
+			phase: core.StateWaiting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if len(plan.ReplayCalls) != 0 {
 					t.Errorf("the plan replays %d calls, want none", len(plan.ReplayCalls))
@@ -285,29 +285,29 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 				if len(ends) != 1 {
 					t.Fatalf("the plan wrote %d job ends, want 1", len(ends))
 				}
-				if ended := ends[0].(*poo.JobEndedRecord); ended.Outcome != poo.OutcomeInterrupted {
-					t.Errorf("the job's outcome is %q, want %q", ended.Outcome, poo.OutcomeInterrupted)
+				if ended := ends[0].(*core.JobEndedRecord); ended.Outcome != core.OutcomeInterrupted {
+					t.Errorf("the job's outcome is %q, want %q", ended.Outcome, core.OutcomeInterrupted)
 				}
 			},
 		},
 		{
 			name: "a call to replay outranks a job",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				toolCall("r1", 1, "r1", "read"),
 				jobStarted("j1", "r1", "bash", "r1"),
 			},
-			phase: poo.StateExecuting,
+			phase: core.StateExecuting,
 		},
 		{
 			name: "a live ask outranks a job",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				toolCall("r1", 1, "r1", "bash"),
 				askedAt("r1", "a1", "bash", planNow.Add(time.Minute).Format(time.RFC3339Nano), "deny"),
 				jobStarted("j1", "r1", "bash", "r1"),
 			},
-			phase: poo.StateExecuting,
+			phase: core.StateExecuting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if len(plan.LiveAsks) != 1 {
 					t.Fatalf("the plan holds %d live asks, want 1", len(plan.LiveAsks))
@@ -316,18 +316,18 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 				if len(ends) != 1 {
 					t.Fatalf("the plan wrote %d job ends, want 1", len(ends))
 				}
-				if ended := ends[0].(*poo.JobEndedRecord); ended.Outcome != poo.OutcomeInterrupted {
-					t.Errorf("the job's outcome is %q, want %q", ended.Outcome, poo.OutcomeInterrupted)
+				if ended := ends[0].(*core.JobEndedRecord); ended.Outcome != core.OutcomeInterrupted {
+					t.Errorf("the job's outcome is %q, want %q", ended.Outcome, core.OutcomeInterrupted)
 				}
 			},
 		},
 		{
 			name: "a partial reply",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "", "", true),
 			},
-			phase: poo.StateStreaming,
+			phase: core.StateStreaming,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if !plan.PartialDiscarded {
 					t.Error("the plan keeps the partial reply, want it discarded")
@@ -336,12 +336,12 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 		},
 		{
 			name: "a partial reply the run went on from",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "call_1", "read", true),
 				toolCallWithID("r1", 1, "r1", "read", "call_1"),
 			},
-			phase: poo.StateExecuting,
+			phase: core.StateExecuting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if plan.PartialDiscarded {
 					t.Error("the plan discards a partial reply the run's calls followed, want it kept")
@@ -350,12 +350,12 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 		},
 		{
 			name: "an uncommitted compaction",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "", "", false),
 				compacted("r1"),
 			},
-			phase: poo.StateRequesting,
+			phase: core.StateRequesting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if !plan.CompactionDiscarded {
 					t.Error("the plan keeps the compaction, want it discarded")
@@ -364,13 +364,13 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 		},
 		{
 			name: "an ask the run still waits on",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				toolCall("r1", 1, "r1", "bash"),
 				askedAt("r1", "a1", "bash", planNow.Add(time.Minute).Format(time.RFC3339Nano), "deny"),
 				toolStarted("r1", 1, "r1", "bash", ""),
 			},
-			phase: poo.StateExecuting,
+			phase: core.StateExecuting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if len(plan.LiveAsks) != 1 {
 					t.Fatalf("the plan holds %d live asks, want 1", len(plan.LiveAsks))
@@ -382,12 +382,12 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 		},
 		{
 			name: "an ask whose deadline passed is answered, not resumed",
-			recs: []poo.Record{
+			recs: []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				toolCall("r1", 1, "r1", "bash"),
 				askedAt("r1", "a1", "bash", deadline, "deny"),
 			},
-			phase: poo.StateRequesting,
+			phase: core.StateRequesting,
 			check: func(t *testing.T, plan *ContinuationPlan, sink *planSink) {
 				if len(plan.LiveAsks) != 0 {
 					t.Errorf("the plan holds %d live asks, want none", len(plan.LiveAsks))
@@ -424,7 +424,7 @@ func TestDurablePlanDerivesThePhaseFromTheCrashPoint(t *testing.T) {
 // with more than one run left open: only the last one is the run the process
 // was in, and the ones before it are settled.
 func TestDurablePlanContinuesTheLastRunAndSettlesTheEarlierOnes(t *testing.T) {
-	plan, sink := planOf(t, []poo.Record{
+	plan, sink := planOf(t, []core.Record{
 		durableHeader("s1"),
 		runStarted("r1"),
 		toolCall("r1", 1, "r1", "bash"),
@@ -441,7 +441,7 @@ func TestDurablePlanContinuesTheLastRunAndSettlesTheEarlierOnes(t *testing.T) {
 	if len(settles) != 1 {
 		t.Fatalf("the plan wrote %d settles, want the earlier run's", len(settles))
 	}
-	if settled := settles[0].(*poo.RunSettledRecord); settled.RunID != "r1" {
+	if settled := settles[0].(*core.RunSettledRecord); settled.RunID != "r1" {
 		t.Errorf("the plan settled %q, want r1", settled.RunID)
 	}
 }
@@ -451,11 +451,11 @@ func TestDurablePlanContinuesTheLastRunAndSettlesTheEarlierOnes(t *testing.T) {
 // that reached the log without its delivered record are ended, and the run
 // still continues.
 func TestDurablePlanResolvesTheSessionOwnWork(t *testing.T) {
-	plan, sink := planOf(t, []poo.Record{
+	plan, sink := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		toolCall("r1", 1, "r1", "read"),
-		&poo.FeedStartedRecord{
-			RecordMeta: poo.NewRecordMetaFrom("feed.started", poo.FeedOrigin("inbox")),
+		&core.FeedStartedRecord{
+			RecordMeta: core.NewRecordMetaFrom("feed.started", core.FeedOrigin("inbox")),
 			SessionID:  "s1",
 			Feed:       "inbox",
 			Attempt:    1,
@@ -464,12 +464,12 @@ func TestDurablePlanResolvesTheSessionOwnWork(t *testing.T) {
 		jobStarted("j1", "r9", "bash", "r9"),
 		// A follow-up whose message landed and whose delivered record did not.
 		queuedFollowUp("in1", "carry on", nil),
-		&poo.MessageRecord{
-			RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginUser),
+		&core.MessageRecord{
+			RecordMeta: core.NewRecordMetaFrom("message", core.OriginUser),
 			RunID:      "r1",
 			InputID:    "in1",
-			Role:       poo.RoleUser,
-			Content:    []poo.ContentBlock{{Kind: poo.ContentText, Text: "carry on"}},
+			Role:       core.RoleUser,
+			Content:    []core.ContentBlock{{Kind: core.ContentText, Text: "carry on"}},
 		},
 	}, planOptions())
 	if plan == nil {
@@ -479,8 +479,8 @@ func TestDurablePlanResolvesTheSessionOwnWork(t *testing.T) {
 	if len(ended) != 1 {
 		t.Fatalf("the plan wrote %d feed ends, want 1", len(ended))
 	}
-	if feed := ended[0].(*poo.FeedEndedRecord); feed.Outcome != poo.FeedInterrupted {
-		t.Errorf("the feed's outcome is %q, want %q", feed.Outcome, poo.FeedInterrupted)
+	if feed := ended[0].(*core.FeedEndedRecord); feed.Outcome != core.FeedInterrupted {
+		t.Errorf("the feed's outcome is %q, want %q", feed.Outcome, core.FeedInterrupted)
 	}
 	if len(recordNamed(sink.records, "job.ended")) != 1 {
 		t.Errorf("the plan wrote %d job ends, want 1", len(recordNamed(sink.records, "job.ended")))
@@ -489,7 +489,7 @@ func TestDurablePlanResolvesTheSessionOwnWork(t *testing.T) {
 	if len(delivered) != 1 {
 		t.Fatalf("the plan wrote %d deliveries, want the message's", len(delivered))
 	}
-	if rec := delivered[0].(*poo.InputDeliveredRecord); rec.InputID != "in1" {
+	if rec := delivered[0].(*core.InputDeliveredRecord); rec.InputID != "in1" {
 		t.Errorf("the delivery is for %q, want in1", rec.InputID)
 	}
 	if len(recordNamed(sink.records, "run.settled")) != 0 {
@@ -509,21 +509,21 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 		// answered reports that the plan writes the call's result, and
 		// handled that the plan writes its message.
 		answered bool
-		outcome  poo.Outcome
+		outcome  core.Outcome
 		replay   bool
 	}{
 		{name: "read-only call that started", tool: "read", start: true, reason: PlanReasonReadOnly, replay: true},
 		{name: "read-only call that did not start", tool: "read", reason: PlanReasonReadOnly, replay: true},
 		{name: "idempotent call that started", tool: "write", start: true, reason: PlanReasonIdempotent, replay: true},
 		{name: "idempotent call that did not start", tool: "write", reason: PlanReasonIdempotent, replay: true},
-		{name: "side-effecting call that started", tool: "bash", start: true, answered: true, outcome: poo.OutcomeInterrupted},
+		{name: "side-effecting call that started", tool: "bash", start: true, answered: true, outcome: core.OutcomeInterrupted},
 		{name: "side-effecting call that did not start", tool: "bash", reason: PlanReasonNotStarted, replay: true},
-		{name: "call of an unknown tool that started", tool: "gone", start: true, answered: true, outcome: poo.OutcomeInterrupted},
+		{name: "call of an unknown tool that started", tool: "gone", start: true, answered: true, outcome: core.OutcomeInterrupted},
 		{name: "call of an unknown tool that did not start", tool: "gone", reason: PlanReasonNotStarted, replay: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			recs := []poo.Record{
+			recs := []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "call_1", tc.tool, false),
 				toolCallWithID("r1", 1, "r1", tc.tool, "call_1"),
@@ -556,14 +556,14 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 				if len(results) != 1 {
 					t.Fatalf("the plan wrote %d results, want 1", len(results))
 				}
-				result := results[0].(*poo.ToolResultRecord)
+				result := results[0].(*core.ToolResultRecord)
 				if result.Outcome != tc.outcome {
 					t.Errorf("the result's outcome is %q, want %q", result.Outcome, tc.outcome)
 				}
 				if result.CallID != "call_1" {
 					t.Errorf("the result is for %q, want call_1", result.CallID)
 				}
-				want := poo.HandleLine("r1", tc.tool) + "\n" + InterruptedCallText
+				want := core.HandleLine("r1", tc.tool) + "\n" + InterruptedCallText
 				if result.Text != want {
 					t.Errorf("the result's text is %q, want %q", result.Text, want)
 				}
@@ -572,7 +572,7 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 				if len(messages) != 1 {
 					t.Fatalf("the plan wrote %d messages, want the result's", len(messages))
 				}
-				block := messages[0].(*poo.MessageRecord).Content[0]
+				block := messages[0].(*core.MessageRecord).Content[0]
 				if block.ToolCallID != "call_1" || !block.IsError {
 					t.Errorf("the message answers %q (error %v), want call_1 with an error", block.ToolCallID, block.IsError)
 				}
@@ -587,7 +587,7 @@ func TestDurablePlanAnswersOrReplaysEachToolClass(t *testing.T) {
 // own record was never written: the model's message is the only place its
 // arguments are, so the planned call carries them from there.
 func TestDurablePlanReplaysACallTheLogHoldsOnlyInTheMessage(t *testing.T) {
-	plan, _ := planOf(t, []poo.Record{
+	plan, _ := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		assistantMessage("r1", 1, "call_1", "read", false),
 	}, planOptions())
@@ -610,9 +610,9 @@ func TestDurablePlanReplaysACallTheLogHoldsOnlyInTheMessage(t *testing.T) {
 // never saw: its result is written and no message carries it.
 func TestDurablePlanClosesANestedCallWithoutAMessage(t *testing.T) {
 	nested := toolCallWithID("r1", 1, "r5", "bash", "")
-	nested.Mode = poo.CallModeNested
+	nested.Mode = core.CallModeNested
 	nested.Parent = "r1"
-	plan, sink := planOf(t, []poo.Record{
+	plan, sink := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		toolCall("r1", 1, "r1", "read"),
 		nested,
@@ -636,10 +636,10 @@ func TestDurablePlanClosesANestedCallWithoutAMessage(t *testing.T) {
 // result reached the log and whose message did not: the call is answered,
 // and the model gets the answer.
 func TestDurablePlanWritesTheMessageOfAResultThatLanded(t *testing.T) {
-	result := toolResult("r1", 1, "r1", "read", poo.OutcomeOK)
+	result := toolResult("r1", 1, "r1", "read", core.OutcomeOK)
 	result.CallID = "call_1"
 	result.Text = "the file's text"
-	plan, sink := planOf(t, []poo.Record{
+	plan, sink := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		assistantMessage("r1", 1, "call_1", "read", false),
 		toolCallWithID("r1", 1, "r1", "read", "call_1"),
@@ -658,7 +658,7 @@ func TestDurablePlanWritesTheMessageOfAResultThatLanded(t *testing.T) {
 	if len(messages) != 1 {
 		t.Fatalf("the plan wrote %d messages, want 1", len(messages))
 	}
-	block := messages[0].(*poo.MessageRecord).Content[0]
+	block := messages[0].(*core.MessageRecord).Content[0]
 	if block.Text != "the file's text" || block.IsError {
 		t.Errorf("the message carries %q (error %v), want the recorded result", block.Text, block.IsError)
 	}
@@ -681,7 +681,7 @@ func TestDurablePlanResolvesAnExpiredAsk(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			recs := []poo.Record{
+			recs := []core.Record{
 				durableHeader("s1"), runStarted("r1"),
 				assistantMessage("r1", 1, "call_1", "bash", false),
 				toolCallWithID("r1", 1, "r1", "bash", "call_1"),
@@ -695,15 +695,15 @@ func TestDurablePlanResolvesAnExpiredAsk(t *testing.T) {
 			if len(answers) != 1 {
 				t.Fatalf("the plan wrote %d answers, want 1", len(answers))
 			}
-			answer := answers[0].(*poo.PermissionAnsweredRecord)
+			answer := answers[0].(*core.PermissionAnsweredRecord)
 			if answer.Decision != tc.decision {
 				t.Errorf("the decision is %q, want %q", answer.Decision, tc.decision)
 			}
 			if answer.AnsweredBy != "recovery" {
 				t.Errorf("the answer names %q, want recovery", answer.AnsweredBy)
 			}
-			if answer.Provenance != poo.ProvenanceTimeout {
-				t.Errorf("the provenance is %q, want %q", answer.Provenance, poo.ProvenanceTimeout)
+			if answer.Provenance != core.ProvenanceTimeout {
+				t.Errorf("the provenance is %q, want %q", answer.Provenance, core.ProvenanceTimeout)
 			}
 			if answer.AskID != "a1" {
 				t.Errorf("the answer is for %q, want a1", answer.AskID)
@@ -716,8 +716,8 @@ func TestDurablePlanResolvesAnExpiredAsk(t *testing.T) {
 				if len(plan.ReplayCalls) != 1 || plan.ReplayCalls[0].Handle != "r1" {
 					t.Errorf("the plan replays %+v, want the allowed call", plan.ReplayCalls)
 				}
-				if plan.Phase != poo.StateExecuting {
-					t.Errorf("the run resumes in %q, want %q", plan.Phase, poo.StateExecuting)
+				if plan.Phase != core.StateExecuting {
+					t.Errorf("the run resumes in %q, want %q", plan.Phase, core.StateExecuting)
 				}
 				return
 			}
@@ -727,11 +727,11 @@ func TestDurablePlanResolvesAnExpiredAsk(t *testing.T) {
 			if len(results) != 1 {
 				t.Fatalf("the plan wrote %d results, want the denied call's", len(results))
 			}
-			denied := results[0].(*poo.ToolResultRecord)
-			if denied.Outcome != poo.OutcomeDenied {
-				t.Errorf("the result's outcome is %q, want %q", denied.Outcome, poo.OutcomeDenied)
+			denied := results[0].(*core.ToolResultRecord)
+			if denied.Outcome != core.OutcomeDenied {
+				t.Errorf("the result's outcome is %q, want %q", denied.Outcome, core.OutcomeDenied)
 			}
-			want := poo.HandleLine("r1", "bash") + "\n" + DeniedCallText
+			want := core.HandleLine("r1", "bash") + "\n" + DeniedCallText
 			if denied.Text != want {
 				t.Errorf("the result's text is %q, want %q", denied.Text, want)
 			}
@@ -739,8 +739,8 @@ func TestDurablePlanResolvesAnExpiredAsk(t *testing.T) {
 			if len(recordNamed(sink.records, "message")) != 1 {
 				t.Errorf("the plan wrote %d messages, want the denied result's", len(recordNamed(sink.records, "message")))
 			}
-			if plan.Phase != poo.StateRequesting {
-				t.Errorf("the run resumes in %q, want %q", plan.Phase, poo.StateRequesting)
+			if plan.Phase != core.StateRequesting {
+				t.Errorf("the run resumes in %q, want %q", plan.Phase, core.StateRequesting)
 			}
 		})
 	}
@@ -751,7 +751,7 @@ func TestDurablePlanResolvesAnExpiredAsk(t *testing.T) {
 // writes nothing about it.
 func TestDurablePlanKeepsALiveAskWithItsDeadline(t *testing.T) {
 	deadline := planNow.Add(90 * time.Second)
-	plan, sink := planOf(t, []poo.Record{
+	plan, sink := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		toolCall("r1", 1, "r1", "bash"),
 		askedAt("r1", "a1", "bash", deadline.Format(time.RFC3339Nano), "allow"),
@@ -775,7 +775,7 @@ func TestDurablePlanKeepsALiveAskWithItsDeadline(t *testing.T) {
 	if ask.Summary != "the call writes a file" {
 		t.Errorf("the ask's summary is %q, want the recorded one", ask.Summary)
 	}
-	if ask.Class != poo.ClassSideEffecting || ask.Reason != poo.AskReasonPolicy {
+	if ask.Class != core.ClassSideEffecting || ask.Reason != core.AskReasonPolicy {
 		t.Errorf("the ask is %q/%q, want the recorded class and reason", ask.Class, ask.Reason)
 	}
 }
@@ -783,7 +783,7 @@ func TestDurablePlanKeepsALiveAskWithItsDeadline(t *testing.T) {
 // TestDurablePlanKeepsAnAskWithNoDeadlineLive covers an ask that named no
 // deadline: nothing decided to expire it, so the continuation waits on it.
 func TestDurablePlanKeepsAnAskWithNoDeadlineLive(t *testing.T) {
-	plan, _ := planOf(t, []poo.Record{
+	plan, _ := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		toolCall("r1", 1, "r1", "bash"),
 		permissionAsked("r1", "a1", "bash"),
@@ -803,7 +803,7 @@ func TestDurablePlanKeepsAnAskWithNoDeadlineLive(t *testing.T) {
 // last subscription of each instance that is still active is what the
 // continuation takes on again, and an instance that unsubscribed is not.
 func TestDurablePlanKeepsTheActiveSubscriptions(t *testing.T) {
-	plan, _ := planOf(t, []poo.Record{
+	plan, _ := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		feedSubscribed("inbox", "i1", "scope-one", ""),
 		feedSubscribed("inbox", "i2", "scope-two", "watch the two"),
@@ -825,7 +825,7 @@ func TestDurablePlanKeepsTheActiveSubscriptions(t *testing.T) {
 	if sub.Prompt != "watch one" || sub.Scope != "scope-one" {
 		t.Errorf("the subscription is %q in %q, want the last record's", sub.Prompt, sub.Scope)
 	}
-	if sub.Origin != poo.FeedOrigin("inbox") {
+	if sub.Origin != core.FeedOrigin("inbox") {
 		t.Errorf("the subscription's origin is %q, want the recorded one", sub.Origin)
 	}
 }
@@ -834,8 +834,8 @@ func TestDurablePlanKeepsTheActiveSubscriptions(t *testing.T) {
 // and never delivered: the plan hands them to the continuation and writes no
 // dropped record, so a crash does not lose the user's message.
 func TestDurablePlanKeepsQueuedInputs(t *testing.T) {
-	note := &poo.DeliveryNote{MessageID: "m1", UpToChars: 3, Text: "the reply was cut short"}
-	plan, sink := planOf(t, []poo.Record{
+	note := &core.DeliveryNote{MessageID: "m1", UpToChars: 3, Text: "the reply was cut short"}
+	plan, sink := planOf(t, []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		toolCall("r1", 1, "r1", "read"),
 		queuedFollowUp("in1", "carry on", note),
@@ -856,8 +856,8 @@ func TestDurablePlanKeepsQueuedInputs(t *testing.T) {
 	if input.Text != "carry on" {
 		t.Errorf("the input's text is %q, want the queued text", input.Text)
 	}
-	if input.Mode != poo.FollowUp {
-		t.Errorf("the input's mode is %q, want %q", input.Mode, poo.FollowUp)
+	if input.Mode != core.FollowUp {
+		t.Errorf("the input's mode is %q, want %q", input.Mode, core.FollowUp)
 	}
 	if !reflect.DeepEqual(input.DeliveryNote, note) {
 		t.Errorf("the input's delivery note is %+v, want %+v", input.DeliveryNote, note)
@@ -868,14 +868,14 @@ func TestDurablePlanKeepsQueuedInputs(t *testing.T) {
 // that was resumed as often as it may be is settled interrupted, with a
 // detail that names the limit.
 func TestDurablePlanGivesUpAtTheResumptionLimit(t *testing.T) {
-	records := func(resumptions int) []poo.Record {
-		recs := []poo.Record{
+	records := func(resumptions int) []core.Record {
+		recs := []core.Record{
 			durableHeader("s1"), runStarted("r1"),
 			assistantMessage("r1", 1, "call_1", "read", false),
 			toolCallWithID("r1", 1, "r1", "read", "call_1"),
 		}
 		for i := 1; i <= resumptions; i++ {
-			recs = append(recs, runResumed("r1", i, poo.StateExecuting, 1))
+			recs = append(recs, runResumed("r1", i, core.StateExecuting, 1))
 		}
 		return recs
 	}
@@ -896,9 +896,9 @@ func TestDurablePlanGivesUpAtTheResumptionLimit(t *testing.T) {
 	if len(settles) != 1 {
 		t.Fatalf("the plan wrote %d settles, want 1", len(settles))
 	}
-	settled := settles[0].(*poo.RunSettledRecord)
-	if settled.Reason != poo.ReasonInterrupted {
-		t.Errorf("the settle reason is %q, want %q", settled.Reason, poo.ReasonInterrupted)
+	settled := settles[0].(*core.RunSettledRecord)
+	if settled.Reason != core.ReasonInterrupted {
+		t.Errorf("the settle reason is %q, want %q", settled.Reason, core.ReasonInterrupted)
 	}
 	if settled.Detail.Text != ResumptionLimitText {
 		t.Errorf("the settle detail is %q, want %q", settled.Detail.Text, ResumptionLimitText)
@@ -921,7 +921,7 @@ func TestDurablePlanGivesUpAtTheResumptionLimit(t *testing.T) {
 // duplicates nothing.
 func TestDurablePlanThatFailedPartwayIsFinishedByTheNextPlan(t *testing.T) {
 	expired := planNow.Add(-time.Minute).Format(time.RFC3339Nano)
-	recs := []poo.Record{
+	recs := []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		// A started side-effecting call, which the plan answers.
 		assistantMessage("r1", 1, "call_1", "bash", false),
@@ -955,7 +955,7 @@ func TestDurablePlanThatFailedPartwayIsFinishedByTheNextPlan(t *testing.T) {
 				t.Fatalf("the failed plan wrote %d records, want %d", len(first.records), fault)
 			}
 			// The log now holds what the failed plan managed to write.
-			partial := append(append([]poo.Record(nil), recs...), first.records...)
+			partial := append(append([]core.Record(nil), recs...), first.records...)
 			second := &planSink{}
 			again, err := DurablePlanner{Options: planOptions()}.Plan(context.Background(), second, pendingOf("s1", partial))
 			if err != nil {
@@ -1003,13 +1003,13 @@ func TestDurablePlanThatFailedPartwayIsFinishedByTheNextPlan(t *testing.T) {
 // TestDurablePlanReportsTheRunItContinues covers the plan's own report: the
 // run, its turn, its counters, and the phase it leaves on the Pending.
 func TestDurablePlanReportsTheRunItContinues(t *testing.T) {
-	recs := []poo.Record{
+	recs := []core.Record{
 		durableHeader("s1"), runStarted("r1"),
 		assistantMessage("r1", 1, "call_1", "read", false),
 		toolCallWithID("r1", 1, "r1", "read", "call_1"),
 		// The turn was cut short once and asked again.
-		&poo.TurnInterruptedRecord{
-			RecordMeta:    poo.NewRecordMeta("turn.interrupted"),
+		&core.TurnInterruptedRecord{
+			RecordMeta:    core.NewRecordMeta("turn.interrupted"),
 			SessionID:     "s1",
 			RunID:         "r1",
 			Turn:          1,
@@ -1047,7 +1047,7 @@ func TestDurablePlanReportsTheRunItContinues(t *testing.T) {
 
 	// A turn the run went back to the model from has more than one
 	// assistant message, and the ones past the first are continuations.
-	again := append(append([]poo.Record(nil), recs...),
+	again := append(append([]core.Record(nil), recs...),
 		assistantMessage("r1", 1, "call_2", "read", false),
 	)
 	pending = pendingOf("s1", again)
@@ -1082,15 +1082,15 @@ func TestDurableModeLeavesALoggedCrashSettledInterrupted(t *testing.T) {
 	answers := 0
 	for _, rec := range loaded.Records {
 		switch r := rec.(type) {
-		case *poo.RunSettledRecord:
+		case *core.RunSettledRecord:
 			settles++
-			if r.Reason != poo.ReasonInterrupted {
-				t.Errorf("the settle reason is %q, want %q", r.Reason, poo.ReasonInterrupted)
+			if r.Reason != core.ReasonInterrupted {
+				t.Errorf("the settle reason is %q, want %q", r.Reason, core.ReasonInterrupted)
 			}
-		case *poo.PermissionAnsweredRecord:
+		case *core.PermissionAnsweredRecord:
 			answers++
-			if r.Provenance != poo.ProvenanceInterrupted {
-				t.Errorf("the answer's provenance is %q, want %q", r.Provenance, poo.ProvenanceInterrupted)
+			if r.Provenance != core.ProvenanceInterrupted {
+				t.Errorf("the answer's provenance is %q, want %q", r.Provenance, core.ProvenanceInterrupted)
 			}
 		}
 	}
@@ -1110,7 +1110,7 @@ func TestADurableLoadWarnsWhenTheBuildDiffers(t *testing.T) {
 	writeSession(t, dir, "s1", durableHeader("s1"), runStarted("r1"))
 	ctx := context.Background()
 
-	store, err := NewStore(dir, WithBuild(poo.BuildInfo{Name: "poo", Version: "0.2.0"}))
+	store, err := NewStore(dir, WithBuild(core.BuildInfo{Name: "poo", Version: "0.2.0"}))
 	if err != nil {
 		t.Fatalf("opening the store: %v", err)
 	}
@@ -1156,7 +1156,7 @@ func TestDurableLoadPlansAContinuation(t *testing.T) {
 	dir, store := newTestStore(t)
 	ctx := context.Background()
 	header := durableHeader("s1")
-	recs := []poo.Record{header, runStarted("r1"), toolCall("r1", 1, "r1", "read")}
+	recs := []core.Record{header, runStarted("r1"), toolCall("r1", 1, "r1", "read")}
 	writeSession(t, dir, "s1", recs...)
 
 	loaded, err := store.Load(ctx, "s1")
@@ -1175,7 +1175,7 @@ func TestDurableLoadPlansAContinuation(t *testing.T) {
 		t.Errorf("the plan continues the run %q, want %q", loaded.Continuation.RunID, "r1")
 	}
 	for _, rec := range loaded.Records {
-		if settled, ok := rec.(*poo.RunSettledRecord); ok {
+		if settled, ok := rec.(*core.RunSettledRecord); ok {
 			t.Errorf("the load settled the run %s, want it continued", settled.RunID)
 		}
 	}
@@ -1208,9 +1208,9 @@ func TestDurableLoadPlansAContinuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the logged session on the clock: %v", err)
 	}
-	var clockSettled *poo.RunSettledRecord
+	var clockSettled *core.RunSettledRecord
 	for _, rec := range clockLoaded.Records {
-		if s, ok := rec.(*poo.RunSettledRecord); ok {
+		if s, ok := rec.(*core.RunSettledRecord); ok {
 			clockSettled = s
 		}
 	}

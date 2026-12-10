@@ -6,15 +6,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // parse runs the parser over a text and returns the tool calls and the
 // prose it found.
-func parse(t *testing.T, mode, text string) (calls []poo.ToolCallDelta, prose string) {
+func parse(t *testing.T, mode, text string) (calls []core.ToolCallDelta, prose string) {
 	t.Helper()
 	p := NewParser(mode, "")
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	events = append(events, p.Feed(text)...)
 	events = append(events, p.Flush()...)
 	for _, ev := range events {
@@ -34,7 +34,7 @@ type wantCall struct {
 	args string
 }
 
-func checkCalls(t *testing.T, got []poo.ToolCallDelta, want []wantCall) {
+func checkCalls(t *testing.T, got []core.ToolCallDelta, want []wantCall) {
 	t.Helper()
 	if len(got) != len(want) {
 		t.Fatalf("the parser found %d calls, want %d: %+v", len(got), len(want), got)
@@ -147,12 +147,12 @@ func TestTheNativeModeEmitsNothing(t *testing.T) {
 func TestACallSplitAcrossChunksIsStillFound(t *testing.T) {
 	p := NewParser("text", "")
 
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	events = append(events, p.Feed("<tool_call>{\"name\": \"bash\", ")...)
 	events = append(events, p.Feed("\"arguments\": {\"command\": \"ls\"}}</tool_call>")...)
 	events = append(events, p.Flush()...)
 
-	var calls []poo.ToolCallDelta
+	var calls []core.ToolCallDelta
 	for _, ev := range events {
 		if ev.Kind == "tool_call" {
 			calls = append(calls, *ev.ToolCall)
@@ -171,7 +171,7 @@ That is all.`
 
 	for _, size := range []int{1, 2, 3, 5, 7, 11, 13} {
 		p := NewParser("text", "")
-		var calls []poo.ToolCallDelta
+		var calls []core.ToolCallDelta
 		for i := 0; i < len(text); i += size {
 			end := i + size
 			if end > len(text) {
@@ -198,7 +198,7 @@ func TestABareJSONCallSplitAcrossChunksIsStillFound(t *testing.T) {
 
 	for _, size := range []int{1, 3, 7, 11} {
 		p := NewParser("text", "")
-		var calls []poo.ToolCallDelta
+		var calls []core.ToolCallDelta
 		for i := 0; i < len(text); i += size {
 			end := i + size
 			if end > len(text) {
@@ -253,11 +253,11 @@ func TestTheProseSurvivesTheChunking(t *testing.T) {
 func TestACallWithoutAClosingTagIsStillFound(t *testing.T) {
 	p := NewParser("text", "")
 
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	events = append(events, p.Feed(`<tool_call>{"name": "bash", "arguments": {"command": "ls"}}`)...)
 	events = append(events, p.Flush()...)
 
-	var calls []poo.ToolCallDelta
+	var calls []core.ToolCallDelta
 	for _, ev := range events {
 		if ev.Kind == "tool_call" {
 			calls = append(calls, *ev.ToolCall)
@@ -293,7 +293,7 @@ func TestAnInlineObjectSplitAcrossChunksStaysProse(t *testing.T) {
 	// The prose before the object does not end in a newline, so the
 	// object does not start a line, wherever the chunk boundary falls.
 	p := NewParser("text", "")
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	events = append(events, p.Feed("use ")...)
 	events = append(events, p.Feed(`{"name":"bash","arguments":{"command":"ls"}} now`)...)
 	events = append(events, p.Flush()...)

@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/feed"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/feed"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -17,8 +17,8 @@ import (
 
 // queuedRecords returns the feed inputs the session queued that are a
 // filter's records, leaving out the report a fault wakes the session with.
-func queuedRecords(sink *pootest.Sink) []*poo.InputQueuedRecord {
-	var out []*poo.InputQueuedRecord
+func queuedRecords(sink *pootest.Sink) []*core.InputQueuedRecord {
+	var out []*core.InputQueuedRecord
 	for _, rec := range queuedFeedInputs(sink) {
 		if !strings.Contains(rec.Text, ` fault="`) {
 			out = append(out, rec)
@@ -89,13 +89,13 @@ func TestFilterFanOutAtomicOnBadRecord(t *testing.T) {
 		return deliveredFeedMessage(sink) != nil
 	})
 	text := deliveredFeedMessage(sink).Content[0].Text
-	if !strings.Contains(text, `fault="`+poo.FeedFaultOutput+`"`) {
+	if !strings.Contains(text, `fault="`+core.FeedFaultOutput+`"`) {
 		t.Errorf("the fault report %q does not name the output fault", text)
 	}
 	if queued := queuedRecords(sink); len(queued) != 0 {
 		t.Fatalf("the session queued %d records, want none: one value was not a record", len(queued))
 	}
-	if ends := feedEndsOf(sink); len(ends) != 1 || ends[0].Outcome != poo.FeedSuspended {
+	if ends := feedEndsOf(sink); len(ends) != 1 || ends[0].Outcome != core.FeedSuspended {
 		t.Fatalf("the attempts ended %+v, want one suspended attempt", ends)
 	}
 }
@@ -112,8 +112,8 @@ func TestFilterFanOutCap(t *testing.T) {
 		// want is the fault's code.
 		want string
 	}{
-		{name: "more records than one run may write", filter: "filter-fanout-cap", want: poo.FeedFaultOutput},
-		{name: "a record past the bytes one may be", filter: "filter-fanout-wide", want: poo.FeedFaultRecord},
+		{name: "more records than one run may write", filter: "filter-fanout-cap", want: core.FeedFaultOutput},
+		{name: "a record past the bytes one may be", filter: "filter-fanout-wide", want: core.FeedFaultRecord},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -201,7 +201,7 @@ func TestFilterOutputTotalCap(t *testing.T) {
 		return deliveredFeedMessage(sink) != nil
 	})
 	text := deliveredFeedMessage(sink).Content[0].Text
-	if !strings.Contains(text, `fault="`+poo.FeedFaultOutput+`"`) {
+	if !strings.Contains(text, `fault="`+core.FeedFaultOutput+`"`) {
 		t.Errorf("the fault report %q does not name the output fault", text)
 	}
 	if queued := queuedRecords(sink); len(queued) != 0 {
@@ -238,11 +238,11 @@ func TestFilterFanOutEmitFailure(t *testing.T) {
 	// The session's model reads images, so the record's image is the
 	// session's to read, and the file that is not there is the emit's
 	// failure.
-	runtime.Options.Model.Inputs = []poo.Modality{poo.ModalityText, poo.ModalityImage}
+	runtime.Options.Model.Inputs = []core.Modality{core.ModalityText, core.ModalityImage}
 	sink := pootest.NewSink()
 	runtime.Options.Transport = pootest.NewTransport(pootest.Turn{Text: "ack"}, pootest.Turn{Text: "ack"})
 	runtime.Options.Sink = sink
-	sess, err := poo.New(runtime.Options)
+	sess, err := core.New(runtime.Options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestFilterFanOutEmitFailure(t *testing.T) {
 	// The attempt ends with the error, not a fault: the feed's restart
 	// policy applies, not the suspension, and the error names the image.
 	ends := feedEndsOf(sink)
-	if len(ends) != 1 || ends[0].Outcome != poo.FeedFailed {
+	if len(ends) != 1 || ends[0].Outcome != core.FeedFailed {
 		t.Fatalf("the attempts ended %+v, want one failed attempt", ends)
 	}
 	if !strings.Contains(ends[0].Error, "missing.png") {

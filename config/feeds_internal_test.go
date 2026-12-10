@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/feed"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/feed"
 )
 
 // TestTheFeedIdlePoliciesMapEveryValue covers the mapping the manifest's
@@ -18,13 +18,13 @@ func TestTheFeedIdlePoliciesMapEveryValue(t *testing.T) {
 		// value is what the manifest says.
 		value string
 		// want is the policy it maps to.
-		want poo.OnIdle
+		want core.OnIdle
 		// wantErr reports that the value maps to nothing.
 		wantErr bool
 	}{
 		{value: "", want: ""},
-		{value: feed.OnIdleWake, want: poo.OnIdleWake},
-		{value: feed.OnIdleHold, want: poo.OnIdleHold},
+		{value: feed.OnIdleWake, want: core.OnIdleWake},
+		{value: feed.OnIdleHold, want: core.OnIdleHold},
 		{value: "sometimes", wantErr: true},
 	}
 	for _, c := range cases {
@@ -204,9 +204,9 @@ func TestTheFilterOutputPinsTheEdgeCases(t *testing.T) {
 		// names them.
 		wantTexts []string
 	}{
-		{name: "a value that is not a record", out: "5", wantFault: true, wantCode: poo.FeedFaultOutput, wantText: "is not a record"},
-		{name: "a null", out: "null", wantFault: true, wantCode: poo.FeedFaultOutput, wantText: "has no text"},
-		{name: "trailing garbage after a record", out: `{"text":"a"} x`, wantFault: true, wantCode: poo.FeedFaultOutput, wantText: "is not a record"},
+		{name: "a value that is not a record", out: "5", wantFault: true, wantCode: core.FeedFaultOutput, wantText: "is not a record"},
+		{name: "a null", out: "null", wantFault: true, wantCode: core.FeedFaultOutput, wantText: "has no text"},
+		{name: "trailing garbage after a record", out: `{"text":"a"} x`, wantFault: true, wantCode: core.FeedFaultOutput, wantText: "is not a record"},
 		{name: "whitespace only", out: "  \n  ", wantCount: 0},
 		{
 			name:      "a stream that mixes pretty-printed and compact values",
@@ -215,7 +215,7 @@ func TestTheFilterOutputPinsTheEdgeCases(t *testing.T) {
 			wantTexts: []string{"the pretty message", "the compact message"},
 		},
 		{name: "the record cap's boundary", out: oneLine(maxFilterRecords), wantCount: maxFilterRecords},
-		{name: "one record past the cap", out: oneLine(maxFilterRecords + 1), wantFault: true, wantCode: poo.FeedFaultOutput, wantText: fmt.Sprintf("more than the %d records", maxFilterRecords)},
+		{name: "one record past the cap", out: oneLine(maxFilterRecords + 1), wantFault: true, wantCode: core.FeedFaultOutput, wantText: fmt.Sprintf("more than the %d records", maxFilterRecords)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

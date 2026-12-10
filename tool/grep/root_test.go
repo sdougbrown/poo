@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/grep"
 )
 
@@ -20,12 +20,12 @@ func reviewGrep(t *testing.T, rawArgs map[string]any, dir string) string {
 		t.Fatalf("marshalling: %v", err)
 	}
 	tool := grep.New()
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{WorkingDir: dir},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)

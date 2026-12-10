@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -36,7 +36,7 @@ func (instantExecutor) Start(ctx context.Context, c exec.Command, out io.Writer)
 // waits for a prompt, so the wakeup promise in the refusal would be
 // wrong for it.
 func TestGuardScopesToTheRunsOwnJobs(t *testing.T) {
-	jobTool := pootest.NewJobTool("work", poo.BackgroundAllowed)
+	jobTool := pootest.NewJobTool("work", core.BackgroundAllowed)
 
 	bashTool := bash.New(bash.WithExecutor(instantExecutor{}))
 
@@ -63,13 +63,13 @@ func TestGuardScopesToTheRunsOwnJobs(t *testing.T) {
 	)
 
 	sink := pootest.NewSink()
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:  tr,
-		Tools:      map[string]poo.Tool{"work": jobTool, "bash": bashTool},
+		Tools:      map[string]core.Tool{"work": jobTool, "bash": bashTool},
 		ToolOrder:  []string{"work", "bash"},
 		Sink:       sink,
 		SessionID:  "s-guard-scope",
-		Model:      poo.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
 		WorkingDir: t.TempDir(),
 	})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestGuardScopesToTheRunsOwnJobs(t *testing.T) {
 		defer cancel()
 		_ = sink.WaitFunc(ctx, func() bool {
 			for _, rec := range sink.Records() {
-				if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == "bash" {
+				if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == "bash" {
 					return true
 				}
 			}
@@ -114,7 +114,7 @@ func TestGuardScopesToTheRunsOwnJobs(t *testing.T) {
 	// job.
 	started := 0
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == "bash" && !r.IsError {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == "bash" && !r.IsError {
 			started++
 		}
 	}
@@ -123,7 +123,7 @@ func TestGuardScopesToTheRunsOwnJobs(t *testing.T) {
 	}
 	var bashText string
 	for _, rec := range sink.Records() {
-		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Tool == "bash" {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Tool == "bash" {
 			bashText = r.Text
 		}
 	}

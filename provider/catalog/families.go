@@ -3,7 +3,7 @@ package catalog
 import (
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // family is a rule about a family of models.
@@ -17,7 +17,7 @@ type family struct {
 	// match reports whether a model id belongs to the family.
 	match func(modelID string) bool
 	// describe fills the fields the family knows.
-	describe func(info *poo.ModelInfo)
+	describe func(info *core.ModelInfo)
 	// note says what the family's models need.
 	note string
 }
@@ -31,17 +31,17 @@ var families = []family{
 	{
 		name:  "gemma",
 		match: hasPrefix("gemma"),
-		describe: func(info *poo.ModelInfo) {
+		describe: func(info *core.ModelInfo) {
 			info.ContextLimit = 262144
-			info.Ops = []poo.Op{poo.OpChat, poo.OpSystemOne}
-			info.Inputs = []poo.Modality{poo.ModalityText}
-			info.Tools = poo.ToolCalling{Mode: poo.ToolsAuto, TextFormat: "auto"}
-			info.Reasoning = poo.ReasoningControl{
-				Mode:  poo.ReasoningToggle,
-				Param: poo.ReasoningPathToggle,
+			info.Ops = []core.Op{core.OpChat, core.OpSystemOne}
+			info.Inputs = []core.Modality{core.ModalityText}
+			info.Tools = core.ToolCalling{Mode: core.ToolsAuto, TextFormat: "auto"}
+			info.Reasoning = core.ReasoningControl{
+				Mode:  core.ReasoningToggle,
+				Param: core.ReasoningPathToggle,
 			}
-			info.Temperature = poo.TempFree
-			info.PromptCache = poo.CacheAuto
+			info.Temperature = core.TempFree
+			info.PromptCache = core.CacheAuto
 		},
 		note: "gemma4 writes its tool calls as text rather than through the wire " +
 			"format, so the tools mode is auto and the text parser reads the calls. " +
@@ -51,17 +51,17 @@ var families = []family{
 	{
 		name:  "qwen",
 		match: hasPrefix("qwen"),
-		describe: func(info *poo.ModelInfo) {
+		describe: func(info *core.ModelInfo) {
 			info.ContextLimit = 262144
-			info.Ops = []poo.Op{poo.OpChat, poo.OpSystemOne}
-			info.Inputs = []poo.Modality{poo.ModalityText}
-			info.Tools = poo.ToolCalling{Mode: poo.ToolsNative, TextFormat: "auto"}
-			info.Reasoning = poo.ReasoningControl{
-				Mode:  poo.ReasoningToggle,
-				Param: poo.ReasoningPathToggle,
+			info.Ops = []core.Op{core.OpChat, core.OpSystemOne}
+			info.Inputs = []core.Modality{core.ModalityText}
+			info.Tools = core.ToolCalling{Mode: core.ToolsNative, TextFormat: "auto"}
+			info.Reasoning = core.ReasoningControl{
+				Mode:  core.ReasoningToggle,
+				Param: core.ReasoningPathToggle,
 			}
-			info.Temperature = poo.TempFree
-			info.PromptCache = poo.CacheAuto
+			info.Temperature = core.TempFree
+			info.PromptCache = core.CacheAuto
 		},
 		note: "qwen streams its reasoning as reasoning_content, which the provider " +
 			"keeps apart from the answer, so the transcript shows the model's " +
@@ -70,14 +70,14 @@ var families = []family{
 	{
 		name:  "minimax",
 		match: hasPrefix("minimax"),
-		describe: func(info *poo.ModelInfo) {
+		describe: func(info *core.ModelInfo) {
 			info.ContextLimit = 1000000
-			info.Ops = []poo.Op{poo.OpChat}
-			info.Inputs = []poo.Modality{poo.ModalityText}
-			info.Tools = poo.ToolCalling{Mode: poo.ToolsNative, TextFormat: "auto"}
-			info.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningNone}
-			info.Temperature = poo.TempFree
-			info.PromptCache = poo.CacheAuto
+			info.Ops = []core.Op{core.OpChat}
+			info.Inputs = []core.Modality{core.ModalityText}
+			info.Tools = core.ToolCalling{Mode: core.ToolsNative, TextFormat: "auto"}
+			info.Reasoning = core.ReasoningControl{Mode: core.ReasoningNone}
+			info.Temperature = core.TempFree
+			info.PromptCache = core.CacheAuto
 		},
 		note: "minimax thinks before it answers and takes no reasoning control, so " +
 			"the catalog cannot turn the thinking off.",
@@ -85,18 +85,18 @@ var families = []family{
 	{
 		name:  "subq-savant",
 		match: hasPrefix("subq-savant"),
-		describe: func(info *poo.ModelInfo) {
+		describe: func(info *core.ModelInfo) {
 			info.ContextLimit = 4000000
-			info.Ops = []poo.Op{poo.OpChat}
-			info.Inputs = []poo.Modality{poo.ModalityText, poo.ModalityImage}
-			info.Tools = poo.ToolCalling{Mode: poo.ToolsNative, TextFormat: "auto"}
-			info.Reasoning = poo.ReasoningControl{
-				Mode:  poo.ReasoningEffort,
-				Param: poo.ReasoningPathEffort,
+			info.Ops = []core.Op{core.OpChat}
+			info.Inputs = []core.Modality{core.ModalityText, core.ModalityImage}
+			info.Tools = core.ToolCalling{Mode: core.ToolsNative, TextFormat: "auto"}
+			info.Reasoning = core.ReasoningControl{
+				Mode:  core.ReasoningEffort,
+				Param: core.ReasoningPathEffort,
 			}
 			info.ReasoningLevels = []string{"low", "high", "max"}
-			info.Temperature = poo.TempFixed
-			info.PromptCache = poo.CacheAuto
+			info.Temperature = core.TempFixed
+			info.PromptCache = core.CacheAuto
 			info.Quirks = []string{"opaque_reasoning"}
 		},
 		note: "savant streams its reasoning encrypted rather than as text, so the " +
@@ -108,15 +108,15 @@ var families = []family{
 	{
 		name:  "glm",
 		match: hasPrefix("glm"),
-		describe: func(info *poo.ModelInfo) {
-			info.Ops = []poo.Op{poo.OpChat}
-			info.Tools = poo.ToolCalling{Mode: poo.ToolsNative, TextFormat: "auto"}
-			info.Reasoning = poo.ReasoningControl{
-				Mode:  poo.ReasoningEffort,
-				Param: poo.ReasoningPathEffort,
+		describe: func(info *core.ModelInfo) {
+			info.Ops = []core.Op{core.OpChat}
+			info.Tools = core.ToolCalling{Mode: core.ToolsNative, TextFormat: "auto"}
+			info.Reasoning = core.ReasoningControl{
+				Mode:  core.ReasoningEffort,
+				Param: core.ReasoningPathEffort,
 			}
 			info.ReasoningLevels = []string{"low", "high", "max"}
-			info.Temperature = poo.TempFree
+			info.Temperature = core.TempFree
 		},
 		note: "glm streams its reasoning as text the transport keeps apart " +
 			"from the answer, and the thinking depth is the effort parameter " +

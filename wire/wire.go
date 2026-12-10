@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -54,11 +54,11 @@ const (
 	DefaultSettleWait = 10 * time.Second
 	// DefaultEventPageBytes is the byte budget for one page of events.
 	// It shares the core's page budget, so the knob has one definition.
-	DefaultEventPageBytes = poo.PageByteBudget
+	DefaultEventPageBytes = core.PageByteBudget
 	// DefaultHistoryPageBytes is the byte budget for one page of
 	// history. It shares the core's page budget, so the knob has one
 	// definition.
-	DefaultHistoryPageBytes = poo.PageByteBudget
+	DefaultHistoryPageBytes = core.PageByteBudget
 )
 
 // Bounds are the limits the transport enforces.
@@ -146,7 +146,7 @@ type Options struct {
 type FactoryEnv struct {
 	// Observer sees the session's events. The server sends them to the
 	// client as notifications.
-	Observer poo.Observer
+	Observer core.Observer
 	// Client is the wire client. The session's policy asks it about
 	// the calls the policy wants to ask about, and a client that did
 	// not declare the permission_answers capability is never asked.
@@ -174,12 +174,12 @@ type Factory interface {
 	// Roles returns the models this binary talks to.
 	Roles() protocol.ModelRoles
 	// Create builds a session.
-	Create(ctx context.Context, params protocol.CreateParams, env FactoryEnv) (*poo.Session, *Info, error)
+	Create(ctx context.Context, params protocol.CreateParams, env FactoryEnv) (*core.Session, *Info, error)
 	// Load opens a recorded session.
-	Load(ctx context.Context, params protocol.LoadParams, env FactoryEnv) (*poo.Session, *Info, error)
+	Load(ctx context.Context, params protocol.LoadParams, env FactoryEnv) (*core.Session, *Info, error)
 	// Configure applies a configuration change to a session between
 	// its runs, and says what the session runs at once it is applied.
-	Configure(ctx context.Context, sess *poo.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error)
+	Configure(ctx context.Context, sess *core.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error)
 	// Models returns the effective model catalog.
 	Models(ctx context.Context, refresh bool) ([]protocol.ModelInfo, error)
 	// Settings returns the effective settings, with the credentials
@@ -215,7 +215,7 @@ type Info struct {
 	//
 	// The server projects them into the session's history, so a
 	// factory that keeps its records anywhere can serve it.
-	Records func() []poo.Record
+	Records func() []core.Record
 	// Release releases what holds the session: the store that took
 	// its lock, and the lock itself.
 	//

@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
@@ -100,12 +100,12 @@ func TestAQualifiedModelNameThatIsAmbiguousFailsTheServer(t *testing.T) {
 		WorkingDir:     t.TempDir(),
 		DefaultProfile: search.Name,
 		Tools: map[string]config.ToolFactory{
-			"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-			"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-			"history": func(config.ToolOptions) poo.Tool { return history.New() },
+			"read":    func(config.ToolOptions) core.Tool { return read.New() },
+			"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+			"history": func(config.ToolOptions) core.Tool { return history.New() },
 		},
 		Profiles: []profile.Profile{search.Profile()},
-		Build:    poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:    core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err == nil {
 		t.Fatal("the ambiguous qualified name built a server")
@@ -142,7 +142,7 @@ func TestAQualifiedAliasForAnUnconfiguredEndpointIsUnknown(t *testing.T) {
 	if err == nil {
 		t.Fatal("the alias of an unconfigured endpoint built a session")
 	}
-	if err != poo.ErrUnknownModel {
+	if err != core.ErrUnknownModel {
 		t.Errorf("the failure is %v, want the unknown-model error", err)
 	}
 	// The bare key of the same unreachable model is refused the same
@@ -151,7 +151,7 @@ func TestAQualifiedAliasForAnUnconfiguredEndpointIsUnknown(t *testing.T) {
 		Mode:   "ephemeral",
 		Models: &protocol.ModelRoles{Chat: "ghost"},
 	}, wire.FactoryEnv{})
-	if err != poo.ErrUnknownModel {
+	if err != core.ErrUnknownModel {
 		t.Errorf("the bare key's failure is %v, want the unknown-model error", err)
 	}
 	// A model the settings do serve keeps working beside the broken
@@ -180,7 +180,7 @@ func TestAQualifiedModelNameNothingServesIsUnknown(t *testing.T) {
 	if err == nil {
 		t.Fatal("a qualified name nothing serves built a session")
 	}
-	if err != poo.ErrUnknownModel {
+	if err != core.ErrUnknownModel {
 		t.Errorf("the failure is %v, want the unknown-model error", err)
 	}
 }

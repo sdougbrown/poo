@@ -4,15 +4,15 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 	inputTokens := 1234
 	lastReqInput := 900
 	lastReqCache := 300
-	src := poo.LiveState{
-		Session: poo.LiveSession{
+	src := core.LiveState{
+		Session: core.LiveSession{
 			ID:         "sess-1",
 			Mode:       "durable",
 			WorkingDir: "/work",
@@ -23,12 +23,12 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 		// The focus is what the footer's branch is read for, so a state the
 		// mirror carries without it would pass the test with the mapper
 		// deleted.
-		Focus: &poo.LiveFocus{Root: "/work/_wt/feature", Linked: true},
-		Run: &poo.LiveRun{
+		Focus: &core.LiveFocus{Root: "/work/_wt/feature", Linked: true},
+		Run: &core.LiveRun{
 			ID:    "r1",
 			Phase: "tool",
 		},
-		Asks: map[string]poo.LiveAsk{
+		Asks: map[string]core.LiveAsk{
 			"ask-1": {
 				Tool:     "bash",
 				Summary:  "run ls",
@@ -36,14 +36,14 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 				Deadline: "2026-01-01T00:00:10Z",
 			},
 		},
-		Calls: map[string]poo.LiveCall{
+		Calls: map[string]core.LiveCall{
 			"c1": {
 				Tool:     "bash",
 				Eligible: true,
 				Live:     true,
 			},
 		},
-		Jobs: map[string]poo.LiveJob{
+		Jobs: map[string]core.LiveJob{
 			"j1": {
 				Tool:      "bash",
 				Handle:    "c1",
@@ -52,7 +52,7 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 				Status:    "running",
 			},
 		},
-		Results: map[string]poo.LiveResult{
+		Results: map[string]core.LiveResult{
 			"res-1": {
 				OriginKind: "job",
 				Origin:     "j1",
@@ -60,7 +60,7 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 			},
 		},
 		ResultsTruncated: 2,
-		Feeds: map[string]poo.LiveFeed{
+		Feeds: map[string]core.LiveFeed{
 			"feed:inbox": {
 				Name:         "inbox",
 				Scope:        nil,
@@ -86,7 +86,7 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 			},
 		},
 		FeedsTruncated: 2,
-		Model: poo.LiveModel{
+		Model: core.LiveModel{
 			Chat:            "chat-model",
 			Reasoning:       "high",
 			ReasoningMode:   "effort",
@@ -95,27 +95,27 @@ func TestLiveStateOfMatchesCoreJSON(t *testing.T) {
 			InputLimit:      24000,
 			MaxOutput:       4000,
 		},
-		Context: poo.LiveContext{
+		Context: core.LiveContext{
 			InputTokens: &inputTokens,
 			Limit:       24000,
 			Estimated:   true,
 		},
-		Usage: poo.LiveUsage{
+		Usage: core.LiveUsage{
 			Input:     1500,
 			Output:    400,
 			CacheRead: 350,
 		},
-		LastRequest: &poo.LiveLastRequest{
+		LastRequest: &core.LiveLastRequest{
 			Input:     &lastReqInput,
 			CacheRead: &lastReqCache,
 		},
-		Compaction: &poo.LiveCompaction{
+		Compaction: &core.LiveCompaction{
 			At:           "2026-01-01T00:00:02Z",
 			Strategy:     "summary",
 			TokensBefore: 10000,
 			TokensAfter:  2000,
 		},
-		Asides: []poo.LiveAside{{}},
+		Asides: []core.LiveAside{{}},
 		Rev:    7,
 	}
 

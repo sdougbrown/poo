@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // DecisionsConfig configures the decisions decider.
@@ -56,10 +56,10 @@ func NewDecisionsDecider(cfg DecisionsConfig) *DecisionsDecider {
 // names none, and the model must serve the decisions operation: a model
 // that does not cannot answer a question, and assigning it to the
 // decider's role is refused.
-func NewDecisionsDeciderFor(model poo.ModelInfo, cfg DecisionsConfig) (*DecisionsDecider, error) {
-	if !model.HasOp(poo.OpDecisions) {
+func NewDecisionsDeciderFor(model core.ModelInfo, cfg DecisionsConfig) (*DecisionsDecider, error) {
+	if !model.HasOp(core.OpDecisions) {
 		return nil, fmt.Errorf("openai: the model %q does not serve the %q operation",
-			modelName(model), poo.OpDecisions)
+			modelName(model), core.OpDecisions)
 	}
 	if cfg.Endpoint == "" {
 		cfg.Endpoint = model.Endpoint

@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/exec/bwrap"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/exec/bwrap"
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
@@ -56,7 +56,7 @@ func registryFile(t *testing.T, body map[string]any) string {
 //
 // One entry is short enough to show, so the session offers it as a tool of its
 // own instead of behind call_cli: the tool's arguments are the command's own.
-func probeTool(t *testing.T, runtime *config.Runtime) poo.Tool {
+func probeTool(t *testing.T, runtime *config.Runtime) core.Tool {
 	t.Helper()
 	tool, ok := runtime.Options.Tools["probe"]
 	if !ok {
@@ -66,17 +66,17 @@ func probeTool(t *testing.T, runtime *config.Runtime) poo.Tool {
 }
 
 // callProbeTool runs the catalog's entry the way the core does.
-func callProbeTool(t *testing.T, runtime *config.Runtime) poo.ToolResult {
+func callProbeTool(t *testing.T, runtime *config.Runtime) core.ToolResult {
 	t.Helper()
-	prepared, err := probeTool(t, runtime).Prepare(json.RawMessage(`{}`), poo.PrepareEnv{
+	prepared, err := probeTool(t, runtime).Prepare(json.RawMessage(`{}`), core.PrepareEnv{
 		WorkingDir:     runtime.Options.WorkingDir,
 		ProtectedPaths: runtime.Options.ProtectedPaths,
 	})
 	if err != nil {
 		t.Fatalf("preparing the call: %v", err)
 	}
-	res, err := probeTool(t, runtime).Call(context.Background(), prepared, poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{
+	res, err := probeTool(t, runtime).Call(context.Background(), prepared, core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{
 			WorkingDir:     runtime.Options.WorkingDir,
 			ProtectedPaths: runtime.Options.ProtectedPaths,
 		},
@@ -259,9 +259,9 @@ func probeArgs(t *testing.T, message *string) string {
 	return string(encoded)
 }
 
-func preparedProbe(t *testing.T, runtime *config.Runtime, args string) poo.Prepared {
+func preparedProbe(t *testing.T, runtime *config.Runtime, args string) core.Prepared {
 	t.Helper()
-	prepared, err := probeTool(t, runtime).Prepare(json.RawMessage(args), poo.PrepareEnv{
+	prepared, err := probeTool(t, runtime).Prepare(json.RawMessage(args), core.PrepareEnv{
 		WorkingDir:     runtime.Options.WorkingDir,
 		ProtectedPaths: runtime.Options.ProtectedPaths,
 	})
@@ -271,10 +271,10 @@ func preparedProbe(t *testing.T, runtime *config.Runtime, args string) poo.Prepa
 	return prepared
 }
 
-func callProbe(t *testing.T, runtime *config.Runtime, args string) (poo.ToolResult, error) {
+func callProbe(t *testing.T, runtime *config.Runtime, args string) (core.ToolResult, error) {
 	t.Helper()
-	return probeTool(t, runtime).Call(context.Background(), preparedProbe(t, runtime, args), poo.ToolEnv{
-		PrepareEnv: poo.PrepareEnv{
+	return probeTool(t, runtime).Call(context.Background(), preparedProbe(t, runtime, args), core.ToolEnv{
+		PrepareEnv: core.PrepareEnv{
 			WorkingDir:     runtime.Options.WorkingDir,
 			ProtectedPaths: runtime.Options.ProtectedPaths,
 		},
@@ -283,7 +283,7 @@ func callProbe(t *testing.T, runtime *config.Runtime, args string) (poo.ToolResu
 	})
 }
 
-func probeObservation(t *testing.T, res poo.ToolResult) map[string]any {
+func probeObservation(t *testing.T, res core.ToolResult) map[string]any {
 	t.Helper()
 	var obs map[string]any
 	if err := json.Unmarshal(res.Structured, &obs); err != nil {
@@ -292,7 +292,7 @@ func probeObservation(t *testing.T, res poo.ToolResult) map[string]any {
 	return obs
 }
 
-func probeOutput(t *testing.T, res poo.ToolResult) string {
+func probeOutput(t *testing.T, res core.ToolResult) string {
 	t.Helper()
 	output, _ := probeObservation(t, res)[bash.EnvelopeOutput].(string)
 	return output
@@ -476,13 +476,13 @@ func TestACancelledRunStopsAStdinBoundCLI(t *testing.T) {
 		defer cancel()
 
 		type callResult struct {
-			res poo.ToolResult
+			res core.ToolResult
 			err error
 		}
 		result := make(chan callResult, 1)
 		go func() {
-			res, err := tool.Call(ctx, prepared, poo.ToolEnv{
-				PrepareEnv: poo.PrepareEnv{
+			res, err := tool.Call(ctx, prepared, core.ToolEnv{
+				PrepareEnv: core.PrepareEnv{
 					WorkingDir:     runtime.Options.WorkingDir,
 					ProtectedPaths: runtime.Options.ProtectedPaths,
 				},

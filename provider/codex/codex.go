@@ -40,7 +40,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/responses"
 	"github.com/sdougbrown/poo/provider/internal/support"
 )
@@ -100,7 +100,7 @@ type Options struct {
 	// Its sampling defaults are not sent: the endpoint refuses the
 	// temperature and the top-p a Responses request may carry, so the
 	// body carries neither.
-	ModelInfo poo.ModelInfo
+	ModelInfo core.ModelInfo
 	// ToolsMode is how the run asks for tool calls: "native", "auto" or
 	// "none". A model info that names a mode wins over this one.
 	//
@@ -155,7 +155,7 @@ type Options struct {
 	// attempts of one request. This one is the consumer's, and it hears the
 	// attempts of the transport's own work — a fork's attempts included,
 	// where no request carries a reporter.
-	OnAttempt func(poo.Attempt)
+	OnAttempt func(core.Attempt)
 }
 
 // Transport is the ChatGPT Codex Responses transport.
@@ -195,14 +195,14 @@ func New(cfg Options) *Transport {
 // session it was sent in. The model info that shaped the request is not part
 // of the body, so the snapshot is what says how a fork shapes what it
 // appends and which cache key it names.
-func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.StreamReader, poo.Rendered, error) {
+func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
 	body, err := t.buildBody(req)
 	if err != nil {
-		return nil, poo.Rendered{}, err
+		return nil, core.Rendered{}, err
 	}
 	session := t.sessionID(req.SessionID)
-	rendered := poo.Rendered{
-		API:       poo.APIResponses,
+	rendered := core.Rendered{
+		API:       core.APIResponses,
 		Body:      body,
 		Messages:  len(req.Messages),
 		Inputs:    responses.ModalitiesOf(t.modelInfo(req)).Inputs(),
@@ -230,16 +230,16 @@ func (t *Transport) Stream(ctx context.Context, req poo.ChatRequest) (poo.Stream
 // reads, and its session is the cache key the fork names. The output limit
 // is the caller's. The endpoint takes none, so the fork does not rewrite
 // one.
-func (t *Transport) Fork(ctx context.Context, prev poo.Rendered, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.StreamReader, error) {
-	if prev.API != poo.APIResponses {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.StreamReader, error) {
+	if prev.API != core.APIResponses {
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: fmt.Sprintf("the request snapshot belongs to the %q API, not the Responses API", prev.API),
 		}
 	}
 	if len(prev.Body) == 0 {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot holds no body to fork",
 		}
 	}
@@ -300,8 +300,8 @@ func (t *Transport) open(ctx context.Context, body []byte, session string) (*res
 			if !errors.As(err, &redirect) {
 				return support.ClassifyTransportError(parent, request, err)
 			}
-			failure := &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			failure := &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: redirect.Error(),
 			}
 			if resp != nil {
@@ -385,14 +385,14 @@ func (t *Transport) credential(parent, ctx context.Context) (Credential, error) 
 		return Credential{}, credentialError(parent, ctx, err)
 	}
 	if credential.Token == "" {
-		return Credential{}, &poo.ProviderError{
-			Kind:    poo.ProviderKindAuthFailed,
+		return Credential{}, &core.ProviderError{
+			Kind:    core.ProviderKindAuthFailed,
 			Message: "the credential resolver returned no token",
 		}
 	}
 	if credential.AccountID == "" {
-		return Credential{}, &poo.ProviderError{
-			Kind:    poo.ProviderKindAuthFailed,
+		return Credential{}, &core.ProviderError{
+			Kind:    core.ProviderKindAuthFailed,
 			Message: "the credential resolver named no account, and a Codex request spends the one its token belongs to",
 		}
 	}
@@ -412,7 +412,7 @@ func (t *Transport) credential(parent, ctx context.Context) (Credential, error) 
 // the request could not name its account, which is an authentication
 // failure.
 func credentialError(parent, request context.Context, err error) error {
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if errors.As(err, &perr) {
 		return perr
 	}
@@ -420,7 +420,7 @@ func credentialError(parent, request context.Context, err error) error {
 		return parent.Err()
 	}
 	if request != nil && errors.Is(request.Err(), context.DeadlineExceeded) {
-		return &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: request.Err().Error()}
+		return &core.ProviderError{Kind: core.ProviderKindNetwork, Message: request.Err().Error()}
 	}
 	if request != nil && request.Err() != nil {
 		return request.Err()
@@ -429,13 +429,13 @@ func credentialError(parent, request context.Context, err error) error {
 		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+		return &core.ProviderError{Kind: core.ProviderKindNetwork, Message: err.Error()}
 	}
 	var netErr net.Error
 	if errors.As(err, &netErr) {
-		return &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+		return &core.ProviderError{Kind: core.ProviderKindNetwork, Message: err.Error()}
 	}
-	return &poo.ProviderError{Kind: poo.ProviderKindAuthFailed, Message: err.Error()}
+	return &core.ProviderError{Kind: core.ProviderKindAuthFailed, Message: err.Error()}
 }
 
 // ResponsesURL returns the Codex responses URL of an endpoint.

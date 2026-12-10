@@ -3,7 +3,7 @@ package catalog
 import (
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // curated is the curated layer: the family rules.
@@ -25,8 +25,8 @@ func newCurated() *curated {
 //
 // A family rule describes a family of models, so a model id no rule knows has no
 // curated fields.
-func (c *curated) forModel(modelID string) (poo.ModelInfo, []string) {
-	info := poo.ModelInfo{}
+func (c *curated) forModel(modelID string) (core.ModelInfo, []string) {
+	info := core.ModelInfo{}
 	var notes []string
 	for _, family := range families {
 		if !family.match(modelID) {
@@ -44,17 +44,17 @@ func (c *curated) forModel(modelID string) (poo.ModelInfo, []string) {
 // Every layer that reads modality names — the models file, the settings and the
 // discovery probe's model list — maps them here, so one reported name means one
 // modality whichever layer read it.
-func modalities(names []string) []poo.Modality {
-	var out []poo.Modality
+func modalities(names []string) []core.Modality {
+	var out []core.Modality
 	for _, name := range names {
 		name := strings.ToLower(name)
 		switch {
 		case name == "text":
-			out = append(out, poo.ModalityText)
+			out = append(out, core.ModalityText)
 		case name == "image", strings.HasPrefix(name, "image/"):
-			out = append(out, poo.ModalityImage)
+			out = append(out, core.ModalityImage)
 		case name == "audio", strings.HasPrefix(name, "audio/"):
-			out = append(out, poo.ModalityAudio)
+			out = append(out, core.ModalityAudio)
 		}
 	}
 	return out

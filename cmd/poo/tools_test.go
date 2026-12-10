@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/profile"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -22,7 +22,7 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 	}
 	tool := cliregistry.NewCall(catalog)
 
-	names := []string{profile.JobsToolName, profile.CancelJobToolName, poo.SubscribeFeedToolName, poo.FinishToolName}
+	names := []string{profile.JobsToolName, profile.CancelJobToolName, core.SubscribeFeedToolName, core.FinishToolName}
 	for name := range linkedTools() {
 		names = append(names, name)
 	}
@@ -39,7 +39,7 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 		if err != nil {
 			t.Fatalf("encoding the call: %v", err)
 		}
-		_, err = tool.Prepare(raw, poo.PrepareEnv{})
+		_, err = tool.Prepare(raw, core.PrepareEnv{})
 		if err == nil {
 			t.Errorf("%s prepared a call of the built-in tool %q", cliregistry.CallToolName, name)
 			continue

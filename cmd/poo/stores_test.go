@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/session/sqlite"
 )
 
@@ -82,17 +82,17 @@ func TestTheSqliteStoreBackendIsRegistered(t *testing.T) {
 }
 
 // theCreatedRecord is the header a test's store creates a session with.
-func theCreatedRecord(id, mode, dir string) *poo.SessionCreatedRecord {
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{
-			Format:       poo.FormatVersion,
+func theCreatedRecord(id, mode, dir string) *core.SessionCreatedRecord {
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:       core.FormatVersion,
 			SessionID:    id,
 			Mode:         mode,
 			CreatedAt:    "2026-10-22T12:00:00Z",
 			WorkingDir:   dir,
 			Profile:      "code",
-			Model:        poo.SessionModel{ModelID: "test-model"},
+			Model:        core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768,
 		},
 	}

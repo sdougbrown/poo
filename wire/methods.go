@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -258,10 +258,10 @@ func (s *server) sessionResumeRun(raw json.RawMessage) (any, *protocol.Error) {
 	runID, err := entry.sess.ResumeRun(context.Background())
 	if err != nil {
 		switch {
-		case errors.Is(err, poo.ErrNoPendingRun):
+		case errors.Is(err, core.ErrNoPendingRun):
 			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataNoPendingRun,
 				"the session %q has no run to continue", entry.id)
-		case errors.Is(err, poo.ErrBusy):
+		case errors.Is(err, core.ErrBusy):
 			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataBusy,
 				"the session %q is running", entry.id)
 		}
@@ -392,10 +392,10 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Limit < 0 {
 		return nil, invalidParams("the limit must not be negative")
 	}
-	if params.Limit > poo.MaxHistoryLimit {
-		params.Limit = poo.MaxHistoryLimit
+	if params.Limit > core.MaxHistoryLimit {
+		params.Limit = core.MaxHistoryLimit
 	}
-	var records []poo.Record
+	var records []core.Record
 	if entry.info != nil && entry.info.Records != nil {
 		records = entry.info.Records()
 	}
@@ -404,14 +404,14 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 	// every client reads. Size each item as this client receives it so page
 	// boundaries for non-negotiated clients match pre-live-state sizing.
 	negotiated := s.liveStateEnabled()
-	sizer := func(item poo.HistoryItem) int {
+	sizer := func(item core.HistoryItem) int {
 		if !negotiated {
 			item.AskID = ""
 		}
 		encoded, _ := json.Marshal(item)
 		return len(encoded)
 	}
-	page := poo.ProjectHistoryBudgetSized(records, params.BeforeSeq, params.Limit, pageBudget(s.bounds.HistoryPageBytes, s.bounds.QueueBytes), sizer)
+	page := core.ProjectHistoryBudgetSized(records, params.BeforeSeq, params.Limit, pageBudget(s.bounds.HistoryPageBytes, s.bounds.QueueBytes), sizer)
 	items := make([]protocol.HistoryItem, 0, len(page.Items))
 	for _, item := range page.Items {
 		entryItem := protocol.HistoryItem{
@@ -557,20 +557,20 @@ func (s *server) agentMessage(raw json.RawMessage) (any, *protocol.Error) {
 }
 
 // inputMode returns the mode a message is delivered in.
-func inputMode(name string) (poo.InputMode, *protocol.Error) {
+func inputMode(name string) (core.InputMode, *protocol.Error) {
 	switch name {
 	case "", "steer":
-		return poo.Steer, nil
+		return core.Steer, nil
 	case "interrupt":
-		return poo.Interrupt, nil
+		return core.Interrupt, nil
 	case "follow_up":
-		return poo.FollowUp, nil
+		return core.FollowUp, nil
 	}
 	return "", invalidParams("the mode must be steer, interrupt or follow_up, not %q", name)
 }
 
 // inputOptions returns the options a message carries.
-func inputOptions(delivered *protocol.Delivered) ([]poo.InputOption, *protocol.Error) {
+func inputOptions(delivered *protocol.Delivered) ([]core.InputOption, *protocol.Error) {
 	if delivered == nil {
 		return nil, nil
 	}
@@ -580,7 +580,7 @@ func inputOptions(delivered *protocol.Delivered) ([]poo.InputOption, *protocol.E
 	if delivered.MessageID == "" {
 		return nil, invalidParams("the message id is required")
 	}
-	return []poo.InputOption{poo.WithDelivered(delivered.MessageID, delivered.UpToChars)}, nil
+	return []core.InputOption{core.WithDelivered(delivered.MessageID, delivered.UpToChars)}, nil
 }
 
 // agentInspect reports a session's state, its events, and the outcome
@@ -700,14 +700,14 @@ func (s *server) jobCancel(raw json.RawMessage) (any, *protocol.Error) {
 		return nil, invalidParams("the job id is required")
 	}
 	err := entry.sess.CancelJob(params.JobID)
-	if err != nil && !errors.Is(err, poo.ErrUnknownJob) {
+	if err != nil && !errors.Is(err, core.ErrUnknownJob) {
 		return nil, failure(err)
 	}
 	return map[string]any{}, nil
 }
 
 // jobsOf returns the session's jobs.
-func jobsOf(sess *poo.Session) []protocol.JobInfo {
+func jobsOf(sess *core.Session) []protocol.JobInfo {
 	jobs := sess.Jobs()
 	out := make([]protocol.JobInfo, 0, len(jobs))
 	for _, job := range jobs {
@@ -724,7 +724,7 @@ func jobsOf(sess *poo.Session) []protocol.JobInfo {
 }
 
 // promptOf returns the session's system prompt.
-func promptOf(sess *poo.Session) protocol.PromptStateInfo {
+func promptOf(sess *core.Session) protocol.PromptStateInfo {
 	state := sess.PromptState()
 	return protocol.PromptStateInfo{
 		Text:     state.Text,
@@ -735,7 +735,7 @@ func promptOf(sess *poo.Session) protocol.PromptStateInfo {
 }
 
 // pendingRunOf returns the wire's view of a session's pending run.
-func pendingRunOf(sess *poo.Session) *protocol.PendingRunInfo {
+func pendingRunOf(sess *core.Session) *protocol.PendingRunInfo {
 	info := sess.PendingRun()
 	if info == nil {
 		return nil
@@ -750,7 +750,7 @@ func pendingRunOf(sess *poo.Session) *protocol.PendingRunInfo {
 
 // awaitingStatusOf returns the wire's view of what a session's run
 // waits on.
-func awaitingStatusOf(sess *poo.Session) *protocol.AwaitingStatus {
+func awaitingStatusOf(sess *core.Session) *protocol.AwaitingStatus {
 	info, ok := sess.Awaiting()
 	if !ok {
 		return nil

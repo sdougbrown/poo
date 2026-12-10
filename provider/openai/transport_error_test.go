@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -24,18 +24,18 @@ func TestANetworkFailureIsNotReportedAsACancellation(t *testing.T) {
 	srv.Close()
 
 	tr := openai.New(fastRetry(openai.Options{Endpoint: url, Model: "m", Timeout: 3 * time.Second}))
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want a network failure")
 	}
 	if errors.Is(err, context.Canceled) {
 		t.Fatalf("the error is %v, want a network failure", err)
 	}
-	pe, ok := err.(*poo.ProviderError)
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindNetwork {
+	if pe.Kind != core.ProviderKindNetwork {
 		t.Errorf("the error kind is %q, want network", pe.Kind)
 	}
 	// The message names the failure, so a consumer can tell a refused
@@ -52,12 +52,12 @@ func TestAnErrorBodyWithA200IsAnInvalidRequest(t *testing.T) {
 	srv := newSSEServer(t, `{"error":{"message":"something odd"}}`)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindInvalidRequest {
+	if pe.Kind != core.ProviderKindInvalidRequest {
 		t.Errorf("the error kind is %q, want invalid_request", pe.Kind)
 	}
 	if pe.Message != "something odd" {
@@ -71,12 +71,12 @@ func TestAnErrorBodyWithItsOwnKindKeepsIt(t *testing.T) {
 	srv := newSSEServer(t, `{"error":{"message":"maximum context length exceeded","code":"context_length_exceeded"}}`)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-	pe, ok := err.(*poo.ProviderError)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+	pe, ok := err.(*core.ProviderError)
 	if !ok {
 		t.Fatalf("the error is %T, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindContextLength {
+	if pe.Kind != core.ProviderKindContextLength {
 		t.Errorf("the error kind is %q, want context_length", pe.Kind)
 	}
 }
@@ -89,15 +89,15 @@ func TestTheStatusMapsTheErrorKind(t *testing.T) {
 		name   string
 		status int
 		body   string
-		want   poo.ProviderKind
+		want   core.ProviderKind
 	}{
-		{"a bare 429", http.StatusTooManyRequests, `{"error":{"message":"slow down"}}`, poo.ProviderKindRateLimited},
-		{"a 429 with a quota code", http.StatusTooManyRequests, `{"error":{"code":"quota_exceeded","message":"out of quota"}}`, poo.ProviderKindUsageLimit},
-		{"a 429 with a usage_limit code", http.StatusTooManyRequests, `{"error":{"code":"usage_limit","message":"limit"}}`, poo.ProviderKindUsageLimit},
-		{"a 402", http.StatusPaymentRequired, `{"error":{"message":"payment required"}}`, poo.ProviderKindPlanInactive},
-		{"a 401", http.StatusUnauthorized, `{"error":{"message":"no key"}}`, poo.ProviderKindAuthFailed},
-		{"a 400 whose payload names the rate limit", http.StatusBadRequest, `{"error":{"code":"rate_limit_exceeded","message":"limit"}}`, poo.ProviderKindRateLimited},
-		{"a 400 whose payload names the context length", http.StatusBadRequest, `{"error":{"code":"context_length_exceeded","message":"too long"}}`, poo.ProviderKindContextLength},
+		{"a bare 429", http.StatusTooManyRequests, `{"error":{"message":"slow down"}}`, core.ProviderKindRateLimited},
+		{"a 429 with a quota code", http.StatusTooManyRequests, `{"error":{"code":"quota_exceeded","message":"out of quota"}}`, core.ProviderKindUsageLimit},
+		{"a 429 with a usage_limit code", http.StatusTooManyRequests, `{"error":{"code":"usage_limit","message":"limit"}}`, core.ProviderKindUsageLimit},
+		{"a 402", http.StatusPaymentRequired, `{"error":{"message":"payment required"}}`, core.ProviderKindPlanInactive},
+		{"a 401", http.StatusUnauthorized, `{"error":{"message":"no key"}}`, core.ProviderKindAuthFailed},
+		{"a 400 whose payload names the rate limit", http.StatusBadRequest, `{"error":{"code":"rate_limit_exceeded","message":"limit"}}`, core.ProviderKindRateLimited},
+		{"a 400 whose payload names the context length", http.StatusBadRequest, `{"error":{"code":"context_length_exceeded","message":"too long"}}`, core.ProviderKindContextLength},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -109,8 +109,8 @@ func TestTheStatusMapsTheErrorKind(t *testing.T) {
 			defer srv.Close()
 
 			tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
-			_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
-			pe, ok := err.(*poo.ProviderError)
+			_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
+			pe, ok := err.(*core.ProviderError)
 			if !ok {
 				t.Fatalf("the error is %T, want a provider error", err)
 			}

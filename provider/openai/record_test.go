@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -22,11 +22,11 @@ import (
 type recordingSink struct {
 	mu sync.Mutex
 	// records holds the records, in order.
-	records []poo.Record
+	records []core.Record
 }
 
 // Append keeps the record.
-func (s *recordingSink) Append(ctx context.Context, rec poo.Record) error {
+func (s *recordingSink) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.records = append(s.records, rec)
@@ -37,12 +37,12 @@ func (s *recordingSink) Append(ctx context.Context, rec poo.Record) error {
 func (s *recordingSink) Flush(ctx context.Context) error { return nil }
 
 // Messages returns the message records the sink kept.
-func (s *recordingSink) Messages() []*poo.MessageRecord {
+func (s *recordingSink) Messages() []*core.MessageRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []*poo.MessageRecord
+	var out []*core.MessageRecord
 	for _, rec := range s.records {
-		if msg, ok := rec.(*poo.MessageRecord); ok {
+		if msg, ok := rec.(*core.MessageRecord); ok {
 			out = append(out, msg)
 		}
 	}
@@ -96,11 +96,11 @@ func TestTheParsedCallsAreFlaggedInTheRecord(t *testing.T) {
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "text"})
 
 	sink := &recordingSink{}
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:    tr,
 		Sink:         sink,
 		SessionID:    "s1",
-		Model:        poo.ModelInfo{ModelID: "m", ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "m", ContextLimit: 32768},
 		SystemPrompt: "the system prompt",
 		WorkingDir:   t.TempDir(),
 		// The ceiling is the backstop: a run whose model keeps asking
@@ -119,21 +119,21 @@ func TestTheParsedCallsAreFlaggedInTheRecord(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonEndTurn {
+	if res.Reason != core.ReasonEndTurn {
 		t.Fatalf("the run settled %q, want end_turn", res.Reason)
 	}
 
 	var found bool
 	for _, msg := range sink.Messages() {
-		if msg.Role != poo.RoleAssistant {
+		if msg.Role != core.RoleAssistant {
 			continue
 		}
 		for _, block := range msg.Content {
-			if block.Kind != poo.ContentToolCall {
+			if block.Kind != core.ContentToolCall {
 				continue
 			}
 			found = true
-			if block.Origin != poo.CallOriginParsedText {
+			if block.Origin != core.CallOriginParsedText {
 				t.Errorf("the call's origin is %q, want parsed_text", block.Origin)
 			}
 		}
@@ -153,11 +153,11 @@ func TestTheWireCallsAreNotFlaggedAsParsed(t *testing.T) {
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "native"})
 
 	sink := &recordingSink{}
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport:    tr,
 		Sink:         sink,
 		SessionID:    "s1",
-		Model:        poo.ModelInfo{ModelID: "m", ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "m", ContextLimit: 32768},
 		SystemPrompt: "the system prompt",
 		WorkingDir:   t.TempDir(),
 		MaxTurns:     4,
@@ -174,21 +174,21 @@ func TestTheWireCallsAreNotFlaggedAsParsed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
-	if res.Reason != poo.ReasonEndTurn {
+	if res.Reason != core.ReasonEndTurn {
 		t.Fatalf("the run settled %q, want end_turn", res.Reason)
 	}
 
 	var found bool
 	for _, msg := range sink.Messages() {
-		if msg.Role != poo.RoleAssistant {
+		if msg.Role != core.RoleAssistant {
 			continue
 		}
 		for _, block := range msg.Content {
-			if block.Kind != poo.ContentToolCall {
+			if block.Kind != core.ContentToolCall {
 				continue
 			}
 			found = true
-			if block.Origin == poo.CallOriginParsedText {
+			if block.Origin == core.CallOriginParsedText {
 				t.Error("the call is flagged as parsed, want the wire's own")
 			}
 		}

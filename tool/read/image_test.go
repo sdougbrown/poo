@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/tool/read"
 )
 
@@ -41,14 +41,14 @@ func TestAnImageIsReturnedAsTheImage(t *testing.T) {
 	dir := t.TempDir()
 	path, size := pngFile(t, dir, "shot.png")
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityImage)), map[string]any{"path": "shot.png"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityImage)), map[string]any{"path": "shot.png"}, dir)
 	if res.IsError {
 		t.Fatalf("reading an image failed: %s", res.Text)
 	}
 	if len(res.Attachments) != 1 {
 		t.Fatalf("the read returned %d attachments, want one", len(res.Attachments))
 	}
-	if res.Attachments[0].Modality != poo.ModalityImage {
+	if res.Attachments[0].Modality != core.ModalityImage {
 		t.Errorf("the image's modality is %q, want image", res.Attachments[0].Modality)
 	}
 	if res.Attachments[0].MediaType != "image/png" {
@@ -60,8 +60,8 @@ func TestAnImageIsReturnedAsTheImage(t *testing.T) {
 	// The block the request carries follows from the attachment's modality, so
 	// a read whose result reaches the model as a text line alone has lost the
 	// picture.
-	msg := poo.ToolResultMessage("c1", "read", res.Text, false, res.Attachments)
-	if len(msg.Content) != 2 || msg.Content[1].Kind != poo.ContentImage {
+	msg := core.ToolResultMessage("c1", "read", res.Text, false, res.Attachments)
+	if len(msg.Content) != 2 || msg.Content[1].Kind != core.ContentImage {
 		t.Fatalf("the result's message carries %+v, want the text and the picture", msg.Content)
 	}
 	// The text names the file and its size, so a front end that cannot draw
@@ -112,7 +112,7 @@ func TestAnOversizedImageIsRefused(t *testing.T) {
 		t.Fatalf("writing the image: %v", err)
 	}
 
-	res := call(t, read.New(read.WithInputs(poo.ModalityImage)), map[string]any{"path": "big.png"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityImage)), map[string]any{"path": "big.png"}, dir)
 	if len(res.Attachments) != 0 {
 		t.Fatalf("an oversized image was returned")
 	}
@@ -125,7 +125,7 @@ func TestAnOversizedImageIsRefused(t *testing.T) {
 // description: a tool a model cannot use must not advertise the use.
 func TestTheImageDescriptionIsOnlyOfferedToAModelThatReadsThem(t *testing.T) {
 	without := read.New()
-	with := read.New(read.WithInputs(poo.ModalityImage))
+	with := read.New(read.WithInputs(core.ModalityImage))
 	if strings.Contains(without.Spec().Description, "image") {
 		t.Errorf("a model that cannot read attachments is offered them: %q", without.Spec().Description)
 	}
@@ -158,7 +158,7 @@ func TestAGifAndAWebPAreImages(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, tt.name), body, 0o644); err != nil {
 				t.Fatalf("writing the file: %v", err)
 			}
-			res := call(t, read.New(read.WithInputs(poo.ModalityImage)), map[string]any{"path": tt.name}, dir)
+			res := call(t, read.New(read.WithInputs(core.ModalityImage)), map[string]any{"path": tt.name}, dir)
 			if len(res.Attachments) != 1 {
 				t.Fatalf("the read returned %d attachments, want one: %s", len(res.Attachments), res.Text)
 			}
@@ -178,7 +178,7 @@ func TestAJPEGAndItsExactLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "exact.jpg"), exact, 0o644); err != nil {
 		t.Fatalf("writing the image: %v", err)
 	}
-	res := call(t, read.New(read.WithInputs(poo.ModalityImage)), map[string]any{"path": "exact.jpg"}, dir)
+	res := call(t, read.New(read.WithInputs(core.ModalityImage)), map[string]any{"path": "exact.jpg"}, dir)
 	if len(res.Attachments) != 1 {
 		t.Fatalf("an image of exactly the limit was refused: %s", res.Text)
 	}
@@ -190,7 +190,7 @@ func TestAJPEGAndItsExactLimit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "over.jpg"), over, 0o644); err != nil {
 		t.Fatalf("writing the image: %v", err)
 	}
-	if res := call(t, read.New(read.WithInputs(poo.ModalityImage)), map[string]any{"path": "over.jpg"}, dir); len(res.Attachments) != 0 {
+	if res := call(t, read.New(read.WithInputs(core.ModalityImage)), map[string]any{"path": "over.jpg"}, dir); len(res.Attachments) != 0 {
 		t.Error("an image one byte past the limit was returned")
 	}
 }
@@ -203,16 +203,16 @@ func TestACancelledImageReadStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	tool := read.New(read.WithInputs(poo.ModalityImage))
+	tool := read.New(read.WithInputs(core.ModalityImage))
 	raw, err := json.Marshal(map[string]any{"path": "shot.png"})
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 	if err != nil {
 		t.Fatalf("preparing: %v", err)
 	}
-	res, err := tool.Call(ctx, prepared, poo.ToolEnv{PrepareEnv: poo.PrepareEnv{WorkingDir: dir}})
+	res, err := tool.Call(ctx, prepared, core.ToolEnv{PrepareEnv: core.PrepareEnv{WorkingDir: dir}})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -230,19 +230,19 @@ func TestTheRunsModelDecidesAtCallTime(t *testing.T) {
 	dir := t.TempDir()
 	pngFile(t, dir, "shot.png")
 
-	callWith := func(t *testing.T, tool *read.Tool, inputs []poo.Modality) poo.ToolResult {
+	callWith := func(t *testing.T, tool *read.Tool, inputs []core.Modality) core.ToolResult {
 		t.Helper()
 		raw, err := json.Marshal(map[string]any{"path": "shot.png"})
 		if err != nil {
 			t.Fatalf("marshalling args: %v", err)
 		}
-		prepared, err := tool.Prepare(raw, poo.PrepareEnv{WorkingDir: dir})
+		prepared, err := tool.Prepare(raw, core.PrepareEnv{WorkingDir: dir})
 		if err != nil {
 			t.Fatalf("preparing: %v", err)
 		}
-		res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{
-			PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
-			Model:      poo.ModelInfo{Inputs: inputs},
+		res, err := tool.Call(context.Background(), prepared, core.ToolEnv{
+			PrepareEnv: core.PrepareEnv{WorkingDir: dir},
+			Model:      core.ModelInfo{Inputs: inputs},
 		})
 		if err != nil {
 			t.Fatalf("calling: %v", err)
@@ -251,13 +251,13 @@ func TestTheRunsModelDecidesAtCallTime(t *testing.T) {
 	}
 
 	// Built for a text-only model, run for one that reads attachments.
-	res := callWith(t, read.New(), []poo.Modality{poo.ModalityText, poo.ModalityImage})
+	res := callWith(t, read.New(), []core.Modality{core.ModalityText, core.ModalityImage})
 	if len(res.Attachments) != 1 {
 		t.Errorf("a model that reads attachments was given %d: %s", len(res.Attachments), res.Text)
 	}
 
 	// Built for a model that reads attachments, run for one that does not.
-	res = callWith(t, read.New(read.WithInputs(poo.ModalityImage)), []poo.Modality{poo.ModalityText})
+	res = callWith(t, read.New(read.WithInputs(core.ModalityImage)), []core.Modality{core.ModalityText})
 	if len(res.Attachments) != 0 {
 		t.Error("a text-only model was given an image")
 	}
@@ -266,7 +266,7 @@ func TestTheRunsModelDecidesAtCallTime(t *testing.T) {
 	}
 
 	// A caller that names no model falls back to what the tool was built for.
-	res = callWith(t, read.New(read.WithInputs(poo.ModalityImage)), nil)
+	res = callWith(t, read.New(read.WithInputs(core.ModalityImage)), nil)
 	if len(res.Attachments) != 1 {
 		t.Errorf("a caller with no model lost the tool's own answer: %s", res.Text)
 	}
@@ -277,7 +277,7 @@ func TestTheRunsModelDecidesAtCallTime(t *testing.T) {
 // be dropped on the way out.
 func TestEverySniffedTypeIsOneABlockCarries(t *testing.T) {
 	for _, media := range []string{"image/png", "image/jpeg", "image/gif", "image/webp"} {
-		if !poo.IsMediaType(poo.ModalityImage, media) {
+		if !core.IsMediaType(core.ModalityImage, media) {
 			t.Errorf("the sniffer produces %q, and a block would drop it", media)
 		}
 	}

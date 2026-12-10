@@ -1,6 +1,6 @@
 package session
 
-import "github.com/sdougbrown/poo"
+import "github.com/sdougbrown/poo/core"
 
 // Loaded is what a load found.
 //
@@ -14,14 +14,14 @@ type Loaded struct {
 	// binary that created it.
 	Metadata Metadata
 	// Records are the session's records, in order.
-	Records []poo.Record
+	Records []core.Record
 	// RecoveredTail reports that the log's last line was cut short and
 	// the file was truncated.
 	RecoveredTail bool
 	// Jobs are the job results that were never delivered, in
 	// completion order. The restore queues them again: a job's outcome
 	// is a fact the model must see.
-	Jobs []poo.JobResult
+	Jobs []core.JobResult
 	// Continuation is what a durable session does next: the run's
 	// continuation plan, and the work the continuation resumes.
 	//

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // DefaultDiscoveryTTL is how long a cached discovery result stays
@@ -52,15 +52,15 @@ type Discovered struct {
 	// Nil means unknown.
 	PrefixCache *bool `json:"prefix_cache,omitempty"`
 	// Tools is how the model makes tool calls. Empty means unknown.
-	Tools poo.ToolsMode `json:"tools,omitempty"`
+	Tools core.ToolsMode `json:"tools,omitempty"`
 	// Reasoning is how the model's reasoning is controlled. Nil means
 	// unknown.
-	Reasoning *poo.ReasoningControl `json:"reasoning,omitempty"`
+	Reasoning *core.ReasoningControl `json:"reasoning,omitempty"`
 	// ReasoningLevels are the reasoning levels the model accepts, lowest
 	// first. Empty means unknown.
 	ReasoningLevels []string `json:"reasoning_levels,omitempty"`
 	// Inputs are the modalities the model reads. Empty means unknown.
-	Inputs []poo.Modality `json:"inputs,omitempty"`
+	Inputs []core.Modality `json:"inputs,omitempty"`
 }
 
 // discovery is what the probes found.
@@ -559,9 +559,9 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 		if len(reasoning) > 0 {
 			// The model takes a level as the effort parameter, and the levels
 			// are the ones the list named.
-			model.Reasoning = &poo.ReasoningControl{
-				Mode:  poo.ReasoningEffort,
-				Param: poo.ReasoningPathEffort,
+			model.Reasoning = &core.ReasoningControl{
+				Mode:  core.ReasoningEffort,
+				Param: core.ReasoningPathEffort,
 			}
 			model.ReasoningLevels = reasoning
 		}
@@ -573,9 +573,9 @@ func (c *Catalog) probeOpenAI(ctx context.Context, client *http.Client, endpoint
 			model.MaxOutput = int(item.MaxCompletionTokens)
 		}
 		if item.Capabilities.Tools.Supported != nil {
-			model.Tools = poo.ToolsNone
+			model.Tools = core.ToolsNone
 			if *item.Capabilities.Tools.Supported {
-				model.Tools = poo.ToolsNative
+				model.Tools = core.ToolsNative
 			}
 		}
 		out[item.ID] = model
@@ -705,7 +705,7 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 				model := Discovered{ModelID: id}
 				model.ContextLimit = contextLength(show.ModelInfo)
 				if hasCapability(show.Capabilities, "tools") {
-					model.Tools = poo.ToolsNative
+					model.Tools = core.ToolsNative
 				}
 				if reasoning := templateReasoning(show.Template); reasoning != nil {
 					model.Reasoning = reasoning
@@ -714,9 +714,9 @@ func (c *Catalog) probeOllama(ctx context.Context, client *http.Client, endpoint
 					// compatible wire controls the thinking with the effort
 					// parameter. Its off word is none: the endpoint does not
 					// read the chat template's enable_thinking switch.
-					model.Reasoning = &poo.ReasoningControl{
-						Mode:  poo.ReasoningEffort,
-						Param: poo.ReasoningPathEffort,
+					model.Reasoning = &core.ReasoningControl{
+						Mode:  core.ReasoningEffort,
+						Param: core.ReasoningPathEffort,
 					}
 					model.ReasoningLevels = []string{"none", "low", "medium", "high"}
 				}
@@ -782,13 +782,13 @@ func contextLength(info map[string]any) int {
 //
 // A template that mentions enable_thinking is switched by the request's
 // chat template arguments.
-func templateReasoning(template string) *poo.ReasoningControl {
+func templateReasoning(template string) *core.ReasoningControl {
 	if !strings.Contains(template, "enable_thinking") {
 		return nil
 	}
-	return &poo.ReasoningControl{
-		Mode:  poo.ReasoningToggle,
-		Param: poo.ReasoningPathToggle,
+	return &core.ReasoningControl{
+		Mode:  core.ReasoningToggle,
+		Param: core.ReasoningPathToggle,
 	}
 }
 
@@ -804,15 +804,15 @@ func hasCapability(capabilities []string, name string) bool {
 
 // discoveredLayer turns a discovered model into the fields of the
 // discovery layer.
-func discoveredLayer(model Discovered, endpointURL string) poo.ModelInfo {
-	info := poo.ModelInfo{
+func discoveredLayer(model Discovered, endpointURL string) core.ModelInfo {
+	info := core.ModelInfo{
 		Endpoint:        endpointURL,
 		ModelID:         model.ModelID,
 		ContextLimit:    model.ContextLimit,
 		InputLimit:      model.InputLimit,
 		MaxOutput:       model.MaxOutput,
 		PrefixCache:     model.PrefixCache,
-		Tools:           poo.ToolCalling{Mode: model.Tools},
+		Tools:           core.ToolCalling{Mode: model.Tools},
 		Inputs:          model.Inputs,
 		ReasoningLevels: model.ReasoningLevels,
 	}
@@ -945,7 +945,7 @@ func isNotFound(err error) bool {
 // another would name a path the endpoint does not serve — and a base
 // that names no version gets /v1 beside it.
 func openAIBase(baseURL string) string {
-	root, version := poo.SplitEndpointBase(baseURL)
+	root, version := core.SplitEndpointBase(baseURL)
 	return root + version
 }
 
@@ -956,7 +956,7 @@ func openAIBase(baseURL string) string {
 // version hangs from, so a versioned base loses the segment and a bare
 // base keeps itself.
 func serverRoot(baseURL string) string {
-	root, _ := poo.SplitEndpointBase(baseURL)
+	root, _ := core.SplitEndpointBase(baseURL)
 	return root
 }
 

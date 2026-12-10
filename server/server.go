@@ -18,15 +18,15 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/hook"
-	"github.com/sdougbrown/poo/perm"
-	"github.com/sdougbrown/poo/profile"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/ext/skill"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/hook"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/session"
-	"github.com/sdougbrown/poo/skill"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -64,7 +64,7 @@ type Options struct {
 	// Profiles are the profiles the binary links.
 	Profiles []profile.Profile
 	// Build names the binary that serves.
-	Build poo.BuildInfo
+	Build core.BuildInfo
 	// SessionTools changes every runtime the server builds, before a
 	// session is created from it.
 	//
@@ -142,7 +142,7 @@ func New(opts Options) (*Server, error) {
 // The index reads the effective settings — the post-override view the
 // settings/get reports. The overrides never touch models today; if one
 // ever renames a model, this index and the catalog must move together.
-func qualifiedModelNames(settings *config.Settings, catalogModels map[string]poo.ModelInfo) (map[string]string, error) {
+func qualifiedModelNames(settings *config.Settings, catalogModels map[string]core.ModelInfo) (map[string]string, error) {
 	qualified := map[string]string{}
 	keys := make([]string, 0, len(settings.Models))
 	for key := range settings.Models {
@@ -246,7 +246,7 @@ func (f *Server) servesModel(name string) bool {
 // its bare key, and the qualified form resolves to it as an alias: the
 // one the endpoint and the model id name. A form two models answer to
 // never reaches here — New refuses the ambiguity.
-func (f *Server) modelFor(name string) (poo.ModelInfo, bool) {
+func (f *Server) modelFor(name string) (core.ModelInfo, bool) {
 	f.modelsMu.RLock()
 	if model, ok := f.runtime.Models[name]; ok {
 		f.modelsMu.RUnlock()
@@ -269,7 +269,7 @@ func (f *Server) modelFor(name string) (poo.ModelInfo, bool) {
 	if model, err := f.runtime.Catalog.Resolve(name); err == nil {
 		return model, true
 	}
-	return poo.ModelInfo{}, false
+	return core.ModelInfo{}, false
 }
 
 // adoptCatalog rebuilds the names the session may switch to from what the catalog
@@ -301,12 +301,12 @@ type runtimeKey struct{ profile, model string }
 // the same profile and model gets the same runtime.
 func (f *Server) runtimeFor(profileName, model string) (*config.Runtime, error) {
 	if profileName != "" && !f.runtime.HasProfile(profileName) {
-		return nil, poo.ErrUnknownProfile
+		return nil, core.ErrUnknownProfile
 	}
 	if model != "" {
 		resolved, ok := f.modelFor(model)
 		if !ok {
-			return nil, poo.ErrUnknownModel
+			return nil, core.ErrUnknownModel
 		}
 		model = resolved.Name
 	}
@@ -435,7 +435,7 @@ func (f *Server) feeds() bool { return f.build.Executors != nil }
 func (f *Server) jobs() bool {
 	for _, profile := range f.Profiles() {
 		for _, tool := range profile.Tools {
-			if tool.Background != string(poo.BackgroundNever) {
+			if tool.Background != string(core.BackgroundNever) {
 				return true
 			}
 		}
@@ -457,7 +457,7 @@ func (f *Server) Roles() protocol.ModelRoles {
 // The session's own chat and decision models come first. A session that
 // has no decision model reports the runtime's, which is the role the
 // settings name.
-func rolesOf(sess *poo.Session, runtime *config.Runtime) protocol.ModelRoles {
+func rolesOf(sess *core.Session, runtime *config.Runtime) protocol.ModelRoles {
 	roles := protocol.ModelRoles{}
 	if sess != nil {
 		if name := sess.ChatModel().RoleName(); name != "" {
@@ -486,7 +486,7 @@ func rolesOf(sess *poo.Session, runtime *config.Runtime) protocol.ModelRoles {
 }
 
 // Create builds a session.
-func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*poo.Session, *wire.Info, error) {
+func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	f.client.set(env.Client)
 	model := ""
 	deciderName := ""
@@ -502,13 +502,13 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	// before the session is so a bad name leaves nothing behind. The
 	// header says which model decides: the one the runtime holds, and
 	// the one the request names, which the runtime does not know.
-	var requestDecider *poo.ModelInfo
-	var deciderModel poo.ModelInfo
+	var requestDecider *core.ModelInfo
+	var deciderModel core.ModelInfo
 	var decider decide.Decider
 	if deciderName != "" {
 		resolved, ok := f.modelFor(deciderName)
 		if !ok {
-			return nil, nil, poo.ErrUnknownModel
+			return nil, nil, core.ErrUnknownModel
 		}
 		deciderModel, decider, err = runtime.DeciderFor(resolved.Name)
 		if err != nil {
@@ -534,18 +534,18 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	// Factory configuration (prompt overrides and decider) runs before
 	// session construction finishes so no producer starts and no baseline
 	// publishes before configuration succeeds.
-	createOpts := []poo.Option{poo.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
+	createOpts := []core.Option{core.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
 	if params.PromptOverrides != nil {
 		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
 		if err != nil {
 			return nil, nil, err
 		}
 		for _, edit := range edits {
-			createOpts = append(createOpts, poo.WithPrompt(edit))
+			createOpts = append(createOpts, core.WithPrompt(edit))
 		}
 	}
 	if deciderName != "" {
-		createOpts = append(createOpts, poo.WithDecider(deciderModel, decider))
+		createOpts = append(createOpts, core.WithDecider(deciderModel, decider))
 	}
 	store, err := runtime.OpenStore(mode, params.SessionDir)
 	if err != nil {
@@ -597,7 +597,7 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 }
 
 // Load opens a recorded session.
-func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.FactoryEnv) (*poo.Session, *wire.Info, error) {
+func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	f.client.set(env.Client)
 	// A process in the ephemeral mode serves no recorded session: its
 	// store is the memory, which holds nothing to read back, so it refuses
@@ -660,20 +660,20 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// The header records the decider the session ran with, which may
 	// override the settings' default. Resolve it before construction so
 	// no producer or auto-resume starts if this build cannot build it.
-	resumeOpts := []poo.Option{poo.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
+	resumeOpts := []core.Option{core.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
 	if role := meta.Roles.Decider; role != nil && role.Name != "" {
 		if runtime.Options.Decider == nil || runtime.Options.DeciderModel.Name != role.Name {
 			deciderModel, decider, err := runtime.DeciderFor(role.Name)
 			if err != nil {
 				_ = store.Close()
-				return nil, nil, &poo.IncompatibleError{
-					Code: poo.CodeSessionIncompatible,
+				return nil, nil, &core.IncompatibleError{
+					Code: core.CodeSessionIncompatible,
 					Message: fmt.Sprintf("poo: the session ran with the %q decider, and this build cannot build one from it",
 						role.Name),
 					Differences: []string{err.Error()},
 				}
 			}
-			resumeOpts = append(resumeOpts, poo.WithDecider(deciderModel, decider))
+			resumeOpts = append(resumeOpts, core.WithDecider(deciderModel, decider))
 		}
 	}
 	recorder := &session.Recording{Store: store}
@@ -699,7 +699,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		InterruptedRuns:  resumed.Restored.Interrupted,
 		Warnings:         resumed.Restored.Warnings,
 		HistoryBeforeSeq: lastSeq + 1,
-		Records:          func() []poo.Record { return recorder.RecordsWith(loaded.Records) },
+		Records:          func() []core.Record { return recorder.RecordsWith(loaded.Records) },
 		Release:          store.Close,
 	}
 	// The client reads the warning with the session it opened: a client
@@ -745,14 +745,14 @@ func (f *Server) runtimeForLoad(meta session.Metadata) (*config.Runtime, error) 
 // talks to once the switch is done. A level the new model does not take is
 // reset by the switch itself, so the result says what the session runs
 // at.
-func (f *Server) Configure(ctx context.Context, sess *poo.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
+func (f *Server) Configure(ctx context.Context, sess *core.Session, params protocol.ConfigureParams) (protocol.ConfigureResult, error) {
 	runtime, err := f.runtimeFor("", "")
 	if err != nil {
 		return protocol.ConfigureResult{}, err
 	}
 	roles := rolesOf(sess, runtime)
 	var (
-		cfg     poo.Configuration
+		cfg     core.Configuration
 		prepErr error
 		hasWork bool
 	)
@@ -769,22 +769,22 @@ func (f *Server) Configure(ctx context.Context, sess *poo.Session, params protoc
 	if params.Models != nil && params.Models.Chat != "" {
 		model, ok := f.modelFor(params.Models.Chat)
 		if !ok {
-			prepErr = poo.ErrUnknownModel
+			prepErr = core.ErrUnknownModel
 		} else if transport, err := runtime.Transport(model); err != nil {
 			prepErr = err
 		} else {
-			cfg.Chat = &poo.ModelConfiguration{Info: model, Transport: transport}
+			cfg.Chat = &core.ModelConfiguration{Info: model, Transport: transport}
 			hasWork = true
 		}
 	}
 	if prepErr == nil && params.Models != nil && params.Models.Decider != "" {
 		resolved, ok := f.modelFor(params.Models.Decider)
 		if !ok {
-			prepErr = poo.ErrUnknownModel
+			prepErr = core.ErrUnknownModel
 		} else if model, decider, err := runtime.DeciderFor(resolved.Name); err != nil {
 			prepErr = err
 		} else {
-			cfg.Decider = &poo.DeciderConfiguration{Info: model, Decider: decider}
+			cfg.Decider = &core.DeciderConfiguration{Info: model, Decider: decider}
 			roles.Decider = model.Name
 			hasWork = true
 		}
@@ -918,7 +918,7 @@ func promptOverrides(overrides *protocol.PromptOverrides) config.PromptOverrides
 }
 
 // toolInfos converts the core's tool descriptions into the wire's.
-func toolInfos(tools []poo.ToolInfo) []protocol.ToolInfo {
+func toolInfos(tools []core.ToolInfo) []protocol.ToolInfo {
 	out := make([]protocol.ToolInfo, 0, len(tools))
 	for _, tool := range tools {
 		out = append(out, protocol.ToolInfo{
@@ -941,7 +941,7 @@ func skillInfos(set *skill.Set) []protocol.SkillInfo {
 }
 
 // opNames returns the names of a model's operations.
-func opNames(ops []poo.Op) []string {
+func opNames(ops []core.Op) []string {
 	if len(ops) == 0 {
 		return nil
 	}
@@ -953,7 +953,7 @@ func opNames(ops []poo.Op) []string {
 }
 
 // modalityNames returns the names of a model's modalities.
-func modalityNames(inputs []poo.Modality) []string {
+func modalityNames(inputs []core.Modality) []string {
 	if len(inputs) == 0 {
 		return nil
 	}

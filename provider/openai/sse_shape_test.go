@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -26,7 +26,7 @@ func TestEventsSeparatedByOneNewlineAreRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -36,13 +36,13 @@ func TestEventsSeparatedByOneNewlineAreRead(t *testing.T) {
 	if got := textOf(events); got != "onetwo" {
 		t.Errorf("the text is %q, want onetwo", got)
 	}
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range events {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
 		}
 	}
-	if finish != poo.FinishStop {
+	if finish != core.FinishStop {
 		t.Errorf("the finish reason is %q, want stop", finish)
 	}
 }
@@ -57,7 +57,7 @@ func TestAnEventSplitOverTwoDataLinesIsStillJoined(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestEventsSeparatedByABlankLineAreRead(t *testing.T) {
 	srv := newSSEServer(t, body)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestTheEventsArriveInOrder(t *testing.T) {
 			srv := newSSEServer(t, body)
 			tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -155,7 +155,7 @@ func TestAnEventBeforeABrokenConnectionIsKept(t *testing.T) {
 	defer srv.Close()
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}

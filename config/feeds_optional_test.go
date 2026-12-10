@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -50,7 +50,7 @@ func optionalRunManifest(t *testing.T, name, script, description string, env map
 // subscribeFeedTurn is one scripted turn that subscribes to a feed.
 func subscribeFeedTurn(name, url string) pootest.Turn {
 	args, _ := json.Marshal(map[string]any{"feed": name, "scope": map[string]string{"url": url}})
-	return pootest.Turn{Calls: []pootest.Call{{Name: poo.SubscribeFeedToolName, Arguments: args, ID: "c1"}}}
+	return pootest.Turn{Calls: []pootest.Call{{Name: core.SubscribeFeedToolName, Arguments: args, ID: "c1"}}}
 }
 
 // TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes covers the
@@ -71,7 +71,7 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 
 	// The build hands the core the feed's schema and the scope reference,
 	// and the profile offers the tool that starts one.
-	var feed *poo.FeedSpec
+	var feed *core.FeedSpec
 	for i := range runtime.Options.Feeds {
 		if runtime.Options.Feeds[i].Name == "git-feedback" {
 			feed = &runtime.Options.Feeds[i]
@@ -83,10 +83,10 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 	if scope := feed.Scope; len(scope) != 1 || scope[0].Name != "url" || scope[0].Pattern != "^https://.*$" {
 		t.Errorf("the feed's scope is %+v, want one url field", scope)
 	}
-	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool {
-		return tool.Name == poo.SubscribeFeedToolName && tool.Class == poo.ClassReadOnly
+	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool {
+		return tool.Name == core.SubscribeFeedToolName && tool.Class == core.ClassReadOnly
 	}) {
-		t.Errorf("the profile does not offer %s: %+v", poo.SubscribeFeedToolName, runtime.Profile.Tools)
+		t.Errorf("the profile does not offer %s: %+v", core.SubscribeFeedToolName, runtime.Profile.Tools)
 	}
 
 	transport := pootest.NewTransport(
@@ -95,15 +95,15 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 		pootest.Turn{Text: "the answer"},
 	)
 	runtime.Options.Transport = transport
-	sess, err := runtime.CreateSession(context.Background(), runtime.Store, &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	sess, err := runtime.CreateSession(context.Background(), runtime.Store, &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-04T12:00:00Z",
 			WorkingDir: t.TempDir(),
 
 			Profile: "code",
-			Tools:   runtime.Profile.Tools, Model: poo.SessionModel{ModelID: "test-model"},
+			Tools:   runtime.Profile.Tools, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	})
 	if err != nil {
@@ -122,10 +122,10 @@ func TestAnOptionalFeedResolvesItsScopeWhenTheModelSubscribes(t *testing.T) {
 	waitUntil(t, "the feed's input carrying the subscribed value", func() bool {
 		for _, request := range transport.Requests() {
 			for _, message := range request.Messages {
-				if !poo.IsFeedOrigin(message.Origin) || !strings.Contains(message.Text(), url+" and  and []") {
+				if !core.IsFeedOrigin(message.Origin) || !strings.Contains(message.Text(), url+" and  and []") {
 					continue
 				}
-				if name, ok := poo.FeedName(message.Origin); ok && name == "git-feedback" {
+				if name, ok := core.FeedName(message.Origin); ok && name == "git-feedback" {
 					return true
 				}
 			}
@@ -145,21 +145,21 @@ func TestTheTimerOffersSubscribeFeedWithoutAManifestFeed(t *testing.T) {
 	}
 	runtime := build(t, settings, config.Overrides{})
 	defer runtime.Store.Close()
-	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool {
-		return tool.Name == poo.SubscribeFeedToolName
+	if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool {
+		return tool.Name == core.SubscribeFeedToolName
 	}) {
-		t.Errorf("the profile offers no %s for the timer feed: %+v", poo.SubscribeFeedToolName, runtime.Profile.Tools)
+		t.Errorf("the profile offers no %s for the timer feed: %+v", core.SubscribeFeedToolName, runtime.Profile.Tools)
 	}
 	// The job tools are still offered: the feed is listed and stopped
 	// through them.
 	for _, name := range []string{"jobs", "cancel_job"} {
-		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool poo.ToolInfo) bool { return tool.Name == name }) {
+		if !slices.ContainsFunc(runtime.Profile.Tools, func(tool core.ToolInfo) bool { return tool.Name == name }) {
 			t.Errorf("the profile does not offer %q for a feed", name)
 		}
 	}
 	// The manifest's own on_idle still reaches the core: only an optional
 	// feed's absent policy means hold.
-	if got := runtime.Options.Feeds[0].OnIdle; got != poo.OnIdleWake {
+	if got := runtime.Options.Feeds[0].OnIdle; got != core.OnIdleWake {
 		t.Errorf("the feed's idle policy is %q, want the manifest's wake", got)
 	}
 }
@@ -172,10 +172,10 @@ func TestAnOptionalFeedKeepsTheManifestsOnIdle(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		onIdle string
-		want   poo.OnIdle
+		want   core.OnIdle
 	}{
 		{name: "the manifest names none", onIdle: "", want: ""},
-		{name: "the manifest asks for a wake", onIdle: `"on_idle": "wake",`, want: poo.OnIdleWake},
+		{name: "the manifest asks for a wake", onIdle: `"on_idle": "wake",`, want: core.OnIdleWake},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "feeds.json")

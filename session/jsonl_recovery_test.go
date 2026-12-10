@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -62,7 +62,7 @@ func TestAnInterruptedRunIsMarkedInterrupted(t *testing.T) {
 		toolCall("r1", 1, "r1", "bash"),
 		toolCall("r1", 1, "r2", "bash"),
 		toolCall("r1", 1, "r3", "read"),
-		toolResult("r1", 1, "r1", "bash", poo.OutcomeOK),
+		toolResult("r1", 1, "r1", "bash", core.OutcomeOK),
 		permissionAsked("r1", "ask1", "bash"),
 	)
 
@@ -88,9 +88,9 @@ func TestAnInterruptedRunIsMarkedInterrupted(t *testing.T) {
 
 	// The two calls without a result are interrupted, and the one with
 	// a result is left alone.
-	interrupted := map[string]*poo.ToolResultRecord{}
+	interrupted := map[string]*core.ToolResultRecord{}
 	for _, rec := range recs {
-		if r, ok := rec.(*poo.ToolResultRecord); ok && r.Outcome == poo.OutcomeInterrupted {
+		if r, ok := rec.(*core.ToolResultRecord); ok && r.Outcome == core.OutcomeInterrupted {
 			interrupted[r.Handle] = r
 		}
 	}
@@ -103,7 +103,7 @@ func TestAnInterruptedRunIsMarkedInterrupted(t *testing.T) {
 			t.Errorf("the call %s has no interrupted result", handle)
 			continue
 		}
-		if want := poo.HandleLine(handle, result.Tool) + "\n" + InterruptedCallText; result.Text != want {
+		if want := core.HandleLine(handle, result.Tool) + "\n" + InterruptedCallText; result.Text != want {
 			t.Errorf("the call %s's text is %q, want %q", handle, result.Text, want)
 		}
 	}
@@ -112,27 +112,27 @@ func TestAnInterruptedRunIsMarkedInterrupted(t *testing.T) {
 	}
 
 	// The ask is denied, and the answer says it was interrupted.
-	answered, ok := recs[len(recs)-2].(*poo.PermissionAnsweredRecord)
+	answered, ok := recs[len(recs)-2].(*core.PermissionAnsweredRecord)
 	if !ok {
 		t.Fatalf("the record before the settle is %T, want a permission answer", recs[len(recs)-2])
 	}
 	if answered.Decision != "deny" {
 		t.Errorf("the decision is %q, want deny", answered.Decision)
 	}
-	if answered.Provenance != poo.ProvenanceInterrupted {
-		t.Errorf("the provenance is %q, want %q", answered.Provenance, poo.ProvenanceInterrupted)
+	if answered.Provenance != core.ProvenanceInterrupted {
+		t.Errorf("the provenance is %q, want %q", answered.Provenance, core.ProvenanceInterrupted)
 	}
 	if answered.AskID != "ask1" {
 		t.Errorf("the answer is for %q, want ask1", answered.AskID)
 	}
 
 	// The settle record is last.
-	settled, ok := recs[len(recs)-1].(*poo.RunSettledRecord)
+	settled, ok := recs[len(recs)-1].(*core.RunSettledRecord)
 	if !ok {
 		t.Fatalf("the last record is %T, want a settle record", recs[len(recs)-1])
 	}
-	if settled.Reason != poo.ReasonInterrupted {
-		t.Errorf("the settle reason is %q, want %q", settled.Reason, poo.ReasonInterrupted)
+	if settled.Reason != core.ReasonInterrupted {
+		t.Errorf("the settle reason is %q, want %q", settled.Reason, core.ReasonInterrupted)
 	}
 	if settled.RunID != "r1" {
 		t.Errorf("the settle record is for %q, want r1", settled.RunID)
@@ -180,13 +180,13 @@ func TestARecoveryThatFailsPartwayIsFinishedByTheNextLoad(t *testing.T) {
 	settles := 0
 	for _, rec := range recs {
 		switch r := rec.(type) {
-		case *poo.ToolResultRecord:
-			if r.Outcome == poo.OutcomeInterrupted {
+		case *core.ToolResultRecord:
+			if r.Outcome == core.OutcomeInterrupted {
 				results++
 			}
-		case *poo.PermissionAnsweredRecord:
+		case *core.PermissionAnsweredRecord:
 			answers++
-		case *poo.RunSettledRecord:
+		case *core.RunSettledRecord:
 			settles++
 		}
 	}
@@ -200,7 +200,7 @@ func TestARecoveryThatFailsPartwayIsFinishedByTheNextLoad(t *testing.T) {
 		t.Errorf("the session holds %d settle records, want 1", settles)
 	}
 	// The settle record is still last.
-	if _, ok := recs[len(recs)-1].(*poo.RunSettledRecord); !ok {
+	if _, ok := recs[len(recs)-1].(*core.RunSettledRecord); !ok {
 		t.Errorf("the last record is %T, want a settle record", recs[len(recs)-1])
 	}
 }
@@ -216,7 +216,7 @@ func TestRepeatedLoadsAddNothing(t *testing.T) {
 		runStarted("r1"),
 		toolCall("r1", 1, "r1", "bash"),
 		jobStarted("j1", "r1", "bash", "r1"),
-		inputQueued("in1", poo.Steer),
+		inputQueued("in1", core.Steer),
 	)
 
 	first, err := store.Load(ctx, "s1")
@@ -269,7 +269,7 @@ func TestTheSessionIsUsableAfterARecovery(t *testing.T) {
 	}
 	found := false
 	for _, rec := range loaded.Records {
-		if started, ok := rec.(*poo.RunStartedRecord); ok && started.RunID == "r2" {
+		if started, ok := rec.(*core.RunStartedRecord); ok && started.RunID == "r2" {
 			found = true
 		}
 	}
@@ -295,12 +295,12 @@ func TestAnUnfinishedJobIsEndedAndQueued(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the session: %v", err)
 	}
-	ended, ok := loaded.Records[len(loaded.Records)-1].(*poo.JobEndedRecord)
+	ended, ok := loaded.Records[len(loaded.Records)-1].(*core.JobEndedRecord)
 	if !ok {
 		t.Fatalf("the last record is %T, want a job's end", loaded.Records[len(loaded.Records)-1])
 	}
-	if ended.Outcome != poo.OutcomeInterrupted {
-		t.Errorf("the job's outcome is %q, want %q", ended.Outcome, poo.OutcomeInterrupted)
+	if ended.Outcome != core.OutcomeInterrupted {
+		t.Errorf("the job's outcome is %q, want %q", ended.Outcome, core.OutcomeInterrupted)
 	}
 	if ended.Text != InterruptedJobText {
 		t.Errorf("the job's text is %q, want %q", ended.Text, InterruptedJobText)
@@ -311,8 +311,8 @@ func TestAnUnfinishedJobIsEndedAndQueued(t *testing.T) {
 	if loaded.Jobs[0].JobID != "j1" {
 		t.Errorf("the queued result is for %q, want j1", loaded.Jobs[0].JobID)
 	}
-	if loaded.Jobs[0].Outcome != poo.OutcomeInterrupted {
-		t.Errorf("the queued result's outcome is %q, want %q", loaded.Jobs[0].Outcome, poo.OutcomeInterrupted)
+	if loaded.Jobs[0].Outcome != core.OutcomeInterrupted {
+		t.Errorf("the queued result's outcome is %q, want %q", loaded.Jobs[0].Outcome, core.OutcomeInterrupted)
 	}
 }
 
@@ -343,8 +343,8 @@ func TestAJobThatEndedIsQueuedAgain(t *testing.T) {
 	if queued.Text != "the job's result" {
 		t.Errorf("the queued result's text is %q, want the recorded text", queued.Text)
 	}
-	if queued.Outcome != poo.OutcomeOK {
-		t.Errorf("the queued result's outcome is %q, want %q", queued.Outcome, poo.OutcomeOK)
+	if queued.Outcome != core.OutcomeOK {
+		t.Errorf("the queued result's outcome is %q, want %q", queued.Outcome, core.OutcomeOK)
 	}
 }
 
@@ -374,7 +374,7 @@ func TestAHeldImageOfAnEarlierLogIsStillAnAttachment(t *testing.T) {
 	if len(attachments) != 1 {
 		t.Fatalf("the held result carries %d attachments, want the recorded picture", len(attachments))
 	}
-	if attachments[0].Modality != poo.ModalityImage || attachments[0].MediaType != "image/png" {
+	if attachments[0].Modality != core.ModalityImage || attachments[0].MediaType != "image/png" {
 		t.Errorf("the attachment is %+v, want an image/png", attachments[0])
 	}
 	if string(attachments[0].Data) != "\x01\x02\x03" {
@@ -393,7 +393,7 @@ func TestADeliveredJobIsNotQueuedAgain(t *testing.T) {
 		runStarted("r1"),
 		jobStarted("j1", "r1", "bash", "r1"),
 		jobEnded("j1", "r1", "bash", "r1", "s1-ji1", "the job's result"),
-		inputDelivered("s1-ji1", poo.InputModeJob),
+		inputDelivered("s1-ji1", core.InputModeJob),
 	)
 
 	loaded, err := store.Load(ctx, "s1")
@@ -415,11 +415,11 @@ func TestAJobOfAnOldRunIsStillRecovered(t *testing.T) {
 		createdRecord("s1"),
 		runStarted("r1"),
 		jobStarted("j1", "r1", "bash", "r1"),
-		&poo.RunSettledRecord{
-			RecordMeta: poo.NewRecordMeta("run.settled"),
+		&core.RunSettledRecord{
+			RecordMeta: core.NewRecordMeta("run.settled"),
 			RunID:      "r1",
-			Reason:     poo.ReasonEndTurn,
-			Detail:     poo.SettleDetail{Source: "model"},
+			Reason:     core.ReasonEndTurn,
+			Detail:     core.SettleDetail{Source: "model"},
 			SettledAt:  "2026-10-20T00:00:02Z",
 		},
 	)
@@ -428,7 +428,7 @@ func TestAJobOfAnOldRunIsStillRecovered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the session: %v", err)
 	}
-	ended, ok := loaded.Records[len(loaded.Records)-1].(*poo.JobEndedRecord)
+	ended, ok := loaded.Records[len(loaded.Records)-1].(*core.JobEndedRecord)
 	if !ok {
 		t.Fatalf("the last record is %T, want a job's end", loaded.Records[len(loaded.Records)-1])
 	}
@@ -450,22 +450,22 @@ func TestAQueuedInputWithNoFateIsDropped(t *testing.T) {
 	writeSession(t, dir, "s1",
 		createdRecord("s1"),
 		runStarted("r1"),
-		inputQueued("in1", poo.Steer),
+		inputQueued("in1", core.Steer),
 	)
 
 	loaded, err := store.Load(ctx, "s1")
 	if err != nil {
 		t.Fatalf("loading the session: %v", err)
 	}
-	dropped, ok := loaded.Records[len(loaded.Records)-1].(*poo.InputDroppedRecord)
+	dropped, ok := loaded.Records[len(loaded.Records)-1].(*core.InputDroppedRecord)
 	if !ok {
 		t.Fatalf("the last record is %T, want a dropped input", loaded.Records[len(loaded.Records)-1])
 	}
 	if dropped.InputID != "in1" {
 		t.Errorf("the dropped input is %q, want in1", dropped.InputID)
 	}
-	if dropped.Reason != poo.ReasonInterrupted {
-		t.Errorf("the reason is %q, want %q", dropped.Reason, poo.ReasonInterrupted)
+	if dropped.Reason != core.ReasonInterrupted {
+		t.Errorf("the reason is %q, want %q", dropped.Reason, core.ReasonInterrupted)
 	}
 }
 
@@ -478,11 +478,11 @@ func TestAQueuedFeedInputIsNeverDropped(t *testing.T) {
 
 	writeSession(t, dir, "s1",
 		createdRecord("s1"),
-		&poo.InputQueuedRecord{
-			RecordMeta: poo.NewRecordMetaFrom("input.queued", poo.FeedOrigin("inbox")),
+		&core.InputQueuedRecord{
+			RecordMeta: core.NewRecordMetaFrom("input.queued", core.FeedOrigin("inbox")),
 			SessionID:  "s1",
 			InputID:    "s1-ji1",
-			Mode:       poo.InputModeFeed,
+			Mode:       core.InputModeFeed,
 			Text:       "[feed inbox: hello]",
 			QueuedAt:   "2026-10-20T00:00:00Z",
 		},
@@ -513,7 +513,7 @@ func TestThePendingOperationsAreReported(t *testing.T) {
 		runStarted("r1"),
 		toolCall("r1", 1, "r1", "bash"),
 		jobStarted("j1", "r1", "bash", "r1"),
-		inputQueued("in1", poo.Steer),
+		inputQueued("in1", core.Steer),
 	)
 
 	pending, err := store.Pending(ctx, "s1")
@@ -572,9 +572,9 @@ func TestANestedCallWithoutAResultIsRecovered(t *testing.T) {
 	dir, store := newTestStore(t)
 	ctx := context.Background()
 
-	nested := func(handle, callID string) *poo.ToolCallRecord {
+	nested := func(handle, callID string) *core.ToolCallRecord {
 		rec := toolCallWithID("r1", 1, handle, "read", callID)
-		rec.Mode = poo.CallModeNested
+		rec.Mode = core.CallModeNested
 		rec.Parent = "r2"
 		return rec
 	}
@@ -591,13 +591,13 @@ func TestANestedCallWithoutAResultIsRecovered(t *testing.T) {
 		t.Fatalf("loading the session: %v", err)
 	}
 
-	results := map[string]*poo.ToolResultRecord{}
+	results := map[string]*core.ToolResultRecord{}
 	messages := 0
 	for _, rec := range loaded.Records {
 		switch r := rec.(type) {
-		case *poo.ToolResultRecord:
+		case *core.ToolResultRecord:
 			results[r.Handle] = r
-		case *poo.MessageRecord:
+		case *core.MessageRecord:
 			messages++
 		}
 	}
@@ -606,7 +606,7 @@ func TestANestedCallWithoutAResultIsRecovered(t *testing.T) {
 		if result == nil {
 			t.Fatalf("the nested call %s has no recovered result", handle)
 		}
-		if result.Outcome != poo.OutcomeInterrupted {
+		if result.Outcome != core.OutcomeInterrupted {
 			t.Errorf("the recovered outcome of %s is %q, want interrupted", handle, result.Outcome)
 		}
 	}
@@ -629,15 +629,15 @@ func TestANestedCallWithoutAResultIsRecovered(t *testing.T) {
 func TestAPartialBatchPairsEachSurvivingCallWithItsOwnID(t *testing.T) {
 	dir, store := newTestStore(t)
 	_ = dir
-	msg := &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+	msg := &core.MessageRecord{
+		RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
 		RunID:      "r1",
 		Turn:       1,
-		Role:       poo.RoleAssistant,
-		Content: []poo.ContentBlock{
-			{Kind: poo.ContentToolCall, ToolCallID: "id1", Name: "blocker", Arguments: json.RawMessage(`{}`)},
-			{Kind: poo.ContentToolCall, ToolCallID: "id2", Name: "blocker", Arguments: json.RawMessage(`{}`)},
-			{Kind: poo.ContentToolCall, ToolCallID: "id3", Name: "blocker", Arguments: json.RawMessage(`{}`)},
+		Role:       core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentToolCall, ToolCallID: "id1", Name: "blocker", Arguments: json.RawMessage(`{}`)},
+			{Kind: core.ContentToolCall, ToolCallID: "id2", Name: "blocker", Arguments: json.RawMessage(`{}`)},
+			{Kind: core.ContentToolCall, ToolCallID: "id3", Name: "blocker", Arguments: json.RawMessage(`{}`)},
 		},
 	}
 	writeSession(t, dir, "s1",
@@ -654,7 +654,7 @@ func TestAPartialBatchPairsEachSurvivingCallWithItsOwnID(t *testing.T) {
 	// model made: its id is id2, not the first call's.
 	answered := map[string]bool{}
 	for _, rec := range loaded.Records {
-		r, ok := rec.(*poo.ToolResultRecord)
+		r, ok := rec.(*core.ToolResultRecord)
 		if !ok || r.Handle != "r2" {
 			continue
 		}
@@ -663,12 +663,12 @@ func TestAPartialBatchPairsEachSurvivingCallWithItsOwnID(t *testing.T) {
 		}
 	}
 	for _, rec := range loaded.Records {
-		m, ok := rec.(*poo.MessageRecord)
+		m, ok := rec.(*core.MessageRecord)
 		if !ok {
 			continue
 		}
 		for _, b := range m.Content {
-			if b.Kind == poo.ContentToolResult {
+			if b.Kind == core.ContentToolResult {
 				answered[b.ToolCallID] = true
 			}
 		}
@@ -686,54 +686,54 @@ func TestAPartialBatchPairsEachSurvivingCallWithItsOwnID(t *testing.T) {
 type echoTool struct{}
 
 // Spec describes the tool.
-func (echoTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (echoTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "echo",
 		Description: "the crash sweep's echo",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"additionalProperties":false}`),
-		Class:       poo.ClassReadOnly,
+		Class:       core.ClassReadOnly,
 	}
 }
 
 // Prepare accepts the call.
-func (echoTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (echoTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return blockingArgs{}, nil
 }
 
 // Call answers at once.
-func (echoTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: "echoed"}, nil
+func (echoTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "echoed"}, nil
 }
 
 // denyPolicy denies the echo call whose arguments say the word.
 type denyPolicy struct{}
 
 // BeforeTool denies one call and allows the rest.
-func (denyPolicy) BeforeTool(_ poo.HookContext, info poo.ToolCallInfo) (poo.ToolDecision, error) {
+func (denyPolicy) BeforeTool(_ core.HookContext, info core.ToolCallInfo) (core.ToolDecision, error) {
 	if info.Spec.Name == "echo" && strings.Contains(string(info.Arguments), "deny") {
-		return poo.Deny("the crash sweep denies this call"), nil
+		return core.Deny("the crash sweep denies this call"), nil
 	}
-	return poo.Allow(), nil
+	return core.Allow(), nil
 }
 
 // crashSession returns the tools and header a crash sweep session is
 // built with.
-func crashSession(t *testing.T) (poo.Tool, poo.Tool, *poo.SessionCreatedRecord) {
+func crashSession(t *testing.T) (core.Tool, core.Tool, *core.SessionCreatedRecord) {
 	t.Helper()
 	echo := echoTool{}
-	job := pootest.NewJobTool("job", poo.BackgroundAlways)
+	job := pootest.NewJobTool("job", core.BackgroundAlways)
 	job.SetResult("the job's output")
 	model := testModel()
-	header := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	header := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:    "s1",
 			Mode:         string(ModeLogged),
 			CreatedAt:    "2026-10-20T00:00:00Z",
 			WorkingDir:   "/tmp",
 			Profile:      testProfile,
-			Roles:        poo.ModelRoles{Chat: &model},
-			Tools:        []poo.ToolInfo{testToolInfo(echo), testToolInfo(job)},
-			SettingsHash: testSettingsHash, Build: poo.BuildInfo{Name: "poo", Version: "test"}, Model: poo.SessionModel{ModelID: model.ModelID, Endpoint: model.Endpoint},
+			Roles:        core.ModelRoles{Chat: &model},
+			Tools:        []core.ToolInfo{testToolInfo(echo), testToolInfo(job)},
+			SettingsHash: testSettingsHash, Build: core.BuildInfo{Name: "poo", Version: "test"}, Model: core.SessionModel{ModelID: model.ModelID, Endpoint: model.Endpoint},
 			ContextLimit: model.ContextLimit,
 			ToolsMode:    "native"},
 	}
@@ -742,20 +742,20 @@ func crashSession(t *testing.T) (poo.Tool, poo.Tool, *poo.SessionCreatedRecord) 
 
 // crashOptions returns the options a restore of the crash sweep's
 // session takes.
-func crashOptions(echo, job poo.Tool, transport poo.ChatTransport) poo.Options {
+func crashOptions(echo, job core.Tool, transport core.ChatTransport) core.Options {
 	model := testModel()
-	return poo.Options{
+	return core.Options{
 		Transport:    transport,
-		Tools:        map[string]poo.Tool{"echo": echo, "job": job},
+		Tools:        map[string]core.Tool{"echo": echo, "job": job},
 		ToolOrder:    []string{"echo", "job"},
 		SessionID:    "s1",
 		Model:        model,
-		Models:       map[string]poo.ModelInfo{model.Name: model},
-		Profiles:     []poo.Profile{{Name: testProfile, Tools: []poo.ToolInfo{testToolInfo(echo), testToolInfo(job)}}},
+		Models:       map[string]core.ModelInfo{model.Name: model},
+		Profiles:     []core.Profile{{Name: testProfile, Tools: []core.ToolInfo{testToolInfo(echo), testToolInfo(job)}}},
 		SettingsHash: testSettingsHash,
-		Build:        poo.BuildInfo{Name: "poo", Version: "test"},
+		Build:        core.BuildInfo{Name: "poo", Version: "test"},
 		SystemPrompt: "the prompt",
-		Jobs:         poo.JobOptions{OnIdle: poo.OnIdleHold},
+		Jobs:         core.JobOptions{OnIdle: core.OnIdleHold},
 	}
 }
 
@@ -788,20 +788,20 @@ func crashLog(t *testing.T) [][]byte {
 		pootest.Turn{Text: "done", Finish: "stop"},
 	)
 	model := testModel()
-	sess, err := poo.New(poo.Options{
+	sess, err := core.New(core.Options{
 		Transport:    transport,
-		Tools:        map[string]poo.Tool{"echo": echo, "job": jobTool},
+		Tools:        map[string]core.Tool{"echo": echo, "job": jobTool},
 		ToolOrder:    []string{"echo", "job"},
 		SessionID:    "s1",
 		Model:        model,
-		Models:       map[string]poo.ModelInfo{model.Name: model},
-		Profiles:     []poo.Profile{{Name: testProfile, Tools: []poo.ToolInfo{testToolInfo(echo), testToolInfo(jobTool)}}},
+		Models:       map[string]core.ModelInfo{model.Name: model},
+		Profiles:     []core.Profile{{Name: testProfile, Tools: []core.ToolInfo{testToolInfo(echo), testToolInfo(jobTool)}}},
 		SettingsHash: testSettingsHash,
-		Build:        poo.BuildInfo{Name: "poo", Version: "test"},
+		Build:        core.BuildInfo{Name: "poo", Version: "test"},
 		SystemPrompt: "the prompt",
 		Sink:         store,
 		Policy:       denyPolicy{},
-		Jobs:         poo.JobOptions{OnIdle: poo.OnIdleHold},
+		Jobs:         core.JobOptions{OnIdle: core.OnIdleHold},
 	})
 	if err != nil {
 		t.Fatalf("building the session: %v", err)
@@ -830,10 +830,10 @@ func crashLog(t *testing.T) [][]byte {
 	if err != nil {
 		t.Fatalf("opening the log: %v", err)
 	}
-	for _, rec := range []poo.Record{
+	for _, rec := range []core.Record{
 		runStarted("r2"),
-		&poo.PermissionAskedRecord{
-			RecordMeta: poo.NewRecordMeta("permission.asked"),
+		&core.PermissionAskedRecord{
+			RecordMeta: core.NewRecordMeta("permission.asked"),
 			RunID:      "r2",
 			AskID:      "a1",
 			Tool:       "echo",
@@ -870,25 +870,25 @@ func crashLog(t *testing.T) [][]byte {
 			t.Fatalf("decoding the log: %v", err)
 		}
 		switch r := rec.(type) {
-		case *poo.ToolCallRecord:
+		case *core.ToolCallRecord:
 			calls++
-		case *poo.ToolResultRecord:
-			if r.Outcome == poo.OutcomeDenied {
+		case *core.ToolResultRecord:
+			if r.Outcome == core.OutcomeDenied {
 				denied = true
 			}
-		case *poo.MessageRecord:
+		case *core.MessageRecord:
 			callsInMessage := 0
 			for _, block := range r.Content {
-				if block.Kind == poo.ContentToolCall {
+				if block.Kind == core.ContentToolCall {
 					callsInMessage++
 				}
 			}
 			if callsInMessage > batch {
 				batch = callsInMessage
 			}
-		case *poo.JobStartedRecord:
+		case *core.JobStartedRecord:
 			jobs++
-		case *poo.PermissionAskedRecord:
+		case *core.PermissionAskedRecord:
 			ask = true
 		}
 	}
@@ -912,19 +912,19 @@ func crashLog(t *testing.T) [][]byte {
 
 // unanswered returns the first call id an assistant message carries
 // with no result message, or the empty string when every call is paired.
-func unanswered(recs []poo.Record) string {
+func unanswered(recs []core.Record) string {
 	var calls []string
 	results := map[string]bool{}
 	for _, rec := range recs {
-		m, ok := rec.(*poo.MessageRecord)
+		m, ok := rec.(*core.MessageRecord)
 		if !ok {
 			continue
 		}
 		for _, block := range m.Content {
 			switch block.Kind {
-			case poo.ContentToolCall:
+			case core.ContentToolCall:
 				calls = append(calls, block.ToolCallID)
-			case poo.ContentToolResult:
+			case core.ContentToolResult:
 				results[block.ToolCallID] = true
 			}
 		}
@@ -1009,7 +1009,7 @@ func checkBoundary(t *testing.T, dir string) {
 		pootest.Turn{Text: "two", Finish: "stop"},
 		pootest.Turn{Text: "three", Finish: "stop"},
 	)
-	sess, _, err := poo.Restore(crashOptions(echo, jobTool, transport), again.Records)
+	sess, _, err := core.Restore(crashOptions(echo, jobTool, transport), again.Records)
 	if err != nil {
 		t.Fatalf("restoring the session: %v", err)
 	}
@@ -1030,9 +1030,9 @@ func checkBoundary(t *testing.T, dir string) {
 		for _, msg := range req.Messages {
 			for _, block := range msg.Content {
 				switch block.Kind {
-				case poo.ContentToolCall:
+				case core.ContentToolCall:
 					calls[block.ToolCallID] = true
-				case poo.ContentToolResult:
+				case core.ContentToolResult:
 					results[block.ToolCallID] = true
 				}
 			}
@@ -1055,9 +1055,9 @@ type backgroundTool struct {
 
 // Spec describes the tool, with the background mode that makes every
 // call a job.
-func (t *backgroundTool) Spec() poo.ToolSpec {
+func (t *backgroundTool) Spec() core.ToolSpec {
 	spec := t.blockingTool.Spec()
-	spec.Background = poo.BackgroundAlways
+	spec.Background = core.BackgroundAlways
 	return spec
 }
 
@@ -1072,7 +1072,7 @@ func TestARestoredSessionContinuesTheJobIDs(t *testing.T) {
 		runStarted("r1"),
 		jobStarted("j1", "r1", tool.Spec().Name, "r1"),
 		jobEnded("j1", "r1", tool.Spec().Name, "r1", "s1-ji1", "the job's result"),
-		inputDelivered("s1-ji1", poo.InputModeJob),
+		inputDelivered("s1-ji1", core.InputModeJob),
 	)
 	// A second process would hold the store; Resume re-opens it here.
 	if err := store.Close(); err != nil {
@@ -1100,7 +1100,7 @@ func TestARestoredSessionContinuesTheJobIDs(t *testing.T) {
 	for time.Now().Before(deadline) {
 		recs := logRecords(t, dir+"/s1.jsonl")
 		for _, rec := range recs {
-			if started, ok := rec.(*poo.JobStartedRecord); ok {
+			if started, ok := rec.(*core.JobStartedRecord); ok {
 				sawStart = true
 				if started.JobID != "j1" {
 					// A job id past the recorded one: the counter continued.
@@ -1127,7 +1127,7 @@ func TestAJobOfARestoredSessionIsRecoveredOnTheNextLoad(t *testing.T) {
 		runStarted("r1"),
 		jobStarted("j1", "r1", "blocker", "r1"),
 		jobEnded("j1", "r1", "blocker", "r1", "s1-ji1", "the job's result"),
-		inputDelivered("s1-ji1", poo.InputModeJob),
+		inputDelivered("s1-ji1", core.InputModeJob),
 		// The restored session's own first job: j2, and the process died
 		// while it ran.
 		jobStarted("j2", "r2", "blocker", "r2"),
@@ -1140,7 +1140,7 @@ func TestAJobOfARestoredSessionIsRecoveredOnTheNextLoad(t *testing.T) {
 	// its result again.
 	ends := 0
 	for _, rec := range loaded.Records {
-		if e, ok := rec.(*poo.JobEndedRecord); ok && e.JobID == "j1" {
+		if e, ok := rec.(*core.JobEndedRecord); ok && e.JobID == "j1" {
 			ends++
 		}
 	}
@@ -1160,14 +1160,14 @@ func TestAFaultAtEveryRecoveryBoundaryIsFinished(t *testing.T) {
 			writeSession(t, dir, "s1",
 				createdRecord("s1"),
 				runStarted("r1"),
-				&poo.MessageRecord{
-					RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+				&core.MessageRecord{
+					RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
 					RunID:      "r1",
 					Turn:       1,
-					Role:       poo.RoleAssistant,
+					Role:       core.RoleAssistant,
 					MessageID:  "m1",
-					Content: []poo.ContentBlock{{
-						Kind:       poo.ContentToolCall,
+					Content: []core.ContentBlock{{
+						Kind:       core.ContentToolCall,
 						ToolCallID: "call_1",
 						Name:       "bash",
 						Arguments:  []byte(`{}`),
@@ -1175,7 +1175,7 @@ func TestAFaultAtEveryRecoveryBoundaryIsFinished(t *testing.T) {
 				},
 				toolCallWithID("r1", 1, "r1", "bash", "call_1"),
 				jobStarted("j1", "r1", "bash", "r1"),
-				inputQueued("in1", poo.FollowUp),
+				inputQueued("in1", core.FollowUp),
 			)
 			store.appendFault = fault
 			if _, err := store.Load(ctx, "s1"); err == nil {
@@ -1226,46 +1226,46 @@ func TestAFaultAtEveryRecoveryBoundaryIsFinished(t *testing.T) {
 type bashTool struct{}
 
 // Spec describes the tool.
-func (bashTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (bashTool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "bash",
 		Description: "the fixture tool",
 		Schema:      json.RawMessage(`{"type":"object","properties":{},"additionalProperties":false}`),
-		Class:       poo.ClassSideEffecting,
+		Class:       core.ClassSideEffecting,
 	}
 }
 
 // Prepare accepts the call.
-func (bashTool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (bashTool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	return blockingArgs{}, nil
 }
 
 // Call returns at once.
-func (bashTool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{Text: "done"}, nil
+func (bashTool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{Text: "done"}, nil
 }
 
 // readTool is the read-only tool the fixture header names.
 type readTool struct{ bashTool }
 
 // Spec describes the tool.
-func (readTool) Spec() poo.ToolSpec {
+func (readTool) Spec() core.ToolSpec {
 	spec := bashTool{}.Spec()
 	spec.Name = "read"
-	spec.Class = poo.ClassReadOnly
+	spec.Class = core.ClassReadOnly
 	return spec
 }
 
 // assistantCall returns the assistant message that carries a tool call.
-func assistantCall(runID string, turn int, callID, tool string) *poo.MessageRecord {
-	return &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+func assistantCall(runID string, turn int, callID, tool string) *core.MessageRecord {
+	return &core.MessageRecord{
+		RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
 		RunID:      runID,
 		Turn:       turn,
-		Role:       poo.RoleAssistant,
+		Role:       core.RoleAssistant,
 		MessageID:  "m1",
-		Content: []poo.ContentBlock{{
-			Kind:       poo.ContentToolCall,
+		Content: []core.ContentBlock{{
+			Kind:       core.ContentToolCall,
 			ToolCallID: callID,
 			Name:       tool,
 			Arguments:  json.RawMessage(`{}`),
@@ -1275,16 +1275,16 @@ func assistantCall(runID string, turn int, callID, tool string) *poo.MessageReco
 
 // recoveryOptions returns the options a restore of the fixture session
 // takes.
-func recoveryOptions(id string, tool poo.Tool, transport poo.ChatTransport) poo.Options {
-	return poo.Options{
+func recoveryOptions(id string, tool core.Tool, transport core.ChatTransport) core.Options {
+	return core.Options{
 		Transport: transport,
-		Tools: map[string]poo.Tool{
+		Tools: map[string]core.Tool{
 			tool.Spec().Name: tool,
 			"read":           readTool{},
 		},
 		ToolOrder:    []string{tool.Spec().Name, "read"},
 		SessionID:    id,
-		Model:        poo.ModelInfo{ModelID: "m", ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "m", ContextLimit: 32768},
 		Sink:         nil,
 		SystemPrompt: "the prompt",
 	}
@@ -1333,9 +1333,9 @@ func TestARecoveredCallIsAnsweredInTheNextRequest(t *testing.T) {
 	for _, msg := range requests[0].Messages {
 		for _, block := range msg.Content {
 			switch block.Kind {
-			case poo.ContentToolCall:
+			case core.ContentToolCall:
 				calls[block.ToolCallID] = true
-			case poo.ContentToolResult:
+			case core.ContentToolResult:
 				results[block.ToolCallID] = true
 			}
 		}
@@ -1360,7 +1360,7 @@ func TestAResumeTheStoreRefusesBreaksTheSessionWithoutAnError(t *testing.T) {
 	dir, store := newTestStore(t)
 	ctx := context.Background()
 	writeSession(t, dir, "s1",
-		durableHeader("s1", poo.ToolInfo{Name: "bash", Class: poo.ClassSideEffecting}),
+		durableHeader("s1", core.ToolInfo{Name: "bash", Class: core.ClassSideEffecting}),
 		runStarted("r1"),
 	)
 	transport := pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
@@ -1390,14 +1390,14 @@ func TestAResumeTheStoreRefusesBreaksTheSessionWithoutAnError(t *testing.T) {
 
 // assistantCallMessage returns the assistant message record that carries
 // one tool call, the way the core records a model response with calls.
-func assistantCallMessage(runID string, turn int, callID, handle, tool string) *poo.MessageRecord {
-	return &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginModel),
+func assistantCallMessage(runID string, turn int, callID, handle, tool string) *core.MessageRecord {
+	return &core.MessageRecord{
+		RecordMeta: core.NewRecordMetaFrom("message", core.OriginModel),
 		RunID:      runID,
 		Turn:       turn,
-		Role:       poo.RoleAssistant,
-		Content: []poo.ContentBlock{{
-			Kind:       poo.ContentToolCall,
+		Role:       core.RoleAssistant,
+		Content: []core.ContentBlock{{
+			Kind:       core.ContentToolCall,
 			ToolCallID: callID,
 			Name:       tool,
 			Arguments:  json.RawMessage(`{}`),
@@ -1425,13 +1425,13 @@ func TestRecoveryAnswersACallWithNoResult(t *testing.T) {
 	hasMessage := false
 	for _, rec := range loaded.Records {
 		switch r := rec.(type) {
-		case *poo.ToolResultRecord:
+		case *core.ToolResultRecord:
 			if r.Handle == "r1" {
 				hasResult = true
 			}
-		case *poo.MessageRecord:
+		case *core.MessageRecord:
 			for _, b := range r.Content {
-				if b.Kind == poo.ContentToolResult && b.ToolCallID == "call-1" {
+				if b.Kind == core.ContentToolResult && b.ToolCallID == "call-1" {
 					hasMessage = true
 				}
 			}
@@ -1472,13 +1472,13 @@ func TestAKillBetweenTheResultAndItsMessageIsRepaired(t *testing.T) {
 	hasMessage := false
 	for _, rec := range loaded.Records {
 		switch r := rec.(type) {
-		case *poo.ToolResultRecord:
+		case *core.ToolResultRecord:
 			if r.Handle == "r1" {
 				hasResult = true
 			}
-		case *poo.MessageRecord:
+		case *core.MessageRecord:
 			for _, b := range r.Content {
-				if b.Kind == poo.ContentToolResult && b.ToolCallID == "call-1" {
+				if b.Kind == core.ContentToolResult && b.ToolCallID == "call-1" {
 					hasMessage = true
 				}
 			}
@@ -1512,7 +1512,7 @@ func TestAKillBetweenTheResultAndItsMessageIsRepaired(t *testing.T) {
 	for _, req := range requests {
 		for _, msg := range req.Messages {
 			for _, b := range msg.Content {
-				if b.Kind == poo.ContentToolCall && b.ToolCallID == "call-1" {
+				if b.Kind == core.ContentToolCall && b.ToolCallID == "call-1" {
 					unpaired = true
 				}
 			}
@@ -1526,7 +1526,7 @@ func TestAKillBetweenTheResultAndItsMessageIsRepaired(t *testing.T) {
 	for _, req := range requests {
 		for _, msg := range req.Messages {
 			for _, b := range msg.Content {
-				if b.Kind == poo.ContentToolResult && b.ToolCallID == "call-1" {
+				if b.Kind == core.ContentToolResult && b.ToolCallID == "call-1" {
 					answered = true
 				}
 			}
@@ -1557,7 +1557,7 @@ func TestAKillBeforeTheCallRecordIsRepaired(t *testing.T) {
 	// The recovery wrote the result the model never saw a record for.
 	hasResult := false
 	for _, rec := range loaded.Records {
-		if r, ok := rec.(*poo.ToolResultRecord); ok {
+		if r, ok := rec.(*core.ToolResultRecord); ok {
 			hasResult = true
 			if r.CallID != "call-1" {
 				t.Errorf("the recovered result carries the call id %q, want call-1", r.CallID)
@@ -1586,10 +1586,10 @@ func TestAKillBeforeTheCallRecordIsRepaired(t *testing.T) {
 	for _, req := range transport.Requests() {
 		for _, msg := range req.Messages {
 			for _, b := range msg.Content {
-				if b.Kind == poo.ContentToolCall && b.ToolCallID == "call-1" {
+				if b.Kind == core.ContentToolCall && b.ToolCallID == "call-1" {
 					sawCall = true
 				}
-				if b.Kind == poo.ContentToolResult && b.ToolCallID == "call-1" {
+				if b.Kind == core.ContentToolResult && b.ToolCallID == "call-1" {
 					answered = true
 				}
 			}
@@ -1638,20 +1638,20 @@ func TestResumeReportsEachWarningOnce(t *testing.T) {
 	dir, store := newTestStore(t)
 	tool := newBlockingTool()
 	created := testHeader("s1", tool)
-	created.Build = poo.BuildInfo{Name: "poo", Version: "old"}
+	created.Build = core.BuildInfo{Name: "poo", Version: "old"}
 	created.SettingsHash = "old-settings"
-	writeSession(t, dir, "s1", created, runStarted("r1"), &poo.RunSettledRecord{
-		RecordMeta: poo.NewRecordMeta("run.settled"),
+	writeSession(t, dir, "s1", created, runStarted("r1"), &core.RunSettledRecord{
+		RecordMeta: core.NewRecordMeta("run.settled"),
 		RunID:      "r1",
-		Reason:     poo.ReasonEndTurn,
-		Detail:     poo.SettleDetail{Source: "model"},
+		Reason:     core.ReasonEndTurn,
+		Detail:     core.SettleDetail{Source: "model"},
 		SettledAt:  "2026-10-20T00:00:01Z",
 	})
 	if err := store.Close(); err != nil {
 		t.Fatalf("closing the store: %v", err)
 	}
 	other, err := NewStore(dir,
-		WithBuild(poo.BuildInfo{Name: "poo", Version: "new"}),
+		WithBuild(core.BuildInfo{Name: "poo", Version: "new"}),
 		WithSettingsHash("new-settings"))
 	if err != nil {
 		t.Fatalf("opening the store: %v", err)
@@ -1659,7 +1659,7 @@ func TestResumeReportsEachWarningOnce(t *testing.T) {
 	defer other.Close()
 	tr := pootest.NewTransport(pootest.Turn{Text: "done"})
 	opts := testOptions("s1", tool, tr)
-	opts.Build = poo.BuildInfo{Name: "poo", Version: "new"}
+	opts.Build = core.BuildInfo{Name: "poo", Version: "new"}
 	opts.SettingsHash = "new-settings"
 	resumed, err := Resume(context.Background(), other, "s1", opts)
 	if err != nil {
@@ -1682,7 +1682,7 @@ func TestResumeReportsEachWarningOnce(t *testing.T) {
 }
 
 // jsonBytes encodes a record.
-func jsonBytes(rec poo.Record) ([]byte, error) {
+func jsonBytes(rec core.Record) ([]byte, error) {
 	return json.Marshal(rec)
 }
 

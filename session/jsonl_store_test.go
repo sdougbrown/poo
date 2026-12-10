@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 func TestASessionRoundTripsThroughItsFile(t *testing.T) {
@@ -30,14 +30,14 @@ func TestASessionRoundTripsThroughItsFile(t *testing.T) {
 	if err := store.Append(ctx, toolCall("r1", 1, "r1", "bash")); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
-	if err := store.Append(ctx, toolResult("r1", 1, "r1", "bash", poo.OutcomeOK)); err != nil {
+	if err := store.Append(ctx, toolResult("r1", 1, "r1", "bash", core.OutcomeOK)); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
-	if err := store.Append(ctx, &poo.RunSettledRecord{
-		RecordMeta: poo.NewRecordMeta("run.settled"),
+	if err := store.Append(ctx, &core.RunSettledRecord{
+		RecordMeta: core.NewRecordMeta("run.settled"),
 		RunID:      "r1",
-		Reason:     poo.ReasonEndTurn,
-		Detail:     poo.SettleDetail{Source: "model"},
+		Reason:     core.ReasonEndTurn,
+		Detail:     core.SettleDetail{Source: "model"},
 		SettledAt:  "2026-10-20T00:00:02Z",
 	}); err != nil {
 		t.Fatalf("appending: %v", err)
@@ -136,7 +136,7 @@ func TestARunBoundaryAndASideEffectingResultAreSynced(t *testing.T) {
 	}
 
 	// A read-only tool's result is not synced on its own.
-	if err := store.Append(ctx, toolResult("r1", 1, "r1", "read", poo.OutcomeOK)); err != nil {
+	if err := store.Append(ctx, toolResult("r1", 1, "r1", "read", core.OutcomeOK)); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
 	if log.syncs != before+1 {
@@ -144,7 +144,7 @@ func TestARunBoundaryAndASideEffectingResultAreSynced(t *testing.T) {
 	}
 
 	// A side-effecting tool's result is.
-	if err := store.Append(ctx, toolResult("r1", 1, "r2", "bash", poo.OutcomeOK)); err != nil {
+	if err := store.Append(ctx, toolResult("r1", 1, "r2", "bash", core.OutcomeOK)); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
 	if log.syncs != before+2 {
@@ -167,8 +167,8 @@ func TestAToolStartAndAResumptionAreSynced(t *testing.T) {
 	log := store.open.log
 	before := log.syncs
 
-	if err := store.Append(ctx, &poo.ToolStartedRecord{
-		RecordMeta: poo.NewRecordMeta("tool.started"),
+	if err := store.Append(ctx, &core.ToolStartedRecord{
+		RecordMeta: core.NewRecordMeta("tool.started"),
 		RunID:      "r1",
 		Turn:       1,
 		Handle:     "r1",
@@ -181,11 +181,11 @@ func TestAToolStartAndAResumptionAreSynced(t *testing.T) {
 		t.Errorf("the call's start was synced %d times, want one", log.syncs-before)
 	}
 
-	if err := store.Append(ctx, &poo.RunResumedRecord{
-		RecordMeta:        poo.NewRecordMeta("run.resumed"),
+	if err := store.Append(ctx, &core.RunResumedRecord{
+		RecordMeta:        core.NewRecordMeta("run.resumed"),
 		RunID:             "r1",
 		ResumptionAttempt: 1,
-		FromPhase:         poo.StateExecuting,
+		FromPhase:         core.StateExecuting,
 		Turn:              1,
 	}); err != nil {
 		t.Fatalf("appending: %v", err)
@@ -226,11 +226,11 @@ func TestTheMigrationHookMigratesAnOlderLog(t *testing.T) {
 
 	header := createdRecord("s1")
 	header.Format = "poo-session-v-1"
-	writeSession(t, dir, "s1", header, runStarted("r1"), &poo.RunSettledRecord{
-		RecordMeta: poo.NewRecordMeta("run.settled"),
+	writeSession(t, dir, "s1", header, runStarted("r1"), &core.RunSettledRecord{
+		RecordMeta: core.NewRecordMeta("run.settled"),
 		RunID:      "r1",
-		Reason:     poo.ReasonEndTurn,
-		Detail:     poo.SettleDetail{Source: "model"},
+		Reason:     core.ReasonEndTurn,
+		Detail:     core.SettleDetail{Source: "model"},
 		SettledAt:  "2026-10-20T00:00:02Z",
 	})
 
@@ -255,15 +255,15 @@ type migratingCodec struct {
 }
 
 // Version returns the current format.
-func (m migratingCodec) Version() string { return poo.FormatVersion }
+func (m migratingCodec) Version() string { return core.FormatVersion }
 
 // Encode returns a record's line.
-func (m migratingCodec) Encode(rec poo.Record) ([]byte, error) {
+func (m migratingCodec) Encode(rec core.Record) ([]byte, error) {
 	return JSONLCodec{}.Encode(rec)
 }
 
 // Decode returns the record a line holds.
-func (m migratingCodec) Decode(line []byte) (poo.Record, error) {
+func (m migratingCodec) Decode(line []byte) (core.Record, error) {
 	return JSONLCodec{}.Decode(line)
 }
 

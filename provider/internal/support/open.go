@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The response opening.
@@ -105,11 +105,11 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 		// it said: a credential that could not be resolved, or a run that
 		// stopped while the credential was being read. A plain construction
 		// failure is a network failure, because no request went out.
-		var classified *poo.ProviderError
+		var classified *core.ProviderError
 		if errors.As(err, &classified) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return zero, err
 		}
-		return zero, &poo.ProviderError{Kind: poo.ProviderKindNetwork, Message: err.Error()}
+		return zero, &core.ProviderError{Kind: core.ProviderKindNetwork, Message: err.Error()}
 	}
 
 	// The request is timed from the moment it goes out, so the time to the
@@ -168,8 +168,8 @@ func OpenStream[T Reader](parent context.Context, opts OpenOptions[T]) (T, error
 		if perr, ok := ErrorInBody(errBody, resp.StatusCode, resp.Header); ok {
 			return zero, perr
 		}
-		return zero, &poo.ProviderError{
-			Kind:    poo.ProviderKindServer,
+		return zero, &core.ProviderError{
+			Kind:    core.ProviderKindServer,
 			Message: "the endpoint returned a body that is not a stream",
 			Status:  resp.StatusCode,
 		}

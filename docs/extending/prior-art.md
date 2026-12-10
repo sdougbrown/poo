@@ -29,7 +29,7 @@ description: What poo adopts and rejects from mini-swe-agent and pi-durable, and
 - **Exception-driven control flow.** `poo` uses an explicit [session FSM](/extending/architecture) with a closed [settle-reason enum](/operations/limits-and-exit-codes). The [wire protocol](/extending/wire-protocol), `run/inspect`, and session replay all depend on a known state set.
 - **Format-error retry counters.** `poo` returns malformed tool calls to the model as recoverable validation errors and bounds retries with `max_continuations`.
 - **Control messages inside the transcript.** `poo` keeps the message list to model and tool turns and records control outcomes as typed [session log records](/reference/session-log-v0).
-- **Heavy core dependencies.** `poo`'s core packages (`poo`, `poo/prompt`, `poo/decide`, `poo/wire/protocol`) depend only on the Go standard library, enforced by `internal/depcheck`. Opt-in packages (such as the [REPL](/getting-started/repl), SQLite store, and QuickJS engine) carry their own dependencies only when linked.
+- **Heavy core dependencies.** `poo`'s core packages (`poo/core`, `poo/core/prompt`, `poo/core/decide`, `poo/wire/protocol`) depend only on the Go standard library, enforced by `internal/depcheck`. Opt-in packages (such as the [REPL](/getting-started/repl), SQLite store, and QuickJS engine) carry their own dependencies only when linked.
 
 ## `pi-durable`
 

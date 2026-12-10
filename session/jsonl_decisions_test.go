@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // TestTheDecisionSinkWritesStandaloneRecords covers the decision sink:

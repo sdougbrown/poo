@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -19,21 +19,21 @@ import (
 // wake emits run.started before the client knows the session's id.
 func wakingFactory(t *testing.T, fireCreate, fireLoad bool) *testFactory {
 	t.Helper()
-	factory := newTestFactory(t, func() poo.ChatTransport {
+	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
-	evt := poo.Event{
+	evt := core.Event{
 		Seq:     1,
-		Name:    poo.EventRunStarted,
+		Name:    core.EventRunStarted,
 		At:      time.Now().UTC().Format(time.RFC3339Nano),
 		Payload: map[string]any{"run_id": "run-woken"},
 	}
-	factory.onCreate = func(obs poo.Observer) {
+	factory.onCreate = func(obs core.Observer) {
 		if fireCreate {
 			_ = obs.Observe(evt)
 		}
 	}
-	factory.onLoad = func(obs poo.Observer) {
+	factory.onLoad = func(obs core.Observer) {
 		if fireLoad {
 			_ = obs.Observe(evt)
 		}

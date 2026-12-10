@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestTheLaunchReasoningReachesTheBuiltChatModel covers the command line's
@@ -33,11 +33,11 @@ func TestTheLaunchReasoningReachesTheBuiltChatModel(t *testing.T) {
 	runtime := build(t, settings, config.Overrides{Reasoning: "high"})
 
 	model := runtime.Options.Model
-	if model.Reasoning.Mode != poo.ReasoningEffort {
-		t.Errorf("the built chat model's reasoning control is %q, want %q", model.Reasoning.Mode, poo.ReasoningEffort)
+	if model.Reasoning.Mode != core.ReasoningEffort {
+		t.Errorf("the built chat model's reasoning control is %q, want %q", model.Reasoning.Mode, core.ReasoningEffort)
 	}
 
-	reader, _, err := runtime.Options.Transport.Stream(context.Background(), poo.ChatRequest{
+	reader, _, err := runtime.Options.Transport.Stream(context.Background(), core.ChatRequest{
 		Model:     model.ModelID,
 		Reasoning: runtime.Options.ReasoningEffort,
 		MaxTokens: 16,

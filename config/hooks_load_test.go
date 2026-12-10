@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/safety/hook"
 )
 
 // theToolHook is a before_tool hook the settings or a file declares. Its

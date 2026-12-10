@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/provider/openai"
 )
@@ -67,25 +67,25 @@ func TestTheBuiltinSubqModelsAreOfferedOnTheirKey(t *testing.T) {
 	if chat.Endpoint != "https://api.subq.ai/v1" {
 		t.Errorf("the endpoint is %q, want the SubQ one", chat.Endpoint)
 	}
-	if !chat.HasOp(poo.OpChat) {
+	if !chat.HasOp(core.OpChat) {
 		t.Error("Savant does not serve the chat operation, want it to")
 	}
 	if chat.ContextLimit != 4000000 {
 		t.Errorf("the context limit is %d, want Savant's 4M window", chat.ContextLimit)
 	}
-	if !slices.Contains(chat.Inputs, poo.ModalityImage) {
+	if !slices.Contains(chat.Inputs, core.ModalityImage) {
 		t.Error("Savant reads no images, want the chat endpoint's image input")
 	}
-	if chat.Tools.Mode != poo.ToolsNative {
+	if chat.Tools.Mode != core.ToolsNative {
 		t.Errorf("the tools mode is %q, want native function calling", chat.Tools.Mode)
 	}
-	if chat.Reasoning.Mode != poo.ReasoningEffort || chat.Reasoning.Param != poo.ReasoningPathEffort {
+	if chat.Reasoning.Mode != core.ReasoningEffort || chat.Reasoning.Param != core.ReasoningPathEffort {
 		t.Errorf("the reasoning control is %+v, want the effort parameter", chat.Reasoning)
 	}
 	if want := []string{"low", "high", "max"}; !slices.Equal(chat.ReasoningLevels, want) {
 		t.Errorf("the reasoning levels are %v, want the API's own %v", chat.ReasoningLevels, want)
 	}
-	if chat.Temperature != poo.TempFixed {
+	if chat.Temperature != core.TempFixed {
 		t.Errorf("the temperature is %q, want fixed: the API takes only 1", chat.Temperature)
 	}
 	if !slices.Contains(chat.Quirks, openai.QuirkOpaqueReasoning) {
@@ -102,10 +102,10 @@ func TestTheBuiltinSubqModelsAreOfferedOnTheirKey(t *testing.T) {
 	if model.Name != "subq/subq-snap-1.2" {
 		t.Errorf("the decider is %q, want the built-in SubQ snap", model.Name)
 	}
-	if !model.HasOp(poo.OpSystemOne) {
+	if !model.HasOp(core.OpSystemOne) {
 		t.Error("Snap does not serve the systemone operation, want a decider")
 	}
-	if model.HasOp(poo.OpChat) {
+	if model.HasOp(core.OpChat) {
 		t.Error("Snap serves a chat operation, want a decisions-only model")
 	}
 	if model.ContextLimit != 393216 {
@@ -143,10 +143,10 @@ func TestTheSubqResponsesEndpointServesTheSameModel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolving the chat model: %v", err)
 	}
-	if chat.API != poo.APIResponses {
+	if chat.API != core.APIResponses {
 		t.Errorf("the API is %q, want the Responses one", chat.API)
 	}
-	if len(chat.Inputs) != 1 || chat.Inputs[0] != poo.ModalityText {
+	if len(chat.Inputs) != 1 || chat.Inputs[0] != core.ModalityText {
 		t.Errorf("the inputs are %v, want text alone: the Responses API ignores images", chat.Inputs)
 	}
 	if got := runtime.EndpointKey(chat); got != "sq_sk_test" {

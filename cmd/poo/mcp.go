@@ -14,7 +14,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/mcp/manifest"
+	"github.com/sdougbrown/poo/ext/mcp/manifest"
 )
 
 // mcpLong is the help body of `poo mcp`.

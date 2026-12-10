@@ -78,7 +78,7 @@ When scripted turns are exhausted, the endpoint repeats its final turn so client
 
 ## In-process test helpers (`poo/pootest`)
 
-`poo/pootest` exports in-process test doubles for Go unit tests that construct a `poo.Session` directly. It imports only `poo`, `poo/decide`, and the standard library.
+`poo/pootest` exports in-process test doubles for Go unit tests that construct a `core.Session` directly. It imports only `poo/core`, `poo/core/decide`, and the standard library.
 
 ### Scripted transport (`pootest.Transport`)
 

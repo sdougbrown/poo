@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"mvdan.cc/sh/v3/syntax"
 )
 
@@ -67,7 +67,7 @@ const (
 
 // refusal is the argument error a list the shell cannot hand to a job
 // gets.
-func refusal(advice string) error { return poo.InvalidArgsf("%s", advice) }
+func refusal(advice string) error { return core.InvalidArgsf("%s", advice) }
 
 // setsid leaves the process group, so the teardown that ends every
 // other call cannot reach it. nohup and disown do not: nohup only

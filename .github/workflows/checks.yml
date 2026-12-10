@@ -178,7 +178,7 @@ jobs:
           fi
 
       - name: Executors
-        run: go test -race -v ./config/ ./tool/cliregistry/ ./exec/bwrap/ ./internal/bashverify/ ./tool/bash/ ./feed/
+        run: go test -race -v ./config/ ./tool/cliregistry/ ./safety/exec/bwrap/ ./internal/bashverify/ ./tool/bash/ ./ext/feed/
 
       - name: Conformance in the sandbox
         env:

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestTheContextFlagsValidateAndSizeTheStrategies covers the context
@@ -50,7 +50,7 @@ func TestTheContextFlagsValidateAndSizeTheStrategies(t *testing.T) {
 // The flags are the settings and overrides the command builds when no
 // settings file is given, so the model they name is the model the catalog
 // resolves.
-func modelFromFlags(t *testing.T, o *runOptions) poo.ModelInfo {
+func modelFromFlags(t *testing.T, o *runOptions) core.ModelInfo {
 	t.Helper()
 	settings := &config.Settings{Version: 1}
 	if err := o.apply(settings); err != nil {
@@ -94,10 +94,10 @@ func TestTheModelDescriptorComesFromTheFlags(t *testing.T) {
 	if info.ModelID != "gemma4" {
 		t.Errorf("the model is %q, want gemma4", info.ModelID)
 	}
-	if info.API != poo.APIChatCompletions {
-		t.Errorf("the API is %q, want %q", info.API, poo.APIChatCompletions)
+	if info.API != core.APIChatCompletions {
+		t.Errorf("the API is %q, want %q", info.API, core.APIChatCompletions)
 	}
-	if !info.HasOp(poo.OpChat) {
+	if !info.HasOp(core.OpChat) {
 		t.Errorf("the model does not serve the chat operation: %v", info.Ops)
 	}
 	if info.ContextLimit != 32768 {
@@ -106,11 +106,11 @@ func TestTheModelDescriptorComesFromTheFlags(t *testing.T) {
 	if info.MaxOutput != 4096 {
 		t.Errorf("the ceiling is %d, want 4096", info.MaxOutput)
 	}
-	if info.Tools.Mode != poo.ToolsText {
-		t.Errorf("the tools mode is %q, want %q", info.Tools.Mode, poo.ToolsText)
+	if info.Tools.Mode != core.ToolsText {
+		t.Errorf("the tools mode is %q, want %q", info.Tools.Mode, core.ToolsText)
 	}
-	if info.Reasoning.Mode != poo.ReasoningEffort {
-		t.Errorf("the reasoning control is %q, want %q", info.Reasoning.Mode, poo.ReasoningEffort)
+	if info.Reasoning.Mode != core.ReasoningEffort {
+		t.Errorf("the reasoning control is %q, want %q", info.Reasoning.Mode, core.ReasoningEffort)
 	}
 }
 
@@ -128,8 +128,8 @@ func TestTheOffFlagKeepsTheModelOwnControl(t *testing.T) {
 				reasoningEffort: flag,
 			}
 			info := modelFromFlags(t, &o)
-			if info.Reasoning.Mode != poo.ReasoningToggle {
-				t.Errorf("the reasoning control is %q, want %q", info.Reasoning.Mode, poo.ReasoningToggle)
+			if info.Reasoning.Mode != core.ReasoningToggle {
+				t.Errorf("the reasoning control is %q, want %q", info.Reasoning.Mode, core.ReasoningToggle)
 			}
 		})
 	}
@@ -142,8 +142,8 @@ func TestTheOffFlagKeepsTheModelOwnControl(t *testing.T) {
 func TestTheModelWithoutAReasoningFlagHasTheFamilyRule(t *testing.T) {
 	o := runOptions{endpointFlags: endpointFlags{endpoint: "http://localhost:4000/v1", modelID: "gemma4", contextLimit: 32768, toolsMode: "native"}}
 	info := modelFromFlags(t, &o)
-	if info.Reasoning.Mode != poo.ReasoningToggle {
-		t.Errorf("the reasoning control is %q, want %q", info.Reasoning.Mode, poo.ReasoningToggle)
+	if info.Reasoning.Mode != core.ReasoningToggle {
+		t.Errorf("the reasoning control is %q, want %q", info.Reasoning.Mode, core.ReasoningToggle)
 	}
 }
 

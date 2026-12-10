@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -70,7 +70,7 @@ func TestTheRecordedStreamsAreRead(t *testing.T) {
 			srv := newSSEServer(t, fixture(t, c.fixture))
 			tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -80,7 +80,7 @@ func TestTheRecordedStreamsAreRead(t *testing.T) {
 			if got := textOf(events); got != c.wantText {
 				t.Errorf("the text is %q, want %q", got, c.wantText)
 			}
-			var usage *poo.UsageReport
+			var usage *core.UsageReport
 			for _, ev := range events {
 				if ev.Kind == "usage" {
 					usage = ev.Usage
@@ -125,7 +125,7 @@ func TestTheTextToolCallFormatsAreParsed(t *testing.T) {
 			srv := newSSEServer(t, fixture(t, c.fixture))
 			tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "text"})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -141,7 +141,7 @@ func TestTheTextToolCallFormatsAreParsed(t *testing.T) {
 			if string(calls[0].Arguments) != c.wantArgs {
 				t.Errorf("the call's arguments are %s, want %s", calls[0].Arguments, c.wantArgs)
 			}
-			if calls[0].Origin != poo.CallOriginParsedText {
+			if calls[0].Origin != core.CallOriginParsedText {
 				t.Errorf("the call's origin is %q, want parsed_text", calls[0].Origin)
 			}
 		})
@@ -158,13 +158,13 @@ func TestTheEmptyToolCallsTurnIsATurn(t *testing.T) {
 	srv := newSSEServer(t, fixture(t, "vllm-empty-tool-calls.sse"))
 	tr := openai.New(fastRetry(openai.Options{Endpoint: srv.URL, Model: "m"}))
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
 	defer reader.Close()
 
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for {
 		ev, err := reader.Next()
 		if errors.Is(err, io.EOF) {
@@ -177,13 +177,13 @@ func TestTheEmptyToolCallsTurnIsATurn(t *testing.T) {
 			finish = ev.FinishReason
 		}
 	}
-	if finish != poo.FinishToolCalls {
+	if finish != core.FinishToolCalls {
 		t.Errorf("the finish reason is %q, want tool_calls", finish)
 	}
 	if len(srv.requests) != 1 {
 		t.Errorf("the endpoint got %d requests, want 1: the turn is not retried", len(srv.requests))
 	}
-	reporter, ok := reader.(poo.UsageReporter)
+	reporter, ok := reader.(core.UsageReporter)
 	if !ok {
 		t.Fatal("the reader reports no usage")
 	}

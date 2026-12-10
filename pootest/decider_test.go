@@ -5,8 +5,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -114,17 +114,17 @@ func TestTheRecordingDeciderRecordsADeferral(t *testing.T) {
 // TestTheScriptedCompactorAnswersWithItsScript covers the compactor: the
 // scripted answer comes back, and the call is recorded.
 func TestTheScriptedCompactorAnswersWithItsScript(t *testing.T) {
-	compaction := poo.Compaction{
+	compaction := core.Compaction{
 		Strategy: "the scripted one",
-		End:      &poo.EndRun{Handoff: "the handoff"},
+		End:      &core.EndRun{Handoff: "the handoff"},
 	}
 	c := pootest.NewCompactor(true, compaction)
 
-	view := poo.NewHistoryView(nil, nil, nil)
-	if !c.ShouldCompact(view, poo.ContextBudget{ContextLimit: 100}) {
+	view := core.NewHistoryView(nil, nil, nil)
+	if !c.ShouldCompact(view, core.ContextBudget{ContextLimit: 100}) {
 		t.Error("the compactor declined to compact, want the scripted answer")
 	}
-	got, err := c.Compact(context.Background(), poo.CompactionEnv{View: view})
+	got, err := c.Compact(context.Background(), core.CompactionEnv{View: view})
 	if err != nil {
 		t.Fatalf("compacting: %v", err)
 	}
@@ -145,11 +145,11 @@ func TestTheScriptedCompactorAnswersWithItsScript(t *testing.T) {
 // TestTheScriptedCompactorFails covers the failure the compactor is told
 // to return.
 func TestTheScriptedCompactorFails(t *testing.T) {
-	c := pootest.NewCompactor(true, poo.Compaction{})
+	c := pootest.NewCompactor(true, core.Compaction{})
 	want := errors.New("the compaction failed")
 	c.SetError(want)
 
-	if _, err := c.Compact(context.Background(), poo.CompactionEnv{View: poo.NewHistoryView(nil, nil, nil)}); !errors.Is(err, want) {
+	if _, err := c.Compact(context.Background(), core.CompactionEnv{View: core.NewHistoryView(nil, nil, nil)}); !errors.Is(err, want) {
 		t.Errorf("the compaction returned %v, want %v", err, want)
 	}
 }
@@ -181,12 +181,12 @@ func TestTheStubDeciderNamesItsChoice(t *testing.T) {
 // appended messages and output ceiling are recorded, the fork func runs,
 // and a nil fork is an error rather than a panic.
 func TestTheScriptedCompactorForksTheCallItIsGiven(t *testing.T) {
-	c := pootest.NewCompactor(true, poo.Compaction{Strategy: "the scripted one"})
-	appended := []poo.Message{poo.NewTextMessage(poo.RoleUser, "again")}
+	c := pootest.NewCompactor(true, core.Compaction{Strategy: "the scripted one"})
+	appended := []core.Message{core.NewTextMessage(core.RoleUser, "again")}
 
 	reply, err := c.Fork(context.Background(),
-		func(ctx context.Context, appended []poo.Message, maxTokens int, opts poo.ForkOptions) (poo.Reply, error) {
-			return poo.Reply{Message: poo.NewTextMessage(poo.RoleAssistant, "the fork"), Usage: poo.UsageReport{TTFTMS: 3}}, nil
+		func(ctx context.Context, appended []core.Message, maxTokens int, opts core.ForkOptions) (core.Reply, error) {
+			return core.Reply{Message: core.NewTextMessage(core.RoleAssistant, "the fork"), Usage: core.UsageReport{TTFTMS: 3}}, nil
 		}, appended, 32)
 	if err != nil {
 		t.Fatalf("forking: %v", err)

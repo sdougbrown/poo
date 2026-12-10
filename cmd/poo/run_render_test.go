@@ -7,8 +7,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -44,7 +44,7 @@ func TestAPromptThatFailsWithTheAddedToolTakesTheConfigExit(t *testing.T) {
 		PromptFS: fstest.MapFS{
 			"base.md": {Data: []byte(`{{range .Tools}}{{if eq . "finish"}}{{index $.Tools 99}}{{end}}{{end}}the base` + "\n")},
 		},
-		Build: poo.BuildInfo{Name: "poo", Version: buildVersion().String()},
+		Build: core.BuildInfo{Name: "poo", Version: buildVersion().String()},
 	})
 	if err != nil {
 		t.Fatalf("the build refused a prompt that renders on the build's tools: %v", err)

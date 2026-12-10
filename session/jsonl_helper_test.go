@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // newTestStore returns a store over a temporary directory.
@@ -24,15 +24,15 @@ func newTestStore(t *testing.T) (string, *FileStore) {
 }
 
 // createdRecord returns the header of a session.
-func createdRecord(id string) *poo.SessionCreatedRecord {
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+func createdRecord(id string) *core.SessionCreatedRecord {
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  id,
 			Mode:       string(ModeLogged),
 			CreatedAt:  "2026-10-20T00:00:00Z",
 			WorkingDir: "/tmp",
 
-			Tools: []poo.ToolInfo{{Name: "bash", Class: poo.ClassSideEffecting}, {Name: "read", Class: poo.ClassReadOnly}}, Build: poo.BuildInfo{Name: "poo", Version: "0.1.0"}, Model: poo.SessionModel{ModelID: "m"},
+			Tools: []core.ToolInfo{{Name: "bash", Class: core.ClassSideEffecting}, {Name: "read", Class: core.ClassReadOnly}}, Build: core.BuildInfo{Name: "poo", Version: "0.1.0"}, Model: core.SessionModel{ModelID: "m"},
 
 			ContextLimit: 32768,
 			ToolsMode:    "native"},
@@ -43,7 +43,7 @@ func createdRecord(id string) *poo.SessionCreatedRecord {
 //
 // The records are written as they are, without a sequence number: the
 // file is written by hand, the way a session that was cut short is.
-func writeSession(t *testing.T, dir, id string, recs ...poo.Record) string {
+func writeSession(t *testing.T, dir, id string, recs ...core.Record) string {
 	t.Helper()
 	path := filepath.Join(dir, id+".jsonl")
 	f, err := os.Create(path)
@@ -78,14 +78,14 @@ func appendBytes(t *testing.T, path string, data []byte) {
 }
 
 // logRecords reads the records of a session's file.
-func logRecords(t *testing.T, path string) []poo.Record {
+func logRecords(t *testing.T, path string) []core.Record {
 	t.Helper()
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("reading %s: %v", path, err)
 	}
 	codec := NewCodec()
-	var out []poo.Record
+	var out []core.Record
 	for _, line := range bytesLines(data) {
 		if len(line) == 0 {
 			continue
@@ -100,7 +100,7 @@ func logRecords(t *testing.T, path string) []poo.Record {
 }
 
 // recordNames returns the names of some records, in order.
-func recordNames(recs []poo.Record) []string {
+func recordNames(recs []core.Record) []string {
 	out := make([]string, 0, len(recs))
 	for _, rec := range recs {
 		out = append(out, rec.Meta().Record)
@@ -109,9 +109,9 @@ func recordNames(recs []poo.Record) []string {
 }
 
 // runStarted returns a run's first record.
-func runStarted(runID string) *poo.RunStartedRecord {
-	return &poo.RunStartedRecord{
-		RecordMeta: poo.NewRecordMeta("run.started"),
+func runStarted(runID string) *core.RunStartedRecord {
+	return &core.RunStartedRecord{
+		RecordMeta: core.NewRecordMeta("run.started"),
 		RunID:      runID,
 		StartedAt:  "2026-10-20T00:00:00Z",
 		ModelID:    "m",
@@ -120,9 +120,9 @@ func runStarted(runID string) *poo.RunStartedRecord {
 }
 
 // toolCall returns a tool call's record.
-func toolCall(runID string, turn int, handle, tool string) *poo.ToolCallRecord {
-	return &poo.ToolCallRecord{
-		RecordMeta: poo.NewRecordMeta("tool.call"),
+func toolCall(runID string, turn int, handle, tool string) *core.ToolCallRecord {
+	return &core.ToolCallRecord{
+		RecordMeta: core.NewRecordMeta("tool.call"),
 		RunID:      runID,
 		Turn:       turn,
 		Handle:     handle,
@@ -132,9 +132,9 @@ func toolCall(runID string, turn int, handle, tool string) *poo.ToolCallRecord {
 }
 
 // toolResult returns a tool result's record.
-func toolResult(runID string, turn int, handle, tool string, outcome poo.Outcome) *poo.ToolResultRecord {
-	return &poo.ToolResultRecord{
-		RecordMeta: poo.NewRecordMeta("tool.result"),
+func toolResult(runID string, turn int, handle, tool string, outcome core.Outcome) *core.ToolResultRecord {
+	return &core.ToolResultRecord{
+		RecordMeta: core.NewRecordMeta("tool.result"),
 		RunID:      runID,
 		Turn:       turn,
 		Handle:     handle,
@@ -145,9 +145,9 @@ func toolResult(runID string, turn int, handle, tool string, outcome poo.Outcome
 }
 
 // permissionAsked returns a permission ask's record.
-func permissionAsked(runID, askID, tool string) *poo.PermissionAskedRecord {
-	return &poo.PermissionAskedRecord{
-		RecordMeta: poo.NewRecordMeta("permission.asked"),
+func permissionAsked(runID, askID, tool string) *core.PermissionAskedRecord {
+	return &core.PermissionAskedRecord{
+		RecordMeta: core.NewRecordMeta("permission.asked"),
 		RunID:      runID,
 		AskID:      askID,
 		Tool:       tool,
@@ -156,9 +156,9 @@ func permissionAsked(runID, askID, tool string) *poo.PermissionAskedRecord {
 }
 
 // jobStarted returns a job's first record.
-func jobStarted(job, handle, tool, runID string) *poo.JobStartedRecord {
-	return &poo.JobStartedRecord{
-		RecordMeta: poo.NewRecordMeta("job.started"),
+func jobStarted(job, handle, tool, runID string) *core.JobStartedRecord {
+	return &core.JobStartedRecord{
+		RecordMeta: core.NewRecordMeta("job.started"),
 		SessionID:  "s1",
 		JobID:      job,
 		Handle:     handle,
@@ -169,15 +169,15 @@ func jobStarted(job, handle, tool, runID string) *poo.JobStartedRecord {
 }
 
 // jobEnded returns a job's last record.
-func jobEnded(job, handle, tool, runID, inputID, text string) *poo.JobEndedRecord {
-	return &poo.JobEndedRecord{
-		RecordMeta: poo.NewRecordMeta("job.ended"),
+func jobEnded(job, handle, tool, runID, inputID, text string) *core.JobEndedRecord {
+	return &core.JobEndedRecord{
+		RecordMeta: core.NewRecordMeta("job.ended"),
 		SessionID:  "s1",
 		JobID:      job,
 		Handle:     handle,
 		Tool:       tool,
 		RunID:      runID,
-		Outcome:    poo.OutcomeOK,
+		Outcome:    core.OutcomeOK,
 		InputID:    inputID,
 		Text:       text,
 		EndedAt:    "2026-10-20T00:00:01Z",
@@ -185,9 +185,9 @@ func jobEnded(job, handle, tool, runID, inputID, text string) *poo.JobEndedRecor
 }
 
 // inputQueued returns the record of an accepted input.
-func inputQueued(inputID string, mode poo.InputMode) *poo.InputQueuedRecord {
-	return &poo.InputQueuedRecord{
-		RecordMeta: poo.NewRecordMeta("input.queued"),
+func inputQueued(inputID string, mode core.InputMode) *core.InputQueuedRecord {
+	return &core.InputQueuedRecord{
+		RecordMeta: core.NewRecordMeta("input.queued"),
 		SessionID:  "s1",
 		InputID:    inputID,
 		Mode:       mode,
@@ -197,9 +197,9 @@ func inputQueued(inputID string, mode poo.InputMode) *poo.InputQueuedRecord {
 }
 
 // inputDelivered returns the record of an input that reached the model.
-func inputDelivered(inputID string, mode poo.InputMode) *poo.InputDeliveredRecord {
-	return &poo.InputDeliveredRecord{
-		RecordMeta:  poo.NewRecordMeta("input.delivered"),
+func inputDelivered(inputID string, mode core.InputMode) *core.InputDeliveredRecord {
+	return &core.InputDeliveredRecord{
+		RecordMeta:  core.NewRecordMeta("input.delivered"),
 		SessionID:   "s1",
 		RunID:       "r1",
 		InputID:     inputID,
@@ -210,7 +210,7 @@ func inputDelivered(inputID string, mode poo.InputMode) *poo.InputDeliveredRecor
 
 // toolCallWithID returns a tool call's record, with the provider's id of
 // the call.
-func toolCallWithID(runID string, turn int, handle, tool, callID string) *poo.ToolCallRecord {
+func toolCallWithID(runID string, turn int, handle, tool, callID string) *core.ToolCallRecord {
 	rec := toolCall(runID, turn, handle, tool)
 	rec.CallID = callID
 	return rec

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The texts the recovery writes.
@@ -77,7 +77,7 @@ type PendingRun struct {
 	// it. The scan leaves it zero, and the planner fills it in on the
 	// Pending it is given, so a caller that inspects the Pending after
 	// planning sees the phase the plan resumes from.
-	Phase poo.State
+	Phase core.State
 	// Resumptions is how many times the run was resumed: its
 	// run.resumed records.
 	Resumptions int
@@ -111,20 +111,20 @@ type PendingHookPhase struct {
 	// Reason is the settle reason a before_settle hook runs for. It is
 	// empty on an after_turn chain and on a log written before the
 	// record carried it.
-	Reason poo.Reason
+	Reason core.Reason
 }
 
 // PendingSubscription is a feed instance that is still subscribed.
 //
 // The type is the core's: a durable session's continuation takes the
 // instances on again, and the plan that names them is the core's.
-type PendingSubscription = poo.PendingSubscription
+type PendingSubscription = core.PendingSubscription
 
 // PendingToolLookup resolves a tool's class and idempotency by name.
 //
 // A planner asks the session's live tool set when it has one, and falls
 // back to the tools the session's header recorded.
-type PendingToolLookup func(tool string) (poo.ToolInfo, bool)
+type PendingToolLookup func(tool string) (core.ToolInfo, bool)
 
 // PendingCall is a tool call whose result record or result message is
 // missing.
@@ -179,9 +179,9 @@ type PendingAsk struct {
 	// Summary describes the call, as the ask shows it.
 	Summary string
 	// Class is the tool's class.
-	Class poo.ToolKind
+	Class core.ToolKind
 	// Reason is why the call is being asked about.
-	Reason poo.AskReason
+	Reason core.AskReason
 	// Deadline is the wall-clock time the ask expires, and the zero time
 	// when the ask has no deadline, or the log is one written before the
 	// field existed.
@@ -224,7 +224,7 @@ type PendingFeed struct {
 	Feed string
 	// Origin is the origin the attempt's records carry, which names the
 	// instance of the feed the attempt ran beside.
-	Origin poo.Origin
+	Origin core.Origin
 	// Attempt numbers the instance's attempts in this session, from 1.
 	Attempt int
 	// StartedAt is the recorded start time.
@@ -238,17 +238,17 @@ type PendingInput struct {
 	// RunID identifies the run the input belongs to.
 	RunID string
 	// Mode is how the input was accepted.
-	Mode poo.InputMode
+	Mode core.InputMode
 	// Origin is the origin of the message that delivered the input. It is
 	// set only on a delivery the recovery completes.
-	Origin poo.Origin
+	Origin core.Origin
 	// Text is the message text the input carries.
 	Text string
 	// DeliveryNote says how much of the previous reply the user had
 	// seen, when the input carries one.
-	DeliveryNote *poo.DeliveryNote
+	DeliveryNote *core.DeliveryNote
 	// Attachments are the files the input carries beside its text.
-	Attachments []poo.Attachment
+	Attachments []core.Attachment
 }
 
 // RecoveryPolicy resolves a session's pending operations.
@@ -264,7 +264,7 @@ type RecoveryPolicy interface {
 	// The resolution appends only what is missing, so it is
 	// idempotent: a resolution that failed partway is finished by the
 	// next one.
-	Resolve(ctx context.Context, sink poo.RecordSink, p *Pending) error
+	Resolve(ctx context.Context, sink core.RecordSink, p *Pending) error
 }
 
 // InterruptPolicy marks every pending operation as interrupted.
@@ -292,7 +292,7 @@ func (InterruptPolicy) Name() string { return "interrupt" }
 // settle record, then the jobs and the feeds, then the inputs. The settle
 // record is last for its run, so a reader of the log sees the run's
 // outcome after everything that led to it.
-func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend *Pending) error {
+func (p InterruptPolicy) Resolve(ctx context.Context, sink core.RecordSink, pend *Pending) error {
 	if pend == nil {
 		return nil
 	}
@@ -310,16 +310,16 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 			text := call.ResultText
 			isError := call.ResultIsError
 			if call.MissingResult {
-				text = poo.HandleLine(call.Handle, call.Tool) + "\n" + InterruptedCallText
+				text = core.HandleLine(call.Handle, call.Tool) + "\n" + InterruptedCallText
 				isError = true
-				rec := &poo.ToolResultRecord{
-					RecordMeta: poo.NewRecordMeta("tool.result"),
+				rec := &core.ToolResultRecord{
+					RecordMeta: core.NewRecordMeta("tool.result"),
 					RunID:      call.RunID,
 					Turn:       call.Turn,
 					Handle:     call.Handle,
 					CallID:     call.CallID,
 					Tool:       call.Tool,
-					Outcome:    poo.OutcomeInterrupted,
+					Outcome:    core.OutcomeInterrupted,
 					Text:       text,
 					IsError:    true,
 				}
@@ -333,9 +333,9 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 			if call.Nested || !call.MissingMessage {
 				continue
 			}
-			msg := poo.ToolResultMessage(call.CallID, call.Tool, text, isError, nil)
-			if err := sink.Append(ctx, &poo.MessageRecord{
-				RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginTool),
+			msg := core.ToolResultMessage(call.CallID, call.Tool, text, isError, nil)
+			if err := sink.Append(ctx, &core.MessageRecord{
+				RecordMeta: core.NewRecordMetaFrom("message", core.OriginTool),
 				RunID:      call.RunID,
 				Turn:       call.Turn,
 				Role:       msg.Role,
@@ -345,23 +345,23 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 			}
 		}
 		for _, ask := range run.Asks {
-			rec := &poo.PermissionAnsweredRecord{
-				RecordMeta: poo.NewRecordMeta("permission.answered"),
+			rec := &core.PermissionAnsweredRecord{
+				RecordMeta: core.NewRecordMeta("permission.answered"),
 				RunID:      ask.RunID,
 				AskID:      ask.AskID,
 				Decision:   "deny",
 				AnsweredBy: "recovery",
-				Provenance: poo.ProvenanceInterrupted,
+				Provenance: core.ProvenanceInterrupted,
 			}
 			if err := sink.Append(ctx, rec); err != nil {
 				return err
 			}
 		}
-		rec := &poo.RunSettledRecord{
-			RecordMeta: poo.NewRecordMeta("run.settled"),
+		rec := &core.RunSettledRecord{
+			RecordMeta: core.NewRecordMeta("run.settled"),
 			RunID:      run.RunID,
-			Reason:     poo.ReasonInterrupted,
-			Detail: poo.SettleDetail{
+			Reason:     core.ReasonInterrupted,
+			Detail: core.SettleDetail{
 				Source: "recovery",
 				Text:   settleText,
 			},
@@ -372,14 +372,14 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 		}
 	}
 	for _, job := range pend.Jobs {
-		rec := &poo.JobEndedRecord{
-			RecordMeta: poo.NewRecordMeta("job.ended"),
+		rec := &core.JobEndedRecord{
+			RecordMeta: core.NewRecordMeta("job.ended"),
 			SessionID:  pend.SessionID,
 			JobID:      job.JobID,
 			Handle:     job.Handle,
 			Tool:       job.Tool,
 			RunID:      job.RunID,
-			Outcome:    poo.OutcomeInterrupted,
+			Outcome:    core.OutcomeInterrupted,
 			InputID:    recoveredInputID(pend.SessionID, job.JobID),
 			Text:       InterruptedJobText,
 			EndedAt:    at,
@@ -389,12 +389,12 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 		}
 	}
 	for _, feed := range pend.Feeds {
-		rec := &poo.FeedEndedRecord{
-			RecordMeta: poo.NewRecordMetaFrom("feed.ended", feed.Origin),
+		rec := &core.FeedEndedRecord{
+			RecordMeta: core.NewRecordMetaFrom("feed.ended", feed.Origin),
 			SessionID:  pend.SessionID,
 			Feed:       feed.Feed,
 			Attempt:    feed.Attempt,
-			Outcome:    poo.FeedInterrupted,
+			Outcome:    core.FeedInterrupted,
 			EndedAt:    at,
 		}
 		if err := sink.Append(ctx, rec); err != nil {
@@ -403,11 +403,11 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 	}
 	for _, input := range pend.Delivered {
 		// A live session stamps an origin only on a feed's delivery.
-		meta := poo.NewRecordMeta("input.delivered")
-		if poo.IsFeedOrigin(input.Origin) {
-			meta = poo.NewRecordMetaFrom("input.delivered", input.Origin)
+		meta := core.NewRecordMeta("input.delivered")
+		if core.IsFeedOrigin(input.Origin) {
+			meta = core.NewRecordMetaFrom("input.delivered", input.Origin)
 		}
-		rec := &poo.InputDeliveredRecord{
+		rec := &core.InputDeliveredRecord{
 			RecordMeta:  meta,
 			SessionID:   pend.SessionID,
 			RunID:       input.RunID,
@@ -420,13 +420,13 @@ func (p InterruptPolicy) Resolve(ctx context.Context, sink poo.RecordSink, pend 
 		}
 	}
 	for _, input := range pend.Inputs {
-		rec := &poo.InputDroppedRecord{
-			RecordMeta: poo.NewRecordMeta("input.dropped"),
+		rec := &core.InputDroppedRecord{
+			RecordMeta: core.NewRecordMeta("input.dropped"),
 			SessionID:  pend.SessionID,
 			RunID:      input.RunID,
 			InputID:    input.InputID,
 			Mode:       input.Mode,
-			Reason:     poo.ReasonInterrupted,
+			Reason:     core.ReasonInterrupted,
 			DroppedAt:  at,
 		}
 		if err := sink.Append(ctx, rec); err != nil {
@@ -457,7 +457,7 @@ type Recovery struct {
 	// header names a different build is loaded with a warning; a store
 	// or a header that names no build compares nothing, so it warns
 	// nothing.
-	Build poo.BuildInfo
+	Build core.BuildInfo
 	// SettingsHash is the hash of the settings the store was made
 	// with. A session whose header carries a different hash is loaded
 	// with a warning; a store or a header with no hash compares
@@ -471,7 +471,7 @@ type Recovery struct {
 //
 // A store that sets no policy settles with the interrupt policy on the
 // recovery's clock.
-func (r Recovery) Resolve(ctx context.Context, sink poo.RecordSink, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
+func (r Recovery) Resolve(ctx context.Context, sink core.RecordSink, pending *Pending, mode Mode, meta Metadata) (*ContinuationPlan, error) {
 	if mode == ModeDurable {
 		return r.planner(meta).Plan(ctx, sink, pending)
 	}
@@ -526,7 +526,7 @@ func recoveredInputID(sessionID, job string) string {
 // The calls are keyed by the provider's call id, never by the order the
 // records landed in. A call the model saw but whose record was never
 // written is recovered from the message alone.
-func pendingOf(id string, recs []poo.Record) *Pending {
+func pendingOf(id string, recs []core.Record) *Pending {
 	return PendingOf(id, recs)
 }
 
@@ -536,39 +536,39 @@ func pendingOf(id string, recs []poo.Record) *Pending {
 // It is the exported form of the pending computation: a store of its
 // own, in another package, computes a session's pending operations
 // through it, the way the file store does.
-func PendingOf(id string, recs []poo.Record) *Pending {
+func PendingOf(id string, recs []core.Record) *Pending {
 	state := &pendingState{
 		runs:       map[string]*PendingRun{},
 		settled:    map[string]bool{},
 		calls:      map[string]*PendingCall{},
-		results:    map[string]*poo.ToolResultRecord{},
+		results:    map[string]*core.ToolResultRecord{},
 		messages:   map[string]bool{},
 		asks:       map[string]*PendingAsk{},
 		answered:   map[string]bool{},
-		inputs:     map[string]poo.InputQueuedRecord{},
+		inputs:     map[string]core.InputQueuedRecord{},
 		fate:       map[string]bool{},
 		messaged:   map[string]bool{},
-		callIDs:    poo.CallIDs(recs),
+		callIDs:    core.CallIDs(recs),
 		feedStarts: map[string][]int{},
 		facts:      map[string]*runFacts{},
 		lastCalls:  map[string]callRef{},
-		hooks:      map[string]poo.TurnHookRecord{},
+		hooks:      map[string]core.TurnHookRecord{},
 		hookEnded:  map[string]bool{},
-		subs:       map[string]poo.FeedSubscribedRecord{},
+		subs:       map[string]core.FeedSubscribedRecord{},
 		subActive:  map[string]bool{},
 	}
 	for _, rec := range recs {
 		switch r := rec.(type) {
-		case *poo.RunStartedRecord:
+		case *core.RunStartedRecord:
 			state.run(r.RunID)
-		case *poo.RunResumedRecord:
+		case *core.RunResumedRecord:
 			state.run(r.RunID)
 			state.factsOf(r.RunID).resumptions++
 			state.factsOf(r.RunID).note(r.Turn)
-		case *poo.RunSettledRecord:
+		case *core.RunSettledRecord:
 			state.run(r.RunID)
 			state.settled[r.RunID] = true
-		case *poo.ToolCallRecord:
+		case *core.ToolCallRecord:
 			state.run(r.RunID)
 			id := r.CallID
 			if id == "" {
@@ -585,7 +585,7 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			call.Arguments = r.Arguments
 			state.lastCalls[callToolKey(r.RunID, r.Tool)] = callRef{handle: r.Handle, callID: id}
 			state.factsOf(r.RunID).ran(r.Turn)
-		case *poo.ToolStartedRecord:
+		case *core.ToolStartedRecord:
 			state.run(r.RunID)
 			id := r.CallID
 			if id == "" {
@@ -604,7 +604,7 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			}
 			call.Started = true
 			state.factsOf(r.RunID).ran(r.Turn)
-		case *poo.ToolResultRecord:
+		case *core.ToolResultRecord:
 			state.run(r.RunID)
 			id := r.CallID
 			if id == "" {
@@ -612,7 +612,7 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			}
 			state.results[callIdentity(id, r.RunID, r.Handle)] = r
 			state.factsOf(r.RunID).ran(r.Turn)
-		case *poo.MessageRecord:
+		case *core.MessageRecord:
 			if r.RunID != "" {
 				state.run(r.RunID)
 			}
@@ -623,10 +623,10 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 				state.delivering = append(state.delivering, *r)
 			}
 			switch r.Role {
-			case poo.RoleAssistant:
+			case core.RoleAssistant:
 				state.factsOf(r.RunID).sawAssistant(r)
 				for _, block := range r.Content {
-					if block.Kind != poo.ContentToolCall || block.ToolCallID == "" {
+					if block.Kind != core.ContentToolCall || block.ToolCallID == "" {
 						continue
 					}
 					call := state.call(callIdentity(block.ToolCallID, r.RunID, ""))
@@ -638,10 +638,10 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 						call.Arguments = block.Arguments
 					}
 				}
-			case poo.RoleTool:
+			case core.RoleTool:
 				state.factsOf(r.RunID).ran(r.Turn)
 				for _, block := range r.Content {
-					if block.Kind != poo.ContentToolResult || block.ToolCallID == "" {
+					if block.Kind != core.ContentToolResult || block.ToolCallID == "" {
 						continue
 					}
 					state.messages[callIdentity(block.ToolCallID, r.RunID, "")] = true
@@ -649,7 +649,7 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			default:
 				state.factsOf(r.RunID).ran(r.Turn)
 			}
-		case *poo.PermissionAskedRecord:
+		case *core.PermissionAskedRecord:
 			key := askIdentity(r.RunID, r.AskID)
 			if _, ok := state.asks[key]; !ok {
 				ask := &PendingAsk{
@@ -677,9 +677,9 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 				state.asks[key] = ask
 				state.askOrder = append(state.askOrder, key)
 			}
-		case *poo.PermissionAnsweredRecord:
+		case *core.PermissionAnsweredRecord:
 			state.answered[askIdentity(r.RunID, r.AskID)] = true
-		case *poo.TurnHookRecord:
+		case *core.TurnHookRecord:
 			state.run(r.RunID)
 			key := hookIdentity(r.RunID, r.Turn, r.Phase, r.HookIndex)
 			if r.Status == hookEnded {
@@ -691,39 +691,39 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 				state.hookOrder = append(state.hookOrder, key)
 			}
 			state.factsOf(r.RunID).note(r.Turn)
-		case *poo.TurnInterruptedRecord:
+		case *core.TurnInterruptedRecord:
 			state.run(r.RunID)
 			state.factsOf(r.RunID).retries++
 			state.factsOf(r.RunID).note(r.Turn)
-		case *poo.CompactionRecord:
+		case *core.CompactionRecord:
 			state.run(r.RunID)
 			state.factsOf(r.RunID).compacted = true
-		case *poo.FeedSubscribedRecord:
+		case *core.FeedSubscribedRecord:
 			key := subscriptionIdentity(r.Feed, r.Instance)
 			state.subs[key] = *r
 			state.subActive[key] = true
 			if !containsString(state.subOrder, key) {
 				state.subOrder = append(state.subOrder, key)
 			}
-		case *poo.FeedUnsubscribedRecord:
+		case *core.FeedUnsubscribedRecord:
 			key := subscriptionIdentity(r.Feed, r.Instance)
 			state.subActive[key] = false
 			if _, ok := state.subs[key]; !ok {
 				// An unsubscribe of an instance whose subscribe is not
 				// in the log keeps the instance out.
-				state.subs[key] = poo.FeedSubscribedRecord{Feed: r.Feed, Instance: r.Instance}
+				state.subs[key] = core.FeedSubscribedRecord{Feed: r.Feed, Instance: r.Instance}
 			}
-		case *poo.JobStartedRecord:
+		case *core.JobStartedRecord:
 			state.jobs = append(state.jobs, *r)
 			state.jobEnded = append(state.jobEnded, false)
-		case *poo.JobEndedRecord:
+		case *core.JobEndedRecord:
 			state.endJob(r.JobID)
-		case *poo.FeedStartedRecord:
+		case *core.FeedStartedRecord:
 			state.feeds = append(state.feeds, *r)
 			state.feedEnded = append(state.feedEnded, false)
 			origin := string(r.Meta().Origin)
 			state.feedStarts[origin] = append(state.feedStarts[origin], len(state.feeds)-1)
-		case *poo.FeedEndedRecord:
+		case *core.FeedEndedRecord:
 			for _, i := range state.feedStarts[string(r.Meta().Origin)] {
 				if state.feedEnded[i] {
 					continue
@@ -731,14 +731,14 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 				state.feedEnded[i] = true
 				break
 			}
-		case *poo.InputQueuedRecord:
+		case *core.InputQueuedRecord:
 			if _, ok := state.inputs[r.InputID]; !ok {
 				state.inputs[r.InputID] = *r
 				state.inputOrder = append(state.inputOrder, r.InputID)
 			}
-		case *poo.InputDeliveredRecord:
+		case *core.InputDeliveredRecord:
 			state.fate[r.InputID] = true
-		case *poo.InputDroppedRecord:
+		case *core.InputDroppedRecord:
 			state.fate[r.InputID] = true
 		}
 	}
@@ -794,7 +794,7 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			called.MissingMessage = missingMessage
 			if hasResult {
 				called.ResultText = result.Text
-				called.ResultIsError = result.IsError || (!result.IsError && result.Outcome != poo.OutcomeOK && result.Outcome != poo.OutcomeStarted)
+				called.ResultIsError = result.IsError || (!result.IsError && result.Outcome != core.OutcomeOK && result.Outcome != core.OutcomeStarted)
 			}
 			pending.Calls = append(pending.Calls, called)
 		}
@@ -843,7 +843,7 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			continue
 		}
 		input := state.inputs[inputID]
-		if input.Mode == poo.InputModeFeed {
+		if input.Mode == core.InputModeFeed {
 			// A feed's input has no terminal record to recover: its own
 			// acceptance record is what a restore delivers, so the
 			// recovery leaves it alone rather than dropping it.
@@ -863,9 +863,9 @@ func PendingOf(id string, recs []poo.Record) *Pending {
 			continue
 		}
 		// A job result is the only input with no queued record.
-		mode := poo.InputModeJob
-		var note *poo.DeliveryNote
-		var attachments []poo.Attachment
+		mode := core.InputModeJob
+		var note *core.DeliveryNote
+		var attachments []core.Attachment
 		text := ""
 		if queued, ok := state.inputs[msg.InputID]; ok {
 			mode = queued.Mode
@@ -915,7 +915,7 @@ type pendingState struct {
 	// callOrder is the order the calls were recorded in.
 	callOrder []string
 	// results are the tool results, by call id.
-	results map[string]*poo.ToolResultRecord
+	results map[string]*core.ToolResultRecord
 	// messages are the calls that have a result message, by call id.
 	messages map[string]bool
 	// asks are the permission asks, by run and id.
@@ -927,11 +927,11 @@ type pendingState struct {
 	// jobs are the jobs that started, in order. A job id may repeat in
 	// a log written before the counter continued, so the order is what
 	// pairs each end with a start.
-	jobs []poo.JobStartedRecord
+	jobs []core.JobStartedRecord
 	// jobEnded reports which of the started jobs have ended.
 	jobEnded []bool
 	// feeds are the feed attempts that started, in record order.
-	feeds []poo.FeedStartedRecord
+	feeds []core.FeedStartedRecord
 	// feedEnded reports which of the started attempts have ended.
 	feedEnded []bool
 	// feedStarts are the indexes of one instance's starts, by origin. An
@@ -939,7 +939,7 @@ type pendingState struct {
 	// end is the one an end belongs to.
 	feedStarts map[string][]int
 	// inputs are the inputs that were queued, by id.
-	inputs map[string]poo.InputQueuedRecord
+	inputs map[string]core.InputQueuedRecord
 	// inputOrder is the order the inputs were queued in.
 	inputOrder []string
 	// fate are the inputs that have a delivered or dropped record.
@@ -948,7 +948,7 @@ type pendingState struct {
 	messaged map[string]bool
 	// delivering are the messages that name an input, in record order,
 	// one per input.
-	delivering []poo.MessageRecord
+	delivering []core.MessageRecord
 	// callIDs are the provider's ids of the calls, by handle.
 	callIDs map[string]string
 	// facts are what the scan learned about each run beyond its calls
@@ -961,14 +961,14 @@ type pendingState struct {
 	lastCalls map[string]callRef
 	// hooks are the turn hooks that started, by identity, and hookOrder
 	// is the order they started in.
-	hooks     map[string]poo.TurnHookRecord
+	hooks     map[string]core.TurnHookRecord
 	hookEnded map[string]bool
 	hookOrder []string
 	// subs are each feed instance's latest subscription, by feed and
 	// instance, and subOrder is the order the instances first
 	// appeared in. subActive reports the instances that have not
 	// unsubscribed since.
-	subs      map[string]poo.FeedSubscribedRecord
+	subs      map[string]core.FeedSubscribedRecord
 	subOrder  []string
 	subActive map[string]bool
 }
@@ -1045,7 +1045,7 @@ type runFacts struct {
 	retries int
 	// lastAssistant is the run's last assistant message, and trailing
 	// reports whether anything of the run followed it.
-	lastAssistant *poo.MessageRecord
+	lastAssistant *core.MessageRecord
 	trailing      bool
 	// assistantTurn is the turn of the run's last assistant message, and
 	// assistants is how many assistant messages that turn has.
@@ -1072,7 +1072,7 @@ func (f *runFacts) ran(turn int) {
 }
 
 // sawAssistant records an assistant message the run produced.
-func (f *runFacts) sawAssistant(msg *poo.MessageRecord) {
+func (f *runFacts) sawAssistant(msg *core.MessageRecord) {
 	f.note(msg.Turn)
 	if msg.Turn != f.assistantTurn {
 		f.assistantTurn = msg.Turn

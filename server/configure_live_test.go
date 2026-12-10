@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -100,8 +100,8 @@ func TestServerConfigurePartialFailurePublishesAppliedPrefix(t *testing.T) {
 		},
 		Reasoning: "medium",
 	})
-	if !errors.Is(err, poo.ErrUnknownModel) {
-		t.Fatalf("server.Configure error = %v, want %v", err, poo.ErrUnknownModel)
+	if !errors.Is(err, core.ErrUnknownModel) {
+		t.Fatalf("server.Configure error = %v, want %v", err, core.ErrUnknownModel)
 	}
 	after := sess.LiveState()
 	if after.Rev != before.Rev+1 {
@@ -116,9 +116,9 @@ func TestServerConfigurePartialFailurePublishesAppliedPrefix(t *testing.T) {
 	if got := sess.ReasoningLevel(); got != "" {
 		t.Errorf("ReasoningLevel() = %q, want empty (medium must not apply)", got)
 	}
-	var changedEvents []poo.Event
+	var changedEvents []core.Event
 	for _, ev := range sess.Events() {
-		if ev.Name == poo.EventModelsChanged {
+		if ev.Name == core.EventModelsChanged {
 			changedEvents = append(changedEvents, ev)
 		}
 	}

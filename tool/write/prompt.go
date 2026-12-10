@@ -3,7 +3,7 @@ package write
 import (
 	_ "embed"
 
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core/prompt"
 )
 
 //go:embed prompt.md

@@ -7,7 +7,7 @@ description: Inject custom CLI commands and non-CLI JSON scripts into poo withou
 
 You do not need to build a custom Go binary to give `poo` new tools. Drop a JSON manifest into `~/.config/poo/cli-registry/`, or point `cli_registry.paths` at a manifest directory. `poo` compiles the argument schema and validates calls before starting a process. It then runs the command through the session's executor, sandbox, permissions, and background jobs.
 
-The manifest format is powered by `github.com/sdougbrown/cli-registry` (`poo/cli` and `poo/tool/cliregistry`).
+The manifest format is powered by `github.com/sdougbrown/cli-registry` (`poo/ext/cli` and `poo/tool/cliregistry`).
 
 ## Walkthrough: wrapping a CLI without recompiling
 
@@ -188,7 +188,7 @@ Once manifests declare `availability` conditions:
 Every registered command runs where `bash` runs:
 
 - **Executor & sandbox**: Runs through the session's configured executor (local or [bubblewrap](/operations/sandbox)), in the session's working directory unless the manifest fixes a directory.
-- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
+- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`_examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
 
@@ -247,7 +247,7 @@ Non-CLI script tools join the exact same catalog, 30-entry promotion threshold, 
 
 ## Example: a scratch SQLite database
 
-[`examples/scratchdb/tools.json`](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/tools.json) gives the model a SQLite database for its own working state, such as task status, notes, and claims on work. It needs no Go code: two entries wrap the `sqlite3` CLI.
+[`_examples/scratchdb/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/scratchdb/tools.json) gives the model a SQLite database for its own working state, such as task status, notes, and claims on work. It needs no Go code: two entries wrap the `sqlite3` CLI.
 
 - `scratch_query` opens the database read-only and prints rows as JSON. `scratch_exec` writes. Split tools let a [permission rule](/operations/permissions-and-safety) allow reads and ask about writes.
 - The SQL arrives through a `stdin` binding, and the wrapper passes it to `sqlite3` as one argument. No shell parses it.
@@ -261,7 +261,7 @@ The state survives [compaction](/capabilities/compaction) because it lives outsi
 The [bubblewrap sandbox](/operations/sandbox) does not mount `$HOME`. A directory created there lives in the sandbox's own root and disappears when the command exits. The example therefore refuses to run when the scratch directory is missing rather than creating it. Create the directory once, and add it to `tools.bwrap.rw_binds` for a sandboxed session.
 :::
 
-See the [example README](https://github.com/sdougbrown/poo/blob/main/examples/scratchdb/README.md) for setup.
+See the [example README](https://github.com/sdougbrown/poo/blob/main/_examples/scratchdb/README.md) for setup.
 
 ## Related
 

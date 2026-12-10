@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/chat"
 )
 
@@ -54,13 +54,13 @@ func TestAForkShapesTheMessagesItAppends(t *testing.T) {
 	defer srv.Close()
 
 	tr := New(Options{Endpoint: srv.URL, Model: "m"})
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{
 		Model: "m",
 		// The request's own info, which the transport's configuration does
 		// not carry.
-		ModelInfo: poo.ModelInfo{Name: "m", Quirks: []string{"test_part_rename"}},
+		ModelInfo: core.ModelInfo{Name: "m", Quirks: []string{"test_part_rename"}},
 		MaxTokens: 1024,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "the prompt")},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "the prompt")},
 	})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -69,9 +69,9 @@ func TestAForkShapesTheMessagesItAppends(t *testing.T) {
 		t.Fatal("the snapshot holds no body")
 	}
 
-	picture := poo.ToolResultMessage("call_1", "read", "read: shot.png", false,
-		[]poo.Attachment{{Modality: poo.ModalityImage, MediaType: "image/png", Data: []byte{1, 2, 3}}})
-	reader, err := tr.Fork(context.Background(), rendered, []poo.Message{picture}, 2048, poo.ForkOptions{})
+	picture := core.ToolResultMessage("call_1", "read", "read: shot.png", false,
+		[]core.Attachment{{Modality: core.ModalityImage, MediaType: "image/png", Data: []byte{1, 2, 3}}})
+	reader, err := tr.Fork(context.Background(), rendered, []core.Message{picture}, 2048, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}

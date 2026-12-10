@@ -12,9 +12,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Tool is the write tool.
@@ -24,8 +24,8 @@ type Tool struct{}
 func New() *Tool { return &Tool{} }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name: "write",
 		Description: "Write content to a file, creating parent directories as needed " +
 			"or overwriting an existing file. Prefer edit for targeted changes to existing files.",
@@ -37,7 +37,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["path", "content"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassSideEffecting,
+		Class:      core.ClassSideEffecting,
 		PrimaryArg: "path",
 	}
 }
@@ -81,28 +81,28 @@ func (p *prepared) EvidenceArguments() json.RawMessage {
 }
 
 // Prepare validates the arguments.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("write: %v", err)
+			return nil, core.InvalidArgsf("write: %v", err)
 		}
 	}
 	if strings.TrimSpace(a.Path) == "" {
-		return nil, poo.InvalidArgsf("write: path must not be empty")
+		return nil, core.InvalidArgsf("write: path must not be empty")
 	}
 	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
 	if env.RestrictWrite && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
-		return nil, poo.InvalidArgsf("write: path is outside the working directory: %s", a.Path)
+		return nil, core.InvalidArgsf("write: path is outside the working directory: %s", a.Path)
 	}
 	// A protected path is refused before the file is touched, so the
 	// model never changes what it holds.
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
 	if err != nil {
-		return nil, poo.InvalidArgsf("write: %v", err)
+		return nil, core.InvalidArgsf("write: %v", err)
 	}
 	if protected {
-		return nil, poo.InvalidArgsf("write: path is protected by configuration: %s", a.Path)
+		return nil, core.InvalidArgsf("write: path is protected by configuration: %s", a.Path)
 	}
 	return &prepared{
 		path:    a.Path,
@@ -117,17 +117,17 @@ func (p *prepared) Targets() []string { return []string{p.abs} }
 // Call creates the file.
 //
 // The context is honoured: a cancelled run stops paying for the write.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("write: prepared value is not a write call")
+		return core.ToolResult{}, errors.New("write: prepared value is not a write call")
 	}
 
 	if !fileio.Reserve(p.abs) {
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:       fmt.Sprintf("write: another write is in progress for %s; re-read the file before retrying", p.path),
 			Structured: json.RawMessage(`{"code":"edit_conflict"}`),
 			IsError:    true,
@@ -138,21 +138,21 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	info, err := os.Stat(p.abs)
 	if err == nil {
 		if info.IsDir() {
-			return poo.ToolResult{
+			return core.ToolResult{
 				Text:    fmt.Sprintf("write: %s is a directory", p.path),
 				IsError: true,
 			}, nil
 		}
 		if err := fileio.WriteAtomic(p.abs, p.content, info.Mode().Perm()); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 		}
-		return poo.ToolResult{Text: fmt.Sprintf("wrote %s", p.path)}, nil
+		return core.ToolResult{Text: fmt.Sprintf("wrote %s", p.path)}, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
 	if err := fileio.Write(p.abs, p.content); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("write: %v", err), IsError: true}, nil
 	}
-	return poo.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
+	return core.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
 }

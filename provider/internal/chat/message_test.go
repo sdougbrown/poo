@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // An assistant turn that carried only thinking serializes with no content and
@@ -14,10 +14,10 @@ import (
 // content "" for that shape instead.
 
 func TestAnAssistantMessageWithOnlyThinkingSendsEmptyContent(t *testing.T) {
-	msgs, err := Messages([]poo.Message{{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{{
-			Kind: poo.ContentThinking,
+	msgs, err := Messages([]core.Message{{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{{
+			Kind: core.ContentThinking,
 			Text: "half a thought, cut off",
 		}},
 	}})
@@ -46,10 +46,10 @@ func TestAnAssistantMessageWithOnlyThinkingSendsEmptyContent(t *testing.T) {
 }
 
 func TestAnAssistantMessageWithToolCallsKeepsContentOmitted(t *testing.T) {
-	msgs, err := Messages([]poo.Message{{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{{
-			Kind:       poo.ContentToolCall,
+	msgs, err := Messages([]core.Message{{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{{
+			Kind:       core.ContentToolCall,
 			ToolCallID: "call_1",
 			Name:       "bash",
 			Arguments:  json.RawMessage(`{"command":"ls"}`),

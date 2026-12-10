@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
-	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/safety/hook"
 	"github.com/sdougbrown/poo/tool/grep"
 	"github.com/sdougbrown/poo/tool/history"
 	"github.com/sdougbrown/poo/tool/read"
@@ -141,16 +141,16 @@ func theStubDecider() *pootest.StubDecider {
 
 // theStubDeciderOption gives a session the stub in place of the model the
 // settings named.
-func theStubDeciderOption(stub *pootest.StubDecider) poo.Option {
-	return poo.WithDecider(poo.ModelInfo{Name: "stub-decider", Ops: []poo.Op{poo.OpSystemOne}}, stub)
+func theStubDeciderOption(stub *pootest.StubDecider) core.Option {
+	return core.WithDecider(core.ModelInfo{Name: "stub-decider", Ops: []core.Op{core.OpSystemOne}}, stub)
 }
 
 // theReadOnlyTools are the tools a binary with no bash links.
 func theReadOnlyTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+		"read":    func(config.ToolOptions) core.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+		"history": func(config.ToolOptions) core.Tool { return history.New() },
 	}
 }
 
@@ -412,12 +412,12 @@ func TestTheBuildRunsTheProfilesHooksAtItsPoints(t *testing.T) {
 	// The caller's own attach still runs: the build's attach composes
 	// with it instead of replacing it.
 	attaches := 0
-	caller := func(context.Context, *poo.Attach) (func() error, error) {
+	caller := func(context.Context, *core.Attach) (func() error, error) {
 		attaches++
 		return nil, nil
 	}
 	sess := createHookSession(t, runtime, "s1", workDir,
-		theStubDeciderOption(theStubDecider()), poo.WithSessionAttach(caller))
+		theStubDeciderOption(theStubDecider()), core.WithSessionAttach(caller))
 	runSession(t, sess, "clean up the tree")
 
 	if attaches != 1 {
@@ -512,7 +512,7 @@ func TestTheHookBudgetSitsUnderTheSessionsTimeout(t *testing.T) {
 		return nil, ctx.Err()
 	})
 	sess := createHookSession(t, runtime, "s1", workDir,
-		poo.WithDecider(poo.ModelInfo{Name: "stub-decider", Ops: []poo.Op{poo.OpSystemOne}}, hangs))
+		core.WithDecider(core.ModelInfo{Name: "stub-decider", Ops: []core.Op{core.OpSystemOne}}, hangs))
 	runSession(t, sess, "read the note")
 	if seen := requestText(transport); !strings.Contains(seen, guard.FailClosedMessage) {
 		t.Errorf("the model read no failure decision: %s", seen)
@@ -533,20 +533,20 @@ func theMatcherHook(match hook.Match) hook.Spec {
 
 // theBareTool is a linked read-only tool with no primary argument, so a
 // command matcher has nothing to read on it.
-func theBareTool(config.ToolOptions) poo.Tool { return bareTool{} }
+func theBareTool(config.ToolOptions) core.Tool { return bareTool{} }
 
 type bareTool struct{}
 
-func (bareTool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{Name: "snapshot", Description: "Lists what the session holds.", Class: poo.ClassReadOnly}
+func (bareTool) Spec() core.ToolSpec {
+	return core.ToolSpec{Name: "snapshot", Description: "Lists what the session holds.", Class: core.ClassReadOnly}
 }
 
-func (bareTool) Prepare(json.RawMessage, poo.PrepareEnv) (poo.Prepared, error) {
+func (bareTool) Prepare(json.RawMessage, core.PrepareEnv) (core.Prepared, error) {
 	return bareCall{}, nil
 }
 
-func (bareTool) Call(context.Context, poo.Prepared, poo.ToolEnv) (poo.ToolResult, error) {
-	return poo.ToolResult{}, nil
+func (bareTool) Call(context.Context, core.Prepared, core.ToolEnv) (core.ToolResult, error) {
+	return core.ToolResult{}, nil
 }
 
 type bareCall struct{}
@@ -637,7 +637,7 @@ func TestAFailedRunHookLeavesTheSessionUsable(t *testing.T) {
 	sess := createHookSession(t, runtime, "s1", t.TempDir(), theStubDeciderOption(decider))
 
 	settled := promptSession(t, sess, "audit the turn")
-	if settled.Reason != poo.ReasonHookError {
+	if settled.Reason != core.ReasonHookError {
 		t.Fatalf("the run settled as %q, want a hook error", settled.Reason)
 	}
 	if settled.Detail.Source != "before_settle:audit" {
@@ -651,7 +651,7 @@ func TestAFailedRunHookLeavesTheSessionUsable(t *testing.T) {
 	// runs again — and the hook's own answer settles this one.
 	decider.SetError(nil)
 	settled = promptSession(t, sess, "audit the turn again")
-	if settled.Reason != poo.ReasonEndTurn {
+	if settled.Reason != core.ReasonEndTurn {
 		t.Errorf("the second run settled as %q, want the model's end turn", settled.Reason)
 	}
 	if settled.Turns != 1 {
@@ -667,15 +667,15 @@ func closeRuntime(t *testing.T, runtime *config.Runtime) {
 }
 
 // createHookSession builds a session of the profile the test hooked.
-func createHookSession(t *testing.T, runtime *config.Runtime, id, workDir string, fns ...poo.Option) *poo.Session {
+func createHookSession(t *testing.T, runtime *config.Runtime, id, workDir string, fns ...core.Option) *core.Session {
 	t.Helper()
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  id,
 			Mode:       "logged",
 			CreatedAt:  "2026-11-26T12:00:00Z",
 			WorkingDir: workDir,
-			Profile:    runtime.Profile.Name, Model: poo.SessionModel{ModelID: "test-model"},
+			Profile:    runtime.Profile.Name, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, created, fns...)
@@ -687,14 +687,14 @@ func createHookSession(t *testing.T, runtime *config.Runtime, id, workDir string
 }
 
 // runSession prompts the session and waits for the run to settle.
-func runSession(t *testing.T, sess *poo.Session, prompt string) {
+func runSession(t *testing.T, sess *core.Session, prompt string) {
 	t.Helper()
 	promptSession(t, sess, prompt)
 }
 
 // promptSession prompts the session, waits for the run to settle, and
 // returns how it settled.
-func promptSession(t *testing.T, sess *poo.Session, prompt string) poo.Result {
+func promptSession(t *testing.T, sess *core.Session, prompt string) core.Result {
 	t.Helper()
 	if _, err := sess.Prompt(context.Background(), prompt); err != nil {
 		t.Fatalf("prompting: %v", err)

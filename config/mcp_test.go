@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -276,7 +276,7 @@ func TestASelectedResourceFeedShapesTheProfileTools(t *testing.T) {
 	for _, tool := range runtime.Profile.Tools {
 		offered[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
 		if !offered[name] {
 			t.Errorf("the profile does not offer the %q tool for the core's timer", name)
 		}
@@ -315,7 +315,7 @@ profile: watcher
 		}
 	}
 	for _, profile := range []string{"watcher", "plain", "quiet"} {
-		for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+		for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
 			if !offered[profile][name] {
 				t.Errorf("the %s listing offers no %q for the core's timer", profile, name)
 			}
@@ -327,7 +327,7 @@ profile: watcher
 	for _, tool := range runtime.Profile.Tools {
 		session[tool.Name] = true
 	}
-	for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+	for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
 		if !session[name] {
 			t.Errorf("the session offers no %q for the core's timer", name)
 		}

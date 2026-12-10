@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -24,7 +24,7 @@ func reasoningModel(id string) config.Model {
 		Ops:             []string{"chat"},
 		Inputs:          []string{"text"},
 		ContextLimit:    32768,
-		Reasoning:       &poo.ReasoningControl{Mode: poo.ReasoningEffort, Param: poo.ReasoningPathEffort},
+		Reasoning:       &core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort},
 		ReasoningLevels: []string{"low", "high"},
 	}
 }
@@ -63,7 +63,7 @@ profiles:
 `)
 	srv := newServer(t, settings)
 
-	create := func(t *testing.T, params protocol.CreateParams) *poo.Session {
+	create := func(t *testing.T, params protocol.CreateParams) *core.Session {
 		t.Helper()
 		params.WorkingDir = dir
 		params.SessionDir = t.TempDir()

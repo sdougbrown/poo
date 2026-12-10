@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // TestTheDescriptorReasoningBeatsTheQuirk covers a descriptor that names
@@ -18,14 +18,14 @@ func TestTheDescriptorReasoningBeatsTheQuirk(t *testing.T) {
 	tr := New(Options{
 		Endpoint: "http://127.0.0.1:1/v1",
 		Model:    "gemma4",
-		ModelInfo: poo.ModelInfo{
+		ModelInfo: core.ModelInfo{
 			Name:      "gemma4",
-			Reasoning: poo.ReasoningControl{Mode: poo.ReasoningToggle, Param: poo.ReasoningPathToggle},
+			Reasoning: core.ReasoningControl{Mode: core.ReasoningToggle, Param: core.ReasoningPathToggle},
 			Quirks:    []string{QuirkChatTemplateThinking},
 		},
 		Reasoning: "off",
 	})
-	body, err := tr.buildBody(poo.ChatRequest{Model: "gemma4", MaxTokens: 16})
+	body, err := tr.buildBody(core.ChatRequest{Model: "gemma4", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("building the body: %v", err)
 	}

@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/hook"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -56,15 +56,15 @@ func TestServedProfilesRunTheirOwnHooks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(workDir, "note.txt"), []byte("the note"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	decider := poo.ModelInfo{
-		Name: "decider-model", ModelID: "decider-model", API: poo.APIChatCompletions,
-		Ops: []poo.Op{poo.OpSystemOne}, Inputs: []poo.Modality{poo.ModalityText},
-		ContextLimit: 8192, Tools: poo.ToolCalling{Mode: poo.ToolsNative},
+	decider := core.ModelInfo{
+		Name: "decider-model", ModelID: "decider-model", API: core.APIChatCompletions,
+		Ops: []core.Op{core.OpSystemOne}, Inputs: []core.Modality{core.ModalityText},
+		ContextLimit: 8192, Tools: core.ToolCalling{Mode: core.ToolsNative},
 	}
-	model := poo.ModelInfo{
-		Name: "chat-model", ModelID: "chat-model", API: poo.APIChatCompletions,
-		Ops: []poo.Op{poo.OpChat}, Inputs: []poo.Modality{poo.ModalityText},
-		ContextLimit: 32768, Tools: poo.ToolCalling{Mode: poo.ToolsNative},
+	model := core.ModelInfo{
+		Name: "chat-model", ModelID: "chat-model", API: core.APIChatCompletions,
+		Ops: []core.Op{core.OpChat}, Inputs: []core.Modality{core.ModalityText},
+		ContextLimit: 32768, Tools: core.ToolCalling{Mode: core.ToolsNative},
 	}
 	for _, tt := range []struct {
 		profile string

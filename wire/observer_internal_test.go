@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -33,7 +33,7 @@ func TestAnEventDuringTheAttachWaitsForTheEarlierOnes(t *testing.T) {
 		return nil
 	}
 
-	if err := o.Observe(poo.Event{Seq: 1, Name: poo.EventFeedStarted}); err != nil {
+	if err := o.Observe(core.Event{Seq: 1, Name: core.EventFeedStarted}); err != nil {
 		t.Fatalf("observing the early event: %v", err)
 	}
 	attached := make(chan struct{})
@@ -44,7 +44,7 @@ func TestAnEventDuringTheAttachWaitsForTheEarlierOnes(t *testing.T) {
 	// The attach is sending the early event; the next one arrives now.
 	<-first
 	observed := make(chan error, 1)
-	go func() { observed <- o.Observe(poo.Event{Seq: 2, Name: poo.EventFeedEnded}) }()
+	go func() { observed <- o.Observe(core.Event{Seq: 2, Name: core.EventFeedEnded}) }()
 	select {
 	case err := <-observed:
 		if err != nil {

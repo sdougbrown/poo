@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The parser reads tool calls out of a model's text.
@@ -148,7 +148,7 @@ const MistralCallsOpen = "[TOOL_CALLS]"
 const textCallIndexBase = 1000
 
 // Feed takes a text delta and returns the events it produced.
-func (p *Parser) Feed(text string) []poo.StreamItem {
+func (p *Parser) Feed(text string) []core.StreamItem {
 	if !p.on() {
 		return nil
 	}
@@ -161,11 +161,11 @@ func (p *Parser) Feed(text string) []poo.StreamItem {
 // A call that arrived without its closing marker is still a call, as long
 // as its body parses. A body that does not parse stays in the model's
 // prose, exactly as the model wrote it.
-func (p *Parser) Flush() []poo.StreamItem {
+func (p *Parser) Flush() []core.StreamItem {
 	if !p.on() {
 		return nil
 	}
-	var out []poo.StreamItem
+	var out []core.StreamItem
 	if p.inCall {
 		// The call never closed. The body is what arrived, plus the tail
 		// the parser held back in case it was the start of the closing
@@ -202,8 +202,8 @@ func (p *Parser) Flush() []poo.StreamItem {
 }
 
 // drain consumes the buffer, returning the events it produced.
-func (p *Parser) drain() []poo.StreamItem {
-	var out []poo.StreamItem
+func (p *Parser) drain() []core.StreamItem {
+	var out []core.StreamItem
 	for {
 		if p.inCall {
 			ev, done := p.consumeCall()
@@ -293,7 +293,7 @@ func (p *Parser) openCall(kind callKind) {
 // buffer is emptied as the text arrives. The closing marker may straddle
 // the two, so the search is over the whole body and what is left of the
 // buffer, and the text before the marker is moved into the body.
-func (p *Parser) consumeCall() ([]poo.StreamItem, bool) {
+func (p *Parser) consumeCall() ([]core.StreamItem, bool) {
 	switch p.callKind {
 	case kindTagged:
 		return p.consumeUntil(ToolCallClose)
@@ -310,7 +310,7 @@ func (p *Parser) consumeCall() ([]poo.StreamItem, bool) {
 //
 // The marker may straddle the body and the buffer, so the search is over
 // the two together.
-func (p *Parser) consumeUntil(marker string) ([]poo.StreamItem, bool) {
+func (p *Parser) consumeUntil(marker string) ([]core.StreamItem, bool) {
 	combined := p.callBody + p.buf
 	// The search starts far enough back that a marker split across the
 	// body and the buffer is still found.
@@ -342,7 +342,7 @@ func (p *Parser) consumeUntil(marker string) ([]poo.StreamItem, bool) {
 	if events, _, ok := p.parseBody(p.callBody); ok {
 		return events, true
 	}
-	return []poo.StreamItem{textEvent(p.callText), parseErrorEvent(p.callText, p.lastReason)}, true
+	return []core.StreamItem{textEvent(p.callText), parseErrorEvent(p.callText, p.lastReason)}, true
 }
 
 // consumeArray advances a call that is a JSON array.
@@ -350,7 +350,7 @@ func (p *Parser) consumeUntil(marker string) ([]poo.StreamItem, bool) {
 // The array ends at its matching bracket. The scan runs over the new
 // text only: the body already counted the brackets it holds, and
 // counting them again would unbalance the depth.
-func (p *Parser) consumeArray() ([]poo.StreamItem, bool) {
+func (p *Parser) consumeArray() ([]core.StreamItem, bool) {
 	for i := 0; i < len(p.buf); i++ {
 		c := p.buf[i]
 		if p.inString {
@@ -381,7 +381,7 @@ func (p *Parser) consumeArray() ([]poo.StreamItem, bool) {
 				if events, _, ok := p.parseMistral(p.callBody); ok {
 					return events, true
 				}
-				return []poo.StreamItem{textEvent(p.callText), parseErrorEvent(p.callText, p.lastReason)}, true
+				return []core.StreamItem{textEvent(p.callText), parseErrorEvent(p.callText, p.lastReason)}, true
 			}
 		}
 	}
@@ -396,7 +396,7 @@ func (p *Parser) consumeArray() ([]poo.StreamItem, bool) {
 // The body ends at the object's matching brace. The scan runs over the
 // new text only: the body already counted the braces it holds, and
 // counting them again would unbalance the depth.
-func (p *Parser) consumeJSON() ([]poo.StreamItem, bool) {
+func (p *Parser) consumeJSON() ([]core.StreamItem, bool) {
 	for i := 0; i < len(p.buf); i++ {
 		c := p.buf[i]
 		if p.inString {
@@ -427,7 +427,7 @@ func (p *Parser) consumeJSON() ([]poo.StreamItem, bool) {
 				if events, _, ok := p.parseBody(p.callBody); ok {
 					return events, true
 				}
-				return []poo.StreamItem{textEvent(p.callText), parseErrorEvent(p.callText, p.lastReason)}, true
+				return []core.StreamItem{textEvent(p.callText), parseErrorEvent(p.callText, p.lastReason)}, true
 			}
 		}
 	}
@@ -487,7 +487,7 @@ type callStart struct {
 // track records what a batch of events leaves behind: prose that does
 // not end in a newline leaves the buffer mid-line, and a call does not.
 // It returns the events unchanged.
-func (p *Parser) track(events ...poo.StreamItem) []poo.StreamItem {
+func (p *Parser) track(events ...core.StreamItem) []core.StreamItem {
 	for _, ev := range events {
 		switch ev.Kind {
 		case "delta":
@@ -564,7 +564,7 @@ func (p *Parser) readsMarker(marker string) bool {
 //
 // It returns the events the call produced, the reason the body is not a
 // call, and whether it is one.
-func (p *Parser) parseBody(body string) ([]poo.StreamItem, string, bool) {
+func (p *Parser) parseBody(body string) ([]core.StreamItem, string, bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		p.lastReason = "the call is empty"
@@ -590,7 +590,7 @@ func (p *Parser) parseBody(body string) ([]poo.StreamItem, string, bool) {
 }
 
 // parseCallBody reads a JSON call body.
-func (p *Parser) parseCallBody(body string) ([]poo.StreamItem, string, bool) {
+func (p *Parser) parseCallBody(body string) ([]core.StreamItem, string, bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, "the call is empty", false
@@ -621,14 +621,14 @@ func (p *Parser) parseCallBody(body string) ([]poo.StreamItem, string, bool) {
 	if !ok {
 		return nil, "the call has no name", false
 	}
-	return []poo.StreamItem{ev}, "", true
+	return []core.StreamItem{ev}, "", true
 }
 
 // parseMistral reads a Mistral-style call list.
 //
 // The list is a JSON array of calls, and the arguments of a call may be
 // an object or a string holding one.
-func (p *Parser) parseMistral(body string) ([]poo.StreamItem, string, bool) {
+func (p *Parser) parseMistral(body string) ([]core.StreamItem, string, bool) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return nil, "the call list is empty", false
@@ -643,7 +643,7 @@ func (p *Parser) parseMistral(body string) ([]poo.StreamItem, string, bool) {
 	if len(calls) == 0 {
 		return nil, "the call list is empty", false
 	}
-	var out []poo.StreamItem
+	var out []core.StreamItem
 	for _, c := range calls {
 		args := "{}"
 		if len(c.Arguments) > 0 {
@@ -668,7 +668,7 @@ func (p *Parser) parseMistral(body string) ([]poo.StreamItem, string, bool) {
 }
 
 // parseXMLCall reads a Qwen-style XML call body.
-func (p *Parser) parseXMLCall(body string) ([]poo.StreamItem, string, bool) {
+func (p *Parser) parseXMLCall(body string) ([]core.StreamItem, string, bool) {
 	nm := between(body, "<name>", "</name>")
 	if nm == "" {
 		return nil, "the call has no name element", false
@@ -685,7 +685,7 @@ func (p *Parser) parseXMLCall(body string) ([]poo.StreamItem, string, bool) {
 	if !ok {
 		return nil, "the call has no name", false
 	}
-	return []poo.StreamItem{ev}, "", true
+	return []core.StreamItem{ev}, "", true
 }
 
 // isJSONObject reports whether a raw JSON value is an object.
@@ -712,17 +712,17 @@ func between(s, open, close string) string {
 }
 
 // toolEvent builds a tool call event.
-func (p *Parser) toolEvent(name, args string) (poo.StreamItem, bool) {
+func (p *Parser) toolEvent(name, args string) (core.StreamItem, bool) {
 	if name == "" {
-		return poo.StreamItem{}, false
+		return core.StreamItem{}, false
 	}
 	if !isJSONObject(json.RawMessage(args)) {
 		args = "{}"
 	}
 	p.seq++
-	return poo.StreamItem{
+	return core.StreamItem{
 		Kind: "tool_call",
-		ToolCall: &poo.ToolCallDelta{
+		ToolCall: &core.ToolCallDelta{
 			// The parsed calls start after the provider's own calls, so
 			// the two kinds never share a slot in the auto mode.
 			Index:     textCallIndexBase + p.seq - 1,
@@ -732,19 +732,19 @@ func (p *Parser) toolEvent(name, args string) (poo.StreamItem, bool) {
 			Complete:  true,
 			// The call was read out of the model's own text, and the
 			// record says so.
-			Origin: poo.CallOriginParsedText,
+			Origin: core.CallOriginParsedText,
 		},
 	}, true
 }
 
 // textEvent builds a text delta.
-func textEvent(text string) poo.StreamItem {
-	return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "text", Text: text}}
+func textEvent(text string) core.StreamItem {
+	return core.StreamItem{Kind: "delta", Delta: &core.Delta{Kind: "text", Text: text}}
 }
 
 // thinkingEvent builds a thinking delta.
-func thinkingEvent(text string) poo.StreamItem {
-	return poo.StreamItem{Kind: "delta", Delta: &poo.Delta{Kind: "thinking", Text: text}}
+func thinkingEvent(text string) core.StreamItem {
+	return core.StreamItem{Kind: "delta", Delta: &core.Delta{Kind: "thinking", Text: text}}
 }
 
 // parseErrorEvent builds the event that reports a tool call the model
@@ -752,13 +752,13 @@ func thinkingEvent(text string) poo.StreamItem {
 //
 // The failure is recoverable: the text is not lost, and the model gets
 // another turn.
-func parseErrorEvent(text, reason string) poo.StreamItem {
+func parseErrorEvent(text, reason string) core.StreamItem {
 	if reason == "" {
 		reason = "the call is not one this model writes"
 	}
-	return poo.StreamItem{
+	return core.StreamItem{
 		Kind: "error",
-		Error: &poo.StreamError{
+		Error: &core.StreamError{
 			Message:     "your tool call could not be parsed: " + reason,
 			Text:        text,
 			Recoverable: true,

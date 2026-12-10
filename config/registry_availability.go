@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
 )
 
 // ProfileSideEffectingCondition is the availability condition poo supplies
@@ -55,7 +55,7 @@ func (r *Runtime) offeredCatalog() *cli.Catalog {
 // An elevated catalog contributes nothing: its entries are tools of their own
 // by now, so a hit for one would name a call the session does not offer, and
 // the model already reads each entry in the tool list.
-func offeredView(catalog *cli.Catalog, elevated []poo.ToolInfo, started []MCPRunning, searched bool) cli.Offerings {
+func offeredView(catalog *cli.Catalog, elevated []core.ToolInfo, started []MCPRunning, searched bool) cli.Offerings {
 	return func() []cli.Offered {
 		var entries []cli.Offered
 		if len(elevated) == 0 && searched {
@@ -78,7 +78,7 @@ func offeredView(catalog *cli.Catalog, elevated []poo.ToolInfo, started []MCPRun
 // how a read-only profile is offered the entries that only read.
 //
 // A profile that offers no tools earns none of it.
-func offeredRegistry(loaded *cli.Catalog, tools []poo.ToolInfo) (*cli.Catalog, error) {
+func offeredRegistry(loaded *cli.Catalog, tools []core.ToolInfo) (*cli.Catalog, error) {
 	if loaded == nil || len(tools) == 0 {
 		return nil, nil
 	}

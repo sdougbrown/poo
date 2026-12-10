@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/finish"
 )
 
@@ -25,7 +25,7 @@ func TestTheToolDescribesItself(t *testing.T) {
 	if spec.Name != finish.ToolName {
 		t.Errorf("the tool's name is %q, want %q", spec.Name, finish.ToolName)
 	}
-	if spec.Class != poo.ClassReadOnly {
+	if spec.Class != core.ClassReadOnly {
 		t.Errorf("the tool's class is %q, want read_only", spec.Class)
 	}
 	if !json.Valid(spec.Schema) {
@@ -48,7 +48,7 @@ func TestAValidResultIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	prepared, err := tool.Prepare(json.RawMessage(`{"result":{"answer":"42"}}`), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(`{"result":{"answer":"42"}}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing the call: %v", err)
 	}
@@ -73,11 +73,11 @@ func TestAMissingRequiredFieldIsARecoverableError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	_, err = tool.Prepare(json.RawMessage(`{"result":{"wrong":"yes"}}`), poo.PrepareEnv{})
+	_, err = tool.Prepare(json.RawMessage(`{"result":{"wrong":"yes"}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the tool accepted a result that is missing a required field")
 	}
-	var invalid *poo.ErrInvalidArgs
+	var invalid *core.ErrInvalidArgs
 	if !asInvalidArgs(err, &invalid) {
 		t.Fatalf("the error is %T, want an ErrInvalidArgs", err)
 	}
@@ -90,7 +90,7 @@ func TestAWrongTypeIsARecoverableError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	_, err = tool.Prepare(json.RawMessage(`{"result":{"answer":42}}`), poo.PrepareEnv{})
+	_, err = tool.Prepare(json.RawMessage(`{"result":{"answer":42}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the tool accepted a result of the wrong type")
 	}
@@ -104,7 +104,7 @@ func TestAnUnknownFieldIsARecoverableError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	_, err = tool.Prepare(json.RawMessage(`{"result":{"answer":"42","extra":true}}`), poo.PrepareEnv{})
+	_, err = tool.Prepare(json.RawMessage(`{"result":{"answer":"42","extra":true}}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the tool accepted a result with an unknown field")
 	}
@@ -117,10 +117,10 @@ func TestAnEnumIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"status":"ok"}}`), poo.PrepareEnv{}); err != nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"status":"ok"}}`), core.PrepareEnv{}); err != nil {
 		t.Fatalf("the tool refused an allowed value: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"status":"maybe"}}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"status":"maybe"}}`), core.PrepareEnv{}); err == nil {
 		t.Fatal("the tool accepted a value outside the enum")
 	}
 }
@@ -132,10 +132,10 @@ func TestAnItemsSchemaIsChecked(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"files":["a","b"]}}`), poo.PrepareEnv{}); err != nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"files":["a","b"]}}`), core.PrepareEnv{}); err != nil {
 		t.Fatalf("the tool refused a valid array: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"files":["a",1]}}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"files":["a",1]}}`), core.PrepareEnv{}); err == nil {
 		t.Fatal("the tool accepted an array with a wrong item type")
 	}
 }
@@ -147,7 +147,7 @@ func TestAnUnknownArgumentIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	_, err = tool.Prepare(json.RawMessage(`{"result":{},"extra":1}`), poo.PrepareEnv{})
+	_, err = tool.Prepare(json.RawMessage(`{"result":{},"extra":1}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the tool accepted an unknown argument")
 	}
@@ -159,7 +159,7 @@ func TestACallWithoutAResultIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	_, err = tool.Prepare(json.RawMessage(`{}`), poo.PrepareEnv{})
+	_, err = tool.Prepare(json.RawMessage(`{}`), core.PrepareEnv{})
 	if err == nil {
 		t.Fatal("the tool accepted a call without a result")
 	}
@@ -172,11 +172,11 @@ func TestTheToolReturnsTheResult(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	prepared, err := tool.Prepare(json.RawMessage(`{"result":{"answer":"42"}}`), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(`{"result":{"answer":"42"}}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing the call: %v", err)
 	}
-	result, err := tool.Call(context.Background(), prepared, poo.ToolEnv{})
+	result, err := tool.Call(context.Background(), prepared, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("calling the tool: %v", err)
 	}
@@ -198,9 +198,9 @@ func TestASchemaThatIsNotJSONIsRefused(t *testing.T) {
 }
 
 // asInvalidArgs reports that the error is an ErrInvalidArgs.
-func asInvalidArgs(err error, target **poo.ErrInvalidArgs) bool {
+func asInvalidArgs(err error, target **core.ErrInvalidArgs) bool {
 	for err != nil {
-		if e, ok := err.(*poo.ErrInvalidArgs); ok {
+		if e, ok := err.(*core.ErrInvalidArgs); ok {
 			*target = e
 			return true
 		}
@@ -258,7 +258,7 @@ func TestTheAdvertisedArgumentsAreCallable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the arguments: %v", err)
 	}
-	prepared, err := tool.Prepare(raw, poo.PrepareEnv{})
+	prepared, err := tool.Prepare(raw, core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("the arguments %s conform to the advertised schema %s but Prepare rejects them: %v", raw, tool.Spec().Schema, err)
 	}
@@ -283,10 +283,10 @@ func TestAnEnumComparesJSONTypes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"answer":"1"}}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"answer":"1"}}`), core.PrepareEnv{}); err == nil {
 		t.Fatal(`the tool accepted the string "1" for the numeric enum [1]`)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"answer":1}}`), poo.PrepareEnv{}); err != nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"answer":1}}`), core.PrepareEnv{}); err != nil {
 		t.Fatalf("the tool refused the numeric value the enum allows: %v", err)
 	}
 }
@@ -300,10 +300,10 @@ func TestAClosedObjectWithNoPropertiesAcceptsNoFields(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the tool: %v", err)
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{"unexpected":"accepted"}}`), poo.PrepareEnv{}); err == nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{"unexpected":"accepted"}}`), core.PrepareEnv{}); err == nil {
 		t.Fatal("the tool accepted a field with additionalProperties: false and no properties")
 	}
-	if _, err := tool.Prepare(json.RawMessage(`{"result":{}}`), poo.PrepareEnv{}); err != nil {
+	if _, err := tool.Prepare(json.RawMessage(`{"result":{}}`), core.PrepareEnv{}); err != nil {
 		t.Fatalf("the tool refused the empty object the schema allows: %v", err)
 	}
 }

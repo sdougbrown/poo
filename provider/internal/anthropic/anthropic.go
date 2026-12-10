@@ -14,7 +14,7 @@ package anthropic
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
@@ -88,7 +88,7 @@ type Tool struct {
 //
 // A spec with no schema is a tool that opted out of one, and the API takes
 // no tool without an input schema, so the tool is sent the empty object.
-func Tools(specs []poo.ToolSpec) []Tool {
+func Tools(specs []core.ToolSpec) []Tool {
 	var out []Tool
 	for _, spec := range specs {
 		schema := spec.Schema

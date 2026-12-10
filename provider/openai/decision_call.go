@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo/decide"
+	"github.com/sdougbrown/poo/core/decide"
 )
 
 // The call machinery the decision transports share.

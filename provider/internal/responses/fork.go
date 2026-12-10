@@ -3,7 +3,7 @@ package responses
 import (
 	"encoding/json"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
@@ -13,11 +13,11 @@ import (
 // input item. The result is serialized again in the order the body already had
 // its keys. Every other byte is the body's own, so a fork's prefix is the one
 // the endpoint has already cached.
-func AppendInput(body []byte, appended []poo.Message, reads Modalities) ([]byte, error) {
+func AppendInput(body []byte, appended []core.Message, reads Modalities) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}
@@ -26,8 +26,8 @@ func AppendInput(body []byte, appended []poo.Message, reads Modalities) ([]byte,
 		var items []json.RawMessage
 		if raw, ok := payload["input"]; ok {
 			if err := json.Unmarshal(raw, &items); err != nil {
-				return nil, &poo.ProviderError{
-					Kind:    poo.ProviderKindInvalidRequest,
+				return nil, &core.ProviderError{
+					Kind:    core.ProviderKindInvalidRequest,
 					Message: "the request snapshot's input does not decode",
 				}
 			}
@@ -45,8 +45,8 @@ func AppendInput(body []byte, appended []poo.Message, reads Modalities) ([]byte,
 				Content: []inputPart{{Type: "input_text", Text: instructions}},
 			})
 			if err != nil {
-				return nil, &poo.ProviderError{
-					Kind:    poo.ProviderKindInvalidRequest,
+				return nil, &core.ProviderError{
+					Kind:    core.ProviderKindInvalidRequest,
 					Message: "the appended instruction does not encode",
 				}
 			}
@@ -55,8 +55,8 @@ func AppendInput(body []byte, appended []poo.Message, reads Modalities) ([]byte,
 		items = append(items, converted...)
 		raw, err := json.Marshal(items)
 		if err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the input items do not encode",
 			}
 		}
@@ -85,15 +85,15 @@ func WithMaxOutputTokens(body []byte, maxTokens int) ([]byte, error) {
 	}
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}
 	raw, err := json.Marshal(maxTokens)
 	if err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the output limit does not encode",
 		}
 	}
@@ -115,8 +115,8 @@ func WithMaxOutputTokens(body []byte, maxTokens int) ([]byte, error) {
 func WithJSONFormat(body []byte) ([]byte, error) {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}
@@ -127,8 +127,8 @@ func WithJSONFormat(body []byte) ([]byte, error) {
 	} else {
 		var text map[string]json.RawMessage
 		if err := json.Unmarshal(raw, &text); err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the request snapshot's text field is not an object",
 			}
 		}
@@ -142,8 +142,8 @@ func WithJSONFormat(body []byte) ([]byte, error) {
 			if json.Unmarshal(existing, &named) == nil && named.Type == "json_object" {
 				return body, nil
 			}
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the request snapshot already names a response format the JSON ask cannot replace",
 			}
 		}

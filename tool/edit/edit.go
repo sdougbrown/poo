@@ -16,9 +16,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/fileio"
-	"github.com/sdougbrown/poo/protect"
+	"github.com/sdougbrown/poo/safety/protect"
 )
 
 // Tool is the edit tool.
@@ -28,8 +28,8 @@ type Tool struct{}
 func New() *Tool { return &Tool{} }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "edit",
 		Description: "Replace an exact string in a file, or batch several replacements to one file.",
 		Schema: json.RawMessage(`{
@@ -57,7 +57,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "required": ["path"]
 ,"additionalProperties":false}`),
-		Class:      poo.ClassSideEffecting,
+		Class:      core.ClassSideEffecting,
 		PrimaryArg: "path",
 	}
 }
@@ -215,28 +215,28 @@ func (t *Tool) NormalizeArgs(raw json.RawMessage) json.RawMessage {
 }
 
 // Prepare validates the arguments.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("edit: %v", err)
+			return nil, core.InvalidArgsf("edit: %v", err)
 		}
 	}
 	if strings.TrimSpace(a.Path) == "" {
-		return nil, poo.InvalidArgsf("edit: path must not be empty")
+		return nil, core.InvalidArgsf("edit: path must not be empty")
 	}
 	var subs []sub
 	if len(a.Edits) > 0 {
 		if a.Old != nil || a.New != nil {
-			return nil, poo.InvalidArgsf("edit: give either old and new, or edits, not both")
+			return nil, core.InvalidArgsf("edit: give either old and new, or edits, not both")
 		}
 		if a.ReplaceAll {
-			return nil, poo.InvalidArgsf("edit: replace_all belongs to each item of edits, not to the batch")
+			return nil, core.InvalidArgsf("edit: replace_all belongs to each item of edits, not to the batch")
 		}
 		subs = a.Edits
 	} else {
 		if a.Old == nil || a.New == nil {
-			return nil, poo.InvalidArgsf("edit: old and new are required")
+			return nil, core.InvalidArgsf("edit: old and new are required")
 		}
 		subs = []sub{{Old: *a.Old, New: *a.New, ReplaceAll: a.ReplaceAll}}
 	}
@@ -245,28 +245,28 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 		// An empty old text is the create call, and a create cannot sit
 		// inside a batch: the file either exists already or it does not.
 		if batched && s.Old == "" {
-			return nil, poo.InvalidArgsf("edit: edits[%d] has an empty old text; a batch edits an existing file", i)
+			return nil, core.InvalidArgsf("edit: edits[%d] has an empty old text; a batch edits an existing file", i)
 		}
 	}
 	for i := 0; i < len(subs); i++ {
 		for j := i + 1; j < len(subs); j++ {
 			if subs[i].Old == subs[j].Old {
-				return nil, poo.InvalidArgsf("edit: edits[%d] and edits[%d] replace the same old text", i, j)
+				return nil, core.InvalidArgsf("edit: edits[%d] and edits[%d] replace the same old text", i, j)
 			}
 		}
 	}
 	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
 	if env.RestrictEdit && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
-		return nil, poo.InvalidArgsf("edit: path is outside the working directory: %s", a.Path)
+		return nil, core.InvalidArgsf("edit: path is outside the working directory: %s", a.Path)
 	}
 	// A protected path is refused before the file is touched, so the
 	// model never changes what it holds.
 	protected, err := protect.Guarded(env.ProtectedPaths, abs)
 	if err != nil {
-		return nil, poo.InvalidArgsf("edit: %v", err)
+		return nil, core.InvalidArgsf("edit: %v", err)
 	}
 	if protected {
-		return nil, poo.InvalidArgsf("edit: path is protected by configuration: %s", a.Path)
+		return nil, core.InvalidArgsf("edit: path is protected by configuration: %s", a.Path)
 	}
 	return &prepared{
 		path: a.Path,
@@ -301,17 +301,17 @@ func applyMatch(path, content string, s sub) (string, int, string) {
 // Call makes the change.
 //
 // The context is honoured: a cancelled run stops paying for the edit.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("edit: prepared value is not an edit call")
+		return core.ToolResult{}, errors.New("edit: prepared value is not an edit call")
 	}
 
 	if !fileio.Reserve(p.abs) {
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:       fmt.Sprintf("edit: another write is in progress for %s; re-read the file before retrying", p.path),
 			Structured: json.RawMessage(`{"code":"edit_conflict"}`),
 			IsError:    true,
@@ -321,7 +321,7 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 
 	content, mode, exists, err := read(p.abs)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if len(p.subs) > 1 {
 		return p.callBatch(ctx, content, mode, exists)
@@ -330,18 +330,18 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	s := p.subs[0]
 	if !exists {
 		if s.Old != "" {
-			return poo.ToolResult{
+			return core.ToolResult{
 				Text:    fmt.Sprintf("edit: %s does not exist, and an edit with an empty old text creates it", p.path),
 				IsError: true,
 			}, nil
 		}
 		if err := fileio.Write(p.abs, s.New); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 		}
-		return poo.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
+		return core.ToolResult{Text: fmt.Sprintf("created %s", p.path)}, nil
 	}
 	if s.Old == "" {
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:    fmt.Sprintf("edit: %s exists, so the old text must not be empty", p.path),
 			IsError: true,
 		}, nil
@@ -349,23 +349,23 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 
 	replaced, count, refusal := applyMatch(p.path, content, s)
 	if refusal != "" {
-		return poo.ToolResult{Text: refusal, IsError: true}, nil
+		return core.ToolResult{Text: refusal, IsError: true}, nil
 	}
 	// The singular path holds the same resource line as the batch: a
 	// replacement cannot grow the file past the ceiling either.
 	if ceiling := len(content) * batchMaxGrowth; len(replaced) > ceiling {
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:    fmt.Sprintf("edit: the replacement would grow %s past %d bytes", p.path, ceiling),
 			IsError: true,
 		}, nil
 	}
 	if err := fileio.WriteAtomic(p.abs, replaced, mode); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if s.ReplaceAll {
-		return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, count)}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements", p.path, count)}, nil
 	}
-	return poo.ToolResult{Text: fmt.Sprintf("edited %s: 1 replacement", p.path)}, nil
+	return core.ToolResult{Text: fmt.Sprintf("edited %s: 1 replacement", p.path)}, nil
 }
 
 // callBatch applies a batch of replacements to one file.
@@ -373,12 +373,12 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 // Every replacement runs against the result of the one before it, in
 // memory. The file is written once, after all of them have matched, so
 // a failure partway through the batch leaves the file untouched.
-func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMode, exists bool) (poo.ToolResult, error) {
+func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMode, exists bool) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if !exists {
-		return poo.ToolResult{
+		return core.ToolResult{
 			Text:    fmt.Sprintf("edit: %s does not exist, so there is nothing to batch over", p.path),
 			IsError: true,
 		}, nil
@@ -387,13 +387,13 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 	total := 0
 	for i, s := range p.subs {
 		if err := ctx.Err(); err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 		}
 		// The match decides first, so a growth refusal never masks the
 		// miss or the ambiguity the model needs to fix.
 		replaced, count, refusal := applyMatch(p.path, content, s)
 		if refusal != "" {
-			return poo.ToolResult{
+			return core.ToolResult{
 				Text:    fmt.Sprintf("edit: edits[%d] failed; the file is unchanged\n%s", i, refusal),
 				IsError: true,
 			}, nil
@@ -403,7 +403,7 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 		// and a large count must not wrap.
 		delta := int64(len(replaced)) - int64(len(content))
 		if delta > int64(ceiling) {
-			return poo.ToolResult{
+			return core.ToolResult{
 				Text:    fmt.Sprintf("edit: edits[%d] would grow %s past %d bytes; the batch is refused", i, p.path, ceiling),
 				IsError: true,
 			}, nil
@@ -412,12 +412,12 @@ func (p *prepared) callBatch(ctx context.Context, content string, mode os.FileMo
 		total += count
 	}
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
 	if err := fileio.WriteAtomic(p.abs, content, mode); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("edit: %v", err), IsError: true}, nil
 	}
-	return poo.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))}, nil
+	return core.ToolResult{Text: fmt.Sprintf("edited %s: %d replacements across %d edits", p.path, total, len(p.subs))}, nil
 }
 
 // read reads a file and reports whether it is there.

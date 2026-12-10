@@ -1,0 +1,338 @@
+// Package viewhost serves poo's view surface: the host a binary links through
+// wire.Options.View to render chrome, gate intents and route them for the
+// clients that negotiate the surface.
+//
+// The host renders what the session's live state says. It assembles a
+// client.State per session — the live-state snapshot, the repository state
+// its git provider reads, the catalog the connection lists once — and derives
+// everything from it: availability from client.Conditions over the base
+// intent table, chrome from the state's own fields. It never decides what a
+// session does: an intent is checked against the table, its arguments are
+// checked against the intent, and the call it routes to is the wire's own,
+// with the wire's own refusals.
+//
+// Each session has one owner goroutine (see projection), so a session's
+// state, its view generations and its delivery have one writer. The UI
+// plugins the binary loaded (viewhost/plugin) run on that goroutine too: a
+// plugin renders over the state the owner assembled, and the slots it renders
+// replace the built-in chrome's.
+package viewhost
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ui/viewhost/plugin"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// DefaultBudget is the largest encoded view snapshot or update the host
+// sends, when Options.Budget names none.
+//
+// A view line shares the output queue with the reliable traffic, and the
+// state it carries grows with the session's rows and feed values. Past the
+// budget the host fits the state to its summary form rather than send a line
+// that crowds the queue; a client that needs every row pulls
+// session/live_state itself.
+const DefaultBudget = 256 << 10
+
+// Options configure a host.
+type Options struct {
+	// Git runs git for the git provider. Nil runs none: the state carries no
+	// repository, and the chrome shows none.
+	Git GitRunner
+	// Clock is the time source for coalescing and the git provider's
+	// interval. Nil is the system clock.
+	Clock Clock
+	// Budget is the largest encoded view snapshot or update. Zero takes
+	// DefaultBudget. Either way it clamps to half the connection's queue
+	// bytes, the rule the wire's own page budget follows.
+	Budget int
+	// Plugins are the UI plugins the binary loaded when it started. Nil
+	// loads none, and the view is the built-in chrome.
+	Plugins *plugin.Set
+	// DisplaySettings reads the settings form's values and conditions
+	// from the document settings/get answers: config.DisplaySettings, in
+	// a binary that links the settings. Nil serves no settings form.
+	DisplaySettings func(document []byte) (values, conditions map[string]any, err error)
+}
+
+// Clock is the time source a host reads.
+type Clock interface {
+	// Now is the current time.
+	Now() time.Time
+	// After returns a channel that receives once d has passed.
+	After(d time.Duration) <-chan time.Time
+}
+
+// systemClock is the wall clock.
+type systemClock struct{}
+
+func (systemClock) Now() time.Time                         { return time.Now() }
+func (systemClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+// New returns the constructor wire.Options.View takes: one host per
+// connection, built with what the server holds of it.
+func New(opts Options) func(wire.ViewConn) wire.ViewHost {
+	if opts.Clock == nil {
+		opts.Clock = systemClock{}
+	}
+	if opts.Budget <= 0 {
+		opts.Budget = DefaultBudget
+	}
+	if opts.Plugins == nil {
+		opts.Plugins = &plugin.Set{}
+	}
+	return func(conn wire.ViewConn) wire.ViewHost {
+		// The budget follows the queue: a view line is one line the
+		// queue takes, and a budget above the queue's own would refuse
+		// every update and re-render on each drain — the failure the
+		// wire's page budget clamps against too.
+		if half := conn.QueueBytes() / 2; opts.Budget > half {
+			opts.Budget = half
+		}
+		h := newHost(conn, opts)
+		conn.OnDrain(h.drained)
+		return h
+	}
+}
+
+// Host serves the view surface of one connection.
+type Host struct {
+	conn wire.ViewConn
+	opts Options
+	// static is what every view of the connection shares: the theme, the
+	// keymap, the intents and the palette, the plugins' additions included.
+	static staticView
+
+	// catalog is the latest models/list result. catalogMu serializes the
+	// first listing if it has not yet been populated by a refresh.
+	catalogMu sync.Mutex
+	catalog   atomic.Pointer[protocol.ModelsResult]
+
+	// mu guards the projections and closed.
+	mu          sync.Mutex
+	projections map[string]*projection
+	// closed says the connection ended: a session the server still names is
+	// not served.
+	closed bool
+}
+
+func newHost(conn wire.ViewConn, opts Options) *Host {
+	return &Host{
+		conn:        conn,
+		opts:        opts,
+		static:      newStaticView(opts.Plugins, opts.forms()),
+		projections: map[string]*projection{},
+	}
+}
+
+// SessionOpened starts the session's projection owner.
+//
+// It runs on the path that answers the client, so it starts the owner and
+// returns: the owner reads the live state itself.
+func (h *Host) SessionOpened(sessionID string, sess *core.Session, info protocol.SessionInfo) {
+	h.sessionOpened(sessionID, sess)
+}
+
+// sessionOpened starts a projection over any live-state source, so a test
+// drives the owner with revisions it publishes itself.
+func (h *Host) sessionOpened(sessionID string, src liveSource) {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	previous := h.projections[sessionID]
+	p := newProjection(h, sessionID, src)
+	h.projections[sessionID] = p
+	h.mu.Unlock()
+	if previous != nil {
+		// A registration the server never closed is retired off this path:
+		// the wire forbids waiting here.
+		go previous.retire()
+	}
+	go p.run()
+}
+
+// Event refreshes the git provider after a turn or a run ends, the moments a
+// session's tools are likeliest to have changed the worktree. Every other
+// change reaches the owner through the live state.
+func (h *Host) Event(sessionID string, evt protocol.Event) {
+	switch evt.Type {
+	case string(core.EventTurnEnded), string(core.EventRunSettled):
+		if p := h.projection(sessionID); p != nil {
+			p.signal(p.gitKick)
+		}
+	}
+}
+
+// Configured needs no work: a configure the session applied publishes a
+// live-state revision, and the owner renders from that.
+func (h *Host) Configured(sessionID string, result protocol.ConfigureResult) {}
+
+// Open answers view/open.
+func (h *Host) Open(params protocol.ViewOpenParams) (protocol.ViewSnapshot, *protocol.Error) {
+	p := h.projection(params.SessionID)
+	if p == nil {
+		return protocol.ViewSnapshot{}, sessionClosed(params.SessionID)
+	}
+	h.ensureCatalog()
+	return p.open(params.Width, params.Height)
+}
+
+// Resize answers view/resize.
+func (h *Host) Resize(params protocol.ViewResizeParams) (protocol.ViewResizeResult, *protocol.Error) {
+	p := h.projection(params.SessionID)
+	if p == nil {
+		return protocol.ViewResizeResult{}, sessionClosed(params.SessionID)
+	}
+	return p.resize(params.Width, params.Height)
+}
+
+// Intent answers view/intent.
+func (h *Host) Intent(params protocol.ViewIntentParams) (json.RawMessage, *protocol.Error) {
+	p := h.projection(params.SessionID)
+	if p == nil {
+		return nil, sessionClosed(params.SessionID)
+	}
+	return h.intent(p, params)
+}
+
+// Close answers view/close.
+func (h *Host) Close(params protocol.ViewCloseParams) *protocol.Error {
+	p := h.projection(params.SessionID)
+	if p == nil {
+		return sessionClosed(params.SessionID)
+	}
+	return p.closeView()
+}
+
+// SessionClosed retires the session's projection and waits for its owner, so
+// no update for the session is sent after it returns.
+func (h *Host) SessionClosed(sessionID string) {
+	h.mu.Lock()
+	p := h.projections[sessionID]
+	delete(h.projections, sessionID)
+	h.mu.Unlock()
+	if p != nil {
+		p.retire()
+	}
+}
+
+// CloseAll retires every projection the connection still holds.
+func (h *Host) CloseAll() {
+	h.mu.Lock()
+	h.closed = true
+	retiring := make([]*projection, 0, len(h.projections))
+	for id, p := range h.projections {
+		retiring = append(retiring, p)
+		delete(h.projections, id)
+	}
+	h.mu.Unlock()
+	for _, p := range retiring {
+		p.retire()
+	}
+}
+
+// drained is the connection's drain callback: the queue lost the session's
+// view line, so its owner sends a full update.
+func (h *Host) drained(sessionID string) {
+	if p := h.projection(sessionID); p != nil {
+		p.signal(p.drain)
+	}
+}
+
+// Siblings returns what the other sessions on the connection are doing, for
+// the session named by except.
+//
+// A plugin renders one session's chrome, and the person may be running several
+// sessions at once: a sibling's row says which repository it works in and what
+// branch it is on, so a row for each is a glance at the fleet rather than a tab
+// hunt. The session's own row is left out.
+//
+// The row is the type the plugins read, so nothing has to be converted at the
+// plugin boundary.
+func (h *Host) Siblings(except string) []plugin.Sibling {
+	h.mu.Lock()
+	projections := make([]*projection, 0, len(h.projections))
+	for id, p := range h.projections {
+		if id != except {
+			projections = append(projections, p)
+		}
+	}
+	h.mu.Unlock()
+	rows := make([]plugin.Sibling, 0, len(projections))
+	for _, p := range projections {
+		row := p.siblingOf()
+		// A projection is registered before its owner's first pass, so a
+		// session that just opened has no row yet. An empty id is that
+		// window, and it is not a session to draw: skipping it keeps a
+		// fleet footer from flashing a blank line for a session whose row
+		// has not been built from its state.
+		if row.ID == "" {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(a, b plugin.Sibling) int { return strings.Compare(a.ID, b.ID) })
+	return rows
+}
+
+// projection returns the session's projection, nil when the host holds none.
+func (h *Host) projection(sessionID string) *projection {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.projections[sessionID]
+}
+
+// ensureCatalog lists models on the first view/open if they are not yet known.
+func (h *Host) ensureCatalog() {
+	h.catalogMu.Lock()
+	defer h.catalogMu.Unlock()
+	if h.catalog.Load() != nil {
+		return
+	}
+	raw, rerr := h.conn.Dispatch(protocol.MethodModelsList, protocol.ModelsParams{})
+	if rerr != nil {
+		return
+	}
+	var result protocol.ModelsResult
+	if json.Unmarshal(raw, &result) == nil {
+		h.catalog.CompareAndSwap(nil, &result)
+	}
+}
+
+// CatalogRefreshed publishes an explicit models/list refresh to each view.
+func (h *Host) CatalogRefreshed(result protocol.ModelsResult) {
+	h.catalog.Store(&result)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, p := range h.projections {
+		p.signal(p.catalogKick)
+	}
+}
+
+// sessionClosed is the refusal for a session the host no longer serves.
+func sessionClosed(sessionID string) *protocol.Error {
+	return protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed,
+		"the session %q is closing", sessionID)
+}
+
+// viewNotOpen is the refusal for a view method on a session with no view.
+func viewNotOpen(sessionID string) *protocol.Error {
+	return protocol.Errorf(protocol.CodeServerError, protocol.DataViewNotOpen,
+		"the session %q has no open view: view/open starts one", sessionID)
+}
+
+// unknownForm is the refusal for a form the host does not serve.
+func unknownForm(form string) *protocol.Error {
+	return protocol.Errorf(protocol.CodeServerError, protocol.DataUnknownForm,
+		"the host serves no form %q", form)
+}

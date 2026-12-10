@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/codex"
 )
 
@@ -31,19 +31,19 @@ func compactionStream(items ...string) string {
 
 // compactView is a history a compaction encodes: the system prompt, a user
 // message, a reply and the tool result the last request could not carry.
-func compactView() poo.View {
-	return poo.NewHistoryView([]poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "you are terse"),
-		poo.NewTextMessage(poo.RoleUser, "list the files"),
-		{Role: poo.RoleAssistant, Content: []poo.ContentBlock{{Kind: poo.ContentText, Text: "sure"}}},
-		poo.ToolResultMessage("call_1", "bash", "a.txt", false, nil),
+func compactView() core.View {
+	return core.NewHistoryView([]core.Message{
+		core.NewTextMessage(core.RoleSystem, "you are terse"),
+		core.NewTextMessage(core.RoleUser, "list the files"),
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{{Kind: core.ContentText, Text: "sure"}}},
+		core.ToolResultMessage("call_1", "bash", "a.txt", false, nil),
 	}, nil, nil)
 }
 
 // compact asks a transport's native compaction capability for the window of a
 // view. The capability is what the core asks for, so the tests ask for it the
 // same way.
-func compact(t *testing.T, compactor poo.NativeCompactor, view poo.View) (poo.ProviderWindow, error) {
+func compact(t *testing.T, compactor core.NativeCompactor, view core.View) (core.ProviderWindow, error) {
 	t.Helper()
 	res, err := compactResult(t, compactor, view)
 	return res.Window, err
@@ -51,17 +51,17 @@ func compact(t *testing.T, compactor poo.NativeCompactor, view poo.View) (poo.Pr
 
 // compactResult asks a transport's native compaction capability for
 // everything a compaction produced.
-func compactResult(t *testing.T, compactor poo.NativeCompactor, view poo.View) (poo.NativeCompactionResult, error) {
+func compactResult(t *testing.T, compactor core.NativeCompactor, view core.View) (core.NativeCompactionResult, error) {
 	t.Helper()
 	return compactFor(t, compactor, view, "")
 }
 
 // compactFor asks a transport's native compaction capability to compact a
 // view on behalf of a session.
-func compactFor(t *testing.T, compactor poo.NativeCompactor, view poo.View, session string) (poo.NativeCompactionResult, error) {
+func compactFor(t *testing.T, compactor core.NativeCompactor, view core.View, session string) (core.NativeCompactionResult, error) {
 	t.Helper()
-	return compactor.Compact(context.Background(), poo.NativeCompaction{
-		Model:     poo.ModelInfo{ModelID: "gpt-6.1-sol"},
+	return compactor.Compact(context.Background(), core.NativeCompaction{
+		Model:     core.ModelInfo{ModelID: "gpt-6.1-sol"},
 		View:      view,
 		SessionID: session,
 	})
@@ -69,13 +69,13 @@ func compactFor(t *testing.T, compactor poo.NativeCompactor, view poo.View, sess
 
 // wantCompactionFailure reports that a compaction whose answer cannot be
 // installed failed, and returned no window.
-func wantCompactionFailure(t *testing.T, window poo.ProviderWindow, err error) error {
+func wantCompactionFailure(t *testing.T, window core.ProviderWindow, err error) error {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("the compaction returned %+v, want a failure", window)
 	}
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindServer {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindServer {
 		t.Fatalf("the compaction failed with %v, want a server failure", err)
 	}
 	if len(window.Items) != 0 {
@@ -126,7 +126,7 @@ func TestACompactionRequestCarriesTheCurrentViewAndTheTrigger(t *testing.T) {
 		t.Fatalf("the window holds %+v, want the compaction item", window.Items)
 	}
 	item := window.Items[0].Provider
-	if item.API != poo.APIResponses || item.Type != "compaction" || !item.Required {
+	if item.API != core.APIResponses || item.Type != "compaction" || !item.Required {
 		t.Errorf("the window item is %+v, want a required Responses compaction block", item)
 	}
 	if string(item.Data) != compactionItem {
@@ -216,7 +216,7 @@ func TestACompactionWindowKeepsTheResponsesOrder(t *testing.T) {
 	if len(first.Items) != 2 {
 		t.Fatalf("the window holds %d items, want the response's 2: %+v", len(first.Items), first.Items)
 	}
-	if first.Items[0].Kind != poo.ContentText || first.Items[0].Text != "the summary" {
+	if first.Items[0].Kind != core.ContentText || first.Items[0].Text != "the summary" {
 		t.Errorf("the window's first item is %+v, want the summary text", first.Items[0])
 	}
 	if first.Items[1].Provider == nil || string(first.Items[1].Provider.Data) != compactionItem {
@@ -233,7 +233,7 @@ func TestACompactionWindowKeepsTheResponsesOrder(t *testing.T) {
 	if second.Items[0].Provider == nil || string(second.Items[0].Provider.Data) != compactionItem {
 		t.Errorf("the window's first item is %+v, want the compaction item first", second.Items[0])
 	}
-	if second.Items[1].Kind != poo.ContentText || second.Items[1].Text != "the retained text" {
+	if second.Items[1].Kind != core.ContentText || second.Items[1].Text != "the retained text" {
 		t.Errorf("the window's second item is %+v, want the retained text", second.Items[1])
 	}
 }
@@ -289,13 +289,13 @@ func TestARefusedCompactionResponseFails(t *testing.T) {
 
 // wantRefusedCompaction checks that a compaction was refused, not failed
 // transiently: a refusal is not worth another request, and no window installs.
-func wantRefusedCompaction(t *testing.T, window poo.ProviderWindow, err error) {
+func wantRefusedCompaction(t *testing.T, window core.ProviderWindow, err error) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("the compaction returned %+v, want a failure", window)
 	}
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 		t.Fatalf("the compaction failed with %v, want a refused request", err)
 	}
 	if len(window.Items) != 0 {
@@ -347,7 +347,7 @@ func TestACompactionWindowInstallsTheTerminalItemsOnce(t *testing.T) {
 	if len(window.Items) != 2 {
 		t.Fatalf("the window holds %d items, want the response's 2: %+v", len(window.Items), window.Items)
 	}
-	if window.Items[0].Kind != poo.ContentText || window.Items[0].Text != "the summary" {
+	if window.Items[0].Kind != core.ContentText || window.Items[0].Text != "the summary" {
 		t.Errorf("the window's first item is %+v, want the summary text", window.Items[0])
 	}
 	if window.Items[1].Provider == nil || string(window.Items[1].Provider.Data) != compactionItem {
@@ -427,11 +427,11 @@ func TestACompactionWithoutAViewFails(t *testing.T) {
 	srv := newServer(t, compactionStream(compactionItem))
 	tr := newTransport(srv.URL)
 
-	_, err := tr.Compact(context.Background(), poo.NativeCompaction{
-		Model: poo.ModelInfo{ModelID: "gpt-6.1-sol"},
+	_, err := tr.Compact(context.Background(), core.NativeCompaction{
+		Model: core.ModelInfo{ModelID: "gpt-6.1-sol"},
 	})
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindInvalidRequest {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindInvalidRequest {
 		t.Fatalf("the compaction failed with %v, want an invalid request", err)
 	}
 	if n := srv.count(); n != 0 {
@@ -445,11 +445,11 @@ func TestACompactionWithoutAViewFails(t *testing.T) {
 func TestACompactionRequestTheEndpointRefusesFails(t *testing.T) {
 	srv := newServer(t, compactionStream(compactionItem))
 	srv.failRequest(0, http.StatusInternalServerError)
-	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &poo.Retry{Attempts: 1} })
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.ModelInfo.Retry = &core.Retry{Attempts: 1} })
 
 	res, err := compactResult(t, tr, compactView())
-	var perr *poo.ProviderError
-	if !errors.As(err, &perr) || perr.Kind != poo.ProviderKindServer {
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindServer {
 		t.Fatalf("the compaction failed with %v, want a server failure", err)
 	}
 	if len(res.Window.Items) != 0 {
@@ -480,8 +480,8 @@ func TestCancellingTheRunEndsTheCompaction(t *testing.T) {
 	tr := newTransport(srv.URL)
 	result := make(chan error, 1)
 	go func() {
-		_, err := tr.Compact(ctx, poo.NativeCompaction{
-			Model: poo.ModelInfo{ModelID: "gpt-6.1-sol"},
+		_, err := tr.Compact(ctx, core.NativeCompaction{
+			Model: core.ModelInfo{ModelID: "gpt-6.1-sol"},
 			View:  compactView(),
 		})
 		result <- err
@@ -597,7 +597,7 @@ func TestACompactionThatEndsWithoutAnAnswerStillReportsTheRequest(t *testing.T) 
 func TestACompactionThatNeverReachedTheEndpointIsNotBilled(t *testing.T) {
 	srv := newServer(t, compactionStream(compactionItem))
 	tr := newTransport(srv.URL, func(o *codex.Options) {
-		o.ModelInfo.Retry = &poo.Retry{Attempts: 1}
+		o.ModelInfo.Retry = &core.Retry{Attempts: 1}
 		o.Credentials = func(context.Context) (codex.Credential, error) {
 			return codex.Credential{}, errors.New("the token store holds nothing")
 		}

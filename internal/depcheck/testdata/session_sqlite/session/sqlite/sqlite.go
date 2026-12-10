@@ -4,7 +4,7 @@
 package sqlite
 
 import (
-	"example.com/poo/depcheck/session_sqlite"
+	"example.com/poo/depcheck/session_sqlite/core"
 	"example.com/poo/depcheck/session_sqlite/extra"
 	"example.com/poo/depcheck/session_sqlite/session"
 )

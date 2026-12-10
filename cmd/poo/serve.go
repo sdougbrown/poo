@@ -7,7 +7,7 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -93,7 +93,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		MCPLauncher:    linkedMCPLauncher(),
 		Executors:      executorRegistry(),
 		Profiles:       linkedProfiles(),
-		Build:          poo.BuildInfo{Name: "poo", Version: buildVersion().String()},
+		Build:          core.BuildInfo{Name: "poo", Version: buildVersion().String()},
 		SessionTools:   addFinishTool,
 	})
 	if err != nil {

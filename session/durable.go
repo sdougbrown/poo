@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // DefaultMaxResumptions is how many times a run may be resumed before the
@@ -55,15 +55,15 @@ const (
 // caller of the core talk about the same values.
 type (
 	// ContinuationPlan is what a durable session does next.
-	ContinuationPlan = poo.ContinuationPlan
+	ContinuationPlan = core.ContinuationPlan
 	// PlannedCall is a call the continuation runs again.
-	PlannedCall = poo.PlannedCall
+	PlannedCall = core.PlannedCall
 	// PlannedAsk is a permission ask the continuation waits on again.
-	PlannedAsk = poo.PlannedAsk
+	PlannedAsk = core.PlannedAsk
 	// PlannedInput is an input the continuation delivers.
-	PlannedInput = poo.PlannedInput
+	PlannedInput = core.PlannedInput
 	// HookResume is the turn hook a run resumes inside.
-	HookResume = poo.HookResume
+	HookResume = core.HookResume
 )
 
 // DurableOptions configures the durable planner.
@@ -83,7 +83,7 @@ type DurableOptions struct {
 	ToolLookup PendingToolLookup
 	// Tools are the tools the session's header recorded, which are the
 	// lookup's fallback.
-	Tools []poo.ToolInfo
+	Tools []core.ToolInfo
 }
 
 // options returns the options with their defaults filled in.
@@ -102,7 +102,7 @@ func (o DurableOptions) options() DurableOptions {
 // A tool the lookup does not know is not a tool this build can run: the
 // planner reads it as side-effecting and not idempotent, which is the
 // reading that never repeats an effect it cannot account for.
-func (o DurableOptions) lookup(tool string) (poo.ToolInfo, bool) {
+func (o DurableOptions) lookup(tool string) (core.ToolInfo, bool) {
 	if o.ToolLookup != nil {
 		return o.ToolLookup(tool)
 	}
@@ -111,7 +111,7 @@ func (o DurableOptions) lookup(tool string) (poo.ToolInfo, bool) {
 			return info, true
 		}
 	}
-	return poo.ToolInfo{}, false
+	return core.ToolInfo{}, false
 }
 
 // DurablePlanner plans what a durable session does next, instead of
@@ -147,7 +147,7 @@ type DurablePlanner struct {
 // The plan is deterministic, and the records it writes are idempotent: a
 // plan that failed partway leaves exactly the work it did not do, so the
 // next plan writes the rest and names the same continuation.
-func (p DurablePlanner) Plan(ctx context.Context, sink poo.RecordSink, pend *Pending) (*ContinuationPlan, error) {
+func (p DurablePlanner) Plan(ctx context.Context, sink core.RecordSink, pend *Pending) (*ContinuationPlan, error) {
 	opts := p.Options.options()
 	now := opts.Now()
 	if pend == nil || len(pend.Runs) == 0 {
@@ -286,8 +286,8 @@ func (p DurablePlanner) Plan(ctx context.Context, sink poo.RecordSink, pend *Pen
 		// to do about that. A nested call is closed the same way and
 		// without a message: the model never saw it, and its parent keeps
 		// it out of the history.
-		text := poo.HandleLine(call.Handle, call.Tool) + "\n" + InterruptedCallText
-		if err := appendCallResult(ctx, sink, call, poo.OutcomeInterrupted, text); err != nil {
+		text := core.HandleLine(call.Handle, call.Tool) + "\n" + InterruptedCallText
+		if err := appendCallResult(ctx, sink, call, core.OutcomeInterrupted, text); err != nil {
 			return nil, err
 		}
 	}
@@ -296,18 +296,18 @@ func (p DurablePlanner) Plan(ctx context.Context, sink poo.RecordSink, pend *Pen
 	// refusal instead of finding a call nothing answered.
 	for _, due := range expired {
 		if due.refused {
-			text := poo.HandleLine(due.call.Handle, due.call.Tool) + "\n" + DeniedCallText
-			if err := appendCallResult(ctx, sink, due.call, poo.OutcomeDenied, text); err != nil {
+			text := core.HandleLine(due.call.Handle, due.call.Tool) + "\n" + DeniedCallText
+			if err := appendCallResult(ctx, sink, due.call, core.OutcomeDenied, text); err != nil {
 				return nil, err
 			}
 		}
-		if err := sink.Append(ctx, &poo.PermissionAnsweredRecord{
-			RecordMeta: poo.NewRecordMeta("permission.answered"),
+		if err := sink.Append(ctx, &core.PermissionAnsweredRecord{
+			RecordMeta: core.NewRecordMeta("permission.answered"),
 			RunID:      due.ask.RunID,
 			AskID:      due.ask.AskID,
 			Decision:   askDecision(due.ask),
 			AnsweredBy: "recovery",
-			Provenance: poo.ProvenanceTimeout,
+			Provenance: core.ProvenanceTimeout,
 			Reason:     due.ask.Reason,
 		}); err != nil {
 			return nil, err
@@ -364,7 +364,7 @@ func lastOf(pend *Pending) *Pending {
 // attempt is gone with the process that ran it: neither can be continued,
 // so both are ended interrupted, which is what tells the model the outcome
 // is unknown and queues the job's result again.
-func resolveSession(ctx context.Context, sink poo.RecordSink, pend *Pending, now func() time.Time) error {
+func resolveSession(ctx context.Context, sink core.RecordSink, pend *Pending, now func() time.Time) error {
 	if pend == nil {
 		return nil
 	}
@@ -433,9 +433,9 @@ func claimCall(run *PendingRun, ask PendingAsk, claimed map[string]bool) (Pendin
 // that never started began no effect, so replaying it is the same as
 // running it once. Only a side-effecting call whose start record landed is
 // left to the model: the effect may have happened.
-func replayReason(info poo.ToolInfo, call PendingCall) (string, bool) {
+func replayReason(info core.ToolInfo, call PendingCall) (string, bool) {
 	switch {
-	case info.Class == poo.ClassReadOnly:
+	case info.Class == core.ClassReadOnly:
 		return PlanReasonReadOnly, true
 	case info.Idempotent:
 		return PlanReasonIdempotent, true
@@ -455,26 +455,26 @@ func replayReason(info poo.ToolInfo, call PendingCall) (string, bool) {
 // is the run streaming, and the partial is dropped. Anything else, a
 // compaction included, is the run at its next request: the gate re-reads
 // the budget and the compaction before it opens one.
-func derivePhase(run *PendingRun, plan *ContinuationPlan, pend *Pending) poo.State {
+func derivePhase(run *PendingRun, plan *ContinuationPlan, pend *Pending) core.State {
 	if run.HookPhase != nil {
 		if run.HookPhase.Phase == hookPhaseBeforeSettle {
 			// The settle hooks run when the model stopped on its own:
 			// the chain either settles the run or continues it at the
 			// next request.
-			return poo.StateRequesting
+			return core.StateRequesting
 		}
-		return poo.StateExecuting
+		return core.StateExecuting
 	}
 	if len(plan.ReplayCalls) == 0 && len(plan.LiveAsks) == 0 && openJob(pend, run.RunID) {
-		return poo.StateWaiting
+		return core.StateWaiting
 	}
 	if len(plan.ReplayCalls) > 0 || len(plan.LiveAsks) > 0 {
-		return poo.StateExecuting
+		return core.StateExecuting
 	}
 	if run.PartialAssistant {
-		return poo.StateStreaming
+		return core.StateStreaming
 	}
-	return poo.StateRequesting
+	return core.StateRequesting
 }
 
 // openJob reports whether the run has a job that started and never ended.
@@ -492,10 +492,10 @@ func openJob(pend *Pending, runID string) bool {
 //
 // The result is written only when the log has none, so a resolution that
 // failed partway is finished by the next one.
-func appendCallResult(ctx context.Context, sink poo.RecordSink, call PendingCall, outcome poo.Outcome, text string) error {
+func appendCallResult(ctx context.Context, sink core.RecordSink, call PendingCall, outcome core.Outcome, text string) error {
 	if call.MissingResult {
-		rec := &poo.ToolResultRecord{
-			RecordMeta: poo.NewRecordMeta("tool.result"),
+		rec := &core.ToolResultRecord{
+			RecordMeta: core.NewRecordMeta("tool.result"),
 			RunID:      call.RunID,
 			Turn:       call.Turn,
 			Handle:     call.Handle,
@@ -516,13 +516,13 @@ func appendCallResult(ctx context.Context, sink poo.RecordSink, call PendingCall
 //
 // The model never saw a nested call, so its parent keeps it out of the
 // history and no message carries its result.
-func appendResultMessage(ctx context.Context, sink poo.RecordSink, call PendingCall, text string, isError bool) error {
+func appendResultMessage(ctx context.Context, sink core.RecordSink, call PendingCall, text string, isError bool) error {
 	if call.Nested || !call.MissingMessage || call.CallID == "" {
 		return nil
 	}
-	msg := poo.ToolResultMessage(call.CallID, call.Tool, text, isError, nil)
-	return sink.Append(ctx, &poo.MessageRecord{
-		RecordMeta: poo.NewRecordMetaFrom("message", poo.OriginTool),
+	msg := core.ToolResultMessage(call.CallID, call.Tool, text, isError, nil)
+	return sink.Append(ctx, &core.MessageRecord{
+		RecordMeta: core.NewRecordMetaFrom("message", core.OriginTool),
 		RunID:      call.RunID,
 		Turn:       call.Turn,
 		Role:       msg.Role,

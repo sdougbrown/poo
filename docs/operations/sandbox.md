@@ -6,7 +6,7 @@ executor decides where the command runs. There are two:
 | Executor | Package | What it contains |
 |---|---|---|
 | `local` (default) | `poo/tool/bash` | nothing: the command runs in poo's own process space, and it can reach anything poo can |
-| `bwrap` | `poo/exec/bwrap` | a bubblewrap sandbox: a namespace of its own, with a filesystem of its own |
+| `bwrap` | `poo/safety/exec/bwrap` | a bubblewrap sandbox: a namespace of its own, with a filesystem of its own |
 
 The `bwrap` executor is Linux-only, and it is opt-in: a binary links the
 executors it wants, and a session picks one by name. A name the binary
@@ -61,7 +61,7 @@ tools from wandering; with the `local` executor, `bash` reaches
 everything the process can.
 
 The paths are the settings' `tools.protected_paths`, and
-`examples/code.settings.yaml` shows the setting with a commented
+`_examples/code.settings.yaml` shows the setting with a commented
 example: the operator's own secrets, protected from a model that goes
 looking.
 

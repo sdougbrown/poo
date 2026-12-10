@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
@@ -23,22 +23,22 @@ import (
 func TestTheMaxTokensAreComputed(t *testing.T) {
 	cases := []struct {
 		name string
-		info poo.ModelInfo
+		info core.ModelInfo
 		want float64
 	}{
 		{
 			name: "a model with a ceiling of its own",
-			info: poo.ModelInfo{MaxOutput: 4096},
+			info: core.ModelInfo{MaxOutput: 4096},
 			want: 4096,
 		},
 		{
 			name: "a model with no ceiling or window of its own",
-			info: poo.ModelInfo{},
+			info: core.ModelInfo{},
 			want: 16384,
 		},
 		{
 			name: "a model with a context window that is smaller",
-			info: poo.ModelInfo{MaxOutput: 4096, ContextLimit: 1024},
+			info: core.ModelInfo{MaxOutput: 4096, ContextLimit: 1024},
 			want: 1024 - 256,
 		},
 	}
@@ -47,7 +47,7 @@ func TestTheMaxTokensAreComputed(t *testing.T) {
 			srv := newSSEServer(t, chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`)+done)
 			tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ModelInfo: c.info})
 
-			reader, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m"})
+			reader, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m"})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -76,15 +76,15 @@ func TestTheSamplingOverridesReachTheBody(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Sampling: poo.Sampling{Temperature: ptr(0.3), TopP: ptr(0.9)}},
-		Sampling: poo.Sampling{
+		ModelInfo: core.ModelInfo{Sampling: core.Sampling{Temperature: ptr(0.3), TopP: ptr(0.9)}},
+		Sampling: core.Sampling{
 			Temperature: ptr(0.7),
 			TopK:        ptr(40.0),
 			MinP:        ptr(0.05),
 		},
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -110,16 +110,16 @@ func TestTheSamplingOverridesReachTheBody(t *testing.T) {
 // model that takes no temperature never gets one, whatever the
 // settings ask for.
 func TestAFixedTemperatureModelNeverGetsOne(t *testing.T) {
-	for _, control := range []poo.TempMode{poo.TempFixed, poo.TempUnsupported} {
+	for _, control := range []core.TempMode{core.TempFixed, core.TempUnsupported} {
 		srv := newSSEServer(t, chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`)+done)
 		tr := openai.New(openai.Options{
 			Endpoint:  srv.URL,
 			Model:     "m",
-			ModelInfo: poo.ModelInfo{Temperature: control},
-			Sampling:  poo.Sampling{Temperature: ptr(0.7)},
+			ModelInfo: core.ModelInfo{Temperature: control},
+			Sampling:  core.Sampling{Temperature: ptr(0.7)},
 		})
 
-		reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+		reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 		if err != nil {
 			t.Fatalf("starting the request: %v", err)
 		}
@@ -138,7 +138,7 @@ func TestAFixedTemperatureModelNeverGetsOne(t *testing.T) {
 func TestTheReasoningParameterFollowsTheMode(t *testing.T) {
 	cases := []struct {
 		name     string
-		mode     poo.ReasoningMode
+		mode     core.ReasoningMode
 		param    string
 		setting  string
 		wantKey  string
@@ -147,14 +147,14 @@ func TestTheReasoningParameterFollowsTheMode(t *testing.T) {
 	}{
 		{
 			name:    "an effort is an effort level",
-			mode:    poo.ReasoningEffort,
+			mode:    core.ReasoningEffort,
 			setting: "high",
 			wantKey: "reasoning_effort",
 			wantVal: "high",
 		},
 		{
 			name:     "a budget is a number of thinking tokens",
-			mode:     poo.ReasoningBudget,
+			mode:     core.ReasoningBudget,
 			setting:  "2048",
 			wantKey:  "thinking",
 			wantPath: []string{"budget_tokens"},
@@ -162,7 +162,7 @@ func TestTheReasoningParameterFollowsTheMode(t *testing.T) {
 		},
 		{
 			name:     "a toggle is a chat template argument",
-			mode:     poo.ReasoningToggle,
+			mode:     core.ReasoningToggle,
 			setting:  "low",
 			wantKey:  "chat_template_kwargs",
 			wantPath: []string{"enable_thinking"},
@@ -170,7 +170,7 @@ func TestTheReasoningParameterFollowsTheMode(t *testing.T) {
 		},
 		{
 			name:     "the descriptor names the parameter",
-			mode:     poo.ReasoningEffort,
+			mode:     core.ReasoningEffort,
 			param:    "reasoning.effort",
 			setting:  "medium",
 			wantKey:  "reasoning",
@@ -184,14 +184,14 @@ func TestTheReasoningParameterFollowsTheMode(t *testing.T) {
 			tr := openai.New(openai.Options{
 				Endpoint: srv.URL,
 				Model:    "m",
-				ModelInfo: poo.ModelInfo{Reasoning: poo.ReasoningControl{
+				ModelInfo: core.ModelInfo{Reasoning: core.ReasoningControl{
 					Mode:  c.mode,
 					Param: c.param,
 				}},
 				Reasoning: c.setting,
 			})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -227,11 +227,11 @@ func TestAModelThatCannotThinkIsAskedNotTo(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Reasoning: poo.ReasoningControl{Mode: poo.ReasoningNone}},
+		ModelInfo: core.ModelInfo{Reasoning: core.ReasoningControl{Mode: core.ReasoningNone}},
 		Reasoning: "low",
 	})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want the configuration to be refused")
 	}
@@ -248,11 +248,11 @@ func TestAModelThatCannotThinkIsAskedNotToSendAnything(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{Reasoning: poo.ReasoningControl{Mode: poo.ReasoningNone}},
+		ModelInfo: core.ModelInfo{Reasoning: core.ReasoningControl{Mode: core.ReasoningNone}},
 		Reasoning: "off",
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -301,14 +301,14 @@ func TestTheRequestSReasoningLevelWins(t *testing.T) {
 			tr := openai.New(openai.Options{
 				Endpoint: srv.URL,
 				Model:    "m",
-				ModelInfo: poo.ModelInfo{
-					Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort},
+				ModelInfo: core.ModelInfo{
+					Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort},
 					ReasoningLevels: []string{"off", "low", "high", "max"},
 				},
 				Reasoning: c.setting,
 			})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16, Reasoning: c.request})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16, Reasoning: c.request})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -330,13 +330,13 @@ func TestAToggleModelIsSwitchedOff(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint: srv.URL,
 		Model:    "m",
-		ModelInfo: poo.ModelInfo{Reasoning: poo.ReasoningControl{
-			Mode: poo.ReasoningToggle,
+		ModelInfo: core.ModelInfo{Reasoning: core.ReasoningControl{
+			Mode: core.ReasoningToggle,
 		}},
 		Reasoning: "off",
 	})
 
-	reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
@@ -375,14 +375,14 @@ func TestAnEffortModelToldOffIsSentTheOffWord(t *testing.T) {
 			tr := openai.New(openai.Options{
 				Endpoint: srv.URL,
 				Model:    "m",
-				ModelInfo: poo.ModelInfo{
-					Reasoning:       poo.ReasoningControl{Mode: poo.ReasoningEffort},
+				ModelInfo: core.ModelInfo{
+					Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort},
 					ReasoningLevels: c.levels,
 				},
 				Reasoning: c.setting,
 			})
 
-			reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+			reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 			if err != nil {
 				t.Fatalf("starting the request: %v", err)
 			}
@@ -411,11 +411,11 @@ func TestAModelWithoutAReasoningControlRefusesTheSetting(t *testing.T) {
 	tr := openai.New(openai.Options{
 		Endpoint:  srv.URL,
 		Model:     "m",
-		ModelInfo: poo.ModelInfo{},
+		ModelInfo: core.ModelInfo{},
 		Reasoning: "low",
 	})
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err == nil {
 		t.Fatal("the request succeeded, want the configuration to be refused")
 	}
@@ -431,15 +431,15 @@ func TestTheToolsAreSentInAStableOrder(t *testing.T) {
 	srv := newSSEServer(t, chunk(`{"choices":[{"index":0,"delta":{"content":"hi"},"finish_reason":"stop"}]}`)+done)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m", ToolsMode: "native"})
 
-	tools := []poo.ToolSpec{
+	tools := []core.ToolSpec{
 		{Name: "read", Description: "read a file", Schema: json.RawMessage(`{"type":"object"}`)},
 		{Name: "bash", Description: "run a command", Schema: json.RawMessage(`{"type":"object"}`)},
 		{Name: "grep", Description: "search", Schema: json.RawMessage(`{"type":"object"}`)},
 	}
-	reversed := []poo.ToolSpec{tools[2], tools[1], tools[0]}
+	reversed := []core.ToolSpec{tools[2], tools[1], tools[0]}
 
-	for _, order := range [][]poo.ToolSpec{tools, reversed} {
-		reader, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16, Tools: order})
+	for _, order := range [][]core.ToolSpec{tools, reversed} {
+		reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16, Tools: order})
 		if err != nil {
 			t.Fatalf("starting the request: %v", err)
 		}

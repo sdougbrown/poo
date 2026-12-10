@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // ErrSinkFailed is the failure the sink injects.
@@ -23,7 +23,7 @@ var ErrSinkFailed = errors.New("pootest: the sink was told to fail")
 type Sink struct {
 	mu sync.Mutex
 	// records holds the records that were accepted, in order.
-	records []poo.Record
+	records []core.Record
 	// seq numbers the records the sink stamped.
 	seq int64
 	// failAt is the number of the append that fails. Zero means every
@@ -48,7 +48,7 @@ func NewSink() *Sink {
 // ReadRecords reads the sink's records back. It is the read side the
 // session's tools and strategies read through: a sink that only buffers
 // serves what it buffered.
-func (s *Sink) ReadRecords(ctx context.Context) ([]poo.Record, error) {
+func (s *Sink) ReadRecords(ctx context.Context) ([]core.Record, error) {
 	return s.Records(), nil
 }
 
@@ -73,7 +73,7 @@ func (s *Sink) SetError(err error) {
 // The write is serialized, so two concurrent appends never interleave.
 // The record is stamped with the sink's own sequence number and
 // timestamp, as a store does.
-func (s *Sink) Append(ctx context.Context, rec poo.Record) error {
+func (s *Sink) Append(ctx context.Context, rec core.Record) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -85,7 +85,7 @@ func (s *Sink) Append(ctx context.Context, rec poo.Record) error {
 		return ErrSinkFailed
 	}
 	s.seq++
-	poo.Stamp(rec, s.seq, time.Now())
+	core.Stamp(rec, s.seq, time.Now())
 	s.records = append(s.records, rec)
 	if s.changed == nil {
 		s.changed = make(chan struct{})
@@ -161,10 +161,10 @@ func (s *Sink) Flush(ctx context.Context) error {
 // live, unlike the requests a Transport returns. A test that changes a
 // record it fetched changes what the sink holds, so it should read the
 // records and build its expectations apart from them.
-func (s *Sink) Records() []poo.Record {
+func (s *Sink) Records() []core.Record {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]poo.Record(nil), s.records...)
+	return append([]core.Record(nil), s.records...)
 }
 
 // Names returns the records' names, in order.
@@ -196,12 +196,12 @@ func (s *Sink) Flushed() int {
 // Messages returns the message records the sink kept, in order.
 //
 // The records are live, as Records' are.
-func (s *Sink) Messages() []*poo.MessageRecord {
+func (s *Sink) Messages() []*core.MessageRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var out []*poo.MessageRecord
+	var out []*core.MessageRecord
 	for _, rec := range s.records {
-		if m, ok := rec.(*poo.MessageRecord); ok {
+		if m, ok := rec.(*core.MessageRecord); ok {
 			out = append(out, m)
 		}
 	}
@@ -216,12 +216,12 @@ func (s *Sink) Messages() []*poo.MessageRecord {
 // finished.
 //
 // The record is live, as Records' are.
-func (s *Sink) Settled() *poo.RunSettledRecord {
+func (s *Sink) Settled() *core.RunSettledRecord {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var last *poo.RunSettledRecord
+	var last *core.RunSettledRecord
 	for _, rec := range s.records {
-		if r, ok := rec.(*poo.RunSettledRecord); ok {
+		if r, ok := rec.(*core.RunSettledRecord); ok {
 			last = r
 		}
 	}

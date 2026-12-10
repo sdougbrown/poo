@@ -8,8 +8,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -46,7 +46,7 @@ func TestABinarysPromptDirectoryReplacesTheDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	for _, want := range []string{"the binary's base", "the binary's bash"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the prompt does not hold %q:\n%s", want, text)
@@ -69,7 +69,7 @@ func TestABinarysPromptDirectoryReplacesTheSkillsSection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "The binary's skills:") {
 		t.Errorf("the prompt does not hold the directory's skills section:\n%s", text)
 	}
@@ -89,7 +89,7 @@ func TestTheSettingsWinOverABinarysPromptDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "the operator's base") {
 		t.Errorf("the prompt does not hold the settings' base:\n%s", text)
 	}
@@ -128,13 +128,13 @@ func TestTheReplaceSettingWinsOverABinarysPromptDirectory(t *testing.T) {
 		t.Fatalf("building the runtime: %v", err)
 	}
 	for _, variant := range []string{"", "small-local"} {
-		got := poo.PromptBuilder(runtime.Options).WithVariant(variant).Render()
+		got := core.PromptBuilder(runtime.Options).WithVariant(variant).Render()
 		want := "the operator's whole prompt\n"
 		if got != want {
 			t.Errorf("the prompt in variant %q is %q, want %q", variant, got, want)
 		}
 	}
-	if strings.Contains(poo.PromptBuilder(runtime.Options).Render(), "the binary's") {
+	if strings.Contains(core.PromptBuilder(runtime.Options).Render(), "the binary's") {
 		t.Errorf("the prompt carries the directory's prose")
 	}
 
@@ -143,7 +143,7 @@ func TestTheReplaceSettingWinsOverABinarysPromptDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	if got := poo.PromptBuilder(plain.Options).Render(); got != "the operator's whole prompt\n" {
+	if got := core.PromptBuilder(plain.Options).Render(); got != "the operator's whole prompt\n" {
 		t.Errorf("the prompt without a directory is %q", got)
 	}
 }
@@ -168,7 +168,7 @@ func TestTheReplaceSettingKeepsTheCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	for _, want := range []string{"the operator's whole prompt", "Registered tools:", "deploy: The deploy command"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the prompt does not hold %q:\n%s", want, text)
@@ -189,7 +189,7 @@ func TestTheSettingsAfterTheReplacementStillApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	got := poo.PromptBuilder(runtime.Options).Render()
+	got := core.PromptBuilder(runtime.Options).Render()
 	want := "the operator's whole prompt with more\n"
 	if got != want {
 		t.Errorf("the prompt is %q, want %q", got, want)
@@ -248,17 +248,17 @@ func TestAPromptThatFailsInTheSessionsVariantFailsTheSession(t *testing.T) {
 
 	transport := pootest.NewTransport(pootest.Turn{Text: "done"})
 	runtime.Options.Transport = transport
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "ephemeral",
 			CreatedAt:  "2026-10-22T12:00:00Z",
 			WorkingDir: t.TempDir(),
 
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
-	sess, err := runtime.CreateSession(context.Background(), store, created, poo.WithPromptVariant("small-local"))
+	sess, err := runtime.CreateSession(context.Background(), store, created, core.WithPromptVariant("small-local"))
 	if err == nil {
 		_ = sess.Close()
 		t.Fatal("the session was built with a prompt that does not render")
@@ -302,7 +302,7 @@ func TestAPromptDirectoriesToolSectionFollowsTheProfile(t *testing.T) {
 			if err != nil {
 				t.Fatalf("building the runtime: %v", err)
 			}
-			text := poo.PromptBuilder(runtime.Options).Render()
+			text := core.PromptBuilder(runtime.Options).Render()
 			if got := strings.Contains(text, "the binary's edit guidance"); got != tc.want {
 				t.Errorf("the prompt holds the edit section: %v, want %v:\n%s", got, tc.want, text)
 			}
@@ -321,7 +321,7 @@ func TestADirectoryBringsASectionOfItsOwn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
-	text := poo.PromptBuilder(runtime.Options).Render()
+	text := core.PromptBuilder(runtime.Options).Render()
 	if !strings.Contains(text, "the operator's project section") {
 		t.Errorf("the prompt does not hold the project section:\n%s", text)
 	}

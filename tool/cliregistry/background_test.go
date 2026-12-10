@@ -3,7 +3,7 @@ package cliregistry_test
 import (
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
 
@@ -12,8 +12,8 @@ import (
 // model wants off the critical path becomes a job.
 func TestTheCallToolTakesBackgroundJobs(t *testing.T) {
 	catalog := fixtureCatalog(t)
-	if got := cliregistry.NewCall(catalog).Spec().Background; got != poo.BackgroundAllowed {
-		t.Errorf("call_cli's background mode is %q, want %q", got, poo.BackgroundAllowed)
+	if got := cliregistry.NewCall(catalog).Spec().Background; got != core.BackgroundAllowed {
+		t.Errorf("call_cli's background mode is %q, want %q", got, core.BackgroundAllowed)
 	}
 }
 
@@ -40,14 +40,14 @@ func TestEntryToolsCarryTheDeclaredBackgroundMode(t *testing.T) {
 	}
 	catalog := load(t, writeManifest(t, t.TempDir(), "modes.json", tools))
 
-	got := map[string]poo.Background{}
+	got := map[string]core.Background{}
 	for _, tool := range cliregistry.NewCall(catalog).Tools() {
 		got[tool.Spec().Name] = tool.Spec().Background
 	}
-	for name, want := range map[string]poo.Background{
-		"detached": poo.BackgroundAlways,
-		"inline":   poo.BackgroundNever,
-		"unsaid":   poo.BackgroundAllowed,
+	for name, want := range map[string]core.Background{
+		"detached": core.BackgroundAlways,
+		"inline":   core.BackgroundNever,
+		"unsaid":   core.BackgroundAllowed,
 	} {
 		if got[name] != want {
 			t.Errorf("%s's background mode is %q, want %q", name, got[name], want)

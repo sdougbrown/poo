@@ -13,12 +13,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile"
-	"github.com/sdougbrown/poo/profile/search"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/grep"
@@ -54,9 +54,9 @@ func writeUserFeedsManifest(t *testing.T, filename string, feeds map[string]any)
 
 func readOnlyTools() map[string]config.ToolFactory {
 	return map[string]config.ToolFactory{
-		"read":    func(config.ToolOptions) poo.Tool { return read.New() },
-		"grep":    func(config.ToolOptions) poo.Tool { return grep.New() },
-		"history": func(config.ToolOptions) poo.Tool { return history.New() },
+		"read":    func(config.ToolOptions) core.Tool { return read.New() },
+		"grep":    func(config.ToolOptions) core.Tool { return grep.New() },
+		"history": func(config.ToolOptions) core.Tool { return history.New() },
 	}
 }
 
@@ -240,7 +240,7 @@ func TestAViewOnlyBinaryNeedsNoExecutorWithoutNegotiation(t *testing.T) {
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      nil,
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New failed for view-only binary without executor: %v", err)
@@ -255,7 +255,7 @@ func TestAViewOnlyBinaryNeedsNoExecutorWithoutNegotiation(t *testing.T) {
 		_ = sess.Close()
 		_ = info.Release()
 	}()
-	if _, exists := sess.LiveState().Feeds[string(poo.FeedOrigin("status"))]; exists {
+	if _, exists := sess.LiveState().Feeds[string(core.FeedOrigin("status"))]; exists {
 		t.Errorf("view feed was activated on non-negotiated opening: %+v", sess.LiveState().Feeds)
 	}
 }
@@ -280,7 +280,7 @@ func TestANegotiatedOpeningWithoutAnExecutorFaultsItsViewFeeds(t *testing.T) {
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      nil,
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New failed: %v", err)
@@ -297,7 +297,7 @@ func TestANegotiatedOpeningWithoutAnExecutorFaultsItsViewFeeds(t *testing.T) {
 		_ = info.Release()
 	}()
 
-	row, ok := sess.LiveState().Feeds[string(poo.FeedOrigin("status"))]
+	row, ok := sess.LiveState().Feeds[string(core.FeedOrigin("status"))]
 	if !ok {
 		t.Fatalf("expected faulted view feed row in live state, got %+v", sess.LiveState().Feeds)
 	}
@@ -322,7 +322,7 @@ func TestANegotiatedOpeningWithoutAnExecutorFaultsItsViewFeeds(t *testing.T) {
 		_ = sess2.Close()
 		_ = info2.Release()
 	}()
-	if _, exists := sess2.LiveState().Feeds[string(poo.FeedOrigin("status"))]; exists {
+	if _, exists := sess2.LiveState().Feeds[string(core.FeedOrigin("status"))]; exists {
 		t.Errorf("cached default runtime leaked view feed into non-negotiated opening")
 	}
 }
@@ -390,7 +390,7 @@ roles:
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      localExecutors(),
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -420,7 +420,7 @@ roles:
 	if err := json.Unmarshal(rawCreate, &created); err != nil {
 		t.Fatalf("decode CreateResult: %v", err)
 	}
-	id := string(poo.FeedOrigin("status"))
+	id := string(core.FeedOrigin("status"))
 	state := h.waitLiveState(created.SessionID, func(l protocol.LiveState) bool {
 		row, ok := l.Feeds[id]
 		return ok && row.ValueRev >= 1
@@ -447,7 +447,7 @@ roles:
 	if _, exists := sessNoNeg.LiveState().Feeds[id]; exists {
 		t.Errorf("view feed ran on non-negotiated opening")
 	}
-	if _, exists := sessNoNeg.LiveState().Feeds[string(poo.FeedOrigin("alerts"))]; !exists {
+	if _, exists := sessNoNeg.LiveState().Feeds[string(core.FeedOrigin("alerts"))]; !exists {
 		t.Errorf("model feed 'alerts' missing on non-negotiated opening")
 	}
 }
@@ -479,7 +479,7 @@ func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      localExecutors(),
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -509,7 +509,7 @@ func TestAStateFeedValueReachesLiveStateAndNoLog(t *testing.T) {
 	if err := json.Unmarshal(rawCreate, &created); err != nil {
 		t.Fatalf("decode SessionInfo: %v", err)
 	}
-	id := string(poo.FeedOrigin("status"))
+	id := string(core.FeedOrigin("status"))
 	state := h.waitLiveState(created.SessionID, func(l protocol.LiveState) bool {
 		row, ok := l.Feeds[id]
 		return ok && row.ValueRev >= 1
@@ -615,7 +615,7 @@ func mixedFeedFile(t *testing.T, dir, prefix string) string {
 
 // waitForViewRow waits until the session publishes a first value for the feed
 // and checks the row's kind and target.
-func waitForViewRow(t *testing.T, sess *poo.Session, id string) {
+func waitForViewRow(t *testing.T, sess *core.Session, id string) {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
@@ -640,7 +640,7 @@ func waitForViewRow(t *testing.T, sess *poo.Session, id string) {
 
 // waitForRefusedFeedRow waits until the session refuses the feed's value and
 // returns the state the refusal was published in.
-func waitForRefusedFeedRow(t *testing.T, sess *poo.Session, id string) poo.LiveState {
+func waitForRefusedFeedRow(t *testing.T, sess *core.Session, id string) core.LiveState {
 	t.Helper()
 	deadline := time.After(5 * time.Second)
 	for {
@@ -664,13 +664,13 @@ func waitForRefusedFeedRow(t *testing.T, sess *poo.Session, id string) poo.LiveS
 // moment and fails if the attempt ends: a view feed that failed stays faulted
 // with its error, so a status that leaves running, or an error that appears,
 // is the feed having given up.
-func waitForFeedRowToStayRunning(t *testing.T, sess *poo.Session, id string) {
+func waitForFeedRowToStayRunning(t *testing.T, sess *core.Session, id string) {
 	t.Helper()
 	deadline := time.After(time.Second)
 	for {
 		state := sess.LiveState()
 		row := state.Feeds[id]
-		if row.Status != poo.JobRunning || row.LastError != "" {
+		if row.Status != core.JobRunning || row.LastError != "" {
 			t.Fatalf("the feed's row is %q with last error %q, want it still running", row.Status, row.LastError)
 		}
 		rev, changed := sess.LiveStateChanged()
@@ -704,7 +704,7 @@ func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      localExecutors(),
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -727,12 +727,12 @@ func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
 	}()
 	feeds := sess.LiveState().Feeds
 	for _, name := range []string{"from-settings-view", "from-env-view"} {
-		if row, exists := feeds[string(poo.FeedOrigin(name))]; exists {
+		if row, exists := feeds[string(core.FeedOrigin(name))]; exists {
 			t.Errorf("view feed %q ran from an untrusted file: %+v", name, row)
 		}
 	}
 	for _, name := range []string{"from-settings-model", "from-env-model"} {
-		if _, exists := feeds[string(poo.FeedOrigin(name))]; !exists {
+		if _, exists := feeds[string(core.FeedOrigin(name))]; !exists {
 			t.Errorf("model feed %q in the same file did not load: %+v", name, feeds)
 		}
 	}
@@ -763,7 +763,7 @@ func TestAnExplicitUserFeedsPathLoadsItsViewFeedWithDefaultsOff(t *testing.T) {
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      localExecutors(),
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -778,7 +778,7 @@ func TestAnExplicitUserFeedsPathLoadsItsViewFeedWithDefaultsOff(t *testing.T) {
 		_ = info.Release()
 	}()
 
-	id := string(poo.FeedOrigin("status"))
+	id := string(core.FeedOrigin("status"))
 	waitForViewRow(t, sess, id)
 }
 
@@ -803,13 +803,13 @@ func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      localExecutors(),
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
 	}
 	ctx := context.Background()
-	id := string(poo.FeedOrigin("status"))
+	id := string(core.FeedOrigin("status"))
 
 	t.Run("negotiated", func(t *testing.T) {
 		sess, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "ephemeral"}, wire.FactoryEnv{LiveState: true})
@@ -836,10 +836,10 @@ func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
 			t.Errorf("a non-negotiated opening ran the view feed: %+v", row)
 		}
 		transport := pootest.NewTransport(pootest.Turn{Text: "done"})
-		chat := poo.ModelInfo{
-			Name: "chat-model", ModelID: "chat-model", API: poo.APIChatCompletions,
-			Ops: []poo.Op{poo.OpChat}, Inputs: []poo.Modality{poo.ModalityText},
-			ContextLimit: 32768, Tools: poo.ToolCalling{Mode: poo.ToolsNative},
+		chat := core.ModelInfo{
+			Name: "chat-model", ModelID: "chat-model", API: core.APIChatCompletions,
+			Ops: []core.Op{core.OpChat}, Inputs: []core.Modality{core.ModalityText},
+			ContextLimit: 32768, Tools: core.ToolCalling{Mode: core.ToolsNative},
 		}
 		if _, err := sess.SetModel(chat, transport); err != nil {
 			t.Fatalf("SetModel: %v", err)
@@ -856,7 +856,7 @@ func TestAViewOnlyConfigSessionKeepsTheFeedOutOfTheRequest(t *testing.T) {
 		}
 		prompt := ""
 		for _, message := range requests[0].Messages {
-			if message.Role == poo.RoleSystem {
+			if message.Role == core.RoleSystem {
 				prompt += message.Text()
 			}
 		}
@@ -907,7 +907,7 @@ func TestTheSeventeenthStateFeedValueIsRefusedWithoutEndingTheAttempt(t *testing
 		Tools:          readOnlyTools(),
 		Profiles:       []profile.Profile{search.Profile()},
 		Executors:      localExecutors(),
-		Build:          poo.BuildInfo{Name: "poo-test", Version: "0.0.1"},
+		Build:          core.BuildInfo{Name: "poo-test", Version: "0.0.1"},
 	})
 	if err != nil {
 		t.Fatalf("server.New: %v", err)
@@ -928,12 +928,12 @@ func TestTheSeventeenthStateFeedValueIsRefusedWithoutEndingTheAttempt(t *testing
 	// that already holds a value keeps its slot, so a 17th emit from a
 	// carried feed is not the refusal this test reaches.
 	for i := range 16 {
-		waitForViewRow(t, sess, string(poo.FeedOrigin(fmt.Sprintf("feed-%02d", i))))
+		waitForViewRow(t, sess, string(core.FeedOrigin(fmt.Sprintf("feed-%02d", i))))
 	}
 	if err := os.WriteFile(markerPath, []byte("go"), 0o600); err != nil {
 		t.Fatalf("touch the marker: %v", err)
 	}
-	id := string(poo.FeedOrigin("feed-16"))
+	id := string(core.FeedOrigin("feed-16"))
 	snapshot := waitForRefusedFeedRow(t, sess, id)
 
 	row := snapshot.Feeds[id]
@@ -943,7 +943,7 @@ func TestTheSeventeenthStateFeedValueIsRefusedWithoutEndingTheAttempt(t *testing
 	if row.ValueRev != 0 {
 		t.Errorf("the refused feed's value revision is %d, want 0", row.ValueRev)
 	}
-	if row.Status != poo.JobRunning {
+	if row.Status != core.JobRunning {
 		t.Errorf("the refused feed's status is %q, want running", row.Status)
 	}
 	if row.LastError != "" {

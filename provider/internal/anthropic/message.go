@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
 
@@ -67,7 +67,7 @@ type Source struct {
 // takes no two user messages in a row. The thinking the model did rides back
 // as a thinking block with its signature, because a request that answers its
 // own thinking must return it unchanged.
-func Messages(msgs []poo.Message) ([]Message, string, error) {
+func Messages(msgs []core.Message) ([]Message, string, error) {
 	var system []string
 	out := make([]Message, 0, len(msgs))
 	// answers is the index of the user message the tool results are
@@ -75,15 +75,15 @@ func Messages(msgs []poo.Message) ([]Message, string, error) {
 	answers := -1
 	for _, m := range msgs {
 		switch m.Role {
-		case poo.RoleSystem:
+		case core.RoleSystem:
 			text, err := systemText(m)
 			if err != nil {
 				return nil, "", err
 			}
 			system = append(system, text)
 			continue
-		case poo.RoleUser, poo.RoleAssistant:
-		case poo.RoleTool:
+		case core.RoleUser, core.RoleAssistant:
+		case core.RoleTool:
 			blocks, err := blocks(m)
 			if err != nil {
 				return nil, "", err
@@ -104,8 +104,8 @@ func Messages(msgs []poo.Message) ([]Message, string, error) {
 			answers = len(out) - 1
 			continue
 		default:
-			return nil, "", &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, "", &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: fmt.Sprintf("the Messages API carries no %q role", m.Role),
 			}
 		}
@@ -126,17 +126,17 @@ func Messages(msgs []poo.Message) ([]Message, string, error) {
 }
 
 // systemText collects a system message's text.
-func systemText(m poo.Message) (string, error) {
+func systemText(m core.Message) (string, error) {
 	var parts []string
 	for _, c := range m.Content {
 		if c.Provider != nil {
-			if err := transport.CarryError(poo.APIAnthropicMessages, false, c.Provider); err != nil {
+			if err := transport.CarryError(core.APIAnthropicMessages, false, c.Provider); err != nil {
 				return "", err
 			}
 		}
-		if c.Kind != poo.ContentText {
-			return "", &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+		if c.Kind != core.ContentText {
+			return "", &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the system prompt carries a block the Messages API cannot spell",
 			}
 		}
@@ -146,7 +146,7 @@ func systemText(m poo.Message) (string, error) {
 }
 
 // blocks turns one message's content into wire blocks.
-func blocks(m poo.Message) ([]Block, error) {
+func blocks(m core.Message) ([]Block, error) {
 	var out []Block
 	var pending []Block
 	for _, c := range m.Content {
@@ -154,19 +154,19 @@ func blocks(m poo.Message) ([]Block, error) {
 		// block carries. Every other companion — and a thinking block's
 		// companion when it belongs to another API — is data the Messages
 		// request has no place for.
-		if c.Provider != nil && !(c.Kind == poo.ContentThinking && c.Provider.API == poo.APIAnthropicMessages) {
-			if err := transport.CarryError(poo.APIAnthropicMessages, false, c.Provider); err != nil {
+		if c.Provider != nil && !(c.Kind == core.ContentThinking && c.Provider.API == core.APIAnthropicMessages) {
+			if err := transport.CarryError(core.APIAnthropicMessages, false, c.Provider); err != nil {
 				return nil, err
 			}
 		}
 		switch c.Kind {
-		case poo.ContentText:
+		case core.ContentText:
 			out = append(out, Block{Type: "text", Text: c.Text})
-		case poo.ContentThinking:
+		case core.ContentThinking:
 			out = append(out, thinkingBlock(c))
-		case poo.ContentToolCall:
+		case core.ContentToolCall:
 			out = append(out, Block{Type: "tool_use", ID: c.ToolCallID, Name: c.Name, Input: c.Arguments})
-		case poo.ContentToolResult:
+		case core.ContentToolResult:
 			// The result is a block of the user message that answers the
 			// call. A result that follows results goes in the same message,
 			// because one assistant message's calls take one answer.
@@ -176,7 +176,7 @@ func blocks(m poo.Message) ([]Block, error) {
 				Content:   c.Text,
 				IsError:   c.IsError,
 			})
-		case poo.ContentImage, poo.ContentAudio:
+		case core.ContentImage, core.ContentAudio:
 			block, ok := attachment(c)
 			if !ok {
 				continue
@@ -192,9 +192,9 @@ func blocks(m poo.Message) ([]Block, error) {
 
 // thinkingBlock turns a thinking block and its signature companion into the
 // one block the API expects.
-func thinkingBlock(c poo.ContentBlock) Block {
+func thinkingBlock(c core.ContentBlock) Block {
 	block := Block{Type: "thinking", Thinking: c.Text}
-	if c.Provider != nil && c.Provider.API == poo.APIAnthropicMessages && len(c.Provider.Data) > 0 {
+	if c.Provider != nil && c.Provider.API == core.APIAnthropicMessages && len(c.Provider.Data) > 0 {
 		var signature string
 		if err := json.Unmarshal(c.Provider.Data, &signature); err == nil {
 			block.Signature = signature
@@ -208,8 +208,8 @@ func thinkingBlock(c poo.ContentBlock) Block {
 // The API takes an image by its media type and a PDF as a document. Sound it
 // does not take, so an audio block is left out and the message says what it
 // said without it.
-func attachment(c poo.ContentBlock) (Block, bool) {
-	if c.Kind == poo.ContentAudio {
+func attachment(c core.ContentBlock) (Block, bool) {
+	if c.Kind == core.ContentAudio {
 		return Block{}, false
 	}
 	kind := "image"

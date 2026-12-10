@@ -17,7 +17,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sdougbrown/poo/eval"
+	"github.com/sdougbrown/poo/evals/harness"
 )
 
 const usage = `poo-eval runs the poo eval harness.
@@ -162,8 +162,8 @@ func runRun(args []string) int {
 	fs.StringVar(&o.pooBinary, "poo", "", "The poo binary to run")
 	fs.StringVar(&o.runsDir, "work-root", "", "Where the workdirs are made (default: the user cache directory)")
 	fs.BoolVar(&o.keepWork, "keep-workdirs", false, "Leave the workdirs behind")
-	fs.StringVar(&o.sandbox, "isolation", eval.SandboxBwrap, "How a run is isolated: bwrap or none")
-	fs.StringVar(&o.executor, "executor", eval.ExecutorLocal, "The executor the model's commands run through: local or bwrap")
+	fs.StringVar(&o.sandbox, "isolation", harness.SandboxBwrap, "How a run is isolated: bwrap or none")
+	fs.StringVar(&o.executor, "executor", harness.ExecutorLocal, "The executor the model's commands run through: local or bwrap")
 	fs.BoolVar(&o.force, "force", false, "Clear the out directory's runs before the run")
 
 	if err := fs.Parse(args); err != nil {
@@ -182,7 +182,7 @@ func runRun(args []string) int {
 		o.tasksDir = filepath.Join(root, "evals", "tasks")
 	}
 	if o.fixturesDir == "" {
-		o.fixturesDir = eval.DefaultFixtureRoot(o.tasksDir)
+		o.fixturesDir = harness.DefaultFixtureRoot(o.tasksDir)
 	}
 	if o.out == "" {
 		o.out = defaultOutDir(root)
@@ -191,7 +191,7 @@ func runRun(args []string) int {
 		o.pooBinary = pooBinaryPath()
 	}
 
-	models, err := eval.LoadModels(o.modelsFile)
+	models, err := harness.LoadModels(o.modelsFile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
@@ -200,18 +200,18 @@ func runRun(args []string) int {
 	// run uses. The key variables every model names are removed from
 	// every environment the runner builds.
 	catalog := models
-	models = eval.SelectModels(models, splitList(o.models))
+	models = harness.SelectModels(models, splitList(o.models))
 	if len(models) == 0 {
 		fmt.Fprintf(os.Stderr, "poo-eval: no model matches %q\n", o.models)
 		return 2
 	}
 
-	tasks, err := eval.LoadTasks(o.tasksDir)
+	tasks, err := harness.LoadTasks(o.tasksDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
-	tasks = eval.SelectTasks(tasks, splitList(o.tasks))
+	tasks = harness.SelectTasks(tasks, splitList(o.tasks))
 	if len(tasks) == 0 {
 		fmt.Fprintf(os.Stderr, "poo-eval: no task matches %q\n", o.tasks)
 		return 2
@@ -237,7 +237,7 @@ func runRun(args []string) int {
 		return 1
 	}
 
-	runner := eval.NewRunner(eval.RunOptions{
+	runner := harness.NewRunner(harness.RunOptions{
 		Models:       models,
 		Catalog:      catalog,
 		Tasks:        tasks,
@@ -265,14 +265,14 @@ func runRun(args []string) int {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
-	if err := eval.WriteReport(o.out, report); err != nil {
+	if err := harness.WriteReport(o.out, report); err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
 
-	summary := eval.Summarize(report)
+	summary := harness.Summarize(report)
 	fmt.Fprintf(os.Stderr, "poo-eval: success %.1f%% over %d run(s); report: %s\n",
-		summary.Overall.SuccessRate*100, len(report.Results), eval.ReportMarkdownPath(o.out))
+		summary.Overall.SuccessRate*100, len(report.Results), harness.ReportMarkdownPath(o.out))
 	if n := report.SourceChanged(); n > 0 {
 		fmt.Fprintf(os.Stderr, "poo-eval: %d run(s) are invalid: the source fixture changed during the run; the source was not restored\n", n)
 		return 1
@@ -307,22 +307,22 @@ func runCompare(args []string) int {
 		return 2
 	}
 
-	baseline, err := eval.LoadReport(baselinePath)
+	baseline, err := harness.LoadReport(baselinePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
-	candidate, err := eval.LoadReport(candidatePath)
+	candidate, err := harness.LoadReport(candidatePath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
 
-	cmp := eval.Compare(baseline, candidate)
+	cmp := harness.Compare(baseline, candidate)
 	if out == "" {
 		out = filepath.Join(candidatePath, "comparison")
 	}
-	if err := eval.WriteComparison(out, cmp); err != nil {
+	if err := harness.WriteComparison(out, cmp); err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
@@ -369,7 +369,7 @@ func runAccept(args []string) int {
 		return 2
 	}
 	baseline := baselineDir(root)
-	if err := eval.AcceptBaseline(baseline, rest[0]); err != nil {
+	if err := harness.AcceptBaseline(baseline, rest[0]); err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
 	}
@@ -398,7 +398,7 @@ func runReplay(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	result, err := eval.Replay(rest[0], eval.ReplayOptions{
+	result, err := harness.Replay(rest[0], harness.ReplayOptions{
 		Context:      ctx,
 		WorkingDir:   mustGetwd(),
 		ContextLimit: contextLimit,
@@ -431,9 +431,9 @@ func runJudge(args []string) int {
 	fs.SetOutput(os.Stderr)
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 
-	var opts eval.JudgeOptions
-	fs.StringVar(&opts.Endpoint, "endpoint", eval.DefaultJudgeEndpoint, "The judge's endpoint")
-	fs.StringVar(&opts.Model, "model", eval.DefaultJudgeModel, "The judge's model")
+	var opts harness.JudgeOptions
+	fs.StringVar(&opts.Endpoint, "endpoint", harness.DefaultJudgeEndpoint, "The judge's endpoint")
+	fs.StringVar(&opts.Model, "model", harness.DefaultJudgeModel, "The judge's model")
 	fs.StringVar(&opts.APIKeyEnv, "api-key-env", "", "The environment variable holding the judge's API key")
 	fs.StringVar(&opts.OutDir, "out", "", "Where the verdicts go")
 	fs.IntVar(&opts.MaxChars, "max-chars", 0, "The size a transcript may have before it is summarized")
@@ -448,7 +448,7 @@ func runJudge(args []string) int {
 	}
 	opts.ResultsDir = rest[0]
 
-	judge, err := eval.NewJudge(opts)
+	judge, err := harness.NewJudge(opts)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-eval: %v\n", err)
 		return 1
@@ -491,7 +491,7 @@ func defaultOutDir(root string) string {
 // directory that already holds a run's output is refused, and the
 // default name never is one.
 func defaultRunName(root string) string {
-	sha := eval.GitSHA(root)
+	sha := harness.GitSHA(root)
 	stamp := time.Now().UTC().Format("2006-01-02-150405")
 	if sha == "" {
 		return stamp

@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The read side is the history tool's whole supply line: these cover
@@ -21,10 +21,10 @@ func TestALogReadRecordsRoundTripsTheRecords(t *testing.T) {
 		t.Fatalf("opening the log: %v", err)
 	}
 	t.Cleanup(func() { log.Close() })
-	first := &poo.MessageRecord{RecordMeta: poo.NewRecordMeta("message"), RunID: "r1", Turn: 1,
-		Role: poo.RoleUser, Content: poo.NewTextMessage(poo.RoleUser, "first").Content}
-	second := &poo.MessageRecord{RecordMeta: poo.NewRecordMeta("message"), RunID: "r1", Turn: 2,
-		Role: poo.RoleAssistant, Content: poo.NewTextMessage(poo.RoleAssistant, "second").Content}
+	first := &core.MessageRecord{RecordMeta: core.NewRecordMeta("message"), RunID: "r1", Turn: 1,
+		Role: core.RoleUser, Content: core.NewTextMessage(core.RoleUser, "first").Content}
+	second := &core.MessageRecord{RecordMeta: core.NewRecordMeta("message"), RunID: "r1", Turn: 2,
+		Role: core.RoleAssistant, Content: core.NewTextMessage(core.RoleAssistant, "second").Content}
 	if err := log.Append(context.Background(), first); err != nil {
 		t.Fatalf("appending: %v", err)
 	}
@@ -38,11 +38,11 @@ func TestALogReadRecordsRoundTripsTheRecords(t *testing.T) {
 	if len(records) != 2 {
 		t.Fatalf("the read holds %d records, want 2", len(records))
 	}
-	firstBack, ok := records[0].(*poo.MessageRecord)
+	firstBack, ok := records[0].(*core.MessageRecord)
 	if !ok || firstBack.Turn != 1 || len(firstBack.Content) != 1 || firstBack.Content[0].Text != "first" {
 		t.Errorf("the first record read back is %+v, want the first message", records[0])
 	}
-	secondBack, ok := records[1].(*poo.MessageRecord)
+	secondBack, ok := records[1].(*core.MessageRecord)
 	if !ok || secondBack.Turn != 2 || secondBack.Content[0].Text != "second" {
 		t.Errorf("the second record read back is %+v, want the second message", records[1])
 	}
@@ -58,9 +58,9 @@ func TestTheStoreReaderRefusesAnEmptySessionFile(t *testing.T) {
 		t.Fatalf("opening the store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	created := &poo.SessionCreatedRecord{
-		RecordMeta:      poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{SessionID: "s1", Format: poo.FormatVersion, Mode: string(ModeLogged)},
+	created := &core.SessionCreatedRecord{
+		RecordMeta:      core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{SessionID: "s1", Format: core.FormatVersion, Mode: string(ModeLogged)},
 	}
 	if _, err := store.Create(context.Background(), created); err != nil {
 		t.Fatalf("creating the session: %v", err)
@@ -93,9 +93,9 @@ func TestTheStoreReaderSurfacesADecodeFailure(t *testing.T) {
 		t.Fatalf("opening the store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if _, err := store.Create(context.Background(), &poo.SessionCreatedRecord{
-		RecordMeta:      poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{SessionID: "s1", Format: poo.FormatVersion, Mode: string(ModeLogged)},
+	if _, err := store.Create(context.Background(), &core.SessionCreatedRecord{
+		RecordMeta:      core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{SessionID: "s1", Format: core.FormatVersion, Mode: string(ModeLogged)},
 	}); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
@@ -143,14 +143,14 @@ func TestTheRecordingKeepsOnlyWhatTheStoreAcceptedAndReadsTheChain(t *testing.T)
 		t.Fatalf("opening the store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	rec := &poo.MessageRecord{RecordMeta: poo.NewRecordMeta("message"), RunID: "r1", Turn: 1,
-		Role: poo.RoleUser, Content: poo.NewTextMessage(poo.RoleUser, "kept").Content}
+	rec := &core.MessageRecord{RecordMeta: core.NewRecordMeta("message"), RunID: "r1", Turn: 1,
+		Role: core.RoleUser, Content: core.NewTextMessage(core.RoleUser, "kept").Content}
 	// The fault counts from the header's own append: the header lands,
 	// and the recording's write is the one that fails.
 	store.appendFault = 1
-	if _, err := store.Create(context.Background(), &poo.SessionCreatedRecord{
-		RecordMeta:      poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{SessionID: "s1", Format: poo.FormatVersion, Mode: string(ModeLogged)},
+	if _, err := store.Create(context.Background(), &core.SessionCreatedRecord{
+		RecordMeta:      core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{SessionID: "s1", Format: core.FormatVersion, Mode: string(ModeLogged)},
 	}); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
@@ -171,10 +171,10 @@ func TestTheRecordingKeepsOnlyWhatTheStoreAcceptedAndReadsTheChain(t *testing.T)
 	if len(records) != 2 {
 		t.Fatalf("the chain holds %d records, want the header and the accepted write", len(records))
 	}
-	if _, ok := records[0].(*poo.SessionCreatedRecord); !ok {
+	if _, ok := records[0].(*core.SessionCreatedRecord); !ok {
 		t.Errorf("the first record is %T, want the header", records[0])
 	}
-	if msg, ok := records[1].(*poo.MessageRecord); !ok || msg.Turn != 1 {
+	if msg, ok := records[1].(*core.MessageRecord); !ok || msg.Turn != 1 {
 		t.Errorf("the second record is %v, want the accepted message", records[1])
 	}
 
@@ -196,11 +196,11 @@ func TestARecordingReadsThroughAReadableStore(t *testing.T) {
 		t.Fatalf("opening the store: %v", err)
 	}
 	t.Cleanup(func() { store.Close() })
-	rec := &poo.MessageRecord{RecordMeta: poo.NewRecordMeta("message"), RunID: "r1", Turn: 1,
-		Role: poo.RoleUser, Content: poo.NewTextMessage(poo.RoleUser, "kept").Content}
-	if _, err := store.Create(context.Background(), &poo.SessionCreatedRecord{
-		RecordMeta:      poo.NewRecordMeta("session.created"),
-		SessionMetadata: poo.SessionMetadata{SessionID: "s1", Format: poo.FormatVersion, Mode: string(ModeLogged)},
+	rec := &core.MessageRecord{RecordMeta: core.NewRecordMeta("message"), RunID: "r1", Turn: 1,
+		Role: core.RoleUser, Content: core.NewTextMessage(core.RoleUser, "kept").Content}
+	if _, err := store.Create(context.Background(), &core.SessionCreatedRecord{
+		RecordMeta:      core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{SessionID: "s1", Format: core.FormatVersion, Mode: string(ModeLogged)},
 	}); err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestARecordingReadsThroughAReadableStore(t *testing.T) {
 	if len(records) != 2 {
 		t.Fatalf("the store's chain holds %d records, want the header and the message", len(records))
 	}
-	if msg, ok := records[1].(*poo.MessageRecord); !ok || msg.Content[0].Text != "kept" {
+	if msg, ok := records[1].(*core.MessageRecord); !ok || msg.Content[0].Text != "kept" {
 		t.Errorf("the second record is %v, want the message the session wrote", records[1])
 	}
 }

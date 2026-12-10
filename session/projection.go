@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // Metadata is a session's header: what its session.created record
@@ -28,20 +28,20 @@ type Metadata struct {
 	Profile string
 	// Roles are the effective model roles, when the session names
 	// them: the role and the model that filled it.
-	Roles poo.ModelRoles
+	Roles core.ModelRoles
 	// SettingsHash is the hash of the settings the session was created
 	// with.
 	SettingsHash string
 	// Tools are the tools linked into the session.
-	Tools []poo.ToolInfo
+	Tools []core.ToolInfo
 	// Model is the model the session talks to.
-	Model poo.SessionModel
+	Model core.SessionModel
 	// ContextLimit is the model's context window, in tokens.
 	ContextLimit int
 	// ToolsMode is how the session asks for tool calls.
 	ToolsMode string
 	// Build names the binary that created the session.
-	Build poo.BuildInfo
+	Build core.BuildInfo
 }
 
 // metadataOf reads a session's header from a log's first line.
@@ -50,7 +50,7 @@ type Metadata struct {
 // with the core's own type: a field the core names is read as the core
 // reads it.
 func metadataOf(line []byte) (Metadata, error) {
-	var created poo.SessionCreatedRecord
+	var created core.SessionCreatedRecord
 	if err := json.Unmarshal(line, &created); err != nil {
 		return Metadata{}, &Error{Code: CodeCorruptLog, Message: "the log does not start with a session", Err: err}
 	}
@@ -63,7 +63,7 @@ func metadataOf(line []byte) (Metadata, error) {
 // keeps the header beside its records writes the same conversion, so the
 // metadata a session is created with and the metadata a load reads are one
 // header.
-func MetadataOfRecord(created *poo.SessionCreatedRecord) Metadata {
+func MetadataOfRecord(created *core.SessionCreatedRecord) Metadata {
 	return Metadata{
 		Format:       created.Format,
 		SessionID:    created.SessionID,
@@ -98,7 +98,7 @@ type Listing struct {
 	// Profile is the profile the session was created with.
 	Profile string
 	// Build names the binary that created the session.
-	Build poo.BuildInfo
+	Build core.BuildInfo
 	// Runs is the number of runs the session had.
 	Runs int
 	// LastReason is the settle reason of the session's last run.
@@ -120,14 +120,14 @@ type Projection struct{}
 
 // Summarize computes the summary of a session from its header and its
 // records.
-func (Projection) Summarize(meta Metadata, recs []poo.Record) Listing {
+func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 	scan := &scanned{}
 	for _, rec := range recs {
 		line := summaryLine{Record: rec.Meta().Record, TS: rec.Meta().TS}
 		switch r := rec.(type) {
-		case *poo.RunSettledRecord:
+		case *core.RunSettledRecord:
 			line.Reason = string(r.Reason)
-		case *poo.SessionCreatedRecord:
+		case *core.SessionCreatedRecord:
 			line.CreatedAt = r.CreatedAt
 			line.Mode = r.Mode
 			line.Build = r.Build
@@ -165,7 +165,7 @@ type summaryLine struct {
 	// Profile is the profile of a session.created record.
 	Profile string `json:"profile"`
 	// Build names the binary of a session.created record.
-	Build poo.BuildInfo `json:"build"`
+	Build core.BuildInfo `json:"build"`
 }
 
 // scanned is what a summary is built from.
@@ -179,7 +179,7 @@ type scanned struct {
 	// profile is the profile the session was created with.
 	profile string
 	// build names the binary that created the session.
-	build poo.BuildInfo
+	build core.BuildInfo
 	// runs is the number of runs the session had.
 	runs int
 	// lastReason is the settle reason of the session's last run.

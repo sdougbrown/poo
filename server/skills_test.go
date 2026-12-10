@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/config/profile/search"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
-	"github.com/sdougbrown/poo/profile/search"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -57,10 +57,10 @@ func TestAServedSessionExpandsTheSkillAPersonInvokes(t *testing.T) {
 		pootest.Turn{Text: "ok", Finish: "stop"},
 		pootest.Turn{Text: "ok", Finish: "stop"},
 	)
-	model := poo.ModelInfo{
-		Name: "chat-model", ModelID: "chat-model", API: poo.APIChatCompletions,
-		Ops: []poo.Op{poo.OpChat}, Inputs: []poo.Modality{poo.ModalityText}, ContextLimit: 32768,
-		Tools: poo.ToolCalling{Mode: poo.ToolsNative},
+	model := core.ModelInfo{
+		Name: "chat-model", ModelID: "chat-model", API: core.APIChatCompletions,
+		Ops: []core.Op{core.OpChat}, Inputs: []core.Modality{core.ModalityText}, ContextLimit: 32768,
+		Tools: core.ToolCalling{Mode: core.ToolsNative},
 	}
 	if _, err := sess.SetModel(model, transport); err != nil {
 		t.Fatalf("switching the model: %v", err)
@@ -101,7 +101,7 @@ func TestAServedSessionExpandsTheSkillAPersonInvokes(t *testing.T) {
 		if tc.name == "an unknown name" && got != tc.text {
 			t.Errorf("%s: the model read %q, want the line as typed", tc.name, got)
 		}
-		if system := messages[0]; system.Role != poo.RoleSystem || strings.Contains(system.Text(), "force-tags") || !strings.Contains(system.Text(), "release-checklist") {
+		if system := messages[0]; system.Role != core.RoleSystem || strings.Contains(system.Text(), "force-tags") || !strings.Contains(system.Text(), "release-checklist") {
 			t.Errorf("%s: the system prompt should name the catalogued skill alone:\n%s", tc.name, system.Text())
 		}
 	}

@@ -10,7 +10,7 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // versionInfo is the identity a binary reports for itself.
@@ -36,7 +36,7 @@ const devVersion = "dev"
 // themselves by — so a change to the naming lands everywhere the binary
 // speaks.
 func userAgent() string {
-	return poo.BuildInfo{Name: "poo", Version: buildVersion().String()}.UserAgent()
+	return core.BuildInfo{Name: "poo", Version: buildVersion().String()}.UserAgent()
 }
 
 // shortRevision is how much of the revision a version line carries:

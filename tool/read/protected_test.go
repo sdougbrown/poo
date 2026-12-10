@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/tool/read"
 )
 
@@ -22,7 +22,7 @@ func TestTheProtectedPathIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	_, err = read.New().Prepare(raw, poo.PrepareEnv{
+	_, err = read.New().Prepare(raw, core.PrepareEnv{
 		WorkingDir:     dir,
 		ProtectedPaths: []string{filepath.Join(dir, "secret.txt")},
 	})
@@ -32,7 +32,7 @@ func TestTheProtectedPathIsRefused(t *testing.T) {
 	if !strings.Contains(err.Error(), "protected by configuration") {
 		t.Errorf("the error is %q, want it to name the protection", err)
 	}
-	if _, ok := err.(*poo.ErrInvalidArgs); !ok {
+	if _, ok := err.(*core.ErrInvalidArgs); !ok {
 		t.Errorf("the error is %T, want an ErrInvalidArgs", err)
 	}
 }
@@ -51,7 +51,7 @@ func TestASymlinkToAProtectedPathIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshalling args: %v", err)
 	}
-	_, err = read.New().Prepare(raw, poo.PrepareEnv{
+	_, err = read.New().Prepare(raw, core.PrepareEnv{
 		WorkingDir:     dir,
 		ProtectedPaths: []string{target},
 	})

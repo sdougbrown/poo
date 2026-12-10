@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 	"github.com/sdougbrown/poo/tool/finish"
 )
@@ -66,8 +66,8 @@ func TestTheExitCodeComesFromTheSettleReason(t *testing.T) {
 		"say hello",
 	)
 	// The turn limit settles the run, and the code is the table's.
-	if code != poo.ExitCode(poo.ReasonMaxTurns) {
-		t.Errorf("the exit code is %d, want %d; stderr: %s", code, poo.ExitCode(poo.ReasonMaxTurns), stderr)
+	if code != core.ExitCode(core.ReasonMaxTurns) {
+		t.Errorf("the exit code is %d, want %d; stderr: %s", code, core.ExitCode(core.ReasonMaxTurns), stderr)
 	}
 }
 
@@ -152,8 +152,8 @@ func TestTheOneShotWithAStuckJobExitsAtTheFirstSettle(t *testing.T) {
 	outR.Close()
 
 	// The turn limit settles the run, and the code is the table's.
-	if code != poo.ExitCode(poo.ReasonMaxTurns) {
-		t.Errorf("the exit code is %d, want %d; stderr: %s", code, poo.ExitCode(poo.ReasonMaxTurns), stderr)
+	if code != core.ExitCode(core.ReasonMaxTurns) {
+		t.Errorf("the exit code is %d, want %d; stderr: %s", code, core.ExitCode(core.ReasonMaxTurns), stderr)
 	}
 	if !strings.Contains(stdout, "the answer") {
 		t.Errorf("stdout is %q, want it to hold the answer printed without waiting for the stuck job", stdout)
@@ -165,7 +165,7 @@ func TestTheOneShotWithAStuckJobExitsAtTheFirstSettle(t *testing.T) {
 // assistant message, so the client must wait for jobs and wakes before
 // it selects what to print.
 func TestTheOneShotPrintsTheLastRunsAnswer(t *testing.T) {
-	tool := pootest.NewJobTool("job", poo.BackgroundAlways)
+	tool := pootest.NewJobTool("job", core.BackgroundAlways)
 	tr := pootest.NewTransport(
 		pootest.Turn{
 			Text:  "initial answer",
@@ -173,11 +173,11 @@ func TestTheOneShotPrintsTheLastRunsAnswer(t *testing.T) {
 		},
 		pootest.Turn{Text: "woken answer"},
 	)
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport: tr,
-		Tools:     map[string]poo.Tool{"job": tool},
+		Tools:     map[string]core.Tool{"job": tool},
 		ToolOrder: []string{"job"},
-		Model:     poo.ModelInfo{ContextLimit: 32768, ModelID: "m"},
+		Model:     core.ModelInfo{ContextLimit: 32768, ModelID: "m"},
 		SessionID: "s1",
 		// The finish call's own turn is the last one: the candidate
 		// it adds outranks nothing at the turn limit.
@@ -219,11 +219,11 @@ func TestTheOneShotPrintsTheFinishResult(t *testing.T) {
 			Calls: []pootest.Call{{ID: "c", Name: "finish", Arguments: []byte(`{"result":{"answer":"the typed answer"}}`)}},
 		},
 	)
-	s, err := poo.New(poo.Options{
+	s, err := core.New(core.Options{
 		Transport: tr,
-		Tools:     map[string]poo.Tool{"finish": tool},
+		Tools:     map[string]core.Tool{"finish": tool},
 		ToolOrder: []string{"finish"},
-		Model:     poo.ModelInfo{ContextLimit: 32768, ModelID: "m"},
+		Model:     core.ModelInfo{ContextLimit: 32768, ModelID: "m"},
 		SessionID: "s1",
 		// The finish call's own turn is the last one: the candidate
 		// it adds outranks nothing at the turn limit.

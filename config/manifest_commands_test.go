@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 )
 
 // manifestCommand writes a manifest document to a file and returns the argv of
@@ -528,7 +528,7 @@ func TestTheListingJudgesAProfileByItsOwnCommands(t *testing.T) {
 	// The loop below only iterates the profiles that are listed, so it
 	// would pass with a profile missing: the names are asserted first.
 	for _, name := range []string{"aplain", "spec", "cleared", "failed"} {
-		if !slices.ContainsFunc(runtime.Profiles, func(listed poo.Profile) bool { return listed.Name == name }) {
+		if !slices.ContainsFunc(runtime.Profiles, func(listed core.Profile) bool { return listed.Name == name }) {
 			t.Errorf("the listing offers %v, and not the %q profile", profileNames(runtime.Profiles), name)
 		}
 	}
@@ -553,7 +553,7 @@ func TestTheListingJudgesAProfileByItsOwnCommands(t *testing.T) {
 }
 
 // profileNames reads the profiles the listing offers for a failure's account.
-func profileNames(profiles []poo.Profile) []string {
+func profileNames(profiles []core.Profile) []string {
 	names := make([]string, len(profiles))
 	for i, profile := range profiles {
 		names[i] = profile.Name
@@ -562,7 +562,7 @@ func profileNames(profiles []poo.Profile) []string {
 }
 
 // toolNames reads a listed profile's tool names for a failure's account.
-func toolNames(tools []poo.ToolInfo) []string {
+func toolNames(tools []core.ToolInfo) []string {
 	names := make([]string, len(tools))
 	for i, tool := range tools {
 		names[i] = tool.Name

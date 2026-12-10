@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // ConfigErrorf is a failure in a transport's own configuration.
@@ -12,8 +12,8 @@ import (
 // It is a rejected request: the endpoint never saw it, and the run
 // settles with the message.
 func ConfigErrorf(format string, args ...any) error {
-	return &poo.ProviderError{
-		Kind:    poo.ProviderKindInvalidRequest,
+	return &core.ProviderError{
+		Kind:    core.ProviderKindInvalidRequest,
 		Message: fmt.Sprintf(format, args...),
 	}
 }
@@ -23,7 +23,7 @@ func ConfigErrorf(format string, args ...any) error {
 // The error names the setting that is at fault, so the reader knows what
 // to change.
 func ReasonError(err error) string {
-	var cfg *poo.ConfigError
+	var cfg *core.ConfigError
 	if errors.As(err, &cfg) {
 		return cfg.Field + ": " + cfg.Message
 	}

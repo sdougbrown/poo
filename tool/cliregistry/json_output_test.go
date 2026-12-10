@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -46,7 +46,7 @@ func jsonTool(t *testing.T, script string) string {
 func TestACallCLIToolReturnsItsDecodedJSON(t *testing.T) {
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `printf '%s' '{"sum":3,"op":"add"}'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add","a":1,"b":2}}}`, poo.ToolEnv{})
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add","a":1,"b":2}}}`, core.ToolEnv{})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
 	}
@@ -67,8 +67,8 @@ func TestACallCLIToolReturnsItsDecodedJSON(t *testing.T) {
 func TestACallCLIToolCarriesStderrOnTheDecodedPath(t *testing.T) {
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `printf 'warning: the cache is cold\n' >&2; printf '%s' '{"sum":3,"op":"add&<>"}'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add","a":1,"b":2}}}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 10000},
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add","a":1,"b":2}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 10000},
 	})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
@@ -101,7 +101,7 @@ func TestACallCLIToolReportsADecodeFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = tool.Call(context.Background(), prepared, poo.ToolEnv{})
+	_, err = tool.Call(context.Background(), prepared, core.ToolEnv{})
 	if err == nil {
 		t.Fatal("a stdout that does not decode was accepted")
 	}
@@ -117,7 +117,7 @@ func TestACallCLIToolReportsADecodeFailure(t *testing.T) {
 func TestACallCLIToolNullGoesThroughTheEnvelope(t *testing.T) {
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `printf 'null'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, poo.ToolEnv{})
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
 	}
@@ -141,8 +141,8 @@ func TestACallCLIToolOverCapGoesThroughTheEnvelope(t *testing.T) {
 	long := strings.Repeat("a", 200)
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `printf '%s' '{"key":"`+long+`"}'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 40},
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 40},
 	})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
@@ -175,8 +175,8 @@ func TestACallCLIToolAtCapStaysDecoded(t *testing.T) {
 	val := strings.Repeat("a", 30)
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `printf '%s' '{"key":"`+val+`"}'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 40},
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 40},
 	})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
@@ -200,8 +200,8 @@ func TestACallCLIToolCapIsCountedInRunes(t *testing.T) {
 	val := strings.Repeat("雪", 13)
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `printf '%s' '{"key":"`+val+`"}'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 40},
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 40},
 	})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
@@ -222,8 +222,8 @@ func TestACallCLIToolCapIsCountedInRunes(t *testing.T) {
 func TestACallCLIToolSaysSoWhenTheCaptureIsCut(t *testing.T) {
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `head -c 2000000 /dev/zero | tr '\0' a >&2; printf '%s' '{"ok":true}'; cat > /dev/null`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: poo.NestedOutputCapChars},
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"add"}}}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: core.NestedOutputCapChars},
 	})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
@@ -243,7 +243,7 @@ func TestACallCLIToolSaysSoWhenTheCaptureIsCut(t *testing.T) {
 func TestACallCLIToolCarriesJSONBoundArgsToTheChild(t *testing.T) {
 	tool := cliregistry.NewCall(load(t, jsonTool(t, `cat`)))
 
-	res := call(t, tool, `{"command":"json","args":{"data":{"op":"echo","msg":"雪","zeta":1,"alpha":2}}}`, poo.ToolEnv{})
+	res := call(t, tool, `{"command":"json","args":{"data":{"op":"echo","msg":"雪","zeta":1,"alpha":2}}}`, core.ToolEnv{})
 	if res.IsError {
 		t.Fatalf("the call is an error: %q", res.Text)
 	}

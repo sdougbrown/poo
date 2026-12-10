@@ -8,8 +8,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/embed"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/provider/embed"
 	"github.com/sdougbrown/poo/tool/outline"
 )
 
@@ -28,7 +28,7 @@ type semanticText struct {
 // one embed call scores them against the query, and the top rows come back
 // ordered by cosine. The verb is rerank-only: recall comes from the
 // prefilter, and the header says so.
-func semanticAnswers(ctx context.Context, client embed.Client, p prepared, base string) (poo.ToolResult, error) {
+func semanticAnswers(ctx context.Context, client embed.Client, p prepared, base string) (core.ToolResult, error) {
 	if client == nil {
 		return failure(fmt.Errorf("semantic needs an embed role in settings (roles: {embed: <model>}); this session names none"))
 	}
@@ -37,7 +37,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, base 
 		return failure(err)
 	}
 	if len(cands) == 0 {
-		return poo.ToolResult{Text: fmt.Sprintf("[%s semantic %s · 0 candidates matched the prefilter]", Name, p.symbol)}, nil
+		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · 0 candidates matched the prefilter]", Name, p.symbol)}, nil
 	}
 	texts := make([]string, 0, len(cands)+1)
 	texts = append(texts, p.symbol)
@@ -69,7 +69,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, base 
 	}
 	header := fmt.Sprintf("[%s semantic %s · %d of %d candidates scored · rerank-only: recall is the prefilter's",
 		Name, p.symbol, len(shown), len(cands))
-	return poo.ToolResult{Text: render(header+"]", rows, 0)}, nil
+	return core.ToolResult{Text: render(header+"]", rows, 0)}, nil
 }
 
 // collectCandidates walks the root and lifts the texts the prefilter keeps:

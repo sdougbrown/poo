@@ -3,7 +3,7 @@
 package session
 
 import (
-	"example.com/poo/depcheck/session/decide"
+	"example.com/poo/depcheck/session/core/decide"
 	"example.com/poo/depcheck/session/extra"
 )
 

@@ -14,7 +14,7 @@ import (
 	"encoding/json"
 	"sort"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // JSONKeyOrder returns the top-level keys of a JSON object, in the order
@@ -27,14 +27,14 @@ func JSONKeyOrder(body []byte) ([]string, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	tok, err := dec.Token()
 	if err != nil {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON body",
 		}
 	}
 	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return nil, &poo.ProviderError{
-			Kind:    poo.ProviderKindInvalidRequest,
+		return nil, &core.ProviderError{
+			Kind:    core.ProviderKindInvalidRequest,
 			Message: "the request snapshot does not hold a JSON object",
 		}
 	}
@@ -42,15 +42,15 @@ func JSONKeyOrder(body []byte) ([]string, error) {
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the request snapshot's keys do not decode",
 			}
 		}
 		key, ok := keyTok.(string)
 		if !ok {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the request snapshot's keys are not strings",
 			}
 		}
@@ -58,8 +58,8 @@ func JSONKeyOrder(body []byte) ([]string, error) {
 		// The value is skipped: the payload map already holds it.
 		var raw json.RawMessage
 		if err := dec.Decode(&raw); err != nil {
-			return nil, &poo.ProviderError{
-				Kind:    poo.ProviderKindInvalidRequest,
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindInvalidRequest,
 				Message: "the request snapshot's values do not decode",
 			}
 		}

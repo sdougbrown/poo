@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 
-	"github.com/sdougbrown/poo/exec"
+	"github.com/sdougbrown/poo/safety/exec"
 )
 
 // result is what a command produced.
@@ -88,7 +88,7 @@ func (t *Tool) childEnv(base []string) []string {
 // A job runs under the session's own deadline, and the session's
 // deadline is the job's timeout: the per-call timeout does not apply to
 // a job, or a long command would never finish.
-func (t *Tool) run(ctx context.Context, command string, env poo.ToolEnv, timeout time.Duration) (result, error) {
+func (t *Tool) run(ctx context.Context, command string, env core.ToolEnv, timeout time.Duration) (result, error) {
 	executor := t.Executor
 	if executor == nil {
 		executor = NewLocal()

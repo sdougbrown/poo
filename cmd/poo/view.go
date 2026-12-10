@@ -7,11 +7,11 @@ import (
 	"io"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/hook"
+	"github.com/sdougbrown/poo/safety/exec"
+	"github.com/sdougbrown/poo/safety/hook"
 	"github.com/sdougbrown/poo/server"
-	"github.com/sdougbrown/poo/viewhost"
-	"github.com/sdougbrown/poo/viewhost/plugin"
+	"github.com/sdougbrown/poo/ui/viewhost"
+	"github.com/sdougbrown/poo/ui/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 )
 

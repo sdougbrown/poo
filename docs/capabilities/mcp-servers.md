@@ -21,7 +21,7 @@ Directories contribute their `.json` files and skip non-`.json` files; an explic
 ```yaml
 mcp:
   paths:
-    - examples/avenor-mcp
+    - _examples/avenor-mcp
   defaults: false   # ignore ~/.config/poo/mcp/
 ```
 
@@ -178,13 +178,13 @@ If a running MCP server exits unexpectedly during a session, `poo` relaunches it
 
 ## Example: Avenor over MCP
 
-The repository includes a complete working example in [`examples/avenor-mcp/`](https://github.com/sdougbrown/poo/tree/main/examples/avenor-mcp):
+The repository includes a complete working example in [`_examples/avenor-mcp/`](https://github.com/sdougbrown/poo/tree/main/_examples/avenor-mcp):
 
-- [`examples/avenor-mcp/mcp.json`](https://github.com/sdougbrown/poo/blob/main/examples/avenor-mcp/mcp.json) launches `avenor mcp --bind-host poo --bind-session ${session:id}` and subscribes to `avenor://inbox` with a `jq` filter that fans out batched messages and attaches reply instructions for asks.
-- [`examples/avenor-mcp/settings.yaml`](https://github.com/sdougbrown/poo/blob/main/examples/avenor-mcp/settings.yaml) loads `examples/avenor-mcp`, selects `mcp_servers: [avenor]` on a profile, and disables ambient `mcp`, `feeds`, and `cli_registry` defaults so the MCP inbox does not contend with the older CLI+feed example in `examples/avenor/`.
+- [`_examples/avenor-mcp/mcp.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/mcp.json) launches `avenor mcp --bind-host poo --bind-session ${session:id}` and subscribes to `avenor://inbox` with a `jq` filter that fans out batched messages and attaches reply instructions for asks.
+- [`_examples/avenor-mcp/settings.yaml`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/settings.yaml) loads `_examples/avenor-mcp`, selects `mcp_servers: [avenor]` on a profile, and disables ambient `mcp`, `feeds`, and `cli_registry` defaults so the MCP inbox does not contend with the older CLI+feed example in `_examples/avenor/`.
 
 ```sh
-poo run --settings examples/avenor-mcp/settings.yaml \
+poo run --settings _examples/avenor-mcp/settings.yaml \
   "spawn a child to run the test suite, then answer its questions"
 ```
 

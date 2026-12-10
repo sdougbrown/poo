@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/anthropic"
 )
 
@@ -56,16 +56,16 @@ func newSSEServer(t *testing.T, body string) *sseServer {
 }
 
 // read drains a stream and returns the events.
-func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
+func read(t *testing.T, reader core.StreamReader) []core.StreamItem {
 	t.Helper()
-	var events []poo.StreamItem
+	var events []core.StreamItem
 	for {
 		ev, err := reader.Next()
 		if err == io.EOF {
 			return events
 		}
 		if err != nil {
-			events = append(events, poo.StreamItem{})
+			events = append(events, core.StreamItem{})
 			return events
 		}
 		events = append(events, ev)
@@ -74,24 +74,24 @@ func read(t *testing.T, reader poo.StreamReader) []poo.StreamItem {
 
 // thinkingModel is the model info a Messages model carries: an effort level
 // rides as the output config's effort, and a temperature is never sent.
-func thinkingModel() poo.ModelInfo {
-	return poo.ModelInfo{
+func thinkingModel() core.ModelInfo {
+	return core.ModelInfo{
 		ModelID: "claude-haiku-5-5",
-		Tools:   poo.ToolCalling{Mode: poo.ToolsNative},
-		Reasoning: poo.ReasoningControl{
-			Mode:  poo.ReasoningEffort,
+		Tools:   core.ToolCalling{Mode: core.ToolsNative},
+		Reasoning: core.ReasoningControl{
+			Mode:  core.ReasoningEffort,
 			Param: "output_config.effort",
 		},
 		ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max"},
-		Temperature:     poo.TempFixed,
+		Temperature:     core.TempFixed,
 	}
 }
 
-func request(session string, msgs ...poo.Message) poo.ChatRequest {
+func request(session string, msgs ...core.Message) core.ChatRequest {
 	if msgs == nil {
-		msgs = []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi")}
+		msgs = []core.Message{core.NewTextMessage(core.RoleUser, "hi")}
 	}
-	return poo.ChatRequest{Model: "claude-haiku-5-5", Messages: msgs, MaxTokens: 32, SessionID: session}
+	return core.ChatRequest{Model: "claude-haiku-5-5", Messages: msgs, MaxTokens: 32, SessionID: session}
 }
 
 func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
@@ -103,9 +103,9 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 		frame(`{"type":"message_stop"}`)
 	srv := newSSEServer(t, body)
 
-	msgs := []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "be brief"),
-		poo.NewTextMessage(poo.RoleUser, "hi"),
+	msgs := []core.Message{
+		core.NewTextMessage(core.RoleSystem, "be brief"),
+		core.NewTextMessage(core.RoleUser, "hi"),
 	}
 	tr := anthropic.New(anthropic.Options{
 		Endpoint:      srv.URL,
@@ -171,7 +171,7 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 	}
 
 	var text string
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range events {
 		switch ev.Kind {
 		case "delta":
@@ -194,7 +194,7 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 	if text != "hi" {
 		t.Errorf("the text is %q, want the streamed answer", text)
 	}
-	if finish != poo.FinishStop {
+	if finish != core.FinishStop {
 		t.Errorf("the finish reason is %q, want stop", finish)
 	}
 }
@@ -210,9 +210,9 @@ func TestPromptCachingCanBeTurnedOff(t *testing.T) {
 		DisablePromptCache: true,
 	})
 
-	msgs := []poo.Message{
-		poo.NewTextMessage(poo.RoleSystem, "be brief"),
-		poo.NewTextMessage(poo.RoleUser, "hi"),
+	msgs := []core.Message{
+		core.NewTextMessage(core.RoleSystem, "be brief"),
+		core.NewTextMessage(core.RoleUser, "hi"),
 	}
 	reader, _, err := tr.Stream(context.Background(), request("", msgs...))
 	if err != nil {
@@ -251,7 +251,7 @@ func TestARefusalStreamReportsItsOwnFinish(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range read(t, reader) {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
@@ -259,7 +259,7 @@ func TestARefusalStreamReportsItsOwnFinish(t *testing.T) {
 	}
 	_ = reader.Close()
 
-	if finish != poo.FinishRefusal {
+	if finish != core.FinishRefusal {
 		t.Errorf("the finish reason is %q, want refusal", finish)
 	}
 }
@@ -354,7 +354,7 @@ func TestAToolUseStreamAccumulatesItsArguments(t *testing.T) {
 		frame(`{"type":"message_stop"}`)
 	srv := newSSEServer(t, body)
 
-	tools := []poo.ToolSpec{{
+	tools := []core.ToolSpec{{
 		Name:        "get_weather",
 		Description: "Get the weather in a city",
 		Schema:      json.RawMessage(`{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}`),
@@ -390,7 +390,7 @@ func TestAToolUseStreamAccumulatesItsArguments(t *testing.T) {
 	var id, name string
 	var arguments []byte
 	var complete bool
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range events {
 		switch ev.Kind {
 		case "tool_call":
@@ -412,7 +412,7 @@ func TestAToolUseStreamAccumulatesItsArguments(t *testing.T) {
 	if !complete {
 		t.Error("the call is not complete, want the block's stop to finish it")
 	}
-	if finish != poo.FinishToolCalls {
+	if finish != core.FinishToolCalls {
 		t.Errorf("the finish reason is %q, want tool calls", finish)
 	}
 }
@@ -444,7 +444,7 @@ func TestAThinkingStreamReportsItsSignature(t *testing.T) {
 	if thinking != "Let me consider" {
 		t.Errorf("the thinking is %q, want the streamed thinking", thinking)
 	}
-	reporter, ok := reader.(poo.ProviderBlockReporter)
+	reporter, ok := reader.(core.ProviderBlockReporter)
 	if !ok {
 		t.Fatal("the reader reports no provider blocks")
 	}
@@ -452,7 +452,7 @@ func TestAThinkingStreamReportsItsSignature(t *testing.T) {
 	if len(blocks) != 1 {
 		t.Fatalf("the reader reported %d blocks, want the signature", len(blocks))
 	}
-	if blocks[0].API != poo.APIAnthropicMessages || blocks[0].Type != "thinking_signature" {
+	if blocks[0].API != core.APIAnthropicMessages || blocks[0].Type != "thinking_signature" {
 		t.Errorf("the block is %+v", blocks[0])
 	}
 	if string(blocks[0].Data) != `"sig_abc"` {
@@ -473,17 +473,17 @@ func TestTheThinkingBlockReturnsWithItsSignature(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encoding the signature: %v", err)
 	}
-	thinking := poo.Message{Role: poo.RoleAssistant, Content: []poo.ContentBlock{{
-		Kind: poo.ContentThinking,
+	thinking := core.Message{Role: core.RoleAssistant, Content: []core.ContentBlock{{
+		Kind: core.ContentThinking,
 		Text: "Let me consider",
-		Provider: &poo.ProviderBlock{
-			API:      poo.APIAnthropicMessages,
+		Provider: &core.ProviderBlock{
+			API:      core.APIAnthropicMessages,
 			Type:     "thinking_signature",
 			Data:     signature,
 			Required: true,
 		},
 	}}}
-	msgs := []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi"), thinking}
+	msgs := []core.Message{core.NewTextMessage(core.RoleUser, "hi"), thinking}
 
 	reader, _, err := tr.Stream(context.Background(), request("", msgs...))
 	if err != nil {
@@ -521,8 +521,8 @@ func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 	})
 
 	reader, rendered, err := tr.Stream(context.Background(), request("ses_one",
-		poo.NewTextMessage(poo.RoleSystem, "be brief"),
-		poo.NewTextMessage(poo.RoleUser, "hi"),
+		core.NewTextMessage(core.RoleSystem, "be brief"),
+		core.NewTextMessage(core.RoleUser, "hi"),
 	))
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -530,7 +530,7 @@ func TestAForkKeepsTheBodiesPrefixAndNamesTheSession(t *testing.T) {
 	read(t, reader)
 	_ = reader.Close()
 
-	reader, err = tr.Fork(context.Background(), rendered, []poo.Message{poo.NewTextMessage(poo.RoleUser, "more")}, 64, poo.ForkOptions{})
+	reader, err = tr.Fork(context.Background(), rendered, []core.Message{core.NewTextMessage(core.RoleUser, "more")}, 64, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking the request: %v", err)
 	}
@@ -576,17 +576,17 @@ func TestARefusalClassifiesItsStatus(t *testing.T) {
 	defer srv.Close()
 
 	opts := anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()}
-	opts.ModelInfo.Retry = &poo.Retry{Attempts: 1}
+	opts.ModelInfo.Retry = &core.Retry{Attempts: 1}
 	tr := anthropic.New(opts)
 	_, _, err := tr.Stream(context.Background(), request(""))
 	if err == nil {
 		t.Fatal("the request was not refused")
 	}
-	var perr *poo.ProviderError
+	var perr *core.ProviderError
 	if !asProviderError(err, &perr) {
 		t.Fatalf("the failure is %T, want a provider error", err)
 	}
-	if perr.Kind != poo.ProviderKindRateLimited {
+	if perr.Kind != core.ProviderKindRateLimited {
 		t.Errorf("the failure is %q, want rate limited", perr.Kind)
 	}
 }
@@ -594,10 +594,10 @@ func TestARefusalClassifiesItsStatus(t *testing.T) {
 func TestAMidStreamRefusalFailsTheStream(t *testing.T) {
 	cases := []struct {
 		event string
-		kind  poo.ProviderKind
+		kind  core.ProviderKind
 	}{
-		{`{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}`, poo.ProviderKindServer},
-		{`{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`, poo.ProviderKindRateLimited},
+		{`{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}`, core.ProviderKindServer},
+		{`{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}`, core.ProviderKindRateLimited},
 	}
 	for _, c := range cases {
 		t.Run(c.event, func(t *testing.T) {
@@ -619,7 +619,7 @@ func TestAMidStreamRefusalFailsTheStream(t *testing.T) {
 			if failure == io.EOF {
 				t.Fatal("the stream ended cleanly, want the error event to fail it")
 			}
-			var perr *poo.ProviderError
+			var perr *core.ProviderError
 			if !errors.As(failure, &perr) {
 				t.Fatalf("the failure is %T, want a provider error", failure)
 			}
@@ -633,8 +633,8 @@ func TestAMidStreamRefusalFailsTheStream(t *testing.T) {
 func TestTheSamplingAModelTakesIsSent(t *testing.T) {
 	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
 	info := thinkingModel()
-	info.Temperature = poo.TempFree
-	info.Sampling = poo.Sampling{Temperature: ptr(0.5), TopP: ptr(0.9), TopK: ptr(40)}
+	info.Temperature = core.TempFree
+	info.Sampling = core.Sampling{Temperature: ptr(0.5), TopP: ptr(0.9), TopK: ptr(40)}
 	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: info})
 
 	reader, _, err := tr.Stream(context.Background(), request(""))
@@ -648,11 +648,11 @@ func TestTheSamplingAModelTakesIsSent(t *testing.T) {
 		t.Errorf("the sampling is %v/%v/%v, want the model's own", sent["temperature"], sent["top_p"], sent["top_k"])
 	}
 
-	for _, mode := range []poo.TempMode{poo.TempFixed, poo.TempUnsupported} {
+	for _, mode := range []core.TempMode{core.TempFixed, core.TempUnsupported} {
 		srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
 		info := thinkingModel()
 		info.Temperature = mode
-		info.Sampling = poo.Sampling{Temperature: ptr(0.5)}
+		info.Sampling = core.Sampling{Temperature: ptr(0.5)}
 		tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: info})
 		reader, _, err := tr.Stream(context.Background(), request(""))
 		if err != nil {
@@ -717,7 +717,7 @@ func TestAForkResendsTheSnapshotAsItWas(t *testing.T) {
 	first := srv.raw[0]
 
 	// A fork that appends nothing and names no limit is the same bytes.
-	reader, err = tr.Fork(context.Background(), rendered, nil, 0, poo.ForkOptions{})
+	reader, err = tr.Fork(context.Background(), rendered, nil, 0, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking the request: %v", err)
 	}
@@ -740,7 +740,7 @@ func TestAForkWithToolsForbidsTheirUse(t *testing.T) {
 	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()})
 
 	req := request("ses_one")
-	req.Tools = []poo.ToolSpec{{Name: "echo", Description: "echo", Schema: []byte(`{"type":"object"}`)}}
+	req.Tools = []core.ToolSpec{{Name: "echo", Description: "echo", Schema: []byte(`{"type":"object"}`)}}
 	reader, rendered, err := tr.Stream(context.Background(), req)
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -748,7 +748,7 @@ func TestAForkWithToolsForbidsTheirUse(t *testing.T) {
 	read(t, reader)
 	_ = reader.Close()
 
-	reader, err = tr.Fork(context.Background(), rendered, []poo.Message{poo.NewTextMessage(poo.RoleUser, "more")}, 64, poo.ForkOptions{})
+	reader, err = tr.Fork(context.Background(), rendered, []core.Message{core.NewTextMessage(core.RoleUser, "more")}, 64, core.ForkOptions{})
 	if err != nil {
 		t.Fatalf("forking the request: %v", err)
 	}
@@ -770,10 +770,10 @@ func TestAForkRefusesWhatIsNotItsOwn(t *testing.T) {
 	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
 	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: thinkingModel()})
 
-	if _, err := tr.Fork(context.Background(), poo.Rendered{API: poo.APIChatCompletions, Body: []byte(`{}`)}, nil, 0, poo.ForkOptions{}); err == nil {
+	if _, err := tr.Fork(context.Background(), core.Rendered{API: core.APIChatCompletions, Body: []byte(`{}`)}, nil, 0, core.ForkOptions{}); err == nil {
 		t.Error("a foreign snapshot was forked, want it refused")
 	}
-	if _, err := tr.Fork(context.Background(), poo.Rendered{API: poo.APIAnthropicMessages}, nil, 0, poo.ForkOptions{}); err == nil {
+	if _, err := tr.Fork(context.Background(), core.Rendered{API: core.APIAnthropicMessages}, nil, 0, core.ForkOptions{}); err == nil {
 		t.Error("an empty snapshot was forked, want it refused")
 	}
 	if len(srv.requests) != 0 {
@@ -791,14 +791,14 @@ func TestATruncatedAnswerReportsItsReason(t *testing.T) {
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	var finish poo.FinishReason
+	var finish core.FinishReason
 	for _, ev := range read(t, reader) {
 		if ev.Kind == "finish" {
 			finish = ev.FinishReason
 		}
 	}
 	_ = reader.Close()
-	if finish != poo.FinishLength {
+	if finish != core.FinishLength {
 		t.Errorf("the finish reason is %q, want length", finish)
 	}
 }
@@ -806,7 +806,7 @@ func TestATruncatedAnswerReportsItsReason(t *testing.T) {
 func TestABudgetRidesTheThinkingObject(t *testing.T) {
 	srv := newSSEServer(t, frame(`{"type":"message_stop"}`))
 	info := thinkingModel()
-	info.Reasoning = poo.ReasoningControl{Mode: poo.ReasoningBudget, Param: poo.ReasoningPathBudget}
+	info.Reasoning = core.ReasoningControl{Mode: core.ReasoningBudget, Param: core.ReasoningPathBudget}
 	tr := anthropic.New(anthropic.Options{Endpoint: srv.URL, Model: "claude-haiku-5-5", ModelInfo: info})
 
 	req := request("")
@@ -860,8 +860,8 @@ func ptr(v float64) *float64 { return &v }
 
 // asProviderError reports whether an error, or any error it wraps, is a
 // provider error.
-func asProviderError(err error, target **poo.ProviderError) bool {
-	perr, ok := err.(*poo.ProviderError)
+func asProviderError(err error, target **core.ProviderError) bool {
+	perr, ok := err.(*core.ProviderError)
 	if ok {
 		*target = perr
 	}

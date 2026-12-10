@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/mcp"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
+	"github.com/sdougbrown/poo/ext/mcp"
+	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/callmcp"
 )
 
@@ -91,8 +91,8 @@ func (g *stubGroup) Subscribes(server string) bool { return false }
 
 // ResourceFeed is never called: the stub's servers hold no resource a
 // feed could read.
-func (g *stubGroup) ResourceFeed(server, uri string) poo.FeedRunner {
-	return func(context.Context, poo.FeedIO) error { return nil }
+func (g *stubGroup) ResourceFeed(server, uri string) core.FeedRunner {
+	return func(context.Context, core.FeedIO) error { return nil }
 }
 
 // recorded returns the launches the launcher saw.
@@ -118,14 +118,14 @@ func theSelectingSettings(t *testing.T, path, profile, servers string) string {
 }
 
 // theCreatedRecord is the session header a created session runs from.
-func theCreatedRecord(profile, workingDir string) *poo.SessionCreatedRecord {
-	return &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+func theCreatedRecord(profile, workingDir string) *core.SessionCreatedRecord {
+	return &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-26T12:00:00Z",
 			WorkingDir: workingDir,
-			Profile:    profile, Model: poo.SessionModel{ModelID: "test-model"},
+			Profile:    profile, Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 }
@@ -268,7 +268,7 @@ func TestMCPInvalidDeclaredFeedFailsBeforeAnyLaunch(t *testing.T) {
 	defer runtime.Store.Close()
 
 	_, err = runtime.CreateSession(context.Background(), runtime.Store, theCreatedRecord("picky", t.TempDir()),
-		poo.WithFeeds(poo.FeedSpec{Name: "bad name!", Run: func(context.Context, poo.FeedIO) error { return nil }}))
+		core.WithFeeds(core.FeedSpec{Name: "bad name!", Run: func(context.Context, core.FeedIO) error { return nil }}))
 	if err == nil {
 		t.Fatal("the session was built with an invalid declared feed")
 	}
@@ -286,7 +286,7 @@ func TestMCPInvalidDeclaredFeedFailsBeforeAnyLaunch(t *testing.T) {
 func fixtureServer(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "server")
-	cmd := osexec.Command("go", "build", "-o", binary, "github.com/sdougbrown/poo/mcp/testdata/server")
+	cmd := osexec.Command("go", "build", "-o", binary, "github.com/sdougbrown/poo/ext/mcp/testdata/server")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the fixture server: %v\n%s", err, out)
@@ -450,16 +450,16 @@ func (childCloser) Servers() []config.MCPServer { return nil }
 func (childCloser) Subscribes(server string) bool { return false }
 
 // ResourceFeed is never called: no feed is declared for the child.
-func (childCloser) ResourceFeed(server, uri string) poo.FeedRunner {
-	return func(context.Context, poo.FeedIO) error { return nil }
+func (childCloser) ResourceFeed(server, uri string) core.FeedRunner {
+	return func(context.Context, core.FeedIO) error { return nil }
 }
 
 // failingSessionStart is a session-start hook that always fails.
 type failingSessionStart struct{}
 
 // SessionStart fails.
-func (failingSessionStart) SessionStart(poo.HookContext) (poo.StartDecision, error) {
-	return poo.StartDecision{}, errors.New("the hook failed")
+func (failingSessionStart) SessionStart(core.HookContext) (core.StartDecision, error) {
+	return core.StartDecision{}, errors.New("the hook failed")
 }
 
 // TestMCPConstructionFailureLeavesNoChild covers the construction's
@@ -489,7 +489,7 @@ func TestMCPConstructionFailureLeavesNoChild(t *testing.T) {
 	defer runtime.Store.Close()
 
 	_, err = runtime.CreateSession(context.Background(), runtime.Store, theCreatedRecord("picky", t.TempDir()),
-		poo.WithSessionStart(failingSessionStart{}))
+		core.WithSessionStart(failingSessionStart{}))
 	if err == nil {
 		t.Fatal("the session was built with a failing session_start hook")
 	}
@@ -526,7 +526,7 @@ func TestMCPAttachComposesWithTheCallerAttach(t *testing.T) {
 	defer runtime.Store.Close()
 
 	var callerRuns, callerCloses int
-	caller := func(context.Context, *poo.Attach) (func() error, error) {
+	caller := func(context.Context, *core.Attach) (func() error, error) {
 		callerRuns++
 		// The build's attach runs first: the server it started is
 		// already recorded when the caller's attach runs.
@@ -537,7 +537,7 @@ func TestMCPAttachComposesWithTheCallerAttach(t *testing.T) {
 	}
 	workDir := t.TempDir()
 	sess, err := runtime.CreateSession(context.Background(), runtime.Store, theCreatedRecord("picky", workDir),
-		poo.WithSessionAttach(caller))
+		core.WithSessionAttach(caller))
 	if err != nil {
 		t.Fatalf("creating the session: %v", err)
 	}
@@ -573,7 +573,7 @@ func TestMCPCallerAttachFailureClosesTheServersItStarted(t *testing.T) {
 	defer runtime.Store.Close()
 
 	_, err = runtime.CreateSession(context.Background(), runtime.Store, theCreatedRecord("picky", t.TempDir()),
-		poo.WithSessionAttach(func(context.Context, *poo.Attach) (func() error, error) {
+		core.WithSessionAttach(func(context.Context, *core.Attach) (func() error, error) {
 			return nil, errors.New("the caller's attach failed")
 		}))
 	if err == nil {

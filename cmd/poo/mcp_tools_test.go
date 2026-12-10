@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/decide"
-	pooexec "github.com/sdougbrown/poo/exec"
-	"github.com/sdougbrown/poo/mcp"
-	"github.com/sdougbrown/poo/mcp/manifest"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/ext/mcp"
+	"github.com/sdougbrown/poo/ext/mcp/manifest"
 	"github.com/sdougbrown/poo/pootest"
+	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -55,7 +55,7 @@ func (yesDecider) Decide(_ context.Context, _ any, _ string, questions []decide.
 func fixtureMCPServer(t *testing.T) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "server")
-	cmd := exec.Command("go", "build", "-o", binary, "github.com/sdougbrown/poo/mcp/testdata/server")
+	cmd := exec.Command("go", "build", "-o", binary, "github.com/sdougbrown/poo/ext/mcp/testdata/server")
 	cmd.Env = os.Environ()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("building the fixture server: %v\n%s", err, out)
@@ -135,13 +135,13 @@ func TestTheBinaryFindsAndCallsAnMCPTool(t *testing.T) {
 	)
 	runtime.Options.Transport = transport
 
-	sess, err := runtime.CreateSession(context.Background(), runtime.Store, &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	sess, err := runtime.CreateSession(context.Background(), runtime.Store, &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-11-26T12:00:00Z",
 			WorkingDir: dir,
-			Profile:    "picky", Model: poo.SessionModel{ModelID: "test-model"},
+			Profile:    "picky", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	})
 	if err != nil {
@@ -208,11 +208,11 @@ func TestTheHandleOffersOnlyWhatTheCallDispatches(t *testing.T) {
 	// server's other tools would leave: the call reaches the process the
 	// handle keeps, and the answer is the fixture's own.
 	tool := callmcp.New(mcpServers([]config.MCPRunning{handle}), off)
-	prepared, err := tool.Prepare(json.RawMessage(`{"name":"fixture/echo","args":{"text":"hello"}}`), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(`{"name":"fixture/echo","args":{"text":"hello"}}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing the echo call: %v", err)
 	}
-	res, err := tool.Call(context.Background(), prepared, poo.ToolEnv{})
+	res, err := tool.Call(context.Background(), prepared, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("calling the echo tool: %v", err)
 	}

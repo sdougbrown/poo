@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/cli"
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -506,7 +506,7 @@ func TestAListingFollowsTheProfileWord(t *testing.T) {
 	if runtime.Registry == nil || runtime.Registry.Len() != 1 {
 		t.Fatalf("the session's registry is %v, want the default entry", runtime.Registry)
 	}
-	var dumb *poo.Profile
+	var dumb *core.Profile
 	for i := range runtime.Profiles {
 		if runtime.Profiles[i].Name == "dumb" {
 			dumb = &runtime.Profiles[i]
@@ -550,7 +550,7 @@ func TestEveryListingOffersTheCoreTimer(t *testing.T) {
 		for _, tool := range listed.Tools {
 			offered[tool.Name] = true
 		}
-		for _, name := range []string{"jobs", "cancel_job", poo.SubscribeFeedToolName} {
+		for _, name := range []string{"jobs", "cancel_job", core.SubscribeFeedToolName} {
 			if !offered[name] {
 				t.Errorf("the %s profile's listing offers no %q for the timer", listed.Name, name)
 			}
@@ -583,7 +583,7 @@ func TestAListingWarnsPastAVariantsBrokenManifest(t *testing.T) {
 	if runtime.Registry != nil {
 		t.Fatalf("the session's registry is %v, want none", runtime.Registry)
 	}
-	var eager *poo.Profile
+	var eager *core.Profile
 	for i := range runtime.Profiles {
 		if runtime.Profiles[i].Name == "eager" {
 			eager = &runtime.Profiles[i]

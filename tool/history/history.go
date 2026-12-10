@@ -16,9 +16,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/internal/caps"
-	"github.com/sdougbrown/poo/prompt"
 )
 
 // Defaults for the tool.
@@ -49,8 +49,8 @@ type Tool struct {
 func New() *Tool { return &Tool{} }
 
 // Spec describes the tool.
-func (t *Tool) Spec() poo.ToolSpec {
-	return poo.ToolSpec{
+func (t *Tool) Spec() core.ToolSpec {
+	return core.ToolSpec{
 		Name:        "history",
 		Description: "Read or search the turns this session's store retains, including the turns a compaction replaced.",
 		Schema: json.RawMessage(`{
@@ -61,7 +61,7 @@ func (t *Tool) Spec() poo.ToolSpec {
   },
   "additionalProperties": false
 }`),
-		Class:      poo.ClassReadOnly,
+		Class:      core.ClassReadOnly,
 		PrimaryArg: "pattern",
 	}
 }
@@ -97,42 +97,42 @@ func (p prepared) Summary() string {
 //
 // A call reads a turn or searches, and never both: one question per
 // call keeps the answers apart, so a model that wants both asks twice.
-func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, error) {
+func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared, error) {
 	var a args
 	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &a); err != nil {
-			return nil, poo.InvalidArgsf("history: %v", err)
+			return nil, core.InvalidArgsf("history: %v", err)
 		}
 	}
 	if a.Turn != nil && a.Pattern != "" {
-		return nil, poo.InvalidArgsf("history: a call reads a turn or searches, not both")
+		return nil, core.InvalidArgsf("history: a call reads a turn or searches, not both")
 	}
 	if a.Turn == nil && a.Pattern == "" {
-		return nil, poo.InvalidArgsf("history: a call names a turn or a pattern")
+		return nil, core.InvalidArgsf("history: a call names a turn or a pattern")
 	}
 	if a.Turn != nil && *a.Turn < 1 {
-		return nil, poo.InvalidArgsf("history: turn must be at least 1, not %d", *a.Turn)
+		return nil, core.InvalidArgsf("history: turn must be at least 1, not %d", *a.Turn)
 	}
 	if a.Turn != nil {
 		return &prepared{turn: a.Turn}, nil
 	}
 	if _, err := compile(a.Pattern); err != nil {
-		return nil, poo.InvalidArgsf("history: %v", err)
+		return nil, core.InvalidArgsf("history: %v", err)
 	}
 	return &prepared{pattern: a.Pattern}, nil
 }
 
 // Call answers.
-func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.ToolResult, error) {
+func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (core.ToolResult, error) {
 	if err := ctx.Err(); err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
 	}
 	p, ok := in.(*prepared)
 	if !ok {
-		return poo.ToolResult{}, errors.New("history: prepared value is not a history call")
+		return core.ToolResult{}, errors.New("history: prepared value is not a history call")
 	}
 	if env.History == nil {
-		return poo.ToolResult{Text: "history: the session's store cannot be read back", IsError: true}, nil
+		return core.ToolResult{Text: "history: the session's store cannot be read back", IsError: true}, nil
 	}
 
 	maxMatches := t.MaxMatches
@@ -148,20 +148,20 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 	if p.turn != nil {
 		text, err := env.History.Turn(ctx, *p.turn)
 		if err != nil {
-			return poo.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
+			return core.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
 		}
 		if text == "" {
-			return poo.ToolResult{Text: fmt.Sprintf("history: turn %d holds no message", *p.turn)}, nil
+			return core.ToolResult{Text: fmt.Sprintf("history: turn %d holds no message", *p.turn)}, nil
 		}
-		return poo.ToolResult{Text: cut(fmt.Sprintf("turn %d\n%s", *p.turn, text), cap)}, nil
+		return core.ToolResult{Text: cut(fmt.Sprintf("turn %d\n%s", *p.turn, text), cap)}, nil
 	}
 
 	matches, err := env.History.Search(ctx, p.pattern)
 	if err != nil {
-		return poo.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
+		return core.ToolResult{Text: fmt.Sprintf("history: %v", err), IsError: true}, nil
 	}
 	if len(matches) == 0 {
-		return poo.ToolResult{Text: "history: no retained line matches"}, nil
+		return core.ToolResult{Text: "history: no retained line matches"}, nil
 	}
 	shown := matches
 	left := 0
@@ -174,14 +174,14 @@ func (t *Tool) Call(ctx context.Context, in poo.Prepared, env poo.ToolEnv) (poo.
 		line := fmt.Sprintf("turn %d: %s\n", m.Turn, cut(m.Text, MaxLineChars))
 		if b.Len()+len(line) > cap {
 			b.WriteString("(output truncated at the observation cap; narrow the pattern)")
-			return poo.ToolResult{Text: strings.TrimRight(b.String(), "\n")}, nil
+			return core.ToolResult{Text: strings.TrimRight(b.String(), "\n")}, nil
 		}
 		b.WriteString(line)
 	}
 	if left > 0 {
 		b.WriteString(fmt.Sprintf("(%d more results not shown; narrow the pattern)", left))
 	}
-	return poo.ToolResult{Text: strings.TrimRight(b.String(), "\n")}, nil
+	return core.ToolResult{Text: strings.TrimRight(b.String(), "\n")}, nil
 }
 
 // cut cuts a line at MaxLineChars.

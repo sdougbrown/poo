@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sdougbrown/poo"
-	"github.com/sdougbrown/poo/mcp"
-	"github.com/sdougbrown/poo/prompt"
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/ext/mcp"
 	"github.com/sdougbrown/poo/tool/callmcp"
 )
 
@@ -80,9 +80,9 @@ func newTool(servers ...callmcp.Server) *callmcp.Tool {
 }
 
 // call prepares and runs one call_mcp call.
-func call(t *testing.T, tool *callmcp.Tool, args string, env poo.ToolEnv) (poo.ToolResult, error) {
+func call(t *testing.T, tool *callmcp.Tool, args string, env core.ToolEnv) (core.ToolResult, error) {
 	t.Helper()
-	prepared, err := tool.Prepare(json.RawMessage(args), poo.PrepareEnv{})
+	prepared, err := tool.Prepare(json.RawMessage(args), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing %s: %v", args, err)
 	}
@@ -97,13 +97,13 @@ func TestTheCallIsSideEffectingAndNamed(t *testing.T) {
 	if spec.Name != callmcp.CallToolName {
 		t.Errorf("the tool calls itself %q, want %q", spec.Name, callmcp.CallToolName)
 	}
-	if spec.Class != poo.ClassSideEffecting {
+	if spec.Class != core.ClassSideEffecting {
 		t.Errorf("the call is %q, want side-effecting", spec.Class)
 	}
 	if spec.PrimaryArg != callmcp.NameArgument {
 		t.Errorf("the primary argument is %q, want %q", spec.PrimaryArg, callmcp.NameArgument)
 	}
-	if spec.Background != poo.BackgroundAllowed {
+	if spec.Background != core.BackgroundAllowed {
 		t.Errorf("the call is %q, want it allowed in the background", spec.Background)
 	}
 	var schema struct {
@@ -135,13 +135,13 @@ func TestPrepareValidatesTheQualifiedName(t *testing.T) {
 		`{"name":"fixture/echo","extra":true}`,
 		`{"name":"fixture/echo"} {"name":"fixture/echo"}`,
 	} {
-		if _, err := toolCalled.Prepare(json.RawMessage(args), poo.PrepareEnv{}); err == nil {
+		if _, err := toolCalled.Prepare(json.RawMessage(args), core.PrepareEnv{}); err == nil {
 			t.Errorf("%s prepared a call", args)
 		}
 	}
 	// An omitted args is an empty object: a tool that takes nothing is called
 	// with its name alone.
-	if _, err := toolCalled.Prepare(json.RawMessage(`{"name":" fixture/echo "}`), poo.PrepareEnv{}); err != nil {
+	if _, err := toolCalled.Prepare(json.RawMessage(`{"name":" fixture/echo "}`), core.PrepareEnv{}); err != nil {
 		t.Errorf("a qualified name with padding was refused: %v", err)
 	}
 	if len(server.calls) != 0 {
@@ -163,8 +163,8 @@ func TestAnUnknownToolPointsAtWhereTheNamesAre(t *testing.T) {
 		{name: "listed", tool: newTool(server), want: "MCP catalog in the prompt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := call(t, tc.tool, `{"name":"fixture/nope"}`, poo.ToolEnv{})
-			var invalid *poo.ErrInvalidArgs
+			_, err := call(t, tc.tool, `{"name":"fixture/nope"}`, core.ToolEnv{})
+			var invalid *core.ErrInvalidArgs
 			if !errors.As(err, &invalid) {
 				t.Fatalf("the refusal is %T (%v), want an invalid call", err, err)
 			}
@@ -184,7 +184,7 @@ func TestAnUnknownToolPointsAtWhereTheNamesAre(t *testing.T) {
 // the session started no server by that name, and the call says so.
 func TestAnUnknownServerNamesTheServer(t *testing.T) {
 	server := &fakeServer{name: "fixture", tools: []mcp.Tool{tool("echo", "answers", true)}}
-	_, err := call(t, newTool(server), `{"name":"elsewhere/echo"}`, poo.ToolEnv{})
+	_, err := call(t, newTool(server), `{"name":"elsewhere/echo"}`, core.ToolEnv{})
 	if err == nil || !strings.Contains(err.Error(), `"elsewhere"`) {
 		t.Fatalf("the refusal is %v, want it to name the server", err)
 	}
@@ -195,7 +195,7 @@ func TestAnUnknownServerNamesTheServer(t *testing.T) {
 // call, and a later call may succeed.
 func TestAStoppedServerIsAResult(t *testing.T) {
 	server := &fakeServer{name: "fixture", tools: []mcp.Tool{tool("echo", "answers", true)}, err: fmt.Errorf("%w: fixture/echo", mcp.ErrServerDown)}
-	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{})
+	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("the stopped server came back as an error: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestAStoppedServerIsAResult(t *testing.T) {
 func TestATransportFailureIsTheCallsOwnError(t *testing.T) {
 	broken := errors.New("the transport broke")
 	server := &fakeServer{name: "fixture", tools: []mcp.Tool{tool("echo", "answers", true)}, err: broken}
-	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{})
+	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{})
 	if err == nil {
 		t.Fatalf("a transport failure came back as the result %+v", res)
 	}
@@ -235,7 +235,7 @@ func TestTheToolsOwnFailureIsTheResult(t *testing.T) {
 		tools:  []mcp.Tool{tool("fail", "answers with the protocol's error flag", true)},
 		result: mcp.CallResult{IsError: true, Text: []string{"the tool refused"}},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/fail"}`, poo.ToolEnv{})
+	res, err := call(t, newTool(server), `{"name":"fixture/fail"}`, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("the tool's own failure came back as an error: %v", err)
 	}
@@ -252,7 +252,7 @@ func TestTheTextContentsJoin(t *testing.T) {
 		tools:  []mcp.Tool{tool("echo", "answers", true)},
 		result: mcp.CallResult{Text: []string{"first", "second"}},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{})
+	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -275,8 +275,8 @@ func TestTheStructuredContentFitsOrIsLeftOut(t *testing.T) {
 		tools:  []mcp.Tool{tool("echo", "answers", true)},
 		result: mcp.CallResult{Text: []string{"one"}, Structured: structured},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 100},
+	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 100},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -287,8 +287,8 @@ func TestTheStructuredContentFitsOrIsLeftOut(t *testing.T) {
 
 	big := json.RawMessage(`{"text":"` + strings.Repeat("x", 200) + `"}`)
 	server.result.Structured = big
-	res, err = call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 100},
+	res, err = call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 100},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -310,7 +310,7 @@ func TestInvalidStructuredContentIsLeftOut(t *testing.T) {
 		tools:  []mcp.Tool{tool("echo", "answers", true)},
 		result: mcp.CallResult{Text: []string{"one"}, Structured: json.RawMessage(`{"count":`)},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{})
+	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
 	}
@@ -331,8 +331,8 @@ func TestTheTextIsCapped(t *testing.T) {
 		tools:  []mcp.Tool{tool("echo", "answers", true)},
 		result: mcp.CallResult{Text: []string{answer}},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, poo.ToolEnv{
-		Settings: poo.ToolSettings{ObservationCapChars: 200},
+	res, err := call(t, newTool(server), `{"name":"fixture/echo"}`, core.ToolEnv{
+		Settings: core.ToolSettings{ObservationCapChars: 200},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -363,8 +363,8 @@ func TestAnImageReachesAModelThatReadsOne(t *testing.T) {
 	}
 	toolCalled := newTool(server)
 
-	res, err := call(t, toolCalled, `{"name":"fixture/shot"}`, poo.ToolEnv{
-		Model: poo.ModelInfo{Inputs: []poo.Modality{poo.ModalityText, poo.ModalityImage}},
+	res, err := call(t, toolCalled, `{"name":"fixture/shot"}`, core.ToolEnv{
+		Model: core.ModelInfo{Inputs: []core.Modality{core.ModalityText, core.ModalityImage}},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -372,19 +372,19 @@ func TestAnImageReachesAModelThatReadsOne(t *testing.T) {
 	if len(res.Attachments) != 1 {
 		t.Fatalf("a model that reads images was given %d attachments", len(res.Attachments))
 	}
-	if res.Attachments[0].Modality != poo.ModalityImage || res.Attachments[0].MediaType != "image/png" {
+	if res.Attachments[0].Modality != core.ModalityImage || res.Attachments[0].MediaType != "image/png" {
 		t.Errorf("the attachment is %+v, want the image the server returned", res.Attachments[0])
 	}
 
 	// The tool's own answer is the fallback for a caller that names no model.
-	built := newTool(server).WithInputs(poo.ModalityImage)
-	if res, err := call(t, built, `{"name":"fixture/shot"}`, poo.ToolEnv{}); err != nil || len(res.Attachments) != 1 {
+	built := newTool(server).WithInputs(core.ModalityImage)
+	if res, err := call(t, built, `{"name":"fixture/shot"}`, core.ToolEnv{}); err != nil || len(res.Attachments) != 1 {
 		t.Errorf("a caller with no model lost the tool's own answer: %+v (%v)", res, err)
 	}
 
 	// A model that reads text alone is told what the tool returned instead.
-	res, err = call(t, toolCalled, `{"name":"fixture/shot"}`, poo.ToolEnv{
-		Model: poo.ModelInfo{Inputs: []poo.Modality{poo.ModalityText}},
+	res, err = call(t, toolCalled, `{"name":"fixture/shot"}`, core.ToolEnv{
+		Model: core.ModelInfo{Inputs: []core.Modality{core.ModalityText}},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -408,8 +408,8 @@ func TestAnImageTypeProvidersRefuseIsLeftOut(t *testing.T) {
 		tools:  []mcp.Tool{tool("shot", "takes a screenshot", true)},
 		result: mcp.CallResult{Images: []mcp.CallImage{{MediaType: "image/tiff", Data: []byte{1, 2}}}},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/shot"}`, poo.ToolEnv{
-		Model: poo.ModelInfo{Inputs: []poo.Modality{poo.ModalityText, poo.ModalityImage}},
+	res, err := call(t, newTool(server), `{"name":"fixture/shot"}`, core.ToolEnv{
+		Model: core.ModelInfo{Inputs: []core.Modality{core.ModalityText, core.ModalityImage}},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -429,10 +429,10 @@ func TestAnImageTooLargeForAProviderIsLeftOut(t *testing.T) {
 	server := &fakeServer{
 		name:   "fixture",
 		tools:  []mcp.Tool{tool("shot", "takes a screenshot", true)},
-		result: mcp.CallResult{Images: []mcp.CallImage{{MediaType: "image/png", Data: make([]byte, poo.MaxImageBytes+1)}}},
+		result: mcp.CallResult{Images: []mcp.CallImage{{MediaType: "image/png", Data: make([]byte, core.MaxImageBytes+1)}}},
 	}
-	res, err := call(t, newTool(server), `{"name":"fixture/shot"}`, poo.ToolEnv{
-		Model: poo.ModelInfo{Inputs: []poo.Modality{poo.ModalityText, poo.ModalityImage}},
+	res, err := call(t, newTool(server), `{"name":"fixture/shot"}`, core.ToolEnv{
+		Model: core.ModelInfo{Inputs: []core.Modality{core.ModalityText, core.ModalityImage}},
 	})
 	if err != nil {
 		t.Fatalf("calling: %v", err)
@@ -516,7 +516,7 @@ func TestALongOfferingIsLeftToTheSearch(t *testing.T) {
 // tool whose running call may move to a session job, so the repl's /bg
 // keys on the core's backgroundable rule for it.
 func TestTheToolDeclaresTheMoveCapability(t *testing.T) {
-	mover, ok := any(newTool(&fakeServer{name: "files", tools: []mcp.Tool{tool("grep", "a find", true)}})).(poo.BackgroundableCaller)
+	mover, ok := any(newTool(&fakeServer{name: "files", tools: []mcp.Tool{tool("grep", "a find", true)}})).(core.BackgroundableCaller)
 	if !ok {
 		t.Fatal("call_mcp does not implement BackgroundableCaller")
 	}

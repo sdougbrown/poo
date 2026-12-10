@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 )
 
 // The environment variables that tell the test binary to act as a
@@ -108,7 +108,7 @@ func runHelper(mode string) int {
 			fmt.Fprintln(os.Stderr, "poo session helper:", err)
 			return 1
 		}
-		if err := store.Append(ctx, inputDelivered("s1-ji1", poo.InputModeJob)); err != nil {
+		if err := store.Append(ctx, inputDelivered("s1-ji1", core.InputModeJob)); err != nil {
 			fmt.Fprintln(os.Stderr, "poo session helper:", err)
 			return 1
 		}
@@ -345,12 +345,12 @@ func TestAJobThatWasKilledIsRecovered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loading the session: %v", err)
 	}
-	ended, ok := loaded.Records[len(loaded.Records)-1].(*poo.JobEndedRecord)
+	ended, ok := loaded.Records[len(loaded.Records)-1].(*core.JobEndedRecord)
 	if !ok {
 		t.Fatalf("the last record is %T, want a job's end", loaded.Records[len(loaded.Records)-1])
 	}
-	if ended.Outcome != poo.OutcomeInterrupted {
-		t.Errorf("the job's outcome is %q, want %q", ended.Outcome, poo.OutcomeInterrupted)
+	if ended.Outcome != core.OutcomeInterrupted {
+		t.Errorf("the job's outcome is %q, want %q", ended.Outcome, core.OutcomeInterrupted)
 	}
 	if len(loaded.Jobs) != 1 {
 		t.Fatalf("the load queues %d job results, want 1", len(loaded.Jobs))
@@ -378,14 +378,14 @@ func TestAJobThatEndedIsQueuedAgainAfterAKill(t *testing.T) {
 	if queued.Text != "the job's result" {
 		t.Errorf("the queued result's text is %q, want the recorded text", queued.Text)
 	}
-	if queued.Outcome != poo.OutcomeOK {
-		t.Errorf("the queued result's outcome is %q, want %q", queued.Outcome, poo.OutcomeOK)
+	if queued.Outcome != core.OutcomeOK {
+		t.Errorf("the queued result's outcome is %q, want %q", queued.Outcome, core.OutcomeOK)
 	}
 	// The job was not run again: the recovery did not end it a second
 	// time.
 	ends := 0
 	for _, rec := range loaded.Records {
-		if _, ok := rec.(*poo.JobEndedRecord); ok {
+		if _, ok := rec.(*core.JobEndedRecord); ok {
 			ends++
 		}
 	}

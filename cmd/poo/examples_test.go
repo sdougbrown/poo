@@ -21,7 +21,7 @@ import (
 // a skip and not a failure: the example is the shape to copy, and the
 // key is the machine's to hold.
 func TestTheExamplesBuild(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "..", "examples", "*.settings.yaml"))
+	files, err := filepath.Glob(filepath.Join("..", "..", "_examples", "*.settings.yaml"))
 	if err != nil {
 		t.Fatalf("listing the examples: %v", err)
 	}

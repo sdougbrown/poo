@@ -6,27 +6,27 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sdougbrown/poo"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/openai"
 )
 
 // providerMessage is an assistant message with one visible block and one
 // provider block of its own.
-func providerMessage(block poo.ProviderBlock) poo.Message {
-	return poo.Message{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{
-			{Kind: poo.ContentText, Text: "visible"},
-			{Kind: poo.ContentProvider, Provider: &block},
+func providerMessage(block core.ProviderBlock) core.Message {
+	return core.Message{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentText, Text: "visible"},
+			{Kind: core.ContentProvider, Provider: &block},
 		},
 	}
 }
 
-func providerRequest(block poo.ProviderBlock) poo.ChatRequest {
-	return poo.ChatRequest{
+func providerRequest(block core.ProviderBlock) core.ChatRequest {
+	return core.ChatRequest{
 		Model:     "m",
 		MaxTokens: 16,
-		Messages:  []poo.Message{poo.NewTextMessage(poo.RoleUser, "hi"), providerMessage(block)},
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi"), providerMessage(block)},
 	}
 }
 
@@ -38,7 +38,7 @@ func TestAnOptionalForeignBlockIsOmitted(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	block := poo.ProviderBlock{API: poo.APIResponses, Type: "reasoning", Data: rawData(`"secret-payload"`)}
+	block := core.ProviderBlock{API: core.APIResponses, Type: "reasoning", Data: rawData(`"secret-payload"`)}
 	reader, _, err := tr.Stream(context.Background(), providerRequest(block))
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -71,7 +71,7 @@ func TestARequiredForeignBlockFailsTheRequest(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	block := poo.ProviderBlock{API: poo.APIResponses, Type: "compaction", Data: rawData(`{}`), Required: true}
+	block := core.ProviderBlock{API: core.APIResponses, Type: "compaction", Data: rawData(`{}`), Required: true}
 
 	_, _, err := tr.Stream(context.Background(), providerRequest(block))
 	assertSessionIncompatible(t, err)
@@ -80,22 +80,22 @@ func TestARequiredForeignBlockFailsTheRequest(t *testing.T) {
 	}
 
 	// A fork's appended messages follow the same rule.
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	_, err = tr.Fork(context.Background(), rendered, []poo.Message{providerMessage(block)}, 16, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, []core.Message{providerMessage(block)}, 16, core.ForkOptions{})
 	assertSessionIncompatible(t, err)
 }
 
 // A required block on a thinking block's companion is checked as well.
 func TestARequiredForeignCompanionFailsTheRequest(t *testing.T) {
 	tr := openai.New(openai.Options{Endpoint: "http://127.0.0.1:1", Model: "m"})
-	block := poo.ProviderBlock{API: poo.APIAnthropicMessages, Type: "thinking_signature", Data: rawData(`"sig"`), Required: true}
-	req := poo.ChatRequest{Model: "m", MaxTokens: 16, Messages: []poo.Message{{
-		Role: poo.RoleAssistant,
-		Content: []poo.ContentBlock{
-			{Kind: poo.ContentThinking, Text: "hmm", Provider: &block},
+	block := core.ProviderBlock{API: core.APIAnthropicMessages, Type: "thinking_signature", Data: rawData(`"sig"`), Required: true}
+	req := core.ChatRequest{Model: "m", MaxTokens: 16, Messages: []core.Message{{
+		Role: core.RoleAssistant,
+		Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "hmm", Provider: &block},
 		},
 	}}}
 	_, _, err := tr.Stream(context.Background(), req)
@@ -109,7 +109,7 @@ func TestAChatCompletionsBlockIsOmittedOnlyWhenOptional(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
 
-	optional := poo.ProviderBlock{API: poo.APIChatCompletions, Type: "x", Data: rawData(`"own-payload"`)}
+	optional := core.ProviderBlock{API: core.APIChatCompletions, Type: "x", Data: rawData(`"own-payload"`)}
 	reader, _, err := tr.Stream(context.Background(), providerRequest(optional))
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
@@ -131,30 +131,30 @@ func TestAChatCompletionsBlockIsOmittedOnlyWhenOptional(t *testing.T) {
 func TestARequiredBlockAfterAToolResultFailsTheRequest(t *testing.T) {
 	srv := newForkServer(t)
 	tr := openai.New(openai.Options{Endpoint: srv.URL, Model: "m"})
-	block := poo.ProviderBlock{API: poo.APIResponses, Type: "compaction", Data: rawData(`{}`), Required: true}
-	msg := poo.Message{Role: poo.RoleTool, Content: []poo.ContentBlock{
-		{Kind: poo.ContentToolResult, ToolCallID: "c1", Text: "out"},
-		{Kind: poo.ContentProvider, Provider: &block},
+	block := core.ProviderBlock{API: core.APIResponses, Type: "compaction", Data: rawData(`{}`), Required: true}
+	msg := core.Message{Role: core.RoleTool, Content: []core.ContentBlock{
+		{Kind: core.ContentToolResult, ToolCallID: "c1", Text: "out"},
+		{Kind: core.ContentProvider, Provider: &block},
 	}}
 
-	_, _, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16, Messages: []poo.Message{msg}})
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16, Messages: []core.Message{msg}})
 	assertSessionIncompatible(t, err)
 
-	_, rendered, err := tr.Stream(context.Background(), poo.ChatRequest{Model: "m", MaxTokens: 16})
+	_, rendered, err := tr.Stream(context.Background(), core.ChatRequest{Model: "m", MaxTokens: 16})
 	if err != nil {
 		t.Fatalf("starting the request: %v", err)
 	}
-	_, err = tr.Fork(context.Background(), rendered, []poo.Message{msg}, 16, poo.ForkOptions{})
+	_, err = tr.Fork(context.Background(), rendered, []core.Message{msg}, 16, core.ForkOptions{})
 	assertSessionIncompatible(t, err)
 }
 
 func assertSessionIncompatible(t *testing.T, err error) {
 	t.Helper()
-	var pe *poo.ProviderError
+	var pe *core.ProviderError
 	if !errors.As(err, &pe) {
 		t.Fatalf("the error is %v, want a provider error", err)
 	}
-	if pe.Kind != poo.ProviderKindSessionIncompatible {
+	if pe.Kind != core.ProviderKindSessionIncompatible {
 		t.Errorf("the kind is %q, want session_incompatible", pe.Kind)
 	}
 	if pe.Retryable() {

@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/perm"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/safety/perm"
 )
 
 // The asker chain is the one list whose emptiness says something: an
@@ -195,8 +195,8 @@ func TestTheEmptyChainDoesNotAskTheWire(t *testing.T) {
 	if len(answered) != 1 {
 		t.Fatalf("the session emitted %d answer event(s), want 1", len(answered))
 	}
-	if answered[0].Payload["provenance"] != poo.ProvenanceNoAsker {
-		t.Errorf("the answer's provenance is %q, want %q", answered[0].Payload["provenance"], poo.ProvenanceNoAsker)
+	if answered[0].Payload["provenance"] != core.ProvenanceNoAsker {
+		t.Errorf("the answer's provenance is %q, want %q", answered[0].Payload["provenance"], core.ProvenanceNoAsker)
 	}
 	if answered[0].Payload["answered_by"] != "fallback" {
 		t.Errorf("the answer's answered_by is %q, want the fallback", answered[0].Payload["answered_by"])
@@ -224,8 +224,8 @@ func TestAnAbsentChainAsksTheWire(t *testing.T) {
 	if len(answered) != 1 {
 		t.Fatalf("the session emitted %d answer event(s), want 1", len(answered))
 	}
-	if answered[0].Payload["provenance"] != poo.ProvenanceAnswered {
-		t.Errorf("the answer's provenance is %q, want %q", answered[0].Payload["provenance"], poo.ProvenanceAnswered)
+	if answered[0].Payload["provenance"] != core.ProvenanceAnswered {
+		t.Errorf("the answer's provenance is %q, want %q", answered[0].Payload["provenance"], core.ProvenanceAnswered)
 	}
 	if text := requestText(transport); !strings.Contains(text, fixtureReadText) {
 		t.Errorf("the model saw %q, want the file's text", text)
@@ -282,7 +282,7 @@ func askerRuntime(t *testing.T, base, askers string, client perm.Client) *config
 // runWithTheReadCall runs a session that reads a file in its working
 // directory, and returns the transport, the session and how long the
 // run took.
-func runWithTheReadCall(t *testing.T, runtime *config.Runtime) (*pootest.Transport, *poo.Session, time.Duration) {
+func runWithTheReadCall(t *testing.T, runtime *config.Runtime) (*pootest.Transport, *core.Session, time.Duration) {
 	t.Helper()
 	workDir := t.TempDir()
 	path := filepath.Join(workDir, "note.txt")
@@ -298,14 +298,14 @@ func runWithTheReadCall(t *testing.T, runtime *config.Runtime) (*pootest.Transpo
 		pootest.Turn{Text: "done"},
 	)
 	runtime.Options.Transport = transport
-	created := &poo.SessionCreatedRecord{
-		RecordMeta: poo.NewRecordMeta("session.created"), SessionMetadata: poo.SessionMetadata{Format: poo.FormatVersion,
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"), SessionMetadata: core.SessionMetadata{Format: core.FormatVersion,
 			SessionID:  "s1",
 			Mode:       "logged",
 			CreatedAt:  "2026-10-22T12:00:00Z",
 			WorkingDir: workDir,
 
-			Profile: "code", Model: poo.SessionModel{ModelID: "test-model"},
+			Profile: "code", Model: core.SessionModel{ModelID: "test-model"},
 			ContextLimit: 32768},
 	}
 	session, err := runtime.CreateSession(context.Background(), runtime.Store, created)
@@ -342,11 +342,11 @@ func requestText(transport *pootest.Transport) string {
 }
 
 // permissionAnswers returns the session's answered events.
-func permissionAnswers(t *testing.T, session *poo.Session) []poo.Event {
+func permissionAnswers(t *testing.T, session *core.Session) []core.Event {
 	t.Helper()
-	var answers []poo.Event
+	var answers []core.Event
 	for _, event := range session.Events() {
-		if event.Name == poo.EventPermissionAnswered {
+		if event.Name == core.EventPermissionAnswered {
 			answers = append(answers, event)
 		}
 	}
