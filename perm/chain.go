@@ -29,10 +29,9 @@ type Answer struct {
 	AllowProbability *float64
 }
 
-// MessageAsker is an Asker whose answers can carry a message for the
-// model. The chain asks such an asker through AskWithMessage; an asker
-// that implements only Ask is asked through Ask, and its answers
-// carry no message.
+// MessageAsker returns an Answer with optional metadata: a message for
+// the model or a validated allow probability for the session log.
+// The chain calls AskWithMessage for this interface and Ask otherwise.
 type MessageAsker interface {
 	Asker
 	AskWithMessage(ctx context.Context, ask Ask) (Answer, error)
