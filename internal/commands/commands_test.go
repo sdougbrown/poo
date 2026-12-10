@@ -6,10 +6,12 @@ import (
 )
 
 func TestBothDoorsRecognizeTheSameSlashNames(t *testing.T) {
-	for _, line := range []string{"/quit", "/q", "/exit", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/thinking", "/thinking high", "/cancel", "/bg"} {
+	for _, line := range []string{"/quit", "/q", "/exit", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg"} {
 		r, _ := Resolve(line)
-		if !r.Available(REPL) || r.Available(TUI) != (line != "/less") {
-			t.Errorf("%q resolved to %v with the wrong availability", line, r.Name)
+		name := string(r.Name)
+		tuiOK := line != "/less" && !strings.HasPrefix(line, "/roles")
+		if !r.Available(REPL) || r.Available(TUI) != tuiOK {
+			t.Errorf("%q resolved to %v with the wrong availability", line, name)
 		}
 		for _, door := range []Door{REPL, TUI} {
 			if !strings.Contains(Help(door), string(r.Name)) {

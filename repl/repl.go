@@ -541,6 +541,10 @@ func (m *machine) start() error {
 	if err != nil {
 		return err
 	}
+	// The decider role has no snapshot row of its own, so the session
+	// answer is where the role reads from, and the live keeps it beside
+	// the repository facts.
+	l.applyDecider(session.Models.Decider)
 	m.live = l
 	m.repaintFooter()
 	for _, warning := range session.Warnings {
@@ -782,6 +786,9 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 		}
 		m.listModels(m.catalogNames(), "/models lists what the endpoints say now — /models <text> filters it, /models <number> picks from it")
 		return 0, false
+	case commands.Roles:
+		m.roles(arg)
+		return 0, false
 	case commands.Cancel:
 		m.cancelRun(m.activeRun())
 		return 0, false
@@ -909,6 +916,111 @@ func (m *machine) configureModel(name string) {
 	if fallback {
 		m.r.notice("thinking → %s", levelName(res.Reasoning))
 	}
+}
+
+// rolesRole is one role a session answers with: what a person calls it,
+// and the field the wire's model roles take for it.
+type rolesRole struct {
+	name  string
+	field func(*protocol.ModelRoles) *string
+}
+
+// rolesRoles are the roles /roles moves, in listing order: the ones
+// session/configure actually applies between runs. The compaction role
+// is fixed at the build — no configure step touches it — so it reads
+// nowhere and moves nowhere here.
+var rolesRoles = []rolesRole{
+	{name: "chat", field: func(r *protocol.ModelRoles) *string { return &r.Chat }},
+	{name: "decider", field: func(r *protocol.ModelRoles) *string { return &r.Decider }},
+}
+
+// roles answers /roles: bare, it lists every role and the model it
+// answers to now; `role model` moves that one role to that model.
+//
+// The move is the wire's own session/configure with just the role's
+// field set, so the roles the line does not name keep their models,
+// and the server's answer — which reads every role back — is what the
+// next listing shows.
+func (m *machine) roles(arg string) {
+	role, model, _ := strings.Cut(arg, " ")
+	model = strings.TrimSpace(model)
+	if role == "" {
+		m.listRoles()
+		return
+	}
+	var move *rolesRole
+	for i, r := range rolesRoles {
+		if r.name == role {
+			move = &rolesRoles[i]
+			break
+		}
+	}
+	if move == nil {
+		m.r.failure(fmt.Sprintf("/roles moves %s — %q is none of them", roleList(), role))
+		return
+	}
+	if model == "" {
+		m.r.failure("which model? /roles lists the roles and the models the catalog holds")
+		return
+	}
+	if _, ok := m.catalog[model]; !ok {
+		m.r.failure(fmt.Sprintf("no model named %q — /model lists the catalog", model))
+		return
+	}
+	// The chat move is a model switch in every way the wire and the
+	// statusline read, so it goes the way /model goes.
+	if move.name == "chat" {
+		m.configureModel(model)
+		return
+	}
+	// The empty fields say "leave it alone" on the wire, so a move of
+	// one role carries that role alone.
+	changes := &protocol.ModelRoles{}
+	*move.field(changes) = model
+	var res protocol.ConfigureResult
+	if err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+		SessionID: m.sessionID,
+		Models:    changes,
+	}, &res); err != nil {
+		m.r.failure(err.Error())
+		return
+	}
+	if move.name == "decider" {
+		m.live.applyDecider(res.Models.Decider)
+	}
+	m.r.notice("%s → %s", move.name, *move.field(&res.Models))
+}
+
+// listRoles writes the roles and the model each answers to now. The
+// chat role reads the snapshot's model row; the decider role reads the
+// session's own answer, asked fresh: an empty configure changes nothing
+// and returns the roles the session runs with, so another connection's
+// moves show here instead of this client's last one.
+func (m *machine) listRoles() {
+	roles := m.live.models()
+	var res protocol.ConfigureResult
+	if err := m.conn.Call(protocol.MethodSessionConfigure, protocol.ConfigureParams{
+		SessionID: m.sessionID,
+	}, &res); err == nil {
+		roles = res.Models
+	}
+	for _, role := range rolesRoles {
+		name := *role.field(&roles)
+		if name == "" {
+			name = "—"
+		}
+		m.r.notice("%s → %s", role.name, name)
+	}
+	m.r.notice("/roles <role> <model> moves one")
+}
+
+// roleList reads the role names for a refusal.
+func roleList() string {
+	names := make([]string, len(rolesRoles))
+	for i, role := range rolesRoles {
+		names[i] = role.name
+	}
+	return strings.Join(names, ", ")
 }
 
 // thinking sets the session's reasoning level, or takes the next one when

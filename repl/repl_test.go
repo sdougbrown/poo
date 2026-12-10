@@ -1271,6 +1271,158 @@ func TestTheCatalogListIsNumberedAndPickable(t *testing.T) {
 	}
 }
 
+// TestARolesListingNamesEveryRoleAndItsModel covers `/roles` bare: each
+// role the session holds reads with the model it answers to now, and the
+// line says how to move one.
+func TestARolesListingNamesEveryRoleAndItsModel(t *testing.T) {
+	server := &fakeServer{t: t, decider: "decider-model"}
+	server.models = []fakeModel{
+		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
+		{name: "decider-model", modelID: "decider-model", window: 8192, levels: []string{"off"}, ops: []string{"chat", "systemone"}},
+	}
+	out, _ := startReplServer(t, "/roles\n/quit\n", server)
+
+	for _, want := range []string{
+		"chat → gemma4",
+		"decider → decider-model",
+		"/roles <role> <model> moves one",
+	} {
+		if !strings.Contains(ansi.Strip(out), want) {
+			t.Errorf("the transcript lacks %q:\n%s", want, ansi.Strip(out))
+		}
+	}
+}
+
+// TestARestoredSessionReadsTheRecordedDecider covers the load path: the
+// session's header answers with the decider it recorded, and the listing
+// reads it — the same truth the create path carries.
+func TestARestoredSessionReadsTheRecordedDecider(t *testing.T) {
+	server := &fakeServer{t: t, decider: "recorded-decider"}
+	server.models = []fakeModel{
+		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
+	}
+	stdin, stdout := pipeUp(t, server)
+	var out bytes.Buffer
+	opts := Options{
+		WorkingDir: t.TempDir(),
+		ResumeID:   "s1",
+		In:         strings.NewReader("/roles\n/quit\n"),
+		Out:        &out,
+		StartServer: func(args []string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	}
+	if code := Run(opts); code != 0 {
+		t.Fatalf("the repl exited %d, want 0", code)
+	}
+
+	if !strings.Contains(ansi.Strip(out.String()), "decider → recorded-decider") {
+		t.Errorf("the restored session's listing does not read the recorded decider:\n%s", ansi.Strip(out.String()))
+	}
+}
+
+// TestTheRolesListingReadsTheSessionOverTheOverlay covers the listing's
+// freshness: the decider row reads the session's own answer, not the
+// overlay's last write — a configure another connection made shows here.
+func TestTheRolesListingReadsTheSessionOverTheOverlay(t *testing.T) {
+	server := &fakeServer{t: t, decider: "open-decider", liveDecider: "moved-decider"}
+	server.models = []fakeModel{
+		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
+	}
+	out, _ := startReplServer(t, "/roles\n/quit\n", server)
+
+	// The session's open seeded the overlay with its own decider; the
+	// listing's fresh ask answers with the one another connection moved,
+	// so a listing that read only the overlay would print open-decider.
+	if !strings.Contains(ansi.Strip(out), "decider → moved-decider") {
+		t.Errorf("the listing does not read the session's decider:\n%s", ansi.Strip(out))
+	}
+	if strings.Contains(ansi.Strip(out), "decider → open-decider") {
+		t.Errorf("the listing read the overlay's stale decider:\n%s", ansi.Strip(out))
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if got := server.deciderSwitches; len(got) != 0 {
+		t.Errorf("a listing moved the decider: %v", got)
+	}
+}
+
+// TestARolesMoveMovesOneRoleOnTheWire covers `/roles decider <model>`: the
+// role moves on the wire alone — the chat model stays — and the listing
+// that follows reads the new assignment.
+func TestARolesMoveMovesOneRoleOnTheWire(t *testing.T) {
+	server := &fakeServer{t: t, decider: "decider-model"}
+	server.models = []fakeModel{
+		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
+		{name: "other-decider", modelID: "other-decider", window: 8192, levels: []string{"off"}, ops: []string{"chat", "decisions"}},
+	}
+	out, server := startReplServer(t, "/roles decider other-decider\n/roles\n/quit\n", server)
+
+	if !strings.Contains(ansi.Strip(out), "decider → other-decider") {
+		t.Errorf("the transcript shows no decider move:\n%s", ansi.Strip(out))
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.deciderSwitches) != 1 || server.deciderSwitches[0] != "other-decider" {
+		t.Errorf("the server got the decider switches %v, want one to other-decider", server.deciderSwitches)
+	}
+	// A role move is not a chat switch: the wire takes the one change.
+	if len(server.switches) != 0 {
+		t.Errorf("the server got chat switches %v, want none", server.switches)
+	}
+}
+
+// TestARolesMoveToAModelThatServesNoDecisionIsRefused covers a decider
+// move the catalog cannot serve: the refusal names the model, and the
+// role keeps what it answered to.
+func TestARolesMoveToAModelThatServesNoDecisionIsRefused(t *testing.T) {
+	server := &fakeServer{t: t, decider: "decider-model"}
+	server.models = []fakeModel{
+		{name: "gemma4", modelID: "gemma4", window: 262144, levels: []string{"off", "low"}},
+		{name: "chat-only", modelID: "chat-only", window: 8192, levels: []string{"off"}},
+		{name: "decider-model", modelID: "decider-model", window: 8192, levels: []string{"off"}, ops: []string{"chat", "systemone"}},
+	}
+	out, server := startReplServer(t, "/roles decider chat-only\n/roles\n/quit\n", server)
+
+	if !strings.Contains(ansi.Strip(out), "chat-only") || !strings.Contains(ansi.Strip(out), "✗") {
+		t.Errorf("the transcript does not refuse the move:\n%s", ansi.Strip(out))
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.deciderSwitches) != 0 {
+		t.Errorf("the server took the decider switches %v", server.deciderSwitches)
+	}
+	if !strings.Contains(ansi.Strip(out), "decider → decider-model") {
+		t.Errorf("the follow-up listing does not read the kept role:\n%s", ansi.Strip(out))
+	}
+}
+
+// TestARolesMoveToAnUnknownModelIsRefused covers a role move the catalog
+// cannot resolve: the refusal says so, and nothing goes to the wire.
+func TestARolesMoveToAnUnknownModelIsRefused(t *testing.T) {
+	server := &fakeServer{t: t, decider: "decider-model"}
+	out, server := startReplServer(t, "/roles decider nope\n/quit\n", server)
+
+	if !strings.Contains(ansi.Strip(out), "nope") || !strings.Contains(ansi.Strip(out), "✗") {
+		t.Errorf("the transcript does not refuse the unknown model:\n%s", ansi.Strip(out))
+	}
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	if len(server.deciderSwitches) != 0 {
+		t.Errorf("the server took the decider switches %v", server.deciderSwitches)
+	}
+}
+
+// TestARolesUnknownRoleIsRefused covers a role the session does not hold:
+// the refusal names the role the line asked for.
+func TestARolesUnknownRoleIsRefused(t *testing.T) {
+	out, _ := startRepl(t, "/roles manager qwen\n/quit\n")
+
+	if !strings.Contains(ansi.Strip(out), "manager") || !strings.Contains(ansi.Strip(out), "✗") {
+		t.Errorf("the transcript does not refuse the unknown role:\n%s", ansi.Strip(out))
+	}
+}
+
 // TestANumberWithNoListSaysWhereTheListIs covers a pick before anything
 // was listed: the repl says so and switches nothing.
 func TestANumberWithNoListSaysWhereTheListIs(t *testing.T) {
