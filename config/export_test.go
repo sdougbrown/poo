@@ -3,6 +3,7 @@ package config
 import (
 	"slices"
 
+	"github.com/sdougbrown/poo/exec"
 	lspmanifest "github.com/sdougbrown/poo/lsp/manifest"
 )
 
@@ -75,4 +76,16 @@ func (r *Runtime) LSPSetLookup(name string) (lspmanifest.Server, bool) {
 		return lspmanifest.Server{}, false
 	}
 	return r.lspSet.Lookup(name)
+}
+
+// ToolEnvScrub is the rule the tools' children are scrubbed with, for
+// the tests that check what the build kept from the settings' env rules.
+func (r *Runtime) ToolEnvScrub() exec.Scrub {
+	return r.toolOptions.Scrub
+}
+
+// EnvScrub is the rule the session's MCP servers are launched with, for
+// the tests that compare it against the tools' rule.
+func (r *Runtime) EnvScrub() exec.Scrub {
+	return r.envScrub
 }

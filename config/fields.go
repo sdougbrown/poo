@@ -92,6 +92,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.ToolsBwrapRwBinds = list(s.Tools.Bwrap.RWBinds)
 	f.ToolsEnvScrub = list(s.Tools.Env.Scrub)
 	f.ToolsEnvPassthrough = list(s.Tools.Env.Passthrough)
+	f.ToolsEnvSet = mapping(s.Tools.Env.Set)
 	f.ToolsProtectedPaths = list(s.Tools.ProtectedPaths)
 	f.ToolsDisabled = list(s.Tools.Disabled)
 
@@ -224,6 +225,22 @@ func list(values []string) []string {
 		return nil
 	}
 	return append([]string(nil), values...)
+}
+
+// mapping returns a copy of a map as the generated fields hold one, or
+// nil when the map is empty.
+//
+// A map the settings do not hold is a map that was absent: the check
+// reads the difference between the two.
+func mapping(values map[string]string) map[string]any {
+	if len(values) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(values))
+	for name, value := range values {
+		out[name] = value
+	}
+	return out
 }
 
 // askers returns the asker chain the fields hold.

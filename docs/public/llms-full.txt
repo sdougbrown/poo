@@ -3718,6 +3718,9 @@ tools:
   env:
     scrub: [OPENAI_API_KEY, ANTHROPIC_API_KEY]
     # passthrough: [PATH, HOME, TERM]  # exclusive allowlist
+    # set:                            # literal vars added to every child
+    #   PAGER: cat
+    #   NO_COLOR: "1"
 ```
 
 ## `read`
@@ -6285,6 +6288,7 @@ See [Built-in Tools & Jobs](/capabilities/tools-and-jobs), [Codemode](/capabilit
 | `tools.bwrap.rw_binds` | `string[]` | Working dir only | Additional host paths mounted read-write inside the `bwrap` sandbox. |
 | `tools.env.scrub` | `string[]` | Endpoint credential env vars | Environment variable names removed from child processes and session environment. |
 | `tools.env.passthrough` | `string[]` | Unset (all non-scrubbed vars) | Allowlist of environment variable names kept for child processes; all others are dropped. |
+| `tools.env.set` | `map` | Unset | Literal `NAME: value` variables added to every child process, replacing a same-named inherited entry. The bash tool also sets `GIT_EDITOR`, `EDITOR` and `VISUAL` to `true` unless this map names them, so a command that opens an editor never waits on one. |
 | `tools.protected_paths` | `string[]` | Empty | Glob patterns of paths tools must not read or modify (masked inside `bwrap`). |
 | `tools.disabled` | `string[]` | Empty | Tool names disabled regardless of profile. Naming an unlinked or core-required tool is an error. |
 

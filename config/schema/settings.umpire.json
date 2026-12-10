@@ -197,6 +197,9 @@
     "tools.env.passthrough": {
       "isEmpty": "array"
     },
+    "tools.env.set": {
+      "isEmpty": "object"
+    },
     "tools.protected_paths": {
       "isEmpty": "array"
     },

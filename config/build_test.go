@@ -524,6 +524,35 @@ roles:
 	}
 }
 
+// TestTheBuildCarriesTheEnvSet covers the set map: the literal variables
+// the settings name reach the tools' child environment and the session's
+// own, and the tools' rule and the session's rule carry the same set.
+func TestTheBuildCarriesTheEnvSet(t *testing.T) {
+	settings, err := config.Parse([]byte(theModelSettings+`
+tools:
+  env:
+    set:
+      POO_TEST_PAGER: cat
+      POO_TEST_EDITOR: "true"
+`), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+
+	want := map[string]string{"POO_TEST_PAGER": "cat", "POO_TEST_EDITOR": "true"}
+	for _, got := range []map[string]string{runtime.ToolEnvScrub().Set, runtime.EnvScrub().Set} {
+		if len(got) != len(want) {
+			t.Fatalf("the set map is %v, want %v", got, want)
+		}
+		for name, value := range want {
+			if got[name] != value {
+				t.Errorf("the set map is %v, want %v", got, want)
+			}
+		}
+	}
+}
+
 // theCredentialSettings is a settings document with one model in it,
 // and the endpoint's credential lines left to the test.
 const theCredentialSettings = `

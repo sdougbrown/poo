@@ -686,3 +686,53 @@ func TestARunningBashReportsProgress(t *testing.T) {
 		t.Fatal("the command did not finish after it was released")
 	}
 }
+
+func TestTheChildEnvSetsTheEditorDefaults(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{Timeout: 5 * time.Second}
+
+	env := bash.ScrubEnv(os.Environ(), bash.Scrub{Set: map[string]string{"POO_TEST_MARK": "1"}})
+	env = bash.ChildEnv(env, nil)
+
+	res := call(t, tool, `echo "git_editor=[$GIT_EDITOR] editor=[$EDITOR] visual=[$VISUAL] mark=[$POO_TEST_MARK]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	for _, want := range []string{
+		"git_editor=[true]",
+		"editor=[true]",
+		"visual=[true]",
+		"mark=[1]",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the child environment is %q, want it to hold %s", output, want)
+		}
+	}
+}
+
+func TestTheSetMapOverridesAnEditorDefault(t *testing.T) {
+	dir := t.TempDir()
+	tool := &bash.Tool{
+		Timeout: 5 * time.Second,
+		Scrub:   bash.Scrub{Set: map[string]string{"EDITOR": "vi"}},
+	}
+
+	env := append(os.Environ(), "POO_TEST_KEEP=1")
+	env = bash.ChildEnv(env, nil)
+
+	res := call(t, tool, `echo "editor=[$EDITOR] git_editor=[$GIT_EDITOR] keep=[$POO_TEST_KEEP]"`, poo.ToolEnv{
+		PrepareEnv: poo.PrepareEnv{WorkingDir: dir},
+		Env:        env,
+	})
+
+	obs := structured(t, res)
+	output, _ := obs["output"].(string)
+	for _, want := range []string{"editor=[vi]", "git_editor=[true]", "keep=[1]"} {
+		if !strings.Contains(output, want) {
+			t.Errorf("the child environment is %q, want it to hold %s", output, want)
+		}
+	}
+}

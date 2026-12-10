@@ -150,12 +150,21 @@ tools:
     network: true
     ro_binds: ["/usr", "/bin", "/lib", "/lib64", "/etc"]
     rw_binds: []
-  # The child environment: the names to remove, and the names to keep
-  # and nothing else. A passthrough list limits the environment to
-  # exactly the names on it.
+  # The child environment: the names to remove, the names to keep and
+  # nothing else, and the literal variables to add. A passthrough list
+  # limits the environment to exactly the names on it; a set map adds
+  # its variables to every child, replacing a same-named inherited one.
+  #
+  # The bash tool also sets GIT_EDITOR, EDITOR and VISUAL to "true" in
+  # every child unless the set map names them, so a command that opens
+  # an editor — git confirming a commit message mid-rebase — answers
+  # instead of waiting on a terminal the child does not have.
   env:
     scrub: []
     passthrough: []
+    set:
+      PAGER: cat
+      NO_COLOR: "1"
   # The paths the tools must not touch, as globs on the resolved
   # paths. A glob is absolute, or starts with "~".
   #

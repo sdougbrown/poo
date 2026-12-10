@@ -74,6 +74,7 @@ tools:
   env:
     scrub: [AWS_*]
     passthrough: [PATH]
+    set: {POO_TEST_PAGER: cat}
   protected_paths: [/etc/shadow]
 limits:
   max_tokens_per_run: 0
@@ -181,6 +182,9 @@ rw_binds = []
 scrub = ["AWS_*"]
 passthrough = ["PATH"]
 
+[tools.env.set]
+POO_TEST_PAGER = "cat"
+
 [limits]
 max_tokens_per_run = 0
 max_duration_s = 0
@@ -253,7 +257,7 @@ const theJSON = `{
   "tools": {
     "bash": {"timeout_s": 120, "executor": "local"},
     "bwrap": {"network": true, "ro_binds": ["/usr", "/bin"], "rw_binds": []},
-    "env": {"scrub": ["AWS_*"], "passthrough": ["PATH"]},
+    "env": {"scrub": ["AWS_*"], "passthrough": ["PATH"], "set": {"POO_TEST_PAGER": "cat"}},
     "protected_paths": ["/etc/shadow"]
   },
   "limits": {"max_tokens_per_run": 0, "max_duration_s": 0, "max_turns": 12, "max_continuations": 3},

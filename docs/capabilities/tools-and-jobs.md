@@ -49,6 +49,9 @@ tools:
   env:
     scrub: [OPENAI_API_KEY, ANTHROPIC_API_KEY]
     # passthrough: [PATH, HOME, TERM]  # exclusive allowlist
+    # set:                            # literal vars added to every child
+    #   PAGER: cat
+    #   NO_COLOR: "1"
 ```
 
 ## `read`

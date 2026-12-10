@@ -2,8 +2,10 @@ package exec
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -24,11 +26,16 @@ type Scrub struct {
 	// Passthrough limits the environment to exactly these names when
 	// it is not empty. A name that is scrubbed as well is still gone.
 	Passthrough []string
+	// Set are the literal variables added to the environment, replacing
+	// a same-named entry the base held. They are applied after the
+	// scrub, so a name that is scrubbed as well still arrives — set,
+	// not inherited.
+	Set map[string]string
 }
 
 // Empty reports whether the rules change nothing.
 func (s Scrub) Empty() bool {
-	return len(s.Names) == 0 && len(s.Globs) == 0 && len(s.Passthrough) == 0
+	return len(s.Names) == 0 && len(s.Globs) == 0 && len(s.Passthrough) == 0 && len(s.Set) == 0
 }
 
 // ChildEnv returns the environment for the child process.
@@ -47,7 +54,9 @@ func ChildEnv(base []string, scrub []string) []string {
 //
 // The base loses every scrubbed name and every name a scrubbed glob
 // matches. With a passthrough list, the environment holds exactly the
-// names on it and nothing else.
+// names on it and nothing else. The set variables are added last,
+// replacing a same-named entry the base held, in a sorted order that
+// does not depend on the map's iteration.
 //
 // A nil base means the parent's own environment.
 func ScrubEnv(base []string, scrub Scrub) []string {
@@ -59,7 +68,7 @@ func ScrubEnv(base []string, scrub Scrub) []string {
 	}
 
 	keep := passthroughSet(scrub.Passthrough)
-	out := make([]string, 0, len(base))
+	out := make([]string, 0, len(base)+len(scrub.Set))
 	for _, kv := range base {
 		name, _, _ := strings.Cut(kv, "=")
 		if keep != nil && !keep[name] {
@@ -68,7 +77,13 @@ func ScrubEnv(base []string, scrub Scrub) []string {
 		if scrubbed(name, scrub) {
 			continue
 		}
+		if _, set := scrub.Set[name]; set {
+			continue
+		}
 		out = append(out, kv)
+	}
+	for _, name := range slices.Sorted(maps.Keys(scrub.Set)) {
+		out = append(out, name+"="+scrub.Set[name])
 	}
 	return out
 }

@@ -40,6 +40,51 @@ func stopped(err error) result {
 	}
 }
 
+// editorDefaults are the variables the child gets unless the operator's
+// set map names them: editors that exit at once, so a command that opens
+// one — git confirming a commit message mid-rebase, for example —
+// answers instead of waiting on a terminal the child does not have.
+// A headless harness never enters an interactive editor.
+var editorDefaults = map[string]string{
+	"GIT_EDITOR": "true",
+	"EDITOR":     "true",
+	"VISUAL":     "true",
+}
+
+// childEnv builds the child's environment: the scrub and set rules, with
+// the editor defaults added underneath — an operator's set name wins over
+// one of these, so `tools.env.set: {EDITOR: vi}` is honored.
+func (t *Tool) childEnv(base []string) []string {
+	set := t.Scrub.Set
+	if len(set) == 0 {
+		set = editorDefaults
+	} else {
+		set = mergeSet(editorDefaults, set)
+	}
+	return ScrubEnv(base, Scrub{
+		Names:       t.Scrub.Names,
+		Globs:       t.Scrub.Globs,
+		Passthrough: t.Scrub.Passthrough,
+		Set:         set,
+	})
+}
+
+// mergeSet returns the defaults the operator's set map does not name,
+// each of the operator's entries, in one map. The operator's value
+// wins.
+func mergeSet(defaults, set map[string]string) map[string]string {
+	merged := make(map[string]string, len(defaults)+len(set))
+	for name, value := range defaults {
+		if _, named := set[name]; !named {
+			merged[name] = value
+		}
+	}
+	for name, value := range set {
+		merged[name] = value
+	}
+	return merged
+}
+
 // run executes the command through the tool's executor and collects its
 // output.
 //
@@ -75,7 +120,7 @@ func (t *Tool) run(ctx context.Context, command string, env poo.ToolEnv, timeout
 	proc, err := executor.Start(runCtx, exec.Command{
 		Argv: []string{"/bin/bash", "-c", command},
 		Dir:  env.WorkingDir,
-		Env:  ScrubEnv(env.Env, t.Scrub),
+		Env:  t.childEnv(env.Env),
 	}, buf)
 	if err != nil {
 		return result{}, err

@@ -10,118 +10,119 @@ import (
 
 // SettingsFields holds the fields for Settings availability checks.
 type SettingsFields struct {
-	AuthFile                        *string  "json:\"auth_file,omitempty\""
-	AuthReadonly                    *bool    "json:\"auth_readonly,omitempty\""
-	CliRegistryCommands             []string "json:\"cli_registry.commands,omitempty\""
-	CliRegistryDefaults             *bool    "json:\"cli_registry.defaults,omitempty\""
-	CliRegistryPaths                []string "json:\"cli_registry.paths,omitempty\""
-	ContextHandoffMaxTokens         *float64 "json:\"context.handoff.max_tokens,omitempty\""
-	ContextHandoffRatio             *float64 "json:\"context.handoff.ratio,omitempty\""
-	ContextMineKeepRecentTokens     *float64 "json:\"context.mine.keep_recent_tokens,omitempty\""
-	ContextMineMaxTokens            *float64 "json:\"context.mine.max_tokens,omitempty\""
-	ContextMinePointerMaxTokens     *float64 "json:\"context.mine.pointer_max_tokens,omitempty\""
-	ContextMineRatio                *float64 "json:\"context.mine.ratio,omitempty\""
-	ContextPointerEscalateAfter     *float64 "json:\"context.pointer.escalate_after,omitempty\""
-	ContextPointerKeepRecentTokens  *float64 "json:\"context.pointer.keep_recent_tokens,omitempty\""
-	ContextPointerMaxTokens         *float64 "json:\"context.pointer.max_tokens,omitempty\""
-	ContextPointerPointerMaxTokens  *float64 "json:\"context.pointer.pointer_max_tokens,omitempty\""
-	ContextPointerRatio             *float64 "json:\"context.pointer.ratio,omitempty\""
-	ContextPointerSnippetBudget     *float64 "json:\"context.pointer.snippet_budget,omitempty\""
-	ContextStrategy                 *string  "json:\"context.strategy,omitempty\""
-	ContextSummaryKeepRecentTokens  *float64 "json:\"context.summary.keep_recent_tokens,omitempty\""
-	ContextSummaryMaxTokens         *float64 "json:\"context.summary.max_tokens,omitempty\""
-	ContextSummaryRatio             *float64 "json:\"context.summary.ratio,omitempty\""
-	DeciderTimeoutMs                *float64 "json:\"decider.timeout_ms,omitempty\""
-	FeedsCommands                   []string "json:\"feeds.commands,omitempty\""
-	FeedsDefaults                   *bool    "json:\"feeds.defaults,omitempty\""
-	FeedsPaths                      []string "json:\"feeds.paths,omitempty\""
-	FinishSchemaFile                *string  "json:\"finish.schema_file,omitempty\""
-	HooksFiles                      []string "json:\"hooks_files,omitempty\""
-	InteractiveProfile              *string  "json:\"interactive_profile,omitempty\""
-	JobsAutoBackgroundS             *float64 "json:\"jobs.auto_background_s,omitempty\""
-	JobsMaxRunning                  *float64 "json:\"jobs.max_running,omitempty\""
-	JobsMaxUnattendedWakes          *float64 "json:\"jobs.max_unattended_wakes,omitempty\""
-	JobsOnIdle                      *string  "json:\"jobs.on_idle,omitempty\""
-	JobsTimeoutS                    *float64 "json:\"jobs.timeout_s,omitempty\""
-	LimitsMaxContinuations          *float64 "json:\"limits.max_continuations,omitempty\""
-	LimitsMaxDurationS              *float64 "json:\"limits.max_duration_s,omitempty\""
-	LimitsMaxTokensPerRun           *float64 "json:\"limits.max_tokens_per_run,omitempty\""
-	LimitsMaxTurns                  *float64 "json:\"limits.max_turns,omitempty\""
-	LimitsTruncationRetries         *float64 "json:\"limits.truncation_retries,omitempty\""
-	LspDefaults                     *bool    "json:\"lsp.defaults,omitempty\""
-	LspPaths                        []string "json:\"lsp.paths,omitempty\""
-	McpDefaults                     *bool    "json:\"mcp.defaults,omitempty\""
-	McpPaths                        []string "json:\"mcp.paths,omitempty\""
-	ModelsFile                      *string  "json:\"models_file,omitempty\""
-	PermissionAskers                []string "json:\"permission.askers,omitempty\""
-	PermissionChainTimeoutS         *float64 "json:\"permission.chain_timeout_s,omitempty\""
-	PermissionDecideAllow           *float64 "json:\"permission.decide.allow,omitempty\""
-	PermissionDecideDeny            *float64 "json:\"permission.decide.deny,omitempty\""
-	PermissionDecideTimeoutMs       *float64 "json:\"permission.decide.timeout_ms,omitempty\""
-	PermissionDoomLoopAction        *string  "json:\"permission.doom_loop.action,omitempty\""
-	PermissionDoomLoopNearThreshold *float64 "json:\"permission.doom_loop.near_threshold,omitempty\""
-	PermissionDoomLoopThreshold     *float64 "json:\"permission.doom_loop.threshold,omitempty\""
-	PermissionFallback              *string  "json:\"permission.fallback,omitempty\""
-	PermissionUnmatched             *string  "json:\"permission.unmatched,omitempty\""
-	PiAuthFile                      *string  "json:\"pi_auth_file,omitempty\""
-	Profile                         *string  "json:\"profile,omitempty\""
-	ProfilesFiles                   []string "json:\"profiles_files,omitempty\""
-	ReasoningChat                   *string  "json:\"reasoning.chat,omitempty\""
-	ReplProfile                     *string  "json:\"repl_profile,omitempty\""
-	RolesChat                       *string  "json:\"roles.chat,omitempty\""
-	RolesCompaction                 *string  "json:\"roles.compaction,omitempty\""
-	RolesDecider                    *string  "json:\"roles.decider,omitempty\""
-	RolesEmbed                      *string  "json:\"roles.embed,omitempty\""
-	RolesFile                       *string  "json:\"roles_file,omitempty\""
-	SessionDir                      *string  "json:\"session.dir,omitempty\""
-	SessionDurableAutoResume        *bool    "json:\"session.durable.auto_resume,omitempty\""
-	SessionDurableLeaseTtlS         *float64 "json:\"session.durable.lease_ttl_s,omitempty\""
-	SessionDurableMaxResumptions    *float64 "json:\"session.durable.max_resumptions,omitempty\""
-	SessionDurableStore             *string  "json:\"session.durable.store,omitempty\""
-	SessionMode                     *string  "json:\"session.mode,omitempty\""
-	SessionProjectPrompt            *bool    "json:\"session.project_prompt,omitempty\""
-	SessionRetentionMaxAgeDays      *float64 "json:\"session.retention.max_age_days,omitempty\""
-	SessionRetentionMaxSessions     *float64 "json:\"session.retention.max_sessions,omitempty\""
-	SessionUserPrompt               *bool    "json:\"session.user_prompt,omitempty\""
-	SessionUserPromptFile           *string  "json:\"session.user_prompt_file,omitempty\""
-	SkillsDefault                   *bool    "json:\"skills.default,omitempty\""
-	SkillsPaths                     []string "json:\"skills.paths,omitempty\""
-	SkillsUserPath                  *string  "json:\"skills.user_path,omitempty\""
-	SystemPromptAppend              *string  "json:\"system_prompt.append,omitempty\""
-	SystemPromptBaseFile            *string  "json:\"system_prompt.base_file,omitempty\""
-	SystemPromptRemove              []string "json:\"system_prompt.remove,omitempty\""
-	SystemPromptReplace             *string  "json:\"system_prompt.replace,omitempty\""
-	ToolsBashExecutor               *string  "json:\"tools.bash.executor,omitempty\""
-	ToolsBashTimeoutS               *float64 "json:\"tools.bash.timeout_s,omitempty\""
-	ToolsBwrapNetwork               *bool    "json:\"tools.bwrap.network,omitempty\""
-	ToolsBwrapRoBinds               []string "json:\"tools.bwrap.ro_binds,omitempty\""
-	ToolsBwrapRwBinds               []string "json:\"tools.bwrap.rw_binds,omitempty\""
-	ToolsCodemodeEngine             *string  "json:\"tools.codemode.engine,omitempty\""
-	ToolsCodemodeExecSteps          *float64 "json:\"tools.codemode.exec_steps,omitempty\""
-	ToolsCodemodeOutputCapChars     *float64 "json:\"tools.codemode.output_cap_chars,omitempty\""
-	ToolsCodemodeScriptMaxBytes     *float64 "json:\"tools.codemode.script_max_bytes,omitempty\""
-	ToolsCodemodeTimeoutS           *float64 "json:\"tools.codemode.timeout_s,omitempty\""
-	ToolsDisabled                   []string "json:\"tools.disabled,omitempty\""
-	ToolsEditAskOutsideWorkingDir   *bool    "json:\"tools.edit.ask_outside_working_dir,omitempty\""
-	ToolsEditRestrictToWorkingDir   *bool    "json:\"tools.edit.restrict_to_working_dir,omitempty\""
-	ToolsEnvPassthrough             []string "json:\"tools.env.passthrough,omitempty\""
-	ToolsEnvScrub                   []string "json:\"tools.env.scrub,omitempty\""
-	ToolsFetchAllowPrivateHosts     *bool    "json:\"tools.fetch.allow_private_hosts,omitempty\""
-	ToolsFetchMaxBytes              *float64 "json:\"tools.fetch.max_bytes,omitempty\""
-	ToolsFetchTimeoutS              *float64 "json:\"tools.fetch.timeout_s,omitempty\""
-	ToolsFetchUserAgent             *string  "json:\"tools.fetch.user_agent,omitempty\""
-	ToolsGrepAskOutsideWorkingDir   *bool    "json:\"tools.grep.ask_outside_working_dir,omitempty\""
-	ToolsGrepRestrictToWorkingDir   *bool    "json:\"tools.grep.restrict_to_working_dir,omitempty\""
-	ToolsPatchAskOutsideWorkingDir  *bool    "json:\"tools.patch.ask_outside_working_dir,omitempty\""
-	ToolsPatchRestrictToWorkingDir  *bool    "json:\"tools.patch.restrict_to_working_dir,omitempty\""
-	ToolsProtectedPaths             []string "json:\"tools.protected_paths,omitempty\""
-	ToolsReadAskOutsideWorkingDir   *bool    "json:\"tools.read.ask_outside_working_dir,omitempty\""
-	ToolsReadRestrictToWorkingDir   *bool    "json:\"tools.read.restrict_to_working_dir,omitempty\""
-	ToolsWriteAskOutsideWorkingDir  *bool    "json:\"tools.write.ask_outside_working_dir,omitempty\""
-	ToolsWriteRestrictToWorkingDir  *bool    "json:\"tools.write.restrict_to_working_dir,omitempty\""
-	TuiProfile                      *string  "json:\"tui_profile,omitempty\""
-	Ui                              *string  "json:\"ui,omitempty\""
-	Version                         *float64 "json:\"version,omitempty\""
+	AuthFile                        *string        "json:\"auth_file,omitempty\""
+	AuthReadonly                    *bool          "json:\"auth_readonly,omitempty\""
+	CliRegistryCommands             []string       "json:\"cli_registry.commands,omitempty\""
+	CliRegistryDefaults             *bool          "json:\"cli_registry.defaults,omitempty\""
+	CliRegistryPaths                []string       "json:\"cli_registry.paths,omitempty\""
+	ContextHandoffMaxTokens         *float64       "json:\"context.handoff.max_tokens,omitempty\""
+	ContextHandoffRatio             *float64       "json:\"context.handoff.ratio,omitempty\""
+	ContextMineKeepRecentTokens     *float64       "json:\"context.mine.keep_recent_tokens,omitempty\""
+	ContextMineMaxTokens            *float64       "json:\"context.mine.max_tokens,omitempty\""
+	ContextMinePointerMaxTokens     *float64       "json:\"context.mine.pointer_max_tokens,omitempty\""
+	ContextMineRatio                *float64       "json:\"context.mine.ratio,omitempty\""
+	ContextPointerEscalateAfter     *float64       "json:\"context.pointer.escalate_after,omitempty\""
+	ContextPointerKeepRecentTokens  *float64       "json:\"context.pointer.keep_recent_tokens,omitempty\""
+	ContextPointerMaxTokens         *float64       "json:\"context.pointer.max_tokens,omitempty\""
+	ContextPointerPointerMaxTokens  *float64       "json:\"context.pointer.pointer_max_tokens,omitempty\""
+	ContextPointerRatio             *float64       "json:\"context.pointer.ratio,omitempty\""
+	ContextPointerSnippetBudget     *float64       "json:\"context.pointer.snippet_budget,omitempty\""
+	ContextStrategy                 *string        "json:\"context.strategy,omitempty\""
+	ContextSummaryKeepRecentTokens  *float64       "json:\"context.summary.keep_recent_tokens,omitempty\""
+	ContextSummaryMaxTokens         *float64       "json:\"context.summary.max_tokens,omitempty\""
+	ContextSummaryRatio             *float64       "json:\"context.summary.ratio,omitempty\""
+	DeciderTimeoutMs                *float64       "json:\"decider.timeout_ms,omitempty\""
+	FeedsCommands                   []string       "json:\"feeds.commands,omitempty\""
+	FeedsDefaults                   *bool          "json:\"feeds.defaults,omitempty\""
+	FeedsPaths                      []string       "json:\"feeds.paths,omitempty\""
+	FinishSchemaFile                *string        "json:\"finish.schema_file,omitempty\""
+	HooksFiles                      []string       "json:\"hooks_files,omitempty\""
+	InteractiveProfile              *string        "json:\"interactive_profile,omitempty\""
+	JobsAutoBackgroundS             *float64       "json:\"jobs.auto_background_s,omitempty\""
+	JobsMaxRunning                  *float64       "json:\"jobs.max_running,omitempty\""
+	JobsMaxUnattendedWakes          *float64       "json:\"jobs.max_unattended_wakes,omitempty\""
+	JobsOnIdle                      *string        "json:\"jobs.on_idle,omitempty\""
+	JobsTimeoutS                    *float64       "json:\"jobs.timeout_s,omitempty\""
+	LimitsMaxContinuations          *float64       "json:\"limits.max_continuations,omitempty\""
+	LimitsMaxDurationS              *float64       "json:\"limits.max_duration_s,omitempty\""
+	LimitsMaxTokensPerRun           *float64       "json:\"limits.max_tokens_per_run,omitempty\""
+	LimitsMaxTurns                  *float64       "json:\"limits.max_turns,omitempty\""
+	LimitsTruncationRetries         *float64       "json:\"limits.truncation_retries,omitempty\""
+	LspDefaults                     *bool          "json:\"lsp.defaults,omitempty\""
+	LspPaths                        []string       "json:\"lsp.paths,omitempty\""
+	McpDefaults                     *bool          "json:\"mcp.defaults,omitempty\""
+	McpPaths                        []string       "json:\"mcp.paths,omitempty\""
+	ModelsFile                      *string        "json:\"models_file,omitempty\""
+	PermissionAskers                []string       "json:\"permission.askers,omitempty\""
+	PermissionChainTimeoutS         *float64       "json:\"permission.chain_timeout_s,omitempty\""
+	PermissionDecideAllow           *float64       "json:\"permission.decide.allow,omitempty\""
+	PermissionDecideDeny            *float64       "json:\"permission.decide.deny,omitempty\""
+	PermissionDecideTimeoutMs       *float64       "json:\"permission.decide.timeout_ms,omitempty\""
+	PermissionDoomLoopAction        *string        "json:\"permission.doom_loop.action,omitempty\""
+	PermissionDoomLoopNearThreshold *float64       "json:\"permission.doom_loop.near_threshold,omitempty\""
+	PermissionDoomLoopThreshold     *float64       "json:\"permission.doom_loop.threshold,omitempty\""
+	PermissionFallback              *string        "json:\"permission.fallback,omitempty\""
+	PermissionUnmatched             *string        "json:\"permission.unmatched,omitempty\""
+	PiAuthFile                      *string        "json:\"pi_auth_file,omitempty\""
+	Profile                         *string        "json:\"profile,omitempty\""
+	ProfilesFiles                   []string       "json:\"profiles_files,omitempty\""
+	ReasoningChat                   *string        "json:\"reasoning.chat,omitempty\""
+	ReplProfile                     *string        "json:\"repl_profile,omitempty\""
+	RolesChat                       *string        "json:\"roles.chat,omitempty\""
+	RolesCompaction                 *string        "json:\"roles.compaction,omitempty\""
+	RolesDecider                    *string        "json:\"roles.decider,omitempty\""
+	RolesEmbed                      *string        "json:\"roles.embed,omitempty\""
+	RolesFile                       *string        "json:\"roles_file,omitempty\""
+	SessionDir                      *string        "json:\"session.dir,omitempty\""
+	SessionDurableAutoResume        *bool          "json:\"session.durable.auto_resume,omitempty\""
+	SessionDurableLeaseTtlS         *float64       "json:\"session.durable.lease_ttl_s,omitempty\""
+	SessionDurableMaxResumptions    *float64       "json:\"session.durable.max_resumptions,omitempty\""
+	SessionDurableStore             *string        "json:\"session.durable.store,omitempty\""
+	SessionMode                     *string        "json:\"session.mode,omitempty\""
+	SessionProjectPrompt            *bool          "json:\"session.project_prompt,omitempty\""
+	SessionRetentionMaxAgeDays      *float64       "json:\"session.retention.max_age_days,omitempty\""
+	SessionRetentionMaxSessions     *float64       "json:\"session.retention.max_sessions,omitempty\""
+	SessionUserPrompt               *bool          "json:\"session.user_prompt,omitempty\""
+	SessionUserPromptFile           *string        "json:\"session.user_prompt_file,omitempty\""
+	SkillsDefault                   *bool          "json:\"skills.default,omitempty\""
+	SkillsPaths                     []string       "json:\"skills.paths,omitempty\""
+	SkillsUserPath                  *string        "json:\"skills.user_path,omitempty\""
+	SystemPromptAppend              *string        "json:\"system_prompt.append,omitempty\""
+	SystemPromptBaseFile            *string        "json:\"system_prompt.base_file,omitempty\""
+	SystemPromptRemove              []string       "json:\"system_prompt.remove,omitempty\""
+	SystemPromptReplace             *string        "json:\"system_prompt.replace,omitempty\""
+	ToolsBashExecutor               *string        "json:\"tools.bash.executor,omitempty\""
+	ToolsBashTimeoutS               *float64       "json:\"tools.bash.timeout_s,omitempty\""
+	ToolsBwrapNetwork               *bool          "json:\"tools.bwrap.network,omitempty\""
+	ToolsBwrapRoBinds               []string       "json:\"tools.bwrap.ro_binds,omitempty\""
+	ToolsBwrapRwBinds               []string       "json:\"tools.bwrap.rw_binds,omitempty\""
+	ToolsCodemodeEngine             *string        "json:\"tools.codemode.engine,omitempty\""
+	ToolsCodemodeExecSteps          *float64       "json:\"tools.codemode.exec_steps,omitempty\""
+	ToolsCodemodeOutputCapChars     *float64       "json:\"tools.codemode.output_cap_chars,omitempty\""
+	ToolsCodemodeScriptMaxBytes     *float64       "json:\"tools.codemode.script_max_bytes,omitempty\""
+	ToolsCodemodeTimeoutS           *float64       "json:\"tools.codemode.timeout_s,omitempty\""
+	ToolsDisabled                   []string       "json:\"tools.disabled,omitempty\""
+	ToolsEditAskOutsideWorkingDir   *bool          "json:\"tools.edit.ask_outside_working_dir,omitempty\""
+	ToolsEditRestrictToWorkingDir   *bool          "json:\"tools.edit.restrict_to_working_dir,omitempty\""
+	ToolsEnvPassthrough             []string       "json:\"tools.env.passthrough,omitempty\""
+	ToolsEnvScrub                   []string       "json:\"tools.env.scrub,omitempty\""
+	ToolsEnvSet                     map[string]any "json:\"tools.env.set,omitempty\""
+	ToolsFetchAllowPrivateHosts     *bool          "json:\"tools.fetch.allow_private_hosts,omitempty\""
+	ToolsFetchMaxBytes              *float64       "json:\"tools.fetch.max_bytes,omitempty\""
+	ToolsFetchTimeoutS              *float64       "json:\"tools.fetch.timeout_s,omitempty\""
+	ToolsFetchUserAgent             *string        "json:\"tools.fetch.user_agent,omitempty\""
+	ToolsGrepAskOutsideWorkingDir   *bool          "json:\"tools.grep.ask_outside_working_dir,omitempty\""
+	ToolsGrepRestrictToWorkingDir   *bool          "json:\"tools.grep.restrict_to_working_dir,omitempty\""
+	ToolsPatchAskOutsideWorkingDir  *bool          "json:\"tools.patch.ask_outside_working_dir,omitempty\""
+	ToolsPatchRestrictToWorkingDir  *bool          "json:\"tools.patch.restrict_to_working_dir,omitempty\""
+	ToolsProtectedPaths             []string       "json:\"tools.protected_paths,omitempty\""
+	ToolsReadAskOutsideWorkingDir   *bool          "json:\"tools.read.ask_outside_working_dir,omitempty\""
+	ToolsReadRestrictToWorkingDir   *bool          "json:\"tools.read.restrict_to_working_dir,omitempty\""
+	ToolsWriteAskOutsideWorkingDir  *bool          "json:\"tools.write.ask_outside_working_dir,omitempty\""
+	ToolsWriteRestrictToWorkingDir  *bool          "json:\"tools.write.restrict_to_working_dir,omitempty\""
+	TuiProfile                      *string        "json:\"tui_profile,omitempty\""
+	Ui                              *string        "json:\"ui,omitempty\""
+	Version                         *float64       "json:\"version,omitempty\""
 }
 
 // SettingsConditions holds the conditions for Settings availability checks.
@@ -229,6 +230,7 @@ type SettingsAvailability struct {
 	ToolsEditRestrictToWorkingDir   FieldStatus
 	ToolsEnvPassthrough             FieldStatus
 	ToolsEnvScrub                   FieldStatus
+	ToolsEnvSet                     FieldStatus
 	ToolsFetchAllowPrivateHosts     FieldStatus
 	ToolsFetchMaxBytes              FieldStatus
 	ToolsFetchTimeoutS              FieldStatus
@@ -481,6 +483,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	ToolsEnvPassthroughSatisfied := len(f.ToolsEnvPassthrough) > 0
 	ToolsEnvScrubEnabled := true
 	ToolsEnvScrubSatisfied := len(f.ToolsEnvScrub) > 0
+	ToolsEnvSetEnabled := true
+	ToolsEnvSetSatisfied := len(f.ToolsEnvSet) > 0
 	ToolsFetchAllowPrivateHostsEnabled := true
 	ToolsFetchAllowPrivateHostsSatisfied := f.ToolsFetchAllowPrivateHosts != nil
 	ToolsFetchMaxBytesEnabled := true
@@ -2951,6 +2955,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		ToolsEnvSet: FieldStatus{
+			Required:  ToolsEnvSetEnabled && false,
+			Enabled:   ToolsEnvSetEnabled,
+			Satisfied: ToolsEnvSetSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		ToolsFetchAllowPrivateHosts: FieldStatus{
 			Required:  ToolsFetchAllowPrivateHostsEnabled && false,
 			Enabled:   ToolsFetchAllowPrivateHostsEnabled,
@@ -3535,6 +3561,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 		return len(f.ToolsEnvPassthrough) > 0
 	case "ToolsEnvScrub":
 		return len(f.ToolsEnvScrub) > 0
+	case "ToolsEnvSet":
+		return len(f.ToolsEnvSet) > 0
 	case "ToolsFetchAllowPrivateHosts":
 		return f.ToolsFetchAllowPrivateHosts != nil
 	case "ToolsFetchMaxBytes":
@@ -4380,6 +4408,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ToolsEnvScrub", "tools.env.scrub":
 		found = true
 		status = avail.ToolsEnvScrub
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ToolsEnvSet", "tools.env.set":
+		found = true
+		status = avail.ToolsEnvSet
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
