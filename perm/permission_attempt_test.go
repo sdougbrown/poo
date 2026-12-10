@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,9 @@ func TestPermissionAnswerRecordsDeciderAttempt(t *testing.T) {
 				data, err := json.Marshal(r)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if strings.Contains(string(data), "provider response should not enter the log") {
+					t.Fatalf("provider error leaked into the record: %s", data)
 				}
 				var answer struct {
 					AskID      string `json:"ask_id"`
