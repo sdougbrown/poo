@@ -85,8 +85,8 @@ func TestTheSetVariablesAreAdded(t *testing.T) {
 	got := exec.ScrubEnv(base, exec.Scrub{
 		Names: []string{"POO_TEST_API_KEY"},
 		Set: map[string]string{
-			"POO_TEST_PAGER":  "cat",
-			"POO_TEST_EDITOR": "true",
+			"POO_TEST_PAGER":   "cat",
+			"POO_TEST_EDITOR":  "true",
 			"POO_TEST_API_KEY": "set-anyway",
 		},
 	})
