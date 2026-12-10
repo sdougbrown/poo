@@ -219,14 +219,18 @@ func TestAPluginSeesTheSessionsTheHostServes(t *testing.T) {
 // refresh would keep the old branch for as long as the session stayed idle.
 func TestTheSiblingRowFollowsAGitRead(t *testing.T) {
 	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
-	// The runner answers by call order, not by a channel: the projection polls
-	// the repository on its own interval, and a channel would let a poll
-	// consume the branch the test meant for the read it triggers.
-	var reads atomic.Int32
+	// The runner answers by directory, not by call order. Two sessions have
+	// their own reads in flight at once, so an order-based mock would let
+	// either goroutine take the value the test meant for s2.
+	const otherDir = "/home/me/Code/other-session"
+	var s2Reads atomic.Int32
 	th := newTestHost(t, Options{
 		Plugins: set,
 		Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
-			if reads.Add(1) == 1 {
+			if dir != otherDir {
+				return []byte("# branch.head unrelated\n"), nil
+			}
+			if s2Reads.Add(1) == 1 {
 				return []byte("# branch.head before\n"), nil
 			}
 			return []byte("# branch.head after\n"), nil
@@ -234,7 +238,7 @@ func TestTheSiblingRowFollowsAGitRead(t *testing.T) {
 	}, idleState())
 
 	other := idleState()
-	other.Session = poo.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	other.Session = poo.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: otherDir}
 	th.host.sessionOpened("s2", newFakeSource(other))
 	th.open()
 	th.sync()
@@ -251,13 +255,13 @@ func TestTheSiblingRowFollowsAGitRead(t *testing.T) {
 	_ = p.call(func() { p.startGit(p.host.opts.Clock.Now()) })
 	th.sync()
 	for i := 0; i < 50; i++ {
-		if p.siblingOf().branch == "after" {
+		if p.siblingOf().Branch == "after" {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 		th.sync()
 	}
-	t.Errorf("the sibling row's branch is %q after the read, want the one the read returned", p.siblingOf().branch)
+	t.Errorf("the sibling row's branch is %q after the read, want the one the read returned", p.siblingOf().Branch)
 }
 
 // TestASiblingRowOutlivesItsView covers the fleet with a session nobody is
@@ -290,7 +294,7 @@ func TestASiblingRowOutlivesItsView(t *testing.T) {
 	})
 	p := th.host.projection("s2")
 	deadline := time.Now().Add(2 * time.Second)
-	for p.siblingOf().focus != "/home/me/Code/_wt/moved" {
+	for p.siblingOf().Focus != "/home/me/Code/_wt/moved" {
 		if time.Now().After(deadline) {
 			t.Fatalf("the sibling row is %+v, want its new focus; the owner was never woken", p.siblingOf())
 		}

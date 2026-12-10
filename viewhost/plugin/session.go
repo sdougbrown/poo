@@ -44,7 +44,7 @@ type instance struct {
 type View struct {
 	State         client.State
 	Width, Height int
-	// Siblings are the other sessions on the connection, nil when the host
+	// Siblings are the other sessions on the connection, empty when the host
 	// renders one session alone.
 	//
 	// A row is built from that session's own state by the host that owns

@@ -10,6 +10,7 @@ import (
 
 	"github.com/sdougbrown/poo"
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -590,5 +591,74 @@ func TestAReadOfTheOldRootDoesNotLandAfterTheFocusMoves(t *testing.T) {
 		case <-deadline:
 			t.Fatalf("the focus root's branch never reached the row (saw new: %v)", sawNew)
 		}
+	}
+}
+
+// TestASiblingRowCarriesEveryFieldOfTheState covers the state-to-row mapping:
+// each field a plugin reads is built from the state it names. A field the
+// mapping drops reaches every plugin as a zero value, and no rendering test
+// would see it, because a zero value still renders.
+func TestASiblingRowCarriesEveryFieldOfTheState(t *testing.T) {
+	state := client.State{
+		LiveState: protocol.LiveState{
+			Session:   protocol.LiveSession{ID: "s2", WorkingDir: "/home/me/Code/checkout"},
+			Admission: "busy",
+			Focus:     &protocol.LiveFocus{Root: "/home/me/Code/_wt/feature", Linked: true},
+			Run:       &protocol.LiveRun{ID: "r1", Phase: "active"},
+			Model:     protocol.LiveModel{Chat: "flash"},
+		},
+		Git: &client.Git{Branch: "feature-x"},
+	}
+	row := siblingRowOf("s2", state)
+	want := plugin.Sibling{
+		ID:        "s2",
+		Dir:       "/home/me/Code/checkout",
+		Focus:     "/home/me/Code/_wt/feature",
+		Branch:    "feature-x",
+		Linked:    true,
+		Run:       true,
+		Phase:     "active",
+		Admission: "busy",
+		Model:     "flash",
+	}
+	if row != want {
+		t.Errorf("the row is %+v, want %+v", row, want)
+	}
+
+	// And the empty state, which is the row of a session with nothing open,
+	// names no repository and runs nothing.
+	idle := siblingRowOf("s2", client.State{LiveState: protocol.LiveState{
+		Session: protocol.LiveSession{ID: "s2", WorkingDir: "/home/me/Code/checkout"},
+	}})
+	if idle.Focus != "" || idle.Branch != "" || idle.Run || idle.Linked {
+		t.Errorf("an idle session's row is %+v, want no focus, branch or run", idle)
+	}
+}
+
+// TestASessionWithNoRowYetIsNotDrawn covers the registration window: a
+// projection joins the host before its owner's first pass builds its row. A
+// fleet footer must not draw that window as a blank line.
+//
+// The window is taken on a real projection, whose owner is held before it can
+// take its first command. The row is asserted before and after that pass.
+func TestASessionWithNoRowYetIsNotDrawn(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	th.host.sessionOpened("s2", newFakeSource(idleState()))
+
+	// The owner has not been let run yet, so the row is the zero value; the
+	// host must not draw it.
+	p := th.host.projection("s2")
+	if rows := th.host.Siblings("s1"); len(rows) != 0 {
+		t.Errorf("the host drew %+v, want no row for a session that has not published", rows)
+	}
+
+	// Once its owner has read its state, the row is there.
+	if rerr := p.call(p.catchUp); rerr != nil {
+		t.Fatalf("s2's owner is gone: %v", rerr)
+	}
+	rows := th.host.Siblings("s1")
+	if len(rows) != 1 || rows[0].ID != "s2" {
+		t.Errorf("the host drew %+v, want the published sibling row", rows)
 	}
 }

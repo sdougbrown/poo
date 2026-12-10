@@ -80,7 +80,7 @@ type projection struct {
 	// The owner writes it on the goroutine that owns the state, and a
 	// sibling's owner reads it under siblingMu: a session's state is never
 	// read across goroutines without that lock.
-	sibling   siblingRow
+	sibling   plugin.Sibling
 	siblingMu sync.Mutex
 
 	// afterOpenRead, when set, runs inside view/open after the state is
@@ -114,69 +114,43 @@ type view struct {
 	gitRunning bool
 }
 
-// siblingRow is one session as another session's plugins read it: where it
-// works and what it is doing there.
-//
-// The row is deliberately small. A plugin sees the repository a sibling
-// works in, the branch it is on and the shape of its run, and nothing it
-// could use to read another session's conversation, its tool arguments or
-// its asks.
-type siblingRow struct {
-	// id is the session's id.
-	id string
-	// dir is the directory the session works in, as its header names it.
-	dir string
-	// focus is the repository root the session's writes land in, empty
-	// when it works where it was opened.
-	focus string
-	// branch is the branch checked out at the focus root, empty when the
-	// host has no repository to report.
-	branch string
-	// linked says the focus root is a linked worktree.
-	linked bool
-	// run reports a run under way, and its phase.
-	run bool
-	// phase is the run's phase, empty when no run is under way.
-	phase string
-	// admission is whether the session takes a prompt.
-	admission string
-	// model is the chat model the session runs.
-	model string
-}
-
 // setSibling publishes what a sibling's plugins read of this session.
 //
 // The owner calls it after the state is applied, so a sibling reads the
 // session as it is now rather than as the last render left it.
-func (p *projection) setSibling(row siblingRow) {
+//
+// The row is the type the plugins read, not a copy of it. A mirrored struct
+// would need a field added in two places and a conversion kept in step by
+// hand, and a missed field would reach every plugin as a zero value.
+func (p *projection) setSibling(row plugin.Sibling) {
 	p.siblingMu.Lock()
 	defer p.siblingMu.Unlock()
 	p.sibling = row
 }
 
 // siblingOf returns what a sibling's plugins read of this session.
-func (p *projection) siblingOf() siblingRow {
+func (p *projection) siblingOf() plugin.Sibling {
 	p.siblingMu.Lock()
 	defer p.siblingMu.Unlock()
 	return p.sibling
 }
 
 // siblingRowOf builds the row from the state the owner holds.
-func siblingRowOf(id string, state client.State) siblingRow {
-	row := siblingRow{
-		id:        id,
-		dir:       state.Session.WorkingDir,
-		admission: state.Admission,
-		model:     state.Model.Chat,
+func siblingRowOf(id string, state client.State) plugin.Sibling {
+	row := plugin.Sibling{
+		ID:        id,
+		Dir:       state.Session.WorkingDir,
+		Admission: state.Admission,
+		Model:     state.Model.Chat,
 	}
 	if focus := state.Focus; focus != nil {
-		row.focus, row.linked = focus.Root, focus.Linked
+		row.Focus, row.Linked = focus.Root, focus.Linked
 	}
 	if git := state.Git; git != nil {
-		row.branch = git.Branch
+		row.Branch = git.Branch
 	}
 	if state.Run != nil {
-		row.run, row.phase = true, state.Run.Phase
+		row.Run, row.Phase = true, state.Run.Phase
 	}
 	return row
 }
@@ -520,7 +494,7 @@ func (p *projection) pluginView() plugin.View {
 		State:    p.state,
 		Width:    p.view.width,
 		Height:   p.view.height,
-		Siblings: p.host.siblingViews(p.id),
+		Siblings: p.host.Siblings(p.id),
 	}
 }
 

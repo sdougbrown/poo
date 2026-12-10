@@ -249,14 +249,17 @@ func (h *Host) drained(sessionID string) {
 	}
 }
 
-// Siblings returns what the other sessions on the connection are doing,
-// for the session named by except.
+// Siblings returns what the other sessions on the connection are doing, for
+// the session named by except.
 //
-// A plugin renders one session's chrome, and the person may be running
-// several sessions at once: a sibling's row says which repository it works
-// in and what branch it is on, so a row for each is a glance at the fleet
-// rather than a tab hunt. The session's own row is left out.
-func (h *Host) Siblings(except string) []siblingRow {
+// A plugin renders one session's chrome, and the person may be running several
+// sessions at once: a sibling's row says which repository it works in and what
+// branch it is on, so a row for each is a glance at the fleet rather than a tab
+// hunt. The session's own row is left out.
+//
+// The row is the type the plugins read, so nothing has to be converted at the
+// plugin boundary.
+func (h *Host) Siblings(except string) []plugin.Sibling {
 	h.mu.Lock()
 	projections := make([]*projection, 0, len(h.projections))
 	for id, p := range h.projections {
@@ -265,26 +268,21 @@ func (h *Host) Siblings(except string) []siblingRow {
 		}
 	}
 	h.mu.Unlock()
-	rows := make([]siblingRow, 0, len(projections))
+	rows := make([]plugin.Sibling, 0, len(projections))
 	for _, p := range projections {
-		rows = append(rows, p.siblingOf())
+		row := p.siblingOf()
+		// A projection is registered before its owner's first pass, so a
+		// session that just opened has no row yet. An empty id is that
+		// window, and it is not a session to draw: skipping it keeps a
+		// fleet footer from flashing a blank line for a session whose row
+		// has not been built from its state.
+		if row.ID == "" {
+			continue
+		}
+		rows = append(rows, row)
 	}
-	slices.SortFunc(rows, func(a, b siblingRow) int { return strings.Compare(a.id, b.id) })
+	slices.SortFunc(rows, func(a, b plugin.Sibling) int { return strings.Compare(a.ID, b.ID) })
 	return rows
-}
-
-// siblingViews converts the rows to what a plugin reads, in session id order.
-func (h *Host) siblingViews(except string) []plugin.Sibling {
-	rows := h.Siblings(except)
-	out := make([]plugin.Sibling, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, plugin.Sibling{
-			ID: row.id, Dir: row.dir, Focus: row.focus, Branch: row.branch,
-			Linked: row.linked, Run: row.run, Phase: row.phase,
-			Admission: row.admission, Model: row.model,
-		})
-	}
-	return out
 }
 
 // projection returns the session's projection, nil when the host holds none.
