@@ -76,6 +76,9 @@ type args struct {
 type prepared struct {
 	patch    string
 	sections []section
+	// targets are the paths the patch writes to, resolved, one per
+	// section that names a path and one per move target.
+	targets []string
 }
 
 // Summary describes the call for a human reader.
@@ -367,6 +370,7 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	if err != nil {
 		return nil, poo.InvalidArgsf("patch: %v", err)
 	}
+	var targets []string
 	for _, s := range sections {
 		for _, path := range []string{s.path, s.moveTo} {
 			if path == "" {
@@ -383,10 +387,14 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 			if protected {
 				return nil, poo.InvalidArgsf("patch: path is protected by configuration: %s", path)
 			}
+			targets = append(targets, abs)
 		}
 	}
-	return &prepared{patch: a.Patch, sections: sections}, nil
+	return &prepared{patch: a.Patch, sections: sections, targets: targets}, nil
 }
+
+// Targets returns the paths the patch writes to, resolved.
+func (p *prepared) Targets() []string { return p.targets }
 
 // staged is one file's work: the bytes to write or the file to delete,
 // beside the bytes the file held before the patch, for the rollback.

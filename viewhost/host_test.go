@@ -488,3 +488,32 @@ func TestTheBuiltInFooterDrawsPlain(t *testing.T) {
 		t.Errorf("the footer does not name the model: %q", leftText)
 	}
 }
+
+// TestTheRepositoryIsReadFromTheFocusRoot covers where the branch comes
+// from: a session that works in another repository reads that repository,
+// so the footer draws the branch the work is on rather than the one the
+// session was opened in.
+func TestTheRepositoryIsReadFromTheFocusRoot(t *testing.T) {
+	read := make(chan string, 4)
+	runner := func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+		select {
+		case read <- dir:
+		default:
+		}
+		return []byte("# branch.head feature-x\n"), nil
+	}
+	state := idleState()
+	state.Focus = &poo.LiveFocus{Root: "/home/me/Code/_wt/poo-focus", Linked: true}
+	th := newTestHost(t, Options{Git: runner}, state)
+	th.open()
+	th.sync()
+
+	select {
+	case dir := <-read:
+		if dir != state.Focus.Root {
+			t.Errorf("the repository was read from %q, want the focus root %q", dir, state.Focus.Root)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the open started no repository read")
+	}
+}

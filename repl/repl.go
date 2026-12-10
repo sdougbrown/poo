@@ -545,6 +545,7 @@ func (m *machine) start() error {
 	// answer is where the role reads from, and the live keeps it beside
 	// the repository facts.
 	l.applyDecider(session.Models.Decider)
+	l.onChange = m.repaintFooter
 	m.live = l
 	m.repaintFooter()
 	for _, warning := range session.Warnings {
@@ -795,6 +796,9 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 	case commands.Thinking:
 		m.thinking(arg)
 		return 0, false
+	case commands.CD:
+		m.cd(arg)
+		return 0, false
 	}
 	if err := m.startRun(line); err != nil {
 		m.r.failure(err.Error())
@@ -866,6 +870,47 @@ func (m *machine) failureNoPick(n int) {
 	}
 	m.r.failure(fmt.Sprintf("the last /model list has %d model(s) — /model <number> takes 1-%d",
 		len(m.lastMatches), len(m.lastMatches)))
+}
+
+// cd shows where the session is working, or points it at a directory.
+//
+// The bare command lists the repository roots the session has written to
+// and marks the one the footer draws; a directory pins the focus there,
+// and "-" clears the pin so the derivation follows the session's calls
+// again.
+func (m *machine) cd(arg string) {
+	params := protocol.FocusParams{SessionID: m.sessionID}
+	switch arg {
+	case "":
+	case "-":
+		params.Clear = true
+	default:
+		params.Dir = arg
+	}
+	var result protocol.FocusResult
+	if err := m.conn.Call(protocol.MethodSessionFocus, params, &result); err != nil {
+		m.r.failure(err.Error())
+		return
+	}
+	var current string
+	if result.Focus != nil {
+		current = result.Focus.Root
+	}
+	if params.Clear || params.Dir != "" {
+		m.live.pull(m.ctx, m.conn, m.sessionID)
+		m.repaintFooter()
+	}
+	if len(result.Roots) == 0 {
+		m.r.notice("no work outside %s yet — /cd <dir> points the footer elsewhere", m.opts.WorkingDir)
+		return
+	}
+	for _, root := range result.Roots {
+		mark := "  "
+		if root == current {
+			mark = "← "
+		}
+		m.r.notice("%s%s", mark, root)
+	}
 }
 
 // listModels writes models as a numbered list, marks the one the session

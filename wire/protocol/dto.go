@@ -421,6 +421,30 @@ type ConfigureParams struct {
 	Reasoning string `json:"reasoning,omitempty"`
 }
 
+// FocusParams are the params of session/focus.
+type FocusParams struct {
+	// SessionID identifies the session.
+	SessionID string `json:"session_id"`
+	// Dir is the directory to work in: it is resolved to the repository
+	// root that holds it. A request that names neither a directory nor a
+	// clear only reads the focus.
+	Dir string `json:"dir,omitempty"`
+	// Clear drops a pin, so the derivation follows the session's own
+	// calls again. The scores are kept.
+	Clear bool `json:"clear,omitempty"`
+}
+
+// FocusResult is the result of session/focus.
+type FocusResult struct {
+	// Focus is the repository the session works in now, and nil when it
+	// works in the directory it was opened in.
+	Focus *LiveFocus `json:"focus,omitempty"`
+	// Roots are the repository roots the session has written to, most
+	// touched first: what the derivation has seen, for a person choosing
+	// between them.
+	Roots []string `json:"roots,omitempty"`
+}
+
 // ConfigureResult is the result of session/configure.
 type ConfigureResult struct {
 	// Models are the models the session talks to now.
@@ -599,6 +623,9 @@ type LiveState struct {
 	Compaction *LiveCompaction `json:"compaction,omitempty"`
 	// Asides are the side conversations the session runs.
 	Asides []LiveAside `json:"asides"`
+	// Focus is the repository the session is working in, when it is not
+	// the one it was opened in.
+	Focus *LiveFocus `json:"focus,omitempty"`
 	// Rev is the revision the state was published at.
 	Rev int64 `json:"rev"`
 	// Counts is how many rows each collection held in the summary form.
@@ -621,6 +648,16 @@ type LiveSession struct {
 	WorkingDir string `json:"working_dir"`
 	// RecordsDir is the directory the opening's records live in.
 	RecordsDir string `json:"records_dir"`
+}
+
+// LiveFocus is the repository the session is working in, when that is not
+// the directory it was opened in.
+type LiveFocus struct {
+	// Root is the repository root the session is working in.
+	Root string `json:"root"`
+	// Linked reports that the root is a linked worktree rather than a
+	// checkout.
+	Linked bool `json:"linked,omitempty"`
 }
 
 // LiveRun is the active or pending run carried in LiveState.

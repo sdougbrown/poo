@@ -243,6 +243,9 @@ func LiveStateOf(state poo.LiveState) protocol.LiveState {
 		Asides: make([]protocol.LiveAside, len(state.Asides)),
 		Rev:    state.Rev,
 	}
+	if state.Focus != nil {
+		out.Focus = &protocol.LiveFocus{Root: state.Focus.Root, Linked: state.Focus.Linked}
+	}
 	if state.Run != nil {
 		out.Run = &protocol.LiveRun{ID: state.Run.ID, Phase: state.Run.Phase}
 	}

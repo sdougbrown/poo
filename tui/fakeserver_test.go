@@ -47,6 +47,8 @@ type fakeServer struct {
 	// models is the catalog the server lists.
 	models          []protocol.ModelInfo
 	refreshedModels []protocol.ModelInfo
+	// focuses are the session/focus requests the client made, in order.
+	focuses []protocol.FocusParams
 	// history is what session/history pages, oldest first.
 	history []protocol.HistoryItem
 	// historyBeforeSeq is the bound a load reports.
@@ -455,6 +457,24 @@ func (s *fakeServer) line(line string) {
 			"models":    map[string]any{"chat": chat, "decider": decider, "compaction": compaction},
 			"reasoning": params.Reasoning,
 		})
+	case protocol.MethodSessionFocus:
+		var params protocol.FocusParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.focuses = append(s.focuses, params)
+		s.mu.Unlock()
+		// A focus that moved is published before the answer, as the session
+		// does, so a pull after the answer reads it.
+		if params.Dir != "" {
+			s.publish(func(state *protocol.LiveState) {
+				state.Focus = &protocol.LiveFocus{Root: params.Dir, Linked: true}
+			})
+		}
+		if params.Clear {
+			s.publish(func(state *protocol.LiveState) { state.Focus = nil })
+		}
+		s.signal()
+		s.reply(request.ID, protocol.FocusResult{Roots: []string{params.Dir}})
 	case protocol.MethodSessionClose:
 		s.mu.Lock()
 		s.closed = true
@@ -665,4 +685,11 @@ func (s *fakeServer) rolesAnswer() map[string]any {
 		}
 	}
 	return answer
+}
+
+// focusRequests returns the session/focus requests the client made.
+func (s *fakeServer) focusRequests() []protocol.FocusParams {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]protocol.FocusParams(nil), s.focuses...)
 }

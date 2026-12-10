@@ -90,6 +90,20 @@ Use `/model` to open the chat model picker, or `/model <name>` to select an exac
 
 `/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session.
 
+`/cd` lists the repositories the session has written to and marks the one the footer draws. `/cd <dir>` points the footer at the repository that holds `<dir>` and holds it there, and `/cd -` drops that choice.
+
+### The footer
+
+The footer's left line names where the session works: the folder, the branch with its worktree markers, then the chat model and its reasoning level. The folder and the branch are the *focus* repository's.
+
+A session is opened in one directory. That directory is what relative paths resolve against, what the permission policy judges a path against, and what a resume is keyed to. An agent that opens a worktree writes to it by absolute path, and the session's own directory never changes. The focus moves to the repository those writes land in, so the branch on the row is the one the work is on.
+
+The focus moves when a write reaches a repository twice, and stays until another repository does. Writes to a directory outside any repository, such as `/tmp`, are ignored.
+
+Two established repositories are a contest. The [decision model](/capabilities/decision-model) picks between them, and the first one written to twice keeps the focus when no decision model is configured.
+
+Only `edit`, `write` and `patch` are counted. Work done entirely through `bash` moves nothing, and `/cd <dir>` points the row at it.
+
 ## Two modes
 
 The interface asks the server for the view surface on the handshake. The server's answer decides the mode.

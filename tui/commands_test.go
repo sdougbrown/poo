@@ -302,3 +302,36 @@ func TestShiftTabWithNoReasoningControlShowsANotice(t *testing.T) {
 		t.Fatalf("Shift+Tab did not explain why nothing changed:\n%s", screenText(m))
 	}
 }
+
+// TestCDReadListsTheRootsAndPinsOnADirectory covers /cd: the bare command
+// reads the focus without changing it, a directory pins it there, and "-"
+// drops the pin. The session's working directory is never named in a
+// request, because the focus never moves it.
+func TestCDReadListsTheRootsAndPinsOnADirectory(t *testing.T) {
+	server := &fakeServer{t: t, state: baseState("s1")}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 100, 30)
+
+	typeText(t, m, "/cd")
+	runCmd(t, m, press(t, m, "enter"))
+	if got := server.focusRequests(); len(got) != 1 {
+		t.Fatalf("the bare command made %d requests, want 1", len(got))
+	}
+	if got := server.focusRequests()[0]; got.Dir != "" || got.Clear {
+		t.Errorf("the bare command asked to move the focus: %+v", got)
+	}
+
+	typeText(t, m, "/cd /repo/wt")
+	runCmd(t, m, press(t, m, "enter"))
+	requests := server.focusRequests()
+	if len(requests) != 2 || requests[1].Dir != "/repo/wt" {
+		t.Fatalf("the directory was not the request's: %+v", requests)
+	}
+
+	typeText(t, m, "/cd -")
+	runCmd(t, m, press(t, m, "enter"))
+	requests = server.focusRequests()
+	if len(requests) != 3 || !requests[2].Clear {
+		t.Fatalf("the dash did not clear the pin: %+v", requests)
+	}
+}

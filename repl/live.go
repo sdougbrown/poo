@@ -36,6 +36,14 @@ type live struct {
 	// session answer opened it, a configure answer moves it, and a pull
 	// cannot fold it over.
 	decider string
+	// onChange repaints the footer after a repository read that the pull
+	// started. It is set once the machine is built, which is after
+	// newLive returns.
+	onChange func()
+	// gitReading says a repository read is in flight, and gitAgain says
+	// the focus moved while it ran, so another read is due.
+	gitReading bool
+	gitAgain   bool
 }
 
 // gitTimeout bounds one repository read, the way the view host bounds
@@ -107,15 +115,102 @@ func (l *live) applyGit(ctx context.Context, dir string) {
 
 // apply folds a pulled snapshot into the state, keeping the facts the
 // snapshot does not carry: the working directory and the repository.
+//
+// A snapshot that moved the focus leaves the held repository behind: the
+// branch on the row would be the old root's until the read of the new one
+// lands. The read is started off the pull, and the answer repaints the
+// footer, so a focus the session set arrives without a prompt.
 func (l *live) apply(state protocol.LiveState) {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	dir, git := l.state.Session.WorkingDir, l.state.Git
 	decider := l.decider
+	moved := !sameFocus(l.state.Focus, state.Focus)
 	l.state = client.State{LiveState: state}
 	l.state.Session.WorkingDir = dir
 	l.state.Git = git
 	l.decider = decider
+	l.mu.Unlock()
+	if moved {
+		l.refreshGit()
+	}
+}
+
+// sameFocus reports whether two focus rows name the same repository.
+func sameFocus(a, b *protocol.LiveFocus) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Root == b.Root && a.Linked == b.Linked
+}
+
+// refreshGit re-reads the repository the state points at and repaints
+// the footer.
+//
+// The read is the live's own: the repl reads a directory with the plain
+// git binary, and the read is bounded the way the start's is. One read is
+// in flight at a time, and a focus that moves while one runs starts
+// another when it lands, so the last focus is the one the footer ends on.
+func (l *live) refreshGit() {
+	l.mu.Lock()
+	dir := l.repoDirLocked()
+	busy := l.gitReading
+	l.mu.Unlock()
+	if l.onChange == nil || dir == "" {
+		return
+	}
+	if busy {
+		l.mu.Lock()
+		l.gitAgain = true
+		l.mu.Unlock()
+		return
+	}
+	l.mu.Lock()
+	l.gitReading = true
+	l.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
+		defer cancel()
+		l.applyGitRead(ctx, dir)
+		l.onChange()
+		l.mu.Lock()
+		l.gitReading = false
+		again := l.gitAgain
+		l.gitAgain = false
+		l.mu.Unlock()
+		if again {
+			l.refreshGit()
+		}
+	}()
+}
+
+// repoDirLocked is the directory the repository is read from: the focus
+// root when the session works in another repository, and its own working
+// directory otherwise. The caller holds l.mu.
+func (l *live) repoDirLocked() string {
+	if focus := l.state.Focus; focus != nil && focus.Root != "" {
+		return focus.Root
+	}
+	return l.state.Session.WorkingDir
+}
+
+// applyGitRead reads dir and folds the result in, clearing a repository
+// the read could not name.
+//
+// The read runs outside the lock: a git that hangs for its bound is not a
+// footer that hangs with it. A focus that moved while the read ran is not
+// overwritten with the read of the root it left.
+func (l *live) applyGitRead(ctx context.Context, dir string) {
+	git := gitstatus.Read(ctx, execGit, dir)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.repoDirLocked() != dir {
+		return
+	}
+	if git != nil {
+		l.state.ApplyGit(*git)
+	} else {
+		l.state.Git = nil
+	}
 }
 
 // pull reads one snapshot on a wake and folds it in. A pull that answers

@@ -247,8 +247,15 @@ func (p *projection) refresh() {
 	rev, _ := p.src.LiveStateChanged()
 	liveChanged := !p.read || rev != p.state.Rev
 	if liveChanged {
+		focus := p.repoDir()
 		p.state.LiveState = wire.LiveStateOf(p.src.LiveState())
 		p.read = true
+		if p.repoDir() != focus {
+			// The session moved to another repository: the branch on the
+			// row is the old one's until a read of the new one lands, so
+			// the read is due now rather than on its interval.
+			p.kickGit()
+		}
 	}
 	if p.view != nil && (catalogChanged || liveChanged) {
 		p.view.stale = true
@@ -421,7 +428,7 @@ func (p *projection) startGit(now time.Time) {
 	v := p.view
 	v.gitRunning = true
 	v.gitDue = now.Add(gitInterval)
-	run, dir, gen := p.host.opts.Git, p.state.Session.WorkingDir, v.gen
+	run, dir, gen := p.host.opts.Git, p.repoDir(), v.gen
 	ctx, cancel := context.WithTimeout(v.ctx, gitTimeout)
 	go func() {
 		defer cancel()
@@ -431,6 +438,20 @@ func (p *projection) startGit(now time.Time) {
 		case <-p.done:
 		}
 	}()
+}
+
+// repoDir is the directory the repository is read from: the focus root
+// when the session works in another repository, and its own working
+// directory otherwise.
+//
+// The branch the footer draws is the one the work is on, so a session
+// opened in a checkout and working in a linked worktree reads the
+// worktree.
+func (p *projection) repoDir() string {
+	if focus := p.state.Focus; focus != nil && focus.Root != "" {
+		return focus.Root
+	}
+	return p.state.Session.WorkingDir
 }
 
 // applyGit folds a finished read into the state, unless the view that

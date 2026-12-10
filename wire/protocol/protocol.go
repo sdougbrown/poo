@@ -35,6 +35,8 @@ const (
 	MethodSessionGet = "session/get"
 	// MethodSessionConfigure changes a session between its runs.
 	MethodSessionConfigure = "session/configure"
+	// MethodSessionFocus sets the repository the session is working in.
+	MethodSessionFocus = "session/focus"
 	// MethodSessionClose closes a session.
 	MethodSessionClose = "session/close"
 	// MethodSessionHistory pages a session's history.

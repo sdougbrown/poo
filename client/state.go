@@ -37,6 +37,10 @@ type State struct {
 }
 
 // Git is the repository state a client shows beside the session.
+//
+// A session that works in a repository other than the one it was opened in
+// carries the branch of the one it works in: the client reads the focus
+// root and gives its repository facts to this row.
 type Git struct {
 	// Branch is the checked-out branch, and empty for a detached head.
 	Branch string `json:"branch,omitempty"`

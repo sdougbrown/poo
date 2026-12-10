@@ -210,6 +210,10 @@ type Session struct {
 	jobCtx context.Context
 	// jobCancel stops the session's jobs.
 	jobCancel context.CancelCauseFunc
+	// focus derives the repository the session is working in from the
+	// calls that write to one. It is a display fact: the working
+	// directory stays the one the session was opened in.
+	focus *focusTracker
 	// attachClose stops the subsystems the session's attach started:
 	// the MCP servers its profile selected, say. It runs when the
 	// session ends, after the feeds and the jobs, and a construction
@@ -995,6 +999,7 @@ func constructSession(opts Options) (*Session, error) {
 		return nil, &ErrSessionInit{Cause: err}
 	}
 	s.est.charsPerToken = CharsPerToken
+	s.focus = newFocusTracker()
 	if opts.Logger != nil {
 		s.logs = newLogDispatcher(opts.Logger.Handler())
 		s.log = slog.New(s.logs.handler())

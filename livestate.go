@@ -172,6 +172,13 @@ type LiveState struct {
 	// Asides are the side conversations the session runs. The field is
 	// reserved: no aside is published yet, so the list is always empty.
 	Asides []LiveAside `json:"asides"`
+	// Focus is the repository the session is working in, when it is not
+	// the one it was opened in.
+	//
+	// It is a display fact and nothing else: the session's working
+	// directory is what relative paths resolve against and what a resume
+	// is keyed to, and a focus row never moves either.
+	Focus *LiveFocus `json:"focus,omitempty"`
 	// Rev is the revision the state was published at: 1 for the baseline,
 	// and one more for every commit.
 	Rev int64 `json:"rev"`
@@ -220,6 +227,20 @@ type LiveSession struct {
 	WorkingDir string `json:"working_dir"`
 	// RecordsDir is the directory the opening's records live in.
 	RecordsDir string `json:"records_dir"`
+}
+
+// LiveFocus is the repository the session is working in, when that is
+// not the directory it was opened in.
+//
+// A session opened in a checkout that does its work in a linked worktree
+// names the worktree's root here. The footer draws that root's branch, so
+// the branch the person reads is the one the work is on.
+type LiveFocus struct {
+	// Root is the repository root the session is working in.
+	Root string `json:"root"`
+	// Linked reports that the root is a linked worktree rather than a
+	// checkout.
+	Linked bool `json:"linked,omitempty"`
 }
 
 // LiveRun is the run the session has.
@@ -523,6 +544,10 @@ func (l LiveState) summaryForm() LiveState {
 		Truncated: true,
 		form:      liveFormSummary,
 	}
+	if l.Focus != nil {
+		focus := *l.Focus
+		out.Focus = &focus
+	}
 	out.Model.ReasoningLevels = nil
 	out.Context.InputTokens = cloneInt(l.Context.InputTokens)
 	if l.Run != nil {
@@ -541,6 +566,10 @@ func (l LiveState) minimalForm() LiveState {
 		Rev:       l.Rev,
 		Truncated: true,
 		form:      liveFormMinimal,
+	}
+	if l.Focus != nil {
+		focus := *l.Focus
+		out.Focus = &focus
 	}
 	if l.Run != nil {
 		run := *l.Run
@@ -594,6 +623,10 @@ func (l LiveState) copy(values bool) LiveState {
 		last.Input = cloneInt(l.LastRequest.Input)
 		last.CacheRead = cloneInt(l.LastRequest.CacheRead)
 		out.LastRequest = &last
+	}
+	if l.Focus != nil {
+		focus := *l.Focus
+		out.Focus = &focus
 	}
 	if l.Compaction != nil {
 		compaction := *l.Compaction

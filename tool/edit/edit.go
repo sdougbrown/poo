@@ -275,6 +275,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	}, nil
 }
 
+// Targets returns the path the call writes to, resolved.
+func (p *prepared) Targets() []string { return []string{p.abs} }
+
 // applyMatches the old text in content and returns the content with it
 // replaced, or a refusal when it is missing or ambiguous. Both call
 // forms share the step, so the singular edit and the same edit as a

@@ -704,6 +704,7 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	// the live state when it sees tool.call already sees the row, and the row's
 	// live flag follows the handle the call installs when it can move to a job.
 	s.publishCall(owner, handle, call.Name, eligible)
+	s.noteFocus(owner, plan)
 	s.events.emit(EventToolCall, payload)
 
 	// An incomplete call in a truncated response is skipped: the model

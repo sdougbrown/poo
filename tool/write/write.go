@@ -111,6 +111,9 @@ func (t *Tool) Prepare(raw json.RawMessage, env poo.PrepareEnv) (poo.Prepared, e
 	}, nil
 }
 
+// Targets returns the path the call writes to, resolved.
+func (p *prepared) Targets() []string { return []string{p.abs} }
+
 // Call creates the file.
 //
 // The context is honoured: a cancelled run stops paying for the write.

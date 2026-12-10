@@ -53,6 +53,8 @@ func (m *model) command(line string) tea.Cmd {
 		return m.commandIntent("run.cancel", nil)
 	case commands.BG:
 		return m.commandIntent("run.background", nil)
+	case commands.CD:
+		return m.cd(arg)
 	}
 	return nil
 }
@@ -247,4 +249,57 @@ func (m *model) modelEntries() []protocol.PaletteEntry {
 		entries = append(entries, protocol.PaletteEntry{ID: name, Title: label, Intent: "model.select", Args: args})
 	}
 	return entries
+}
+
+// focusMsg is a session/focus answer, for the model's own update loop.
+type focusMsg struct {
+	result protocol.FocusResult
+	err    error
+}
+
+// cd shows where the session is working, or points it at a directory.
+//
+// The bare command lists the repository roots the session has written to
+// and marks the one it is working in; a directory pins the focus there,
+// and "-" clears the pin so the derivation follows the session's own
+// calls again.
+func (m *model) cd(arg string) tea.Cmd {
+	conn, session := m.conn, m.sessionID
+	params := protocol.FocusParams{SessionID: session}
+	switch arg {
+	case "":
+		// The bare command only reads: it changes nothing the session
+		// publishes, so a person looking is never a move.
+	case "-":
+		params.Clear = true
+	default:
+		params.Dir = arg
+	}
+	return func() tea.Msg {
+		var result protocol.FocusResult
+		err := conn.Call(protocol.MethodSessionFocus, params, &result)
+		return focusMsg{result: result, err: err}
+	}
+}
+
+// showFocus writes the focus answer: the roots the session has worked
+// in, and which one the footer draws.
+func (m *model) showFocus(result protocol.FocusResult) {
+	current := ""
+	if result.Focus != nil {
+		current = result.Focus.Root
+	}
+	if len(result.Roots) == 0 {
+		m.transcript.notice("no work outside %s yet — /cd <dir> points the footer elsewhere", m.state.Session.WorkingDir)
+		m.refreshViewport()
+		return
+	}
+	for _, root := range result.Roots {
+		mark := "  "
+		if root == current {
+			mark = "← "
+		}
+		m.transcript.notice("%s%s", mark, root)
+	}
+	m.refreshViewport()
 }
