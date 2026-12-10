@@ -1556,8 +1556,8 @@ profiles:
 | `model_family` | bool | Off unless set to `true`. Enables the `family` prompt section keyed by the chat model's `prompt_variant` (ships `gpt-5.6`, `gpt-6`, and `gpt-6.2`). An unknown or unset variant leaves the prompt unchanged. |
 | `feeds` | list of strings | Feed manifest names this profile declares it needs as model feeds; adds to the base's feeds (deduplicated). This is a presence assertion over model feeds, not a filter: `feeds.paths` still controls which feeds load, and every loaded feed runs. A declared feed with no loaded model feed is skipped with a warning rather than failing the session; a loaded state/view feed does not answer it. |
 | `feeds_defaults` | bool | Overrides `feeds.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
-| `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, while the profile's own `skills.paths` still load. Omitting it keeps the top-level setting. |
-| `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
+| `skills_defaults` | bool | Overrides the settings' own skills catalog (`skills.default` / `skills.user_path`) for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. Omitting it keeps the top-level setting. |
+| `user_prompt` | bool | Overrides the operator's instructions (`session.user_prompt` / `session.user_prompt_file`) for sessions under this profile: `false` drops the prompt's `user` section, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` still wins. Omitting it keeps the top-level setting. |
 | `cli_registry_defaults` | bool | Overrides `cli_registry.defaults` for sessions under this profile. Omitting it keeps the top-level setting. |
 | `cli_registry_commands` | list of argv lists | Commands whose stdout is this profile's registry manifests. Omitting it inherits the base chain's list, then `cli_registry.commands`. An explicit `[]` runs none; a list replaces the inherited one whole. |
 | `feeds_commands` | list of argv lists | Commands whose stdout is this profile's feed manifests, inherited and replaced like `cli_registry_commands`. |
@@ -1717,7 +1717,7 @@ session:
 - `session.user_prompt: true` reads `AGENTS.md` from poo's platform config directory. If that default file does not exist, it is silently skipped.
 - `session.user_prompt_file` (or `--user-prompt-file`) names an explicit file (supports `~/`) and enables user instructions without setting `session.user_prompt: true`. Because an explicit path is a promise, a missing file fails the build.
 - Precedence: `--user-prompt-file` > `session.user_prompt_file` > `session.user_prompt`.
-- A profile's `user_prompt: false` drops the section for sessions under it, unless the invocation named `--user-prompt-file`.
+- A profile's `user_prompt: false` drops the section for sessions under it, unless the invocation named `--user-prompt-file`. A `user` section set through `system_prompt.sections` is not affected, and a settings file that names a missing `user_prompt_file` still fails at load, before any profile's word applies.
 
 ## Inspecting the rendered prompt
 
@@ -5974,8 +5974,8 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `profiles.<name>.base` | `string` | Required | Name of the linked or defined profile this profile inherits from. |
-| `profiles.<name>.skills_defaults` | `bool` | Inherits `skills.defaults` | Overrides whether the settings' own skills catalog (`skills.default` and `skills.user_path`) loads for sessions under this profile. The profile's `skills.paths` load whatever the word says. |
-| `profiles.<name>.user_prompt` | `bool` | Inherits `session.user_prompt` | Overrides whether the operator's instructions (`session.user_prompt_file` / `session.user_prompt`) fill the prompt's `user` section for sessions under this profile. An explicit `--user-prompt-file` on the invocation still wins over the profile's word. |
+| `profiles.<name>.skills_defaults` | `bool` | Inherits `skills.defaults` | Overrides whether the settings' own skills catalog (`skills.default` and `skills.user_path`) loads for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. |
+| `profiles.<name>.user_prompt` | `bool` | Inherits `session.user_prompt` | Overrides whether the operator's instructions (`session.user_prompt_file` / `session.user_prompt`) fill the prompt's `user` section for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` on the invocation still wins over the profile's word. A `user` section set through `system_prompt.sections` is not affected. |
 | `profiles.<name>.mcp_defaults` | `bool` | Inherits `mcp.defaults` | Overrides whether poo's default `mcp` directory loads for sessions under this profile. |
 | `profiles.<name>.mcp_servers` | `string[]` | Inherits base | MCP server names to start. Appends to the base profile's list (deduplicated, preserving first appearance). Missing servers warn and are skipped. |
 | `profiles.<name>.feeds` | `string[]` | Inherits base | Feed manifest names this profile requires. Appends to the base profile's list (deduplicated). Unloaded feeds warn and are skipped. |
@@ -6674,7 +6674,7 @@ When `POO_BUILTIN_MODELS` is set, poo always reads and validates that file even 
 | **Default XDG directory** | `$XDG_CONFIG_HOME/poo/feeds/` | `$XDG_CONFIG_HOME/poo/cli-registry/` | `$XDG_CONFIG_HOME/poo/mcp/` | `$XDG_CONFIG_HOME/poo/lsp/` |
 | **Settings keys** | `feeds.paths`, `feeds.commands`, `feeds.defaults` | `cli_registry.paths`, `cli_registry.commands`, `cli_registry.defaults` | `mcp.paths`, `mcp.defaults` | `lsp.paths`, `lsp.defaults` |
 | **Profile override** | `profiles.<name>.feeds_commands`, `profiles.<name>.feeds_defaults` | `profiles.<name>.cli_registry_commands`, `profiles.<name>.cli_registry_defaults` | `profiles.<name>.mcp_defaults`, `profiles.<name>.mcp_servers` | `profiles.<name>.lsp_servers` |
-| **Skills catalog** | `profiles.<name>.skills_defaults` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; its own `skills.paths` still load | | | |
+| **Skills catalog** | `profiles.<name>.skills_defaults: false` turns the settings' own skills catalog (`skills.default` / `skills.user_path`) off for the profile; the settings' global `skills.paths` still load | | | |
 | **Env var** | `POO_FEEDS_PATH` | `POO_CLI_REGISTRY_PATH` | `POO_MCP_PATH` | `POO_LSP_PATH` |
 | **CLI flag (repeatable)** | `--feeds-path` | `--cli-registry-path` | `--mcp-path` | `--lsp-path` |
 | **Activation** | Feeds start at once; `optional` via `subscribe_feed` | Offered on profiles with a side-effecting tool (filtered by `availability`) | Started when named in `profiles.<name>.mcp_servers` | Started on the first `codegraph` call |

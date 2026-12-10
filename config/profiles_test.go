@@ -691,21 +691,19 @@ func TestNoVariantFamilyWarningRequiresDebug(t *testing.T) {
 }
 
 // TestProfileDropsTheSkillsCatalog covers skills_defaults: false — the
-// settings' own skills catalog (the default directory and the person's
-// user_path) does not load for a session under the profile, the
-// profile's own skills.paths still do, and a profile that names no
-// paths renders no skills section at all.
+// settings' own skills catalog (the person's user_path directory and
+// the default one) does not load for a session under the profile, the
+// settings' global skills.paths still do, and an omitted key inherits
+// the base chain's word.
 func TestProfileDropsTheSkillsCatalog(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	writeSkillFile(t, filepath.Join(home, ".agents", "skills", "review"), "Reviews a diff.\n")
-	profileDir := t.TempDir()
-	writeSkillFile(t, filepath.Join(profileDir, "team"), "The team's own guidance.\n")
-	off := false
+	catalogDir := t.TempDir()
+	writeSkillFile(t, filepath.Join(catalogDir, "review"), "Reviews a diff.\n")
+	pathsDir := t.TempDir()
+	writeSkillFile(t, filepath.Join(pathsDir, "team"), "The team's own guidance.\n")
 
 	settings, err := config.Parse([]byte(theModelSettings+`
 skills:
-  default: true
+  user_path: `+catalogDir+`
 profiles:
   bare:
     base: code
@@ -714,6 +712,8 @@ profiles:
     base: code
     skills_defaults: false
     prompt_append: Team session.
+  scion:
+    base: bare
 `), config.FormatYAML)
 	if err != nil {
 		t.Fatal(err)
@@ -722,14 +722,14 @@ profiles:
 	settings.Profile = "code"
 	base := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
 	if base.Skills == nil || base.Skills.Len() != 1 {
-		t.Fatalf("the base session offers %v skills, want the home directory's", base.Skills)
+		t.Fatalf("the base session offers %v skills, want the user_path's", base.Skills)
 	}
 	if names := poo.PromptBuilder(base.Options).Names(); !slices.Contains(names, skill.SectionName) {
 		t.Errorf("the base prompt holds no %q section: %v", skill.SectionName, names)
 	}
 
-	// A profile that names no paths: the catalog is gone, and with it
-	// the section.
+	// A profile that leaves every skills directory off: the catalog is
+	// gone, and with it the section.
 	settings.Profile = "bare"
 	bare := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
 	if bare.Skills != nil {
@@ -739,33 +739,37 @@ profiles:
 		t.Errorf("the bare prompt still holds a %q section: %v", skill.SectionName, names)
 	}
 
-	// A profile whose own paths load: the paths' skills ride in, and
-	// the settings' catalog's do not.
-	settings.Profiles["team"] = config.ProfileSettings{
-		Base:           "code",
-		SkillsDefaults: &off,
-		PromptAppend:   "Team session.",
+	// A child that names no key inherits the base chain's word.
+	settings.Profile = "scion"
+	scion := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if scion.Skills != nil {
+		t.Errorf("the scion session offers %v skills, want none (inherited skills_defaults: false)", scion.Skills)
 	}
-	settings.Skills.Paths = []string{profileDir}
+
+	// The settings' global skills.paths still load under a suppressing
+	// profile: the word covers the catalog's sources only.
+	settings.Profile = "team"
+	settings.Skills.Paths = []string{pathsDir}
 	team := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
 	if team.Skills == nil || team.Skills.Len() != 1 {
-		t.Fatalf("the team session offers %v skills, want only the profile's own path", team.Skills)
+		t.Fatalf("the team session offers %v skills, want only skills.paths'", team.Skills)
 	}
 	if got := team.Skills.Skills(); got[0].Name != "team" {
-		t.Errorf("the skill is %q, want the profile's team", got[0].Name)
+		t.Errorf("the skill is %q, want the paths' team", got[0].Name)
 	}
 	render := poo.PromptBuilder(team.Options).Render()
 	if strings.Contains(render, "Reviews a diff.") {
 		t.Errorf("the team prompt carries the settings' catalog: %q", render)
 	}
 	if !strings.Contains(render, "The team's own guidance.") {
-		t.Errorf("the team prompt holds none of the profile's skills: %q", render)
+		t.Errorf("the team prompt holds none of the skills.paths': %q", render)
 	}
 }
 
 // TestProfileInheritsSkillsDefaults covers the inheritance: a profile
-// inherits its base chain's skills_defaults word, and a child that names
-// its own word wins over the base's.
+// inherits its base chain's skills_defaults word, and an explicit true
+// on a grandchild restores the catalog the parent suppressed. The word
+// never force-enables what the settings turned off.
 func TestProfileInheritsSkillsDefaults(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -778,8 +782,10 @@ profiles:
   quiet:
     base: code
     skills_defaults: false
-  loud:
+  middle:
     base: quiet
+  loud:
+    base: middle
     skills_defaults: true
 `), config.FormatYAML)
 	if err != nil {
@@ -789,7 +795,13 @@ profiles:
 	settings.Profile = "quiet"
 	quiet := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
 	if quiet.Skills != nil {
-		t.Errorf("quiet offers %v skills, want none (inherited skills_defaults: false)", quiet.Skills)
+		t.Errorf("quiet offers %v skills, want none (own skills_defaults: false)", quiet.Skills)
+	}
+
+	settings.Profile = "middle"
+	middle := buildIn(t, settings, config.Overrides{}, t.TempDir(), theExecutors())
+	if middle.Skills != nil {
+		t.Errorf("middle offers %v skills, want none (inherited skills_defaults: false)", middle.Skills)
 	}
 
 	settings.Profile = "loud"
@@ -800,19 +812,23 @@ profiles:
 }
 
 // TestProfileDropsTheUserSection covers user_prompt: false — the
-// operator's instructions do not fill the prompt's user section for a
-// session under the profile, and an explicit --user-prompt-file on the
-// invocation still wins over the profile's word.
+// settings' own instructions do not fill the prompt's user section for
+// a session under the profile, and an explicit --user-prompt-file on
+// the invocation still wins over the profile's word.
 func TestProfileDropsTheUserSection(t *testing.T) {
 	dir := t.TempDir()
-	userFile := filepath.Join(dir, "instructions.md")
-	if err := os.WriteFile(userFile, []byte("answer in British English"), 0o644); err != nil {
+	settingsFile := filepath.Join(dir, "settings-instructions.md")
+	flagFile := filepath.Join(dir, "flag-instructions.md")
+	if err := os.WriteFile(settingsFile, []byte("answer in British English"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(flagFile, []byte("answer with sail metaphors"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
 	settings, err := config.Parse([]byte(theModelSettings+`
 session:
-  user_prompt_file: `+userFile+`
+  user_prompt_file: `+settingsFile+`
 profiles:
   bare:
     base: code
@@ -836,8 +852,12 @@ profiles:
 
 	// The flag is the invocation's own word: it sits above the
 	// profile's, the way it sits above the settings'.
-	flagged := buildIn(t, settings, config.Overrides{UserPromptFile: userFile}, t.TempDir(), theExecutors())
-	if text := poo.PromptBuilder(flagged.Options).Render(); !strings.Contains(text, "answer in British English") {
-		t.Errorf("the flagged prompt lost the user instructions: %q", text)
+	flagged := buildIn(t, settings, config.Overrides{UserPromptFile: flagFile}, t.TempDir(), theExecutors())
+	flagText := poo.PromptBuilder(flagged.Options).Render()
+	if !strings.Contains(flagText, "answer with sail metaphors") {
+		t.Errorf("the flagged prompt lost the flag's instructions: %q", flagText)
+	}
+	if strings.Contains(flagText, "answer in British English") {
+		t.Errorf("the flagged prompt carries the settings' instructions: %q", flagText)
 	}
 }

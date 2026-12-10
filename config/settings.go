@@ -363,7 +363,9 @@ type ProfileSettings struct {
 	// profile's word wins over the settings' session.user_prompt and
 	// session.user_prompt_file; a key the profile does not name leaves
 	// the settings' word standing. An explicit --user-prompt-file on
-	// the invocation still wins over the profile's word.
+	// the invocation still wins over the profile's word, and a user
+	// section set through system_prompt.sections is not the word's to
+	// drop.
 	UserPrompt *bool `json:"user_prompt,omitempty"`
 	// MCPServers are the MCP servers the profile's sessions start, by
 	// server name. They add to the base's selection, kept once each, in
