@@ -64,10 +64,6 @@ type focusTracker struct {
 	// still holds, so an answer in flight across a person's pin is dropped
 	// rather than taking the focus back.
 	generation int
-	// cache maps a directory the walk has already resolved to the root it
-	// found, so a session that edits the same tree all day walks it once.
-	// A directory that resolves to no root is cached as the empty string.
-	cache map[string]string
 	// asking reports that a decision model is answering about the roots it
 	// was given. One call is in flight at a time: a tie that is already
 	// being judged does not start a second request.
@@ -138,7 +134,6 @@ func newFocusTracker() *focusTracker {
 	return &focusTracker{
 		touches: map[string]int{},
 		roots:   map[string]bool{},
-		cache:   map[string]string{},
 	}
 }
 
@@ -382,61 +377,25 @@ func (t *focusTracker) ownRoot(dir string) string {
 	return t.rootOf(dir)
 }
 
-// rootOf resolves a path to the repository root that holds it, through
-// the cache. The walk is the tracker's own, so it must not run under the
-// lock the cache is guarded by.
+// rootOf resolves a path to the repository root that holds it.
+//
+// There is no cache. A cached answer has to be checked against every
+// directory between the path and the root it named, or a repository created
+// there later is invisible — and that check is the walk. Walking once is
+// both simpler and no more expensive.
 func (t *focusTracker) rootOf(path string) string {
-	// The cache key is where the walk starts, not where the caller's path
-	// happens to sit. Keying a file by its parent and a directory by the
-	// directory itself would answer a file under a checkout from the
-	// checkout's own resolution, and a worktree would answer for its parent.
-	dir := existingAncestor(path)
-	if dir == "" {
+	root, linked := repositoryRootOf(path)
+	if root == "" {
 		return ""
 	}
+	// The walk is also where a root's kind is learned: a .git file is a
+	// linked worktree, and the footer draws that. Kept here because it is
+	// read once per root and every caller of rootOf wants the row's kind
+	// with it.
 	t.mu.Lock()
-	cached, ok := t.cache[dir]
-	t.mu.Unlock()
-	// A cached answer is only good while nothing has been created between
-	// the directory and the root it named. A `git init`, or a worktree added
-	// at a path a call had already written to, makes a nearer root that the
-	// old answer would hide. Checking the directories on the way up is a
-	// stat each, which is what the walk would cost anyway.
-	if ok && cacheStillHolds(dir, cached) {
-		return cached
-	}
-	root, linked := repositoryRootOf(dir)
-	t.mu.Lock()
-	t.cache[dir] = root
-	if root != "" {
-		t.roots[root] = linked
-	}
+	t.roots[root] = linked
 	t.mu.Unlock()
 	return root
-}
-
-// cacheStillHolds reports whether a cached root is still the nearest one for
-// dir: no directory between dir and the root has become a repository since.
-//
-// A cached root of the empty string never holds: the directory itself may
-// have become a repository, so the walk is taken again.
-func cacheStillHolds(dir, root string) bool {
-	if root == "" {
-		return false
-	}
-	current := dir
-	for current != "" && current != root {
-		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil {
-			// A nearer repository exists, and the cached answer is stale.
-			return false
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		current = parent
-	}
-	return true
 }
 
 // repositoryRootOf returns the nearest directory at or above path that

@@ -83,7 +83,7 @@ func newLive(ctx context.Context, conn *client.Conn, session string, dir string,
 	// draw its opening directory's branch until the focus next moved.
 	gitCtx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	l.applyGit(gitCtx, l.repoDirLocked())
+	l.applyGit(gitCtx, l.readRequestLocked())
 	return l, nil
 }
 
@@ -101,19 +101,48 @@ func execGit(ctx context.Context, dir string, argv []string) ([]byte, error) {
 	return cmd.Output()
 }
 
-// applyGit reads the repository at dir into the state through the shared
-// git reader. A directory that is not a repository leaves the state's
-// git nil, which the footer renders as no branch. It runs before newLive
-// returns, while the live is still unshared — no other goroutine can
-// reach the state yet, so it writes without taking the lock its
-// siblings hold.
-func (l *live) applyGit(ctx context.Context, dir string) {
-	if dir == "" {
+// repoRead is one repository read as it was chosen: the directory, and
+// whether it is a root the session chose rather than the one it was opened
+// in.
+//
+// The two are captured together and carried together. Sampling the focus
+// again in the goroutine can pair a path with the other reader: a focus
+// cleared between the choice and the read would read the old focus root's
+// worktree with the full read, which runs that repository's content filters.
+type repoRead struct {
+	dir string
+	// metadata says read the root for its metadata only.
+	metadata bool
+}
+
+// readRequestLocked is the read the state calls for. The caller holds l.mu.
+func (l *live) readRequestLocked() repoRead {
+	if focus := l.state.Focus; focus != nil && focus.Root != "" {
+		return repoRead{dir: focus.Root, metadata: true}
+	}
+	return repoRead{dir: l.state.Session.WorkingDir}
+}
+
+// applyGit reads a repository into the state through the shared git reader.
+// A directory that is not a repository leaves the state's git nil, which the
+// footer renders as no branch. It runs before newLive returns, while the live
+// is still unshared — no other goroutine can reach the state yet, so it
+// writes without taking the lock its siblings hold.
+func (l *live) applyGit(ctx context.Context, req repoRead) {
+	if req.dir == "" {
 		return
 	}
-	if git := gitstatus.Read(ctx, execGit, dir); git != nil {
+	if git := readRepo(ctx, req); git != nil {
 		l.state.ApplyGit(*git)
 	}
+}
+
+// readRepo runs one captured read.
+func readRepo(ctx context.Context, req repoRead) *client.Git {
+	if req.metadata {
+		return gitstatus.ReadMetadata(ctx, execGit, req.dir)
+	}
+	return gitstatus.Read(ctx, execGit, req.dir)
 }
 
 // apply folds a pulled snapshot into the state, keeping the facts the
@@ -166,12 +195,15 @@ func (l *live) refreshGit() {
 	// busy and setting gitAgain separately lets a finished read clear the
 	// flag between them: the wake is lost and the new root is never read.
 	l.mu.Lock()
-	dir := l.repoDirLocked()
-	if l.onChange == nil || dir == "" {
+	req := l.readRequestLocked()
+	if l.onChange == nil || req.dir == "" {
 		l.mu.Unlock()
 		return
 	}
 	if l.gitReading {
+		// The request is remembered too: a focus that moves while a read
+		// runs must be read the way the new state calls for, not the way the
+		// one already in flight did.
 		l.gitAgain = true
 		l.mu.Unlock()
 		return
@@ -181,7 +213,7 @@ func (l *live) refreshGit() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), gitTimeout)
 		defer cancel()
-		l.applyGitRead(ctx, dir)
+		l.applyGitRead(ctx, req)
 		l.onChange()
 		l.mu.Lock()
 		l.gitReading = false
@@ -194,43 +226,17 @@ func (l *live) refreshGit() {
 	}()
 }
 
-// repoDirLocked is the directory the repository is read from: the focus
-// root when the session works in another repository, and its own working
-// directory otherwise. The caller holds l.mu.
-func (l *live) repoDirLocked() string {
-	if focus := l.state.Focus; focus != nil && focus.Root != "" {
-		return focus.Root
-	}
-	return l.state.Session.WorkingDir
-}
-
-// readRepo reads dir for the row.
-//
-// A root the session chose is read for its metadata only: `status` runs a
-// content filter the repository names, and a focus root is a repository the
-// repl did not necessarily open in. The session's own directory is read the
-// full way, so its worktree counts stay on the row.
-func (l *live) readRepo(ctx context.Context, dir string) *client.Git {
-	l.mu.Lock()
-	focus := l.state.Focus != nil && l.state.Focus.Root != ""
-	l.mu.Unlock()
-	if focus {
-		return gitstatus.ReadMetadata(ctx, execGit, dir)
-	}
-	return gitstatus.Read(ctx, execGit, dir)
-}
-
 // applyGitRead reads dir and folds the result in, clearing a repository
 // the read could not name.
 //
 // The read runs outside the lock: a git that hangs for its bound is not a
 // footer that hangs with it. A focus that moved while the read ran is not
 // overwritten with the read of the root it left.
-func (l *live) applyGitRead(ctx context.Context, dir string) {
-	git := l.readRepo(ctx, dir)
+func (l *live) applyGitRead(ctx context.Context, req repoRead) {
+	git := readRepo(ctx, req)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.repoDirLocked() != dir {
+	if l.readRequestLocked() != req {
 		return
 	}
 	if git != nil {

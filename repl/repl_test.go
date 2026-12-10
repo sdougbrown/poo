@@ -351,7 +351,7 @@ func TestTheGitReadFoldsTheRealRepository(t *testing.T) {
 	}
 	git("init", "-b", "main")
 	l := &live{}
-	l.applyGit(context.Background(), dir)
+	l.applyGit(context.Background(), repoRead{dir: dir})
 	if l.state.Git == nil || l.state.Git.Branch != "main" {
 		t.Errorf("an unborn repository read as %+v, want the main branch", l.state.Git)
 	}
@@ -362,7 +362,7 @@ func TestTheGitReadFoldsTheRealRepository(t *testing.T) {
 		t.Fatalf("git rev-parse: %v", err)
 	}
 	l2 := &live{}
-	l2.applyGit(context.Background(), dir)
+	l2.applyGit(context.Background(), repoRead{dir: dir})
 	if l2.state.Git == nil || l2.state.Git.Branch != strings.TrimSpace(string(want)) {
 		t.Errorf("a detached head read as %+v, want the commit's short hash %q", l2.state.Git, strings.TrimSpace(string(want)))
 	}
@@ -1778,5 +1778,33 @@ func TestTheReplHandshakeDeclaresLiveState(t *testing.T) {
 	}
 	if !pulled {
 		t.Error("the repl never pulled a live state")
+	}
+}
+
+// TestAReadCarriesTheChoiceItWasChosenWith covers the captured request: a
+// focus cleared between choosing the read and running it must not pair the
+// former focus root's path with the full status read, which runs that
+// repository's content filters. The request is taken as one value and the
+// stale check compares the same value.
+func TestAReadCarriesTheChoiceItWasChosenWith(t *testing.T) {
+	own := t.TempDir()
+	focused := t.TempDir()
+	l := &live{}
+	l.state.Session.WorkingDir = own
+	l.state.Focus = &protocol.LiveFocus{Root: focused, Linked: true}
+
+	req := l.readRequestLocked()
+	if req.dir != focused || !req.metadata {
+		t.Fatalf("the focus's read is %+v, want the focus root read for its metadata", req)
+	}
+
+	// The focus clears before the read runs. The captured request is still the
+	// one the read makes, and the stale check no longer matches it.
+	l.state.Focus = nil
+	if got := l.readRequestLocked(); got != (repoRead{dir: own}) {
+		t.Errorf("with the focus cleared the read is %+v, want the session's own directory", got)
+	}
+	if l.readRequestLocked() == req {
+		t.Error("a cleared focus still matches the request the read was chosen with")
 	}
 }

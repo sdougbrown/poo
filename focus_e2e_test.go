@@ -153,12 +153,17 @@ func TestTheDecisionModelPinsTheFocusOnAContest(t *testing.T) {
 	s := newTestSession(t, opts)
 	runSession(t, s, "work in both")
 
-	if !model.asked() {
-		t.Fatal("the tie was never put to the decision model")
-	}
-	// The answer arrives off the call's path, so the row is read until the
-	// answer lands rather than at the instant the run settles.
+	// Both the question and its answer are off the call's path: the request
+	// runs on the session's job context, so the run can settle before either
+	// has happened. The assertions wait for them rather than reading at the
+	// instant the run settles.
 	deadline := time.Now().Add(5 * time.Second)
+	for !model.asked() {
+		if time.Now().After(deadline) {
+			t.Fatal("the tie was never put to the decision model")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	for {
 		state := s.LiveState()
 		if state.Focus != nil && state.Focus.Root == model.choice {
