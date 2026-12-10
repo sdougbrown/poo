@@ -680,6 +680,15 @@ func (p *Policy) ask(ctx poo.HookContext, info poo.ToolCallInfo, reason poo.AskR
 		})
 	}
 	if resolution.decision == DecisionAllow {
+		// A loop an asker allowed starts over, exactly as one the
+		// policy allowed does: the model has been told the loop is
+		// fine, so the next call of the same shape is counted from
+		// one. Without this the asker is asked again at four, five,
+		// six, and every yes is a fresh interruption for a loop that
+		// was already forgiven.
+		if reason == poo.AskReasonDoomLoop {
+			p.reset(ctx, info)
+		}
 		return poo.Allow(), nil
 	}
 	// A refused ask about a loop is the loop's refusal, whatever refused
