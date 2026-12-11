@@ -64,6 +64,28 @@ func TestAFeedManifestReachesTheRuntime(t *testing.T) {
 	}
 }
 
+// TestAViewFeedInASettingsPathLoads covers the provenance rule: a manifest
+// path the settings name is the operator's own choice, so a view-targeted
+// feed there loads the way one from the user feeds directory does.
+func TestAViewFeedInASettingsPathLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "feeds.json")
+	body := `{"version": 1, "feeds": {"peek": {"command": ["true"], "kind": "state", "target": "view"}}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatalf("writing the manifest: %v", err)
+	}
+	settings, err := config.Parse([]byte(theFeedsSettings(path)), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	if runtime.Feeds == nil || !runtime.Feeds.Has("peek") {
+		t.Fatalf("the build loaded %v, want the settings path's view feed", runtime.Feeds)
+	}
+	if strings.Contains(runtime.Warning, "targets the view") {
+		t.Errorf("the build warns %q about a view feed in a settings path", runtime.Warning)
+	}
+}
+
 // TestAFeedPathRelativeToTheWorkingDirectory covers the path: a relative
 // `feeds.paths` entry is resolved against the directory the session
 // works in, not the directory the process was started in.

@@ -601,7 +601,7 @@ func mixedFeedFile(t *testing.T, dir, prefix string) string {
 	t.Helper()
 	return writeFeedFile(t, dir, prefix+".json", map[string]any{
 		prefix + "-view": map[string]any{
-			"description": "A view feed that must not load from here.",
+			"description": "A view feed in the same file.",
 			"command":     []string{"/bin/sh", "-c", `printf '{"data":{"ok":true}}\n'`},
 			"kind":        "state",
 			"target":      "view",
@@ -685,11 +685,11 @@ func waitForFeedRowToStayRunning(t *testing.T, sess *core.Session, id string) {
 	}
 }
 
-// TestTheTrustBoundaryHoldsThroughTheConfigLayer verifies that the settings'
-// feeds.paths and POO_FEEDS_PATH are untrusted sources for view feeds: a
-// negotiated opening runs no view feed from either file, the model feeds in
-// the same files still load, and the build's warning names each skipped file.
-func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
+// TestTheSettingsPathsAreTrustedThroughTheConfigLayer verifies that the
+// settings' feeds.paths and POO_FEEDS_PATH are trusted sources for view feeds:
+// a negotiated opening runs the view feeds from both files, the model feeds in
+// the same files load, and the build warns about neither.
+func TestTheSettingsPathsAreTrustedThroughTheConfigLayer(t *testing.T) {
 	pootest.IsolateUserConfigDirT(t, t.TempDir())
 	settingsFile := mixedFeedFile(t, t.TempDir(), "from-settings")
 	envFile := mixedFeedFile(t, t.TempDir(), "from-env")
@@ -711,8 +711,8 @@ func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
 	}
 	warning := srv.Warning()
 	for _, path := range []string{settingsFile, envFile} {
-		if !strings.Contains(warning, path) {
-			t.Errorf("the build warning %q does not name the skipped file %q", warning, path)
+		if strings.Contains(warning, path) {
+			t.Errorf("the build warning %q names a trusted file %q", warning, path)
 		}
 	}
 
@@ -727,9 +727,7 @@ func TestTheTrustBoundaryHoldsThroughTheConfigLayer(t *testing.T) {
 	}()
 	feeds := sess.LiveState().Feeds
 	for _, name := range []string{"from-settings-view", "from-env-view"} {
-		if row, exists := feeds[string(core.FeedOrigin(name))]; exists {
-			t.Errorf("view feed %q ran from an untrusted file: %+v", name, row)
-		}
+		waitForViewRow(t, sess, string(core.FeedOrigin(name)))
 	}
 	for _, name := range []string{"from-settings-model", "from-env-model"} {
 		if _, exists := feeds[string(core.FeedOrigin(name))]; !exists {
