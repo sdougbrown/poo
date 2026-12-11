@@ -249,8 +249,7 @@ func TestAViewFeedInATrustedPathLoads(t *testing.T) {
 		t.Errorf("warnings = %v, want 1 warning naming other-view", warnings)
 	}
 
-	// An empty trusted set trusts nothing: the empty root is not the working
-	// directory.
+	// With no trusted roots nothing is trusted.
 	set, warnings, err = feed.LoadFrom(nil, trustedDir)
 	if err != nil {
 		t.Fatalf("feed.LoadFrom with no trusted roots failed: %v", err)
