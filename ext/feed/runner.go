@@ -59,15 +59,11 @@ type RunWithData func(ctx context.Context, dir string, session func(scope, name 
 // alone, and the session reads the bytes when the input is accepted, so
 // an image that does not read fails the attempt the way a refused
 // input does.
-type Image struct {
-	// Path is the image's file. A relative path answers to the
-	// directory the feed's command runs in.
-	Path string `json:"path"`
-	// MediaType is the image's media type, as the feed declares it.
-	// It is empty when the feed names none, and the session's own
-	// read must agree with it when it is not.
-	MediaType string `json:"media,omitempty"`
-}
+//
+// The shape is the record's own — one image struct for the producer, the
+// filter and the session — and the alias keeps the package's name for the
+// consumers that write `*feed.Image`.
+type Image = feedrecord.Image
 
 // StateRun is one attempt of a state feed's process.
 type StateRun func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(data json.RawMessage) error, log *slog.Logger) error
@@ -317,23 +313,10 @@ func (r *lineReader) accept(line string) error {
 	if err != nil {
 		return r.fail(fmt.Errorf("a feed message %w", err))
 	}
-	if err := r.emit(msg.From, msg.Text, imageOf(msg.Image), data); err != nil {
+	if err := r.emit(msg.From, msg.Text, msg.Image, data); err != nil {
 		return r.fail(err)
 	}
 	return nil
-}
-
-// imageOf returns the feed package's image for the record's, and nil for a
-// record that names none.
-//
-// The record's own shape is the shared one, and the emitter's is the
-// package's public one: the two carry the same fields, and this is the one
-// place they meet.
-func imageOf(image *feedrecord.Image) *Image {
-	if image == nil {
-		return nil
-	}
-	return &Image{Path: image.Path, MediaType: image.MediaType}
 }
 
 // acceptState decodes one state feed line {"data": <JSON>} and delivers the
