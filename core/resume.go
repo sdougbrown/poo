@@ -161,6 +161,11 @@ type PendingSubscription struct {
 	Scope string `json:"scope,omitempty"`
 	// Prompt is the prompt the instance was started with, when it has one.
 	Prompt string `json:"prompt,omitempty"`
+	// MinNoProbability is the drop threshold the prompt named.
+	MinNoProbability float64 `json:"min_no_probability,omitempty"`
+	// Data names the top-level data keys the prompt's question is asked
+	// with.
+	Data []string `json:"data,omitempty"`
 	// Once reports that the instance stops after its first input.
 	Once bool `json:"once,omitempty"`
 	// UntilJob is the job whose end stops the instance. An instance that

@@ -585,6 +585,8 @@ repeat.
 | `instance` | string | The instance's identifier. |
 | `scope` | string | The instance's scope. |
 | `prompt` | string | The prompt the instance was started with. Absent when the instance was started without one. |
+| `min_no_probability` | number | The drop threshold the prompt named. Absent when it named none, and the manifest's or the default applies. |
+| `data` | array of string | The top-level keys of a record's data object the question is asked with. Absent when the prompt named none. |
 | `once` | boolean | `true` when the instance stops after its first input. Absent when the instance keeps running. |
 | `until_job` | string | The job whose end stops the instance. Absent when nothing but a stop ends it. |
 

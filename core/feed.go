@@ -1792,9 +1792,13 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 		// instance waits on, so one instance never starts two supervisors.
 		starting := make(chan struct{})
 		f.starting = starting
-		promptQuestion := f.filterPrompt.Question
+		// The applied prompt is what the record holds: a call's change
+		// replaces it whole, so the persisted question, threshold and data
+		// keys are the ones the instance screens with, and a durable
+		// session restores all three.
+		appliedPrompt := f.filterPrompt
 		if change != nil {
-			promptQuestion = change.Question
+			appliedPrompt = *change
 		}
 		instanceLabel := f.instance
 		fresh := !known
@@ -1814,7 +1818,7 @@ func (s *Session) subscribeFeed(sub feedSubscription) (string, bool, error) {
 			// instance to take on again and the question it screens its records
 			// with. An instance the log cannot name runs no supervisor and
 			// stays out of the session's state.
-			if err := s.writeFeedSubscribed(f, feedInstanceScope(values), promptQuestion); err != nil {
+			if err := s.writeFeedSubscribed(f, feedInstanceScope(values), appliedPrompt); err != nil {
 				s.mu.Lock()
 				f.starting = nil
 				if fresh {
@@ -1988,7 +1992,7 @@ func (s *Session) restoreSubscriptions(ctx context.Context, subs []PendingSubscr
 			f.ending = false
 		}
 		if sub.Prompt != "" {
-			f.filterPrompt = FeedFilterPrompt{Question: sub.Prompt}
+			f.filterPrompt = FeedFilterPrompt{Question: sub.Prompt, MinNoProbability: sub.MinNoProbability, Data: slices.Clone(sub.Data)}
 		}
 		f.startedAt = time.Now()
 		f.status = feedRunning
@@ -2027,20 +2031,22 @@ func parseFeedInstanceScope(scope string) (map[string]string, error) {
 // The write goes through the session's claimed-write gate. A record the
 // store refuses is returned to the caller, because an instance the log
 // cannot name is one a durable session would not take on again.
-func (s *Session) writeFeedSubscribed(f *feedState, scope, prompt string) error {
+func (s *Session) writeFeedSubscribed(f *feedState, scope string, prompt FeedFilterPrompt) error {
 	gate, ok := s.beginWrite("feed.subscribed")
 	if !ok {
 		// The close has fenced the session: the record is abandoned.
 		return ErrSessionClosed
 	}
 	rec := &FeedSubscribedRecord{
-		RecordMeta: NewRecordMetaFrom("feed.subscribed", f.origin),
-		Feed:       f.name,
-		Instance:   f.instance,
-		Scope:      scope,
-		Prompt:     prompt,
-		Once:       f.end.once,
-		UntilJob:   f.end.untilJob,
+		RecordMeta:       NewRecordMetaFrom("feed.subscribed", f.origin),
+		Feed:             f.name,
+		Instance:         f.instance,
+		Scope:            scope,
+		Prompt:           prompt.Question,
+		MinNoProbability: prompt.MinNoProbability,
+		Data:             slices.Clone(prompt.Data),
+		Once:             f.end.once,
+		UntilJob:         f.end.untilJob,
 	}
 	return s.writeClaimed(context.Background(), rec, gate)
 }

@@ -2056,7 +2056,7 @@ A question filter asks the session's [decision model](/capabilities/decision-mod
 
 **Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. With a nonempty `prompt`, `data` replaces the manifest's list. Omit it or pass `[]` to send no `data`. An empty `prompt` restores the manifest's question and list. A command filter or a session without a decision model cannot accept a nonempty `prompt`.
 
-After a durable reload, a restored runtime prompt has no `data` list. Subscribe again to set its list.
+After a durable reload, a restored runtime prompt keeps its question, threshold, and data list, so a durable session screens with what it subscribed with.
 
 ### Command filter (external script)
 

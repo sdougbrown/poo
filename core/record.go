@@ -473,6 +473,14 @@ type FeedSubscribedRecord struct {
 	// Prompt is the prompt the instance was started with. It is
 	// absent when the instance was started without one.
 	Prompt string `json:"prompt,omitempty"`
+	// MinNoProbability is the drop threshold the prompt names. It is
+	// absent when the prompt named none, and the manifest's or the
+	// default applies.
+	MinNoProbability float64 `json:"min_no_probability,omitempty"`
+	// Data names the top-level keys of a record's data object the
+	// prompt's question is asked with. It is absent when the prompt
+	// named none.
+	Data []string `json:"data,omitempty"`
 	// Once reports that the instance stops after its first input is
 	// queued. It is absent when the instance keeps running.
 	Once bool `json:"once,omitempty"`

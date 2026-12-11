@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -1576,6 +1577,63 @@ func TestDurableResumeRestoresFeeds(t *testing.T) {
 	if got := len(namedRecords(recs, "feed.started")); got == 0 {
 		t.Error("the log holds no feed attempt, want the restored feed's supervisor to have started one")
 	}
+}
+
+// TestDurableResumeRestoresThePromptScreening covers the screening a
+// prompt named beside its question: the record's data keys and threshold
+// ride the restored prompt, so the resumed session screens with the keys
+// the subscription asked for.
+func TestDurableResumeRestoresThePromptScreening(t *testing.T) {
+	tool := &resumeTool{name: "echo"}
+	dir := writeResumeLog(t,
+		resumeHeader(t, tool),
+		startedRun("r1"),
+		userMessage("r1", 0, "watch the inbox"),
+		assistantCall("r1", 1, core.ContentBlock{Kind: core.ContentText, Text: "here"}),
+		&core.FeedSubscribedRecord{
+			RecordMeta:       core.NewRecordMetaFrom("feed.subscribed", core.FeedOrigin("inbox")),
+			Feed:             "inbox",
+			Instance:         "inbox",
+			Prompt:           "Only the failures.",
+			MinNoProbability: 0.85,
+			Data:             []string{"author", "kind"},
+		},
+	)
+	store := resumeStore(t, dir)
+	seen := make(chan core.FeedFilterPrompt, 1)
+	spec := core.FeedSpec{
+		Name:     "inbox",
+		Optional: true,
+		Run: func(ctx context.Context, io core.FeedIO) error {
+			if io.FilterPrompt != nil {
+				if prompt, set := io.FilterPrompt(); set {
+					seen <- prompt
+				}
+			}
+			<-ctx.Done()
+			return nil
+		},
+	}
+	tr := scripted([]fakeResponse{{text: "done"}})
+	resumed := resumeDurable(t, store, resumeOptions(t, tr, tool), core.WithFeeds(spec))
+	if _, err := resumed.Session.ResumeRun(context.Background()); err != nil {
+		t.Fatalf("resuming the run: %v", err)
+	}
+	select {
+	case prompt := <-seen:
+		if prompt.Question != "Only the failures." {
+			t.Errorf("the restored prompt's question is %q, want the record's", prompt.Question)
+		}
+		if prompt.MinNoProbability != 0.85 {
+			t.Errorf("the restored prompt's threshold is %v, want the record's 0.85", prompt.MinNoProbability)
+		}
+		if !slices.Equal(prompt.Data, []string{"author", "kind"}) {
+			t.Errorf("the restored prompt's data is %v, want the record's keys", prompt.Data)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restored feed never ran, want its supervisor to report the prompt it screens with")
+	}
+	waitResumed(t, resumed.Session)
 }
 
 // TestDurableResumeWakesTheRunOnTheJobsRecoveredResult covers the run a job
