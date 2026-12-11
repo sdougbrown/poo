@@ -90,13 +90,6 @@ type Registry interface {
 	Run(ctx context.Context, call RegistryCall) (string, error)
 }
 
-// RegistryAsk is the error a Registry returns when the permission policy asks
-// about the call: nothing ran, and Summary is the resolved command the client
-// shows before the person confirms.
-type RegistryAsk struct{ Summary string }
-
-func (e *RegistryAsk) Error() string { return "the permission policy asks about " + e.Summary }
-
 // RegistryRefusal is the error a Registry returns for a call it refused
 // before running: an entry the catalog does not hold, or arguments the
 // entry's schema does not accept. The host reports it as an invalid intent
@@ -121,8 +114,6 @@ type RegistryCall struct {
 	// Args are the entry's arguments, mapped from the plugin's declaration
 	// and the person's typed text.
 	Args map[string]any
-	// Confirm says the person answered the policy's ask.
-	Confirm bool
 }
 
 // systemClock is the wall clock.

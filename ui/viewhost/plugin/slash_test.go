@@ -58,14 +58,6 @@ func TestASlashCommandBuildsTheRegistryCall(t *testing.T) {
 			t.Errorf("%s: handled %v, error %v; want a refusal", raw, handled, rerr)
 		}
 	}
-	// The person's confirmation rides the re-send, and is not a plugin argument.
-	confirmed, handled, rerr := session.SlashIntent(entry.Intent, []byte(`{"name":"release-scout","confirm":true}`))
-	if !handled || rerr != nil || !confirmed.Confirm {
-		t.Errorf("the confirmed call is %+v, handled %v, error %v", confirmed, handled, rerr)
-	}
-	if _, _, rerr := session.SlashIntent(entry.Intent, []byte(`{"name":"x","confirm":1}`)); rerr == nil {
-		t.Error("a non-boolean confirm was accepted")
-	}
 	// An ordinary plugin intent is not a registry call.
 	if _, handled, _ := session.SlashIntent("plugin.ops.other", nil); handled {
 		t.Error("an undeclared intent read as a registry call")
@@ -102,8 +94,6 @@ func TestASlashCommandRefusesWhatItCannotMean(t *testing.T) {
 		"args not object": `slash("/rename", "avenor_peers", arg = "name", fixed = ["rename"])`,
 		"arg twice":       `slash("/rename", "avenor_peers", arg = "name", fixed = {"name": "fixed"})`,
 		"twice":           "slash(\"/rename\", \"avenor_peers\")\nslash(\"/rename\", \"other\")",
-		"confirm bound":   `slash("/rename", "avenor_peers", arg = "confirm")`,
-		"confirm fixed":   `slash("/rename", "avenor_peers", fixed = {"confirm": true})`,
 	}
 	for name, declaration := range cases {
 		t.Run(name, func(t *testing.T) {

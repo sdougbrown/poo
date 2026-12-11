@@ -3678,7 +3678,7 @@ slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"},
 
 The first argument is the slash name. The second is a registered command's name from the [CLI registry](/capabilities/cli-registry), never an executable or a shell line. `arg` names the one registry argument the text after the command binds to. `fixed` are registry arguments the plugin supplies itself. The example runs `avenor_peers` with `{"action": "rename", "name": <what you typed>}`.
 
-The registry's schema validates the merged arguments before any process exists. A name the entry does not take is refused with the registry's own message. The command runs where the session's tools run: the session's working directory, executor, and environment bindings, `session:id` included. It runs off the view's owner, and the TUI shows what it wrote. The permission policy still judges the call. A deny rule refuses it. An ask shows the resolved command first, and runs it only after you confirm with `y`.
+The registry's schema validates the merged arguments before any process exists. A name the entry does not take is refused with the registry's own message. The command runs where the session's tools run: the session's working directory, executor, and environment bindings, `session:id` included. It runs off the view's owner, and the TUI shows what it wrote. A slash command is the person's own action, so it raises no permission ask: the operator who invokes it is the authorization.
 
 The command is an explicit operator action. A render, a timer, or a model call cannot reach it. Only a person's action sends the intent: the slash command, or a palette entry that names the same intent. The plugin cannot name an executable.
 

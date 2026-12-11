@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -123,73 +121,6 @@ func TestAPluginSlashCommandWithTrailingTextIsRefused(t *testing.T) {
 	}
 	if screen := screenText(m); !strings.Contains(screen, "takes no argument") {
 		t.Errorf("the frame does not say the command takes no argument:\n%s", screen)
-	}
-}
-
-// askDone is the host's answer when the permission policy asks about a slash
-// command: the resolved call, not yet run.
-func askDone(args string) callDoneMsg {
-	return callDoneMsg{
-		method: protocol.MethodViewIntent,
-		params: protocol.ViewIntentParams{SessionID: "s1", Intent: slashIntent, Args: json.RawMessage(args)},
-		result: json.RawMessage(`{"notice":"","confirm":{"summary":"avenor_peers {\"action\":\"rename\",\"name\":\"release-scout\"}"}}`),
-	}
-}
-
-func TestAnAskedSlashCommandConfirmsFirst(t *testing.T) {
-	state := baseState("s1")
-	server := &fakeServer{t: t, host: true, state: state, snapshot: slashSnapshot(state)}
-	m, _ := openTestModel(t, server, nil)
-	size(t, m, 80, 24)
-
-	feed(m, askDone(`{"name":"release-scout"}`))
-	if screen := screenText(m); !strings.Contains(screen, "run avenor_peers") {
-		t.Fatalf("the frame does not show the resolved call:\n%s", screen)
-	}
-	if sent := server.intentsSent(); len(sent) != 0 {
-		t.Fatalf("the command ran before the person answered: %+v", sent)
-	}
-
-	runCmd(t, m, press(t, m, "y"))
-	sent := server.intentsSent()
-	if len(sent) != 1 || sent[0].intent != slashIntent {
-		t.Fatalf("the intents sent are %+v, want one %s", sent, slashIntent)
-	}
-	var args map[string]any
-	if err := json.Unmarshal(sent[0].args, &args); err != nil || args["confirm"] != true || args["name"] != "release-scout" {
-		t.Errorf("the confirmed args are %s (%v), want the name and confirm", sent[0].args, err)
-	}
-}
-
-func TestAnAskedSlashCommandCanBeDeclined(t *testing.T) {
-	state := baseState("s1")
-	server := &fakeServer{t: t, host: true, state: state, snapshot: slashSnapshot(state)}
-	m, _ := openTestModel(t, server, nil)
-	size(t, m, 80, 24)
-
-	feed(m, askDone(`{"name":"release-scout"}`))
-	press(t, m, "n")
-	if sent := server.intentsSent(); len(sent) != 0 {
-		t.Errorf("a declined command sent %+v", sent)
-	}
-	if screen := screenText(m); !strings.Contains(screen, "cancelled") {
-		t.Errorf("the frame does not say the command was declined:\n%s", screen)
-	}
-}
-
-func TestAPendingConfirmationLeavesOtherKeys(t *testing.T) {
-	state := baseState("s1")
-	server := &fakeServer{t: t, host: true, state: state, snapshot: slashSnapshot(state)}
-	m, _ := openTestModel(t, server, nil)
-	size(t, m, 80, 24)
-
-	feed(m, askDone(`{"name":"release-scout"}`))
-	feed(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
-	if m.pending == nil {
-		t.Error("a key that is no decision dropped the confirmation")
-	}
-	if got := m.editor.area.Value(); got != "x" {
-		t.Errorf("the key reached the draft as %q, want x", got)
 	}
 }
 

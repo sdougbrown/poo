@@ -187,44 +187,6 @@ func TestTheRegistryRunsOffTheOwner(t *testing.T) {
 	<-done
 }
 
-func TestASlashIntentAsksBeforeARegistryRun(t *testing.T) {
-	set := slashSet(t)
-	entry := slashEntry(t, set)
-	registry := &fakeRegistry{run: func(_ context.Context, call RegistryCall) (string, error) {
-		if !call.Confirm {
-			return "", &RegistryAsk{Summary: `avenor_peers {"action":"rename"}`}
-		}
-		return "renamed", nil
-	}}
-	th := newTestHost(t, Options{Plugins: set, Registry: registry}, idleState())
-	th.open()
-
-	answer, rerr := th.intent(entry.Intent, `{"name":"release-scout"}`)
-	if rerr != nil {
-		t.Fatalf("view/intent: %v", rerr)
-	}
-	var result protocol.CommandResult
-	if err := json.Unmarshal(answer, &result); err != nil {
-		t.Fatalf("the answer %s: %v", answer, err)
-	}
-	if result.Confirm == nil || result.Confirm.Summary == "" {
-		t.Fatalf("the answer is %+v, want the resolved call to confirm", result)
-	}
-
-	// The person's answer re-sends the command with the flag, and the
-	// registry runs it.
-	if _, rerr := th.intent(entry.Intent, `{"name":"release-scout","confirm":true}`); rerr != nil {
-		t.Fatalf("the confirmed intent: %v", rerr)
-	}
-	calls := registry.recorded()
-	if len(calls) != 2 {
-		t.Fatalf("the registry ran %d times, want two passes: %+v", len(calls), calls)
-	}
-	if calls[0].Confirm || !calls[1].Confirm {
-		t.Errorf("the confirm flags are %v then %v, want false then true", calls[0].Confirm, calls[1].Confirm)
-	}
-}
-
 func TestAClosedViewStopsTheRegistry(t *testing.T) {
 	set := slashSet(t)
 	entry := slashEntry(t, set)

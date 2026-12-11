@@ -219,17 +219,8 @@ func (h *Host) runRegistry(ctx context.Context, sessionID, dir string, call plug
 		Dir:       dir,
 		Command:   call.Command,
 		Args:      call.Args,
-		Confirm:   call.Confirm,
 	})
 	if err != nil {
-		var ask *RegistryAsk
-		if errors.As(err, &ask) {
-			answer, err := json.Marshal(protocol.CommandResult{Confirm: &protocol.CommandConfirmation{Summary: ask.Summary}})
-			if err != nil {
-				return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the ask could not be encoded: %v", err)
-			}
-			return answer, nil
-		}
 		var refusal *RegistryRefusal
 		if errors.As(err, &refusal) {
 			return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %v", call.Command, refusal)

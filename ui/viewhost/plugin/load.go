@@ -724,12 +724,6 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 			return nil, fmt.Errorf("slash %s args is an object of registry arguments: %v", name, err)
 		}
 	}
-	if arg == "confirm" {
-		return nil, errors.New("slash's confirm argument is the host's")
-	}
-	if _, ok := fixedArgs["confirm"]; ok {
-		return nil, errors.New("slash's confirm argument is the host's")
-	}
 	if arg != "" {
 		if _, ok := fixedArgs[arg]; ok {
 			return nil, fmt.Errorf("slash %s binds the typed argument to %q, which fixed already names", name, arg)
