@@ -461,6 +461,18 @@ func TestTheFilterPromptCarriesTheCallsData(t *testing.T) {
 		t.Errorf("the replaced data is %v, want the second call's list alone", dataOf(got))
 	}
 
+	// The getter hands out a copy: a consumer that changes the list cannot
+	// change what the next record is asked about. The list is non-empty
+	// here, so the mutation really runs.
+	mutated := read()
+	if len(mutated.prompt.Data) == 0 {
+		t.Fatal("the reported prompt carries no data, and the copy check has nothing to change")
+	}
+	mutated.prompt.Data[0] = "changed"
+	if got := read(); slices.Contains(got.prompt.Data, "changed") {
+		t.Errorf("changing a reported prompt changed the instance's data: %v", got.prompt.Data)
+	}
+
 	// An explicit empty list is the call naming no keys, not a clear: the
 	// prompt stays set and its data is empty.
 	if _, _, err := core.SubscribeFeedWithPrompt(s, "audit", nil, &core.FeedFilterPrompt{Question: "Only the tests.", Data: []string{}}); err != nil {
@@ -472,16 +484,5 @@ func TestTheFilterPromptCarriesTheCallsData(t *testing.T) {
 	}
 	if data, present := promptJSON(got.prompt)["Data"]; !present || len(data.([]any)) != 0 {
 		t.Errorf("the prompt's data is %v, want an empty list the model sent", data)
-	}
-
-	// The getter hands out a copy: a consumer that changes the list cannot
-	// change what the next record is asked about.
-	first := read()
-	if len(first.prompt.Data) > 0 {
-		first.prompt.Data[0] = "changed"
-	}
-	second := read()
-	if slices.Contains(second.prompt.Data, "changed") {
-		t.Errorf("changing a reported prompt changed the instance's data: %v", second.prompt.Data)
 	}
 }
