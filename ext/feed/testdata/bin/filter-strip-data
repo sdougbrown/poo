@@ -1,0 +1,7 @@
+#!/bin/sh
+# A fixture filter: it keeps the text and the sender and writes no data, so
+# the source record's data is dropped.
+record=$(cat)
+from=$(printf '%s' "$record" | sed -n 's/.*"from":"\([^"]*\)".*/\1/p')
+text=$(printf '%s' "$record" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')
+printf '{"text": "%s", "from": "%s"}\n' "$text" "$from"

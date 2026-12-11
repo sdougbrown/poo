@@ -8,6 +8,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/ext/feed"
+	"github.com/sdougbrown/poo/internal/feedrecord"
 )
 
 // TestTheFeedIdlePoliciesMapEveryValue covers the mapping the manifest's
@@ -157,14 +158,14 @@ func TestTheFilterRecordDoesNotEscapeItsWayPastTheLineCap(t *testing.T) {
 	// 180 KiB of ampersands fits the feed's 1 MiB cap and does not fit it
 	// once each one is escaped to \u0026.
 	text := strings.Repeat("&", 180<<10)
-	line, err := filterRecord("alice", text, nil)
+	line, err := filterRecord("alice", text, nil, nil)
 	if err != nil {
 		t.Fatalf("the record was refused: %v", err)
 	}
 	if len(line) > feed.MaxLineBytes {
 		t.Fatalf("the record is %d bytes, and a record is at most %d", len(line), feed.MaxLineBytes)
 	}
-	var record filterMessage
+	var record feedrecord.Record
 	if err := json.Unmarshal([]byte(line), &record); err != nil {
 		t.Fatalf("the record is not JSON: %v", err)
 	}

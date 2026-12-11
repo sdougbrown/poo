@@ -287,6 +287,9 @@
     "feeds.defaults": {
       "isEmpty": "boolean"
     },
+    "feeds.filter.max_bytes": {
+      "isEmpty": "number"
+    },
     "mcp.paths": {
       "isEmpty": "array"
     },

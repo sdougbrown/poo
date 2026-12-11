@@ -153,7 +153,10 @@ Top-level envelope:
 | `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. Refused on `state` to `view` feeds. |
 | `optional` | `bool` | No | Default `false`. When `true`, starts only via `subscribe_feed`. Refused on `state` to `view` feeds. |
 | `scope` | `map<string, ScopeField>` | No | Allowed only when `optional: true`. Keys match `^[a-z][a-z0-9_]*$`. Each value has `type: "string"` (required) and optional Go regex `pattern`. Refused on `state` to `view` feeds. |
-| `filter` | `Filter` | No | Either `{"question": "...", "min_no_probability": 0.5 < p <= 1}` or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
+| `filter` | `Filter` | No | Either a question filter or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
+| `filter.question` | `string` | For question filters | Ask a question where yes means deliver. |
+| `filter.min_no_probability` | `number` (`0.5 < p <= 1`) | For question filters | Drop threshold for a no answer. |
+| `filter.data` | `string[]` | No | Top-level keys from the record's `data` to send to the decision model. An omitted or empty list sends none. Not accepted on command filters. |
 
 Validation rules:
 

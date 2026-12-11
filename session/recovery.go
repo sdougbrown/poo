@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -889,13 +890,15 @@ func PendingOf(id string, recs []core.Record) *Pending {
 		}
 		sub := state.subs[key]
 		pend.Subscriptions = append(pend.Subscriptions, PendingSubscription{
-			Feed:     sub.Feed,
-			Instance: sub.Instance,
-			Scope:    sub.Scope,
-			Prompt:   sub.Prompt,
-			Once:     sub.Once,
-			UntilJob: sub.UntilJob,
-			Origin:   sub.Meta().Origin,
+			Feed:             sub.Feed,
+			Instance:         sub.Instance,
+			Scope:            sub.Scope,
+			Prompt:           sub.Prompt,
+			MinNoProbability: sub.MinNoProbability,
+			Data:             slices.Clone(sub.Data),
+			Once:             sub.Once,
+			UntilJob:         sub.UntilJob,
+			Origin:           sub.Meta().Origin,
 		})
 	}
 	return pend

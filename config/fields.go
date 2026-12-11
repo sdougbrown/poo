@@ -120,6 +120,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	f.SkillsPaths = list(s.Skills.Paths)
 	f.FeedsPaths = list(s.Feeds.Paths)
 	f.FeedsDefaults = flag(s.Feeds.Defaults)
+	f.FeedsFilterMaxBytes = count(s.Feeds.Filter.MaxBytes)
 	f.McpPaths = list(s.MCP.Paths)
 	f.McpDefaults = flag(s.MCP.Defaults)
 

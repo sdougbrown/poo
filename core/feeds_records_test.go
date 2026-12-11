@@ -3,6 +3,7 @@ package core_test
 import (
 	"encoding/json"
 	neturl "net/url"
+	"slices"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -44,6 +45,16 @@ func subscribeWithPromptCall(callID, feed, target, question string) core.ToolCal
 		"feed":   feed,
 		"scope":  map[string]string{"url": target},
 		"prompt": question,
+	})
+	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+}
+
+func subscribeDataPromptCall(callID, feed, target, question string, data []string) core.ToolCall {
+	raw, _ := json.Marshal(map[string]any{
+		"feed":   feed,
+		"scope":  map[string]string{"url": target},
+		"prompt": question,
+		"data":   data,
 	})
 	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
 }
@@ -94,6 +105,42 @@ func TestASubscriptionIsRecordedWithItsInstanceScopeAndPrompt(t *testing.T) {
 	}
 	if rec.Prompt != question {
 		t.Errorf("the record carries the prompt %q, want %q", rec.Prompt, question)
+	}
+}
+
+// TestASubscriptionIsRecordedWithItsPromptScreening covers the record's
+// prompt screening fields: a call that names data keys and a threshold
+// writes them beside the question, so a durable session can restore the
+// screening the instance was subscribed with.
+func TestASubscriptionIsRecordedWithItsPromptScreening(t *testing.T) {
+	const target = "https://example.test/repo"
+	const question = "Is this about the change?"
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{subscribeDataPromptCall("c1", "git-feedback", target, question, []string{"author", "body"})}},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		core.WithDecider(core.ModelInfo{}, decide.DeciderFunc(promptAnswer)),
+		core.WithFeeds(theOptionalFeedSpec(waitingFeed, "")),
+	)
+	runSession(t, s, "subscribe to the feed with data")
+	waitForSink(t, sink, "the subscription's record", func() bool {
+		return sink.count("feed.subscribed") == 1
+	})
+	recs := feedSubscribedRecords(sink)
+	if len(recs) != 1 {
+		t.Fatalf("the log holds %d feed.subscribed records, want 1", len(recs))
+	}
+	rec := recs[0]
+	if rec.Prompt != question {
+		t.Errorf("the record carries the prompt %q, want %q", rec.Prompt, question)
+	}
+	if !slices.Equal(rec.Data, []string{"author", "body"}) {
+		t.Errorf("the record carries the data %v, want the keys the call named", rec.Data)
+	}
+	if rec.MinNoProbability != 0 {
+		t.Errorf("the record carries a threshold %v, want none when the call named none", rec.MinNoProbability)
 	}
 }
 

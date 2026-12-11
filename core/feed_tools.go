@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/sdougbrown/poo/core/prompt"
 )
@@ -73,6 +74,7 @@ func (t *SubscribeFeedTool) Spec() ToolSpec {
     "scope": {"type": "object", "description": "The values the feed watches, keyed by the scope fields the feed declares.", "additionalProperties": true},
     "prompt": {"type": "string", "description": "The question to ask the decision model about each message, replacing the feed's own question while it is set. Phrase it so yes means deliver. An empty string clears it, and the feed's own question applies again."},
     "min_no_probability": {"type": "number", "exclusiveMinimum": 0.5, "maximum": 1, "description": "` + defaultPromptMinNoProbabilityText + `"},
+    "data": {"type": "array", "items": {"type": "string"}, "description": "The top-level keys of a record's data object to give the decision model beside the sender and the text, with a nonempty prompt. An omitted or empty list sends no data. It replaces the feed's own list while the prompt is set."},
     "until_job": {"type": "string", "description": "The id of a running job, such as j3. The instance stops when that job ends, and the job's own result is the last wake."},
     "once": {"type": "boolean", "description": "Stop the instance after it delivers its first input. That input still arrives."}
   },
@@ -94,6 +96,13 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 		// MinNoProbability is the drop threshold the call names beside
 		// the prompt, and nil when it names none.
 		MinNoProbability *float64 `json:"min_no_probability"`
+		// Data names the top-level keys of a record's data object the
+		// prompt's question is asked with. The decoder leaves it nil
+		// when the call names no list, and a non-nil list, empty or
+		// not, is the call naming one: an omitted key and an explicit
+		// [] both send no data, replacing the feed's own list while
+		// the prompt is set.
+		Data []string `json:"data"`
 		// UntilJob is the job whose end stops the instance, and empty when
 		// the call names none.
 		UntilJob string `json:"until_job"`
@@ -110,8 +119,8 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 	}
 	var prompt *FeedFilterPrompt
 	hasMinNoProbability := false
-	if a.Prompt != nil || a.MinNoProbability != nil {
-		prompt = &FeedFilterPrompt{}
+	if a.Prompt != nil || a.MinNoProbability != nil || a.Data != nil {
+		prompt = &FeedFilterPrompt{Data: slices.Clone(a.Data)}
 		if a.Prompt != nil {
 			prompt.Question = *a.Prompt
 		}

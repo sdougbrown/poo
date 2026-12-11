@@ -744,6 +744,7 @@ type CLIRegistry struct {
 
 // Feeds are the feed manifests' settings.
 type Feeds struct {
+	Filter FeedFilter `json:"filter,omitempty"`
 	// Paths are the feed manifest directories, resolved against the
 	// working directory; a path that starts with ~/ is under the home
 	// directory instead.
@@ -756,6 +757,11 @@ type Feeds struct {
 	// or true; a false turns them off, so a binary or a test runs with
 	// exactly the manifests it names.
 	Defaults *bool `json:"defaults,omitempty"`
+}
+
+// FeedFilter sets the decision state limit for a session's question filters.
+type FeedFilter struct {
+	MaxBytes *int `json:"max_bytes,omitempty"`
 }
 
 // MCP are the mcp.json manifests' settings.

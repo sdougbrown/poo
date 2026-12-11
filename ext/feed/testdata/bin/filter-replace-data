@@ -1,0 +1,5 @@
+#!/bin/sh
+# A fixture filter: it writes a record of its own, with a data object of its
+# own, so the source record's data cannot survive behind its back.
+cat >/dev/null
+printf '{"text": "the filter own message", "from": "filter", "data": {"kind": "rewritten"}}\n'

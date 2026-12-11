@@ -154,9 +154,11 @@ filter:
   min_no_probability: 0.8
 ```
 
-For each emitted record, `poo` asks the decision model one `Predicate` question (`true` = deliver, `false` = drop) over `{ feed, from, text }` with a `1500ms` timeout and an 8 KiB combined sender+text limit. A message is dropped only when `P(false)`, multiplied by the reliability the answer carries, is at least `min_no_probability` (valid range `(0.5, 1]`; default `0.6` for model-set prompts). The reliability is the transport's label mass when it reports one and the answer's `confidence` otherwise, so a System One answer scales by the mass its diagnostics reported and a Decisions answer by its confidence.
+`poo` asks one `Predicate` question (`true` = deliver, `false` = drop) over `{ feed, from, text }` and any keys selected by `filter.data`. Selected keys appear in a nested `data` object. The [question filter](/capabilities/feeds-and-daemon#question-filter-decision-model) shortens state that exceeds `feeds.filter.max_bytes` before asking.
 
-Question filters **fail open** and deliver messages unfiltered when screening cannot run. That includes sessions with no decider (logged once per feed attempt), image-only messages, and payloads over 8 KiB. Messages also pass through when the decider times out or defers.
+The filter drops a message only when `P(false)` times the answer's reliability meets `min_no_probability`. Reliability is the transport's label mass when available, and the answer's `confidence` otherwise.
+
+Question filters **fail open**. Image-only messages and sessions without a decider bypass screening. Messages also pass through when the decider exceeds its 1.5-second timeout or defers.
 
 ### 3. Large CLI and MCP catalog search (`find_tool`)
 

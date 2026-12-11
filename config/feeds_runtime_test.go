@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,86 @@ import (
 	"github.com/sdougbrown/poo/tool/bash"
 )
 
+// filterStateFields is the state a question filter shows the decision
+// model, read from its serialized form: the projection's own shape is the
+// wire's, so a test asserts the JSON the model would see.
+type filterStateFields struct {
+	Feed string                     `json:"feed"`
+	From string                     `json:"from"`
+	Text string                     `json:"text"`
+	Data map[string]json.RawMessage `json:"data"`
+}
+
+// decisionState decodes the state a decider was handed.
+func decisionState(t *testing.T, state any) filterStateFields {
+	t.Helper()
+	raw, err := json.Marshal(state)
+	if err != nil {
+		t.Fatalf("encoding the decision state: %v", err)
+	}
+	var fields filterStateFields
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatalf("decoding the decision state %s: %v", raw, err)
+	}
+	return fields
+}
+
+// TestTheFilterCapTakesTheSettingsValue covers the settings key's runtime
+// effect: a configured feeds.filter.max_bytes below the default bounds the
+// decision state at the configured cap, so a wiring defect that keeps the
+// value from reaching the filter cannot pass silently.
+func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
+	const question = "Does this message need attention?"
+	const cap = 1024
+	path := filepath.Join(t.TempDir(), "feed.json")
+	manifest := `{
+  "version": 1,
+  "feeds": {
+    "inbox": {
+      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
+        "{\"text\":\"` + strings.Repeat("x", 4000) + `\"}"],
+      "on_idle": "wake",
+      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
+    }
+  }
+}`
+	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Parse([]byte(theFeedsSettings(path)+"  filter:\n    max_bytes: "+strconv.Itoa(cap)+"\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	transport := pootest.NewTransport(pootest.Turn{Text: "ack"})
+	sink := pootest.NewSink()
+	runtime.Options.Transport = transport
+	runtime.Options.Sink = sink
+	model := decide.DeciderFunc(func(ctx context.Context, state any, _ string, qs []decide.Question) ([]decide.Answer, error) {
+		raw, _ := json.Marshal(state)
+		if len(raw) > cap {
+			t.Errorf("the decision state is %d bytes, want it bounded by the configured %d", len(raw), cap)
+		}
+		var marker struct {
+			Truncated bool `json:"truncated"`
+		}
+		_ = json.Unmarshal(raw, &marker)
+		if !marker.Truncated {
+			t.Errorf("the decision state is not marked truncated, though it caps a 4000-byte message at %d bytes", cap)
+		}
+		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"false": 0.01, "true": 0.99}}
+		return []decide.Answer{answer}, nil
+	})
+	sess, err := core.New(runtime.Options, core.WithDecider(core.ModelInfo{}, model))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	waitUntil(t, "the oversized message to reach the chat model", func() bool {
+		return theModelRead(transport, `<feed name="inbox">`+strings.Repeat("x", 4000)+`</feed>`, core.FeedOrigin("inbox"))
+	})
+}
+
 func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 	const question = "Does this message need attention?"
 	path := filepath.Join(t.TempDir(), "feed.json")
@@ -30,7 +111,7 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
   "feeds": {
     "inbox": {
       "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
-        "{\"text\":\"routine\"}",
+        "{\"text\":\"routine\",\"data\":{\"author\":{\"name\":\"ci\"},\"private\":true}}",
         "{\"from\":\"ci\",\"text\":\"uncertain\"}",
         "{\"text\":\"unavailable\"}",
         "{\"text\":\"required check failed\"}",
@@ -39,9 +120,9 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
         "{\"text\":\"mass beats confidence\"}",
         "{\"text\":\"mass sure\"}",
         "{\"text\":\"slow\"}",
-        "{\"text\":\"` + strings.Repeat("x", 8300) + `\"}"],
+        "{\"text\":\"` + strings.Repeat("x", 17000) + `\"}"],
       "on_idle": "wake",
-      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
+      "filter": {"question": "` + question + `", "min_no_probability": 0.9, "data": ["author", "missing"]}
     }
   }
 }`
@@ -58,18 +139,21 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 	runtime.Options.Transport = transport
 	runtime.Options.Sink = sink
 	model := decide.DeciderFunc(func(ctx context.Context, state any, _ string, qs []decide.Question) ([]decide.Answer, error) {
-		fields, ok := state.(map[string]string)
-		if !ok || fields["feed"] != "inbox" || len(fields) != 3 || len(qs) != 1 || qs[0].Instructions != question {
+		fields := decisionState(t, state)
+		if fields.Feed != "inbox" || len(qs) != 1 || qs[0].Instructions != question {
 			t.Errorf("unexpected filter request: %#v, %#v", state, qs)
 			return nil, decide.ErrDeferred
 		}
 		answer := decide.Answer{ID: qs[0].ID}
 		no := 0.94
-		switch fields["text"] {
+		switch fields.Text {
 		case "routine":
+			if len(fields.Data) != 1 || string(fields.Data["author"]) != `{"name":"ci"}` {
+				t.Errorf("decision data = %v, want only the nested author", fields.Data)
+			}
 		case "uncertain":
-			if fields["from"] != "ci" {
-				t.Errorf("filter got sender %q, want ci", fields["from"])
+			if fields.From != "ci" {
+				t.Errorf("filter got sender %q, want ci", fields.From)
 			}
 			confidence := 0.6
 			answer.Confidence = &confidence
@@ -108,7 +192,15 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		default:
-			t.Errorf("unexpected message: %q", fields["text"])
+			raw, _ := json.Marshal(state)
+			var marker struct {
+				Truncated bool `json:"truncated"`
+			}
+			_ = json.Unmarshal(raw, &marker)
+			if !marker.Truncated || len(raw) > 16*1024 || len(fields.Text) == 0 || !strings.HasPrefix(strings.Repeat("x", 17000), fields.Text) {
+				t.Errorf("expected a marked, bounded prefix of the oversized message; got %d bytes, truncated=%v", len(raw), marker.Truncated)
+			}
+			no = 0.01
 		}
 		answer.Probabilities = map[string]float64{"false": no, "true": 1 - no}
 		return []decide.Answer{answer}, nil
@@ -126,9 +218,8 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 	waitUntil(t, "the message the decider hung on to reach the chat model", func() bool {
 		return theModelRead(transport, `<feed name="inbox">slow</feed>`, core.FeedOrigin("inbox"))
 	})
-	// The oversized message is delivered unasked: the decider is never
-	// given a message past the byte cap, so a confident no cannot drop it.
-	oversized := strings.Repeat("x", 8300)
+	// The decider reads a prefix, but the conversation gets the original.
+	oversized := strings.Repeat("x", 17000)
 	waitUntil(t, "the oversized message to reach the chat model", func() bool {
 		return theModelRead(transport, `<feed name="inbox">`+oversized+`</feed>`, core.FeedOrigin("inbox"))
 	})
@@ -152,13 +243,10 @@ func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
 		`<feed name="inbox">mass uncertain</feed>`,
 		`<feed name="inbox">mass beats confidence</feed>`,
 		`<feed name="inbox">slow</feed>`,
-		`<feed name="inbox">` + strings.Repeat("x", 8300) + `</feed>`,
+		`<feed name="inbox">` + strings.Repeat("x", 17000) + `</feed>`,
 	}
-	// The oversized message never reaches the decider, so the nine
-	// decisions are the nine the filter asked about. "mass sure" is the
-	// one message the label mass alone drops.
-	if len(queued) != len(want) || decisions != 9 {
-		t.Fatalf("queued %d inputs and recorded %d decisions; want %d inputs and 9 decisions", len(queued), decisions, len(want))
+	if len(queued) != len(want) || decisions != 10 {
+		t.Fatalf("queued %d inputs and recorded %d decisions; want %d inputs and 10 decisions", len(queued), decisions, len(want))
 	}
 	for i := range want {
 		if queued[i] != want[i] {
@@ -213,21 +301,21 @@ func TestTheFilterAsksAboutAnImagesText(t *testing.T) {
 	runtime.Options.Transport = transport
 	runtime.Options.Sink = sink
 	model := decide.DeciderFunc(func(ctx context.Context, state any, _ string, qs []decide.Question) ([]decide.Answer, error) {
-		fields, ok := state.(map[string]string)
-		if !ok || qs[0].Instructions != question {
+		fields := decisionState(t, state)
+		if qs[0].Instructions != question {
 			t.Errorf("unexpected filter request: %#v", state)
 			return nil, decide.ErrDeferred
 		}
 		// The caption is asked about; the empty text of the image alone
 		// never reaches the decider.
-		switch fields["text"] {
+		switch fields.Text {
 		case "the look", "routine":
 		default:
-			t.Errorf("the decider was asked about %q, want a caption or the routine text", fields["text"])
+			t.Errorf("the decider was asked about %q, want a caption or the routine text", fields.Text)
 		}
 		// The caption is worth the wake; the routine text is not.
 		no := 0.01
-		if fields["text"] == "routine" {
+		if fields.Text == "routine" {
 			no = 0.99
 		}
 		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"false": no, "true": 1 - no}}

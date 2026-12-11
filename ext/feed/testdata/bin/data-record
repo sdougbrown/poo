@@ -1,0 +1,7 @@
+#!/bin/sh
+# A fixture feed: a record that carries a data object, a record whose data
+# is null, and a record with no data at all.
+printf '{"text": "the structured message", "from": "alice", "data": {"kind": "note", "n": 3}}\n'
+printf '{"text": "the null data message", "data": null}\n'
+printf '{"text": "the plain message"}\n'
+sleep 60

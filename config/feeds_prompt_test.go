@@ -33,9 +33,19 @@ type promptDecider struct {
 }
 
 // Decide answers one filter's question about one message.
+//
+// The state is the filter's own record, and the test reads it the way the
+// decision model's transport does: through its JSON, so a field the
+// projection adds is one the test sees without a struct to keep in step.
 func (d *promptDecider) Decide(_ context.Context, state any, _ string, qs []decide.Question) ([]decide.Answer, error) {
-	fields, ok := state.(map[string]string)
-	if !ok || len(qs) != 1 {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, decide.ErrDeferred
+	}
+	var fields struct {
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &fields); err != nil || len(qs) != 1 {
 		return nil, decide.ErrDeferred
 	}
 	d.mu.Lock()
@@ -44,7 +54,7 @@ func (d *promptDecider) Decide(_ context.Context, state any, _ string, qs []deci
 	if d.undecided {
 		return nil, decide.ErrDeferred
 	}
-	no := d.answer(qs[0].Instructions, fields["text"])
+	no := d.answer(qs[0].Instructions, fields.Text)
 	return []decide.Answer{{
 		ID:            qs[0].ID,
 		Probabilities: map[string]float64{"false": no, "true": 1 - no},

@@ -494,6 +494,7 @@ func TestTheResourceFeedsAreValidated(t *testing.T) {
 		{name: "two channels", feed: map[string]any{"inbox": map[string]any{"channel": true}, "other": map[string]any{"channel": true}}, want: "only one is allowed"},
 		{name: "bad on_idle", feed: map[string]any{"inbox": map[string]any{"resource": "avenor://inbox", "on_idle": "sleep"}}, want: "sleep"},
 		{name: "empty filter", feed: map[string]any{"inbox": map[string]any{"resource": "avenor://inbox", "filter": map[string]any{}}}, want: "filter.command or a filter.question"},
+		{name: "filter data", feed: map[string]any{"inbox": map[string]any{"resource": "avenor://inbox", "filter": map[string]any{"question": "q", "min_no_probability": 0.9, "data": []any{"author"}}}}, want: "names a filter.data"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

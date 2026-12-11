@@ -1789,7 +1789,7 @@ Every feed input is delivered to the model as untrusted outside input wrapped in
 A command feed writes one JSON object per line to stdout:
 
 ```json
-{"text": "PR #42 has a new review comment.", "from": "alice"}
+{"text": "PR #42 has a new review comment.", "from": "alice", "data": {"author": "alice"}}
 ```
 
 A message may attach an image beside its text, or send an image alone with `text` omitted:
@@ -1801,6 +1801,7 @@ A message may attach an image beside its text, or send an image alone with `text
 Protocol rules:
 
 - `text` is required unless `image` is present. `from` is optional; `id` is reserved and ignored; unknown fields are ignored; blank lines are skipped.
+- `data` is optional. It must be a JSON object; `null` is treated as absent. The session stores delivered `data` separately from the text shown to the conversation model.
 - Maximum line length is **1 MiB**.
 - `image.path` is required (relative paths resolve against the feed command's working directory). `image.media` is optional; when present, the file's magic bytes must match it. Images are capped at **5 MB** and refused if unreadable, mismatched, oversized, or if the session's model does not accept image input.
 - Protocol violations fail the attempt immediately, including malformed JSON, lines over 1 MiB, missing text or image, and refused inputs. `poo` stops the command, discards remaining output, and reaps the process.
@@ -2036,21 +2037,26 @@ A feed's `filter` block screens records before they enter the session queue. A m
 
 ### Question filter (decision model)
 
-A question filter asks the session's [decision model](/capabilities/decision-model) a predicate question about each message's text:
+A question filter asks the session's [decision model](/capabilities/decision-model) a predicate question about each message:
 
 ```json
 "filter": {
   "question": "Does this event report a failed required check or an unclear status?",
-  "min_no_probability": 0.95
+  "min_no_probability": 0.95,
+  "data": ["author", "body"]
 }
 ```
 
 - Phrase `question` so **true** means deliver. `min_no_probability` must be `> 0.5` and `<= 1`.
-- The decider sees only the feed name, sender, and message text — never the conversation history.
-- A message is dropped only when `P(false)`, multiplied by the reliability the answer carries (the transport's label mass when it reports one, and the answer's confidence otherwise), meets or exceeds `min_no_probability`. Dropped messages never enter the queue and cannot wake an idle session.
-- **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages and messages whose sender plus text exceeds **8 KiB** also pass through.
+- The decider sees the feed name, sender, and text. It never sees conversation history or images.
+- `filter.data` lists the top-level keys to include in the nested `data` object. Missing keys are omitted. An omitted or empty list sends no `data` to the decider.
+- [`feeds.filter.max_bytes`](/reference/settings#feeds) caps the whole JSON state at **16 KiB** by default. Oversized state is shortened and marked `truncated: true` before asking. This limit does not change the delivered message or its `data`.
+- The filter drops a message only when `P(false)` times the [answer's reliability](/capabilities/decision-model#_2-feed-record-filtering) meets `min_no_probability`. Dropped messages never enter the queue or wake an idle session.
+- **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages also pass through.
 
-**Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. Passing an empty `prompt` clears the override and restores the manifest's question. Setting a `prompt` is refused if the feed uses a command filter or if the session has no decision model.
+**Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. With a nonempty `prompt`, `data` replaces the manifest's list. Omit it or pass `[]` to send no `data`. An empty `prompt` restores the manifest's question and list. A command filter or a session without a decision model cannot accept a nonempty `prompt`.
+
+After a durable reload, a restored runtime prompt keeps its question, threshold, and data list, so a durable session screens with what it subscribed with.
 
 ### Command filter (external script)
 
@@ -2064,7 +2070,7 @@ A command filter runs an external command once per source record, transforming o
 
 - The source JSON record is written to the filter's stdin.
 - The filter writes a stream of JSON record objects to stdout (compact or pretty-printed). Empty stdout drops the record; multiple objects fan one source record out into multiple inputs.
-- Output records accept `text`, `from`, `image`, and an optional structured `data` object (only command-filtered feeds carry `data`).
+- Input and output records accept `text`, `from`, `image`, and an optional `data` object. To preserve the source `data`, write it back in the output record.
 - Runs under the same executor, working directory, and environment as the feed command.
 - Caps: **1 MiB** per record on input and output, and at most **4 MiB** and **256 records** per filter invocation.
 - **Fails closed:** a nonzero exit, invalid JSON output, or exceeding any cap fails the attempt and **suspends** the feed (ignoring `restart`). `poo` writes filter diagnostics to a log file beside the session and wakes the session with a fault report (`<feed fault="..." log="...">`). Optional feeds can be restarted with `subscribe_feed`; always-on and MCP resource feeds remain suspended until session close or resume.
@@ -2561,9 +2567,11 @@ filter:
   min_no_probability: 0.8
 ```
 
-For each emitted record, `poo` asks the decision model one `Predicate` question (`true` = deliver, `false` = drop) over `{ feed, from, text }` with a `1500ms` timeout and an 8 KiB combined sender+text limit. A message is dropped only when `P(false)`, multiplied by the reliability the answer carries, is at least `min_no_probability` (valid range `(0.5, 1]`; default `0.6` for model-set prompts). The reliability is the transport's label mass when it reports one and the answer's `confidence` otherwise, so a System One answer scales by the mass its diagnostics reported and a Decisions answer by its confidence.
+`poo` asks one `Predicate` question (`true` = deliver, `false` = drop) over `{ feed, from, text }` and any keys selected by `filter.data`. Selected keys appear in a nested `data` object. The [question filter](/capabilities/feeds-and-daemon#question-filter-decision-model) shortens state that exceeds `feeds.filter.max_bytes` before asking.
 
-Question filters **fail open** and deliver messages unfiltered when screening cannot run. That includes sessions with no decider (logged once per feed attempt), image-only messages, and payloads over 8 KiB. Messages also pass through when the decider times out or defers.
+The filter drops a message only when `P(false)` times the answer's reliability meets `min_no_probability`. Reliability is the transport's label mass when available, and the answer's `confidence` otherwise.
+
+Question filters **fail open**. Image-only messages and sessions without a decider bypass screening. Messages also pass through when the decider exceeds its 1.5-second timeout or defers.
 
 ### 3. Large CLI and MCP catalog search (`find_tool`)
 
@@ -6517,6 +6525,7 @@ cli_registry:
 | `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
+| `feeds.filter.max_bytes` | `int` (`>= 64`) | `16384` | Maximum JSON bytes sent as state to a question filter's decision model. Oversized state is shortened before asking. |
 
 ### `mcp`
 
@@ -6886,7 +6895,10 @@ Top-level envelope:
 | `max_pending` | `int` (`>= 0`) | No | Maximum queued undelivered inputs before dropping oldest. `0` or omitted uses default `16`. Refused on `state` to `view` feeds. |
 | `optional` | `bool` | No | Default `false`. When `true`, starts only via `subscribe_feed`. Refused on `state` to `view` feeds. |
 | `scope` | `map<string, ScopeField>` | No | Allowed only when `optional: true`. Keys match `^[a-z][a-z0-9_]*$`. Each value has `type: "string"` (required) and optional Go regex `pattern`. Refused on `state` to `view` feeds. |
-| `filter` | `Filter` | No | Either `{"question": "...", "min_no_probability": 0.5 < p <= 1}` or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
+| `filter` | `Filter` | No | Either a question filter or `{"command": [...]}`. Never both. Refused on `state` to `view` feeds. |
+| `filter.question` | `string` | For question filters | Ask a question where yes means deliver. |
+| `filter.min_no_probability` | `number` (`0.5 < p <= 1`) | For question filters | Drop threshold for a no answer. |
+| `filter.data` | `string[]` | No | Top-level keys from the record's `data` to send to the decision model. An omitted or empty list sends none. Not accepted on command filters. |
 
 Validation rules:
 
@@ -7324,7 +7336,7 @@ list the model sees: nothing is trimmed, rewritten or summarised.
 | `partial` | boolean | `true` when the message was cut short. Absent when it was not. |
 | `cause` | string | Why the message was cut short: `"interrupt"` or `"provider_error"`. Absent unless the message is partial. |
 | `delivery_note` | object | How much of the previous reply the user had seen. Absent when the message carries none. |
-| `data` | object | The object a feed's filter wrote beside the message's text: the structured record. Absent unless a filter produced one. |
+| `data` | object | The optional object a feed delivered beside the message's text. |
 
 A partial message is the text a cut-short response carried. The
 assistant's own tool calls in a partial response did not run, and the
@@ -7491,7 +7503,7 @@ fate is in the records.
 | `text` | string | The message text. |
 | `attachments` | array of objects | The files the input carries, each holding `modality`, `media_type` and `data` (base64), so a held input survives a restart with what it carried. Absent when the input carries none. A feed's input carries its image this way. |
 | `delivery_note` | object | How much of the previous reply the user had seen. Absent when the input carries none. Its `text` is empty when the reply was still streaming at acceptance; the delivered message carries the note rendered at delivery. |
-| `data` | object | The object a feed's filter wrote beside the text, kept so a held input is still a structured record after a restart. Absent unless a filter produced one. |
+| `data` | object | The optional object a feed delivered beside the text. The log keeps it so a held input retains its structure after a restart. |
 | `queued_at` | string | RFC 3339, UTC. |
 
 ## `input.delivered`

@@ -31,7 +31,7 @@ Every feed input is delivered to the model as untrusted outside input wrapped in
 A command feed writes one JSON object per line to stdout:
 
 ```json
-{"text": "PR #42 has a new review comment.", "from": "alice"}
+{"text": "PR #42 has a new review comment.", "from": "alice", "data": {"author": "alice"}}
 ```
 
 A message may attach an image beside its text, or send an image alone with `text` omitted:
@@ -43,6 +43,7 @@ A message may attach an image beside its text, or send an image alone with `text
 Protocol rules:
 
 - `text` is required unless `image` is present. `from` is optional; `id` is reserved and ignored; unknown fields are ignored; blank lines are skipped.
+- `data` is optional. It must be a JSON object; `null` is treated as absent. The session stores delivered `data` separately from the text shown to the conversation model.
 - Maximum line length is **1 MiB**.
 - `image.path` is required (relative paths resolve against the feed command's working directory). `image.media` is optional; when present, the file's magic bytes must match it. Images are capped at **5 MB** and refused if unreadable, mismatched, oversized, or if the session's model does not accept image input.
 - Protocol violations fail the attempt immediately, including malformed JSON, lines over 1 MiB, missing text or image, and refused inputs. `poo` stops the command, discards remaining output, and reaps the process.
@@ -278,21 +279,26 @@ A feed's `filter` block screens records before they enter the session queue. A m
 
 ### Question filter (decision model)
 
-A question filter asks the session's [decision model](/capabilities/decision-model) a predicate question about each message's text:
+A question filter asks the session's [decision model](/capabilities/decision-model) a predicate question about each message:
 
 ```json
 "filter": {
   "question": "Does this event report a failed required check or an unclear status?",
-  "min_no_probability": 0.95
+  "min_no_probability": 0.95,
+  "data": ["author", "body"]
 }
 ```
 
 - Phrase `question` so **true** means deliver. `min_no_probability` must be `> 0.5` and `<= 1`.
-- The decider sees only the feed name, sender, and message text — never the conversation history.
-- A message is dropped only when `P(false)`, multiplied by the reliability the answer carries (the transport's label mass when it reports one, and the answer's confidence otherwise), meets or exceeds `min_no_probability`. Dropped messages never enter the queue and cannot wake an idle session.
-- **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages and messages whose sender plus text exceeds **8 KiB** also pass through.
+- The decider sees the feed name, sender, and text. It never sees conversation history or images.
+- `filter.data` lists the top-level keys to include in the nested `data` object. Missing keys are omitted. An omitted or empty list sends no `data` to the decider.
+- [`feeds.filter.max_bytes`](/reference/settings#feeds) caps the whole JSON state at **16 KiB** by default. Oversized state is shortened and marked `truncated: true` before asking. This limit does not change the delivered message or its `data`.
+- The filter drops a message only when `P(false)` times the [answer's reliability](/capabilities/decision-model#_2-feed-record-filtering) meets `min_no_probability`. Dropped messages never enter the queue or wake an idle session.
+- **Fails open:** messages pass through unfiltered when screening cannot run. This includes sessions with no decision model (warns once), failed calls, or calls exceeding the **1.5s** budget. Image-only messages also pass through.
 
-**Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. Passing an empty `prompt` clears the override and restores the manifest's question. Setting a `prompt` is refused if the feed uses a command filter or if the session has no decision model.
+**Runtime question override:** `subscribe_feed` accepts an optional `prompt` to set or replace a feed instance's question without restarting it. It also accepts an optional `min_no_probability`, defaulting to the manifest's threshold or `0.6`. With a nonempty `prompt`, `data` replaces the manifest's list. Omit it or pass `[]` to send no `data`. An empty `prompt` restores the manifest's question and list. A command filter or a session without a decision model cannot accept a nonempty `prompt`.
+
+After a durable reload, a restored runtime prompt keeps its question, threshold, and data list, so a durable session screens with what it subscribed with.
 
 ### Command filter (external script)
 
@@ -306,7 +312,7 @@ A command filter runs an external command once per source record, transforming o
 
 - The source JSON record is written to the filter's stdin.
 - The filter writes a stream of JSON record objects to stdout (compact or pretty-printed). Empty stdout drops the record; multiple objects fan one source record out into multiple inputs.
-- Output records accept `text`, `from`, `image`, and an optional structured `data` object (only command-filtered feeds carry `data`).
+- Input and output records accept `text`, `from`, `image`, and an optional `data` object. To preserve the source `data`, write it back in the output record.
 - Runs under the same executor, working directory, and environment as the feed command.
 - Caps: **1 MiB** per record on input and output, and at most **4 MiB** and **256 records** per filter invocation.
 - **Fails closed:** a nonzero exit, invalid JSON output, or exceeding any cap fails the attempt and **suspends** the feed (ignoring `restart`). `poo` writes filter diagnostics to a log file beside the session and wakes the session with a fault report (`<feed fault="..." log="...">`). Optional feeds can be restarted with `subscribe_feed`; always-on and MCP resource feeds remain suspended until session close or resume.

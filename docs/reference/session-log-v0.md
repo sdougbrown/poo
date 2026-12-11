@@ -221,7 +221,7 @@ list the model sees: nothing is trimmed, rewritten or summarised.
 | `partial` | boolean | `true` when the message was cut short. Absent when it was not. |
 | `cause` | string | Why the message was cut short: `"interrupt"` or `"provider_error"`. Absent unless the message is partial. |
 | `delivery_note` | object | How much of the previous reply the user had seen. Absent when the message carries none. |
-| `data` | object | The object a feed's filter wrote beside the message's text: the structured record. Absent unless a filter produced one. |
+| `data` | object | The optional object a feed delivered beside the message's text. |
 
 A partial message is the text a cut-short response carried. The
 assistant's own tool calls in a partial response did not run, and the
@@ -388,7 +388,7 @@ fate is in the records.
 | `text` | string | The message text. |
 | `attachments` | array of objects | The files the input carries, each holding `modality`, `media_type` and `data` (base64), so a held input survives a restart with what it carried. Absent when the input carries none. A feed's input carries its image this way. |
 | `delivery_note` | object | How much of the previous reply the user had seen. Absent when the input carries none. Its `text` is empty when the reply was still streaming at acceptance; the delivered message carries the note rendered at delivery. |
-| `data` | object | The object a feed's filter wrote beside the text, kept so a held input is still a structured record after a restart. Absent unless a filter produced one. |
+| `data` | object | The optional object a feed delivered beside the text. The log keeps it so a held input retains its structure after a restart. |
 | `queued_at` | string | RFC 3339, UTC. |
 
 ## `input.delivered`
@@ -585,6 +585,8 @@ repeat.
 | `instance` | string | The instance's identifier. |
 | `scope` | string | The instance's scope. |
 | `prompt` | string | The prompt the instance was started with. Absent when the instance was started without one. |
+| `min_no_probability` | number | The drop threshold the prompt named. Absent when it named none, and the manifest's or the default applies. |
+| `data` | array of string | The top-level keys of a record's data object the question is asked with. Absent when the prompt named none. |
 | `once` | boolean | `true` when the instance stops after its first input. Absent when the instance keeps running. |
 | `until_job` | string | The job whose end stops the instance. Absent when nothing but a stop ends it. |
 

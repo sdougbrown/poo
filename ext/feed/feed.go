@@ -175,7 +175,8 @@ func (s Spec) IsStateView() bool {
 // least MinNoProbability — a picture rides the answer of its own text, and
 // a message whose text is empty is delivered unasked, for the decider
 // never sees a picture. It fails open: a message it cannot decide is
-// delivered.
+// delivered. Data names the top-level keys of a record's data object the
+// decider is given beside the sender and the text.
 //
 // A consumer that wires the runner itself applies no filter.
 type Filter struct {
@@ -189,6 +190,11 @@ type Filter struct {
 	// dropped. It is greater than 0.5 and at most 1, and it belongs to a
 	// question filter.
 	MinNoProbability float64 `json:"min_no_probability"`
+	// Data names the top-level keys of a record's data object to give the
+	// decider beside the sender and the text, and nil or empty sends none.
+	// It belongs to a question filter: a command filter is handed the
+	// whole record, so it has no list of its own.
+	Data []string `json:"data"`
 }
 
 // Script reports whether the filter is the command kind.
@@ -429,6 +435,7 @@ func (s *Set) Specs() []Spec {
 		if spec.Filter != nil {
 			filter := *spec.Filter
 			filter.Command = append([]string(nil), spec.Filter.Command...)
+			filter.Data = slices.Clone(spec.Filter.Data)
 			spec.Filter = &filter
 		}
 		out[i] = spec
@@ -686,6 +693,12 @@ func ValidateFilter(path, name string, f *Filter) error {
 		}
 		if f.MinNoProbability != 0 {
 			return fmt.Errorf("feed manifest %s: feed %q names a filter.min_no_probability, and that belongs to a filter.question", path, name)
+		}
+		// The list is refused even when it is empty: naming it at all
+		// says the manifest expects a question filter's screening, and a
+		// command filter is handed the whole record instead.
+		if f.Data != nil {
+			return fmt.Errorf("feed manifest %s: feed %q names a filter.data, and that belongs to a filter.question", path, name)
 		}
 		if f.Command[0] == "" {
 			return fmt.Errorf("feed manifest %s: feed %q has an empty filter command", path, name)
