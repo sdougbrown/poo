@@ -470,6 +470,18 @@ func (r *Reader) itemDone(ev event) []core.StreamItem {
 	if !ok {
 		return nil
 	}
+	if isTimingItem(it.Type) {
+		// The timing items are the endpoint's own: the deadline the
+		// persistent request runs under, the time reminders, and the clock
+		// calls. They are opaque to the harness and have to travel back
+		// with the next request, the way reasoning does.
+		r.reasoning = append(r.reasoning, core.ProviderBlock{
+			API:  core.APIResponses,
+			Type: it.Type,
+			Data: append(json.RawMessage(nil), ev.Item...),
+		})
+		return nil
+	}
 	switch it.Type {
 	case "reasoning":
 		if block, ok := reasoningBlock(ev.Item, it); ok {
@@ -767,6 +779,19 @@ func reasoningBlock(raw json.RawMessage, it item) (core.ProviderBlock, bool) {
 		Type: "reasoning",
 		Data: append(json.RawMessage(nil), raw...),
 	}, true
+}
+
+// isTimingItem reports whether an item type is one of the timing items.
+//
+// The API returns the absolute deadline, the current time, and the clock
+// calls that read it. None of them is an answer or a tool call the harness
+// runs.
+func isTimingItem(t string) bool {
+	switch t {
+	case "reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output":
+		return true
+	}
+	return false
 }
 
 // decodeItem decodes the item an event carries.

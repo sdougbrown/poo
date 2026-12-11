@@ -95,6 +95,7 @@ func (t *Transport) shapeRequest(req core.ChatRequest) (responses.Request, error
 	if err := t.shapeReasoning(req, info, &out); err != nil {
 		return responses.Request{}, err
 	}
+	out.Tools = responses.WithClock(out.Tools, out.Reasoning)
 
 	return out, nil
 }

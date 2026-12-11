@@ -37,6 +37,11 @@ func ShapeReasoning(setting string, info core.ModelInfo, subject, summary string
 		effort = value
 		off = slices.Contains(core.ReasoningOffWords, effort)
 	}
+	if effort == PersistentLevel {
+		return &Reasoning{Experimental: &ReasoningExperimental{
+			Persistent: &ReasoningPersistent{Deadline: PersistentDeadline},
+		}}, nil
+	}
 	if effort == "" {
 		return nil, nil
 	}
@@ -44,6 +49,33 @@ func ShapeReasoning(setting string, info core.ModelInfo, subject, summary string
 		return &Reasoning{Effort: "none"}, nil
 	}
 	return &Reasoning{Effort: effort, Summary: summary}, nil
+}
+
+// The persistent reasoning level.
+//
+// Persistent reasoning is not another effort level: the API refuses a
+// request that sets both, and the model spends time rather than tokens. It
+// is named as a level because that is the one reasoning setting a session
+// carries, and a model that declares it offers it beside its efforts.
+const (
+	// PersistentLevel is the reasoning level name that asks for
+	// persistent reasoning.
+	PersistentLevel = "persistent"
+	// PersistentDeadline is the only deadline the API takes.
+	PersistentDeadline = "24h"
+)
+
+// WithClock returns the tools with the hosted clock added when the request
+// asks for persistent reasoning.
+//
+// A persistent request includes the clock: the model checks the time it has
+// left against the deadline. The endpoint runs the clock, so no tool result
+// is sent for it.
+func WithClock(tools []Tool, reasoning *Reasoning) []Tool {
+	if !reasoning.Persistent() {
+		return tools
+	}
+	return append(tools, Tool{Type: "clock", Hosted: true})
 }
 
 // ShapeTools returns the tools the request offers, in the order it sends
