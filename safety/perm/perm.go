@@ -376,6 +376,16 @@ const (
 	decisionDeny  = "deny"
 )
 
+// Decide returns what the policy does with a call, without asking: the action
+// its rules resolve to, the reason, and the doom-loop counts when they decided.
+//
+// It is the policy's judgment for a caller that supplies its own answer to an
+// ask, such as an explicit operator action, which is the confirmation an ask
+// would wait for.
+func (p *Policy) Decide(info core.ToolCallInfo) (Action, core.AskReason, *core.RepeatCounts) {
+	return p.decide(info)
+}
+
 // decide returns what the policy does with a call.
 //
 // A call that failed its validation is not a call the rules can judge:

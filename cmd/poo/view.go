@@ -29,7 +29,7 @@ func linkedView(srv *server.Server) func(wire.ViewConn) wire.ViewHost {
 		Git:             gitRunner(probes),
 		Plugins:         plugin.Load(pluginDir(), plugin.WithReserved(commands.Reserved()...)),
 		DisplaySettings: config.DisplaySettings,
-		Registry:        registryRunner(srv.Registry(), probes),
+		Registry:        registryRunner(srv.Registry(), srv.Policy(), probes),
 	})
 }
 

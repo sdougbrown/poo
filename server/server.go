@@ -423,6 +423,10 @@ func (f *Server) ProbeEnv() hook.ProbeEnv { return f.runtime.ProbeEnv() }
 // A view host runs a plugin slash command's registered command through it.
 func (f *Server) Registry() *cli.Catalog { return f.runtime.Registry }
 
+// Policy is the permission policy the settings built. A view host checks a
+// plugin slash command against it before running the registered command.
+func (f *Server) Policy() *perm.Policy { return f.runtime.Policy }
+
 // feeds reports whether the binary runs the feeds its settings name.
 //
 // A feed is a command, so a binary that links no executor runs none.

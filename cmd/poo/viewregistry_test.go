@@ -13,6 +13,7 @@ import (
 
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/hook"
+	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 	"github.com/sdougbrown/poo/ui/viewhost"
@@ -96,7 +97,7 @@ func TestTheRegistryRunnerRunsTheSessionEntry(t *testing.T) {
 	// against, so a name it does not hold is a name the command cannot
 	// read.
 	env := []string{"PATH=" + os.Getenv("PATH"), "FIXTURE_MARKER=visible"}
-	runner := registryRunner(catalog, hook.ProbeEnv{Executor: executor, Env: env})
+	runner := registryRunner(catalog, nil, hook.ProbeEnv{Executor: executor, Env: env})
 	if runner == nil {
 		t.Fatal("the runner is nil with a catalog and an executor")
 	}
@@ -155,6 +156,43 @@ func TestTheRegistryRunnerRunsTheSessionEntry(t *testing.T) {
 	}
 }
 
+// TestTheRegistryRunnerHoldsThePolicysDeny covers the policy's word on the
+// call: a deny rule holds even for the person's own slash command, and an ask
+// runs, because typing the command is the confirmation it waits for.
+func TestTheRegistryRunnerHoldsThePolicysDeny(t *testing.T) {
+	catalog := probeManifest(t)
+	executor := &recordingExecutor{inner: bash.NewLocal()}
+	probes := hook.ProbeEnv{Executor: executor, Env: []string{"PATH=" + os.Getenv("PATH"), "FIXTURE_MARKER=visible"}}
+	dir := t.TempDir()
+	call := viewhost.RegistryCall{
+		SessionID: "s1", Dir: dir, Command: "probe", Args: map[string]any{"name": "x"},
+	}
+
+	denied, err := perm.New(perm.Options{
+		Rules: []perm.Rule{{Tool: "call_cli", CommandPrefix: "probe", Action: perm.ActionDeny}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registryRunner(catalog, denied, probes).Run(context.Background(), call); !isRefusal(err) {
+		t.Errorf("a denied command returned %v, want a registry refusal", err)
+	}
+	if n := len(executor.started()); n != 0 {
+		t.Errorf("a denied command started %d commands", n)
+	}
+
+	asking, err := perm.New(perm.Options{Unmatched: perm.ActionAsk})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registryRunner(catalog, asking, probes).Run(context.Background(), call); err != nil {
+		t.Errorf("an asked command returned %v, want it to run: the person's command is the answer", err)
+	}
+	if n := len(executor.started()); n != 1 {
+		t.Errorf("an asked command started %d commands, want 1", n)
+	}
+}
+
 // isRefusal reports that the error is the call's own refusal.
 func isRefusal(err error) bool {
 	var refusal *viewhost.RegistryRefusal
@@ -162,10 +200,10 @@ func isRefusal(err error) bool {
 }
 
 func TestTheRegistryRunnerNeedsACatalogAndAnExecutor(t *testing.T) {
-	if runner := registryRunner(nil, hook.ProbeEnv{Executor: bash.NewLocal()}); runner != nil {
+	if runner := registryRunner(nil, nil, hook.ProbeEnv{Executor: bash.NewLocal()}); runner != nil {
 		t.Error("a runner exists without a catalog")
 	}
-	if runner := registryRunner(probeManifest(t), hook.ProbeEnv{}); runner != nil {
+	if runner := registryRunner(probeManifest(t), nil, hook.ProbeEnv{}); runner != nil {
 		t.Error("a runner exists without an executor")
 	}
 }
