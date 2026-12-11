@@ -249,7 +249,8 @@ func (c Checker) rules() []rule {
 		{path: m + "/internal/jsonutil"},
 		{path: m + "/internal/schematext", allowed: []string{"github.com/sdougbrown/cli-registry/schema"}},
 		{path: m + "/ext/cli", allowed: []string{m + "/core/prompt", m + "/internal/schematext"}, external: true},
-		{path: m + "/ext/feed", allowed: []string{m + "/safety/exec", m + "/internal/scopeschema"}, external: true},
+		{path: m + "/internal/feedrecord"},
+		{path: m + "/ext/feed", allowed: []string{m + "/safety/exec", m + "/internal/feedrecord", m + "/internal/scopeschema"}, external: true},
 		// An mcp manifest's resource feed carries a feed's filter, and its
 		// templates carry the session reference the exec package validates.
 		{path: m + "/ext/mcp/manifest", allowed: []string{m + "/safety/exec", m + "/ext/feed"}, external: true},
@@ -300,6 +301,7 @@ func (c Checker) rules() []rule {
 				m + "/core/decide",
 				m + "/safety/exec",
 				m + "/ext/feed",
+				m + "/internal/feedrecord",
 				// The hook package: the policies the settings compile, and
 				// the question a session's points ask.
 				m + "/safety/hook",

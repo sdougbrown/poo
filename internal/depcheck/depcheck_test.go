@@ -201,6 +201,7 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/ext/skill (does not exist yet)",
 		m + "/ext/skill/mention (does not exist yet)",
 		m + "/internal/caps (does not exist yet)",
+		m + "/internal/feedrecord (does not exist yet)",
 		m + "/internal/jsonutil (does not exist yet)",
 		m + "/internal/schematext (does not exist yet)",
 		m + "/internal/scopeschema (does not exist yet)",
