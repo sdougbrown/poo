@@ -191,6 +191,9 @@ type SlashCall struct {
 	// Args are the registry arguments: the plugin's fixed ones, and the
 	// typed value bound to the argument it declared.
 	Args map[string]any
+	// Confirm says the person answered the policy's ask by sending the
+	// command again.
+	Confirm bool
 }
 
 // SlashIntent reads id as a slash command's intent and builds the
@@ -209,11 +212,15 @@ func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, 
 	if inst.fault != nil {
 		return SlashCall{}, true, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)
 	}
-	args, rerr := decodeArgs(id, decl.args, raw)
+	confirm, rest, rerr := splitConfirm(id, raw)
 	if rerr != nil {
 		return SlashCall{}, true, rerr
 	}
-	call := SlashCall{Command: decl.slash.command, Args: maps.Clone(decl.slash.fixed)}
+	args, rerr := decodeArgs(id, decl.args, rest)
+	if rerr != nil {
+		return SlashCall{}, true, rerr
+	}
+	call := SlashCall{Command: decl.slash.command, Args: maps.Clone(decl.slash.fixed), Confirm: confirm}
 	if call.Args == nil {
 		call.Args = map[string]any{}
 	}
@@ -230,6 +237,36 @@ func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, 
 		call.Args[decl.slash.arg] = text
 	}
 	return call, true, nil
+}
+
+// splitConfirm takes the host's confirmation out of an intent's arguments and
+// answers the rest for the intent's own strict check.
+//
+// The flag belongs to the host's ask round, never to a plugin declaration: a
+// plugin cannot declare an argument named confirm, and its handler never reads
+// this one.
+func splitConfirm(id string, raw json.RawMessage) (bool, json.RawMessage, *protocol.Error) {
+	fields := map[string]json.RawMessage{}
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, &fields); err != nil {
+			// decodeArgs reports the same malformed object.
+			return false, raw, nil
+		}
+	}
+	value, ok := fields["confirm"]
+	if !ok {
+		return false, raw, nil
+	}
+	var confirm bool
+	if err := json.Unmarshal(value, &confirm); err != nil {
+		return false, raw, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: confirm is a boolean", id)
+	}
+	delete(fields, "confirm")
+	rest, err := json.Marshal(fields)
+	if err != nil {
+		return false, raw, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %v", id, err)
+	}
+	return confirm, rest, nil
 }
 
 // intent finds a plugin intent by its full id.

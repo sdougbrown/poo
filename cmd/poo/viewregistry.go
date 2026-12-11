@@ -58,11 +58,14 @@ func (r *registryCommands) Run(ctx context.Context, call viewhost.RegistryCall) 
 		return "", &viewhost.RegistryRefusal{Err: err}
 	}
 	// The person's own command is still judged by the policy's rules: a
-	// deny holds. An ask is the policy wanting the person's
-	// confirmation, and typing the command is that confirmation, so it
-	// runs.
-	if action, _, _ := r.decide(prepared, raw, call.Dir); action == perm.ActionDeny {
+	// deny holds, and an ask is put to the person with the resolved call
+	// before anything runs.
+	action, _, _ := r.decide(prepared, raw, call.Dir)
+	switch {
+	case action == perm.ActionDeny:
 		return "", &viewhost.RegistryRefusal{Err: errors.New("the permission policy denies this command")}
+	case action == perm.ActionAsk && !call.Confirm:
+		return "", &viewhost.RegistryAsk{Summary: prepared.Summary()}
 	}
 	result, err := r.tool.Call(ctx, prepared, core.ToolEnv{
 		PrepareEnv: prepare,

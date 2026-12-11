@@ -185,12 +185,26 @@ func TestTheRegistryRunnerHoldsThePolicysDeny(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := registryRunner(catalog, asking, probes).Run(context.Background(), call); err != nil {
-		t.Errorf("an asked command returned %v, want it to run: the person's command is the answer", err)
+	if _, err := registryRunner(catalog, asking, probes).Run(context.Background(), call); !isAsk(err) {
+		t.Errorf("an asked command returned %v, want the confirmation", err)
+	}
+	if n := len(executor.started()); n != 0 {
+		t.Errorf("an asked command started %d commands before the person answered", n)
+	}
+	confirmed := call
+	confirmed.Confirm = true
+	if _, err := registryRunner(catalog, asking, probes).Run(context.Background(), confirmed); err != nil {
+		t.Errorf("a confirmed command returned %v, want it to run", err)
 	}
 	if n := len(executor.started()); n != 1 {
-		t.Errorf("an asked command started %d commands, want 1", n)
+		t.Errorf("a confirmed command started %d commands, want 1", n)
 	}
+}
+
+// isAsk reports that the error is the policy's ask.
+func isAsk(err error) bool {
+	var ask *viewhost.RegistryAsk
+	return errors.As(err, &ask)
 }
 
 // isRefusal reports that the error is the call's own refusal.

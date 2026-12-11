@@ -473,10 +473,22 @@ type IntentInfo struct {
 }
 
 // CommandResult is what a slash command's registered command answers: the
-// output a client shows the person.
+// output a client shows the person, or the call a policy asks about.
 type CommandResult struct {
 	// Notice is the command's output, ready to show.
 	Notice string `json:"notice"`
+	// Confirm, when set, is a call that has not run: the permission policy
+	// asks about it, and the client shows it before sending the intent
+	// again with confirm set.
+	Confirm *CommandConfirmation `json:"confirm,omitempty"`
+}
+
+// CommandConfirmation is a resolved registered command awaiting the person's
+// answer.
+type CommandConfirmation struct {
+	// Summary is the registered command and its resolved arguments, as a
+	// person reads them.
+	Summary string `json:"summary"`
 }
 
 // Availability says whether an intent can run now.

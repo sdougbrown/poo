@@ -42,11 +42,19 @@ type (
 		snapshot protocol.ViewSnapshot
 		err      error
 	}
-	// callDoneMsg carries the answer to a routed call.
+	// callDoneMsg carries the answer to a routed call, with what it sent.
 	callDoneMsg struct {
 		method string
+		params any
 		result json.RawMessage
 		err    error
+	}
+
+	// pendingCommand is a slash command the permission policy asked about:
+	// the resolved call the person is deciding on, and what to send again.
+	pendingCommand struct {
+		summary string
+		params  any
 	}
 	// formMsg carries a form's snapshot, or the refusal to open it.
 	formMsg struct {
@@ -121,6 +129,8 @@ type model struct {
 	skills []protocol.SkillInfo
 	// form is the open form, nil when none is.
 	form *formOverlay
+	// pending is the slash command waiting for y or n, nil when none is.
+	pending *pendingCommand
 	// width and height are the terminal's size.
 	width, height int
 	// viewWidth and viewHeight are the size the host was last told.
@@ -299,6 +309,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.fail(msg.err.Error())
 			return m, nil
 		}
+		if confirmation, ok := commandConfirmation(msg.result); ok {
+			m.pending = &pendingCommand{summary: confirmation.Summary, params: msg.params}
+			m.transcript.notice("run %s? [y/N]", confirmation.Summary)
+			m.refreshViewport()
+			return m, nil
+		}
 		if notice, ok := commandNotice(msg.result); ok {
 			m.transcript.notice("%s", notice)
 			m.refreshViewport()
@@ -424,6 +440,34 @@ func (m *model) resize(width, height int) tea.Cmd {
 
 // interruptKey says a key press is the interrupt: the terminal's Ctrl-C,
 // whether it arrived as the ETX byte or the modified key.
+// pendingKey decides a slash command the policy asked about: y or enter sends
+// it again with the confirmation, n or esc drops it, and any other key is left
+// for the prompt once the person answers.
+func (m *model) pendingKey(msg tea.KeyPressMsg) tea.Cmd {
+	pending := m.pending
+	m.pending = nil
+	switch msg.Code {
+	case tea.KeyEnter, 'y', 'Y':
+		params, ok := pending.params.(protocol.ViewIntentParams)
+		if !ok {
+			return nil
+		}
+		args := map[string]any{}
+		if len(params.Args) > 0 {
+			if err := json.Unmarshal(params.Args, &args); err != nil {
+				m.fail(fmt.Sprintf("the command's arguments could not be read: %v", err))
+				return nil
+			}
+		}
+		args["confirm"] = true
+		return m.sendArgs(params.Intent, args)
+	case tea.KeyEscape, 'n', 'N':
+		m.transcript.notice("cancelled")
+		m.refreshViewport()
+	}
+	return nil
+}
+
 func interruptKey(k tea.KeyPressMsg) bool { return k.Code == 3 || keyName(k) == "ctrl+c" }
 
 func (m *model) interruptQuits() bool { return strings.TrimSpace(m.editor.text()) == "" }
@@ -435,6 +479,9 @@ func (m *model) interruptQuits() bool { return strings.TrimSpace(m.editor.text()
 // first action that is available wins. A key no action claims is the
 // editor's, so typing reaches the draft.
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
+	if m.pending != nil {
+		return m.pendingKey(msg)
+	}
 	// Ctrl-C is the process's own interrupt whether the terminal delivers it
 	// as ETX or as a modified key, and either way an empty draft quits: a
 	// draft that is not empty is the editor's to clear, which Ctrl-C does.
@@ -996,6 +1043,19 @@ func (m *model) fail(message string) {
 	m.refreshViewport()
 }
 
+// commandConfirmation reads a slash command's answer as a call the policy
+// asks about, and reports false for any other answer.
+func commandConfirmation(raw json.RawMessage) (protocol.CommandConfirmation, bool) {
+	if len(raw) == 0 {
+		return protocol.CommandConfirmation{}, false
+	}
+	var result protocol.CommandResult
+	if err := json.Unmarshal(raw, &result); err != nil || result.Confirm == nil {
+		return protocol.CommandConfirmation{}, false
+	}
+	return *result.Confirm, true
+}
+
 // commandNotice reads a slash command's answer: the registered command's
 // output. Any other intent's answer decodes to nothing and is not shown.
 func commandNotice(raw json.RawMessage) (string, bool) {
@@ -1253,7 +1313,7 @@ func (m *model) callCmd(method string, params any) tea.Cmd {
 	return func() tea.Msg {
 		var result json.RawMessage
 		err := conn.Call(method, params, &result)
-		return callDoneMsg{method: method, result: result, err: err}
+		return callDoneMsg{method: method, params: params, result: result, err: err}
 	}
 }
 
