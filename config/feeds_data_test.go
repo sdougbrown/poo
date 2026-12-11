@@ -237,6 +237,16 @@ func TestTheFeedFilterMaxBytesIsChecked(t *testing.T) {
 	if failure.Field != "feeds.filter.max_bytes" {
 		t.Errorf("the failure names %q, want feeds.filter.max_bytes", failure.Field)
 	}
+
+	// The key reaches the discovery engine: a settings file that sets it
+	// reports the leaf as set, the way every sibling key reports itself.
+	settings, err = Parse([]byte("version: 1\nfeeds:\n  filter:\n    max_bytes: 16384\n"), FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the satisfied value: %v", err)
+	}
+	if available := Check(fieldsOf(settings), SettingsConditions{}, SettingsFields{}); !available.FeedsFilterMaxBytes.Satisfied {
+		t.Errorf("a set feeds.filter.max_bytes is not satisfied: %+v", available.FeedsFilterMaxBytes)
+	}
 }
 
 // mustJSON renders a state, failing the test when it does not encode.
