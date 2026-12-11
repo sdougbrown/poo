@@ -441,31 +441,34 @@ func (m *model) resize(width, height int) tea.Cmd {
 // interruptKey says a key press is the interrupt: the terminal's Ctrl-C,
 // whether it arrived as the ETX byte or the modified key.
 // pendingKey decides a slash command the policy asked about: y or enter sends
-// it again with the confirmation, n or esc drops it, and any other key is left
-// for the prompt once the person answers.
-func (m *model) pendingKey(msg tea.KeyPressMsg) tea.Cmd {
+// it again with the confirmation, and n or esc drops it. Any other key is the
+// prompt's, answered false: the confirmation stays pending while the person
+// types, and Ctrl-C still reaches the interrupt.
+func (m *model) pendingKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	pending := m.pending
-	m.pending = nil
 	switch msg.Code {
 	case tea.KeyEnter, 'y', 'Y':
+		m.pending = nil
 		params, ok := pending.params.(protocol.ViewIntentParams)
 		if !ok {
-			return nil
+			return nil, true
 		}
 		args := map[string]any{}
 		if len(params.Args) > 0 {
 			if err := json.Unmarshal(params.Args, &args); err != nil {
 				m.fail(fmt.Sprintf("the command's arguments could not be read: %v", err))
-				return nil
+				return nil, true
 			}
 		}
 		args["confirm"] = true
-		return m.sendArgs(params.Intent, args)
+		return m.sendArgs(params.Intent, args), true
 	case tea.KeyEscape, 'n', 'N':
+		m.pending = nil
 		m.transcript.notice("cancelled")
 		m.refreshViewport()
+		return nil, true
 	}
-	return nil
+	return nil, false
 }
 
 func interruptKey(k tea.KeyPressMsg) bool { return k.Code == 3 || keyName(k) == "ctrl+c" }
@@ -480,7 +483,9 @@ func (m *model) interruptQuits() bool { return strings.TrimSpace(m.editor.text()
 // editor's, so typing reaches the draft.
 func (m *model) key(msg tea.KeyPressMsg) tea.Cmd {
 	if m.pending != nil {
-		return m.pendingKey(msg)
+		if cmd, decided := m.pendingKey(msg); decided {
+			return cmd
+		}
 	}
 	// Ctrl-C is the process's own interrupt whether the terminal delivers it
 	// as ETX or as a modified key, and either way an empty draft quits: a

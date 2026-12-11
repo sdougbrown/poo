@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -172,5 +174,49 @@ func TestAnAskedSlashCommandCanBeDeclined(t *testing.T) {
 	}
 	if screen := screenText(m); !strings.Contains(screen, "cancelled") {
 		t.Errorf("the frame does not say the command was declined:\n%s", screen)
+	}
+}
+
+func TestAPendingConfirmationLeavesOtherKeys(t *testing.T) {
+	state := baseState("s1")
+	server := &fakeServer{t: t, host: true, state: state, snapshot: slashSnapshot(state)}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	feed(m, askDone(`{"name":"release-scout"}`))
+	feed(m, tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if m.pending == nil {
+		t.Error("a key that is no decision dropped the confirmation")
+	}
+	if got := m.editor.area.Value(); got != "x" {
+		t.Errorf("the key reached the draft as %q, want x", got)
+	}
+}
+
+func TestThePaletteListsNoSlashCommand(t *testing.T) {
+	state := baseState("s1")
+	snapshot := slashSnapshot(state)
+	snapshot.Palette = append(snapshot.Palette, protocol.PaletteEntry{
+		ID: "plugin.ops/plain", Title: "Plain command", Intent: "plugin.ops.plain",
+	})
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	press(t, m, "ctrl+p")
+	var slash, plain bool
+	for _, entry := range m.paletteEntries() {
+		switch {
+		case entry.Slash != "":
+			slash = true
+		case entry.Title == "Plain command":
+			plain = true
+		}
+	}
+	if slash {
+		t.Error("the palette lists a slash command, whose argument it cannot carry")
+	}
+	if !plain {
+		t.Error("the palette dropped an ordinary plugin command")
 	}
 }

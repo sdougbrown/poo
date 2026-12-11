@@ -224,3 +224,32 @@ func TestASlashIntentAsksBeforeARegistryRun(t *testing.T) {
 		t.Errorf("the confirm flags are %v then %v, want false then true", calls[0].Confirm, calls[1].Confirm)
 	}
 }
+
+func TestAClosedViewStopsTheRegistry(t *testing.T) {
+	set := slashSet(t)
+	entry := slashEntry(t, set)
+	started := make(chan struct{})
+	ended := make(chan error, 1)
+	registry := &fakeRegistry{run: func(ctx context.Context, _ RegistryCall) (string, error) {
+		close(started)
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return "", ctx.Err()
+	}}
+	th := newTestHost(t, Options{Plugins: set, Registry: registry}, idleState())
+	th.open()
+
+	go func() { th.intent(entry.Intent, `{"name":"release-scout"}`) }()
+	<-started
+	if rerr := th.host.Close(protocol.ViewCloseParams{SessionID: "s1"}); rerr != nil {
+		t.Fatalf("view/close: %v", rerr)
+	}
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the command ended with %v, want the view's cancellation", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the registered command outlived the view")
+	}
+}
