@@ -404,6 +404,52 @@ func TestTheFilterPromptTakesTheUpperBound(t *testing.T) {
 	}
 }
 
+// subscribeDataCall is a subscribe_feed call that names a prompt and the
+// data keys the question is asked with. A call whose prompt is empty is
+// the refusal case.
+func subscribeDataCall(callID, feed, question string, data []string) core.ToolCall {
+	raw, _ := json.Marshal(map[string]any{"feed": feed, "prompt": question, "data": data})
+	return core.ToolCall{CallID: callID, Name: core.SubscribeFeedToolName, Arguments: raw}
+}
+
+// TestTheToolCallCarriesTheCallsData covers the production path: a scripted
+// subscribe_feed call naming a prompt plus its data keys reports the prompt
+// the tool's own decoding built, and a call naming data with no prompt is
+// refused.
+func TestTheToolCallCarriesTheCallsData(t *testing.T) {
+	tr := scripted([]fakeResponse{
+		{calls: []core.ToolCall{subscribeDataCall("c1", "audit", "Only the tests.", []string{"author", "body"})}},
+		{text: "the answer"},
+		{calls: []core.ToolCall{subscribeDataCall("c2", "audit", "", []string{"author"})}},
+		{text: "the answer"},
+	})
+	sink := &recordingSink{}
+	ask := make(chan struct{})
+	seen := make(chan promptSeen, 1)
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		core.WithDecider(core.ModelInfo{}, decide.DeciderFunc(promptAnswer)),
+		core.WithFeeds(thePromptedFeed(reportingFeed(ask, seen))),
+	)
+	runSession(t, s, "subscribe with data")
+	runSession(t, s, "subscribe with data and no prompt")
+
+	results := toolResults(sink, core.SubscribeFeedToolName)
+	if len(results) != 2 {
+		t.Fatalf("the session recorded %d subscribe results, want 2", len(results))
+	}
+	if results[0].IsError {
+		t.Fatalf("the call with a prompt and data failed: %s", results[0].Text)
+	}
+	ask <- struct{}{}
+	got := <-seen
+	if !got.set || !slices.Equal(got.prompt.Data, []string{"author", "body"}) {
+		t.Errorf("the instance's data is %v, want the keys the call named", got.prompt.Data)
+	}
+	if !results[1].IsError {
+		t.Errorf("a call naming data with no prompt is %v, want a refusal", results[1].Text)
+	}
+}
+
 // TestTheFilterPromptCarriesTheCallsData covers the prompt's data list: the
 // keys the call names ride the prompt the instance reports, an explicit
 // empty list is the call naming no keys, and a later call replaces the

@@ -59,19 +59,18 @@ func TestTheCommandFilterReadsTheProducersData(t *testing.T) {
 // filter that writes a data of its own replaces the producer's, and a filter
 // that writes none drops it.
 func TestTheCommandFilterOwnsTheDeliveredData(t *testing.T) {
+	// wantFrom is the sender the delivered record names: the filter's
+	// own when it rewrote the record, the producer's when it only
+	// stripped the data.
 	cases := []struct {
-		// name names the case.
-		name string
-		// filter is the fixture filter the feed runs.
-		filter string
-		// wantText is the text the filter writes back.
+		name     string
+		filter   string
+		wantFrom string
 		wantText string
-		// wantKind is the data kind the delivered record carries, empty
-		// when it carries none.
 		wantKind string
 	}{
-		{name: "the filter rewrites the data", filter: "filter-replace-data", wantText: "the filter own message", wantKind: "rewritten"},
-		{name: "the filter drops the data", filter: "filter-strip-data", wantText: "the structured message"},
+		{name: "the filter rewrites the data", filter: "filter-replace-data", wantFrom: "filter", wantText: "the filter own message", wantKind: "rewritten"},
+		{name: "the filter drops the data", filter: "filter-strip-data", wantFrom: "alice", wantText: "the structured message"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -87,12 +86,8 @@ func TestTheCommandFilterOwnsTheDeliveredData(t *testing.T) {
 			if len(queued) != 1 {
 				t.Fatalf("the session queued %d records, want the one", len(queued))
 			}
-			if want := `<feed name="chat" from="alice">` + c.wantText + `</feed>`; c.name == "the filter rewrites the data" {
-				if queued[0].Text != `<feed name="chat" from="filter">the filter own message</feed>` {
-					t.Errorf("the record is %q, want the filter's own", queued[0].Text)
-				}
-			} else if queued[0].Text != want {
-				t.Errorf("the record is %q, want %q", queued[0].Text, want)
+			if queued[0].Text != `<feed name="chat" from="`+c.wantFrom+`">`+c.wantText+`</feed>` {
+				t.Errorf("the record is %q, want the one from %s", queued[0].Text, c.wantFrom)
 			}
 			kind, _ := dataOf(t, queued[0].Data)
 			if kind != c.wantKind {

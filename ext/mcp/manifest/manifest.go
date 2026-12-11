@@ -552,6 +552,13 @@ func readResourceFeed(path, server, name string, declared resourceFeed) (Resourc
 	if err := feed.ValidateFilter(path, name, declared.Filter); err != nil {
 		return ResourceFeedDecl{}, err
 	}
+	// The list is refused even when it is empty: a resource or channel
+	// feed's records carry no data, so the keys could never reach the
+	// decider, and a manifest that names them expects a screening this
+	// feed cannot give.
+	if declared.Filter != nil && declared.Filter.Data != nil {
+		return ResourceFeedDecl{}, fmt.Errorf("mcp manifest %s: the server %q: the resource feed %q names a filter.data, and a resource or channel feed's records carry no data", path, server, name)
+	}
 	return ResourceFeedDecl{
 		Name:        name,
 		Resource:    declared.Resource,

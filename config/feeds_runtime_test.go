@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"strconv"
 	"testing"
 	"time"
 
@@ -44,6 +45,62 @@ func decisionState(t *testing.T, state any) filterStateFields {
 		t.Fatalf("decoding the decision state %s: %v", raw, err)
 	}
 	return fields
+}
+
+// TestTheFilterCapTakesTheSettingsValue covers the settings key's runtime
+// effect: a configured feeds.filter.max_bytes below the default bounds the
+// decision state at the configured cap, so a wiring defect that keeps the
+// value from reaching the filter cannot pass silently.
+func TestTheFilterCapTakesTheSettingsValue(t *testing.T) {
+	const question = "Does this message need attention?"
+	const cap = 1024
+	path := filepath.Join(t.TempDir(), "feed.json")
+	manifest := `{
+  "version": 1,
+  "feeds": {
+    "inbox": {
+      "command": ["sh", "-c", "printf '%s\\n' \"$@\"", "feed",
+        "{\"text\":\"` + strings.Repeat("x", 4000) + `\"}"],
+      "on_idle": "wake",
+      "filter": {"question": "` + question + `", "min_no_probability": 0.9}
+    }
+  }
+}`
+	if err := os.WriteFile(path, []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Parse([]byte(theFeedsSettings(path)+"  filter:\n    max_bytes: "+strconv.Itoa(cap)+"\n"), config.FormatYAML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	transport := pootest.NewTransport(pootest.Turn{Text: "ack"})
+	sink := pootest.NewSink()
+	runtime.Options.Transport = transport
+	runtime.Options.Sink = sink
+	model := decide.DeciderFunc(func(ctx context.Context, state any, _ string, qs []decide.Question) ([]decide.Answer, error) {
+		raw, _ := json.Marshal(state)
+		if len(raw) > cap {
+			t.Errorf("the decision state is %d bytes, want it bounded by the configured %d", len(raw), cap)
+		}
+		var marker struct {
+			Truncated bool `json:"truncated"`
+		}
+		_ = json.Unmarshal(raw, &marker)
+		if !marker.Truncated {
+			t.Errorf("the decision state is not marked truncated, though it caps a 4000-byte message at %d bytes", cap)
+		}
+		answer := decide.Answer{ID: qs[0].ID, Probabilities: map[string]float64{"false": 0.01, "true": 0.99}}
+		return []decide.Answer{answer}, nil
+	})
+	sess, err := core.New(runtime.Options, core.WithDecider(core.ModelInfo{}, model))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sess.Close() })
+	waitUntil(t, "the oversized message to reach the chat model", func() bool {
+		return theModelRead(transport, `<feed name="inbox">`+strings.Repeat("x", 4000)+`</feed>`, core.FeedOrigin("inbox"))
+	})
 }
 
 func TestFeedFilterDropsOnlyAConfidentNo(t *testing.T) {
