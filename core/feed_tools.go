@@ -99,8 +99,9 @@ func (t *SubscribeFeedTool) Prepare(raw json.RawMessage, env PrepareEnv) (Prepar
 		// Data names the top-level keys of a record's data object the
 		// prompt's question is asked with. The decoder leaves it nil
 		// when the call names no list, and a non-nil list, empty or
-		// not, is the call naming one: an explicit [] sends no data,
-		// where an omitted key leaves the manifest's list alone.
+		// not, is the call naming one: an omitted key and an explicit
+		// [] both send no data, replacing the feed's own list while
+		// the prompt is set.
 		Data []string `json:"data"`
 		// UntilJob is the job whose end stops the instance, and empty when
 		// the call names none.
