@@ -73,7 +73,7 @@ View-feed rules:
 - **Line failures:** missing `data`, `text` or `image` present, invalid JSON, or a value over **64 KiB** fails the attempt. With `restart: true`, the feed row shows `restarting` with `last_error`. Otherwise it shows `faulted`. Every failure goes to the operator log; the model never sees it.
 - **No log leakage:** state values update live state only. They never appear in the event log, wire notifications, or session record log.
 - **Model isolation:** view feeds never appear in the system prompt, `jobs`, `cancel_job`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
-- **Provenance:** view feeds load only from the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`). View entries in other manifest paths are skipped with a warning naming the file; model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops that directory loading, so a session whose `feeds.paths` does not name it runs no view feed.
+- **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. View entries in any other manifest path (a `feeds.commands` manifest, an MCP resource) are skipped with a warning naming the file; model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
 #### Where the values surface
@@ -103,7 +103,7 @@ Each view feed instance is a row under `feeds` in the session's [live state](/ex
 }
 ```
 
-Copy it into `$XDG_CONFIG_HOME/poo/feeds/`; view feeds load only from there. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) draws its running runs and errors.
+Copy it into `$XDG_CONFIG_HOME/poo/feeds/` or any directory `feeds.paths` names. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) draws its running runs and errors.
 
 Avenor owns the `avenor feed status` command, not poo. The command has this contract:
 

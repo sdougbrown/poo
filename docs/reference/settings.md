@@ -511,7 +511,7 @@ cli_registry:
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. |
+| `feeds.paths` | `string[]` | Empty | Feed manifest directories. Relative paths resolve against the working directory; `~/` resolves under `$HOME`. A path named here is trusted for view-targeted feeds, like the default user feeds directory. |
 | `feeds.commands` | `string[][]` | Empty | Commands whose stdout is a feed manifest in JSON, one bare argv per entry, run in order when the session is built. A command's manifest is checked exactly as a file's is. |
 | `feeds.defaults` | `bool` | `true` | Load manifests from poo's default `feeds` directory under the user config directory. Set `false` to isolate. |
 

@@ -12,7 +12,7 @@ import (
 // feed with no warning, so a key the view-feed rules refuse fails here.
 func TestTheAvenorStatusExampleLoadsAsAViewFeed(t *testing.T) {
 	const dir = "../../_examples/feeds"
-	set, warnings, err := feed.LoadFrom(dir, dir)
+	set, warnings, err := feed.LoadFrom([]string{dir}, dir)
 	if err != nil {
 		t.Fatalf("the example does not load: %v", err)
 	}

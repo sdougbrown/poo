@@ -183,7 +183,7 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 	})
 	otherFile := filepath.Join(otherDir, "feeds.json")
 
-	set, warnings, err := feed.LoadFrom(userDir, userDir, otherDir)
+	set, warnings, err := feed.LoadFrom([]string{userDir}, userDir, otherDir)
 	if err != nil {
 		t.Fatalf("feed.LoadFrom failed: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 	if err := os.WriteFile(dupFile, []byte(`{"version":1,"feeds":{"user-view":{"command":["true"],"kind":"state","target":"view"}}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	set, warnings, err = feed.LoadFrom(userDir, userDir, dupFile)
+	set, warnings, err = feed.LoadFrom([]string{userDir}, userDir, dupFile)
 	if err != nil {
 		t.Fatalf("feed.LoadFrom failed on shadowed out-of-dir view feed: %v", err)
 	}
@@ -218,6 +218,48 @@ func TestAViewFeedOutsideTheUserDirectoryIsSkippedWithAWarning(t *testing.T) {
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], dupFile) {
 		t.Errorf("warnings = %v, want warning naming %q", warnings, dupFile)
+	}
+}
+
+// TestAViewFeedInATrustedPathLoads covers the trusted set: every directory the
+// operator names is trusted for view-targeted feeds, not only the user feeds
+// directory, and a path outside the set is still skipped with a warning.
+func TestAViewFeedInATrustedPathLoads(t *testing.T) {
+	userDir := writeManifest(t, map[string]any{
+		"user-model": map[string]any{"command": []string{"true"}},
+	})
+	trustedDir := writeManifest(t, map[string]any{
+		"trusted-view": map[string]any{"command": []string{"true"}, "kind": "state", "target": "view"},
+	})
+	untrustedDir := writeManifest(t, map[string]any{
+		"other-view": map[string]any{"command": []string{"true"}, "kind": "state", "target": "view"},
+	})
+
+	set, warnings, err := feed.LoadFrom([]string{userDir, trustedDir}, userDir, trustedDir, untrustedDir)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom failed: %v", err)
+	}
+	if !set.Has("user-model") || !set.Has("trusted-view") {
+		t.Fatalf("loaded feeds = %+v, want the user model feed and the trusted view feed", set.Specs())
+	}
+	if set.Has("other-view") {
+		t.Errorf("loaded the view feed outside the trusted set: %+v", set.Specs())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "other-view") {
+		t.Errorf("warnings = %v, want 1 warning naming other-view", warnings)
+	}
+
+	// An empty trusted set trusts nothing: the empty root is not the working
+	// directory.
+	set, warnings, err = feed.LoadFrom(nil, trustedDir)
+	if err != nil {
+		t.Fatalf("feed.LoadFrom with no trusted roots failed: %v", err)
+	}
+	if set.Has("trusted-view") {
+		t.Errorf("loaded a view feed with no trusted root: %+v", set.Specs())
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "trusted-view") {
+		t.Errorf("warnings = %v, want 1 warning naming trusted-view", warnings)
 	}
 }
 
@@ -247,9 +289,9 @@ func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
 
 	// Naming the user dir (or a file in it) alongside defaults must not
 	// produce a duplicate-definition error.
-	set, warnings, err := feed.LoadFrom(userDir, userDir, userDir, otherDir)
+	set, warnings, err := feed.LoadFrom([]string{userDir}, userDir, userDir, otherDir)
 	if err != nil {
-		t.Fatalf("feed.LoadFrom(userDir, userDir, userDir, otherDir): %v", err)
+		t.Fatalf("feed.LoadFrom([]string{userDir}, userDir, userDir, otherDir): %v", err)
 	}
 	if !set.Has("user-view") || !set.Has("user-model") || !set.Has("project-model") || set.Has("project-view") {
 		t.Fatalf("unexpected specs: %+v", set.Specs())
@@ -258,9 +300,9 @@ func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
 		t.Fatalf("warnings = %v, want 1 warning for project-view", warnings)
 	}
 
-	setFile, warnings, err := feed.LoadFrom(userDir, userDir, userFile)
+	setFile, warnings, err := feed.LoadFrom([]string{userDir}, userDir, userFile)
 	if err != nil {
-		t.Fatalf("feed.LoadFrom(userDir, userDir, userFile): %v", err)
+		t.Fatalf("feed.LoadFrom([]string{userDir}, userDir, userFile): %v", err)
 	}
 	if !setFile.Has("user-view") || !setFile.Has("user-model") || len(warnings) != 0 {
 		t.Fatalf("unexpected result for repeated user file: specs=%+v warnings=%v", setFile.Specs(), warnings)
@@ -268,9 +310,9 @@ func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
 
 	// Defaults off (userDir not prepended to paths), but userDir explicitly
 	// listed in paths: its view entries still load because they are in userDir.
-	setExplicit, warnings, err := feed.LoadFrom(userDir, userFile)
+	setExplicit, warnings, err := feed.LoadFrom([]string{userDir}, userFile)
 	if err != nil {
-		t.Fatalf("feed.LoadFrom(userDir, userFile): %v", err)
+		t.Fatalf("feed.LoadFrom([]string{userDir}, userFile): %v", err)
 	}
 	if !setExplicit.Has("user-view") || !setExplicit.Has("user-model") || len(warnings) != 0 {
 		t.Fatalf("explicit user file with defaults off: specs=%+v warnings=%v", setExplicit.Specs(), warnings)
@@ -278,9 +320,9 @@ func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
 
 	// Defaults off and only otherDir listed: userDir is not loaded at all,
 	// and otherDir's view entry is skipped with a warning.
-	setOtherOnly, warnings, err := feed.LoadFrom(userDir, otherDir)
+	setOtherOnly, warnings, err := feed.LoadFrom([]string{userDir}, otherDir)
 	if err != nil {
-		t.Fatalf("feed.LoadFrom(userDir, otherDir): %v", err)
+		t.Fatalf("feed.LoadFrom([]string{userDir}, otherDir): %v", err)
 	}
 	if setOtherOnly.Has("user-view") || setOtherOnly.Has("user-model") {
 		t.Fatalf("defaults off with only otherDir should not load userDir feeds: %+v", setOtherOnly.Specs())
@@ -302,7 +344,7 @@ func TestLoadFromDeduplicatesUserDirAndClassifiesByPath(t *testing.T) {
 		t.Fatalf("writing the colliding manifest: %v", err)
 	}
 	_, wantErr := feed.Load(collideDir, userDir)
-	_, _, gotErr := feed.LoadFrom(userDir, collideDir, userDir)
+	_, _, gotErr := feed.LoadFrom([]string{userDir}, collideDir, userDir)
 	if wantErr == nil || gotErr == nil {
 		t.Fatalf("expected duplicate errors: Load=%v LoadFrom=%v", wantErr, gotErr)
 	}
@@ -331,9 +373,9 @@ func TestAnUnreadableUserDirDoesNotFailALoadThatNeverNamesIt(t *testing.T) {
 		t.Skip("the user directory is still readable despite mode 000")
 	}
 
-	set, warnings, err := feed.LoadFrom(userDir, otherDir)
+	set, warnings, err := feed.LoadFrom([]string{userDir}, otherDir)
 	if err != nil {
-		t.Fatalf("feed.LoadFrom(userDir, otherDir) read an unreadable user directory: %v", err)
+		t.Fatalf("feed.LoadFrom([]string{userDir}, otherDir) read an unreadable user directory: %v", err)
 	}
 	if !set.Has("project-model") || len(warnings) != 0 {
 		t.Fatalf("specs = %+v, warnings = %v, want the model feed and no warning", set.Specs(), warnings)

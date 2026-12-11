@@ -1416,8 +1416,12 @@ func (r *Runtime) loadFeeds(opts BuildOptions, workingDir string, on bool, feeds
 			Err:     err,
 		}
 	}
+	// The user feeds directory and every path the operator named are trusted
+	// to declare view-targeted feeds: naming a path is the operator's own
+	// choice, and a command's manifest is still not.
 	userDir, _ := defaultManifestDir("feeds")
-	set, warnings, err := feed.LoadFromSources(userDir, append(pathSources(resolved), printed...)...)
+	trusted := append([]string{userDir}, resolved...)
+	set, warnings, err := feed.LoadFromSources(trusted, append(pathSources(resolved), printed...)...)
 	if err != nil {
 		field := "feeds.paths"
 		message := "the feeds do not load"

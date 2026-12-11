@@ -240,28 +240,29 @@ func Load(paths ...string) (*Set, error) {
 }
 
 // LoadFrom reads feed manifests from paths, enforcing view-feed provenance
-// against userDir: view-targeted feeds load only from files discovered inside
-// userDir, and any view-targeted entry from another file is skipped with a
-// warning naming the file while model-targeted entries in the same file still
-// load. Discovery runs once over paths so repeated paths deduplicate and file
-// order matches Load.
+// against trusted: view-targeted feeds load only from files discovered inside
+// one of the trusted directories, and any view-targeted entry from another
+// file is skipped with a warning naming the file while model-targeted entries
+// in the same file still load. Discovery runs once over paths so repeated
+// paths deduplicate and file order matches Load.
 //
-// userDir is read only when paths name it or something under it, which the
-// default directory does whenever a load takes its defaults. A load that
-// names nothing there trusts no file, and a user directory it never reads
-// cannot fail it.
-func LoadFrom(userDir string, paths ...string) (*Set, []string, error) {
+// A trusted directory is read only when paths name it or something under it,
+// which the default user feeds directory does whenever a load takes its
+// defaults. A load that names nothing there trusts no file, and a directory it
+// never reads cannot fail it.
+func LoadFrom(trusted []string, paths ...string) (*Set, []string, error) {
 	sources := make([]cliregistry.Source, len(paths))
 	for i, path := range paths {
 		sources[i] = cliregistry.Source{Path: path}
 	}
-	return LoadFromSources(userDir, sources...)
+	return LoadFromSources(trusted, sources...)
 }
 
 // LoadFromSources reads feed manifests from on-disk Path sources and in-memory
-// Data/Reader sources, enforcing view-feed provenance against userDir: only
-// files discovered inside userDir may declare view-targeted feeds.
-func LoadFromSources(userDir string, sources ...cliregistry.Source) (*Set, []string, error) {
+// Data/Reader sources, enforcing view-feed provenance against trusted: only
+// files discovered inside one of the trusted directories may declare
+// view-targeted feeds.
+func LoadFromSources(trusted []string, sources ...cliregistry.Source) (*Set, []string, error) {
 	var paths []string
 	for _, src := range sources {
 		if src.Path != "" {
@@ -276,14 +277,17 @@ func LoadFromSources(userDir string, sources ...cliregistry.Source) (*Set, []str
 			return nil, nil, fmt.Errorf("feed manifests: %w", err)
 		}
 	}
-	userSet := map[string]bool{}
-	if userDir != "" && namesUserDir(files, userDir) {
-		userFiles, err := manifest.Discover(userDir)
+	trustedSet := map[string]bool{}
+	for _, dir := range trusted {
+		if !namesRoot(files, dir) {
+			continue
+		}
+		rootFiles, err := manifest.Discover(dir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, nil, fmt.Errorf("feed manifests: %w", err)
 		}
-		for _, f := range userFiles {
-			userSet[f] = true
+		for _, f := range rootFiles {
+			trustedSet[f] = true
 		}
 	}
 	accumulated := newSpecAccumulator()
@@ -292,7 +296,7 @@ func LoadFromSources(userDir string, sources ...cliregistry.Source) (*Set, []str
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := accumulated.add(file, userSet[file], fileSpecs); err != nil {
+		if err := accumulated.add(file, trustedSet[file], fileSpecs); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -339,7 +343,7 @@ func newSpecAccumulator() *specAccumulator {
 func (a *specAccumulator) add(sourceName string, trusted bool, sourceSpecs []Spec) error {
 	for _, spec := range sourceSpecs {
 		if !trusted && spec.TargetsView() {
-			a.warnings = append(a.warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory", spec.Name, sourceName))
+			a.warnings = append(a.warnings, fmt.Sprintf("feed %q in %s targets the view and is skipped: view feeds only load from the user feeds directory or a path feeds.paths names", spec.Name, sourceName))
 			continue
 		}
 		if first, dup := a.defined[spec.Name]; dup {
@@ -375,17 +379,20 @@ func loadFiles(files []string, trusted func(string) bool) (*Set, []string, error
 	return accumulated.set(), accumulated.warnings, nil
 }
 
-// namesUserDir reports whether a discovered file is the user feeds directory
-// or lies under it. Both sides are compared as cleaned absolute paths, the
-// form Discover returns.
-func namesUserDir(files []string, userDir string) bool {
-	root, err := filepath.Abs(userDir)
+// namesRoot reports whether a discovered file is root or lies under it. Both
+// sides are compared as cleaned absolute paths, the form Discover returns. An
+// empty root names nothing: it is not the working directory.
+func namesRoot(files []string, root string) bool {
+	if root == "" {
+		return false
+	}
+	abs, err := filepath.Abs(root)
 	if err != nil {
 		return false
 	}
-	root = filepath.Clean(root)
+	abs = filepath.Clean(abs)
 	for _, file := range files {
-		if file == root || strings.HasPrefix(file, root+string(filepath.Separator)) {
+		if file == abs || strings.HasPrefix(file, abs+string(filepath.Separator)) {
 			return true
 		}
 	}
