@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,11 +15,24 @@ import (
 
 func (m *model) command(line string) tea.Cmd {
 	m.editor.reset()
-	command, arg := commands.Resolve(line)
+	command, arg := commands.ResolveExtra(line, m.slashExtras())
+	if command.Name == "" {
+		// A known slash name with text it cannot take is refused here:
+		// a recognized plugin command never reaches the model as a
+		// prompt.
+		name, _, _ := strings.Cut(line, " ")
+		if entry, ok := m.slashEntry(commands.Name(name)); ok {
+			m.fail(fmt.Sprintf("%s takes no argument", entry.Slash))
+			return nil
+		}
+	}
 	if !command.Available(commands.TUI) {
 		m.transcript.notice("%s is available only in the REPL", command.Name)
 		m.refreshViewport()
 		return nil
+	}
+	if entry, ok := m.slashEntry(command.Name); ok {
+		return m.runSlash(entry, arg)
 	}
 	switch command.Name {
 	case commands.Attach:
@@ -29,7 +43,7 @@ func (m *model) command(line string) tea.Cmd {
 	case commands.Quit:
 		return tea.Quit
 	case commands.HelpList:
-		m.transcript.notice("%s", commands.Help(commands.TUI))
+		m.transcript.notice("%s", commands.HelpExtra(commands.TUI, m.slashExtras()))
 		m.refreshViewport()
 	case commands.Model:
 		return m.chooseModel(arg)
@@ -57,6 +71,52 @@ func (m *model) command(line string) tea.Cmd {
 		return m.cd(arg)
 	}
 	return nil
+}
+
+// slashExtras are the plugin-declared slash commands the view offers: the
+// palette entries that answer a slash name.
+func (m *model) slashExtras() []commands.Extra {
+	var extras []commands.Extra
+	for _, entry := range m.view.palette {
+		if entry.Slash == "" {
+			continue
+		}
+		extras = append(extras, commands.Extra{Name: commands.Name(entry.Slash), Arg: entry.Arg, Help: entry.Title})
+	}
+	return extras
+}
+
+// slashEntry finds the palette entry a slash name answers to.
+func (m *model) slashEntry(name commands.Name) (protocol.PaletteEntry, bool) {
+	for _, entry := range m.view.palette {
+		if entry.Slash == string(name) {
+			return entry, true
+		}
+	}
+	return protocol.PaletteEntry{}, false
+}
+
+// runSlash runs a plugin slash command: the typed text is bound to the one
+// argument the entry declares, and the intent the entry names runs it.
+//
+// The entry is the plugin's declaration, so the person's text is the only
+// thing this path adds to the call: the registered command's name never comes
+// from the draft.
+func (m *model) runSlash(entry protocol.PaletteEntry, arg string) tea.Cmd {
+	if enabled, reason := m.enabled(entry.Intent); !enabled {
+		m.fail(reason)
+		return nil
+	}
+	arg = strings.TrimSpace(arg)
+	if entry.Arg != "" && arg == "" {
+		m.fail(fmt.Sprintf("%s needs a %s", entry.Slash, entry.Arg))
+		return nil
+	}
+	args := map[string]any{}
+	if entry.Arg != "" {
+		args[entry.Arg] = arg
+	}
+	return m.sendArgs(entry.Intent, args)
 }
 
 // configureDoneMsg carries a role move's answer: the roles the session

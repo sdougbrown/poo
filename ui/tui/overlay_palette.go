@@ -64,6 +64,11 @@ func (m *model) paletteEntries() []protocol.PaletteEntry {
 	filter := strings.ToLower(m.palette.filter)
 	var out []protocol.PaletteEntry
 	for _, entry := range entries {
+		if entry.Slash != "" {
+			// A slash command is typed in the editor, where its
+			// argument goes: the palette carries no argument for it.
+			continue
+		}
 		if strings.Contains(strings.ToLower(entry.Title), filter) {
 			out = append(out, entry)
 		}

@@ -30,6 +30,7 @@ A plugin file declares its identity and what it contributes:
 | `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
 | `bind(scope, key, ids)` | Binds a key to intents. The scope may be any scope the base keymap binds; `overlay.ask` is refused. |
 | `command(title, intent, args)` | Adds a palette entry that runs an intent. |
+| `slash(name, command, arg, fixed, help)` | Declares a slash command that runs a registered CLI command. |
 | `theme(**tokens)` | Sets theme tokens by name. |
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
@@ -37,6 +38,22 @@ Segment and measure builtins build render output: `seg`, `line`, `trunc`, `token
 A `line` with `style = "powerline"` joins its segments with arrows that point away from the edge it is aligned to. A left-aligned line ends on a right-pointing arrow. A right-aligned line starts on a left-pointing arrow and ends flush against the right edge.
 
 `intent`, `bind`, and `command` accept only intent ids the base table or a plugin declares, and never a protected intent. A violation fails the plugin's load.
+
+## Slash commands
+
+`slash` declares a command a person types, beside poo's own:
+
+```python
+plugin(name = "rename")
+slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"},
+      help = "Rename this session for Avenor peers")
+```
+
+The first argument is the slash name. The second is a registered command's name from the [CLI registry](/capabilities/cli-registry), never an executable or a shell line. `arg` names the one registry argument the text after the command binds to. `fixed` are registry arguments the plugin supplies itself. The example runs `avenor_peers` with `{"action": "rename", "name": <what you typed>}`.
+
+The registry's schema validates the merged arguments before any process exists. A name the entry does not take is refused with the registry's own message. The command runs where the session's tools run: the session's working directory, executor, and environment bindings, `session:id` included. It runs off the view's owner, and the TUI shows what it wrote. A slash command is the person's own action, so it raises no permission ask: the operator who invokes it is the authorization.
+
+The command is an explicit operator action. A render, a timer, or a model call cannot reach it. Only a person's action sends the intent: the slash command, or a palette entry that names the same intent. The plugin cannot name an executable.
 
 ## Slots
 

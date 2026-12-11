@@ -45,6 +45,7 @@ type (
 	// callDoneMsg carries the answer to a routed call.
 	callDoneMsg struct {
 		method string
+		result json.RawMessage
 		err    error
 	}
 	// formMsg carries a form's snapshot, or the refusal to open it.
@@ -296,6 +297,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case callDoneMsg:
 		if msg.err != nil {
 			m.fail(msg.err.Error())
+			return m, nil
+		}
+		if notice, ok := commandNotice(msg.result); ok {
+			m.transcript.notice("%s", notice)
+			m.refreshViewport()
 		}
 		return m, nil
 	case steerResult:
@@ -514,8 +520,13 @@ func (m *model) resolve(scope string, actions []string) (tea.Cmd, bool) {
 			if line := strings.TrimSpace(m.editor.area.Value()); strings.HasPrefix(line, "/") {
 				// Only a line the shared vocabulary names is a command;
 				// an unrecognized "/"-prefixed line is the model's to
-				// read, the repl's rule too, and falls through.
-				if command, _ := commands.Resolve(line); command.Name != "" {
+				// read, the repl's rule too, and falls through. A known
+				// plugin name with text it cannot take is still the
+				// plugin's: command() refuses it.
+				command, _ := commands.ResolveExtra(line, m.slashExtras())
+				name, _, _ := strings.Cut(line, " ")
+				_, extra := m.slashEntry(commands.Name(name))
+				if command.Name != "" || extra {
 					return m.command(line), true
 				}
 			}
@@ -985,6 +996,19 @@ func (m *model) fail(message string) {
 	m.refreshViewport()
 }
 
+// commandNotice reads a slash command's answer: the registered command's
+// output. Any other intent's answer decodes to nothing and is not shown.
+func commandNotice(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var result protocol.CommandResult
+	if err := json.Unmarshal(raw, &result); err != nil || result.Notice == "" {
+		return "", false
+	}
+	return result.Notice, true
+}
+
 // refreshViewport puts the transcript back in the viewport at the current size.
 func (m *model) refreshViewport() {
 	m.viewport.SetContent(strings.Join(m.transcript.lines(m.width), "\n"))
@@ -1227,7 +1251,9 @@ func (m *model) formCmd(method string, params any) tea.Cmd {
 func (m *model) callCmd(method string, params any) tea.Cmd {
 	conn := m.conn
 	return func() tea.Msg {
-		return callDoneMsg{method: method, err: conn.Call(method, params, nil)}
+		var result json.RawMessage
+		err := conn.Call(method, params, &result)
+		return callDoneMsg{method: method, result: result, err: err}
 	}
 }
 

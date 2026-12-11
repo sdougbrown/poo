@@ -24,6 +24,7 @@ var builtins = starlark.StringDict{
 	"intent":  starlark.NewBuiltin("intent", intentBuiltin),
 	"bind":    starlark.NewBuiltin("bind", bindBuiltin),
 	"command": starlark.NewBuiltin("command", commandBuiltin),
+	"slash":   starlark.NewBuiltin("slash", slashBuiltin),
 	"theme":   starlark.NewBuiltin("theme", themeBuiltin),
 	"publish": starlark.NewBuiltin("publish", publishBuiltin),
 	"seg":     starlark.NewBuiltin("seg", segBuiltin),

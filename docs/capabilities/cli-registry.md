@@ -191,6 +191,7 @@ Every registered command runs where `bash` runs:
 - **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`_examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
+- **Operator slash commands**: A [UI plugin's](/capabilities/ui-plugins#slash-commands) slash command runs one registry entry the same way. The registry validates the arguments. The command runs in the session's directory, with its bindings and executor.
 
 ## Non-CLI JSON script tools
 
