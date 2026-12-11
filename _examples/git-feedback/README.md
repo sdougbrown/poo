@@ -46,15 +46,19 @@ session resumes where it stopped across restarts, and each busy episode
   and the `sh -c` wrapper expands it into the positional the CLI requires.
 - `--include-self` is deliberate: the CLI's default would silently drop
   events the stream's own account authored, and the session's question
-  filter can make that decision instead (drop your own `AI Agent`
-  comments, deliver everyone else's). Set the question when subscribing:
+  filter can make that decision instead. The filter sees only
+  `{feed, from: "", text}`, where `text` is the event summary and not the
+  comment body, and the agent's `👾 AI Agent` comments are authored by the
+  same account as the human's. It cannot separate the two, so do not ask it
+  to: a self-filtering prompt only produces false drops. Keep the question
+  permissive (or omit it entirely) and skip your own posts while reading:
 
   ```json
   {
     "feed": "git-feedback",
     "scope": {"url": "https://github.com/owner/name/pull/7"},
-    "prompt": "Does this message report feedback from a human rather than the agent's own AI Agent comments?",
-    "min_no_probability": 0.9
+    "prompt": "Is this a new review or comment event on the pull request from a reviewer, human or bot? Review bots such as umpire-bot are reviewers.",
+    "min_no_probability": 0.6
   }
   ```
 
