@@ -2,6 +2,7 @@ package feed
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"strings"
 	"sync"
@@ -107,7 +108,7 @@ func TestTheLineLimitIsOnCompleteLines(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			var texts []string
 			reader := &lineReader{
-				emit: func(_, text string, _ *Image) error {
+				emit: func(_, text string, _ *Image, _ json.RawMessage) error {
 					texts = append(texts, text)
 					return nil
 				},

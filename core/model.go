@@ -300,7 +300,7 @@ type Message struct {
 	// Cause says why the message was cut short: "interrupt" or
 	// "provider_error". It is set only on a partial message.
 	Cause Cause `json:"cause,omitempty"`
-	// Data is the object a feed's filter produced beside the message's
+	// Data is the object a feed delivered beside the message's
 	// text, and nil for a message that has none. It is the record's side
 	// channel, the way a tool result's structured payload is: the model
 	// reads the text, and a consumer of the message reads the object.

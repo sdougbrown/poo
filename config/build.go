@@ -3440,6 +3440,7 @@ func (r *Runtime) addElevatedTools(opts BuildOptions, toolOptions ToolOptions, t
 // feed and a model feed alike, and the two cannot resolve a reference
 // differently.
 type feedWiring struct {
+	filterMaxBytes int
 	// executor is the executor the feed's command runs through.
 	executor exec.Executor
 	// lookup resolves a manifest's `env:NAME` reference against the
@@ -3456,7 +3457,11 @@ type feedWiring struct {
 // executor and run no process, and a resource feed defers the missing
 // executor to its attempt.
 func newFeedWiring(r *Runtime) feedWiring {
-	return feedWiring{executor: r.executor, lookup: exec.Lookup(r.Env)}
+	maxBytes := defaultFeedFilterBytes
+	if r.Settings.Feeds.Filter.MaxBytes != nil {
+		maxBytes = *r.Settings.Feeds.Filter.MaxBytes
+	}
+	return feedWiring{executor: r.executor, lookup: exec.Lookup(r.Env), filterMaxBytes: maxBytes}
 }
 
 // feedSpec maps the manifest entry's fields onto the core's spec.
@@ -3473,8 +3478,11 @@ func (w feedWiring) feedSpec(spec feed.Spec) poo.FeedSpec {
 }
 
 // run returns the runner for one attempt of a message feed's command.
-func (w feedWiring) run(spec feed.Spec) feed.Run {
-	return feed.Runner(spec, w.executor, w.lookup)
+//
+// The runner hands over the record's object as well as its text, so a
+// command filter reads the data the feed's producer wrote.
+func (w feedWiring) run(spec feed.Spec) feed.RunWithData {
+	return feed.RunnerWithData(spec, w.executor, w.lookup)
 }
 
 // stateRun returns the runner for one attempt of a state feed's command.
@@ -3499,7 +3507,7 @@ func (w feedWiring) resolver(io poo.FeedIO) func(scope, name string) (string, er
 // filter reaches what the feed reaches.
 func (w feedWiring) stage(ctx context.Context, io poo.FeedIO, spec feed.Spec) (func(scope, name string) (string, error), func(string, string, *poo.FeedImage, json.RawMessage) error) {
 	session := w.resolver(io)
-	return session, filterEmitter(ctx, io, spec, w.executor, w.lookup, session)
+	return session, filterEmitter(ctx, io, spec, w.executor, w.lookup, session, w.filterMaxBytes)
 }
 
 // resolveFeedRuns builds the feeds the session runs.
@@ -3563,11 +3571,11 @@ func (r *Runtime) resolveFeedRuns(opts BuildOptions) error {
 			// other, and copied here. A nil image is a text-only
 			// message — the conversion would name an image with no
 			// path — so it passes through as nil.
-			return run(ctx, io.Dir, session, func(from, text string, image *feed.Image) error {
+			return run(ctx, io.Dir, session, func(from, text string, image *feed.Image, data json.RawMessage) error {
 				if image == nil {
-					return emit(from, text, nil, nil)
+					return emit(from, text, nil, data)
 				}
-				return emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, nil)
+				return emit(from, text, &poo.FeedImage{Path: image.Path, MediaType: image.MediaType}, data)
 			}, io.Log)
 		}
 		specs = append(specs, out)

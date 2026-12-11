@@ -145,6 +145,9 @@ func (s *Settings) checkValues() error {
 	if err := s.checkManifestCommands(); err != nil {
 		return err
 	}
+	if n := s.Feeds.Filter.MaxBytes; n != nil && *n < minFeedFilterBytes {
+		return &Error{Code: CodeInvalid, Field: "feeds.filter.max_bytes", Message: fmt.Sprintf("must be at least %d bytes", minFeedFilterBytes)}
+	}
 	if err := s.checkAskers(); err != nil {
 		return err
 	}

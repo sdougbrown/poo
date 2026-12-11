@@ -1349,7 +1349,7 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 		Mode:       InputModeFeed,
 		Text:       rendered,
 		// The attachments are the files the input carries beside its
-		// text, and Data is the object a filter produced, so a held input
+		// text, and Data is the structured object, so a held input
 		// is still one after a restart.
 		Attachments: cloneAttachments(in.attachments),
 		Data:        cloneRaw(in.data),

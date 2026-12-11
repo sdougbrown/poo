@@ -403,10 +403,7 @@ func TestAScriptFilterRefusesOutputPastTheRecordCap(t *testing.T) {
 	}
 }
 
-// TestAFeedWithoutAFilterIgnoresData covers the rule that a record's data is
-// the filter's to produce: a feed that runs no filter delivers its text, and
-// the data field it writes is a field the session does not know.
-func TestAFeedWithoutAFilterIgnoresData(t *testing.T) {
+func TestAFeedWithoutAFilterDeliversData(t *testing.T) {
 	_, transport, sink, _, _ := filterFeedSession(t, "chat", map[string]any{
 		"command": []string{feedScript(t, "filterless-data")},
 		"on_idle": "wake",
@@ -418,11 +415,12 @@ func TestAFeedWithoutAFilterIgnoresData(t *testing.T) {
 	if len(queued) != 1 {
 		t.Fatalf("the session queued %d inputs, want the one message", len(queued))
 	}
-	if queued[0].Data != nil {
-		t.Errorf("the input carries the data %q, and a feed without a filter has none", queued[0].Data)
+	want := `{"kind": "note"}`
+	if string(queued[0].Data) != want {
+		t.Errorf("queued data = %s, want %s", queued[0].Data, want)
 	}
-	if msg := deliveredFeedMessage(sink); msg == nil || msg.Data != nil {
-		t.Errorf("the delivered message carries data %q, and a feed without a filter has none", msg.Data)
+	if msg := deliveredFeedMessage(sink); msg == nil || string(msg.Data) != want {
+		t.Errorf("delivered message = %+v, want data %s", msg, want)
 	}
 }
 

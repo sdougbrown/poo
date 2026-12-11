@@ -205,7 +205,7 @@ type MessageRecord struct {
 	Role Role `json:"role"`
 	// Content is the message's content blocks.
 	Content []ContentBlock `json:"content"`
-	// Data is the object a feed's filter produced beside the message's
+	// Data is the object a feed delivered beside the message's
 	// text. Absent when the message has none.
 	Data json.RawMessage `json:"data,omitempty"`
 	// MessageID is the message's session-monotonic id, e.g. "m7". It is

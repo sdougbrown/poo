@@ -138,14 +138,66 @@ func TestAScriptFilterLoadsWithItsCommand(t *testing.T) {
 	if got := strings.Join(filter.Command, " "); got != "sh -c cat" {
 		t.Errorf("the filter's command is %q, want the manifest's", got)
 	}
-	if filter.Question != "" || filter.MinNoProbability != 0 {
-		t.Errorf("the command filter carries a question (%q, %v)", filter.Question, filter.MinNoProbability)
+	if filter.Question != "" || filter.MinNoProbability != 0 || filter.Data != nil {
+		t.Errorf("the command filter carries a question (%q, %v) or data (%v)", filter.Question, filter.MinNoProbability, filter.Data)
 	}
 	// A copy of the spec owns its argv, so a consumer that changes one
 	// cannot change what the next run starts.
 	specs[0].Filter.Command[0] = "changed"
 	if set.Specs()[0].Filter.Command[0] != "sh" {
 		t.Error("changing a copy's filter command changed the set")
+	}
+}
+
+// TestAQuestionFilterLoadsItsDataKeys covers the question filter's data
+// list: the keys a manifest selects are the spec's, in the order it wrote
+// them, and the list is the spec's own rather than the loader's.
+func TestAQuestionFilterLoadsItsDataKeys(t *testing.T) {
+	set, err := feed.Load(writeManifest(t, map[string]any{
+		"broker": map[string]any{
+			"command": []string{"true"},
+			"filter":  map[string]any{"question": "Deliver this?", "min_no_probability": 0.9, "data": []string{"author", "body"}},
+		},
+	}))
+	if err != nil {
+		t.Fatalf("loading the manifest: %v", err)
+	}
+	specs := set.Specs()
+	filter := specs[0].Filter
+	if filter == nil || filter.Script() {
+		t.Fatalf("the spec's filter is %+v, want a question filter", filter)
+	}
+	if !slices.Equal(filter.Data, []string{"author", "body"}) {
+		t.Errorf("the filter's data is %v, want the manifest's keys in order", filter.Data)
+	}
+	// A copy of the spec owns its list, so a consumer that changes one
+	// cannot change what the next record is asked about.
+	specs[0].Filter.Data[0] = "changed"
+	if got := set.Specs()[0].Filter.Data; !slices.Equal(got, []string{"author", "body"}) {
+		t.Errorf("changing a copy's data changed the set: %v", got)
+	}
+}
+
+// TestACommandFilterRefusesADataList covers the refusal: a command filter
+// is handed the whole record, so a data list of its own is a manifest that
+// does not hold. The refusal holds for an empty list too: naming the key
+// says the manifest expected a question filter's screening.
+func TestACommandFilterRefusesADataList(t *testing.T) {
+	for _, data := range [][]string{{"author"}, {}} {
+		t.Run(strings.Join(append([]string{"data"}, data...), ","), func(t *testing.T) {
+			_, err := feed.Load(writeManifest(t, map[string]any{
+				"broker": map[string]any{
+					"command": []string{"true"},
+					"filter":  map[string]any{"command": []string{"jq"}, "data": data},
+				},
+			}))
+			if err == nil {
+				t.Fatal("the load accepted a data list on a command filter")
+			}
+			if !strings.Contains(err.Error(), "filter.data") {
+				t.Errorf("the failure %q does not name filter.data", err)
+			}
+		})
 	}
 }
 

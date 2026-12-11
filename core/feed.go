@@ -63,14 +63,15 @@ type FeedIO struct {
 	// reference resolves through it.
 	Scope map[string]string
 	// Emit queues one input, which may carry an image and the structured
-	// data a filter produced. It returns the session's refusal
-	// (ErrSessionClosed, ErrSessionBroken, a store error) or the image's
-	// own failure. A model that reads no images or an image that does not
-	// read fails the attempt either way.
+	// object the record carried beside its text. It returns the session's
+	// refusal (ErrSessionClosed, ErrSessionBroken, a store error) or the
+	// image's own failure. A model that reads no images or an image that
+	// does not read fails the attempt either way.
 	//
-	// data is the object a filter's record carried beside its text, and
-	// it is nil for a feed that runs no filter: a record's data is the
-	// filter's to produce.
+	// data is the object the record carried beside its text, and it is
+	// nil when the record named none. A feed's command and a command
+	// filter both put one there; the object is the record's, not the
+	// session's to fill in.
 	Emit func(from, text string, image *FeedImage, data json.RawMessage) error
 	// Decider returns the session's recorded decision model, fetched
 	// for each decision because the session can switch models while the
@@ -105,6 +106,11 @@ type FeedFilterPrompt struct {
 	// applies, or the session's default when the manifest names none. A
 	// value that is set is greater than 0.5 and at most 1.
 	MinNoProbability float64
+	// Data names the top-level keys of a record's data object the
+	// decision model is given beside the sender and the text. It replaces
+	// the manifest's list while the prompt is set, and nil or empty means
+	// the record's data is not shown.
+	Data []string
 }
 
 // DefaultPromptMinNoProbability is the probability of no at which a filter
@@ -891,7 +897,9 @@ func (s *Session) runFeedAttempt(f *feedState, attempt int) (err error) {
 			if f.filterPrompt.Question == "" {
 				return FeedFilterPrompt{}, false
 			}
-			return f.filterPrompt, true
+			prompt := f.filterPrompt
+			prompt.Data = slices.Clone(f.filterPrompt.Data)
+			return prompt, true
 		},
 		Log: s.feedLogger(f.instance),
 	})
@@ -2090,6 +2098,9 @@ func filterOverrideNotice(spec FeedSpec, prompt *FeedFilterPrompt) string {
 // hasMinNoProbability reports whether the call named a min_no_probability
 // at all: the value's zero is the "named none" convention, so an explicit
 // zero is out of range and is refused, not folded into the clear.
+//
+// A data names itself: decoding the call's list leaves it nil when the
+// key is absent and a non-nil, possibly empty, list when it is present.
 func checkFeedPrompt(spec FeedSpec, hasDecider bool, prompt FeedFilterPrompt, hasMinNoProbability bool) (FeedFilterPrompt, error) {
 	question := strings.TrimSpace(prompt.Question)
 	if question == "" {
@@ -2098,6 +2109,9 @@ func checkFeedPrompt(spec FeedSpec, hasDecider bool, prompt FeedFilterPrompt, ha
 		}
 		if hasMinNoProbability {
 			return FeedFilterPrompt{}, fmt.Errorf("the call names a min_no_probability, and a min_no_probability belongs to a filter prompt")
+		}
+		if prompt.Data != nil {
+			return FeedFilterPrompt{}, fmt.Errorf("the call names data, and data belongs to a filter prompt")
 		}
 		return FeedFilterPrompt{}, nil
 	}
@@ -2110,7 +2124,7 @@ func checkFeedPrompt(spec FeedSpec, hasDecider bool, prompt FeedFilterPrompt, ha
 	if hasMinNoProbability && !(prompt.MinNoProbability > 0.5 && prompt.MinNoProbability <= 1) {
 		return FeedFilterPrompt{}, fmt.Errorf("the min_no_probability %v is outside the range a filter prompt takes, which is greater than 0.5 and at most 1", prompt.MinNoProbability)
 	}
-	return FeedFilterPrompt{Question: question, MinNoProbability: prompt.MinNoProbability}, nil
+	return FeedFilterPrompt{Question: question, MinNoProbability: prompt.MinNoProbability, Data: slices.Clone(prompt.Data)}, nil
 }
 
 // checkFeedScope validates a subscription's scope against the feed's

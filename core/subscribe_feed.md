@@ -15,6 +15,7 @@ Feeds you can start:
 - A feed whose filter failed is suspended, and subscribing to it again starts it again.
 - A scope says what to watch. Each field takes one string. Where the feed gives a pattern, the whole value must match it.
 - A prompt is the question the decision model is asked about each message, and it replaces the feed's own question while it is set. An empty prompt clears it.
+- With a nonempty prompt, list the top-level data keys the decision model needs. An omitted or empty list sends no data.
 - A feed whose manifest runs a filter command takes no prompt, and neither does a session with no decision model.
 {{range .OptionalFeeds}}- {{.Name}}{{with .Description}}: {{.}}{{end}}
 {{with .Scope}}  The subscription supplies the scope field{{if gt (len .) 1}}s{{end}} {{range $i, $field := .}}{{if $i}}, {{end}}{{$field.Name}}{{with .Description}}: {{.}}{{end}}{{with .Pattern}} (must match {{.}}){{end}}{{end}}.

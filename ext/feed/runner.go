@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/sdougbrown/poo/internal/feedrecord"
 	"github.com/sdougbrown/poo/internal/scopeschema"
 	"github.com/sdougbrown/poo/safety/exec"
 )
@@ -44,6 +45,13 @@ var silentLogger = slog.New(slog.DiscardHandler)
 // the session it runs beside rather than the directory the binary was
 // built in, and its scoped references resolve beside that session.
 type Run func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(from, text string, image *Image) error, log *slog.Logger) error
+
+// RunWithData is one attempt of a feed's process, with the record's data.
+//
+// It is Run with the object the record carried beside its text handed to
+// the session as well. A feed whose record names no data passes nil, and
+// a consumer that keeps the data is what a feed's filter sees.
+type RunWithData func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(from, text string, image *Image, data json.RawMessage) error, log *slog.Logger) error
 
 // Image is the image a feed's message names, by its path.
 //
@@ -105,7 +113,31 @@ type StateRun func(ctx context.Context, dir string, session func(scope, name str
 // resolver the caller hands over. A reference that does not resolve fails
 // the attempt, and the command does not start.
 func Runner(spec Spec, ex exec.Executor, env func(string) (string, bool)) Run {
+	withData := RunnerWithData(spec, ex, env)
 	return func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(from, text string, image *Image) error, log *slog.Logger) error {
+		// The old seam has nowhere to put a record's data, so it is
+		// dropped here: a consumer that wires this adapter keeps the
+		// messages it always did, and one that wants the data calls
+		// RunnerWithData.
+		return withData(ctx, dir, session, func(from, text string, image *Image, _ json.RawMessage) error {
+			return emit(from, text, image)
+		}, log)
+	}
+}
+
+// RunnerWithData returns the run that runs one attempt of a feed's command
+// and hands the session the object each record carries.
+//
+// It is Runner with the record's `data` on the emit:
+//
+//	{"text": "the message", "from": "alice", "data": {"kind": "note"}}
+//
+// The data is the object the record carried, or nil when it named none,
+// and a `null` is none. A data that is not a JSON object is a protocol
+// failure, the way a line that is not a record is: the attempt fails and
+// the command is stopped.
+func RunnerWithData(spec Spec, ex exec.Executor, env func(string) (string, bool)) RunWithData {
+	return func(ctx context.Context, dir string, session func(scope, name string) (string, error), emit func(from, text string, image *Image, data json.RawMessage) error, log *slog.Logger) error {
 		return runAttempt(ctx, spec, ex, env, dir, session, log, func(cancel context.CancelFunc) *lineReader {
 			return &lineReader{emit: emit, cancel: cancel}
 		})
@@ -178,16 +210,11 @@ func runAttempt(ctx context.Context, spec Spec, ex exec.Executor, env func(strin
 }
 
 // message is one line of a feed's stdout: the input the feed emits.
-type message struct {
-	// Text is the message's text. It is required, unless the message
-	// names an image.
-	Text string `json:"text"`
-	// From names the sender, and is empty when the feed names none.
-	From string `json:"from"`
-	// Image is the image the message names, and nil when it names
-	// none.
-	Image *Image `json:"image,omitempty"`
-}
+//
+// The record's shape is the one a command filter reads and writes, so both
+// ends of the pipe accept the same envelope. The runner's own message type
+// is an alias for it, and the JSON tags live there.
+type message = feedrecord.Record
 
 // lineReader turns a command's stdout into the inputs the feed emits.
 //
@@ -198,9 +225,9 @@ type message struct {
 // the executor keeps writing to, and the command behind a full pipe
 // would never end.
 type lineReader struct {
-	// emit queues one message input. It is the session's, and its refusal ends
-	// the attempt.
-	emit func(from, text string, image *Image) error
+	// emit queues one message input, with the object the record carries.
+	// It is the session's, and its refusal ends the attempt.
+	emit func(from, text string, image *Image, data json.RawMessage) error
 	// emitState delivers one state value when stateMode is true.
 	emitState func(data json.RawMessage) error
 	// stateMode switches the line grammar from messages to {"data": <JSON>}.
@@ -286,16 +313,27 @@ func (r *lineReader) accept(line string) error {
 	if err := json.Unmarshal([]byte(line), &msg); err != nil {
 		return r.fail(fmt.Errorf("a line is not a feed message: %w", err))
 	}
-	if msg.Text == "" && msg.Image == nil {
-		return r.fail(fmt.Errorf("a feed message has no text"))
+	data, err := msg.Validate()
+	if err != nil {
+		return r.fail(fmt.Errorf("a feed message %w", err))
 	}
-	if msg.Image != nil && msg.Image.Path == "" {
-		return r.fail(fmt.Errorf("a feed message names an image with no path"))
-	}
-	if err := r.emit(msg.From, msg.Text, msg.Image); err != nil {
+	if err := r.emit(msg.From, msg.Text, imageOf(msg.Image), data); err != nil {
 		return r.fail(err)
 	}
 	return nil
+}
+
+// imageOf returns the feed package's image for the record's, and nil for a
+// record that names none.
+//
+// The record's own shape is the shared one, and the emitter's is the
+// package's public one: the two carry the same fields, and this is the one
+// place they meet.
+func imageOf(image *feedrecord.Image) *Image {
+	if image == nil {
+		return nil
+	}
+	return &Image{Path: image.Path, MediaType: image.MediaType}
 }
 
 // acceptState decodes one state feed line {"data": <JSON>} and delivers the

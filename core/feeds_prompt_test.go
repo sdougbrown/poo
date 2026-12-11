@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -300,6 +301,16 @@ func TestTheFilterPromptHoldsTheCallsOwnValues(t *testing.T) {
 			want:   "belongs to a filter prompt",
 		},
 		{
+			name:   "data with no prompt",
+			prompt: core.FeedFilterPrompt{Data: []string{"author"}},
+			want:   "data belongs to a filter prompt",
+		},
+		{
+			name:   "an empty data list with no prompt",
+			prompt: core.FeedFilterPrompt{Data: []string{}},
+			want:   "data belongs to a filter prompt",
+		},
+		{
 			name:   "a probability at the bound",
 			prompt: core.FeedFilterPrompt{Question: "Only the tests.", MinNoProbability: 0.5},
 			want:   "greater than 0.5 and at most 1",
@@ -390,5 +401,87 @@ func TestTheFilterPromptTakesTheUpperBound(t *testing.T) {
 	}
 	if !started {
 		t.Error("the accepted call did not start the feed")
+	}
+}
+
+// TestTheFilterPromptCarriesTheCallsData covers the prompt's data list: the
+// keys the call names ride the prompt the instance reports, an explicit
+// empty list is the call naming no keys, and a later call replaces the
+// list whole. The prompt is read through its JSON, so a field the prompt
+// gains is one the test sees without a struct to keep in step.
+func TestTheFilterPromptCarriesTheCallsData(t *testing.T) {
+	tr := scripted([]fakeResponse{{text: "the answer"}})
+	sink := &recordingSink{}
+	ask := make(chan struct{})
+	seen := make(chan promptSeen, 1)
+	s := newTestSession(t, testOptions(t, tr, &echoTool{}, sink),
+		core.WithDecider(core.ModelInfo{}, decide.DeciderFunc(promptAnswer)),
+		core.WithFeeds(thePromptedFeed(reportingFeed(ask, seen))),
+	)
+	read := func() promptSeen {
+		t.Helper()
+		ask <- struct{}{}
+		return <-seen
+	}
+	promptJSON := func(prompt core.FeedFilterPrompt) map[string]any {
+		t.Helper()
+		raw, err := json.Marshal(prompt)
+		if err != nil {
+			t.Fatalf("encoding the prompt: %v", err)
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("decoding the prompt %s: %v", raw, err)
+		}
+		return decoded
+	}
+	// FeedFilterPrompt carries no JSON tags, so its fields serialize by
+	// their Go names. The prompt is still read through its JSON, the way a
+	// consumer of it would be.
+	dataOf := func(got promptSeen) []any {
+		t.Helper()
+		data, _ := promptJSON(got.prompt)["Data"].([]any)
+		return data
+	}
+
+	// A call that names the keys is the prompt's own list.
+	if _, _, err := core.SubscribeFeedWithPrompt(s, "audit", nil, &core.FeedFilterPrompt{Question: "Only the tests.", Data: []string{"author", "body"}}); err != nil {
+		t.Fatalf("the call is %v, want a started instance", err)
+	}
+	if got := read(); !got.set || !slices.Equal(dataOf(got), []any{"author", "body"}) {
+		t.Errorf("the instance's data is %v, want the keys the call named", dataOf(got))
+	}
+
+	// A later call replaces the list whole, so a key the first call named
+	// does not survive the second.
+	if _, _, err := core.SubscribeFeedWithPrompt(s, "audit", nil, &core.FeedFilterPrompt{Question: "Only the tests.", Data: []string{"kind"}}); err != nil {
+		t.Fatalf("the second call is %v, want the instance already there", err)
+	}
+	if got := read(); !slices.Equal(dataOf(got), []any{"kind"}) {
+		t.Errorf("the replaced data is %v, want the second call's list alone", dataOf(got))
+	}
+
+	// An explicit empty list is the call naming no keys, not a clear: the
+	// prompt stays set and its data is empty.
+	if _, _, err := core.SubscribeFeedWithPrompt(s, "audit", nil, &core.FeedFilterPrompt{Question: "Only the tests.", Data: []string{}}); err != nil {
+		t.Fatalf("the explicit empty list is %v, want it accepted", err)
+	}
+	got := read()
+	if !got.set || got.prompt.Question != "Only the tests." {
+		t.Errorf("the empty list cleared the prompt: %+v, %v", got.prompt, got.set)
+	}
+	if data, present := promptJSON(got.prompt)["Data"]; !present || len(data.([]any)) != 0 {
+		t.Errorf("the prompt's data is %v, want an empty list the model sent", data)
+	}
+
+	// The getter hands out a copy: a consumer that changes the list cannot
+	// change what the next record is asked about.
+	first := read()
+	if len(first.prompt.Data) > 0 {
+		first.prompt.Data[0] = "changed"
+	}
+	second := read()
+	if slices.Contains(second.prompt.Data, "changed") {
+		t.Errorf("changing a reported prompt changed the instance's data: %v", second.prompt.Data)
 	}
 }

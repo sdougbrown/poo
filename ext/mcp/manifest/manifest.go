@@ -32,6 +32,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -218,7 +219,8 @@ func (s *Set) Warnings() []string {
 // Feeds returns the feeds the manifests declare for the named
 // server, in name order. A server whose manifests declare none has none.
 //
-// The declarations are copies, including each filter's command.
+// The declarations are copies, including each filter's command and the
+// keys its question is asked with.
 func (s *Set) Feeds(server string) []ResourceFeedDecl {
 	if s == nil || len(s.feeds[server]) == 0 {
 		return nil
@@ -229,6 +231,7 @@ func (s *Set) Feeds(server string) []ResourceFeedDecl {
 		if decl.Filter != nil {
 			filter := *decl.Filter
 			filter.Command = append([]string(nil), decl.Filter.Command...)
+			filter.Data = slices.Clone(decl.Filter.Data)
 			decl.Filter = &filter
 		}
 		out[i] = decl
