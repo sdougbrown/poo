@@ -65,11 +65,48 @@ func (c Command) Usage() string {
 	return string(c.Name) + " [" + c.arg + "]"
 }
 
+// Extra is a command a client adds to the table: a plugin-declared slash
+// command, offered beside the built-in vocabulary.
+type Extra struct {
+	// Name is the command as it is typed, e.g. "/rename".
+	Name Name
+	// Arg is the command's argument in brackets, empty when it takes none.
+	Arg string
+	// Help is the command's line in /help and in completion.
+	Help string
+}
+
+// command reads the extra as a table entry. An extra is the TUI's: the
+// plugins that declare one decorate the view the TUI draws.
+func (e Extra) command() Command {
+	return Command{Name: e.Name, arg: e.Arg, Help: e.Help, doors: TUI}
+}
+
+// Reserved returns every name and alias the table answers to, across both
+// doors: the names a client-added command may not take.
+func Reserved() []string {
+	var out []string
+	for _, entry := range table {
+		out = append(out, string(entry.Name))
+		out = append(out, entry.aliases...)
+	}
+	return out
+}
+
 // Offered returns the commands a door runs, in the table's order.
-func Offered(door Door) []Command {
+func Offered(door Door) []Command { return OfferedExtra(door, nil) }
+
+// OfferedExtra is Offered with the extras a client adds, after the table's
+// own commands.
+func OfferedExtra(door Door, extras []Extra) []Command {
 	var out []Command
 	for _, entry := range table {
 		if entry.Available(door) {
+			out = append(out, entry)
+		}
+	}
+	for _, extra := range extras {
+		if entry := extra.command(); entry.Available(door) {
 			out = append(out, entry)
 		}
 	}
@@ -78,23 +115,42 @@ func Offered(door Door) []Command {
 
 // Resolve recognizes a bare command or a command followed by a space and an
 // argument. A line that is not a command returns the zero value.
-func Resolve(line string) (Command, string) {
+func Resolve(line string) (Command, string) { return ResolveExtra(line, nil) }
+
+// ResolveExtra is Resolve with the extras a client adds. The table's own
+// commands are read first: an extra never shadows one.
+func ResolveExtra(line string, extras []Extra) (Command, string) {
 	name, arg, hasArg := strings.Cut(line, " ")
+	arg = strings.TrimSpace(arg)
 	for _, entry := range table {
 		if name == string(entry.Name) || slices.Contains(entry.aliases, name) {
 			if !hasArg || entry.arg != "" {
-				return entry, strings.TrimSpace(arg)
+				return entry, arg
 			}
-			break
+			return Command{}, ""
 		}
+	}
+	for _, extra := range extras {
+		if name != string(extra.Name) {
+			continue
+		}
+		if !hasArg || extra.Arg != "" {
+			return extra.command(), arg
+		}
+		return Command{}, ""
 	}
 	return Command{}, ""
 }
 
-func Help(door Door) string {
+// Help is the /help text for a door.
+func Help(door Door) string { return HelpExtra(door, nil) }
+
+// HelpExtra is Help with the extras a client adds, after the table's own
+// commands.
+func HelpExtra(door Door, extras []Extra) string {
 	var lines []string
 	for _, entry := range table {
-		usage, help := entry.Usage(), entry.Help
+		help := entry.Help
 		if !entry.Available(door) {
 			switch entry.doors {
 			case REPL:
@@ -103,7 +159,15 @@ func Help(door Door) string {
 				help += " (TUI only)"
 			}
 		}
-		lines = append(lines, fmt.Sprintf("%-18s%s", usage, help))
+		lines = append(lines, fmt.Sprintf("%-18s%s", entry.Usage(), help))
+	}
+	for _, extra := range extras {
+		entry := extra.command()
+		help := entry.Help
+		if !entry.Available(door) {
+			help += " (TUI only)"
+		}
+		lines = append(lines, fmt.Sprintf("%-18s%s", entry.Usage(), help))
 	}
 	return strings.Join(lines, "\n")
 }

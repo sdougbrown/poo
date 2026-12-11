@@ -1,7 +1,9 @@
 package viewhost
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 
@@ -154,14 +156,35 @@ func (h *Host) intent(p *projection, params protocol.ViewIntentParams) (json.Raw
 // pluginIntent runs a plugin intent's handler on the owner, where every call
 // into the session's plugins runs. The handler changes only its plugin's own
 // state, and what it changes reaches the client as the view's next update.
+//
+// A slash command's intent is the exception the declaration makes: its call is
+// read on the owner, and the registered command itself runs off it, so a long
+// command never holds the view's rendering.
 func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMessage, *protocol.Error) {
-	var rerr *protocol.Error
+	var (
+		rerr     *protocol.Error
+		registry *plugin.SlashCall
+		dir      string
+		ctx      = context.Background()
+	)
 	if err := p.call(func() {
 		if p.view == nil {
 			rerr = viewNotOpen(p.id)
 			return
 		}
 		p.refresh()
+		call, handled, err := p.plugins.SlashIntent(id, args)
+		if handled {
+			if err == nil {
+				registry = &call
+				dir = p.state.Session.WorkingDir
+				// The view's context ends the command with the view:
+				// a person who closes it stops what it started.
+				ctx = p.view.ctx
+			}
+			rerr = err
+			return
+		}
 		changed, err := p.plugins.Intent(id, args, p.pluginView())
 		if changed {
 			p.view.stale = true
@@ -173,7 +196,42 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 	if rerr != nil {
 		return nil, rerr
 	}
+	if registry != nil {
+		return p.host.runRegistry(ctx, p.id, dir, *registry)
+	}
 	return json.RawMessage("{}"), nil
+}
+
+// runRegistry runs a slash command's registered command off the owner, on the
+// request that asked for it, and answers the client with what it wrote.
+//
+// The command is the session's: its id is what a manifest's session:id
+// resolves to, and it runs in the directory the session works in. The answer
+// is the person's to read, so the client shows the text and the exit status
+// together.
+func (h *Host) runRegistry(ctx context.Context, sessionID, dir string, call plugin.SlashCall) (json.RawMessage, *protocol.Error) {
+	if h.opts.Registry == nil {
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable,
+			"this process runs no CLI registry, so %s cannot run", call.Command)
+	}
+	text, err := h.opts.Registry.Run(ctx, RegistryCall{
+		SessionID: sessionID,
+		Dir:       dir,
+		Command:   call.Command,
+		Args:      call.Args,
+	})
+	if err != nil {
+		var refusal *RegistryRefusal
+		if errors.As(err, &refusal) {
+			return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %v", call.Command, refusal)
+		}
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "%s did not run: %v", call.Command, err)
+	}
+	answer, err := json.Marshal(protocol.CommandResult{Notice: text})
+	if err != nil {
+		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the command's answer could not be encoded: %v", err)
+	}
+	return answer, nil
 }
 
 // unavailable is the refusal for an intent the state does not allow now.

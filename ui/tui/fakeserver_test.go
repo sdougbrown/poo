@@ -66,6 +66,9 @@ type fakeServer struct {
 	snapshot protocol.ViewSnapshot
 	// form is what a form.open intent answers with.
 	form protocol.FormSnapshot
+	// intentAnswer, when set, is what every view/intent answers with,
+	// instead of an empty object.
+	intentAnswer json.RawMessage
 	// submitRefusal, when set, is the form_invalid reason every form
 	// submit is refused with.
 	submitRefusal string
@@ -345,6 +348,10 @@ func (s *fakeServer) line(line string) {
 		s.intents = append(s.intents, recordedIntent{intent: params.Intent, args: params.Args})
 		s.mu.Unlock()
 		s.signal()
+		if len(s.intentAnswer) > 0 {
+			s.reply(request.ID, s.intentAnswer)
+			return
+		}
 		switch params.Intent {
 		case "form.open":
 			s.reply(request.ID, s.form)

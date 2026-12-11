@@ -40,15 +40,16 @@ type completionEntry struct {
 // skill whose name a command already answers to is the command's.
 func (m *model) completionEntries(inline bool) []completionEntry {
 	var entries []completionEntry
+	extras := m.slashExtras()
 	if !inline {
-		for _, command := range commands.Offered(commands.TUI) {
+		for _, command := range commands.OfferedExtra(commands.TUI, extras) {
 			entries = append(entries, completionEntry{name: string(command.Name), usage: command.Usage(), help: command.Help})
 		}
 	}
 	for _, skill := range m.skills {
 		name := "/" + skill.Name
 		if !inline {
-			if command, _ := commands.Resolve(name); command.Name != "" {
+			if command, _ := commands.ResolveExtra(name, extras); command.Name != "" {
 				continue
 			}
 		}

@@ -19,6 +19,7 @@
 package viewhost
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -57,6 +58,9 @@ type Options struct {
 	// Plugins are the UI plugins the binary loaded when it started. Nil
 	// loads none, and the view is the built-in chrome.
 	Plugins *plugin.Set
+	// Registry runs a plugin slash command's registered CLI command. Nil
+	// runs none: a slash command is then refused with a clear error.
+	Registry Registry
 	// DisplaySettings reads the settings form's values and conditions
 	// from the document settings/get answers: config.DisplaySettings, in
 	// a binary that links the settings. Nil serves no settings form.
@@ -69,6 +73,47 @@ type Clock interface {
 	Now() time.Time
 	// After returns a channel that receives once d has passed.
 	After(d time.Duration) <-chan time.Time
+}
+
+// Registry runs one registered CLI command for a session, on the person's
+// explicit slash command.
+//
+// The command is the session's own registry entry, run where the session's
+// tools run: the implementation resolves a manifest's environment bindings
+// against the session's scrubbed environment, `session:id` included, and
+// starts the process through the session's executor. Nothing a plugin renders
+// or a timer runs reaches it; only a view intent the client sends does.
+type Registry interface {
+	// Run runs call and answers what it wrote. A call the registry refuses
+	// before running returns a *RegistryRefusal; any other error is an
+	// execution failure.
+	Run(ctx context.Context, call RegistryCall) (string, error)
+}
+
+// RegistryRefusal is the error a Registry returns for a call it refused
+// before running: an entry the catalog does not hold, or arguments the
+// entry's schema does not accept. The host reports it as an invalid intent
+// argument; any other error is an execution failure.
+type RegistryRefusal struct{ Err error }
+
+func (e *RegistryRefusal) Error() string { return e.Err.Error() }
+
+// Unwrap is the refused error, for errors.As and errors.Is.
+func (e *RegistryRefusal) Unwrap() error { return e.Err }
+
+// RegistryCall is one registered command to run for a session.
+type RegistryCall struct {
+	// SessionID identifies the session whose bindings the command reads:
+	// a manifest's session:id resolves to it.
+	SessionID string
+	// Dir is the directory the command runs in.
+	Dir string
+	// Command is the registry entry's name, never an executable or a shell
+	// string.
+	Command string
+	// Args are the entry's arguments, mapped from the plugin's declaration
+	// and the person's typed text.
+	Args map[string]any
 }
 
 // systemClock is the wall clock.

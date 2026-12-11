@@ -454,6 +454,13 @@ type PaletteEntry struct {
 	Args json.RawMessage `json:"args,omitempty"`
 	// Group is the palette section the entry sits in.
 	Group string `json:"group,omitempty"`
+	// Slash is the slash name the entry answers to, when it is a slash
+	// command: "/rename". The text after the name is the entry's one
+	// argument, bound to Arg.
+	Slash string `json:"slash,omitempty"`
+	// Arg is the name of the argument the typed text binds to, when Slash
+	// is set and the command takes one.
+	Arg string `json:"arg,omitempty"`
 }
 
 // IntentInfo describes one intent the view can route.
@@ -463,6 +470,13 @@ type IntentInfo struct {
 	// Args is the JSON schema of the intent's arguments, absent for an
 	// intent that takes none.
 	Args json.RawMessage `json:"args,omitempty"`
+}
+
+// CommandResult is what a slash command's registered command answers: the
+// output a client shows the person.
+type CommandResult struct {
+	// Notice is the command's output, ready to show.
+	Notice string `json:"notice"`
 }
 
 // Availability says whether an intent can run now.

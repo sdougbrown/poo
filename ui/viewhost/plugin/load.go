@@ -1,11 +1,14 @@
 // Package plugin runs the view host's UI plugins: Starlark files a person
 // installs to decorate the chrome.
 //
-// A plugin reads state and renders; it never acts. Its builtins are the view
-// surface's contract and nothing more: none runs a process, reads a file or
-// reaches a session, so a plugin's only effects are its own self, the values
-// it publishes, and the segments, bindings, palette entries and theme tokens
-// it hands the host.
+// A plugin reads state and renders. Its builtins are the view surface's
+// contract and nothing more: none runs a process, reads a file or reaches a
+// session, so a plugin's only effects are its own self, the values it
+// publishes, the segments, bindings, palette entries, slash commands and
+// theme tokens it hands the host, and the registered command a person's own
+// slash command runs. That last one is the person's action, not the plugin's:
+// a declaration names the registered command and its argument mapping, the
+// host validates and runs it, and no render or timer can reach it.
 //
 // A Set is the files loaded once, when the host starts: their declarations
 // and the frozen functions behind them. Each session's projection runs its
@@ -102,6 +105,9 @@ const askScope = "overlay.ask"
 type Set struct {
 	limits  Limits
 	plugins []*plugin
+	// reserved are the slash names a plugin may not take: the client's own
+	// command vocabulary.
+	reserved map[string]bool
 	// owners are the slots the plugins render, each with the plugin that
 	// renders it: the last file to declare a slot owns it.
 	owners []owner
@@ -142,18 +148,56 @@ type intentDecl struct {
 	title string
 	// args are the argument names and their JSON types.
 	args map[string]string
+	// slash is set when the intent is a slash command's: the host runs the
+	// registered command it names instead of call.
+	slash *slashDecl
+}
+
+// slashDecl is one slash command a plugin declares: the registered command
+// it runs and how the typed argument maps into it.
+type slashDecl struct {
+	// name is the command as typed, "/rename".
+	name string
+	// command is the registered CLI command to run.
+	command string
+	// arg is the registry argument the typed text binds to, empty when the
+	// command takes none.
+	arg string
+	// fixed are the registry arguments the plugin supplies.
+	fixed map[string]any
+}
+
+// Option adjusts a load.
+type Option func(*loadConfig)
+
+// loadConfig is what the options build.
+type loadConfig struct {
+	reserved []string
+}
+
+// WithReserved names the slash commands a plugin may not take: the client's
+// own command vocabulary, which a plugin extends and never shadows.
+func WithReserved(names ...string) Option {
+	return func(c *loadConfig) { c.reserved = append(c.reserved, names...) }
 }
 
 // Load reads the *.star files in dir, in file-name order, with the default
 // limits. A directory that does not exist holds no plugins; a file that fails
 // to load is named in the set's diagnostics and skipped.
-func Load(dir string) *Set {
-	return LoadLimits(dir, DefaultLimits)
+func Load(dir string, opts ...Option) *Set {
+	return LoadLimits(dir, DefaultLimits, opts...)
 }
 
 // LoadLimits is Load with the limits every call into the plugins takes.
-func LoadLimits(dir string, limits Limits) *Set {
-	s := &Set{limits: limits, known: map[string]bool{}, conditions: map[string]bool{}}
+func LoadLimits(dir string, limits Limits, opts ...Option) *Set {
+	config := loadConfig{}
+	for _, opt := range opts {
+		opt(&config)
+	}
+	s := &Set{limits: limits, known: map[string]bool{}, conditions: map[string]bool{}, reserved: map[string]bool{}}
+	for _, name := range config.reserved {
+		s.reserved[name] = true
+	}
 	evaluator, err := client.NewIntentEvaluator()
 	if err != nil {
 		panic(fmt.Sprintf("plugin: %v", err))
@@ -380,7 +424,9 @@ func (s *Set) Bindings() []protocol.KeyBinding {
 	return out
 }
 
-// Commands returns the plugins' palette entries, in file-name order.
+// Commands returns the plugins' palette entries, in file-name order. A slash
+// command rides the palette too: it is one command shape, and the entry's
+// Slash and Arg are what the client types it by.
 func (s *Set) Commands() []protocol.PaletteEntry {
 	var out []protocol.PaletteEntry
 	for _, p := range s.plugins {
@@ -620,6 +666,89 @@ func commandBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 		entry.Args = raw
 	}
 	p.commands = append(p.commands, entry)
+	return starlark.None, nil
+}
+
+// slashBuiltin declares a slash command that runs a registered CLI command:
+// slash(name, command, arg = ?, args = ?, help = ?).
+//
+// The declaration names the registered command and how the typed text maps
+// into its arguments; it never names an executable or a shell string. The
+// host validates the arguments against the registry's schema and runs the
+// command, and only a person's own invocation reaches it: a plugin's renders
+// and timers cannot.
+func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	s, p, err := declaring(thread, b)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		name, command string
+		arg           string
+		fixed         starlark.Value = starlark.None
+		help          string
+	)
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command", &command, "arg?", &arg, "fixed?", &fixed, "help?", &help); err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(name, "/") || !nameRE.MatchString(strings.TrimPrefix(name, "/")) {
+		return nil, fmt.Errorf("slash name %q is / then letters, digits, - and _", name)
+	}
+	if command == "" {
+		return nil, errors.New("slash names the registered command to run")
+	}
+	if s.reserved[name] {
+		return nil, fmt.Errorf("slash name %q is a built-in command", name)
+	}
+	// The same slash name twice is one command with two meanings: across
+	// the files loaded so far, and within this one.
+	for _, other := range s.plugins {
+		for _, decl := range other.intents {
+			if decl.slash != nil && decl.slash.name == name {
+				return nil, fmt.Errorf("%s already declares the slash command %s", other.file, name)
+			}
+		}
+	}
+	for _, decl := range p.intents {
+		if decl.slash != nil && decl.slash.name == name {
+			return nil, fmt.Errorf("slash command %s is declared twice", name)
+		}
+	}
+	fixedArgs := map[string]any{}
+	if fixed != starlark.None {
+		raw, err := encodeJSON(thread, fixed)
+		if err != nil {
+			return nil, fmt.Errorf("slash %s args: %w", name, err)
+		}
+		if err := json.Unmarshal(raw, &fixedArgs); err != nil {
+			return nil, fmt.Errorf("slash %s args is an object of registry arguments: %v", name, err)
+		}
+	}
+	if arg != "" {
+		if _, ok := fixedArgs[arg]; ok {
+			return nil, fmt.Errorf("slash %s binds the typed argument to %q, which fixed already names", name, arg)
+		}
+	}
+	id := "slash-" + strings.TrimPrefix(name, "/")
+	if _, ok := p.intents[id]; ok {
+		return nil, fmt.Errorf("slash command %s's intent %q is already declared", name, id)
+	}
+	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, command: command, arg: arg, fixed: fixedArgs}}
+	if help != "" {
+		info.title = sanitize.Line(help)
+	}
+	if arg != "" {
+		info.args[arg] = "string"
+	}
+	p.intents[id] = info
+	p.commands = append(p.commands, protocol.PaletteEntry{
+		ID:     fmt.Sprintf("%s%s/slash/%s", IntentPrefix, p.name, strings.TrimPrefix(name, "/")),
+		Title:  info.title,
+		Intent: IntentPrefix + p.name + "." + id,
+		Slash:  name,
+		Arg:    arg,
+		Group:  p.name,
+	})
 	return starlark.None, nil
 }
 

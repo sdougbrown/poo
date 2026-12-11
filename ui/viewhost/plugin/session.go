@@ -166,6 +166,12 @@ func (s *Session) Intent(id string, raw json.RawMessage, view View) (bool, *prot
 	if inst.fault != nil {
 		return false, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)
 	}
+	if decl.slash != nil {
+		// The host runs a slash command's registered command, off the
+		// owner: reaching here would mean a path that starts a process
+		// where the plugins run.
+		return false, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the intent %q runs a registered command, which only a person's slash command invokes", id)
+	}
 	args, rerr := decodeArgs(id, decl.args, raw)
 	if rerr != nil {
 		return false, rerr
@@ -175,6 +181,55 @@ func (s *Session) Intent(id string, raw json.RawMessage, view View) (bool, *prot
 		s.fault(inst, err)
 	}
 	return s.changed, nil
+}
+
+// SlashCall is a registered CLI command a slash command asks the host to
+// run.
+type SlashCall struct {
+	// Command names the registry entry.
+	Command string
+	// Args are the registry arguments: the plugin's fixed ones, and the
+	// typed value bound to the argument it declared.
+	Args map[string]any
+}
+
+// SlashIntent reads id as a slash command's intent and builds the
+// registered-command call it asks for, or reports handled false when the
+// intent is an ordinary handler's.
+//
+// It runs on the session's owner, where every call into the plugins runs, and
+// starts nothing: the host runs the command off the owner, so a long command
+// never holds the view's rendering. The typed arguments are checked against
+// the intent's own schema here, and the registry's schema is the host's check.
+func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, *protocol.Error) {
+	inst, decl, ok := s.intent(id)
+	if !ok || decl.slash == nil {
+		return SlashCall{}, false, nil
+	}
+	if inst.fault != nil {
+		return SlashCall{}, true, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)
+	}
+	args, rerr := decodeArgs(id, decl.args, raw)
+	if rerr != nil {
+		return SlashCall{}, true, rerr
+	}
+	call := SlashCall{Command: decl.slash.command, Args: maps.Clone(decl.slash.fixed)}
+	if call.Args == nil {
+		call.Args = map[string]any{}
+	}
+	if decl.slash.arg != "" {
+		dict, ok := args.(*starlark.Dict)
+		if !ok {
+			return SlashCall{}, true, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: the arguments are not an object", id)
+		}
+		value, _, _ := dict.Get(starlark.String(decl.slash.arg))
+		text, _ := starlark.AsString(value)
+		if strings.TrimSpace(text) == "" {
+			return SlashCall{}, true, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %s needs a value", id, decl.slash.arg)
+		}
+		call.Args[decl.slash.arg] = text
+	}
+	return call, true, nil
 }
 
 // intent finds a plugin intent by its full id.

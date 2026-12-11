@@ -22,6 +22,7 @@ import (
 	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/decide"
+	"github.com/sdougbrown/poo/ext/cli"
 	"github.com/sdougbrown/poo/ext/skill"
 	"github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/safety/hook"
@@ -417,6 +418,10 @@ func (f *Server) Capabilities() protocol.Capabilities {
 // under the settings' own runtime: its executor, and the environment a tool's
 // child gets. A view host reads a session's repository there.
 func (f *Server) ProbeEnv() hook.ProbeEnv { return f.runtime.ProbeEnv() }
+
+// Registry is the CLI registry the settings built, nil when they name none.
+// A view host runs a plugin slash command's registered command through it.
+func (f *Server) Registry() *cli.Catalog { return f.runtime.Registry }
 
 // feeds reports whether the binary runs the feeds its settings name.
 //

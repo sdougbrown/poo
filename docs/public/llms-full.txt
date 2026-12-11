@@ -445,7 +445,7 @@ The palette's **Toggle experimental drag receive** entry also lets tssh start an
 
 ## Slash commands
 
-Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL.
+Type `/help` for the commands shared with [the REPL](/getting-started/repl#slash-commands). `/less` is available only in the REPL. A [UI plugin](/capabilities/ui-plugins#slash-commands) can add its own slash commands, which appear in completion and in `/help` beside the built-in ones.
 
 A draft that starts with `/` opens a completion popup over the bottom of the transcript. It lists each command whose name starts with the typed word, beside its help line. The session's [skills](/capabilities/skills#invoking-a-skill-by-name) follow the commands, including hidden ones. `↑` and `↓` move the selection. `Enter` completes the first word to the selected name and keeps any typed arguments, and so does `Tab`. When the selection already matches the typed word, `Enter` submits the draft. `Esc` closes the popup until the draft loses its `/`.
 
@@ -2989,6 +2989,7 @@ Every registered command runs where `bash` runs:
 - **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`_examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
+- **Operator slash commands**: A [UI plugin's](/capabilities/ui-plugins#slash-commands) slash command runs one registry entry the same way. The registry validates the arguments. The command runs in the session's directory, with its bindings and executor.
 
 ## Non-CLI JSON script tools
 
@@ -3656,6 +3657,7 @@ A plugin file declares its identity and what it contributes:
 | `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
 | `bind(scope, key, ids)` | Binds a key to intents. The scope may be any scope the base keymap binds; `overlay.ask` is refused. |
 | `command(title, intent, args)` | Adds a palette entry that runs an intent. |
+| `slash(name, command, arg, fixed, help)` | Declares a slash command that runs a registered CLI command. |
 | `theme(**tokens)` | Sets theme tokens by name. |
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
@@ -3663,6 +3665,22 @@ Segment and measure builtins build render output: `seg`, `line`, `trunc`, `token
 A `line` with `style = "powerline"` joins its segments with arrows that point away from the edge it is aligned to. A left-aligned line ends on a right-pointing arrow. A right-aligned line starts on a left-pointing arrow and ends flush against the right edge.
 
 `intent`, `bind`, and `command` accept only intent ids the base table or a plugin declares, and never a protected intent. A violation fails the plugin's load.
+
+## Slash commands
+
+`slash` declares a command a person types, beside poo's own:
+
+```python
+plugin(name = "rename")
+slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"},
+      help = "Rename this session for Avenor peers")
+```
+
+The first argument is the slash name. The second is a registered command's name from the [CLI registry](/capabilities/cli-registry), never an executable or a shell line. `arg` names the one registry argument the text after the command binds to. `fixed` are registry arguments the plugin supplies itself. The example runs `avenor_peers` with `{"action": "rename", "name": <what you typed>}`.
+
+The registry's schema validates the merged arguments before any process exists. A name the entry does not take is refused with the registry's own message. The command runs where the session's tools run: the session's working directory, executor, and environment bindings, `session:id` included. It runs off the view's owner, and the TUI shows what it wrote.
+
+The command is an explicit operator action. A render, a timer, or a model call cannot reach it. Only a person's action sends the intent: the slash command, or a palette or key entry that names the same intent. The plugin cannot name an executable.
 
 ## Slots
 
