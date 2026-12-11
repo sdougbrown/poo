@@ -1371,8 +1371,8 @@ func commandSetKey(commands [][]string) string {
 }
 
 // loadFeeds loads the feed manifests the kind's word on the defaults
-// selects, enforcing view-feed provenance (user feeds directory only), and
-// the ones the commands print. The commands are the caller's own resolved
+// selects, enforcing view-feed provenance (the user feeds directory and the
+// paths the operator names), and the ones the commands print. The commands are the caller's own resolved
 // list — the chosen profile's for a session, a variant's for the listing —
 // with the top-level list standing in when the caller has none. A failure
 // names the settings' key even when the list is a profile's: the profile's

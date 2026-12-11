@@ -364,7 +364,7 @@ func (a *specAccumulator) set() *Set {
 
 // loadFiles reads and validates the manifests in files. A view-targeted entry
 // in a file that is not trusted is skipped with a warning naming the file;
-// Load trusts every file, and LoadFrom trusts only the user feeds directory's.
+// Load trusts every file, and LoadFrom trusts the directories it is given.
 func loadFiles(files []string, trusted func(string) bool) (*Set, []string, error) {
 	accumulated := newSpecAccumulator()
 	for _, file := range files {
