@@ -769,35 +769,14 @@ func (s *server) knownMethod(method string) bool {
 	return builtinMethod(method) || s.extensionServes(method)
 }
 
-// builtinMethod reports that the protocol has the method.
+// builtinMethod reports that the protocol serves the method.
 //
-// The server answers a method it does not have with a method_not_found
-// failure, rather than ignoring it: a client that calls a method this
-// binary does not have should hear about it.
+// The table is the one catalog of the served set: a method the server
+// dispatches that the table does not name would serve without a schema,
+// and a notification or an ask is not a method the client calls. The
+// handshake and the view methods are answered before this check, and
+// the live-state pull is gated on its negotiation in serves.
 func builtinMethod(method string) bool {
-	switch method {
-	case protocol.MethodSessionCreate,
-		protocol.MethodSessionLoad,
-		protocol.MethodSessionFork,
-		protocol.MethodSessionResumeRun,
-		protocol.MethodSessionGet,
-		protocol.MethodSessionRename,
-		protocol.MethodSessionList,
-		protocol.MethodSessionConfigure,
-		protocol.MethodSessionFocus,
-		protocol.MethodSessionClose,
-		protocol.MethodSessionHistory,
-		protocol.MethodSessionToolInput,
-		protocol.MethodSessionLiveState,
-		protocol.MethodModelsList,
-		protocol.MethodRunPrompt,
-		protocol.MethodRunMessage,
-		protocol.MethodRunInspect,
-		protocol.MethodRunCancel,
-		protocol.MethodRunBackground,
-		protocol.MethodJobCancel,
-		protocol.MethodSettingsGet:
-		return true
-	}
-	return false
+	shape, ok := protocol.Methods[method]
+	return ok && !shape.Notification && !shape.ServerAsk
 }

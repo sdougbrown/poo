@@ -163,11 +163,13 @@ func (s *suite) start(settings string, endpoint *FakeEndpoint, extra ...string) 
 
 // read reads the binary's output until it ends.
 //
-// The lines go to a channel, so a client that stops reading leaves the
-// pipe alone: the binary's write blocks, and the transport's watchdog
-// sees the stall.
+// The lines go to a channel the process goroutine ranges over, so an
+// ordering holds at the end: the reader closes the channel at EOF, and
+// the process goroutine delivers every buffered line before it
+// returns, so nothing the binary sent is lost to the race between the
+// two.
 func (c *client) read() {
-	defer close(c.done)
+	defer close(c.lines)
 	for {
 		line, err := c.reader.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
@@ -185,19 +187,12 @@ func (c *client) read() {
 // the reader blocks on the next one. The pipe fills up, and the
 // binary's write stalls.
 func (c *client) process() {
-	for {
-		select {
-		case line, ok := <-c.lines:
-			if !ok {
-				return
-			}
-			if c.isPaused() {
-				return
-			}
-			c.handle(line)
-		case <-c.done:
+	defer close(c.done)
+	for line := range c.lines {
+		if c.isPaused() {
 			return
 		}
+		c.handle(line)
 	}
 }
 
@@ -237,6 +232,7 @@ type message struct {
 
 // handle acts on one message from the binary.
 func (c *client) handle(line []byte) {
+	recordFixtureLine(line)
 	var msg message
 	if err := json.Unmarshal(line, &msg); err != nil {
 		c.t.Errorf("the binary sent a line that is not JSON: %q", strings.TrimSpace(string(line)))
@@ -307,7 +303,7 @@ func (c *client) recordLiveStateHint(raw json.RawMessage) {
 
 // record files an event the binary sent.
 func (c *client) record(raw json.RawMessage) {
-	evt, err := decodeEvent(raw)
+	evt, err := decodeEvent(raw, c.coveredEvent)
 	if err != nil {
 		c.t.Errorf("the event is not what the contract says: %v", err)
 		return
@@ -362,6 +358,7 @@ func (c *client) writeRaw(msg any) {
 	if err != nil {
 		c.t.Fatalf("encoding the message: %v", err)
 	}
+	recordFixtureLine(line)
 	if _, err := c.in.Write(append(line, '\n')); err != nil {
 		c.t.Fatalf("writing to the binary: %v", err)
 	}
@@ -517,18 +514,27 @@ func (c *client) waitExit(timeout time.Duration) int {
 	}
 }
 
-// stop ends the client: the binary is killed if it is still running.
+// stop ends the client: the binary is killed if it is still running,
+// and the reader's last lines are delivered before the client is left
+// behind, so a run's records — and a fixture recording's file — hold
+// every line the binary sent.
 func (c *client) stop() {
 	c.closeInput()
 	select {
 	case <-c.exited:
-		return
 	case <-time.After(5 * time.Second):
 	}
 	if c.cmd.Process != nil {
 		_ = c.cmd.Process.Kill()
 	}
 	<-c.exited
+	// The reader hands its last lines over before the run's records
+	// are final. A client whose reader is stuck on a paused pipe waits
+	// the bounded drain and leaves the block behind.
+	select {
+	case <-c.done:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 // stderrText returns what the binary wrote to its error output.

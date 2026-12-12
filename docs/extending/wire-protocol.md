@@ -211,13 +211,22 @@ A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-exte
 
 The extension cannot shadow a method the protocol serves or sends. `wire.Serve` refuses a built-in method, a `view/*` method, and a notification or request the server sends on its own.
 
+## Published JSON Schema and fixtures
+
+The wire contract has a machine-readable counterpart: a [JSON Schema](/schema/poo-protocol-v1.schema.json) generated from the Go types in `wire/protocol` and checked in at `docs/public/schema/poo-protocol-v1.schema.json`. The schema discriminates a line of the wire on its envelope: the method name separates one request from another, the `id`'s presence separates requests and asks from notifications, and a message with neither a method nor an id is a response.
+
+- Every method's params and result schema comes from the method table (`protocol.Methods`), one schema per event type comes from the payload registry (`protocol.EventPayloads`), and the root schema discriminates the four message kinds on their envelope: client requests, the server's permission ask, the server's notifications (events discriminated on `type`, `session/live_state_changed`, `view/update`), and responses.
+- The generator lives at `cmd/poo-schema` (`go run ./cmd/poo-schema`). A protocol type that changes without the schema being regenerated fails `internal/genschema`'s drift test, which runs in CI.
+- Next to the schema, the file `docs/public/schema/fixtures/conformance.ndjson` holds the recorded NDJSON of a conformance run: handshake, session, prompts, events, asks and closes, one JSON object per line. A client in any language tests its decoding against lines a real server produced. Re-record with `POO_RECORD_FIXTURES=<path> go test ./cmd/poo -run '^TestTheBinarySpeaksTheProtocol$'` — remove the file first, and run only the one suite, so a recording never quietly replaces the checked-in coverage with the last run's lines.
+- The conformance suite decodes every event it receives through the payload struct its type names, so a payload the core emits that the contract does not own fails the run.
+
 ## `poo/wire/protocol` package
 
 `poo/wire/protocol` imports only the Go standard library so external Go clients can depend on the wire contract without importing `poo` or any of its runtime packages. It exports:
 
 - Envelope types: `Request`, `Response`, `Notification`, `Error`, `ErrorData`
-- Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.)
-- Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
+- Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.), the method table (`Methods`) naming each method's params and result types, and the event payload registry (`EventPayloads`)
+- Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON` and one payload struct per event type (`RunStarted`, `ToolCall`, `MessageDelta`, …)
 - View surface types: `ViewSnapshot`, `ViewUpdate` and its `Coalesce` method, `Slot`, `Segment`, `Color`, `Theme`, `KeyBinding`, `PaletteEntry` and `FormSnapshot`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
 - Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `unsupported_attachment`, `live_state_too_large`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`

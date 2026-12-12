@@ -142,18 +142,13 @@ func (s *server) viewEnabled() bool {
 	return s.view
 }
 
-// isViewMethod reports that a method belongs to the view surface.
+// isViewMethod reports that a method belongs to the view surface. The
+// table is the one catalog of the surface, so a view method the table
+// names is routed to the host and gated on the negotiation, and one
+// the table misses is no view method at all.
 func isViewMethod(method string) bool {
-	switch method {
-	case protocol.MethodViewOpen,
-		protocol.MethodViewResize,
-		protocol.MethodViewIntent,
-		protocol.MethodViewForm,
-		protocol.MethodViewFormSubmit,
-		protocol.MethodViewClose:
-		return true
-	}
-	return false
+	shape, ok := protocol.Methods[method]
+	return ok && shape.View
 }
 
 // viewCall answers a view/* method.

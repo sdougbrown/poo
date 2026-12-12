@@ -13,8 +13,9 @@
 //
 // The messages the binary sends are decoded under the plan's
 // forward-compatibility rule: a field a known shape does not have is a
-// failure, unless an announced capability covers it, and an unknown
-// capability key or an unknown event type is tolerated.
+// failure, unless an announced capability covers it, an unknown
+// capability key is tolerated, and an event type the registry does not
+// own is a failure unless an announced capability covers it.
 //
 // The fake endpoint is exported. A wire client's tests start the same
 // endpoint the suite runs, script their turns with the suite's answer
@@ -221,6 +222,8 @@ func Run(t *testing.T, target Target) Report {
 	if target.Binary == "" {
 		t.Fatal("conformance: the target has no binary")
 	}
+	startFixtureRecording(t)
+	defer stopFixtureRecording()
 	s := &suite{
 		t:              t,
 		target:         target,
@@ -255,6 +258,9 @@ func Run(t *testing.T, target Target) Report {
 	s.flow("interrupt", s.interrupt)
 	s.flow("follow-up message", s.followUpMessage)
 	s.flow("typed result", s.typedResult)
+	s.flow("models change", s.modelsChange)
+	s.flow("output limit", s.outputLimit)
+	s.flow("rename", s.rename)
 	s.flow("heard and said", s.heardAndSaid)
 	s.flow("handoff", s.handoff)
 	s.flow("pointer", s.pointer)
