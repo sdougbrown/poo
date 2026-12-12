@@ -11,6 +11,7 @@ intent("name", name_it, title = "Name the session", args = {"name": "string"})
 
 def set_title(self, ui, name):
     rename(name + " (title)")
+    self.named = self.named + 1
 
 slash("/title", "avenor_peers", arg = "name", fixed = {"action": "rename"}, before = set_title)
 

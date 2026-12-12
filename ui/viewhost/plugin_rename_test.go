@@ -65,7 +65,7 @@ func TestASlashBeforeHandlerNamesTheSession(t *testing.T) {
 	set := namingSet(t)
 	registry := &fakeRegistry{}
 	th := newTestHost(t, Options{Plugins: set, Registry: registry}, idleState())
-	th.open()
+	snapshot := th.open()
 
 	var entry *protocol.PaletteEntry
 	commands := set.Commands()
@@ -87,5 +87,10 @@ func TestASlashBeforeHandlerNamesTheSession(t *testing.T) {
 	ran := registry.recorded()
 	if len(ran) != 1 || ran[0].Command != "avenor_peers" || ran[0].Args["name"] != "release-scout" {
 		t.Errorf("the registry ran %+v, want avenor_peers with the typed name", ran)
+	}
+	// The before-handler wrote the plugin's state, so the view re-rendered.
+	th.flush()
+	if got := slotText(viewed(snapshot, th.conn.updates()).Slots[slotFooterLeft]); got != " named 1 " {
+		t.Errorf("footer.left is %q, want the before-handler's write rendered", got)
 	}
 }

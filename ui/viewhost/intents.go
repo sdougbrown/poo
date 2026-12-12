@@ -173,10 +173,13 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 			return
 		}
 		p.refresh()
-		call, handled, err := p.plugins.SlashIntent(id, args, p.pluginView())
-		if handled {
+		run, err := p.plugins.SlashIntent(id, args, p.pluginView())
+		if run.Handled {
+			if run.Changed {
+				p.view.stale = true
+			}
 			if err == nil {
-				registry = &call
+				registry = &run.Call
 				dir = p.state.Session.WorkingDir
 				// The view's context ends the command with the view:
 				// a person who closes it stops what it started.
