@@ -530,9 +530,7 @@ func (l *layout) setInspection(lines []string) {
 	defer l.mu.Unlock()
 	if !slices.Equal(l.inspection, lines) {
 		l.inspection = lines
-		if len(lines) == 0 {
-			l.inspectionOffset = 0
-		}
+		l.inspectionOffset = 0
 		l.refreshPinnedLocked()
 	}
 }

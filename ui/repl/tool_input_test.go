@@ -79,6 +79,11 @@ func TestInspectionPagesReachTheEndWithoutChangingTheDraft(t *testing.T) {
 	if !strings.Contains(vt.String(), "input line 00") {
 		t.Fatalf("first input missing after paging back:\n%s", vt.String())
 	}
+	l.scrollInspection(1)
+	l.setInspection(append([]string{"next tool"}, lines...))
+	if !strings.Contains(vt.String(), "next tool") {
+		t.Fatalf("replacement input did not start at top:\n%s", vt.String())
+	}
 	l.setInspection(nil)
 	l.setInspection(lines)
 	if !strings.Contains(vt.String(), "input line 00") {
