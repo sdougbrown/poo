@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -137,6 +138,11 @@ func knownFields(shape any) map[string]bool {
 // data, and the client reads the fields it knows. An event type the
 // client does not know is read the same way: the type is a name, and
 // the data is the event's own.
+//
+// An event type the contract gives a payload struct is decoded through
+// it too, so a payload the core emits that the struct does not own is
+// a failure here: the structs own the shape the schema is generated
+// from, and this is where the live traffic proves it.
 func decodeEvent(raw json.RawMessage) (event, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -167,6 +173,16 @@ func decodeEvent(raw json.RawMessage) (event, error) {
 				return event{}, err
 			}
 			out.Payload[name] = decoded
+		}
+	}
+	if shape, ok := protocol.EventPayloads[out.Type]; ok {
+		typed := reflect.New(reflect.TypeOf(shape))
+		encoded, err := json.Marshal(out.Payload)
+		if err != nil {
+			return event{}, err
+		}
+		if err := json.Unmarshal(encoded, typed.Interface()); err != nil {
+			return event{}, fmt.Errorf("the %s event's payload is not what the contract says: %v", out.Type, err)
 		}
 	}
 	return out, nil

@@ -262,8 +262,7 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 | `Esc` | Stop the active turn/run if working; switch to vi command mode (`vi-command`) when idle. |
 | `Ctrl-C` | Cancel the active run if working; clear the current draft if non-empty; exit the REPL (exit code `130`) when the prompt is empty. |
 | `Shift+Tab` | Cycle the chat model's reasoning level (same as `/thinking`). |
-| `Ctrl-O` | Show or hide the latest tool call's inputs and result above the prompt. |
-| `PgUp` / `PgDn` | Page through the inspected call without changing the draft. |
+| `Ctrl-O` | Show or hide the latest tool call's output in a strip above the prompt. |
 | `Ctrl-A` | Jump to the beginning of the line. |
 | `Ctrl-E` | Jump to the end of the line. |
 | `Ctrl-B` | Move cursor back one character. |
@@ -281,9 +280,7 @@ At a terminal, a steer waits on a pending line above the prompt until the sessio
 
 ### Tool calls
 
-At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own.
-
-`Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows labelled inputs, the result, and one line per nested call. For example, inspect a delegation to read the agent's prompt or a script to read its source. When the preview cuts off, the REPL requests the full input. If the request fails, reopen the strip to retry. Use `PgUp` and `PgDn` to read a long input. Press `Ctrl-O` again to close the strip. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
+At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own. `Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows a script's source, the pretty-printed output, and one line per nested call. Press `Ctrl-O` again to close it. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
 
 ## Slash Commands
 
@@ -302,12 +299,9 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/cd <dir>` | Point the footer at the repository that holds `<dir>`, and hold it there. |
 | `/cd -` | Drop that choice, so the footer follows the session's own writes again. |
 | `/less` | Open the session transcript in `less -R`. |
-| `/copy` | Copy the last reply to the system clipboard as its Markdown source, through OSC 52. |
 | `/help` | Show the command list (aliases: `/h`, `?`). |
 | `/cancel` | Cancel the active run. |
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
-
-Inside tmux, enable [`allow-passthrough`](/getting-started/tui#title-and-clipboard-through-tmux) for `/copy`. Without it, tmux drops the clipboard write.
 
 ::: tip Where the footer points
 A session opened in one repository often does its work in a [linked worktree](/getting-started/tui#the-footer). The focus follows the writes that land in another repository, and `/cd` overrides it. The session's working directory never moves: relative paths, the permission boundary and a resume all keep reading the directory the session was opened in.
@@ -402,13 +396,11 @@ While a run works, a spinner turns in place of the editor's `❯` mark. The clie
 
 The transcript streams assistant text as it arrives. A resumed session loads its history before the editor takes a line.
 
-When a provider request fails, the live transcript adds a short explanation and HTTP status to the settle reason when available. For example, `token expired (HTTP 401)` means you should refresh with the tool that manages your [credentials](/configuration/providers-and-auth). For a read-only Codex CLI or OpenCode store, use that tool instead of `poo auth refresh`.
-
-A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expand a call to read its inputs and result. For example, a delegation shows the prompt sent to the agent. If the preview cuts off, the TUI requests the full input from the session. If that fails, the preview stays visible. Close and reopen the call to retry. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
+A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expanded output shows JSON fields on separate lines and preserves plain text. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
-Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines stay plain text. [UI plugins](/capabilities/ui-plugins) can label tool fields and style calls without reading the inputs or results. The transcript wraps to the terminal's width, and a resize wraps every block again.
+Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines and tool output stay plain text. The transcript wraps to the terminal's width, and a resize wraps every block again.
 
 ## Keys
 
@@ -467,7 +459,7 @@ A skill's name anywhere in the draft is a [mention](/capabilities/skills#mention
 
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 
-`/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session. `/copy` puts the last reply on the clipboard as its Markdown source, the same text the palette's "Copy the last reply" entry copies.
+`/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session.
 
 `/cd` lists the repositories the session has written to and marks the one the footer draws. `/cd <dir>` points the footer at the repository that holds `<dir>` and holds it there, and `/cd -` drops that choice.
 
@@ -544,11 +536,7 @@ Every terminal receives a request for the keyboard protocol's basic disambiguati
 
 The interface captures the mouse. The wheel scrolls the transcript, or the jobs panel when it is open, and a click expands a tool call. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again.
 
-Drag across visible text, including the draft, to highlight it. Release to copy it to the clipboard. The screen holds still during the drag.
-
-What a drag copies is the text before the width wrapped it: a paragraph the terminal broke over four rows copies as one line, and a long url or command split at a row's end copies whole. The source's own line breaks stay, so two paragraphs selected together stay two. The copy is exact: a block is only re-read when every character of it is accounted for, so a selection the source cannot explain, as across an overlay, keeps those rows as they read.
-
-The `ui_copy` setting picks the mode: `source` (the default) reads the rows back from their source, and `screen` copies them exactly as they read, wrapped breaks included. The palette's **Toggle copying the screen instead of the source** entry switches the two while the interface runs.
+Drag across visible text, including the draft, to highlight it. Release to copy it to the clipboard. The screen holds still during the drag, and wrapped lines copy with line breaks.
 
 Copying requires a terminal that accepts clipboard writes via Operating System Command 52 (OSC 52). Inside tmux, enable `allow-passthrough` too.
 
@@ -1091,7 +1079,6 @@ Shipped quirks:
 | `text_tool_calls` | Response | Enables the text tool-call parser even when `tools_mode` is not `text` or `auto` |
 | `audio_url` | Request | Rewrites `input_audio` content parts to `audio_url` data URLs (needed by servers such as SGLang that mirror `image_url`) |
 | `opaque_reasoning` | Response | Drops reasoning a server streams as an encrypted blob rather than text (SubQ Savant), because a blob is not the model's thinking |
-| `leaked_tool_markup` | Response | Strips the tool-call markup a model leaks into its prose when its serializer reaches the endpoint as content, and notes the lost call so the model can send it again (SubQ Savant) |
 
 Rules:
 - Quirks run in the order listed.
@@ -1264,14 +1251,6 @@ poo login codex --no-browser
 
 Open the printed URL on a machine with a browser, then paste the full final redirect URL back into the terminal (including its `state` query parameter; a bare authorization code is rejected).
 
-**When Codex rejects a token early:**
-
-Codex can return HTTP 401 with `token_expired` before the expiry recorded in the credential file. If the request has another attempt left, `poo` checks the file again under lock.
-
-`poo` retries once with a new token for the same account, reusing another process’s replacement or refreshing the rejected token. It never trades a read-only credential or repeats a request after output starts.
-
-If refresh fails or Codex rejects the replacement, run `poo login codex` for a credential you manage with `poo`. For a shared credential, refresh it with the tool that owns the file.
-
 **Background token refresh (`poo auth refresh`):**
 
 `poo auth refresh` checks the same credential file that sessions use and refreshes `openai-codex` when the access token has 5 minutes or less remaining. It prints nothing on success, exits non-zero on failure, and makes no model request.
@@ -1427,8 +1406,6 @@ roles:
 Savant reasons before it answers. The model's reasoning setting maps to `reasoning_effort`, whose levels are `low`, `high`, and `max`; asking for `off` sends `low`, the quietest the API allows. The API fixes the temperature at `1`, so `poo` never sends one.
 
 SubQ streams Savant's reasoning as an encrypted blob rather than text. On Chat Completions the `opaque_reasoning` quirk drops it: a blob is not the model's thinking, and the wire has no field to send it back. On Responses the reader keeps the encrypted reasoning item as a provider block and replays it.
-
-Savant serializes its tool calls in wire markup of its own. When a call fails to serialize and reaches the `subq` endpoint as content, the `leaked_tool_markup` quirk strips the markup from the answer and gives the model a note naming the lost call, so the next turn sends it again; the run then settles on the call, not on an answer that never acted. The catalog's `subq-savant` family rule applies the quirk, so a custom Savant model declared in `models.yaml` inherits it. The quirk runs on the Chat Completions wire, which serves `subq-savant-latest`; the Responses wire has no text pipeline, so markup that leaks there reaches the transcript as it arrived.
 
 Both endpoints declare `skip_probe: true`. The model list cannot say which models decide and which chat, so the record lists what SubQ serves and declares Snap's `systemone` op and window. Savant's fixed temperature and prompt cache have no models-file key, so the catalog's `subq-savant` family rule supplies them. To reach a model SubQ ships after this release, declare it under `models` on the `subq` endpoint with its `ops` and `context_limit`. Savant reads images on Chat Completions only, because the Responses API ignores image parts.
 
@@ -2261,9 +2238,7 @@ When `avenor feed broker` prints a JSON line to stdout, `poo` wakes the idle ses
 
 # Context Compaction
 
-Long sessions eventually exceed a model's context window or an endpoint's prompt limit. `poo` handles this through pluggable **compaction strategies** configured under `context.strategy` (default: `pointer`).
-
-The default is forward-looking: `pointer` suits frontier models, whose long windows make a bounded, selective reconstruction the better trade. `mine` is an excellent fallback for smaller context windows and smaller models, where reading the covered transcript whole is affordable and gives the best fidelity.
+Long sessions eventually exceed a model's context window or an endpoint's prompt limit. `poo` handles this through pluggable **compaction strategies** configured under `context.strategy` (default: `mine`).
 
 ## Transparent history
 
@@ -2309,8 +2284,8 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 
 | Strategy | How it works | When to use | Requirements | Trade-offs |
 |---|---|---|---|---|
-| `mine` | Forks the chat model for advisory pointers, then reads the covered transcript in a fresh request to reconstruct task-shaped working context. | Excellent fallback for smaller context windows and smaller models; best fidelity for complex work. | Model must handle two side requests (fork + ask). | Higher compaction token cost (reads covered transcript); best fidelity for complex work. |
-| `pointer` *(default)* | Forks the chat model for JSON search queries and notes. Runs literal searches over retained history and composes context from matches and seed without reading the full transcript. | Very long sessions or when using a smaller-window `roles.compaction` model. | Readable session history for query extraction; falls back to `mine` on failure. | Bounded compose input; can miss unqueried details (recoverable via `history` tool). |
+| `mine` *(default)* | Forks the chat model for advisory pointers, then reads the covered transcript in a fresh request to reconstruct task-shaped working context. | General-purpose long sessions where task state matters more than chronological order. | Model must handle two side requests (fork + ask). | Higher compaction token cost (reads covered transcript); best fidelity for complex work. |
+| `pointer` | Forks the chat model for JSON search queries and notes. Runs literal searches over retained history and composes context from matches and seed without reading the full transcript. | Very long sessions or when using a smaller-window `roles.compaction` model. | Readable session history for query extraction; falls back to `mine` on failure. | Bounded compose input; can miss unqueried details (recoverable via `history` tool). |
 | `summary` | Single fresh request reads the covered turns and writes a structured chronological checkpoint. | Conventional summarization with a smaller output budget and no fork pass. | Model must handle one side request (ask). | No fork pass and no retention pointer; chronological summary can lose non-linear details. |
 | `handoff` | Forks the chat model to write a continuation note, then ends the run (`context_exhausted`) with the handoff text. | Orchestrators that prefer starting fresh sessions from an explicit handoff rather than mutating history. | Caller must handle `context_exhausted` and seed a new session. | Terminates the run; does not continue in-place. |
 | `native` | Asks the provider's own compaction endpoint to produce an opaque compacted window and installs it as the view. | When using a provider that supports server-side state compaction. | Model declares `ops: [chat, compact]` and uses a transport implementing `NativeCompactor` (currently `openai-codex`). | Provider-locked; opaque state cannot be transferred across models or providers. |
@@ -2318,7 +2293,7 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 
 ## Strategies in detail
 
-### `mine`
+### `mine` (default)
 
 `context.strategy: mine` reconstructs the covered turns into a task-shaped working context using two requests:
 
@@ -2344,7 +2319,7 @@ context:
 | `max_tokens` | `32768` | Output token limit for the mining request. |
 | `pointer_max_tokens` | window-scaled | Output token limit for the fork pass. Defaults to `8192` (`< 64k` window), `16384` (`64k–128k` or unknown), or `32768` (`>= 128k`). |
 
-### `pointer` (default)
+### `pointer`
 
 `context.strategy: pointer` keeps `mine`'s fork but makes the pointers load-bearing so the covered transcript is never read whole:
 
@@ -3719,10 +3694,8 @@ A plugin file declares its identity and what it contributes:
 | `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
 | `bind(scope, key, ids)` | Binds a key to intents. The scope may be any scope the base keymap binds; `overlay.ask` is refused. |
 | `command(title, intent, args)` | Adds a palette entry that runs an intent. |
-| `slash(name, command, arg, fixed, before, help)` | Declares a slash command that runs a registered CLI command. |
-| `rename(name)` | Names the session. It runs in an intent or timer handler, never in a render. |
+| `slash(name, command, arg, fixed, help)` | Declares a slash command that runs a registered CLI command. |
 | `theme(**tokens)` | Sets theme tokens by name. |
-| `tool_display(name, fields, marker)` | Declares how clients present a tool's input fields, without exposing arguments to the plugin. |
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
 
@@ -3742,64 +3715,9 @@ slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"},
 
 The first argument is the slash name. The second is a registered command's name from the [CLI registry](/capabilities/cli-registry), never an executable or a shell line. `arg` names the one registry argument the text after the command binds to. `fixed` are registry arguments the plugin supplies itself. The example runs `avenor_peers` with `{"action": "rename", "name": <what you typed>}`.
 
-`before` is an optional plugin function that runs first, on the session's own view, with `self`, `ui` and the typed text. In the example above, `before = set_name` runs `set_name(self, ui, name)`. It is where a plugin records the invocation, or names the session it is about. A handler that fails stops the command.
-
 The registry's schema validates the merged arguments before any process exists. A name the entry does not take is refused with the registry's own message. The command runs where the session's tools run: the session's working directory, executor, and environment bindings, `session:id` included. It runs off the view's owner, and the TUI shows what it wrote. A slash command is the person's own action, so it raises no permission ask: the operator who invokes it is the authorization.
 
 The command is an explicit operator action. A render, a timer, or a model call cannot reach it. Only a person's action sends the intent: the slash command, or a palette entry that names the same intent. The plugin cannot name an executable.
-
-## Naming the session
-
-`rename(name)` asks the host to name the session, and the host applies it after the handler returns, off the view's owner goroutine. The name is recorded in the session log, so the listing, the wire and every attached client see it. It is bounded at 120 characters, holds no control character, and an empty name clears it. A rename is allowed while a run is active. The names a handler asks for are applied in order, and a name the session refuses faults the plugin with the reason in its diagnostics. In a slash command's `before` handler, the name lands only when the registered command runs.
-
-The heuristic is the plugin's. This timer names the session once, from the branch or the working directory. Its own state stops it from overwriting a later rename by the person:
-
-```python
-plugin(name = "autoname", state = {"named": False})
-
-def auto(self, ui):
-    if self.named or ui.run.active:
-        return
-    name = ui.cwd.base
-    if ui.git and ui.git.branch:
-        name = ui.git.branch
-    rename(name)
-    self.named = True
-
-every("2s", auto)
-```
-
-## Tool displays
-
-`tool_display` customizes tool cards in the TUI, not REPL output. It declares presentation at load time, after `plugin(...)`, naming a tool exactly:
-
-```python
-plugin(name = "tool_cards")
-tool_display("avenor_spawn",
-    fields = [
-        {"name": "agent", "role": "summary"},
-        {"name": "model", "label": "Model", "role": "label"},
-        {"name": "prompt", "label": "Brief", "role": "prompt"},
-    ],
-    marker = "→ ")
-```
-
-`fields` is an ordered list of dictionaries. Each requires a nonempty `name` and a `role`; `label` is optional. The roles are:
-
-| Role | Presentation |
-|---|---|
-| `summary` | Compact text in the tool header. |
-| `label` | A labeled value in expanded details. |
-| `code` | Source code in expanded details. |
-| `prompt` | Multiline prompt text in expanded details. |
-
-`marker` is optional. Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
-
-Field names must be unique within a declaration. Unknown roles, unknown dictionary keys, and non-string values fail the plugin's load.
-
-The last declaration for a tool wins, in file-name order. A failed file contributes nothing. Undeclared tools keep the client's built-in presentation.
-
-The host sends declarations through `theme.tool_displays` in the view protocol. Clients interpret them locally; plugins receive no tool arguments, source code, prompts, or results. A render, timer, or intent handler cannot call `tool_display`.
 
 ## Slots
 
@@ -3819,8 +3737,6 @@ Every render, timer and intent call receives `self` — the plugin's own state, 
 The `ui` is the contract's boundary: rows that could carry a tool's arguments — an ask's summary, a result's payload — never cross it.
 
 A sibling's row is built from that session's state by the host that owns it. The row carries what chrome needs: the repository, the branch, and the shape of the run. It carries no conversation, no tool arguments, and no asks.
-
-An open view redraws a sibling's row when any field of that row changes, even with no view of its own open.
 
 A session renders alone unless its host serves more than one session. The fullscreen interface starts a server per session, so `ui.siblings` is empty there. It fills in when several sessions share one `poo serve`.
 
@@ -4657,30 +4573,6 @@ Poo enforces single-writer exclusivity on every open session:
   - If the owner dies or stops heartbeating past `expires_at`, a new owner can take over the lease. The takeover logs a warning naming the previous owner and expiry time.
   - Once a lease is lost or taken over, the previous owner is fenced by its token. Subsequent writes fail with `ErrLeaseLost`, and late releases leave the new owner's lease untouched.
 
-## Forking a Session
-
-`session/fork` branches a stored session into a new one. The fork copies the
-source's records up to a cut, and the new session runs on its own from there:
-a later run in either session leaves the other's records alone.
-
-- **The cut** is a record's sequence number (`at_seq`), and it defaults to the
-  last settled turn. It must fall on a turn boundary: a cut inside a run, or at
-  a pending ask, is refused with `fork_cut`. A cut that would leave a job, a
-  feed attempt or an input open is refused the same way, because the fork would
-  otherwise have to repair what the source was in the middle of.
-- **The source is only read.** The fork takes no lock on it, so a session
-  another process has open can be forked, and the source's log is never
-  truncated or written.
-- **The copy is exact.** Every copied record keeps its sequence number and
-  timestamp, so the fork's history is the source's, and its run ids and
-  message ids continue the ones it copied.
-- **The lineage is recorded.** The fork's header names the source session and
-  the cut in `lineage`, which `session/get` and `session/load` report, so a fork
-  stays traceable after it is reloaded.
-
-The fork lives in the source's directory. A fork over a SQLite-backed store is
-not served: the copy reads the session's JSONL log.
-
 ## Crash Recovery and Resumption
 
 Loading a stored session (`session/load` over the wire, `session.Resume` in Go, or `poo repl --continue` / `--resume`) scans the session log and recovers any incomplete state.
@@ -4727,7 +4619,7 @@ poo sessions list
 poo sessions list --json
 ```
 
-Table columns: `ID`, `NAME`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. The name is the one the latest `session.named` record set, and it is empty for a session that was never named.
+Table columns: `ID`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`.
 
 ### Pruning and Retention
 
@@ -5039,40 +4931,6 @@ return wire.Serve(wire.Options{
 - `Models(...)` and `Settings(...)`: serve `models/list` and `settings/get`.
 
 `server.New` implements `wire.Factory` on top of `config.Build`, caching runtimes per profile/model combination while keeping each session's store, prompt overrides, and permission asks isolated.
-
-### `wire.Extension`
-
-`wire.Options.Extension` extends the protocol without forking `wire`. Your binary serves methods of its own, announces capability keys, adds optional result fields, and sends notifications and events.
-
-```go
-type extension struct{}
-
-func (extension) Methods() []string { return []string{"acme/plan"} }
-
-func (extension) Capabilities() map[string]any { return map[string]any{"acme": true} }
-
-func (extension) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
-	var in struct{ Name string `json:"name"` }
-	if err := protocol.DecodeParams(params, &in); err != nil {
-		return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "%s", err.Error())
-	}
-	if err := notify.Notify("acme/planned", map[string]any{"name": in.Name}); err != nil {
-		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "%s", err.Error())
-	}
-	return map[string]any{"plan": in.Name}, nil
-}
-```
-
-The server calls `Dispatch` off the reader goroutine, the way it calls a built-in method, and answers with what it returns. Decode params with `protocol.DecodeParams` to get the built-in methods' strict decoding. A method the extension does not name is answered `method_not_found`. The server reads `Methods` once, when it starts. `wire.Serve` refuses an extension that names a method the protocol serves or sends. It also refuses a nil extension value, and a capability key the contract already has makes the handshake fail to encode rather than shadow it. An extension therefore never shadows the protocol.
-
-Two optional interfaces add the rest of the seam:
-
-- **`wire.ResultFields`**: `ResultFields(method)` returns fields spread into that method's result object. A field belongs under a capability your extension announces, so a client that does not know it ignores it. A field whose key the result already holds is refused, and the request answers `internal_error`.
-- **`wire.SessionCloser`**: `SessionClosed(sessionID, notify)` runs once per session close, after the session's own events and before its waiters are released. Use `notify.NotifyEvent` to send one last event; the close queues it but does not wait for the client to read it.
-
-`wire.Notifier.Notify` sends a notification of your own method. The protocol's own methods are refused, so an event always goes through `NotifyEvent`. `NotifyEvent` records an event in a session's log and sends it as the `event` notification. The wire numbers the event itself, so the log stays unique and increasing beside the core's events. The notification carries the number the log holds. An unknown session and an event type the wire reads for a run's outcome are refused, so an extension cannot settle a run. Both sends report a full output queue as an error: the client stopped reading, and the transport fails.
-
-A nil extension keeps today's traffic exactly.
 
 ## The client package
 
@@ -5431,7 +5289,7 @@ The client sends its supported `protocol_versions` (currently `[1]`), name, vers
 {"jsonrpc":"2.0","id":1,"method":"poo/initialize","params":{"protocol_versions":[1],"client":{"name":"my-client","version":"0.1.0","capabilities":{"permission_answers":true}}}}
 ```
 
-If no protocol version is shared, the server returns `-32001` (`protocol_version_unsupported`). On success, the server returns the negotiated version, `build` metadata, `capabilities` (`decider`, `compaction`, `persistence`, `jobs`, `feeds`, `fork`, `history_origin`), `profiles`, `default_profile`, and `roles`.
+If no protocol version is shared, the server returns `-32001` (`protocol_version_unsupported`). On success, the server returns the negotiated version, `build` metadata, `capabilities` (`decider`, `compaction`, `persistence`, `jobs`, `feeds`, `history_origin`), `profiles`, `default_profile`, and `roles`.
 
 ::: info Client capability: `permission_answers`
 Only a client that declares `capabilities.permission_answers: true` receives `permission/ask` requests from the server. Clients that omit it are never asked—every ask falls back immediately, and `session/create` / `session/load` report a warning.
@@ -5457,18 +5315,13 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 
 | Method | Purpose | Key behavior |
 |---|---|---|
-| `session/create` | Create a new session | Requires `working_dir`. Optional `name` is the session's name, recorded as its first `session.named` record. Optional `mode` must be in the handshake's `capabilities.persistence`. Response is queued before the event observer attaches, so no event arrives before the client learns `session_id`. Returns `lease_lost` if the store lease is lost before activation begins. The result lists the [skills invocable by name](/capabilities/skills#invoking-a-skill-by-name) in `skills`, as `name` and `description` pairs. The list includes hidden skills and is absent when the session offers none. `session/load` lists them the same way. |
-| `session/load` | Open a recorded session | Requires `session_id`. The result carries the session's `name` when it has one. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. Returns `lease_lost` if the store lease is lost before activation begins. For a client that negotiated `live_state`, the result also carries `opening` and `history_before_seq`. |
-| `session/fork` | Branch a session into a new one | Announced as `capabilities.fork`; a binary without it answers `method_not_found`. Requires `session_id`. Optional `at_seq` is the record the cut falls at, defaulting to the last settled turn, and optional `session_dir` is where the source's records live. A cut inside a run, or at a pending ask, is refused with `fork_cut`. The source is read without taking its lock, so a live session forks. The new session lives beside the source, keeps the source's records up to the cut, and records the source and the cut as its `lineage`. The result is the load's, with `lineage` in it. |
+| `session/create` | Create a new session | Requires `working_dir`. Optional `mode` must be in the handshake's `capabilities.persistence`. Response is queued before the event observer attaches, so no event arrives before the client learns `session_id`. Returns `lease_lost` if the store lease is lost before activation begins. The result lists the [skills invocable by name](/capabilities/skills#invoking-a-skill-by-name) in `skills`, as `name` and `description` pairs. The list includes hidden skills and is absent when the session offers none. `session/load` lists them the same way. |
+| `session/load` | Open a recorded session | Requires `session_id`. Recovers torn tails, reports `recovered_tail`, `interrupted_runs`, `warnings`, and any `pending_run` on durable sessions. Returns `lease_lost` if the store lease is lost before activation begins. For a client that negotiated `live_state`, the result also carries `opening` and `history_before_seq`. |
 | `session/resume_run` | Continue a durable session's pending run | Starts the pending run asynchronously and returns `{"run_id": "..."}`. Returns `no_pending_run` or `busy` when not applicable. |
-| `session/get` | Inspect current session state | Returns FSM `state`, the session's `name` when it has one, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, `awaiting` status, and `lineage` for a session that was forked. |
-| `session/list` | Page the sessions a store holds | `limit` (default 50, capped at 500) and `before` (the last id of the page read) page newest id first. Each row carries `session_id`, `name`, `working_dir`, `mode`, `created_at`, `last_activity` and `open`. `has_more` says another page follows. It lists the process's default store, and a binary whose factory cannot list sessions answers `method_not_found`. |
-| `session/rename` | Set or clear a session's name | `session_id` and `name`. An empty name clears it. The name is at most 120 characters, with no control character. Allowed while a run is active, because the name is not part of the model's context; the `session.named` record and the `session.renamed` event are the result. |
+| `session/get` | Inspect current session state | Returns FSM `state`, `run_id`, active `jobs`, rendered `prompt` state, `reasoning`, `broken`, `pending_run`, and `awaiting` status. |
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
 | `session/focus` | Read or set the repository the session works in | `dir` resolves to the repository root that holds it, and pins the focus there. `clear` drops the pin. Neither reads only. The session's `working_dir` never changes. |
-| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. An item that carries files lists them in `attachments` as `{modality, media_type, size, hash}` metadata, never their bytes. |
 | `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
-| `session/tool_input` | Read one tool call's full recorded input | Requires `session_id`, `run_id`, and `handle`. Returns `{"arguments":"..."}` without a preview cap, including nested calls. Missing identifiers return `invalid_params`; unknown sessions return `session_not_found`, closing sessions return `session_closed`. An unknown run returns `run_not_found`; a missing handle within that run returns `tool_call_not_found`. A response exceeding half the output queue’s byte limit returns `internal_error`, never a truncated success. No capability negotiation is required. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
 | `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
 
@@ -5476,8 +5329,8 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 
 | Method | Purpose | Key behavior |
 |---|---|---|
-| `run/prompt` | Start a new run | Requires `session_id` and `text` (optional `attachments` and `delivered` metadata). An attachment is `{"media_type": "image/png", "data": "<base64>"}`; `media_type` is optional because the bytes name the type. Each one answers to the image cap, the accepted media types, and the model reading images: a wrong type or an oversized image is `invalid_params`, and a model without image input is `unsupported_attachment`, both before the run starts. Returns `{"run_id": "..."}` immediately; watch progress via `event` notifications or `run/inspect`. A session accepts a new prompt as soon as the previous run's `run.settled` is emitted. By then the run's outcome is recorded and the session is idle. A store failure breaks the session instead, and the prompt is refused. `busy` means another run is still active. The run's `input.dropped` notifications follow its `run.settled`, before the next run's `run.started`. |
-| `run/message` | Send input to an active run | Requires `session_id` and `text`, with the same optional `attachments` as `run/prompt`. `mode` is `"steer"` (default), `"interrupt"`, or `"follow_up"`. Returns `{"input_id": "..."}`. An input that reaches the model is reported by `input.delivered`, which precedes the run's own `run.settled`. |
+| `run/prompt` | Start a new run | Requires `session_id` and `text` (optional `delivered` metadata). Returns `{"run_id": "..."}` immediately; watch progress via `event` notifications or `run/inspect`. A session accepts a new prompt as soon as the previous run's `run.settled` is emitted. By then the run's outcome is recorded and the session is idle. A store failure breaks the session instead, and the prompt is refused. `busy` means another run is still active. The run's `input.dropped` notifications follow its `run.settled`, before the next run's `run.started`. |
+| `run/message` | Send input to an active run | Requires `session_id` and `text`. `mode` is `"steer"` (default), `"interrupt"`, or `"follow_up"`. Returns `{"input_id": "..."}`. An input that reaches the model is reported by `input.delivered`, which precedes the run's own `run.settled`. |
 | `run/inspect` | Poll events and optionally wait for settle | Accepts `after_seq` and optional `wait: {"until": "settled", "run_id": "...", "timeout_ms": ...}` (default 30s). Returns `events`, `next_seq`, `has_more`, `state`, and `settled` or `timed_out: true`. |
 | `run/cancel` | Cancel an active run | Requires `session_id` and `run_id`. Idempotent for already-settled runs; returns `run_not_found` for unknown IDs. |
 | `run/background` | Move a live tool call to a background job | Requires `session_id`, `run_id`, and `handle`. Returns `{"job": "..."}` or `call_not_backgroundable`. |
@@ -5581,8 +5434,6 @@ Event types cover the full lifecycle:
 
 A `tool.call` event carries the call's `arguments` as the same capped text its `session/history` item holds, so a live client and a replay draw the call alike. A nested call's event names its parent call's handle in `parent`.
 
-When the preview omits input, both the event and the history item report the count in `elided_chars`. Clients request full recorded arguments only on demand through `session/tool_input`, identifying the call by `(session_id, run_id, handle)`. Its `arguments` is a string containing the recorded JSON, including the JSON-string wrapper used for malformed tool input. The method reads active and reloaded sessions alike. History, events, and live-state previews remain bounded; fetching full input does not widen them.
-
 Clients should ignore unknown event types for forward compatibility within protocol version 1.
 
 Event notifications for a session can stop at `session/close`. The close
@@ -5614,27 +5465,25 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 
 `decision` must be `"allow"` or `"deny"`. An optional `message` string on a denial is shown to the model in the tool result and recorded in the session log.
 
-### Extension methods and notifications
+## Published JSON Schema and fixtures
 
-A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-extension), which serves methods outside this contract and announces capability keys of its own. The traffic a client reads is unchanged in kind:
+The wire contract has a machine-readable counterpart: a [JSON Schema](/schema/poo-protocol-v1.schema.json) generated from the Go types in `wire/protocol` and checked in at `docs/public/schema/poo-protocol-v1.schema.json`.
 
-- The handshake's `capabilities` object carries the extension's keys beside the contract's. A client ignores a key it does not know. A key the contract already has is refused: the handshake answers `internal_error` rather than shadow the contract's key.
-- A request for one of the extension's methods is answered like a built-in method. It dispatches off the reader goroutine, and its result or failure is the extension's. A method the extension does not serve, or any method when the binary links no extension, is answered `method_not_found`.
-- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know. A field whose key the result already holds is refused, and the method answers `internal_error`.
-- An extension sends notifications under its own method names and may send `event` notifications of its own types. The server numbers those events with the same counter the session's own events use, so `seq` stays unique and increasing across both. A client ignores an event type it does not know. A type the wire reads for a run's outcome (`run.settling`, `run.settled`) is refused, so an extension cannot settle a run.
-
-The extension cannot shadow a method the protocol serves or sends. `wire.Serve` refuses a built-in method, a `view/*` method, and a notification or request the server sends on its own.
+- Every method's params and result schema comes from the method table (`protocol.Methods`), one schema per event type comes from the payload registry (`protocol.EventPayloads`), and the root schema discriminates the four message kinds on their envelope: client requests, the server's permission ask, the server's notifications (events discriminated on `type`, `session/live_state_changed`, `view/update`), and responses.
+- The generator lives at `cmd/poo-schema` (`go run ./cmd/poo-schema`). A protocol type that changes without the schema being regenerated fails `internal/genschema`'s drift test, which runs in CI.
+- Next to the schema, the file `docs/public/schema/fixtures/conformance.ndjson` holds the recorded NDJSON of a conformance run: handshake, session, prompts, events, asks and closes, one JSON object per line. A client in any language tests its decoding against lines a real server produced. Re-record with `POO_RECORD_FIXTURES=<path> go test ./cmd/poo -run TestTheBinarySpeaksTheProtocol`.
+- The conformance suite decodes every event it receives through the payload struct its type names, so a payload the core emits that the contract does not own fails the run.
 
 ## `poo/wire/protocol` package
 
 `poo/wire/protocol` imports only the Go standard library so external Go clients can depend on the wire contract without importing `poo` or any of its runtime packages. It exports:
 
 - Envelope types: `Request`, `Response`, `Notification`, `Error`, `ErrorData`
-- Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.)
-- Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON`
+- Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.), the method table (`Methods`) naming each method's params and result types, and the event payload registry (`EventPayloads`)
+- Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON` and one payload struct per event type (`RunStarted`, `ToolCall`, `MessageDelta`, …)
 - View surface types: `ViewSnapshot`, `ViewUpdate` and its `Coalesce` method, `Slot`, `Segment`, `Color`, `Theme`, `KeyBinding`, `PaletteEntry` and `FormSnapshot`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
-- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `unsupported_attachment`, `live_state_too_large`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
+- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `live_state_too_large`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
 When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
 
@@ -5801,7 +5650,7 @@ When scripted turns are exhausted, the endpoint repeats its final turn so client
 - **Section-based prompts.** Like `pi-durable`, `poo` assembles prompts from named sections. Unlike `pi-durable`, `poo` freezes the rendered prompt for the length of a run so provider prompt caches stay valid.
 - **Structured tool-call records.** Every tool call is recorded with its intent and outcome as it runs.
 - **Transport-level prefix forks.** [Compaction strategies](/capabilities/compaction) (`mine`, `pointer`, `handoff`) fork the last main request byte-for-byte to reuse the provider's prompt cache without creating a separate conversation branch.
-- **Handoff notes.** `poo`'s `handoff` compaction strategy mirrors `pi-durable`'s `reset(note)` pattern as an opt-in strategy alongside the default `pointer` strategy.
+- **Handoff notes.** `poo`'s `handoff` compaction strategy mirrors `pi-durable`'s `reset(note)` pattern as an opt-in strategy alongside the default `mine` strategy.
 
 ### Rejected
 
@@ -5905,7 +5754,7 @@ Unless the settings file or a roles file assigns a `chat` role, `--endpoint`, `-
 | `--max-turns` | int | `0` (unlimited) | Turn limit for the run. |
 | `--max-output` | int | model default | Override the model's output-token limit. |
 | `--truncation-retries` | int | `1` | Consecutive output-limit truncations to retry more concisely before settling (`0` disables retries). |
-| `--context-strategy` | string | `pointer` | Compaction strategy: `summary`, `mine`, `pointer`, `native`, `handoff`, or `none`. |
+| `--context-strategy` | string | `mine` | Compaction strategy: `summary`, `mine`, `pointer`, `native`, `handoff`, or `none`. |
 | `--context-keep-recent` | int | strategy default | Verbatim tail retained by block compaction strategies (`summary`, `mine`, `pointer`), in tokens. |
 | `--log` | string | — | Write session records to a specific JSONL file instead of the session store. |
 | `--working-dir` | string | current directory | Working directory for tools (must exist). |
@@ -6149,7 +5998,7 @@ poo auth import pi --from ~/.pi/agent/auth.json --force
 
 ### `poo sessions list`
 
-List sessions in the session store with columns `ID`, `NAME`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
+List sessions in the session store with columns `ID`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
@@ -6220,7 +6069,6 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `ui` | `string` | Binary's default front door (`repl`) | Interface launched by a bare `poo` invocation. Must be linked into the binary. |
-| `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins the rows the width wrapped, so a paragraph copies as one line and a split url copies whole; `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
 
 ## Profiles
 
@@ -6505,7 +6353,7 @@ See [Context Compaction](/capabilities/compaction).
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `context.strategy` | `string` | `pointer` | Compaction strategy: `summary`, `mine`, `pointer`, `handoff`, `native`, or `none`. `native` requires a model declaring the `compact` op and a native-compacting transport. |
+| `context.strategy` | `string` | `mine` | Compaction strategy: `summary`, `mine`, `pointer`, `handoff`, `native`, or `none`. `native` requires a model declaring the `compact` op and a native-compacting transport. |
 | `context.notice_ratio` | `float` | Removed (ignored) | Removed setting. Accepted for backward compatibility and emits a warning. |
 | `context.hard_ratio` | `float` | Removed (ignored) | Removed setting. Accepted for backward compatibility and emits a warning. |
 | `context.handoff.ratio` | `float` | Strategy default | Fraction of the prompt limit (`0`–`1`) that triggers handoff compaction. |
@@ -7408,7 +7256,6 @@ A record that someone produced also carries an `origin`:
 | `turn.interrupted` | Once per turn an interrupt cut short. |
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
-| `session.named` | Once per name set or cleared. The latest record wins. |
 | `model.output_limit` | Once per learned output cap, when an endpoint rejects a request's `max_tokens`. |
 | `decision` | Once per decision call, failures included. |
 | `permission.asked` | Once per permission ask, when the run starts waiting for an answer. |
@@ -7438,7 +7285,6 @@ The first record of a log.
 | `context_limit` | integer | The model's context window, in tokens. |
 | `tools_mode` | string | How the run asks for tool calls: `"native"`, `"text"` or `"auto"`. |
 | `reasoning_effort` | string | The `reasoning_effort` the run sends. Absent when it sends none. |
-| `lineage` | object | The session this one was forked from, and the last record the fork copied. Absent on a session that was not forked. See below. |
 | `build` | object | The binary that produced the session. |
 
 `roles` holds the session's effective roles:
@@ -7457,13 +7303,6 @@ pick: a session loaded by another binary keeps the roles it was made with.
 `input_limit` is the largest prompt the endpoint accepts, absent when it
 takes its whole window. The prompt is bounded by the smaller of the two,
 so a consumer that measures a prompt reads both.
-
-`lineage` holds:
-
-| Field | Type | Meaning |
-|---|---|---|
-| `session_id` | string | The session the fork was cut from. |
-| `seq` | integer | The last record the fork copied: every record up to it is the source's, with its own sequence number and timestamp. |
 
 `model` holds:
 
@@ -7530,7 +7369,6 @@ list the model sees: nothing is trimmed, rewritten or summarised.
 | `origin` | string | Who produced the message: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. |
 | `role` | string | The message's role: `"system"`, `"user"`, `"assistant"` or `"tool"`. |
 | `content` | array of objects | The message's content blocks. |
-| `attachments` | array of objects | The files the message carries, each holding `modality`, `media_type`, `size` and `hash`, so a reader of the log never hashes the bytes again. Absent when the message carries none. |
 | `message_id` | string | The message's session-monotonic id, e.g. `"m7"`. Absent when the message has none. |
 | `input_id` | string | The input delivered by this message. Absent on other messages and older logs. |
 | `partial` | boolean | `true` when the message was cut short. Absent when it was not. |
@@ -7701,7 +7539,7 @@ fate is in the records.
 | `input_id` | string | The input's identifier: a ULID. |
 | `mode` | string | How the input is delivered: `"steer"`, `"interrupt"`, `"follow_up"` or `"feed"`. |
 | `text` | string | The message text. |
-| `attachments` | array of objects | The files the input carries, each holding `modality`, `media_type` and `data` (base64), so a held input survives a restart with what it carried. Absent when the input carries none. A feed's input and a client message that carries an image both write it this way. |
+| `attachments` | array of objects | The files the input carries, each holding `modality`, `media_type` and `data` (base64), so a held input survives a restart with what it carried. Absent when the input carries none. A feed's input carries its image this way. |
 | `delivery_note` | object | How much of the previous reply the user had seen. Absent when the input carries none. Its `text` is empty when the reply was still streaming at acceptance; the delivered message carries the note rendered at delivery. |
 | `data` | object | The optional object a feed delivered beside the text. The log keeps it so a held input retains its structure after a restart. |
 | `queued_at` | string | RFC 3339, UTC. |
@@ -8030,21 +7868,6 @@ reader of the log knows which model answered which turn.
 
 The history is never truncated by a switch. A view that does not fit the
 new window is a warning, and the next run settles `context_exhausted`.
-
-## `session.named`
-
-The session's name was set or cleared. The latest record wins, and an empty
-`name` clears it, so a reader folds the records in order and keeps the last
-name it read. The record survives reload and compaction: it is a record of
-the log, not of the model's view.
-
-| Field | Type | Meaning |
-|---|---|---|
-| `name` | string | The session's name, empty when it was cleared. |
-| `named_at` | string | RFC 3339 time the name was set, in UTC. |
-
-A rename is allowed while a run is active: the name is not part of the
-model's context.
 
 ## `model.output_limit`
 

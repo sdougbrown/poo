@@ -237,6 +237,7 @@ type message struct {
 
 // handle acts on one message from the binary.
 func (c *client) handle(line []byte) {
+	recordFixtureLine(line)
 	var msg message
 	if err := json.Unmarshal(line, &msg); err != nil {
 		c.t.Errorf("the binary sent a line that is not JSON: %q", strings.TrimSpace(string(line)))
@@ -362,6 +363,7 @@ func (c *client) writeRaw(msg any) {
 	if err != nil {
 		c.t.Fatalf("encoding the message: %v", err)
 	}
+	recordFixtureLine(line)
 	if _, err := c.in.Write(append(line, '\n')); err != nil {
 		c.t.Fatalf("writing to the binary: %v", err)
 	}

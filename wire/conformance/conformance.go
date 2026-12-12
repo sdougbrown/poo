@@ -221,6 +221,8 @@ func Run(t *testing.T, target Target) Report {
 	if target.Binary == "" {
 		t.Fatal("conformance: the target has no binary")
 	}
+	startFixtureRecording(t)
+	defer stopFixtureRecording()
 	s := &suite{
 		t:              t,
 		target:         target,

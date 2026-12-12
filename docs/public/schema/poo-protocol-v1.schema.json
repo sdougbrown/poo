@@ -1,0 +1,4382 @@
+{
+  "$defs": {
+    "AskParams": {
+      "additionalProperties": false,
+      "properties": {
+        "ask_id": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "repeat_count": {
+          "$ref": "#/$defs/RepeatCount"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ask_id",
+        "class",
+        "reason",
+        "run_id",
+        "session_id",
+        "summary",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "AskResult": {
+      "additionalProperties": false,
+      "properties": {
+        "decision": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "type": "object"
+    },
+    "Availability": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "type": "object"
+    },
+    "AwaitingStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "ask_id": {
+          "type": "string"
+        },
+        "deadline": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "BackgroundParams": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "run_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "BackgroundResult": {
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job"
+      ],
+      "type": "object"
+    },
+    "Build": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "poo_version": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "CancelParams": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "Capabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "compaction": {
+          "type": "boolean"
+        },
+        "decider": {
+          "type": "boolean"
+        },
+        "feeds": {
+          "type": "boolean"
+        },
+        "history_origin": {
+          "type": "boolean"
+        },
+        "jobs": {
+          "type": "boolean"
+        },
+        "live_state": {
+          "type": "boolean"
+        },
+        "persistence": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "view": {
+          "$ref": "#/$defs/ViewServerCapability"
+        }
+      },
+      "required": [
+        "compaction",
+        "decider",
+        "feeds",
+        "history_origin",
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "Client": {
+      "additionalProperties": false,
+      "properties": {
+        "capabilities": {
+          "$ref": "#/$defs/ClientCapabilities"
+        },
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "type": "object"
+    },
+    "ClientCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "live_state": {
+          "type": "boolean"
+        },
+        "permission_answers": {
+          "type": "boolean"
+        },
+        "view": {
+          "$ref": "#/$defs/ViewCapability"
+        }
+      },
+      "type": "object"
+    },
+    "CloseParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "CompactionFork": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "reformed": {
+          "type": "boolean"
+        },
+        "tool_call": {
+          "type": "boolean"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "CompactionSide": {
+      "additionalProperties": false,
+      "properties": {
+        "fork": {
+          "$ref": "#/$defs/CompactionFork"
+        }
+      },
+      "type": "object"
+    },
+    "ConfigureParams": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "$ref": "#/$defs/ModelRoles"
+        },
+        "prompt_overrides": {
+          "$ref": "#/$defs/PromptOverrides"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "ConfigureResult": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "$ref": "#/$defs/ModelRoles"
+        },
+        "reasoning": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "type": "object"
+    },
+    "CreateParams": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelRoles"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "prompt_overrides": {
+          "$ref": "#/$defs/PromptOverrides"
+        },
+        "session_dir": {
+          "type": "string"
+        },
+        "working_dir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "working_dir"
+      ],
+      "type": "object"
+    },
+    "Delivered": {
+      "additionalProperties": false,
+      "properties": {
+        "message_id": {
+          "type": "string"
+        },
+        "upto_chars": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "message_id",
+        "upto_chars"
+      ],
+      "type": "object"
+    },
+    "DerivedCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "table": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "from"
+      ],
+      "type": "object"
+    },
+    "Diagnostic": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "integer"
+        },
+        "message": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message",
+        "source"
+      ],
+      "type": "object"
+    },
+    "Error": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "integer"
+        },
+        "data": {
+          "$ref": "#/$defs/ErrorData"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "type": "object"
+    },
+    "ErrorData": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "type": "object"
+    },
+    "Event": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "session_id",
+        "type"
+      ],
+      "type": "object"
+    },
+    "FocusParams": {
+      "additionalProperties": false,
+      "properties": {
+        "clear": {
+          "type": "boolean"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "FocusResult": {
+      "additionalProperties": false,
+      "properties": {
+        "focus": {
+          "$ref": "#/$defs/LiveFocus"
+        },
+        "roots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "FormField": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "masked": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "kind",
+        "label",
+        "name"
+      ],
+      "type": "object"
+    },
+    "FormParams": {
+      "additionalProperties": false,
+      "properties": {
+        "form": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "form",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "FormSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "derived": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DerivedCondition"
+          },
+          "type": "object"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/FormField"
+          },
+          "type": "array"
+        },
+        "form": {
+          "type": "string"
+        },
+        "schema": {},
+        "values": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "form"
+      ],
+      "type": "object"
+    },
+    "FormSubmitParams": {
+      "additionalProperties": false,
+      "properties": {
+        "form": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "required": [
+        "form",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "GetParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "GetResult": {
+      "additionalProperties": false,
+      "properties": {
+        "awaiting": {
+          "$ref": "#/$defs/AwaitingStatus"
+        },
+        "broken": {
+          "type": "boolean"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/JobInfo"
+          },
+          "type": "array"
+        },
+        "pending_run": {
+          "$ref": "#/$defs/PendingRunInfo"
+        },
+        "prompt": {
+          "$ref": "#/$defs/PromptStateInfo"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "broken",
+        "prompt",
+        "state"
+      ],
+      "type": "object"
+    },
+    "HistoryItem": {
+      "additionalProperties": false,
+      "properties": {
+        "ask_id": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "elided_chars": {
+          "type": "integer"
+        },
+        "handle": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "type"
+      ],
+      "type": "object"
+    },
+    "HistoryParams": {
+      "additionalProperties": false,
+      "properties": {
+        "before_seq": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "HistoryResult": {
+      "additionalProperties": false,
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/HistoryItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "has_more"
+      ],
+      "type": "object"
+    },
+    "InitializeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "client": {
+          "$ref": "#/$defs/Client"
+        },
+        "protocol_versions": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "client"
+      ],
+      "type": "object"
+    },
+    "InitializeResult": {
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "$ref": "#/$defs/Build"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        },
+        "default_profile": {
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelRoles"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/ProfileInfo"
+          },
+          "type": "array"
+        },
+        "protocol_version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "build",
+        "capabilities",
+        "models",
+        "protocol_version"
+      ],
+      "type": "object"
+    },
+    "InspectParams": {
+      "additionalProperties": false,
+      "properties": {
+        "after_seq": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "wait": {
+          "$ref": "#/$defs/InspectWait"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "InspectResult": {
+      "additionalProperties": false,
+      "properties": {
+        "events": {
+          "items": {
+            "$ref": "#/$defs/Event"
+          },
+          "type": "array"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "next_seq": {
+          "type": "integer"
+        },
+        "settled": {
+          "$ref": "#/$defs/Settled"
+        },
+        "state": {
+          "type": "string"
+        },
+        "timed_out": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "has_more",
+        "next_seq",
+        "state",
+        "timed_out"
+      ],
+      "type": "object"
+    },
+    "InspectWait": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "timeout_ms": {
+          "type": "integer"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "until"
+      ],
+      "type": "object"
+    },
+    "IntentInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {},
+        "title": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "JobCancelParams": {
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "JobInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "job",
+        "status",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "JobRef": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "job",
+        "outcome",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "KeyBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "do": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "Line": {
+      "additionalProperties": false,
+      "properties": {
+        "align": {
+          "type": "string"
+        },
+        "segments": {
+          "items": {
+            "$ref": "#/$defs/Segment"
+          },
+          "type": "array"
+        },
+        "style": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "LiveAside": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "LiveAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "type": "string"
+        },
+        "deadline": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "class",
+        "deadline",
+        "summary",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "LiveCall": {
+      "additionalProperties": false,
+      "properties": {
+        "eligible": {
+          "type": "boolean"
+        },
+        "live": {
+          "type": "boolean"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "eligible",
+        "live",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "LiveCompaction": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "strategy": {
+          "type": "string"
+        },
+        "tokens_after": {
+          "type": "integer"
+        },
+        "tokens_before": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "at",
+        "strategy",
+        "tokens_after",
+        "tokens_before"
+      ],
+      "type": "object"
+    },
+    "LiveContext": {
+      "additionalProperties": false,
+      "properties": {
+        "estimated": {
+          "type": "boolean"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
+    "LiveFeed": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "last_error": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "restart_at": {
+          "type": "string"
+        },
+        "scope": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "status": {
+          "type": "string"
+        },
+        "target": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "value": {},
+        "value_at": {
+          "type": "string"
+        },
+        "value_refused": {
+          "type": "string"
+        },
+        "value_rev": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "attempt",
+        "kind",
+        "name",
+        "status"
+      ],
+      "type": "object"
+    },
+    "LiveFocus": {
+      "additionalProperties": false,
+      "properties": {
+        "linked": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
+    "LiveJob": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "run_id",
+        "started_at",
+        "status",
+        "tool"
+      ],
+      "type": "object"
+    },
+    "LiveLastRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_read": {
+          "type": "integer"
+        },
+        "input": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "LiveModel": {
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "string"
+        },
+        "context_limit": {
+          "type": "integer"
+        },
+        "input_limit": {
+          "type": "integer"
+        },
+        "max_output": {
+          "type": "integer"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "reasoning_levels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reasoning_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "context_limit"
+      ],
+      "type": "object"
+    },
+    "LiveResult": {
+      "additionalProperties": false,
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "origin_kind": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "origin",
+        "origin_kind",
+        "state"
+      ],
+      "type": "object"
+    },
+    "LiveRun": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "phase": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "LiveSession": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "records_dir": {
+          "type": "string"
+        },
+        "working_dir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "mode",
+        "records_dir",
+        "working_dir"
+      ],
+      "type": "object"
+    },
+    "LiveState": {
+      "additionalProperties": false,
+      "properties": {
+        "admission": {
+          "type": "string"
+        },
+        "asides": {
+          "items": {
+            "$ref": "#/$defs/LiveAside"
+          },
+          "type": "array"
+        },
+        "asks": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LiveAsk"
+          },
+          "type": "object"
+        },
+        "calls": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LiveCall"
+          },
+          "type": "object"
+        },
+        "compaction": {
+          "$ref": "#/$defs/LiveCompaction"
+        },
+        "context": {
+          "$ref": "#/$defs/LiveContext"
+        },
+        "counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object"
+        },
+        "feeds": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LiveFeed"
+          },
+          "type": "object"
+        },
+        "feeds_truncated": {
+          "type": "integer"
+        },
+        "focus": {
+          "$ref": "#/$defs/LiveFocus"
+        },
+        "interrupted_runs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "jobs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LiveJob"
+          },
+          "type": "object"
+        },
+        "last_request": {
+          "$ref": "#/$defs/LiveLastRequest"
+        },
+        "model": {
+          "$ref": "#/$defs/LiveModel"
+        },
+        "results": {
+          "additionalProperties": {
+            "$ref": "#/$defs/LiveResult"
+          },
+          "type": "object"
+        },
+        "results_truncated": {
+          "type": "integer"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "run": {
+          "$ref": "#/$defs/LiveRun"
+        },
+        "session": {
+          "$ref": "#/$defs/LiveSession"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "usage": {
+          "$ref": "#/$defs/LiveUsage"
+        }
+      },
+      "required": [
+        "admission",
+        "context",
+        "model",
+        "rev",
+        "session",
+        "usage"
+      ],
+      "type": "object"
+    },
+    "LiveStateChangedParams": {
+      "additionalProperties": false,
+      "properties": {
+        "opening": {
+          "type": "integer"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "opening",
+        "rev",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "LiveStateParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "LiveStateResult": {
+      "additionalProperties": false,
+      "properties": {
+        "opening": {
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/LiveState"
+        }
+      },
+      "required": [
+        "opening",
+        "state"
+      ],
+      "type": "object"
+    },
+    "LiveUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_read": {
+          "type": "integer"
+        },
+        "input": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cache_read",
+        "input",
+        "output"
+      ],
+      "type": "object"
+    },
+    "LoadParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_dir": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "MessageParams": {
+      "additionalProperties": false,
+      "properties": {
+        "delivered": {
+          "$ref": "#/$defs/Delivered"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "MessageResult": {
+      "additionalProperties": false,
+      "properties": {
+        "input_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_id"
+      ],
+      "type": "object"
+    },
+    "ModelInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "api": {
+          "type": "string"
+        },
+        "context_limit": {
+          "type": "integer"
+        },
+        "input_limit": {
+          "type": "integer"
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "max_output": {
+          "type": "integer"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "ops": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reasoning_levels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reasoning_mode": {
+          "type": "string"
+        },
+        "tools_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ModelRoles": {
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "string"
+        },
+        "compaction": {
+          "type": "string"
+        },
+        "decider": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ModelsParams": {
+      "additionalProperties": false,
+      "properties": {
+        "refresh": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "ModelsResult": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelInfo"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PaletteEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "arg": {
+          "type": "string"
+        },
+        "args": {},
+        "group": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "intent": {
+          "type": "string"
+        },
+        "slash": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "intent",
+        "title"
+      ],
+      "type": "object"
+    },
+    "PendingRunInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "phase": {
+          "type": "string"
+        },
+        "resumptions": {
+          "type": "integer"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "phase",
+        "resumptions",
+        "run_id",
+        "turn"
+      ],
+      "type": "object"
+    },
+    "ProfileInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/ToolInfo"
+          },
+          "type": "array"
+        },
+        "unmatched": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "PromptOverrides": {
+      "additionalProperties": false,
+      "properties": {
+        "append": {
+          "type": "string"
+        },
+        "base_file": {
+          "type": "string"
+        },
+        "remove": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "replace": {
+          "type": "string"
+        },
+        "sections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "PromptParams": {
+      "additionalProperties": false,
+      "properties": {
+        "delivered": {
+          "$ref": "#/$defs/Delivered"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "text"
+      ],
+      "type": "object"
+    },
+    "PromptResult": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "PromptStateInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "preview": {
+          "type": "boolean"
+        },
+        "sections": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "preview",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ProviderDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "resets_at": {
+          "type": "string"
+        },
+        "retry_after_s": {
+          "type": "integer"
+        },
+        "status": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "RepeatCount": {
+      "additionalProperties": false,
+      "properties": {
+        "exact": {
+          "type": "integer"
+        },
+        "near": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "exact",
+        "near"
+      ],
+      "type": "object"
+    },
+    "ResumeRunParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "ResumeRunResult": {
+      "additionalProperties": false,
+      "properties": {
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "Segment": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {},
+        "bg": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ]
+        },
+        "bold": {
+          "type": "boolean"
+        },
+        "dim": {
+          "type": "boolean"
+        },
+        "drop_below": {
+          "type": "integer"
+        },
+        "fg": {
+          "oneOf": [
+            {
+              "type": "string"
+            },
+            {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          ]
+        },
+        "intent": {
+          "type": "string"
+        },
+        "italic": {
+          "type": "boolean"
+        },
+        "max_width": {
+          "type": "integer"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "underline": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "SessionInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "history_before_seq": {
+          "type": "integer"
+        },
+        "interrupted_runs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "models": {
+          "$ref": "#/$defs/ModelRoles"
+        },
+        "opening": {
+          "type": "integer"
+        },
+        "pending_run": {
+          "$ref": "#/$defs/PendingRunInfo"
+        },
+        "recovered_tail": {
+          "type": "boolean"
+        },
+        "session_dir": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "skills": {
+          "items": {
+            "$ref": "#/$defs/SkillInfo"
+          },
+          "type": "array"
+        },
+        "tools": {
+          "items": {
+            "$ref": "#/$defs/ToolInfo"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "models",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "SettingsParams": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "SettleDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "handoff": {
+          "type": "string"
+        },
+        "jobs_running": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "losing": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "$ref": "#/$defs/ProviderDetail"
+        },
+        "result": {},
+        "source": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "undelivered_input": {
+          "items": {
+            "$ref": "#/$defs/UndeliveredInput"
+          },
+          "type": "array"
+        },
+        "usage": {
+          "$ref": "#/$defs/SettleUsage"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "SettleUsage": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_read_tokens": {
+          "type": "integer"
+        },
+        "input_tokens": {
+          "type": "integer"
+        },
+        "output_tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "input_tokens",
+        "output_tokens"
+      ],
+      "type": "object"
+    },
+    "Settled": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "$ref": "#/$defs/SettleDetail"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detail",
+        "reason",
+        "run_id"
+      ],
+      "type": "object"
+    },
+    "SkillInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "description",
+        "name"
+      ],
+      "type": "object"
+    },
+    "Slot": {
+      "additionalProperties": false,
+      "properties": {
+        "lines": {
+          "items": {
+            "$ref": "#/$defs/Line"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "Theme": {
+      "additionalProperties": false,
+      "properties": {
+        "tokens": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ThemeToken"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "ThemeToken": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer"
+        },
+        "rgb": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ToolInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "type": "string"
+        },
+        "class": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "background",
+        "class",
+        "name"
+      ],
+      "type": "object"
+    },
+    "UndeliveredInput": {
+      "additionalProperties": false,
+      "properties": {
+        "input_id": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "input_id",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ViewCapability": {
+      "additionalProperties": false,
+      "properties": {
+        "slots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "ViewCloseParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "ViewIntentParams": {
+      "additionalProperties": false,
+      "properties": {
+        "args": {},
+        "intent": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "intent",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "ViewOpenParams": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "height",
+        "session_id",
+        "width"
+      ],
+      "type": "object"
+    },
+    "ViewResizeParams": {
+      "additionalProperties": false,
+      "properties": {
+        "height": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "width": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "height",
+        "session_id",
+        "width"
+      ],
+      "type": "object"
+    },
+    "ViewResizeResult": {
+      "additionalProperties": false,
+      "properties": {
+        "rev": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rev"
+      ],
+      "type": "object"
+    },
+    "ViewServerCapability": {
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "type": "object"
+    },
+    "ViewSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Availability"
+          },
+          "type": "object"
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "intents": {
+          "additionalProperties": {
+            "$ref": "#/$defs/IntentInfo"
+          },
+          "type": "object"
+        },
+        "keymap": {
+          "items": {
+            "$ref": "#/$defs/KeyBinding"
+          },
+          "type": "array"
+        },
+        "palette": {
+          "items": {
+            "$ref": "#/$defs/PaletteEntry"
+          },
+          "type": "array"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "slots": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Slot"
+          },
+          "type": "object"
+        },
+        "state": {},
+        "theme": {
+          "$ref": "#/$defs/Theme"
+        },
+        "view": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "rev",
+        "theme",
+        "view"
+      ],
+      "type": "object"
+    },
+    "ViewUpdate": {
+      "additionalProperties": false,
+      "properties": {
+        "availability": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Availability"
+          },
+          "type": "object"
+        },
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Diagnostic"
+          },
+          "type": "array"
+        },
+        "full": {
+          "type": "boolean"
+        },
+        "intents": {
+          "additionalProperties": {
+            "$ref": "#/$defs/IntentInfo"
+          },
+          "type": "object"
+        },
+        "keymap": {
+          "items": {
+            "$ref": "#/$defs/KeyBinding"
+          },
+          "type": "array"
+        },
+        "palette": {
+          "items": {
+            "$ref": "#/$defs/PaletteEntry"
+          },
+          "type": "array"
+        },
+        "removed_slots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "slots": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Slot"
+          },
+          "type": "object"
+        },
+        "state": {},
+        "theme": {
+          "$ref": "#/$defs/Theme"
+        },
+        "view": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "full",
+        "rev",
+        "session_id",
+        "view"
+      ],
+      "type": "object"
+    },
+    "events": {
+      "compaction.ended": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "side": {
+            "$ref": "#/$defs/CompactionSide"
+          },
+          "strategy": {
+            "type": "string"
+          },
+          "type": {
+            "const": "compaction.ended"
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "compaction.started": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "compaction.started"
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "decision": {
+        "additionalProperties": false,
+        "properties": {
+          "answers": {
+            "type": "integer"
+          },
+          "at": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "latency_ms": {
+            "type": "integer"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "questions": {
+            "type": "integer"
+          },
+          "requests": {
+            "type": "integer"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "state_hash": {
+            "type": "string"
+          },
+          "type": {
+            "const": "decision"
+          }
+        },
+        "required": [
+          "answers",
+          "error",
+          "latency_ms",
+          "origin",
+          "outcome",
+          "questions",
+          "requests",
+          "seq",
+          "session_id",
+          "state_hash",
+          "type"
+        ],
+        "type": "object"
+      },
+      "feed.ended": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "feed": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "restart_in_ms": {
+            "type": "integer"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "feed.ended"
+          }
+        },
+        "required": [
+          "attempt",
+          "feed",
+          "origin",
+          "outcome",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "feed.started": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "feed": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "feed.started"
+          }
+        },
+        "required": [
+          "attempt",
+          "feed",
+          "origin",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "input.delivered": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "input_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "input.delivered"
+          }
+        },
+        "required": [
+          "input_id",
+          "mode",
+          "run_id",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "input.dropped": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "input_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "input.dropped"
+          }
+        },
+        "required": [
+          "input_id",
+          "mode",
+          "reason",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "input.held": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "jobs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "input.held"
+          }
+        },
+        "required": [
+          "reason",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "input.queued": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "input_id": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "input.queued"
+          }
+        },
+        "required": [
+          "input_id",
+          "mode",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "job.ended": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "input_id": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "type": {
+            "const": "job.ended"
+          }
+        },
+        "required": [
+          "handle",
+          "input_id",
+          "job",
+          "outcome",
+          "seq",
+          "session_id",
+          "tool",
+          "type"
+        ],
+        "type": "object"
+      },
+      "job.started": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "job": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "type": {
+            "const": "job.started"
+          }
+        },
+        "required": [
+          "handle",
+          "job",
+          "run_id",
+          "seq",
+          "session_id",
+          "tool",
+          "type"
+        ],
+        "type": "object"
+      },
+      "message.delta": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "message_id": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "type": {
+            "const": "message.delta"
+          }
+        },
+        "required": [
+          "attempt",
+          "kind",
+          "message_id",
+          "run_id",
+          "seq",
+          "session_id",
+          "text",
+          "type"
+        ],
+        "type": "object"
+      },
+      "model.output_limit": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "previous": {
+            "type": "integer"
+          },
+          "request": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "setting": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "model.output_limit"
+          }
+        },
+        "required": [
+          "limit",
+          "message",
+          "previous",
+          "request",
+          "run_id",
+          "seq",
+          "session_id",
+          "setting",
+          "turn",
+          "type"
+        ],
+        "type": "object"
+      },
+      "permission.answered": {
+        "additionalProperties": false,
+        "properties": {
+          "answered_by": {
+            "type": "string"
+          },
+          "ask_id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "provenance": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "permission.answered"
+          }
+        },
+        "required": [
+          "answered_by",
+          "ask_id",
+          "decision",
+          "provenance",
+          "reason",
+          "run_id",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "permission.asked": {
+        "additionalProperties": false,
+        "properties": {
+          "ask_id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "class": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "repeat_count": {
+            "$ref": "#/$defs/RepeatCount"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "type": {
+            "const": "permission.asked"
+          }
+        },
+        "required": [
+          "ask_id",
+          "class",
+          "reason",
+          "run_id",
+          "seq",
+          "session_id",
+          "summary",
+          "tool",
+          "type"
+        ],
+        "type": "object"
+      },
+      "provider.retry": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "integer"
+          },
+          "delay_ms": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "request": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "provider.retry"
+          }
+        },
+        "required": [
+          "attempt",
+          "delay_ms",
+          "error",
+          "kind",
+          "request",
+          "run_id",
+          "seq",
+          "session_id",
+          "turn",
+          "type"
+        ],
+        "type": "object"
+      },
+      "run.settled": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "detail": {
+            "$ref": "#/$defs/SettleDetail"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "run.settled"
+          }
+        },
+        "required": [
+          "detail",
+          "reason",
+          "run_id",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "run.settling": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "run.settling"
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
+      "run.started": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "feeds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "jobs": {
+            "items": {
+              "$ref": "#/$defs/JobRef"
+            },
+            "type": "array"
+          },
+          "prompt_hash": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "trigger": {
+            "type": "string"
+          },
+          "type": {
+            "const": "run.started"
+          }
+        },
+        "required": [
+          "prompt_hash",
+          "run_id",
+          "seq",
+          "session_id",
+          "trigger",
+          "type"
+        ],
+        "type": "object"
+      },
+      "session.models_changed": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "type": {
+            "const": "session.models_changed"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "from",
+          "seq",
+          "session_id",
+          "to",
+          "type"
+        ],
+        "type": "object"
+      },
+      "tool.call": {
+        "additionalProperties": false,
+        "properties": {
+          "arguments": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "backgroundable": {
+            "type": "boolean"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "type": {
+            "const": "tool.call"
+          }
+        },
+        "required": [
+          "arguments",
+          "handle",
+          "run_id",
+          "seq",
+          "session_id",
+          "tool",
+          "type"
+        ],
+        "type": "object"
+      },
+      "tool.result": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "elided_chars": {
+            "type": "integer"
+          },
+          "handle": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "type": {
+            "const": "tool.result"
+          }
+        },
+        "required": [
+          "handle",
+          "outcome",
+          "run_id",
+          "seq",
+          "session_id",
+          "text",
+          "tool",
+          "type"
+        ],
+        "type": "object"
+      },
+      "turn.ended": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "turn.ended"
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "session_id",
+          "turn",
+          "type"
+        ],
+        "type": "object"
+      },
+      "turn.interrupted": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "input_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "turn.interrupted"
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "session_id",
+          "turn",
+          "type"
+        ],
+        "type": "object"
+      },
+      "turn.started": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "turn.started"
+          }
+        },
+        "required": [
+          "run_id",
+          "seq",
+          "session_id",
+          "turn",
+          "type"
+        ],
+        "type": "object"
+      },
+      "usage": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "cache_read_tokens": {
+            "type": "integer"
+          },
+          "input_tokens": {
+            "type": "integer"
+          },
+          "origin": {
+            "type": "string"
+          },
+          "output_tokens": {
+            "type": "integer"
+          },
+          "request": {
+            "type": "integer"
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "turn": {
+            "type": "integer"
+          },
+          "type": {
+            "const": "usage"
+          }
+        },
+        "required": [
+          "input_tokens",
+          "output_tokens",
+          "request",
+          "run_id",
+          "seq",
+          "session_id",
+          "turn",
+          "type"
+        ],
+        "type": "object"
+      }
+    },
+    "methods": {
+      "event": {
+        "params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/events/compaction.ended"
+            },
+            {
+              "$ref": "#/$defs/events/compaction.started"
+            },
+            {
+              "$ref": "#/$defs/events/decision"
+            },
+            {
+              "$ref": "#/$defs/events/feed.ended"
+            },
+            {
+              "$ref": "#/$defs/events/feed.started"
+            },
+            {
+              "$ref": "#/$defs/events/input.delivered"
+            },
+            {
+              "$ref": "#/$defs/events/input.dropped"
+            },
+            {
+              "$ref": "#/$defs/events/input.held"
+            },
+            {
+              "$ref": "#/$defs/events/input.queued"
+            },
+            {
+              "$ref": "#/$defs/events/job.ended"
+            },
+            {
+              "$ref": "#/$defs/events/job.started"
+            },
+            {
+              "$ref": "#/$defs/events/message.delta"
+            },
+            {
+              "$ref": "#/$defs/events/model.output_limit"
+            },
+            {
+              "$ref": "#/$defs/events/permission.answered"
+            },
+            {
+              "$ref": "#/$defs/events/permission.asked"
+            },
+            {
+              "$ref": "#/$defs/events/provider.retry"
+            },
+            {
+              "$ref": "#/$defs/events/run.settled"
+            },
+            {
+              "$ref": "#/$defs/events/run.settling"
+            },
+            {
+              "$ref": "#/$defs/events/run.started"
+            },
+            {
+              "$ref": "#/$defs/events/session.models_changed"
+            },
+            {
+              "$ref": "#/$defs/events/tool.call"
+            },
+            {
+              "$ref": "#/$defs/events/tool.result"
+            },
+            {
+              "$ref": "#/$defs/events/turn.ended"
+            },
+            {
+              "$ref": "#/$defs/events/turn.interrupted"
+            },
+            {
+              "$ref": "#/$defs/events/turn.started"
+            },
+            {
+              "$ref": "#/$defs/events/usage"
+            }
+          ]
+        }
+      },
+      "job/cancel": {
+        "params": {
+          "$ref": "#/$defs/JobCancelParams"
+        },
+        "result": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
+      "models/list": {
+        "params": {
+          "$ref": "#/$defs/ModelsParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ModelsResult"
+        }
+      },
+      "permission/ask": {
+        "params": {
+          "$ref": "#/$defs/AskParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AskResult"
+        }
+      },
+      "poo/initialize": {
+        "params": {
+          "$ref": "#/$defs/InitializeParams"
+        },
+        "result": {
+          "$ref": "#/$defs/InitializeResult"
+        }
+      },
+      "run/background": {
+        "params": {
+          "$ref": "#/$defs/BackgroundParams"
+        },
+        "result": {
+          "$ref": "#/$defs/BackgroundResult"
+        }
+      },
+      "run/cancel": {
+        "params": {
+          "$ref": "#/$defs/CancelParams"
+        },
+        "result": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
+      "run/inspect": {
+        "params": {
+          "$ref": "#/$defs/InspectParams"
+        },
+        "result": {
+          "$ref": "#/$defs/InspectResult"
+        }
+      },
+      "run/message": {
+        "params": {
+          "$ref": "#/$defs/MessageParams"
+        },
+        "result": {
+          "$ref": "#/$defs/MessageResult"
+        }
+      },
+      "run/prompt": {
+        "params": {
+          "$ref": "#/$defs/PromptParams"
+        },
+        "result": {
+          "$ref": "#/$defs/PromptResult"
+        }
+      },
+      "session/close": {
+        "params": {
+          "$ref": "#/$defs/CloseParams"
+        },
+        "result": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
+      "session/configure": {
+        "params": {
+          "$ref": "#/$defs/ConfigureParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ConfigureResult"
+        }
+      },
+      "session/create": {
+        "params": {
+          "$ref": "#/$defs/CreateParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionInfo"
+        }
+      },
+      "session/focus": {
+        "params": {
+          "$ref": "#/$defs/FocusParams"
+        },
+        "result": {
+          "$ref": "#/$defs/FocusResult"
+        }
+      },
+      "session/get": {
+        "params": {
+          "$ref": "#/$defs/GetParams"
+        },
+        "result": {
+          "$ref": "#/$defs/GetResult"
+        }
+      },
+      "session/history": {
+        "params": {
+          "$ref": "#/$defs/HistoryParams"
+        },
+        "result": {
+          "$ref": "#/$defs/HistoryResult"
+        }
+      },
+      "session/live_state": {
+        "params": {
+          "$ref": "#/$defs/LiveStateParams"
+        },
+        "result": {
+          "$ref": "#/$defs/LiveStateResult"
+        }
+      },
+      "session/live_state_changed": {
+        "params": {
+          "$ref": "#/$defs/LiveStateChangedParams"
+        }
+      },
+      "session/load": {
+        "params": {
+          "$ref": "#/$defs/LoadParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionInfo"
+        }
+      },
+      "session/resume_run": {
+        "params": {
+          "$ref": "#/$defs/ResumeRunParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ResumeRunResult"
+        }
+      },
+      "settings/get": {
+        "params": {
+          "$ref": "#/$defs/SettingsParams"
+        },
+        "result": {
+          "additionalProperties": {},
+          "type": "object"
+        }
+      },
+      "view/close": {
+        "params": {
+          "$ref": "#/$defs/ViewCloseParams"
+        },
+        "result": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
+      "view/form": {
+        "params": {
+          "$ref": "#/$defs/FormParams"
+        },
+        "result": {
+          "$ref": "#/$defs/FormSnapshot"
+        }
+      },
+      "view/form_submit": {
+        "params": {
+          "$ref": "#/$defs/FormSubmitParams"
+        },
+        "result": {}
+      },
+      "view/intent": {
+        "params": {
+          "$ref": "#/$defs/ViewIntentParams"
+        },
+        "result": {}
+      },
+      "view/open": {
+        "params": {
+          "$ref": "#/$defs/ViewOpenParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ViewSnapshot"
+        }
+      },
+      "view/resize": {
+        "params": {
+          "$ref": "#/$defs/ViewResizeParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ViewResizeResult"
+        }
+      },
+      "view/update": {
+        "params": {
+          "$ref": "#/$defs/ViewUpdate"
+        }
+      }
+    }
+  },
+  "$id": "https://poo.douggo.com/schema/poo-protocol-v1.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The wire contract of a poo server: JSON-RPC 2.0 over a byte stream, one JSON object per line. The schema is generated from the Go types in wire/protocol, and a line of the wire matches exactly one alternative.",
+  "oneOf": [
+    {
+      "additionalProperties": false,
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "event"
+        },
+        "params": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/events/compaction.ended"
+            },
+            {
+              "$ref": "#/$defs/events/compaction.started"
+            },
+            {
+              "$ref": "#/$defs/events/decision"
+            },
+            {
+              "$ref": "#/$defs/events/feed.ended"
+            },
+            {
+              "$ref": "#/$defs/events/feed.started"
+            },
+            {
+              "$ref": "#/$defs/events/input.delivered"
+            },
+            {
+              "$ref": "#/$defs/events/input.dropped"
+            },
+            {
+              "$ref": "#/$defs/events/input.held"
+            },
+            {
+              "$ref": "#/$defs/events/input.queued"
+            },
+            {
+              "$ref": "#/$defs/events/job.ended"
+            },
+            {
+              "$ref": "#/$defs/events/job.started"
+            },
+            {
+              "$ref": "#/$defs/events/message.delta"
+            },
+            {
+              "$ref": "#/$defs/events/model.output_limit"
+            },
+            {
+              "$ref": "#/$defs/events/permission.answered"
+            },
+            {
+              "$ref": "#/$defs/events/permission.asked"
+            },
+            {
+              "$ref": "#/$defs/events/provider.retry"
+            },
+            {
+              "$ref": "#/$defs/events/run.settled"
+            },
+            {
+              "$ref": "#/$defs/events/run.settling"
+            },
+            {
+              "$ref": "#/$defs/events/run.started"
+            },
+            {
+              "$ref": "#/$defs/events/session.models_changed"
+            },
+            {
+              "$ref": "#/$defs/events/tool.call"
+            },
+            {
+              "$ref": "#/$defs/events/tool.result"
+            },
+            {
+              "$ref": "#/$defs/events/turn.ended"
+            },
+            {
+              "$ref": "#/$defs/events/turn.interrupted"
+            },
+            {
+              "$ref": "#/$defs/events/turn.started"
+            },
+            {
+              "$ref": "#/$defs/events/usage"
+            }
+          ]
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "job/cancel"
+        },
+        "params": {
+          "$ref": "#/$defs/JobCancelParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "models/list"
+        },
+        "params": {
+          "$ref": "#/$defs/ModelsParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "permission/ask"
+        },
+        "params": {
+          "$ref": "#/$defs/AskParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "poo/initialize"
+        },
+        "params": {
+          "$ref": "#/$defs/InitializeParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "run/background"
+        },
+        "params": {
+          "$ref": "#/$defs/BackgroundParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "run/cancel"
+        },
+        "params": {
+          "$ref": "#/$defs/CancelParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "run/inspect"
+        },
+        "params": {
+          "$ref": "#/$defs/InspectParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "run/message"
+        },
+        "params": {
+          "$ref": "#/$defs/MessageParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "run/prompt"
+        },
+        "params": {
+          "$ref": "#/$defs/PromptParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/close"
+        },
+        "params": {
+          "$ref": "#/$defs/CloseParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/configure"
+        },
+        "params": {
+          "$ref": "#/$defs/ConfigureParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/create"
+        },
+        "params": {
+          "$ref": "#/$defs/CreateParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/focus"
+        },
+        "params": {
+          "$ref": "#/$defs/FocusParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/get"
+        },
+        "params": {
+          "$ref": "#/$defs/GetParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/history"
+        },
+        "params": {
+          "$ref": "#/$defs/HistoryParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/live_state"
+        },
+        "params": {
+          "$ref": "#/$defs/LiveStateParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/live_state_changed"
+        },
+        "params": {
+          "$ref": "#/$defs/LiveStateChangedParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/load"
+        },
+        "params": {
+          "$ref": "#/$defs/LoadParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/resume_run"
+        },
+        "params": {
+          "$ref": "#/$defs/ResumeRunParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "settings/get"
+        },
+        "params": {
+          "$ref": "#/$defs/SettingsParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/close"
+        },
+        "params": {
+          "$ref": "#/$defs/ViewCloseParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/form"
+        },
+        "params": {
+          "$ref": "#/$defs/FormParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/form_submit"
+        },
+        "params": {
+          "$ref": "#/$defs/FormSubmitParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/intent"
+        },
+        "params": {
+          "$ref": "#/$defs/ViewIntentParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/open"
+        },
+        "params": {
+          "$ref": "#/$defs/ViewOpenParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/resize"
+        },
+        "params": {
+          "$ref": "#/$defs/ViewResizeParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "view/update"
+        },
+        "params": {
+          "$ref": "#/$defs/ViewUpdate"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "result"
+          ]
+        },
+        {
+          "required": [
+            "error"
+          ]
+        }
+      ],
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/Error"
+        },
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "result": {}
+      },
+      "required": [
+        "id",
+        "jsonrpc"
+      ],
+      "type": "object"
+    }
+  ],
+  "title": "poo wire protocol v1"
+}
