@@ -231,6 +231,16 @@ func (m ModelInfo) EffectiveSampling(override Sampling) Sampling {
 // quiet.
 var ReasoningLevelNames = []string{"default", "minimal", "low", "medium", "high", "xhigh", "max", "off"}
 
+// ReasoningLevelPersistent is the reasoning level that asks for persistent
+// reasoning: the model works toward a goal across repeated attempts until a
+// deadline, instead of spending a fixed effort on one answer.
+//
+// It is not in ReasoningLevelNames: a model offers it by declaring it, and
+// only the Responses API carries it. It is not a level of thinking but a
+// different way to spend the turn, so a request never combines it with an
+// effort.
+const ReasoningLevelPersistent = "persistent"
+
 // ReasoningOffWords are the words an effort control takes as "do not
 // think". A model that declares one of them is sent it verbatim when the
 // session is told off. A model that declares neither is sent "none",
@@ -361,8 +371,15 @@ func (m ModelInfo) offFields() []ReasoningField {
 	if word, ok := m.offWord(); ok {
 		return []ReasoningField{{Path: path, Value: word}}
 	}
-	if len(m.ReasoningLevels) > 0 {
-		return []ReasoningField{{Path: path, Value: strings.ToLower(strings.TrimSpace(m.ReasoningLevels[0]))}}
+	// The declared list is ordered by how much the model thinks, and the
+	// persistent mode is the most time, not the least. A list whose first
+	// level is persistent is asked for the first level that is not.
+	for _, level := range m.ReasoningLevels {
+		name := strings.ToLower(strings.TrimSpace(level))
+		if name == "" || name == ReasoningLevelPersistent {
+			continue
+		}
+		return []ReasoningField{{Path: path, Value: name}}
 	}
 	return []ReasoningField{{Path: path, Value: ReasoningOffWords[1]}}
 }
@@ -391,6 +408,12 @@ func (m ModelInfo) ReasoningFields(setting string) ([]ReasoningField, error) {
 	// sends, and every model takes a request that carries no field.
 	if normalized == "" || normalized == "default" {
 		return nil, nil
+	}
+	// Persistent reasoning is a request mode of the Responses API, not a
+	// word another API knows. Refusing it here keeps a model from being
+	// asked for something its wire would silently send as an effort.
+	if normalized == ReasoningLevelPersistent && m.API != APIResponses {
+		return nil, m.reasoningError(setting, "persistent reasoning is carried by the Responses API only")
 	}
 	// A level the model declares is the model's own word, sent as the
 	// model spells it. An off word the model declares is one of those,

@@ -181,6 +181,18 @@ func TestReasoningFieldsMapTheSettingOntoTheRequest(t *testing.T) {
 			want:    []core.ReasoningField{{Path: core.ReasoningPathEffort, Value: "medium"}},
 		},
 		{
+			name:    "the persistent level is never the quietest level",
+			model:   core.ModelInfo{Name: "astra", API: core.APIResponses, Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort}, ReasoningLevels: []string{"persistent", "low", "high"}},
+			setting: "off",
+			want:    []core.ReasoningField{{Path: core.ReasoningPathEffort, Value: "low"}},
+		},
+		{
+			name:    "a persistent-only model is asked off with the off word",
+			model:   core.ModelInfo{Name: "astra", API: core.APIResponses, Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort}, ReasoningLevels: []string{"persistent"}},
+			setting: "off",
+			want:    []core.ReasoningField{{Path: core.ReasoningPathEffort, Value: "none"}},
+		},
+		{
 			name:    "a declared level the model spells its own way is sent verbatim",
 			model:   core.ModelInfo{Name: "glm", Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort}, ReasoningLevels: []string{"off", "low", "high", "max"}},
 			setting: "max",
@@ -236,6 +248,11 @@ func TestReasoningFieldsRejectAnImpossibleSetting(t *testing.T) {
 			name:    "a setting that is not one",
 			model:   core.ModelInfo{Name: "gpt-5", Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort}},
 			setting: "some",
+		},
+		{
+			name:    "persistent on a wire that does not carry it",
+			model:   core.ModelInfo{Name: "glm", API: core.APIChatCompletions, Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort}, ReasoningLevels: []string{"low", "persistent"}},
+			setting: "persistent",
 		},
 	}
 	for _, tc := range tests {

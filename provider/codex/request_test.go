@@ -1395,6 +1395,7 @@ func TestPersistentReasoningReplacesEffortAndIncludesTheClock(t *testing.T) {
 	tr := newTransport(srv.URL, func(o *codex.Options) {
 		o.ModelInfo = core.ModelInfo{
 			ModelID:         "gpt-6.3-astra",
+			API:             core.APIResponses,
 			Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort},
 			ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "persistent"},
 		}

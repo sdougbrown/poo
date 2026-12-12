@@ -123,6 +123,11 @@ type Reader struct {
 	// reasoning holds the reasoning items the response produced, in
 	// order, so the core records them with the response's message.
 	reasoning []core.ProviderBlock
+	// timing holds the persistent request's timing items, in order. They
+	// are kept apart from the reasoning items: the core pairs the first
+	// reasoning block with the response's thinking block, and a deadline
+	// is not that block's companion.
+	timing []core.ProviderBlock
 	// captureOutput reports that the reader keeps the response's output
 	// items whole. A compaction reads them back; a turn's reader does not
 	// hold a second copy of its answer.
@@ -300,14 +305,22 @@ func (r *Reader) ReportedUsage() *core.UsageReport {
 }
 
 // ReportProviderBlocks returns the reasoning items the response
-// produced, in order.
+// produced, in order, then the timing items.
 //
 // The endpoint returns the reasoning it thought with as an item that is
 // opaque to the harness. The item's summary is what the model wrote, and its
 // encrypted payload has to travel back with the next request. The core records
 // them with the response's message, so the next request gives them back.
+//
+// A persistent request's timing items follow: the deadline, the time
+// reminders and the clock calls. They are opaque too, and the API asks for
+// them back with the next request. They come after the reasoning because the
+// core gives the first block to the thinking block, and the reasoning item is
+// the one that belongs there.
 func (r *Reader) ReportProviderBlocks() []core.ProviderBlock {
-	return r.reasoning
+	out := make([]core.ProviderBlock, 0, len(r.reasoning)+len(r.timing))
+	out = append(out, r.reasoning...)
+	return append(out, r.timing...)
 }
 
 // capture records an output item when the reader was asked to keep the
@@ -475,7 +488,7 @@ func (r *Reader) itemDone(ev event) []core.StreamItem {
 		// persistent request runs under, the time reminders, and the clock
 		// calls. They are opaque to the harness and have to travel back
 		// with the next request, the way reasoning does.
-		r.reasoning = append(r.reasoning, core.ProviderBlock{
+		r.timing = append(r.timing, core.ProviderBlock{
 			API:  core.APIResponses,
 			Type: it.Type,
 			Data: append(json.RawMessage(nil), ev.Item...),
@@ -623,6 +636,15 @@ func (r *Reader) terminal(ev event) ([]core.StreamItem, error) {
 			r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: core.FinishLength})
 		case "content_filter":
 			r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: core.FinishRefusal})
+		case "reasoning_deadline_exceeded":
+			// The persistent deadline is a limit the request set, not a
+			// fault of the endpoint, and it is not the output limit: the
+			// stop is named for what ran out.
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindServer,
+				Code:    reason,
+				Message: "the persistent reasoning deadline ran out before the model finished",
+			}
 		default:
 			return nil, &core.ProviderError{
 				Kind:    core.ProviderKindServer,

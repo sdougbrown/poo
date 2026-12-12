@@ -1020,15 +1020,16 @@ endpoints:
         reasoning_levels: [low, medium, high, xhigh, max, persistent]
 ```
 
-Selecting the level makes the request carry `reasoning.experimental.persistent.deadline: "24h"`, the only deadline the API takes, and no effort. The request also includes the hosted `clock` tool, which the endpoint runs: poo sends no tool result for it. `24h` is the only deadline value, so the level is the whole setting.
+Selecting the level makes the request carry `reasoning.experimental.persistent.deadline: "24h"`, the only deadline the API takes, and no effort. The request also includes the hosted `clock` tool, which the endpoint runs: poo sends no tool result for it. `24h` is the only deadline value, so the level is the whole setting. On any other wire the level is a configuration error, because only the Responses API carries persistent reasoning.
+
+The stream's progress and idle bounds follow the deadline for a persistent request, so a turn that reasons for hours is not ended as a hung stream.
 
 The response carries timing items beside the answer: `reasoning_deadline` (the absolute cutoff), `current_time_reminder`, and the `clock_call`/`clock_call_output` pair. poo keeps them as provider blocks, the same opaque mechanism that carries encrypted reasoning (see [Wire API Mapping](/reference/wire-api-mapping)), so a stateless request gives them back with the history.
 
 What poo does not do yet:
 
 - **Renew the deadline.** A `configuration_update` input item renews it for 24 hours mid-turn.
-- **Name the expiry.** A response that runs out has `incomplete_details.reason: reasoning_deadline_exceeded`, which is reported as a provider error rather than a settle reason of its own.
-- **Run in background mode.** poo streams the response. The stream's progress bound waits ten minutes of silence by default, which a long persistent turn can exceed.
+- **A settle reason for the expiry.** A response that runs out reports `incomplete_details.reason: reasoning_deadline_exceeded` as a named provider error, not a settle reason of its own.
 
 ## Per-Model Sampling
 

@@ -3,6 +3,8 @@ package responses
 import (
 	"encoding/json"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/support"
@@ -37,7 +39,7 @@ func ShapeReasoning(setting string, info core.ModelInfo, subject, summary string
 		effort = value
 		off = slices.Contains(core.ReasoningOffWords, effort)
 	}
-	if effort == PersistentLevel {
+	if IsPersistent(effort) {
 		return &Reasoning{Experimental: &ReasoningExperimental{
 			Persistent: &ReasoningPersistent{Deadline: PersistentDeadline},
 		}}, nil
@@ -51,19 +53,31 @@ func ShapeReasoning(setting string, info core.ModelInfo, subject, summary string
 	return &Reasoning{Effort: effort, Summary: summary}, nil
 }
 
-// The persistent reasoning level.
+// PersistentDeadline is the only deadline the API takes.
+const PersistentDeadline = "24h"
+
+// IsPersistent reports whether a reasoning setting asks for persistent
+// reasoning.
+func IsPersistent(setting string) bool {
+	return strings.EqualFold(strings.TrimSpace(setting), core.ReasoningLevelPersistent)
+}
+
+// SilenceBound returns the progress and idle bound a request's stream needs.
 //
-// Persistent reasoning is not another effort level: the API refuses a
-// request that sets both, and the model spends time rather than tokens. It
-// is named as a level because that is the one reasoning setting a session
-// carries, and a model that declares it offers it beside its efforts.
-const (
-	// PersistentLevel is the reasoning level name that asks for
-	// persistent reasoning.
-	PersistentLevel = "persistent"
-	// PersistentDeadline is the only deadline the API takes.
-	PersistentDeadline = "24h"
-)
+// A persistent turn may reason for its whole deadline without sending an
+// event, and the default bounds would end a healthy one. The bound is the
+// deadline plus the default margin, which still catches a stream that never
+// ends. Any other request keeps the defaults, and returns zero.
+func SilenceBound(setting string) time.Duration {
+	if !IsPersistent(setting) {
+		return 0
+	}
+	deadline, err := time.ParseDuration(PersistentDeadline)
+	if err != nil {
+		return support.DefaultProgressTimeout
+	}
+	return deadline + support.DefaultProgressTimeout
+}
 
 // WithClock returns the tools with the hosted clock added when the request
 // asks for persistent reasoning.

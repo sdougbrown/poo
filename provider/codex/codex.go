@@ -210,7 +210,7 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 	}
 
 	open := func(ctx context.Context) (support.Reader, error) {
-		return t.open(ctx, body, session)
+		return t.open(ctx, body, session, responses.SilenceBound(t.reasoningSetting(req)))
 	}
 	report := support.Reporter(t.cfg.OnAttempt, req.OnAttempt)
 	reader, attempt, err := support.OpenWithRetry(ctx, t.policy, open, report)
@@ -252,7 +252,7 @@ func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []cor
 		return nil, err
 	}
 	open := func(ctx context.Context) (support.Reader, error) {
-		return t.open(ctx, body, prev.SessionID)
+		return t.open(ctx, body, prev.SessionID, 0)
 	}
 	report := support.Reporter(t.cfg.OnAttempt, nil)
 	reader, attempt, err := support.OpenWithRetry(ctx, t.policy, open, report)
@@ -288,10 +288,14 @@ func (e *redirectError) Error() string {
 // store that never answers cannot hold an attempt. The bound ending while
 // the run is alive is a resolution that did not finish in time, not the
 // run stopping. That is why the parent is kept apart from it.
-func (t *Transport) open(ctx context.Context, body []byte, session string) (*responses.Reader, error) {
+func (t *Transport) open(ctx context.Context, body []byte, session string, bound time.Duration) (*responses.Reader, error) {
 	return support.OpenStream(ctx, support.OpenOptions[*responses.Reader]{
 		Client:  t.http,
 		Timeout: t.cfg.Timeout,
+		// A persistent turn can stay silent for the whole deadline, so
+		// its bound is the deadline rather than the default.
+		ProgressTimeout: bound,
+		IdleTimeout:     bound,
 		Classify: func(parent, request context.Context, resp *http.Response, err error) error {
 			// A redirect is refused with a message that says why: the
 			// request carries the conversation and the account, so it goes

@@ -51,7 +51,7 @@ func (t *Transport) Compact(ctx context.Context, in core.NativeCompaction) (core
 	// response's own items, which the stream interface does not carry.
 	var stream *responses.Reader
 	open := func(ctx context.Context) (support.Reader, error) {
-		reader, err := t.open(ctx, body, session)
+		reader, err := t.open(ctx, body, session, 0)
 		if err != nil {
 			return nil, err
 		}
