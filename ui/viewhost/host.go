@@ -161,21 +161,37 @@ type Host struct {
 	catalogMu sync.Mutex
 	catalog   atomic.Pointer[protocol.ModelsResult]
 
-	// mu guards the projections and closed.
+	// mu guards the projections, the sibling rows and closed.
 	mu          sync.Mutex
 	projections map[string]*projection
+	// rows is the sibling row each session last published, by session id.
+	// The fleet the views read is built from it when a row is published or
+	// a session closes, rather than on every render.
+	rows map[string]plugin.Sibling
+	// fleet is the ordered snapshot the views render: one read per render,
+	// and the same rows for every view of the connection. It is replaced
+	// whole and never mutated, so a render reads it without the lock.
+	fleet atomic.Pointer[fleetRows]
 	// closed says the connection ended: a session the server still names is
 	// not served.
 	closed bool
 }
 
+// fleetRows is one published ordering of the connection's sibling rows.
+type fleetRows struct {
+	rows []plugin.Sibling
+}
+
 func newHost(conn wire.ViewConn, opts Options) *Host {
-	return &Host{
+	h := &Host{
 		conn:        conn,
 		opts:        opts,
 		static:      newStaticView(opts.Plugins, opts.forms()),
 		projections: map[string]*projection{},
+		rows:        map[string]plugin.Sibling{},
 	}
+	h.fleet.Store(&fleetRows{})
+	return h
 }
 
 // SessionOpened starts the session's projection owner.
@@ -265,7 +281,12 @@ func (h *Host) SessionClosed(sessionID string) {
 	h.mu.Lock()
 	p := h.projections[sessionID]
 	delete(h.projections, sessionID)
+	changed := h.forgetLocked(sessionID)
 	h.mu.Unlock()
+	if changed {
+		// The closing session's own view is retired below and gets nothing.
+		h.wakeViews(sessionID)
+	}
 	if p != nil {
 		p.retire()
 	}
@@ -280,6 +301,8 @@ func (h *Host) CloseAll() {
 		retiring = append(retiring, p)
 		delete(h.projections, id)
 	}
+	h.rows = map[string]plugin.Sibling{}
+	h.fleet.Store(&fleetRows{})
 	h.mu.Unlock()
 	for _, p := range retiring {
 		p.retire()
@@ -302,9 +325,87 @@ func (h *Host) drained(sessionID string) {
 // branch it is on, so a row for each is a glance at the fleet rather than a tab
 // hunt. The session's own row is left out.
 //
-// The row is the type the plugins read, so nothing has to be converted at the
-// plugin boundary.
+// The rows are the connection's shared snapshot, ordered when it was
+// published, so a render costs one read and one pass and never walks the
+// other sessions. The row is the type the plugins read, so nothing has to be
+// converted at the plugin boundary.
 func (h *Host) Siblings(except string) []plugin.Sibling {
+	fleet := h.fleet.Load()
+	if fleet == nil {
+		return nil
+	}
+	rows := make([]plugin.Sibling, 0, len(fleet.rows))
+	for _, row := range fleet.rows {
+		if row.ID != except {
+			rows = append(rows, row)
+		}
+	}
+	return rows
+}
+
+// publishSibling publishes what a sibling's plugins read of the session p
+// owns.
+//
+// The owner calls it after the state is applied, so a sibling reads the
+// session as it is now rather than as the last render left it. The new row
+// is compared with the one on display first: most live-state revisions do not
+// change what a sibling draws, and republishing for them would wake every
+// other view for nothing.
+//
+// A publication from a projection the host no longer serves is dropped: the
+// session's close has already taken its row out, and a late row would put it
+// back.
+func (h *Host) publishSibling(p *projection, row plugin.Sibling) {
+	h.mu.Lock()
+	if h.projections[p.id] != p {
+		h.mu.Unlock()
+		return
+	}
+	if previous, ok := h.rows[p.id]; ok && previous == row {
+		h.mu.Unlock()
+		return
+	}
+	h.rows[p.id] = row
+	// The snapshot is stored under the lock: two owners publishing at once
+	// build their orderings in the lock's order, and a store after the
+	// unlock could put the older one back.
+	h.fleet.Store(h.fleetLocked())
+	h.mu.Unlock()
+	h.wakeViews(p.id)
+}
+
+// forgetLocked takes a session's row out of the fleet and publishes the new
+// snapshot. It reports whether the fleet changed, so the caller can wake the
+// views once the lock is released.
+func (h *Host) forgetLocked(sessionID string) bool {
+	if _, ok := h.rows[sessionID]; !ok {
+		return false
+	}
+	delete(h.rows, sessionID)
+	h.fleet.Store(h.fleetLocked())
+	return true
+}
+
+// fleetLocked builds the ordered snapshot the views read. The owner of the
+// host's lock calls it after a row is published or forgotten.
+//
+// A session publishes its row only once its owner has read its state, so a
+// session that just opened is absent here rather than drawn blank: a fleet
+// footer never shows a line for a row nothing has built yet.
+func (h *Host) fleetLocked() *fleetRows {
+	rows := make([]plugin.Sibling, 0, len(h.rows))
+	for _, row := range h.rows {
+		rows = append(rows, row)
+	}
+	slices.SortFunc(rows, func(a, b plugin.Sibling) int { return strings.Compare(a.ID, b.ID) })
+	return &fleetRows{rows: rows}
+}
+
+// wakeViews marks every open view stale, so each renders the fleet the host
+// just published, except the session that published it: its own owner is
+// already rendering its change. A session with no open view is left alone,
+// and its next render reads the snapshot anyway.
+func (h *Host) wakeViews(except string) {
 	h.mu.Lock()
 	projections := make([]*projection, 0, len(h.projections))
 	for id, p := range h.projections {
@@ -313,21 +414,9 @@ func (h *Host) Siblings(except string) []plugin.Sibling {
 		}
 	}
 	h.mu.Unlock()
-	rows := make([]plugin.Sibling, 0, len(projections))
 	for _, p := range projections {
-		row := p.siblingOf()
-		// A projection is registered before its owner's first pass, so a
-		// session that just opened has no row yet. An empty id is that
-		// window, and it is not a session to draw: skipping it keeps a
-		// fleet footer from flashing a blank line for a session whose row
-		// has not been built from its state.
-		if row.ID == "" {
-			continue
-		}
-		rows = append(rows, row)
+		p.signal(p.fleetKick)
 	}
-	slices.SortFunc(rows, func(a, b plugin.Sibling) int { return strings.Compare(a.ID, b.ID) })
-	return rows
 }
 
 // projection returns the session's projection, nil when the host holds none.

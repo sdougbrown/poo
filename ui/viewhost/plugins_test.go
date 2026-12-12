@@ -3,6 +3,7 @@ package viewhost
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -307,5 +308,255 @@ func TestASiblingRowOutlivesItsView(t *testing.T) {
 	}
 	if got := slotText(reopened.Slots[slotFooterLeft]); !strings.Contains(got, "moved") {
 		t.Errorf("the fleet row is %q, want the sibling's new focus \"moved\"", got)
+	}
+}
+
+// TestAnOpenViewFollowsASiblingNobodyWatches covers the wake: one view is
+// open and idle, and a sibling with no view of its own moves its focus. The
+// watching view's footer must update without the view being reopened and
+// without the test sending it an intent.
+func TestAnOpenViewFollowsASiblingNobodyWatches(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+
+	other := idleState()
+	other.Session = core.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	other.Focus = &core.LiveFocus{Root: "/home/me/Code/_wt/before", Linked: true}
+	src := newFakeSource(other)
+	th.host.sessionOpened("s2", src)
+	th.syncSession("s2")
+
+	snapshot := th.open()
+	th.flush()
+	if got := slotText(viewed(snapshot, th.conn.updatesFor("s1")).Slots[slotFooterLeft]); !strings.Contains(got, "before") {
+		t.Fatalf("the footer is %q, want the sibling's first focus", got)
+	}
+
+	// s2 has no view. Its owner learns the new focus from the live state and
+	// publishes a changed row.
+	src.publish(func(state *core.LiveState) {
+		state.Focus = &core.LiveFocus{Root: "/home/me/Code/_wt/after", Linked: true}
+	})
+	th.syncSession("s2")
+	th.flush()
+
+	got := slotText(viewed(snapshot, th.conn.updatesFor("s1")).Slots[slotFooterLeft])
+	if !strings.Contains(got, "after") {
+		t.Errorf("the footer is %q, want the sibling's new focus without a reopen", got)
+	}
+	if strings.Contains(got, "before") {
+		t.Errorf("the footer is %q, want the sibling's old focus gone", got)
+	}
+}
+
+// TestAnOpenViewFollowsASiblingsGitRefresh covers the other moment a row
+// changes: a session with no view finishes a repository read. The branch it
+// found reaches the watching view without a live-state revision behind it.
+func TestAnOpenViewFollowsASiblingsGitRefresh(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	const otherDir = "/home/me/Code/other-session"
+	release := make(chan struct{})
+	th := newTestHost(t, Options{
+		Plugins: set,
+		Git: func(ctx context.Context, dir string, argv []string) ([]byte, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			if dir == otherDir {
+				return []byte("# branch.head sibling-branch\n"), nil
+			}
+			return []byte("# branch.head main\n"), nil
+		},
+	}, idleState())
+
+	other := idleState()
+	other.Session = core.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: otherDir}
+	th.host.sessionOpened("s2", newFakeSource(other))
+	// s2's owner starts its read at its first pass; it is held at the runner.
+
+	snapshot := th.open()
+	p := th.host.projection("s2")
+	applied := make(chan struct{}, 1)
+	_ = p.call(func() { p.afterGit = func(int64) { applied <- struct{}{} } })
+	close(release)
+	awaitValue(t, applied, "the sibling's repository read")
+	th.flush()
+
+	got := slotText(viewed(snapshot, th.conn.updatesFor("s1")).Slots[slotFooterLeft])
+	if !strings.Contains(got, "sibling-branch") {
+		t.Errorf("the footer is %q, want the branch the sibling's read returned", got)
+	}
+}
+
+// TestAFleetBurstEndsWithTheLatestRows covers a burst: several rows change
+// faster than the coalescing window, and the frame the client ends with
+// carries each session's latest row, with no stale value and no blank line.
+func TestAFleetBurstEndsWithTheLatestRows(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	sources := map[string]*fakeSource{}
+	for _, id := range []string{"s2", "s3"} {
+		state := idleState()
+		state.Session = core.LiveSession{ID: id, Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+		state.Focus = &core.LiveFocus{Root: "/home/me/Code/_wt/" + id + "-0", Linked: true}
+		sources[id] = newFakeSource(state)
+		th.host.sessionOpened(id, sources[id])
+		th.syncSession(id)
+	}
+	snapshot := th.open()
+	th.flush()
+
+	for round := 1; round <= 5; round++ {
+		for _, id := range []string{"s2", "s3"} {
+			focus := fmt.Sprintf("/home/me/Code/_wt/%s-%d", id, round)
+			sources[id].publish(func(state *core.LiveState) {
+				state.Focus = &core.LiveFocus{Root: focus, Linked: true}
+			})
+		}
+		th.syncSession("s2")
+		th.syncSession("s3")
+		th.flush()
+	}
+	th.flush()
+
+	held := viewed(snapshot, th.conn.updatesFor("s1"))
+	got := slotText(held.Slots[slotFooterLeft])
+	for _, id := range []string{"s2", "s3"} {
+		if want := id + "-5"; !strings.Contains(got, want) {
+			t.Errorf("the footer is %q, want %s's latest focus %q", got, id, want)
+		}
+		for round := 1; round < 5; round++ {
+			if stale := fmt.Sprintf("%s-%d", id, round); strings.Contains(got, stale) {
+				t.Errorf("the footer is %q, want no stale row %q", got, stale)
+			}
+		}
+	}
+	for _, line := range held.Slots[slotFooterLeft].Lines {
+		var text string
+		for _, segment := range line.Segments {
+			text += segment.Text
+		}
+		if strings.TrimSpace(text) == "" {
+			t.Errorf("footer.left carries a blank line: %+v", line)
+		}
+	}
+}
+
+// TestASiblingThatClosesLeavesNoRow covers removal: the row disappears from
+// the watching view when its session closes, and no blank line is left where
+// it was.
+func TestASiblingThatClosesLeavesNoRow(t *testing.T) {
+	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+
+	other := idleState()
+	other.Session = core.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	other.Focus = &core.LiveFocus{Root: "/home/me/Code/_wt/departing", Linked: true}
+	th.host.sessionOpened("s2", newFakeSource(other))
+	th.syncSession("s2")
+
+	snapshot := th.open()
+	th.flush()
+	if got := slotText(viewed(snapshot, th.conn.updatesFor("s1")).Slots[slotFooterLeft]); !strings.Contains(got, "departing") {
+		t.Fatalf("the footer is %q, want the sibling before it closes", got)
+	}
+
+	th.host.SessionClosed("s2")
+	th.flush()
+
+	held := viewed(snapshot, th.conn.updatesFor("s1"))
+	got := slotText(held.Slots[slotFooterLeft])
+	if strings.Contains(got, "departing") || strings.Contains(got, "s2") {
+		t.Errorf("the footer is %q, want no row for the session that closed", got)
+	}
+	for _, line := range held.Slots[slotFooterLeft].Lines {
+		var text string
+		for _, segment := range line.Segments {
+			text += segment.Text
+		}
+		if strings.TrimSpace(text) == "" {
+			t.Errorf("footer.left carries a blank line after the removal: %+v", line)
+		}
+	}
+}
+
+// TestARevisionThatLeavesTheRowAlonePublishesNothing covers the comparison: a
+// live-state revision that changes nothing a sibling draws republishes no
+// snapshot, so no other view is woken for it.
+func TestARevisionThatLeavesTheRowAlonePublishesNothing(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+
+	other := idleState()
+	other.Session = core.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	src := newFakeSource(other)
+	th.host.sessionOpened("s2", src)
+	th.syncSession("s2")
+	// Both owners have published their first rows, so the snapshot the test
+	// compares against is the settled one.
+	th.sync()
+	held := th.host.fleet.Load()
+
+	// Usage and context fill change no field of s2's row.
+	src.publish(func(state *core.LiveState) {
+		state.Usage = core.LiveUsage{Input: 42, Output: 7}
+		state.Context = core.LiveContext{Limit: 1000, InputTokens: ptr(900)}
+	})
+	th.syncSession("s2")
+
+	if th.host.fleet.Load() != held {
+		t.Error("a revision the sibling's row does not show published a new fleet snapshot")
+	}
+}
+
+// ptr returns a pointer to v, for a state field the live state takes as one.
+func ptr[T any](v T) *T { return &v }
+
+// TestARetiredProjectionsRowIsNotPublished covers the late publication: a
+// close takes the row out, and a publication the retired owner makes after it
+// must not put the row back.
+func TestARetiredProjectionsRowIsNotPublished(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	other := idleState()
+	other.Session = core.LiveSession{ID: "s2", Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+	p := newProjection(th.host, "s2", newFakeSource(other))
+	th.host.mu.Lock()
+	th.host.projections["s2"] = p
+	th.host.mu.Unlock()
+	go p.run()
+	th.syncSession("s2")
+	if rows := th.host.Siblings("s1"); len(rows) != 1 || rows[0].ID != "s2" {
+		t.Fatalf("the fleet is %+v, want s2's row", rows)
+	}
+
+	th.host.SessionClosed("s2")
+	p.setSibling(plugin.Sibling{ID: "s2", Dir: "/late"})
+	if rows := th.host.Siblings("s1"); len(rows) != 0 {
+		t.Errorf("the fleet is %+v, want the retired session's row gone", rows)
+	}
+}
+
+// TestTheFleetIsOrderedBySessionID covers the shared snapshot's order: the
+// rows are ordered when the host publishes them, whatever order the sessions
+// publish in, so every view reads the same list.
+func TestTheFleetIsOrderedBySessionID(t *testing.T) {
+	th := newTestHost(t, Options{}, idleState())
+	for _, id := range []string{"s3", "s2"} {
+		state := idleState()
+		state.Session = core.LiveSession{ID: id, Mode: "ephemeral", WorkingDir: "/home/me/Code/poo"}
+		th.host.sessionOpened(id, newFakeSource(state))
+	}
+	th.syncSession("s3")
+	th.syncSession("s2")
+	// s1's own row is published by its owner's first pass, which no view
+	// waits for here.
+	th.sync()
+	rows := th.host.Siblings("s1")
+	if len(rows) != 2 || rows[0].ID != "s2" || rows[1].ID != "s3" {
+		t.Errorf("the fleet is %+v, want s2 then s3", rows)
+	}
+	if rows := th.host.Siblings("s2"); len(rows) != 2 || rows[0].ID != "s1" || rows[1].ID != "s3" {
+		t.Errorf("a sibling's rows are %+v, want s1 and s3 without its own", rows)
 	}
 }
