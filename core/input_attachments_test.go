@@ -200,6 +200,23 @@ func TestTheAcceptedBytesAreTheSessions(t *testing.T) {
 	}
 }
 
+// TestAttachmentsPastTheTotalCapAreRefused covers the aggregate: one input's
+// attachments together answer to the same cap one attachment does.
+func TestAttachmentsPastTheTotalCapAreRefused(t *testing.T) {
+	s := newTestSession(t, visionOptions(t, scripted(nil), &recordingSink{}))
+	half := append(append([]byte{}, pngHead...), make([]byte, core.MaxImageBytes/2)...)
+	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(
+		core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: half},
+		core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: half},
+	))
+	if err == nil {
+		t.Fatal("the session accepted an input whose attachments pass the cap together")
+	}
+	if !strings.Contains(err.Error(), "in total") {
+		t.Errorf("the refusal is %q, want it to name the total", err)
+	}
+}
+
 // TestAnEmptyAttachmentIsRefused covers the empty data: a declared image with
 // nothing in it is not an image.
 func TestAnEmptyAttachmentIsRefused(t *testing.T) {

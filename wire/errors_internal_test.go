@@ -66,6 +66,7 @@ func TestRPCCode(t *testing.T) {
 		{protocol.DataMethodNotFound, protocol.CodeMethodNotFound},
 		{protocol.DataInvalidParams, protocol.CodeInvalidParams},
 		{protocol.DataUnknownField, protocol.CodeInvalidParams},
+		{protocol.DataUnsupportedAttachment, protocol.CodeInvalidParams},
 		{protocol.DataNotInitialized, protocol.CodeNotInitialized},
 		{protocol.DataProtocolVersionUnsupported, protocol.CodeVersionUnsupported},
 		{protocol.DataBusy, protocol.CodeServerError},

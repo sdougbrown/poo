@@ -129,6 +129,10 @@ func TestAnAttachmentAModelCannotReadIsRefusedWithItsCode(t *testing.T) {
 	if rerr.Data == nil || rerr.Data.Code != protocol.DataUnsupportedAttachment {
 		t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataUnsupportedAttachment)
 	}
+	// The JSON-RPC code is what a client branches on first.
+	if rerr.Code != protocol.CodeInvalidParams {
+		t.Errorf("the rpc code = %d, want %d", rerr.Code, protocol.CodeInvalidParams)
+	}
 }
 
 // A declared media type the bytes do not confirm is refused, and a message's
