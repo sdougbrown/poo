@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -1279,4 +1280,86 @@ func (s *suite) ephemeral() {
 	if dataCode(failure) != protocol.DataUnsupportedMode {
 		s.t.Errorf("the failure carries %q, want %q", dataCode(failure), protocol.DataUnsupportedMode)
 	}
+}
+
+// sessionList covers the session listing: the pages walk the store newest
+// id first, the cursor is the last id of a page, and a row carries the
+// name a rename set and whether the session is open.
+func (s *suite) sessionList() {
+	s.t.Helper()
+	c, first := s.open(nil, nil)
+	second := s.create(c)
+	third := s.create(c)
+	ours := []string{first, second, third}
+	sort.Strings(ours)
+	newest := ours[len(ours)-1]
+	c.call(protocol.MethodSessionRename, map[string]any{
+		"session_id": newest,
+		"name":       "listed session",
+	}, nil)
+
+	// The store holds at least this flow's three sessions, so a page of
+	// two leaves more.
+	page := s.listSessions(c, 2, "")
+	if len(page.Sessions) != 2 {
+		s.t.Fatalf("the first page holds %d rows, want 2", len(page.Sessions))
+	}
+	if !page.HasMore {
+		s.t.Error("the first page says it is the last, with three sessions open")
+	}
+	seen := map[string]bool{}
+	named := false
+	last := ""
+	for _, row := range page.Sessions {
+		if row.SessionID == "" {
+			s.t.Error("a row names no session")
+		}
+		if named && last != "" && row.SessionID >= last {
+			s.t.Errorf("the rows are not newest first: %q after %q", row.SessionID, last)
+		}
+		seen[row.SessionID] = true
+		last = row.SessionID
+		if row.SessionID == newest {
+			named = true
+			if row.Name != "listed session" {
+				s.t.Errorf("the renamed session is listed as %q, want listed session", row.Name)
+			}
+			if !row.Open {
+				s.t.Error("the renamed session is open on this connection, and listed as closed")
+			}
+			if row.Mode != "logged" || row.WorkingDir != s.dir || row.CreatedAt == "" {
+				s.t.Errorf("the row is %+v, want the session's mode, directory and creation time", row)
+			}
+		}
+	}
+
+	// The next page continues below the last row, never repeats one, and
+	// holds the older of this flow's sessions.
+	next := s.listSessions(c, 2, last)
+	for _, row := range next.Sessions {
+		if seen[row.SessionID] {
+			s.t.Errorf("the second page repeats %q", row.SessionID)
+		}
+		if row.SessionID >= last {
+			s.t.Errorf("the second page holds %q, which is not before %q", row.SessionID, last)
+		}
+	}
+	if !named {
+		s.t.Errorf("the renamed session %q is not on the first page", newest)
+	}
+}
+
+// listSessions reads one session/list page.
+func (s *suite) listSessions(c *client, limit int, before string) protocol.ListResult {
+	s.t.Helper()
+	params := map[string]any{"limit": limit}
+	if before != "" {
+		params["before"] = before
+	}
+	raw := c.call(protocol.MethodSessionList, params, &protocol.ListResult{})
+	var page protocol.ListResult
+	if err := json.Unmarshal(raw, &page); err != nil {
+		s.t.Fatalf("decoding the session list: %v", err)
+	}
+	return page
 }

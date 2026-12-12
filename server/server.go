@@ -17,6 +17,7 @@ import (
 	"os"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/config/profile"
@@ -928,6 +929,66 @@ func (f *Server) Settings(ctx context.Context) (map[string]any, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// ListSessions pages the sessions of the process's default store.
+//
+// The rows are the ones `poo sessions list` prints, newest id first: a
+// session id is a ULID, so id order is creation order. Before is the
+// exclusive upper bound, the last id of the page a client read, so paging
+// walks older sessions. Open is whether a process holds the session now.
+//
+// The store is the process's own mode and directory, the one a create
+// with no session_dir writes. A directory that does not exist holds no
+// session: the list is empty, and nothing creates it.
+func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error) {
+	if params.Limit < 0 {
+		return protocol.ListResult{}, &core.ErrInvalidInput{Message: "poo: the limit must not be negative"}
+	}
+	limit := params.Limit
+	if limit == 0 {
+		limit = protocol.DefaultSessionListLimit
+	}
+	if limit > protocol.MaxSessionListLimit {
+		limit = protocol.MaxSessionListLimit
+	}
+	dir := f.runtime.SessionDir
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return protocol.ListResult{Sessions: []protocol.SessionRow{}}, nil
+		}
+		return protocol.ListResult{}, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
+	}
+	store, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
+	if err != nil {
+		return protocol.ListResult{}, err
+	}
+	defer store.Close()
+	listings, err := store.List(ctx)
+	if err != nil {
+		return protocol.ListResult{}, err
+	}
+	sort.Slice(listings, func(i, j int) bool { return listings[i].ID > listings[j].ID })
+	result := protocol.ListResult{Sessions: []protocol.SessionRow{}}
+	for _, listing := range listings {
+		if params.Before != "" && listing.ID >= params.Before {
+			continue
+		}
+		if len(result.Sessions) == limit {
+			result.HasMore = true
+			break
+		}
+		result.Sessions = append(result.Sessions, protocol.SessionRow{
+			SessionID:    listing.ID,
+			Name:         listing.Name,
+			WorkingDir:   listing.WorkingDir,
+			Mode:         string(listing.Mode),
+			CreatedAt:    listing.CreatedAt.UTC().Format(time.RFC3339Nano),
+			LastActivity: listing.LastActivity.UTC().Format(time.RFC3339Nano),
+			Open:         listing.Locked,
+		})
+	}
+	return result, nil
 }
 
 // promptOverrides converts the wire's prompt overrides into the
