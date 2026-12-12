@@ -51,9 +51,6 @@ type session struct {
 	// hub is the hub that owns the opening, nil when the server owns
 	// it on its own.
 	hub *Hub
-	// view is the private opening's queued view update. A hub session
-	// keeps its view lines on the attachments instead.
-	view viewLine
 	// buffer is the opening's bounded replay buffer, nil when the
 	// opening keeps its whole log the way a private-hub opening does.
 	buffer *replayBuffer
