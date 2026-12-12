@@ -20,11 +20,11 @@ type selection struct {
 	dragged    bool
 	tool       *toolview.Call
 	cells      *uv.ScreenBuffer
-	// body is the frame row the transcript's first row draws on, and
-	// offset is the transcript row the viewport opens with. The model that
-	// took the press set them, so the release maps frame rows to transcript
-	// rows through the frame the press saw.
-	body, offset int
+	bounds     image.Rectangle
+	// The visible transcript occupies frame rows [body, bodyEnd), starting
+	// at transcript row offset. The layouts belong to the same frame.
+	body, bodyEnd, offset int
+	blocks                []blockRowsAt
 }
 
 func (m *model) selectStart(msg tea.MouseClickMsg) {
@@ -35,19 +35,18 @@ func (m *model) selectStart(msg tea.MouseClickMsg) {
 	if !p.In(image.Rect(0, 0, m.width, m.height)) {
 		return
 	}
-	frame := m.render()
-	m.selection = &selection{
-		frame: frame, start: p, end: p, tool: m.toolAt(p.X, p.Y),
-		body: m.bodyTop(), offset: m.viewport.YOffset(),
-	}
+	s := &selection{start: p, end: p, bounds: image.Rect(0, 0, m.width, m.height)}
+	s.frame = m.renderFrame(s)
+	s.tool = m.toolAt(p.X, p.Y)
+	m.selection = s
 }
 
 func (m *model) selectMove(x, y int) {
 	s := m.selection
-	s.end = image.Pt(min(max(0, x), m.width-1), min(max(0, y), m.height-1))
+	s.end = image.Pt(min(max(0, x), s.bounds.Max.X-1), min(max(0, y), s.bounds.Max.Y-1))
 	if !s.dragged && s.end != s.start {
 		s.dragged = true
-		cells := uv.NewScreenBuffer(m.width, m.height)
+		cells := uv.NewScreenBuffer(s.bounds.Dx(), s.bounds.Dy())
 		uv.NewStyledString(s.frame).Draw(cells, cells.Bounds())
 		s.cells = &cells
 	}
@@ -75,55 +74,57 @@ func (m *model) selectEnd(msg tea.MouseReleaseMsg) tea.Cmd {
 	// text they read as, and a selection the source cannot account for
 	// keeps all of it. The person may also ask for the screen's rows.
 	if !m.copyScreen {
-		if unbroken, ok := m.unbreakSelection(s, text); ok {
+		if unbroken, ok := s.unbreak(text); ok {
 			text = unbroken
 		}
 	}
 	return tea.Raw(m.term.clipboard(text))
 }
 
-// unbreakSelection is the selection's text with the transcript's rows read
-// back from their source and every row outside it kept as it reads.
-//
-// The frame holds the transcript from body down to the row before the blank
-// under it; the rows past that are the chrome's. The second return is false
-// when no transcript row could be read back.
-func (m *model) unbreakSelection(s *selection, screenText string) (string, bool) {
-	top, bottom := s.start.Y, s.end.Y
-	if top > bottom {
-		top, bottom = bottom, top
-	}
-	bodyEnd := s.body + m.bodyHeight()
-	first, last := max(top, s.body), min(bottom, bodyEnd-1)
+// unbreak reads transcript rows back from their source without disturbing
+// the surrounding chrome. It refuses if no block could be read back.
+func (s *selection) unbreak(screenText string) (string, bool) {
+	a, b := s.endpoints()
+	first, last := max(a.Y, s.body), min(b.Y, s.bodyEnd-1)
 	if first > last {
 		return "", false
 	}
 	span := markdown.Span{
 		StartY: first - s.body + s.offset, EndY: last - s.body + s.offset,
-		StartX: min(s.start.X, s.end.X), EndX: max(s.start.X, s.end.X),
+		EndX: -1,
 	}
-	text, ok := m.transcript.copyOf(m.width, span)
+	if first == a.Y {
+		span.StartX = a.X
+	}
+	if last == b.Y {
+		span.EndX = b.X
+	}
+	screen := strings.Split(screenText, "\n")
+	first, last = first-a.Y, last-a.Y
+	text, ok := copyOf(s.blocks, span, screen[first:last+1])
 	if !ok {
 		return "", false
 	}
 	// The rows above and below the transcript, as the selection copied
 	// them from the screen: first-last of the whole selection, by index.
-	screen := strings.Split(screenText, "\n")
-	var parts []string
-	parts = append(parts, screen[:first-top]...)
-	parts = append(parts, text)
-	parts = append(parts, screen[last-top+1:]...)
+	screen[first] = text
+	parts := append(screen[:first+1], screen[last+1:]...)
 	return strings.Join(parts, "\n"), true
+}
+
+func (s *selection) endpoints() (a, b image.Point) {
+	a, b = s.start, s.end
+	if a.Y > b.Y || (a.Y == b.Y && a.X > b.X) {
+		a, b = b, a
+	}
+	return a, b
 }
 
 func (s *selection) draw() (frame, text string) {
 	if s.start == s.end {
 		return s.frame, ""
 	}
-	a, b := s.start, s.end
-	if a.Y > b.Y || (a.Y == b.Y && a.X > b.X) {
-		a, b = b, a
-	}
+	a, b := s.endpoints()
 	rows := strings.Split(s.frame, "\n")
 	var copied []string
 	for y := a.Y; y <= b.Y; y++ {

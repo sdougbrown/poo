@@ -83,13 +83,20 @@ func TestASelectionOfUnrelatedRowsDoesNotAlign(t *testing.T) {
 // columns are the terminal's, not the bytes'.
 func TestASelectionCountsWideCells(t *testing.T) {
 	rows := []string{"界 wide text"}
-	// Columns 0..2 hold the wide character alone. A selection that starts in
-	// its second cell does not take it: the cell is whole or not at all.
-	if got, _ := markdown.Unbreak(rows, markdown.Span{EndY: 0, StartX: 1, EndX: 4}, "界 wide text"); got != "wi" {
-		t.Errorf("a selection inside a wide cell copied %q, want %q", got, "wi")
+	// Both cells can select the same glyph, as they do in the highlight.
+	if got, _ := markdown.Unbreak(rows, markdown.Span{EndY: 0, StartX: 1, EndX: 4}, "界 wide text"); got != "界 wi" {
+		t.Errorf("a selection inside a wide cell copied %q, want %q", got, "界 wi")
 	}
 	if got, ok := markdown.Unbreak(rows, markdown.Span{EndY: 0, StartX: 0, EndX: 2}, "界 wide text"); !ok || got != "界" {
 		t.Errorf("a selection over a wide cell copied %q (%v), want %q", got, ok, "界")
+	}
+}
+
+func TestASelectionEndingInContinuationIndent(t *testing.T) {
+	rows := []string{"before", "  after"}
+	span := markdown.Span{StartX: 2, EndY: 1, EndX: 0}
+	if got, ok := markdown.Unbreak(rows, span, "before after"); !ok || got != "fore" {
+		t.Errorf("copied %q (%v), want %q", got, ok, "fore")
 	}
 }
 
@@ -103,5 +110,22 @@ func TestASelectionIgnoresStyling(t *testing.T) {
 	}
 	if want := "red and blue"; got != want {
 		t.Errorf("unbroken selection = %q, want %q", got, want)
+	}
+}
+
+func TestUnbreakWithUnboundedEndColumn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		rows []string
+	}{
+		{"one row", []string{"before after"}},
+		{"wrapped", []string{"before", "after"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := markdown.Unbreak(tc.rows, markdown.Span{StartX: 2, EndY: len(tc.rows) - 1, EndX: -1}, "before after")
+			if !ok || got != "fore after" {
+				t.Fatalf("Unbreak = %q, %v; want %q", got, ok, "fore after")
+			}
+		})
 	}
 }

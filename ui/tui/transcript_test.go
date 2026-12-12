@@ -100,7 +100,7 @@ func TestACopyAcrossAWrappedBlockRejoins(t *testing.T) {
 	}
 	// The reply's rows, whole.
 	span := markdown.Span{StartY: 0, EndY: len(lines) - 3, EndX: 20}
-	got, ok := transcript.copyOf(20, span)
+	got, ok := copyOf(transcript.visibleBlocks(0, len(lines)), span, lines[:span.EndY+1])
 	if !ok {
 		t.Fatal("the reply's rows did not read back")
 	}
@@ -133,7 +133,8 @@ func TestACopyOfAWrappedToolRowTakesItsLogicalLine(t *testing.T) {
 	if first < 0 || last <= first {
 		t.Fatalf("the result did not wrap over rows:\n%s", strings.Join(lines, "\n"))
 	}
-	got, ok := transcript.copyOf(20, markdown.Span{StartY: first, EndY: last, StartX: 0, EndX: 19})
+	span := markdown.Span{StartY: first, EndY: last, EndX: 19}
+	got, ok := copyOf(transcript.visibleBlocks(first, last-first+1), span, lines[first:last+1])
 	if !ok {
 		t.Fatal("the result's rows did not read back")
 	}

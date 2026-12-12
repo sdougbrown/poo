@@ -1039,12 +1039,6 @@ func (m *model) fitViewport() {
 	}
 }
 
-// bodyTop is the frame row the body's first row draws on: the header's rows
-// come before it.
-func (m *model) bodyTop() int {
-	return len(m.headerLines())
-}
-
 // bodyHeight is the rows the transcript or the panel gets: what the chrome, the
 // editor, the blank rows around the editor and the footer leave of the
 // terminal.
@@ -1097,6 +1091,10 @@ func (m *model) aboveLines() []string {
 
 // render draws the whole interface.
 func (m *model) render() string {
+	return m.renderFrame(nil)
+}
+
+func (m *model) renderFrame(s *selection) string {
 	m.renderer.width = m.width
 	m.editor.mark = promptMark
 	if client.RunActive(m.state) {
@@ -1106,13 +1104,15 @@ func (m *model) render() string {
 
 	rows := make([]string, 0, m.height)
 	rows = append(rows, m.headerLines()...)
+	bodyTop, bodyHeight := len(rows), m.bodyHeight()
 	var body []string
 	if m.jobs.open {
-		body = m.jobs.lines(m.rows, m.width, m.bodyHeight())
+		body = m.jobs.lines(m.rows, m.width, bodyHeight)
 	} else {
 		body = strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")
 	}
-	rows = append(rows, cover(body, m.overlayLines(), m.bodyHeight())...)
+	overlay := m.overlayLines()
+	rows = append(rows, cover(body, overlay, bodyHeight)...)
 	rows = append(rows, "")
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, m.steerLines()...)
@@ -1122,8 +1122,13 @@ func (m *model) render() string {
 
 	// The frame is exactly the terminal's: a frame one row short leaves the
 	// last row of the previous one on the screen.
-	if len(rows) > m.height {
-		rows = rows[len(rows)-m.height:]
+	clipped := max(0, len(rows)-m.height)
+	rows = rows[clipped:]
+	if s != nil && !m.copyScreen && !m.jobs.open {
+		s.body = max(0, bodyTop-clipped)
+		s.bodyEnd = max(s.body, bodyTop+bodyHeight-len(overlay)-clipped)
+		s.offset = m.viewport.YOffset() + max(0, clipped-bodyTop)
+		s.blocks = m.transcript.visibleBlocks(s.offset, s.bodyEnd-s.body)
 	}
 	for len(rows) < m.height {
 		rows = append(rows, "")

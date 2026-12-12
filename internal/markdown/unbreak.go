@@ -1,7 +1,6 @@
 package markdown
 
 import (
-	"strings"
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
@@ -15,7 +14,8 @@ type Span struct {
 	StartY, EndY int
 	// StartX and EndX are the columns in the start and end rows. Both
 	// cells are taken, as a drag reads: the cell the button went down on
-	// and the cell it came up on are both inside the selection.
+	// and the cell it came up on are both inside the selection. A negative
+	// EndX takes the end row through its last column.
 	StartX, EndX int
 }
 
@@ -45,14 +45,13 @@ func Unbreak(rows []string, span Span, source string) (string, bool) {
 		r   rune
 		at  int
 		end int
-		col int
 	}
 	var flat []placed
 	for at, r := range source {
 		if isFiller(r) {
 			continue
 		}
-		flat = append(flat, placed{r, at, at + utf8.RuneLen(r), -1})
+		flat = append(flat, placed{r, at, at + utf8.RuneLen(r)})
 	}
 
 	first, last := -1, -1
@@ -67,15 +66,14 @@ func Unbreak(rows []string, span Span, source string) (string, bool) {
 			}
 			r, _ := utf8.DecodeRuneInString(seq)
 			inside := y >= sel.first && y <= sel.last &&
-				(y > sel.first || col >= sel.from) &&
-				(y < sel.last || col <= sel.to)
+				(y > sel.first || col+width > sel.from) &&
+				(y < sel.last || sel.to < 0 || col <= sel.to)
 			if !isFiller(r) && next < len(flat) && flat[next].r == r {
 				if inside {
 					if first < 0 {
 						first = next
 					}
 					last = next
-					flat[next].col = col
 				}
 				next++
 			}
@@ -85,18 +83,7 @@ func Unbreak(rows []string, span Span, source string) (string, bool) {
 	if first < 0 || next != len(flat) {
 		return "", false
 	}
-	end := flat[last].end
-	// The selection's end column bounds its last character: a drag that
-	// stopped inside a row takes only what it covered of it.
-	if sel.to >= 0 && flat[last].col > sel.to {
-		return "", false
-	}
-	return source[flat[first].at:end], true
-}
-
-// rowsOf splits a text into its rows.
-func rowsOf(text string) []string {
-	return strings.Split(text, "\n")
+	return source[flat[first].at:flat[last].end], true
 }
 
 // rowSpan is a normalized span: the rows it covers and the column bounds in
@@ -110,11 +97,11 @@ type rowSpan struct {
 func normalize(span Span, rows int) rowSpan {
 	a, b := span.StartY, span.EndY
 	from, to := span.StartX, span.EndX
-	if a > b || (a == b && from > to) {
+	if a > b || (a == b && to >= 0 && from > to) {
 		a, b, from, to = b, a, to, from
 	}
 	r := rowSpan{first: min(max(0, a), max(0, rows-1)), last: min(max(0, b), max(0, rows-1)), from: max(0, from), to: to}
-	if r.first == r.last && r.to < r.from {
+	if r.first == r.last && r.to >= 0 && r.to < r.from {
 		r.from, r.to = r.to, r.from
 	}
 	return r
