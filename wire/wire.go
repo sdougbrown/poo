@@ -67,11 +67,11 @@ const (
 // write that may take a millisecond make the failure paths reachable
 // without waiting.
 type Bounds struct {
-	// QueueMessages is how many messages the output queue holds. Zero
-	// takes the default.
+	// QueueMessages limits output messages and the image count of an
+	// input with references. Zero takes the default.
 	QueueMessages int
-	// QueueBytes is how many bytes the output queue holds. Zero takes
-	// the default.
+	// QueueBytes limits output bytes and the combined image bytes of an
+	// input with references. Zero takes the default.
 	QueueBytes int
 	// WriteStall is how long one write to the client may take. Zero
 	// takes the default.
@@ -286,6 +286,8 @@ type server struct {
 	factory Factory
 	// lookupCtx ends before teardown closes the sessions.
 	lookupCtx context.Context
+	// lookupSlots bounds concurrent resolver calls across all sessions.
+	lookupSlots chan struct{}
 	// out is the output queue.
 	out *output
 	// client is the connected client and the permission asker's client.
@@ -348,6 +350,11 @@ func newServer(opts Options) *server {
 		s.extensionMethods[method] = true
 	}
 	s.client = &wireClient{srv: s}
+	if opts.ResolveAttachments != nil {
+		// Allow one lookup per full-size image the byte budget can hold.
+		slots := max(1, bounds.QueueBytes/core.MaxImageBytes)
+		s.lookupSlots = make(chan struct{}, min(slots, bounds.QueueMessages))
+	}
 	if opts.View != nil {
 		s.host = opts.View(viewConn{srv: s})
 	}

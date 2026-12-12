@@ -725,6 +725,12 @@ func (s *server) checkAttachmentBytes(images []core.Attachment) *protocol.Error 
 }
 
 func (s *server) resolveAttachments(sess *core.Session, ids []string, images []core.Attachment) *protocol.Error {
+	select {
+	case s.lookupSlots <- struct{}{}:
+		defer func() { <-s.lookupSlots }()
+	default:
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataBusy, "too many concurrent attachment lookups")
+	}
 	if s.lookupCtx.Err() != nil {
 		return invalidParams("could not resolve the attachments")
 	}

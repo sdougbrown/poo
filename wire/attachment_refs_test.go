@@ -212,6 +212,32 @@ func TestAttachmentExpansionCountsRepeatsAndInlineBytes(t *testing.T) {
 	}
 }
 
+func TestAttachmentLookupsShareTheConnectionLimit(t *testing.T) {
+	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	started := make(chan struct{})
+	factory.resolveAttachments = func(ctx context.Context, _ string, ids []string) ([][]byte, error) {
+		if ids[0] == "held" {
+			close(started)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		t.Error("second session reached the resolver while the connection was full")
+		return nil, nil
+	}
+	h := newHarness(t, factory, wire.Bounds{QueueBytes: core.MaxImageBytes})
+	h.initialize()
+	h.send(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID: createSession(t, h), Text: "first", Attachments: []protocol.Attachment{{BlobID: "held"}},
+	})
+	awaitSignal(t, started, "the first lookup")
+	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID: createSession(t, h), Text: "second", Attachments: []protocol.Attachment{{BlobID: "next"}},
+	})
+	if dataCode(rerr) != protocol.DataBusy {
+		t.Fatalf("second lookup: %v, want busy", rerr)
+	}
+}
+
 func TestDisconnectCancelsLookupAndRefusesLateBytes(t *testing.T) {
 	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	started := make(chan context.Context, 1)
