@@ -59,6 +59,11 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 	if isViewMethod(req.Method) {
 		return s.viewCall(req)
 	}
+	if s.extensionServes(req.Method) {
+		// The extension's methods are dispatched off the reader goroutine,
+		// the way the built-in ones are.
+		return s.extension.Dispatch(req.Method, req.Params, notifier{srv: s})
+	}
 	return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
 		"there is no method %q", req.Method)
 }
@@ -94,7 +99,7 @@ func (s *server) initialize(raw json.RawMessage) (any, *protocol.Error) {
 	}
 	s.clientInfo = params.Client
 	s.mu.Unlock()
-	return s.initializeResult(version), nil
+	return s.baseInitializeResult(version), nil
 }
 
 // negotiate picks the highest version the client and the server share.
@@ -173,9 +178,6 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 	}
 	entry := newSession(sess, info)
 	out, rerr := s.answerNewSession(req, entry, obs)
-	if rerr == nil {
-		s.sessionCreated(entry)
-	}
 	return out, rerr
 }
 
@@ -296,7 +298,7 @@ func (s *server) sessionGet(raw json.RawMessage) (any, *protocol.Error) {
 	if awaiting := awaitingStatusOf(entry.sess); awaiting != nil {
 		result.Awaiting = awaiting
 	}
-	return s.getResult(result), nil
+	return result, nil
 }
 
 // sessionConfigure changes a session between its runs.

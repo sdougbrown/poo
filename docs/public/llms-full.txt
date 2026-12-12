@@ -4932,6 +4932,40 @@ return wire.Serve(wire.Options{
 
 `server.New` implements `wire.Factory` on top of `config.Build`, caching runtimes per profile/model combination while keeping each session's store, prompt overrides, and permission asks isolated.
 
+### `wire.Extension`
+
+`wire.Options.Extension` extends the protocol without forking `wire`. Your binary serves methods of its own, announces capability keys, adds optional result fields, and sends notifications and events.
+
+```go
+type extension struct{}
+
+func (extension) Methods() []string { return []string{"acme/plan"} }
+
+func (extension) Capabilities() map[string]any { return map[string]any{"acme": true} }
+
+func (extension) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+	var in struct{ Name string `json:"name"` }
+	if err := protocol.DecodeParams(params, &in); err != nil {
+		return nil, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, "%s", err.Error())
+	}
+	if err := notify.Notify("acme/planned", map[string]any{"name": in.Name}); err != nil {
+		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "%s", err.Error())
+	}
+	return map[string]any{"plan": in.Name}, nil
+}
+```
+
+The server calls `Dispatch` off the reader goroutine, the way it calls a built-in method, and answers with what it returns. Decode params with `protocol.DecodeParams` to get the built-in methods' strict decoding. A method the extension does not name is answered `method_not_found`. The server reads `Methods` once, when it starts. `wire.Serve` refuses an extension that names a method the protocol serves or sends. It also refuses a nil extension value, and a capability key the contract already has makes the handshake fail to encode rather than shadow it. An extension therefore never shadows the protocol.
+
+Two optional interfaces add the rest of the seam:
+
+- **`wire.ResultFields`**: `ResultFields(method)` returns fields spread into that method's result object. A field belongs under a capability your extension announces, so a client that does not know it ignores it. A field whose key the result already holds is refused, and the request answers `internal_error`.
+- **`wire.SessionCloser`**: `SessionClosed(sessionID, notify)` runs once per session close, after the session's own events and before its waiters are released. Use `notify.NotifyEvent` to send one last event; the close queues it but does not wait for the client to read it.
+
+`wire.Notifier.Notify` sends a notification of your own method. The protocol's own methods are refused, so an event always goes through `NotifyEvent`. `NotifyEvent` records an event in a session's log and sends it as the `event` notification. The wire numbers the event itself, so the log stays unique and increasing beside the core's events. The notification carries the number the log holds. An unknown session and an event type the wire reads for a run's outcome are refused, so an extension cannot settle a run. Both sends report a full output queue as an error: the client stopped reading, and the transport fails.
+
+A nil extension keeps today's traffic exactly.
+
 ## The client package
 
 A binary embeds the server side; its clients need the client side, and the [`client` package](/extending/client-contract) is the one connection every Go client talks through: it demuxes answers, events, permission asks and live-state hints over the same pipes, and its option turns the live-state contract on. The intent table and keymap the view surface evaluates are data files that package embeds, and [their contract](/extending/client-contract) is what a client in another language ports.
@@ -5464,6 +5498,17 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 ```
 
 `decision` must be `"allow"` or `"deny"`. An optional `message` string on a denial is shown to the model in the tool result and recorded in the session log.
+
+### Extension methods and notifications
+
+A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-extension), which serves methods outside this contract and announces capability keys of its own. The traffic a client reads is unchanged in kind:
+
+- The handshake's `capabilities` object carries the extension's keys beside the contract's. A client ignores a key it does not know. A key the contract already has is refused: the handshake answers `internal_error` rather than shadow the contract's key.
+- A request for one of the extension's methods is answered like a built-in method. It dispatches off the reader goroutine, and its result or failure is the extension's. A method the extension does not serve, or any method when the binary links no extension, is answered `method_not_found`.
+- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know. A field whose key the result already holds is refused, and the method answers `internal_error`.
+- An extension sends notifications under its own method names and may send `event` notifications of its own types. The server numbers those events with the same counter the session's own events use, so `seq` stays unique and increasing across both. A client ignores an event type it does not know. A type the wire reads for a run's outcome (`run.settling`, `run.settled`) is refused, so an extension cannot settle a run.
+
+The extension cannot shadow a method the protocol serves or sends. `wire.Serve` refuses a built-in method, a `view/*` method, and a notification or request the server sends on its own.
 
 ## `poo/wire/protocol` package
 

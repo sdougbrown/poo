@@ -104,10 +104,11 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo serve: warning: %s\n", warning)
 	}
 	err = wire.Serve(wire.Options{
-		In:      os.Stdin,
-		Out:     stdout,
-		Factory: srv,
-		View:    linkedView(srv),
+		In:        os.Stdin,
+		Out:       stdout,
+		Factory:   srv,
+		View:      linkedView(srv),
+		Extension: linkedExtension(),
 		Build: protocol.Build{
 			Name:       "poo",
 			Version:    buildVersion().String(),
