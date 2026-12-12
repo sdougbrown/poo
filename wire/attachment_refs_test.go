@@ -192,6 +192,41 @@ func TestInvalidResolverResultsCannotStartARun(t *testing.T) {
 	}
 }
 
+func TestMessageLookupCannotFollowTheNextRun(t *testing.T) {
+	tr := newHeldRequestTransport()
+	factory := visionFactory(t, func() core.ChatTransport { return tr })
+	started, release := make(chan struct{}), make(chan struct{})
+	factory.resolveAttachments = func(context.Context, string, []string) ([][]byte, error) {
+		close(started)
+		select {
+		case <-release:
+			return [][]byte{pngHead}, nil
+		case <-t.Context().Done():
+			return nil, t.Context().Err()
+		}
+	}
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	id := createSession(t, h)
+	first := promptRun(t, h, id, "first")
+	tr.waitStarted(t)
+	answer := h.callAsync(protocol.MethodRunMessage, protocol.MessageParams{
+		SessionID: id, Text: "for the first run", Attachments: []protocol.Attachment{{BlobID: "photo"}},
+	})
+	awaitSignal(t, started, "the attachment lookup")
+	if _, rerr := h.call(protocol.MethodRunCancel, protocol.CancelParams{SessionID: id, RunID: first.RunID}); rerr != nil {
+		t.Fatal(rerr)
+	}
+	h.event("run.settled")
+	promptRun(t, h, id, "second")
+	tr.waitStarted(t)
+	close(release)
+	resp := awaitSignal(t, answer, "the message response")
+	if dataCode(resp.Error) != protocol.DataNotRunning {
+		t.Fatalf("message for the first run: %s (%v), want not_running", resp.Result, resp.Error)
+	}
+}
+
 func TestQueuedReferenceSurvivesReloadWithoutItsBlob(t *testing.T) {
 	tr := pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	var built int

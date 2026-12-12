@@ -79,6 +79,8 @@ You can mix these forms across items. `blob_id` must be a nonblank string. The w
 
 A bad source, failed lookup, wrong type or oversized image rejects the whole input with `invalid_params`. A binary without a resolver rejects references with `unsupported_attachment`. A model without image input rejects either form with the same code.
 
+`run/message` targets the run active before lookup. If no run is active or that run settles before admission, the request fails with `not_running`. The message never moves to a later run.
+
 Set `wire.Options.ResolveAttachments` to enable references. The resolver receives the session ID and all `blob_id` values in order, including repeats, once per input with references. Authorize every ID for that session, bound the batch and return one immutable byte slice per ID or fail the batch. The client never sees resolver errors.
 
 Keep lookups read-only. Resolution does not imply acceptance, and retrying a request can submit another input. Durable sessions record the image bytes, so a queued message can resume after the blob expires. History and input events show metadata, not IDs or bytes.

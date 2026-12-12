@@ -1134,6 +1134,9 @@ func (s *Session) prepareInputLocked(opts []InputOption) ([]Attachment, *Deliver
 	for _, o := range opts {
 		o(req)
 	}
+	if req.targetRunID != nil && (s.run == nil || s.run.id != *req.targetRunID) {
+		return nil, nil, ErrNotRunning
+	}
 	attachments := make([]Attachment, 0, len(req.attachments))
 	for _, attachment := range req.attachments {
 		if !s.opts.Model.Reads(attachment.Modality) {

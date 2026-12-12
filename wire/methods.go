@@ -593,7 +593,7 @@ func (s *server) agentPrompt(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Text == "" {
 		return nil, invalidParams("the prompt text is required")
 	}
-	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments)
+	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, false)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -621,7 +621,7 @@ func (s *server) agentMessage(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
-	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments)
+	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, true)
 	if rerr != nil {
 		return nil, rerr
 	}
@@ -647,7 +647,7 @@ func inputMode(name string) (core.InputMode, *protocol.Error) {
 
 // inputOptions keeps references on the wire side. The session checks and
 // snapshots the complete input at admission, just as it does for inline data.
-func (s *server) inputOptions(sess *core.Session, delivered *protocol.Delivered, attachments []protocol.Attachment) ([]core.InputOption, *protocol.Error) {
+func (s *server) inputOptions(sess *core.Session, delivered *protocol.Delivered, attachments []protocol.Attachment, message bool) ([]core.InputOption, *protocol.Error) {
 	var opts []core.InputOption
 	if delivered != nil {
 		if delivered.UpToChars < 0 {
@@ -670,6 +670,16 @@ func (s *server) inputOptions(sess *core.Session, delivered *protocol.Delivered,
 		}
 	}
 	if len(ids) != 0 {
+		if rerr := s.checkAttachmentRefs(sess, images); rerr != nil {
+			return nil, rerr
+		}
+		if message {
+			runID := sess.ActiveRunID()
+			if runID == "" {
+				return nil, failure(core.ErrNotRunning)
+			}
+			opts = append(opts, core.WithTargetRun(runID))
+		}
 		if rerr := s.resolveAttachments(sess, ids, images); rerr != nil {
 			return nil, rerr
 		}
@@ -677,9 +687,8 @@ func (s *server) inputOptions(sess *core.Session, delivered *protocol.Delivered,
 	return append(opts, core.WithAttachments(images...)), nil
 }
 
-func (s *server) resolveAttachments(sess *core.Session, ids []string, images []core.Attachment) *protocol.Error {
-	resolve := s.opts.ResolveAttachments
-	if resolve == nil {
+func (s *server) checkAttachmentRefs(sess *core.Session, images []core.Attachment) *protocol.Error {
+	if s.opts.ResolveAttachments == nil {
 		return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataUnsupportedAttachment, "this binary does not resolve attachment references")
 	}
 	if !sess.ChatModel().Reads(core.ModalityImage) {
@@ -696,7 +705,11 @@ func (s *server) resolveAttachments(sess *core.Session, ids []string, images []c
 			return invalidParams("the attachment does not declare an accepted image type")
 		}
 	}
-	data, err := resolve(context.Background(), sess.ID(), ids)
+	return nil
+}
+
+func (s *server) resolveAttachments(sess *core.Session, ids []string, images []core.Attachment) *protocol.Error {
+	data, err := s.opts.ResolveAttachments(context.Background(), sess.ID(), ids)
 	if err != nil || len(data) != len(ids) {
 		// A lookup failure can contain private IDs or storage credentials.
 		return invalidParams("could not resolve the attachments")
