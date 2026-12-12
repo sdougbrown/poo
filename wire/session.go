@@ -689,11 +689,15 @@ func (s *server) detachAll(source string) {
 	for _, entry := range s.sessions {
 		entries = append(entries, entry)
 	}
+	// Every pump is marked retired before the maps clear, and
+	// unconditionally: an attach still running in a dispatch goroutine
+	// can pass a retirement that waited for started and start a pump of
+	// its own after, so the mark cannot depend on the pump having
+	// started.
+	for _, att := range s.attachments {
+		att.live.retireOnce.Do(func() { close(att.live.retiring) })
+	}
 	s.mu.Unlock()
-	// The pumps retire while the attachments are still held: the
-	// retirement looks the attachment up on this server, so a map
-	// cleared first would leave every pump of this connection unretired
-	// — a goroutine that waits forever for a session that lives on.
 	for _, entry := range entries {
 		s.retireLivePump(entry)
 	}
