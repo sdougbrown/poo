@@ -1142,16 +1142,20 @@ func (s *Session) prepareInputLocked(opts []InputOption) ([]Attachment, *Deliver
 		}
 		attachments = append(attachments, checked)
 	}
-	// One input's total is bounded where each attachment is: every other
-	// producer carries one file, so the aggregate is the per-attachment
-	// cap, and a client that sends more is refused before the session
-	// copies, hashes and logs the bytes.
-	var total int
+	// One input's total is bounded where each attachment is. The bound is
+	// the largest per-attachment cap of the modalities present: an image
+	// and an audio recording together answer to the audio cap, and a
+	// refusal never names a cap the per-attachment check would have
+	// admitted.
+	var total, bound int
 	for _, attachment := range attachments {
 		total += len(attachment.Data)
+		if cap := capOf(attachment.Modality); cap > bound {
+			bound = cap
+		}
 	}
-	if total > MaxImageBytes {
-		return nil, nil, &ErrInvalidInput{Message: fmt.Sprintf("poo: the attachments are %d bytes in total, larger than the %d a model takes", total, MaxImageBytes)}
+	if total > bound {
+		return nil, nil, &ErrInvalidInput{Message: fmt.Sprintf("poo: the attachments are %d bytes in total, larger than the %d a model takes", total, bound)}
 	}
 	// The session keeps the bytes past this call, and the caller owns the
 	// slices it passed: a caller that reuses or changes them would change

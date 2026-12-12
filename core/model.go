@@ -437,6 +437,12 @@ func ImageMediaType(head []byte) (string, bool) {
 	return "", false
 }
 
+// capOf returns the largest attachment of a modality a request carries,
+// and zero for a modality with no cap.
+func capOf(modality Modality) int {
+	return attachmentKinds[modality].maxBytes
+}
+
 // CheckAttachment checks an attachment against the modalities, media types
 // and size cap a request takes, and returns the one it makes.
 //

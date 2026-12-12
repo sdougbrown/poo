@@ -13,6 +13,15 @@ import (
 // pngHead is the head that names a PNG, with a few bytes after it.
 var pngHead = append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 1, 2, 3, 4)
 
+// visionAudioOptions is the vision session's options, with a model that
+// reads audio as well as images.
+func visionAudioOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) core.Options {
+	t.Helper()
+	opts := visionOptions(t, tr, sink)
+	opts.Model.Inputs = append(opts.Model.Inputs, core.ModalityAudio)
+	return opts
+}
+
 // deliveredImage returns the image block of any delivered user message, and
 // whether the delivery happened.
 func deliveredImage(sink *recordingSink) (core.ContentBlock, bool) {
@@ -217,6 +226,39 @@ func TestAttachmentsPastTheTotalCapAreRefused(t *testing.T) {
 	}
 }
 
+// TestTheAudioTotalFollowsTheAudioCap covers the bound's modality: a
+// recording between the image and the audio caps passes where the same
+// size in images is refused.
+func TestTheAudioTotalFollowsTheAudioCap(t *testing.T) {
+	s := newTestSession(t, visionAudioOptions(t, scripted(nil), &recordingSink{}))
+	big := make([]byte, core.MaxImageBytes+(1<<20))
+	if _, err := s.Prompt(context.Background(), "the sound", core.WithAttachments(
+		core.Attachment{Modality: core.ModalityAudio, MediaType: "audio/wav", Data: big},
+	)); err != nil {
+		t.Fatalf("the audio input was refused: %v", err)
+	}
+	// The run is still going, so the image input goes to it as a steer:
+	// two images whose per-attachment sizes pass, but whose total does
+	// not.
+	waitFor(t, "the run to take the first input", func() bool {
+		switch s.State() {
+		case core.StateRequesting, core.StateStreaming, core.StateExecuting, core.StateCompacting, core.StateWaiting, core.StateSettling:
+			return true
+		}
+		return false
+	})
+	half := append(append([]byte{}, pngHead...), make([]byte, core.MaxImageBytes/2+1-len(pngHead))...)
+	if _, err := s.Send("the look", core.Steer, core.WithAttachments(
+		core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: half},
+		core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: half},
+	)); err == nil || !strings.Contains(err.Error(), "in total") {
+		t.Fatalf("the images' refusal is %v, want the total cap", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+}
+
 // TestAnEmptyAttachmentIsRefused covers the empty data: a declared image with
 // nothing in it is not an image.
 func TestAnEmptyAttachmentIsRefused(t *testing.T) {
@@ -224,8 +266,9 @@ func TestAnEmptyAttachmentIsRefused(t *testing.T) {
 	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/png",
 	}))
-	if err == nil {
-		t.Fatal("the session accepted an empty attachment")
+	var invalid *core.ErrInvalidInput
+	if !errors.As(err, &invalid) {
+		t.Fatalf("the refusal is %T, want an ErrInvalidInput", err)
 	}
 }
 

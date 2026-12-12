@@ -152,9 +152,6 @@ func TestAnAttachmentWhoseTypeDoesNotMatchIsRefused(t *testing.T) {
 		{"a wrong declared type", protocol.Attachment{MediaType: "image/jpeg", Data: pngHead}},
 		{"bytes that are not an image", protocol.Attachment{MediaType: "image/png", Data: []byte("not a picture")}},
 		{"no bytes", protocol.Attachment{MediaType: "image/png"}},
-		// The data is one base64 string in the contract, and the DTO
-		// refuses the integer array Go's []byte would read.
-
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
