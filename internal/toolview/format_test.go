@@ -1,11 +1,13 @@
 package toolview
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sdougbrown/poo/tool/bash"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -92,11 +94,31 @@ func TestDisplayFieldsCustomizeSummaryAndExpandedLabels(t *testing.T) {
 	}
 }
 
+func TestBashCaptureTruncation(t *testing.T) {
+	data, err := json.Marshal(map[string]any{bash.EnvelopeReturncode: 0, bash.EnvelopeTruncated: true, bash.EnvelopeOutput: "kept prefix", bash.EnvelopeStderr: "warning"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &Call{Tool: "bash", Text: string(data)}
+	got := drawn(call.Details(80, "* "))
+	if !strings.Contains(got, "exit 0 · output truncated") || !strings.Contains(got, "kept prefix") || !strings.Contains(got, "warning") {
+		t.Fatalf("capture limit missing: %s", got)
+	}
+}
+
 func TestBashResultsKeepStatusStreamsAndElision(t *testing.T) {
-	call := &Call{Tool: "bash", Text: `[r1 · bash]
-{"returncode":3,"timed_out":true,"output_head":"first","output_tail":"last","stderr":"failure detail","elided_chars":125,"hint":"Read the log.","signal":"TERM"}`}
+	data, err := json.Marshal(map[string]any{
+		bash.EnvelopeReturncode: 3, bash.EnvelopeTimedOut: true, bash.EnvelopeSignal: "TERM",
+		bash.EnvelopeOutputHead: "first", bash.EnvelopeOutputTail: "last",
+		bash.EnvelopeStderrHead: "failure detail", bash.EnvelopeStderrTail: "final error",
+		bash.EnvelopeElidedChars: 125, bash.EnvelopeHint: "Read the log.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := &Call{Tool: "bash", Text: "[r1 · bash]\n" + string(data)}
 	got := drawn(call.Details(100, "* "))
-	for _, want := range []string{"result:", "exit 3", "timed out", "first", "last", "stderr:", "failure detail", "125 characters elided", "Read the log.", "TERM"} {
+	for _, want := range []string{"result:", "exit 3", "timed out", "first", "last", "stderr:", "failure detail", "final error", "125 characters elided", "Read the log.", "TERM"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}
@@ -134,7 +156,7 @@ func TestInputPreservesIntegerPrecisionAndSanitizesLabels(t *testing.T) {
 
 func TestExpandedInputShowsLoadingAndFailureNotices(t *testing.T) {
 	var calls Calls
-	call, _ := calls.Add(protocol.HistoryItem{Type: "tool_call", Tool: "delegate", RunID: "run", Handle: "call", Text: `{"prompt":"preview … 200 more characters`})
+	call, _ := calls.Add(protocol.HistoryItem{Type: "tool_call", Tool: "delegate", RunID: "run", Handle: "call", Text: `{"prompt":"preview …`, ElidedChars: 200})
 	if _, ok := call.BeginInput("session"); !ok {
 		t.Fatal("capped input lookup did not start")
 	}

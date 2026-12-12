@@ -297,6 +297,9 @@ func bashResult(text string) []inputField {
 	if result["returncode"] != float64(0) {
 		role = "error"
 	}
+	if result["truncated"] == true {
+		status += " · output truncated"
+	}
 	if result["timed_out"] == true {
 		status += " · timed out"
 		role = "error"
