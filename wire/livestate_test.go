@@ -159,13 +159,15 @@ func awaitHint(t *testing.T, h *harness, sessionID string, wantOpening int64, mi
 func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 	// Golden DTO shapes taken verbatim from main's wire/protocol/dto.go so any
 	// non-omitempty field or envelope change leaking to a non-negotiated client
-	// fails the byte-for-byte comparisons below.
+	// fails the byte-for-byte comparisons below. A capability a later feature
+	// announced joins the shape, because it reaches every client.
 	type mainCapabilities struct {
 		Decider       bool     `json:"decider"`
 		Compaction    bool     `json:"compaction"`
 		Persistence   []string `json:"persistence"`
 		Jobs          bool     `json:"jobs"`
 		Feeds         bool     `json:"feeds"`
+		Fork          bool     `json:"fork,omitempty"`
 		HistoryOrigin bool     `json:"history_origin"`
 	}
 	type mainInitializeResult struct {
@@ -207,6 +209,9 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 		t.Fatalf("poo/initialize: %v", rerr)
 	}
 	caps := factory.Capabilities()
+	// The fork capability is the server's addition: it announces the
+	// optional method the factory serves.
+	_, forks := wire.Factory(factory).(wire.Forker)
 	wantInit, err := json.Marshal(mainInitializeResult{
 		ProtocolVersion: protocol.Version,
 		Build: protocol.Build{
@@ -224,6 +229,7 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 			Jobs:          caps.Jobs,
 			Feeds:         caps.Feeds,
 			HistoryOrigin: caps.HistoryOrigin,
+			Fork:          forks,
 		},
 	})
 	if err != nil {

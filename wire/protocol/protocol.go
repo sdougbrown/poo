@@ -29,6 +29,8 @@ const (
 	MethodSessionCreate = "session/create"
 	// MethodSessionLoad opens a recorded session.
 	MethodSessionLoad = "session/load"
+	// MethodSessionFork copies a session up to a cut into a new one.
+	MethodSessionFork = "session/fork"
 	// MethodSessionResumeRun resumes the run a durable session holds.
 	MethodSessionResumeRun = "session/resume_run"
 	// MethodSessionGet reports a session's state.
@@ -192,6 +194,10 @@ const (
 	DataNoPolicy = "no_policy"
 	// DataCorruptLog means the log does not hold a session.
 	DataCorruptLog = "corrupt_log"
+	// DataForkCut means a fork's cut is not a turn boundary: the records
+	// before it leave a run, an ask, a job, a feed attempt or an input
+	// open.
+	DataForkCut = "fork_cut"
 	// DataUnansweredCall means the session holds a tool call with no
 	// result.
 	DataUnansweredCall = "unanswered_call"

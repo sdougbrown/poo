@@ -55,7 +55,7 @@ func codeOf(err error) string {
 	}
 	// The store's failures carry their own code: session_locked,
 	// session_not_found, session_exists, unsupported_mode, no_policy,
-	// corrupt_log and store_error.
+	// corrupt_log, fork_cut and store_error.
 	if code, ok := storesession.CodeOf(err); ok {
 		return code
 	}

@@ -853,6 +853,7 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		InterruptedRuns:  resumed.Restored.Interrupted,
 		Warnings:         resumed.Restored.Warnings,
 		HistoryBeforeSeq: lastSeq + 1,
+		Lineage:          loaded.Metadata.Lineage,
 		Records:          func() []core.Record { return recorder.RecordsWith(loaded.Records) },
 		Release: func() error {
 			err := store.Close()
@@ -869,6 +870,19 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 		info.Warnings = append(info.Warnings, warning)
 	}
 	return resumed.Session, info, nil
+}
+
+// Fork copies a session up to a cut into a new session.
+//
+// It is the fork the server's factory serves, over the test's store: the
+// copy is the session package's, and the new session is opened the way a
+// load opens one.
+func (f *testFactory) Fork(ctx context.Context, params protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+	forked, err := session.Fork(ctx, f.dir, params.SessionID, params.AtSeq, core.BuildInfo{Name: "poo-test", Version: "test"})
+	if err != nil {
+		return nil, nil, err
+	}
+	return f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: f.dir}, env)
 }
 
 // Configure applies a configuration change to a session.

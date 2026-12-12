@@ -174,6 +174,31 @@ func (l *Log) Append(ctx context.Context, rec core.Record) error {
 	return nil
 }
 
+// appendLine writes a record's line as it was recorded.
+//
+// The line is the record's own bytes, and seq is the record's sequence
+// number: a copied session keeps both, and the log continues from there.
+func (l *Log) appendLine(ctx context.Context, line []byte, seq int64) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.f == nil {
+		return fmt.Errorf("session: the log is closed")
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("session: appending a copied record: %w", err)
+	}
+	b := make([]byte, 0, len(line)+1)
+	b = append(b, line...)
+	b = append(b, '\n')
+	if _, err := l.f.Write(b); err != nil {
+		return fmt.Errorf("session: writing a copied record: %w", err)
+	}
+	if seq > l.seq {
+		l.seq = seq
+	}
+	return nil
+}
+
 // Flush pushes buffered records to the file.
 //
 // The log writes every record as it comes, so there is nothing buffered
