@@ -110,4 +110,8 @@ func TestTheDeadlineExpiryIsNamed(t *testing.T) {
 	if !strings.Contains(failure.Message, "deadline") {
 		t.Errorf("the failure's message is %q, want it to name the deadline", failure.Message)
 	}
+	// A retry would re-send the request and spend the same deadline again.
+	if failure.Retryable() {
+		t.Errorf("the deadline failure is retryable, want it to settle at once")
+	}
 }

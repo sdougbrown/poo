@@ -48,6 +48,10 @@ const (
 	// provider block that belongs to another wire API, so this transport
 	// cannot make the request.
 	ProviderKindSessionIncompatible ProviderKind = "session_incompatible"
+	// ProviderKindDeadlineExceeded means the request's own deadline ran
+	// out before the model finished. It is not retried: the same request
+	// would spend the same time again.
+	ProviderKindDeadlineExceeded ProviderKind = "deadline_exceeded"
 )
 
 // ProviderError is a failure a provider reported.

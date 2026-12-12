@@ -641,7 +641,7 @@ func (r *Reader) terminal(ev event) ([]core.StreamItem, error) {
 			// fault of the endpoint, and it is not the output limit: the
 			// stop is named for what ran out.
 			return nil, &core.ProviderError{
-				Kind:    core.ProviderKindServer,
+				Kind:    core.ProviderKindDeadlineExceeded,
 				Code:    reason,
 				Message: "the persistent reasoning deadline ran out before the model finished",
 			}
