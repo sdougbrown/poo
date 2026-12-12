@@ -388,7 +388,8 @@ var attachmentKinds = map[Modality]attachmentKind{
 	// The two the Chat Completions audio part carries. A provider that takes
 	// another format would need a conversion the harness does not ship.
 	ModalityAudio: {
-		kind: ContentAudio,
+		kind:     ContentAudio,
+		maxBytes: MaxAudioBytes,
 		mediaTypes: map[string]bool{
 			"audio/wav":  true,
 			"audio/mpeg": true,
@@ -409,6 +410,11 @@ func IsMediaType(modality Modality, mediaType string) bool {
 // an image request themselves, the smallest of them at 5 MB, so a
 // larger image is refused before it is asked for.
 const MaxImageBytes = 5 << 20
+
+// MaxAudioBytes is the largest recording a request carries. The Chat
+// Completions audio part takes 25 MB, so a larger recording is refused
+// before it is asked for.
+const MaxAudioBytes = 25 << 20
 
 // ImageMediaType reports the media type of the image the head of a file
 // starts with, and whether it is one.

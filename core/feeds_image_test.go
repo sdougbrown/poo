@@ -10,6 +10,7 @@ package core_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -363,7 +364,7 @@ func TestAFeedQueuedEventNamesTheImage(t *testing.T) {
 		if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngBytes) {
 			t.Errorf("the event's attachments = %+v, want the png's metadata", metas)
 		}
-		if bytes.Contains(raw, pngBytes) {
+		if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(pngBytes))) {
 			t.Error("the event carries the image's bytes")
 		}
 	}

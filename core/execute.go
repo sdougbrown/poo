@@ -1364,13 +1364,16 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	result.Text = text
 	s.rememberResult(handle, tool, outcome, result)
 
+	// The tool result's attachments stay in the content blocks without
+	// their metadata: the history projection skips a tool message, and no
+	// reader of the record reads the field, so the write does not pay for
+	// hashes nothing reads.
 	if err := s.write(owner.ctx, &MessageRecord{
-		RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
-		RunID:       owner.id,
-		Turn:        turn,
-		Role:        msg.Role,
-		Content:     msg.Content,
-		Attachments: blockMetas(msg.Content),
+		RecordMeta: NewRecordMetaFrom("message", msg.Origin),
+		RunID:      owner.id,
+		Turn:       turn,
+		Role:       msg.Role,
+		Content:    msg.Content,
 	}); err != nil {
 		s.noteStoreError(owner, err)
 	}
