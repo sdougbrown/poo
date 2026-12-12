@@ -45,6 +45,45 @@ return wire.Serve(wire.Options{
 })
 ```
 
+## Serving several connections: `wire.NewHub`
+
+`wire.Serve` serves one connection, and by default the connection owns
+the sessions it opens: they close when the stream ends, which is `poo
+serve`'s contract. A binary that serves several connections — a daemon
+with one process and many front doors — builds one hub and passes it in
+every `Options.Hub`:
+
+```go
+hub := wire.NewHub()
+defer hub.Close()
+for _, conn := range conns {
+	go func(c net.Conn) {
+		_ = wire.Serve(wire.Options{
+			In:      c,
+			Out:     c,
+			Factory: srv,
+			Build:   protocol.Build{Name: "poo-multi", Version: version},
+			Hub:     hub,
+		})
+	}(conn)
+}
+```
+
+The sessions the connections open live in the hub: a dropped connection
+ends only its attachment, and the client reattaches with
+`session/attach` naming the last sequence number it holds. The
+handshakes announce `capabilities.attach`, so a client knows the surface
+is there. At the process's end, `Hub.Close` closes every session the hub
+still serves — the connections that opened them are long gone by then,
+so the process is what ends them.
+
+`session/load` of a session the hub already holds attaches the loading
+connection to the opening that exists: the core session is built once
+per opening, and its store lease is held for the opening's life. A
+permission ask reaches every attachment that negotiated
+`permission_answers`; the first answer wins, and the others are told
+with a `permission/resolved` notification.
+
 ### `wire.Factory`
 
 `wire.Factory` is the seam between the wire transport (`poo/wire`) and your binary's runtime configuration. The wire server never reads settings or constructs sessions directly; it delegates to the factory:

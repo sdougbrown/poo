@@ -16,9 +16,9 @@ import (
 // an opening of its own: its hints name its number, and a hint the queue
 // evicted is offered again rather than lost.
 type livePump struct {
-	// started reports that the pump goroutine runs for this opening. The
-	// entry's lock guards it, so a close and the registration that starts the
-	// pump agree on whether there is one.
+	// started reports that the pump goroutine runs for this attachment.
+	// The attachment's lock guards it, so the close and the registration
+	// that starts the pump agree on whether there is one.
 	started bool
 	// retiring is closed when the opening closes, and ends the pump.
 	retiring chan struct{}
@@ -66,6 +66,10 @@ func (s *server) startLivePump(entry *session) {
 	if !s.liveStateEnabled() {
 		return
 	}
+	att := s.attachmentOf(entry)
+	if att == nil {
+		return
+	}
 	// A close that raced the registration has already retired an opening it
 	// saw as pump-less, so a pump must not start behind it.
 	entry.mu.Lock()
@@ -73,21 +77,29 @@ func (s *server) startLivePump(entry *session) {
 		entry.mu.Unlock()
 		return
 	}
-	entry.live.started = true
+	att.mu.Lock()
+	already := att.live.started
+	att.live.started = true
+	att.mu.Unlock()
 	entry.mu.Unlock()
-	go s.pumpLiveState(entry)
+	if already {
+		return
+	}
+	go s.pumpLiveState(att)
 }
 
-// pumpLiveState offers the opening's latest revision until the opening closes.
+// pumpLiveState offers the attachment's latest revision until the
+// attachment ends.
 //
-// Every wait watches the close, so a pump never outlives the session it
-// invalidates.
-func (s *server) pumpLiveState(entry *session) {
-	defer close(entry.live.pumped)
+// Every wait watches the attachment's retirement, so a pump never
+// outlives the connection it invalidates for.
+func (s *server) pumpLiveState(att *attachment) {
+	defer close(att.live.pumped)
+	entry := att.entry
 	for {
 		rev, changed := entry.sess.LiveStateChanged()
-		if rev > entry.live.hinted || entry.live.evictions.Load() != entry.live.acked {
-			queued, drained := s.offerLiveState(entry, rev)
+		if rev > att.live.hinted || att.live.evictions.Load() != att.live.acked {
+			queued, drained := s.offerLiveState(att, rev)
 			if !queued {
 				if drained == nil {
 					// The queue is closed or a hint could not be built: an
@@ -97,62 +109,70 @@ func (s *server) pumpLiveState(entry *session) {
 				select {
 				case <-drained:
 					continue
-				case <-entry.live.retiring:
+				case <-att.live.retiring:
 					return
 				}
 			}
 		}
 		select {
 		case <-changed:
-		case <-entry.live.dirty:
-		case <-entry.live.retiring:
+		case <-att.live.dirty:
+		case <-att.live.retiring:
 			return
 		}
 	}
 }
 
-// offerLiveState queues the opening's invalidation hint for a revision.
+// offerLiveState queues the attachment's invalidation hint for a revision.
 //
 // It reports whether the hint is queued, and the drain channel to wait on when
 // the queue has no room for it.
-func (s *server) offerLiveState(entry *session, rev int64) (bool, <-chan struct{}) {
-	if entry.live.cachedRev != rev || entry.live.cachedLine == nil {
+func (s *server) offerLiveState(att *attachment, rev int64) (bool, <-chan struct{}) {
+	entry := att.entry
+	if att.live.cachedRev != rev || att.live.cachedLine == nil {
 		line, err := liveStateHint(entry, rev)
 		if err != nil {
 			return false, nil
 		}
-		entry.live.cachedRev = rev
-		entry.live.cachedLine = line
+		att.live.cachedRev = rev
+		att.live.cachedLine = line
 	}
-	line := entry.live.cachedLine
+	line := att.live.cachedLine
 	// The count is read before the offer, so a hint the queue evicts after it
 	// leaves a count the pump has not offered at.
-	evictions := entry.live.evictions.Load()
-	queued, drained := s.out.pushHint(hintKey{entry: entry, kind: hintLiveState}, line, func() {
-		entry.live.evictions.Add(1)
-		entry.live.markDirty()
+	evictions := att.live.evictions.Load()
+	queued, drained := s.out.pushHint(hintKey{entry: entry, kind: hintLiveState, conn: s}, line, func() {
+		att.live.evictions.Add(1)
+		att.live.markDirty()
 	})
 	if queued {
-		entry.live.hinted = rev
-		entry.live.acked = evictions
+		att.live.hinted = rev
+		att.live.acked = evictions
 	}
 	return queued, drained
 }
 
-// retireLivePump ends the opening's pump and withdraws its queued hint.
+// retireLivePump ends the attachment's pump and withdraws its queued hint.
 //
 // A hint the writer already popped is not retracted: the queue holds it ahead
-// of the notification that says the opening closed.
+// of the notification that says the attachment ended.
 func (s *server) retireLivePump(entry *session) {
-	entry.mu.Lock()
-	started := entry.live.started
-	entry.mu.Unlock()
+	att := s.attachmentOf(entry)
+	if att == nil {
+		// The connection's own teardown and a close both reach here for
+		// sessions the connection never attached to; there is nothing
+		// to retire.
+		return
+	}
+	att.mu.Lock()
+	started := att.live.started
+	att.mu.Unlock()
 	if !started {
 		return
 	}
-	entry.live.retireOnce.Do(func() { close(entry.live.retiring) })
-	<-entry.live.pumped
-	s.out.retireHint(hintKey{entry: entry, kind: hintLiveState})
+	att.live.retireOnce.Do(func() { close(att.live.retiring) })
+	<-att.live.pumped
+	s.out.retireHint(hintKey{entry: entry, kind: hintLiveState, conn: s})
 }
 
 // liveStateHint returns the invalidation hint's line, newline included.

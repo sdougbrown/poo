@@ -37,6 +37,9 @@ type harness struct {
 	hints chan protocol.LiveStateChangedParams
 	// views are the view/update notifications the server sent.
 	views chan protocol.ViewUpdate
+	// resolutions are the permission/resolved notifications the server
+	// sent: an ask another connection answered first.
+	resolutions chan protocol.ResolvedParams
 	// asks are the requests the server sent to the client.
 	asks chan *protocol.Request
 	// finished is closed when the server returns.
@@ -130,37 +133,53 @@ type event struct {
 
 // newHarness starts a server and returns the client that drives it.
 func newHarness(t *testing.T, factory *testFactory, bounds wire.Bounds) *harness {
+	return newHarnessOnHub(t, factory, bounds, nil)
+}
+
+// newHarnessOnHub starts a server on a hub and returns the client that
+// drives it. The hub may be shared with the harnesses the test builds
+// beside this one.
+func newHarnessOnHub(t *testing.T, factory *testFactory, bounds wire.Bounds, hub *wire.Hub) *harness {
 	t.Helper()
-	return newHarnessWithExtension(t, factory, bounds, nil)
+	return newHarnessFull(t, factory, bounds, hub, nil)
 }
 
 // newHarnessWithExtension starts a server that links an extension, or the
 // stock one when ext is nil.
 func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bounds, ext wire.Extension) *harness {
 	t.Helper()
-	return newHarnessServed(t, factory, factory, bounds, ext)
+	return newHarnessFull(t, factory, bounds, nil, ext)
 }
 
-// newHarnessServed starts a server over any factory, and keeps factory as the
-// test factory the harness reports.
-func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, bounds wire.Bounds, ext wire.Extension) *harness {
+// newHarnessFull starts a server on the hub and with the extension the
+// caller names, either possibly nil.
+func newHarnessFull(t *testing.T, factory *testFactory, bounds wire.Bounds, hub *wire.Hub, ext wire.Extension) *harness {
+	t.Helper()
+	return newHarnessServed(t, factory, factory, bounds, hub, ext)
+}
+
+// newHarnessServed starts a server over any factory, on the hub and with
+// the extension the caller names, either possibly nil, and keeps factory
+// as the test factory the harness reports.
+func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, bounds wire.Bounds, hub *wire.Hub, ext wire.Extension) *harness {
 	t.Helper()
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
 	gate := newGateWriter(toClientWriter)
 	h := &harness{
-		t:        t,
-		factory:  factory,
-		writer:   toServerWriter,
-		reader:   bufio.NewReader(toClientReader),
-		gate:     gate,
-		events:   make(chan event, 1024),
-		hints:    make(chan protocol.LiveStateChangedParams, 1024),
-		views:    make(chan protocol.ViewUpdate, 1024),
-		asks:     make(chan *protocol.Request, 16),
-		finished: make(chan struct{}),
-		pending:  map[string]chan *protocol.Response{},
-		stray:    make(chan []byte, 16),
+		t:           t,
+		factory:     factory,
+		writer:      toServerWriter,
+		reader:      bufio.NewReader(toClientReader),
+		gate:        gate,
+		events:      make(chan event, 1024),
+		hints:       make(chan protocol.LiveStateChangedParams, 1024),
+		views:       make(chan protocol.ViewUpdate, 1024),
+		resolutions: make(chan protocol.ResolvedParams, 1024),
+		asks:        make(chan *protocol.Request, 16),
+		finished:    make(chan struct{}),
+		pending:     map[string]chan *protocol.Response{},
+		stray:       make(chan []byte, 16),
 	}
 	go h.read(toClientReader)
 	go func() {
@@ -169,6 +188,7 @@ func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, b
 			Out:       gate,
 			Factory:   served,
 			Extension: ext,
+			Hub:       hub,
 			Build: protocol.Build{
 				Name:       "poo-test",
 				Version:    "test",
@@ -243,6 +263,13 @@ func (h *harness) dispatch(line []byte) {
 		_ = json.Unmarshal(msg.Params, &hint)
 		select {
 		case h.hints <- hint:
+		default:
+		}
+	case msg.Method == protocol.MethodPermissionResolved:
+		var params protocol.ResolvedParams
+		_ = json.Unmarshal(msg.Params, &params)
+		select {
+		case h.resolutions <- params:
 		default:
 		}
 	case msg.Method == protocol.MethodViewUpdate:

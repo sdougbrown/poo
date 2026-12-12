@@ -1,0 +1,430 @@
+package wire_test
+
+import (
+	"encoding/json"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// newHubHarness starts a server on the shared hub, performing the
+// handshake with the permission_answers capability, and returns the
+// client that drives it.
+func newHubHarness(t *testing.T, factory *testFactory, hub *wire.Hub) *harness {
+	t.Helper()
+	h := newHarnessOnHub(t, factory, wire.Bounds{AskBudget: 30 * time.Second}, hub)
+	h.initialize()
+	return h
+}
+
+// handshake returns the handshake result the harness read.
+func handshakeOf(t *testing.T, h *harness) protocol.InitializeResult {
+	t.Helper()
+	return h.initializeWithCaps(protocol.ClientCapabilities{PermissionAnswers: true})
+}
+
+// attach attaches the harness's client to a session and returns the
+// attach's result.
+func attach(t *testing.T, h *harness, sessionID string, afterSeq int64) protocol.AttachResult {
+	t.Helper()
+	raw, rerr := h.call(protocol.MethodSessionAttach, protocol.AttachParams{
+		SessionID: sessionID,
+		AfterSeq:  afterSeq,
+	})
+	if rerr != nil {
+		t.Fatalf("the attach was refused: %v", rerr)
+	}
+	var result protocol.AttachResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("decoding the attach result: %v", err)
+	}
+	return result
+}
+
+// eventsInOrder returns the sequence numbers of the session's events
+// the harness has read, in the order they arrived.
+func (h *harness) eventsInOrder(sessionID string) []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var seqs []int64
+	for _, evt := range h.all {
+		if evt.SessionID == sessionID {
+			seqs = append(seqs, evt.Seq)
+		}
+	}
+	return seqs
+}
+
+// settledEvents returns how many run.settled events the harness read
+// for the session.
+func (h *harness) settledEvents(sessionID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, evt := range h.all {
+		if evt.SessionID == sessionID && evt.Type == "run.settled" {
+			n++
+		}
+	}
+	return n
+}
+
+// awaitSettled waits until the harness reads the run.settled event for
+// the run.
+func (h *harness) awaitSettled(runID string) event {
+	h.t.Helper()
+	deadline := time.After(30 * time.Second)
+	for {
+		h.mu.Lock()
+		for _, evt := range h.all {
+			if evt.Type == "run.settled" && evt.RunID == runID {
+				h.mu.Unlock()
+				return evt
+			}
+		}
+		h.mu.Unlock()
+		select {
+		case <-h.events:
+		case <-deadline:
+			h.t.Fatalf("the server sent no run.settled for %s", runID)
+		}
+	}
+}
+
+// resolved waits for a permission/resolved notification and returns its
+// params.
+func (h *harness) resolved(t *testing.T) protocol.ResolvedParams {
+	t.Helper()
+	select {
+	case params := <-h.resolutions:
+		return params
+	case <-time.After(30 * time.Second):
+		t.Fatal("the server sent no permission/resolved")
+	}
+	return protocol.ResolvedParams{}
+}
+
+// Two connections attach to one session: both see the same events in
+// sequence order, and either one can steer the run and answer an ask.
+func TestTwoConnectionsAttachToOneSession(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	// The handshake announces the attach capability: the harness's
+	// initialize answer is read back through a second handshake, which
+	// the server answers with its frozen negotiation.
+	caps := handshakeOf(t, h1)
+	if !caps.Capabilities.Attach {
+		t.Error("the handshake did not announce capabilities.attach")
+	}
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	// The run starts on the first connection; both read its events.
+	runID := startRun(t, h1, sessionID)
+	transport.waitStarted(t)
+	transport.release()
+	h1.awaitSettled(runID)
+	h2.awaitSettled(runID)
+
+	seqs1 := h1.eventsInOrder(sessionID)
+	seqs2 := h2.eventsInOrder(sessionID)
+	if len(seqs1) == 0 {
+		t.Fatal("the first connection read no events")
+	}
+	if strings.Join(intsOf(seqs1), ",") != strings.Join(intsOf(seqs2), ",") {
+		t.Errorf("the connections read %v and %v, want the same events in order", seqs1, seqs2)
+	}
+	for i, seq := range seqs1 {
+		if i > 0 && seq <= seqs1[i-1] {
+			t.Fatalf("the events arrived out of order: %v", seqs1)
+		}
+	}
+}
+
+// A connection that drops mid-run reattaches with its last sequence
+// number and receives exactly the events it missed; the run never
+// stopped.
+func TestAReattachReceivesTheMissedEvents(t *testing.T) {
+	transport := newHeldRequestTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	// The run holds at the transport: both connections read its start.
+	runID := startRun(t, h1, sessionID)
+	transport.waitStarted(t)
+	start1 := h1.event("run.started")
+	h2.event("run.started")
+
+	// The second connection drops mid-run. The run never noticed: it
+	// still holds at the transport, and the hub holds its session.
+	h2.stop()
+
+	// A third connection attaches with the cursor of the last event it
+	// held — the run's start — and receives exactly the events after
+	// it: none yet, because the run is still held.
+	h3 := newHubHarness(t, factory, hub)
+	attach(t, h3, sessionID, start1.Seq)
+
+	// The run settles; the connections attached at the time read the
+	// rest.
+	transport.release()
+	h1.awaitSettled(runID)
+	h3.awaitSettled(runID)
+
+	// The reattach read only the events after its cursor, in order:
+	// the replay holds nothing the cursor already covered, and the
+	// live events follow it.
+	missed := h3.eventsInOrder(sessionID)
+	if len(missed) == 0 {
+		t.Fatal("the reattach received no events")
+	}
+	for _, seq := range missed {
+		if seq <= start1.Seq {
+			t.Errorf("the reattach replayed event %d, want only events after %d", seq, start1.Seq)
+		}
+	}
+	for i := 1; i < len(missed); i++ {
+		if missed[i] <= missed[i-1] {
+			t.Fatalf("the reattach read the events out of order: %v", missed)
+		}
+	}
+	if h1.settledEvents(sessionID) == 0 {
+		t.Error("the run never settled for the first connection")
+	}
+}
+
+// Closing the last attachment does not close the session; a
+// session/close from any attachment does.
+func TestClosingTheLastAttachmentDoesNotCloseTheSession(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	// Both attachments detach.
+	if _, rerr := h1.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the detach was refused: %v", rerr)
+	}
+	h2.stop()
+
+	// The session is still served: a new connection attaches to it.
+	h3 := newHubHarness(t, factory, hub)
+	if _, rerr := h3.call(protocol.MethodSessionGet, protocol.GetParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the get after the detach was refused: %v", rerr)
+	}
+	attach(t, h3, sessionID, 0)
+	if got := factory.releasedSessions(); got != 0 {
+		t.Errorf("the factory released %d sessions, want none", got)
+	}
+
+	// A close from any attachment closes the session for everyone.
+	if _, rerr := h3.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the close was refused: %v", rerr)
+	}
+	if got := factory.releasedSessions(); got != 1 {
+		t.Errorf("the factory released %d sessions after the close, want 1", got)
+	}
+	if _, rerr := h3.call(protocol.MethodSessionGet, protocol.GetParams{SessionID: sessionID}); rerr == nil {
+		t.Error("the get after the close was answered, want session_not_found")
+	}
+}
+
+// An ask reaches two attachments; the first answer wins and the other
+// receives a resolution notification.
+func TestTheFirstAnswerWinsAcrossAttachments(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		)
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	startRun(t, h1, sessionID)
+
+	ask1 := theAsk(t, h1)
+	ask2 := theAsk(t, h2)
+	if ask1.AskID != ask2.AskID {
+		t.Fatalf("the attachments read different asks: %q and %q", ask1.AskID, ask2.AskID)
+	}
+
+	// The second connection answers first: its answer wins.
+	h2.answerWith(ask2Request(ask2), map[string]any{"decision": "allow"})
+	resolution := h1.resolved(t)
+	if resolution.AskID != ask1.AskID {
+		t.Errorf("the resolution names ask %q, want %q", resolution.AskID, ask1.AskID)
+	}
+	if resolution.Decision != protocol.DecisionAllow {
+		t.Errorf("the resolution says %q, want allow", resolution.Decision)
+	}
+
+	// The run carries on and settles, on both connections.
+	h1.event("tool.result")
+	h1.event("run.settled")
+	h2.event("run.settled")
+}
+
+// A client that attaches while an ask is pending receives the ask on
+// attach.
+func TestAnAttachDuringAPendingAskReceivesTheAsk(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		)
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	startRun(t, h1, sessionID)
+
+	// The run reaches the ask and waits on it: the pending ask is what
+	// holds the run, and the first connection holds the prompt.
+	ask1 := theAsk(t, h1)
+
+	// A second connection attaches now and receives the pending ask
+	// after the replay.
+	attach(t, h2, sessionID, 0)
+	ask2 := theAsk(t, h2)
+	if ask2.AskID != ask1.AskID {
+		t.Errorf("the attached connection read ask %q, want the pending %q", ask2.AskID, ask1.AskID)
+	}
+
+	// The attached connection answers; the run carries on and settles
+	// for both.
+	h2.answerWith(ask2Request(ask2), map[string]any{"decision": "allow"})
+	h1.event("tool.result")
+	h1.event("run.settled")
+	h2.event("run.settled")
+}
+
+// An after_seq older than the retained buffer returns the reset result,
+// which names the two methods that rebuild the view.
+func TestAnAttachBeforeTheRetainedBufferResets(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	// A run settles, so the opening holds events.
+	runID := startRun(t, h1, sessionID)
+	h1.awaitSettled(runID)
+
+	// The cursor the test names is far below the buffer's floor of zero.
+	// The buffer holds everything here, so the reset is forced by naming
+	// a cursor below the floor: the floor starts at zero, and a
+	// negative cursor is below it.
+	_, rerr := h1.call(protocol.MethodSessionAttach, protocol.AttachParams{
+		SessionID: sessionID,
+		AfterSeq:  -1,
+	})
+	if rerr == nil {
+		t.Fatal("the attach was answered, want the reset")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataAttachReset {
+		t.Fatalf("the attach failed with %v, want %s", rerr, protocol.DataAttachReset)
+	}
+	if !strings.Contains(rerr.Message, "session/history") || !strings.Contains(rerr.Message, "session/live_state") {
+		t.Errorf("the reset message is %q, want it to name session/history and session/live_state", rerr.Message)
+	}
+}
+
+// A nil-hub Serve closes its sessions at EOF, the way `poo serve` does.
+func TestANilHubServeClosesItsSessionsAtEOF(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+
+	sessionID := createSession(t, h)
+	startRun(t, h, sessionID)
+	transport.waitStarted(t)
+
+	h.closeInput()
+	if err := h.wait(); err != nil {
+		t.Errorf("the server reported %v, want no failure", err)
+	}
+	if got := factory.releasedSessions(); got != 1 {
+		t.Errorf("the factory released %d sessions at EOF, want 1", got)
+	}
+}
+
+// A nil-hub server answers session/attach with method_not_found and
+// announces no attach capability, so a client knows the session does
+// not outlive the connection.
+func TestANilHubServeHasNoAttachSurface(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	})
+	h := newHarness(t, factory, wire.Bounds{})
+	result := h.initialize()
+	if result.Capabilities.Attach {
+		t.Error("the handshake announced capabilities.attach without a hub")
+	}
+	sessionID := createSession(t, h)
+	_, rerr := h.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: sessionID})
+	if rerr == nil {
+		t.Fatal("the attach was answered, want method_not_found")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataMethodNotFound {
+		t.Errorf("the attach failed with %v, want method_not_found", rerr)
+	}
+}
+
+// startRun starts a run and returns its id.
+func startRun(t *testing.T, h *harness, sessionID string) string {
+	t.Helper()
+	raw, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "go"})
+	if rerr != nil {
+		t.Fatalf("the prompt was refused: %v", rerr)
+	}
+	var result protocol.PromptResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("decoding the prompt result: %v", err)
+	}
+	return result.RunID
+}
+
+// ask2Request wraps an ask's params as the request the answer echoes.
+func ask2Request(params protocol.AskParams) *protocol.Request {
+	id, _ := json.Marshal(params.AskID)
+	return &protocol.Request{ID: id, Method: protocol.MethodPermissionAsk}
+}
+
+// intsOf renders sequence numbers as strings.
+func intsOf(seqs []int64) []string {
+	out := make([]string, 0, len(seqs))
+	for _, seq := range seqs {
+		out = append(out, strconv.FormatInt(seq, 10))
+	}
+	return out
+}

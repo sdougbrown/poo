@@ -106,6 +106,9 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	s := n.srv
 	s.mu.Lock()
 	entry := s.sessions[sessionID]
+	if entry == nil && s.hub != nil {
+		entry, _ = s.hub.sessionByID(sessionID)
+	}
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("wire: the extension sent an event for the unknown session %q", sessionID)
@@ -124,9 +127,18 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	// recordExtension numbers the event with the wire's counter and keeps
 	// it out of the settle state, so an extension cannot forge a run's
 	// outcome. It returns the event as the log holds it: the session's id
-	// and the number the wire assigned.
-	evt = entry.recordExtension(evt)
-	return s.notifyEvent(entry, evt)
+	// and the number the wire assigned, beside the servers the
+	// notification reaches.
+	servers, evt := entry.recordExtension(evt)
+	if servers == nil {
+		return s.notifyEvent(entry, evt)
+	}
+	for _, s := range servers {
+		if err := s.notifyEvent(entry, evt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // extensionMethodsOf returns the methods an extension serves, or nil when

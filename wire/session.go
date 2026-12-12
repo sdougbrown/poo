@@ -40,11 +40,6 @@ type session struct {
 	// reload of the same session id is an opening of its own, so a hint
 	// and a close name the registration they belong to.
 	opening int64
-	// live is the opening's live-state invalidation pump.
-	live livePump
-	// view is the opening's queued view update.
-	view viewLine
-
 	// closeOnce runs the session's close work once. The caller that finds
 	// the work not yet started runs it, and every other caller waits for
 	// it to end.
@@ -52,6 +47,18 @@ type session struct {
 	// closeErr is the outcome the close work reported, written before
 	// closeOnce releases its callers and read after they are released.
 	closeErr error
+
+	// hub is the hub that owns the opening, nil when the server owns
+	// it on its own.
+	hub *Hub
+	// view is the private opening's queued view update. A hub session
+	// keeps its view lines on the attachments instead.
+	view viewLine
+	// buffer is the opening's bounded replay buffer, nil when the
+	// opening keeps its whole log the way a private-hub opening does.
+	buffer *replayBuffer
+	// ask is the opening's ask fanout, nil without a hub.
+	ask *askFanout
 
 	// mu guards the fields below it.
 	mu sync.Mutex
@@ -75,7 +82,7 @@ type session struct {
 	closed bool
 }
 
-// newSession returns the server's entry for a session.
+// newSession returns the wire's entry for a session.
 func newSession(sess *core.Session, info *Info) *session {
 	return &session{
 		id:      sess.ID(),
@@ -83,20 +90,39 @@ func newSession(sess *core.Session, info *Info) *session {
 		info:    info,
 		settled: map[string]protocol.Settled{},
 		changed: make(chan struct{}),
-		live: livePump{
-			retiring: make(chan struct{}),
-			pumped:   make(chan struct{}),
-			dirty:    make(chan struct{}, 1),
-		},
 	}
 }
 
-// record adds an event to the session's log and wakes the waiters.
+// newHubSession returns the hub's entry for a session.
 //
-// The log holds the events as the observer delivered them, so a run's
-// settle record reaches the waiters through the same delivery as the
-// event.
-func (s *session) record(evt protocol.Event) protocol.Event {
+// The entry owns a bounded replay buffer, so a connection that arrives
+// late or falls behind replays what the buffer still holds, and an ask
+// fanout, so one ask reaches every attachment that can answer.
+func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget) *session {
+	entry := newSession(sess, info)
+	entry.hub = hub
+	entry.buffer = newReplayBuffer(budget)
+	entry.ask = newAskFanout()
+	return entry
+}
+
+// hubClose closes the session from the hub's own path, once: the hub's
+// close ends every session it still serves, and no single server's
+// teardown runs the work for a session several connections opened.
+func (entry *session) hubClose(source string) error {
+	entry.closeOnce.Do(func() {
+		entry.closeErr = entry.closeWork(source, DefaultSettleWait, entry.hub.serversFor(entry))
+	})
+	return entry.closeErr
+}
+
+// record adds an event to the session's log and wakes the waiters. It
+// returns the servers the event's notification reaches, captured under
+// the session's lock: the set a hub fan-out announces to is taken while
+// the event enters the log and the buffer, so a connection that attaches
+// concurrently reads the event from the replay or from the fan-out —
+// never both, and never neither.
+func (s *session) record(evt protocol.Event) ([]*server, protocol.Event) {
 	return s.recordEvent(evt, true)
 }
 
@@ -105,7 +131,7 @@ func (s *session) record(evt protocol.Event) protocol.Event {
 //
 // The event is not read for a run's outcome: only the observer's own
 // delivery settles a run, so an extension cannot forge one.
-func (s *session) recordExtension(evt protocol.Event) protocol.Event {
+func (s *session) recordExtension(evt protocol.Event) ([]*server, protocol.Event) {
 	return s.recordEvent(evt, false)
 }
 
@@ -114,15 +140,20 @@ func (s *session) recordExtension(evt protocol.Event) protocol.Event {
 // The number is the wire's own and it only rises: the core numbers its
 // events independently, so a core event and an extension event that arrive
 // close together would otherwise collide. An event that names a number the
-// wire has already passed takes the next one, and every number in the log is
-// unique and increasing. When trackSettled is set, a settle event records its
-// run's outcome for the waiters.
-func (s *session) recordEvent(evt protocol.Event, trackSettled bool) protocol.Event {
+// wire has already passed takes the next one, and every number in the log
+// is unique and increasing. The servers the event's notification reaches
+// are captured under the same lock beside the event's entry into the log
+// and the buffer, so a connection that attaches concurrently reads the
+// event from its replay or from the fan-out — never both, and never
+// neither. When trackSettled is set, a settle event records its run's
+// outcome for the waiters.
+func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*server, protocol.Event) {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
 	if trackSettled && evt.Type == string(core.EventRunSettled) {
 		settled, isSettled = settledOf(evt)
 	}
+	var servers []*server
 	s.mu.Lock()
 	if evt.Seq <= s.wireSeq {
 		evt.Seq = s.wireSeq + 1
@@ -134,9 +165,15 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) protocol.Ev
 			s.settled[settled.RunID] = settled
 		}
 	}
+	if s.buffer != nil {
+		s.buffer.add(evt)
+	}
+	if s.hub != nil {
+		servers = s.hub.serversFor(s)
+	}
 	s.mu.Unlock()
 	s.signal()
-	return evt
+	return servers, evt
 }
 
 // signal wakes the waiters.
@@ -146,6 +183,35 @@ func (s *session) signal() {
 	s.changed = make(chan struct{})
 	s.mu.Unlock()
 	close(changed)
+}
+
+// attachAndReplay registers the connection's attachment and sends the
+// buffer's retained events after the cursor, under the session's lock.
+//
+// The lock is what makes the two agree with the fan-out: an event the
+// replay sends was announced to a server set the record captured before
+// this connection joined, and an event recorded while the replay holds
+// the lock waits behind it, then reaches this connection through the
+// live fan-out. The sends are queue pushes that fail rather than wait,
+// so the lock is held for microstatements, not for a slow client.
+func (s *session) attachAndReplay(srv *server, after int64) (int, *protocol.Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	srv.attach(s)
+	if s.buffer == nil {
+		return 0, nil
+	}
+	events, _, reset := s.buffer.after(after)
+	if reset {
+		return 0, resetError(s.id, s.buffer.oldest())
+	}
+	for _, evt := range events {
+		if err := srv.sendNotification(protocol.MethodEvent, evt); err != nil {
+			return 0, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+				"the replay could not be sent: %v", err)
+		}
+	}
+	return len(events), nil
 }
 
 // eventsAfter returns the events after a sequence number, and the
@@ -193,13 +259,16 @@ func sizeOfEvent(evt protocol.Event) int {
 //
 // New requests fail with session_closed from here on, and the waiters
 // are woken when the close ends. The opening's invalidation pump ends with
-// it, and the hint it still had queued is withdrawn.
-func (s *server) markClosing(entry *session) {
+// it, and the hint it still had queued is withdrawn, on every server
+// that serves the session.
+func markClosing(entry *session, servers []*server) {
 	entry.mu.Lock()
 	entry.closing = true
 	entry.mu.Unlock()
 	entry.signal()
-	s.retireLivePump(entry)
+	for _, s := range servers {
+		s.retireLivePump(entry)
+	}
 }
 
 // markClosed marks the session closed and wakes the waiters.
@@ -338,7 +407,15 @@ func (o *observer) Observe(ev core.Event) error {
 	return o.send(entry, evt)
 }
 
-// send records an event in the session's log and sends it to the client.
+// send records an event in the session's log and sends it to the
+// client.
+//
+// A private-hub opening sends to the connection that opened it. A hub
+// opening records the event once — the log is the opening's, and every
+// client pages the same one — and notifies the connections record named:
+// the set was captured under the session's lock beside the event's entry
+// into the log and buffer, so a connection that attaches concurrently
+// reads the event from its replay or from this fan-out, never both.
 func (o *observer) send(entry *session, evt protocol.Event) error {
 	if o.deliver != nil {
 		return o.deliver(entry, evt)
@@ -346,9 +423,20 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	// The notification carries the event as the log holds it: the session
 	// it belongs to, and the sequence number the wire assigned. The client
 	// and the log therefore read the same number, so paging never misses
-	// an event.
-	evt = entry.record(evt)
-	return o.srv.notifyEvent(entry, evt)
+	// an event. The set it announces to was captured under the session's
+	// lock, so a connection that attaches concurrently reads the event
+	// from its replay or from this fan-out, never both.
+	evt.SessionID = entry.id
+	servers, evt := entry.record(evt)
+	if servers == nil {
+		return o.srv.notifyEvent(entry, evt)
+	}
+	for _, s := range servers {
+		if err := s.notifyEvent(entry, evt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // attach registers the session the observer belongs to, and sends the
@@ -441,12 +529,25 @@ func detailOf(detail core.SettleDetail) protocol.SettleDetail {
 	return out
 }
 
-// register adds a session to the server and numbers its opening.
+// register adds a session the server serves, and numbers its opening.
+//
+// A hub server registers the session with the hub, which owns it; the
+// server's own map holds it for the requests this connection names.
 func (s *server) register(entry *session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.nextOpening++
-	entry.opening = s.nextOpening
+	if s.hub != nil {
+		// The hub's numbering is the opening a client reads: one opening
+		// for the session, whichever connection the client attaches from.
+		s.hub.registerSession(entry)
+	} else {
+		s.nextOpening++
+		entry.opening = s.nextOpening
+	}
+	// The connection that registered the session holds an attachment
+	// like any other: the session's pump and view line belong to the
+	// attachment, and a hub connection that drops ends only its own.
+	s.attachments[entry.id] = newAttachment(entry)
 	s.sessions[entry.id] = entry
 }
 
@@ -461,15 +562,49 @@ func (s *server) removeSession(entry *session) {
 	if s.sessions[entry.id] == entry {
 		delete(s.sessions, entry.id)
 	}
+	if att, ok := s.attachments[entry.id]; ok && att.entry == entry {
+		delete(s.attachments, entry.id)
+	}
+}
+
+// attach records the connection's attachment to a hub session,
+// idempotently, and returns it.
+func (s *server) attach(entry *session) *attachment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att, ok := s.attachments[entry.id]
+	if !ok {
+		att = newAttachment(entry)
+		s.attachments[entry.id] = att
+	}
+	s.sessions[entry.id] = entry
+	return att
+}
+
+// attachmentOf returns the connection's attachment to a session, and
+// nil when it holds none.
+func (s *server) attachmentOf(entry *session) *attachment {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	att, ok := s.attachments[entry.id]
+	if !ok || att.entry != entry {
+		return nil
+	}
+	return att
 }
 
 // lookup finds a session the client named.
 //
 // A session that is closing answers with session_closed, and a session
-// the server does not know answers with session_not_found.
+// the server does not know answers with session_not_found. A hub server
+// finds the hub's sessions too, so a connection that attached to a
+// session another connection opened names it.
 func (s *server) lookup(id string) (*session, *protocol.Error) {
 	s.mu.Lock()
 	entry, ok := s.sessions[id]
+	if !ok && s.hub != nil {
+		entry, ok = s.hub.sessionByID(id)
+	}
 	s.mu.Unlock()
 	if !ok {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
@@ -482,8 +617,16 @@ func (s *server) lookup(id string) (*session, *protocol.Error) {
 	return entry, nil
 }
 
-// closeAll closes every session the server serves.
+// closeAll closes every session the server's own teardown ends.
+//
+// A private-hub server owns its sessions, so the teardown closes them.
+// A hub server owns none: the teardown ends its attachments, and the
+// sessions live on in the hub for the connections still attached.
 func (s *server) closeAll(source string) {
+	if s.hub != nil {
+		s.detachAll(source)
+		return
+	}
 	s.mu.Lock()
 	entries := make([]*session, 0, len(s.sessions))
 	for _, entry := range s.sessions {
@@ -495,6 +638,27 @@ func (s *server) closeAll(source string) {
 	}
 }
 
+// detachAll ends every attachment the connection holds.
+//
+// The teardown of a hub connection ends the attachments only: the
+// sessions live on in the hub. The live pumps of the sessions this
+// connection opened stop with the attachment — the hint names a client
+// that is gone — and the views this connection's host holds close with
+// the host itself.
+func (s *server) detachAll(source string) {
+	s.mu.Lock()
+	entries := make([]*session, 0, len(s.sessions))
+	for _, entry := range s.sessions {
+		entries = append(entries, entry)
+	}
+	s.sessions = map[string]*session{}
+	s.attachments = map[string]*attachment{}
+	s.mu.Unlock()
+	for _, entry := range entries {
+		s.retireLivePump(entry)
+	}
+}
+
 // closeSession closes one session, once.
 //
 // A session's close is run-once: the caller that finds the close work not
@@ -503,7 +667,11 @@ func (s *server) closeAll(source string) {
 // the store and the lock the first run already released.
 func (s *server) closeSession(entry *session, source string) error {
 	entry.closeOnce.Do(func() {
-		entry.closeErr = s.closeWork(entry, source)
+		servers := []*server{s}
+		if s.hub != nil {
+			servers = s.hub.serversFor(entry)
+		}
+		entry.closeErr = entry.closeWork(source, s.bounds.SettleWait, servers)
 	})
 	return entry.closeErr
 }
@@ -514,11 +682,17 @@ func (s *server) closeSession(entry *session, source string) error {
 // own lock, the run is finalized and waited for, the waiters are
 // released, the observers and the jobs are stopped, and the lock is
 // released at the end.
-func (s *server) closeWork(entry *session, source string) error {
+//
+// The work runs wherever the session is owned from: a server closes the
+// sessions it serves, and a hub closes the sessions that outlived the
+// connections that opened them. The settle wait is the caller's bound,
+// and the servers a hub still holds are told the session is closed, so
+// every attachment retires it.
+func (entry *session) closeWork(source string, settleWait time.Duration, servers []*server) error {
 	// Step 1: the session is closing, so new requests fail with
 	// session_closed and no job starts or wakes. The opening's
 	// invalidation pump stops here, and its queued hint goes with it.
-	s.markClosing(entry)
+	markClosing(entry, servers)
 	// The run the session was in: the waiters for it get its outcome.
 	runID := entry.sess.ActiveRunID()
 	// Step 2: the run is finalized and waited for. A transport that
@@ -536,20 +710,26 @@ func (s *server) closeWork(entry *session, source string) error {
 	// run's result is committed, and a waiter whose run left no settle
 	// record in the log reads that result instead.
 	if runID != "" {
-		entry.awaitSettled(runID, s.bounds.SettleWait)
+		entry.awaitSettled(runID, settleWait)
 	}
 	// The extension hears the close while the session's methods are
 	// refused but its log still takes events, so an event it sends here
-	// is the last one the client reads for the session.
-	if closer, ok := s.extension.(SessionCloser); ok {
-		closer.SessionClosed(entry.id, notifier{srv: s})
+	// is queued before the close returns, though the close does not wait
+	// for the client to read it. It runs on every server that serves the
+	// session.
+	for _, s := range servers {
+		if closer, ok := s.extension.(SessionCloser); ok {
+			closer.SessionClosed(entry.id, notifier{srv: s})
+		}
 	}
-	// The host's view of the session ends with the session's own events.
-	// The session has been closing since step 1, so the host's sends are
-	// refused, and the view line still queued is withdrawn.
-	if s.viewEnabled() {
-		s.host.SessionClosed(entry.id)
-		s.out.retireHint(hintKey{entry: entry, kind: hintView})
+	// Every host's view of the session ends with the session's own
+	// events. The session has been closing since step 1, so the hosts'
+	// sends are refused, and the view lines still queued are withdrawn.
+	for _, s := range servers {
+		if s.viewEnabled() {
+			s.host.SessionClosed(entry.id)
+			s.out.retireHint(hintKey{entry: entry, kind: hintView, conn: s})
+		}
 	}
 	// Steps 3 and 4: the waiters are released. The waiter of the run
 	// that settled reads its outcome; the others are told the session
@@ -559,6 +739,11 @@ func (s *server) closeWork(entry *session, source string) error {
 	if entry.info != nil && entry.info.Release != nil {
 		_ = entry.info.Release()
 	}
-	s.removeSession(entry)
+	for _, s := range servers {
+		s.removeSession(entry)
+	}
+	if entry.hub != nil {
+		entry.hub.removeSession(entry)
+	}
 	return closeErr
 }

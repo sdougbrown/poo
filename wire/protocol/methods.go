@@ -51,6 +51,8 @@ var Methods = map[string]MethodShape{
 	MethodSessionConfigure:        {Params: ConfigureParams{}, Result: ConfigureResult{}},
 	MethodSessionFocus:            {Params: FocusParams{}, Result: FocusResult{}},
 	MethodSessionClose:            {Params: CloseParams{}},
+	MethodSessionAttach:           {Params: AttachParams{}, Result: AttachResult{}},
+	MethodSessionDetach:           {Params: DetachParams{}},
 	MethodSessionHistory:          {Params: HistoryParams{}, Result: HistoryResult{}},
 	MethodSessionLiveState:        {Params: LiveStateParams{}, Result: LiveStateResult{}},
 	MethodSessionLiveStateChanged: {Params: LiveStateChangedParams{}, Notification: true},

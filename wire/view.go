@@ -271,12 +271,34 @@ func (c viewConn) SendView(sessionID string, update protocol.ViewUpdate) SendRes
 		return SendClosed
 	}
 	update.SessionID = sessionID
-	key := hintKey{entry: entry, kind: hintView}
+	att := s.attachmentOf(entry)
+	if att == nil {
+		// The connection holds no attachment: on a private-hub server
+		// the session's registration is the connection's own, so the
+		// entry's view line is the one to coalesce onto, keyed by the
+		// entry alone.
+		return s.sendViewLine(entry, sessionID, update, hintKey{entry: entry, kind: hintView}, nil)
+	}
+	// The hint key names the connection too, so the same session's view
+	// lines on two connections are two keys and neither replaces the
+	// other.
+	return s.sendViewLine(att.entry, sessionID, update, hintKey{entry: att.entry, kind: hintView, conn: s}, att)
+}
 
-	entry.view.mu.Lock()
-	defer entry.view.mu.Unlock()
-	if entry.view.queued != nil && s.out.hintQueued(key) {
-		merged, newer := entry.view.queued.Coalesce(update)
+// sendViewLine queues one connection's view update, coalescing onto the
+// line the connection still holds queued for the session.
+func (s *server) sendViewLine(entry *session, sessionID string, update protocol.ViewUpdate, key hintKey, att *attachment) SendResult {
+	var lock *sync.Mutex
+	if att != nil {
+		lock = &att.view.mu
+	} else {
+		lock = &entry.view.mu
+	}
+	lock.Lock()
+	defer lock.Unlock()
+	queued := s.queuedViewOf(entry, att)
+	if queued != nil && s.out.hintQueued(key) {
+		merged, newer := queued.Coalesce(update)
 		if !newer {
 			// The queued line already carries a newer state.
 			return SendQueued
@@ -289,17 +311,17 @@ func (c viewConn) SendView(sessionID string, update protocol.ViewUpdate) SendRes
 	}
 	// The closing check and the push share the session's lock with
 	// markClosing, so no view line is queued behind the close that
-	// retires the opening's line.
+	// retires the attachment's line.
 	entry.mu.Lock()
 	if entry.closing || entry.closed {
 		entry.mu.Unlock()
 		return SendClosed
 	}
-	queued, drained := s.out.pushHint(key, line, func() { s.viewLost(sessionID) })
+	queuedResult, drained := s.out.pushHint(key, line, func() { s.viewLost(sessionID) })
 	entry.mu.Unlock()
 	switch {
-	case queued:
-		entry.view.queued = &update
+	case queuedResult:
+		s.setViewQueued(entry, att, &update)
 		return SendQueued
 	case drained != nil:
 		s.viewLost(sessionID)
@@ -365,4 +387,23 @@ func (s *server) awaitViewDrain() {
 			fn(sessionID)
 		}
 	}
+}
+
+// queuedViewOf returns the update the connection's queued view line
+// carries for the session, nil before the first.
+func (s *server) queuedViewOf(entry *session, att *attachment) *protocol.ViewUpdate {
+	if att != nil {
+		return att.view.queued
+	}
+	return entry.view.queued
+}
+
+// setViewQueued records the update the connection's queued view line
+// carries for the session.
+func (s *server) setViewQueued(entry *session, att *attachment, update *protocol.ViewUpdate) {
+	if att != nil {
+		att.view.queued = update
+		return
+	}
+	entry.view.queued = update
 }
