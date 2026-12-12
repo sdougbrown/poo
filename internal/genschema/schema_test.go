@@ -92,6 +92,32 @@ func TestTheSchemaAcceptsEveryLiveStateForm(t *testing.T) {
 	}
 }
 
+// TestTheValidatorJudgesANullByItsMark covers the null rule on
+// references: a required field's bare reference refuses a null, the
+// exact drift between what the contract requires and what the wire
+// carried that the validator exists to fail.
+func TestTheValidatorJudgesANullByItsMark(t *testing.T) {
+	generated, err := Generate()
+	if err != nil {
+		t.Fatalf("generating the schema: %v", err)
+	}
+	var schema any
+	if err := json.Unmarshal(generated, &schema); err != nil {
+		t.Fatalf("the schema is not JSON: %v", err)
+	}
+	// run.settled's detail is a required struct field the schema gives
+	// a bare reference to.
+	required := map[string]any{
+		"jsonrpc": "2.0", "method": "event",
+		"params": map[string]any{
+			"session_id": "s1", "seq": float64(1), "type": "run.settled", "run_id": "r1", "detail": nil,
+		},
+	}
+	if err := Validate(schema, required); err == nil {
+		t.Error("the validator accepted a null where the contract requires an object")
+	}
+}
+
 // TestEveryMethodHasAShape covers the method table against the method
 // constants: a method the package declares that the table does not name
 // has no schema, so the two are checked against each other.

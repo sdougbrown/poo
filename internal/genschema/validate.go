@@ -76,8 +76,13 @@ func validateRef(node map[string]any, root any, value any, path string) error {
 		return nil
 	}
 	// A reference the schema marks nullable accepts a null without the
-	// walk: the target's shape is about the non-null form.
+	// walk: the target's shape is about the non-null form. A bare
+	// reference is a required object, and a null is the wire refusing
+	// to carry what the contract says is there.
 	if value == nil {
+		if _, marked := node["type"]; !marked {
+			return fmt.Errorf("%s: want an object, got null", path)
+		}
 		return validateType(node, value, path)
 	}
 	rootNode, ok := root.(map[string]any)
