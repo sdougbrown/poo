@@ -140,6 +140,10 @@ type Options struct {
 	// connection. Nil links none: the server announces no view, and the
 	// view/* methods are methods it does not have.
 	View func(ViewConn) ViewHost
+	// Extension adds to the protocol: methods of its own, capability keys,
+	// result fields, and notifications. Nil links none, and the server is
+	// the plain one.
+	Extension Extension
 }
 
 // FactoryEnv is what the server gives the factory when it builds a session.
@@ -241,6 +245,9 @@ func Serve(opts Options) error {
 	if opts.Factory == nil {
 		return errors.New("wire: the server needs a factory")
 	}
+	if err := validateExtension(opts.Extension); err != nil {
+		return err
+	}
 	s := newServer(opts)
 	return s.run()
 }
@@ -260,6 +267,12 @@ type server struct {
 	client *wireClient
 	// host serves the view surface, nil when the binary links none.
 	host ViewHost
+	// extension adds the binary's own methods and notifications, nil when
+	// the binary links none.
+	extension Extension
+	// extensionMethods are the method names the extension serves, taken
+	// once so a dispatch and a serving check read the same set.
+	extensionMethods map[string]bool
 	// viewDrain names the sessions whose view lines the queue dropped.
 	viewDrain viewDrain
 
@@ -295,14 +308,19 @@ type server struct {
 func newServer(opts Options) *server {
 	bounds := opts.Bounds.withDefaults()
 	s := &server{
-		opts:       opts,
-		bounds:     bounds,
-		factory:    opts.Factory,
-		out:        newOutput(bounds.QueueMessages, bounds.QueueBytes),
-		sessions:   map[string]*session{},
-		pending:    map[string]chan *protocol.Response{},
-		failed:     make(chan struct{}),
-		writerDone: make(chan struct{}),
+		opts:             opts,
+		bounds:           bounds,
+		factory:          opts.Factory,
+		out:              newOutput(bounds.QueueMessages, bounds.QueueBytes),
+		extension:        opts.Extension,
+		extensionMethods: map[string]bool{},
+		sessions:         map[string]*session{},
+		pending:          map[string]chan *protocol.Response{},
+		failed:           make(chan struct{}),
+		writerDone:       make(chan struct{}),
+	}
+	for _, method := range extensionMethodsOf(opts.Extension) {
+		s.extensionMethods[method] = true
 	}
 	s.client = &wireClient{srv: s}
 	if opts.View != nil {
@@ -566,7 +584,7 @@ func (s *server) respondResult(req protocol.Request, result any) *protocol.Error
 	if len(req.ID) == 0 {
 		return nil
 	}
-	encoded, err := json.Marshal(result)
+	encoded, err := json.Marshal(s.extendResult(req.Method, result))
 	if err != nil {
 		return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the result could not be encoded: %v", err)
@@ -693,8 +711,8 @@ func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 }
 
 // serves reports that this server answers the method for this client: a
-// method the build has, the live-state pull only once negotiated, and the
-// view methods only when the binary links a host.
+// method the build or the extension has, the live-state pull only once
+// negotiated, and the view methods only when the binary links a host.
 func (s *server) serves(method string) bool {
 	switch {
 	case isViewMethod(method):
@@ -702,15 +720,21 @@ func (s *server) serves(method string) bool {
 	case method == protocol.MethodSessionLiveState:
 		return s.liveStateEnabled()
 	}
-	return knownMethod(method)
+	return s.knownMethod(method)
 }
 
-// knownMethod reports that the server has the method.
+// knownMethod reports that the server has the method: a built-in one, or one
+// the extension serves.
+func (s *server) knownMethod(method string) bool {
+	return builtinMethod(method) || s.extensionServes(method)
+}
+
+// builtinMethod reports that the protocol has the method.
 //
 // The server answers a method it does not have with a method_not_found
 // failure, rather than ignoring it: a client that calls a method this
 // binary does not have should hear about it.
-func knownMethod(method string) bool {
+func builtinMethod(method string) bool {
 	switch method {
 	case protocol.MethodSessionCreate,
 		protocol.MethodSessionLoad,

@@ -90,7 +90,9 @@ func newSession(sess *core.Session, info *Info) *session {
 //
 // The log holds the events as the observer delivered them, so a run's
 // settle record reaches the waiters through the same delivery as the
-// event.
+// event. An event that names no sequence number takes the session's next
+// one, which is how an extension's event reads in order with the session's
+// own.
 func (s *session) record(evt protocol.Event) protocol.Event {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
@@ -98,6 +100,9 @@ func (s *session) record(evt protocol.Event) protocol.Event {
 		settled, isSettled = settledOf(evt)
 	}
 	s.mu.Lock()
+	if evt.Seq == 0 {
+		evt.Seq = s.lastSeqLocked() + 1
+	}
 	s.events = append(s.events, evt)
 	if isSettled {
 		if _, ok := s.settled[settled.RunID]; !ok {
@@ -107,6 +112,20 @@ func (s *session) record(evt protocol.Event) protocol.Event {
 	s.mu.Unlock()
 	s.signal()
 	return evt
+}
+
+// lastSeqLocked returns the sequence number of the session's last event.
+//
+// The caller holds the session's lock, so the number a recorder reads is the
+// one its append takes.
+func (s *session) lastSeqLocked() int64 {
+	var last int64
+	for _, evt := range s.events {
+		if evt.Seq > last {
+			last = evt.Seq
+		}
+	}
+	return last
 }
 
 // signal wakes the waiters.
@@ -507,8 +526,12 @@ func (s *server) closeWork(entry *session, source string) error {
 	if runID != "" {
 		entry.awaitSettled(runID, s.bounds.SettleWait)
 	}
-	// The extension build says goodbye in a way of its own.
-	s.sessionClosed(entry)
+	// The extension hears the close while the session's methods are
+	// refused but its log still takes events, so an event it sends here
+	// is the last one the client reads for the session.
+	if closer, ok := s.extension.(SessionCloser); ok {
+		closer.SessionClosed(entry.id, notifier{srv: s})
+	}
 	// The host's view of the session ends with the session's own events.
 	// The session has been closing since step 1, so the host's sends are
 	// refused, and the view line still queued is withdrawn.

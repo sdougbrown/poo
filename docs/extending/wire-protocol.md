@@ -193,6 +193,17 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 
 `decision` must be `"allow"` or `"deny"`. An optional `message` string on a denial is shown to the model in the tool result and recorded in the session log.
 
+### Extension methods and notifications
+
+A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-extension), which serves methods outside this contract and announces capability keys of its own. The traffic a client reads is unchanged in kind:
+
+- The handshake's `capabilities` object carries the extension's keys beside the contract's. A client ignores a key it does not know.
+- A request for one of the extension's methods is answered like a built-in method. It dispatches off the reader goroutine, and its result or failure is the extension's. A method the extension does not serve, or any method when the binary links no extension, is answered `method_not_found`.
+- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know.
+- An extension sends notifications under its own method names and may send `event` notifications of its own types. `seq` still counts the session's events in order, and a client ignores an event type it does not know.
+
+The extension cannot shadow a built-in method: `wire.Serve` refuses one that names a method this contract or the view surface already has.
+
 ## `poo/wire/protocol` package
 
 `poo/wire/protocol` imports only the Go standard library so external Go clients can depend on the wire contract without importing `poo` or any of its runtime packages. It exports:

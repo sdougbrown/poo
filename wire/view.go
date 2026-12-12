@@ -248,7 +248,7 @@ func (c viewConn) Dispatch(method string, params any) (json.RawMessage, *protoco
 	if rerr != nil {
 		return nil, rerr
 	}
-	encoded, err := json.Marshal(result)
+	encoded, err := json.Marshal(s.extendResult(method, result))
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the result could not be encoded: %v", err)

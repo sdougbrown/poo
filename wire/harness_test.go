@@ -97,6 +97,13 @@ type event struct {
 // newHarness starts a server and returns the client that drives it.
 func newHarness(t *testing.T, factory *testFactory, bounds wire.Bounds) *harness {
 	t.Helper()
+	return newHarnessWithExtension(t, factory, bounds, nil)
+}
+
+// newHarnessWithExtension starts a server that links an extension, or the
+// stock one when ext is nil.
+func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bounds, ext wire.Extension) *harness {
+	t.Helper()
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
 	h := &harness{
@@ -116,9 +123,10 @@ func newHarness(t *testing.T, factory *testFactory, bounds wire.Bounds) *harness
 	go h.read(toClientReader)
 	go func() {
 		err := wire.Serve(wire.Options{
-			In:      toServerReader,
-			Out:     toClientWriter,
-			Factory: factory,
+			In:        toServerReader,
+			Out:       toClientWriter,
+			Factory:   factory,
+			Extension: ext,
 			Build: protocol.Build{
 				Name:       "poo-test",
 				Version:    "test",
