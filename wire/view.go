@@ -142,14 +142,21 @@ func (s *server) viewEnabled() bool {
 	return s.view
 }
 
-// SessionOpened cannot call back into the server. Fence it against both
-// session close and connection teardown before publishing the response.
+// Only a shared opening can outlive connection teardown. A private host
+// can register its session without holding up unrelated requests.
 func (s *server) openSessionView(entry *session, info protocol.SessionInfo) {
+	if !s.viewEnabled() {
+		return
+	}
+	if s.hub == nil {
+		s.host.SessionOpened(entry.id, entry.sess, info)
+		return
+	}
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.view && !s.detaching && !entry.closing && s.sessions[entry.id] == entry {
+	if !s.detaching && !entry.closing && s.sessions[entry.id] == entry {
 		s.host.SessionOpened(entry.id, entry.sess, info)
 	}
 }

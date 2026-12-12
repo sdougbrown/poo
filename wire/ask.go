@@ -450,7 +450,9 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) error {
 			return errors.New("wire: no eligible attachment")
 		}
 	}
-	if current, ok := s.pending[ask.key]; ok {
+	// A private server can resume a crashed run on the same connection.
+	// Its re-ask replaces the old route under the recorded ask ID.
+	if current, ok := s.pending[ask.key]; ok && s.hub != nil {
 		s.mu.Unlock()
 		if current.ask == ask && current.att == att {
 			return nil
