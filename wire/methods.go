@@ -330,6 +330,11 @@ func (s *server) sessionRename(raw json.RawMessage) (any, *protocol.Error) {
 
 // sessionList pages the sessions a store holds.
 //
+// The page contract is the wire's: a negative limit is refused, zero takes
+// the default, and a limit above the maximum is clamped. The lister is then
+// asked for exactly that page, so every SessionLister implementation serves
+// the same bounds.
+//
 // Listing is a factory's to serve: a binary whose factory implements
 // SessionLister answers, and one whose factory does not answers
 // method_not_found, as a binary without the method would.
@@ -337,6 +342,15 @@ func (s *server) sessionList(raw json.RawMessage) (any, *protocol.Error) {
 	var params protocol.ListParams
 	if err := protocol.DecodeParams(raw, &params); err != nil {
 		return nil, paramsFailure(err)
+	}
+	if params.Limit < 0 {
+		return nil, invalidParams("the limit must not be negative")
+	}
+	if params.Limit == 0 {
+		params.Limit = protocol.DefaultSessionListLimit
+	}
+	if params.Limit > protocol.MaxSessionListLimit {
+		params.Limit = protocol.MaxSessionListLimit
 	}
 	lister, ok := s.factory.(SessionLister)
 	if !ok {

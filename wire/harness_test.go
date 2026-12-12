@@ -138,6 +138,13 @@ func newHarness(t *testing.T, factory *testFactory, bounds wire.Bounds) *harness
 // stock one when ext is nil.
 func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bounds, ext wire.Extension) *harness {
 	t.Helper()
+	return newHarnessServed(t, factory, factory, bounds, ext)
+}
+
+// newHarnessServed starts a server over any factory, and keeps factory as the
+// test factory the harness reports.
+func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, bounds wire.Bounds, ext wire.Extension) *harness {
+	t.Helper()
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
 	gate := newGateWriter(toClientWriter)
@@ -160,7 +167,7 @@ func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bou
 		err := wire.Serve(wire.Options{
 			In:        toServerReader,
 			Out:       gate,
-			Factory:   factory,
+			Factory:   served,
 			Extension: ext,
 			Build: protocol.Build{
 				Name:       "poo-test",

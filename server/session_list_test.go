@@ -76,10 +76,6 @@ func TestAListPagesTheStoresSessions(t *testing.T) {
 	if got := second.Sessions[0].SessionID; got != ids[0] {
 		t.Errorf("the second page starts at %q, want the oldest %q", got, ids[0])
 	}
-
-	if _, err := srv.ListSessions(ctx, protocol.ListParams{Limit: -1}); err == nil {
-		t.Error("a negative limit was accepted")
-	}
 }
 
 // TestAListOfAMissingStoreIsEmpty covers the directory that does not

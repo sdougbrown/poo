@@ -946,6 +946,9 @@ func (f *Server) Settings(ctx context.Context) (map[string]any, error) {
 // with no session_dir writes. A directory that does not exist holds no
 // session: the list is empty, and nothing creates it. The ephemeral mode
 // serves no recorded session, and the list refuses it as the load does.
+//
+// The page's bounds are the wire's, which normalizes them before it calls a
+// lister: this method pages exactly the limit it is given.
 func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error) {
 	if f.runtime.SessionMode == string(session.ModeEphemeral) {
 		return protocol.ListResult{}, &config.Error{
@@ -954,16 +957,7 @@ func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (
 			Message: fmt.Sprintf("this process is in the %q mode: it lists no recorded session", f.runtime.SessionMode),
 		}
 	}
-	if params.Limit < 0 {
-		return protocol.ListResult{}, &core.ErrInvalidInput{Message: "poo: the limit must not be negative"}
-	}
 	limit := params.Limit
-	if limit == 0 {
-		limit = protocol.DefaultSessionListLimit
-	}
-	if limit > protocol.MaxSessionListLimit {
-		limit = protocol.MaxSessionListLimit
-	}
 	dir := f.runtime.SessionDir
 	if _, err := os.Stat(dir); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
