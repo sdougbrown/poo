@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -144,7 +147,7 @@ func TestAnAttachmentWhoseTypeDoesNotMatchIsRefused(t *testing.T) {
 		{"no bytes", protocol.Attachment{MediaType: "image/png"}},
 		// The data is one base64 string in the contract, and the DTO
 		// refuses the integer array Go's []byte would read.
-		{"an integer array", protocol.Attachment{Data: protocol.Base64{1, 2, 3}}},
+
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
@@ -157,6 +160,24 @@ func TestAnAttachmentWhoseTypeDoesNotMatchIsRefused(t *testing.T) {
 				t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataInvalidParams)
 			}
 		})
+	}
+
+	// The data is one base64 string in the contract. An array of the PNG's
+	// own bytes is a valid image once it is read as bytes, so only the
+	// DTO's refusal can stop it.
+	// A []byte marshals as a base64 string, so the array is written from
+	// the values.
+	values := make([]string, 0, len(pngHead))
+	for _, b := range pngHead {
+		values = append(values, strconv.Itoa(int(b)))
+	}
+	params := fmt.Sprintf(`{"session_id":%q,"text":"the look","attachments":[{"data":[%s]}]}`, sessionID, strings.Join(values, ","))
+	_, rerr := h.callRaw(protocol.MethodRunPrompt, params)
+	if rerr == nil {
+		t.Fatal("the prompt with an integer array was accepted")
+	}
+	if !strings.Contains(rerr.Message, "base64 string") {
+		t.Errorf("the refusal is %q, want the DTO's string-form refusal", rerr.Message)
 	}
 }
 
