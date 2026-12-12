@@ -46,7 +46,7 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 	typeText(t, m, "/")
 	row := editorRow(t, m, "/")
 	frame := screenText(m)
-	for _, want := range []string{"/quit", "leave the session", "/model [model]", "/release-checklist", "Run the release checklist."} {
+	for _, want := range []string{"/quit", "leave the session", "/model [model]", "/copy", "/release-checklist"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the popup does not list %q:\n%s", want, frame)
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	termpkg "github.com/sdougbrown/poo/internal/term"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -54,8 +56,8 @@ type renderer struct {
 	// layout is the terminal's pinned input area, when out is a
 	// terminal and the session runs the bottom-anchored layout.
 	layout *layout
-	// term says out is a terminal.
-	term bool
+	// term says out is a terminal; tmux says it needs passthrough.
+	term, tmux bool
 	// tr renders markdown for the terminal. It is nil for a writer
 	// that is not a terminal, where markdown renders as plain text.
 	tr *glamour.TermRenderer
@@ -81,6 +83,11 @@ type renderer struct {
 	block streamBlock
 	// live is the message the deltas are streaming right now.
 	live streamLive
+	// A reply can span several rendered blocks. Only deltas of the same
+	// message in the same run extend the source that /copy reads.
+	lastReply   strings.Builder
+	lastReplyID string
+	replyInRun  bool
 
 	tools      toolview.Calls
 	openTools  []*toolview.Call
@@ -159,6 +166,7 @@ func newRenderer(out io.Writer) *renderer {
 	r := &renderer{out: out, wrap: 80}
 	r.term = termIsTerminal(out)
 	if r.term {
+		r.tmux = termpkg.InTmux(os.Getenv)
 		r.armPalette(func() string { return detectGlamourStyle(out) })
 		if f, ok := out.(interface{ Fd() uintptr }); ok {
 			// A terminal that will not say how wide it is keeps the
@@ -373,6 +381,13 @@ func (r *renderer) streamDelta(id, kind, text string) {
 	r.pending = pending
 	if clean == "" {
 		return
+	}
+	if kind == "text" {
+		if !r.replyInRun || id != r.lastReplyID {
+			r.lastReply.Reset()
+			r.lastReplyID, r.replyInRun = id, true
+		}
+		r.lastReply.WriteString(clean)
 	}
 	if !r.streams() {
 		r.bufferDelta(kind, clean)
@@ -741,9 +756,36 @@ func (r *renderer) steerPrompt(text string) {
 // reply renders a reply the session already recorded, the way a stream's
 // flush renders one: the markdown is laid out and written whole.
 func (r *renderer) reply(text string) {
+	if sanitize.Text(text) != "" {
+		r.lastReply.Reset()
+		r.lastReply.WriteString(text)
+		r.replyInRun = false
+	}
 	if body := r.chunkBody("", text); body != "" {
 		r.write(body)
 	}
+}
+
+// copyLastReply puts the newest reply's markdown on the system clipboard
+// through OSC 52. With no reply or terminal it explains why it copied nothing.
+//
+// The sequence goes to the terminal and never the transcript: it draws
+// nothing, and the pager that reads the transcript would see its bytes. The
+// open stream is sealed first, so what is copied is the whole reply.
+func (r *renderer) copyLastReply() {
+	text := sanitize.Text(r.lastReply.String())
+	if text == "" {
+		r.notice("there is no reply to copy yet")
+		return
+	}
+	if !r.term {
+		r.notice("/copy requires terminal output")
+		return
+	}
+	if r.block.hint || r.live.kind != "" {
+		r.finish()
+	}
+	io.WriteString(r.out, termpkg.Clipboard(text, r.tmux))
 }
 
 // markdown renders one markdown source for the terminal. What it hands

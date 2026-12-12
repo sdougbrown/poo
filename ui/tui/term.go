@@ -164,7 +164,7 @@ type cancelReader interface {
 // the flag is part of what the adapter is, so no entry point can forget to
 // stamp it.
 func newAdapter(getenv func(string) string, mouse bool) *adapter {
-	return &adapter{term: getenv("TERM"), tmux: getenv("TMUX") != "", ssh: getenv("SSH_CONNECTION") != "", mouse: mouse}
+	return &adapter{term: getenv("TERM"), tmux: termpkg.InTmux(getenv), ssh: getenv("SSH_CONNECTION") != "", mouse: mouse}
 }
 
 // probeTerminal asks the terminal behind in and out what the interface may
@@ -308,7 +308,7 @@ func (a *adapter) title(text string) string {
 
 // clipboard is the sequence that puts text on the system clipboard.
 func (a *adapter) clipboard(text string) string {
-	return a.passthrough(ansi.SetSystemClipboard(text))
+	return termpkg.Clipboard(text, a.tmux)
 }
 
 // passthrough wraps a sequence for tmux, when the interface runs inside it, so

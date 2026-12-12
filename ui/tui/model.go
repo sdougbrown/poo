@@ -587,11 +587,7 @@ func (m *model) base() string {
 func (m *model) local(action string) tea.Cmd {
 	switch action {
 	case "local.copy_reply":
-		if reply, ok := m.transcript.lastReply(); ok {
-			return tea.Raw(m.term.clipboard(reply))
-		}
-		m.transcript.notice("there is no reply to copy yet")
-		m.refreshViewport()
+		return m.copyReply()
 	case "local.insert_newline":
 		m.editor.newline()
 	case "local.toggle_tool":
@@ -652,6 +648,20 @@ func (m *model) local(action string) tea.Cmd {
 		m.scrolled()
 	}
 	return nil
+}
+
+// copyReply puts the newest reply on the clipboard as the markdown it
+// arrived as: the source, not the rows it drew as. A transcript with no reply
+// writes nothing, since an empty clipboard write would erase what the person
+// had, and says so instead.
+func (m *model) copyReply() tea.Cmd {
+	reply, ok := m.transcript.lastReply()
+	if !ok {
+		m.transcript.notice("there is no reply to copy yet")
+		m.refreshViewport()
+		return nil
+	}
+	return tea.Raw(m.term.clipboard(reply))
 }
 
 // scrollKey scrolls the transcript with the keys no scope binds: in the
@@ -959,7 +969,8 @@ func (m *model) event(evt protocol.Event) {
 		}
 		id, _ := evt.Payload["message_id"].(string)
 		text, _ := evt.Payload["text"].(string)
-		m.transcript.delta(id, text)
+		runID, _ := evt.Payload["run_id"].(string)
+		m.transcript.delta(runID, id, text)
 		m.refreshViewport()
 	case "tool.call", "tool.result":
 		m.transcript.toolItem(toolview.FromEvent(evt))

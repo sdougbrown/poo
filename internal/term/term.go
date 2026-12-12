@@ -12,6 +12,7 @@ package term
 import (
 	"errors"
 
+	"github.com/charmbracelet/x/ansi"
 	"golang.org/x/term"
 )
 
@@ -64,4 +65,23 @@ func ReadPassword(f any) (string, error) {
 		return "", err
 	}
 	return string(hidden), nil
+}
+
+// InTmux reports whether the terminal runs inside tmux.
+func InTmux(getenv func(string) string) bool {
+	return getenv("TMUX") != ""
+}
+
+// Clipboard is the sequence that puts text on the system clipboard: OSC 52,
+// the one clipboard write both front doors send.
+//
+// tmux keeps the sequence for itself unless passthrough is on, so inside tmux
+// it is wrapped for tmux to hand to the terminal outside. A tmux without
+// allow-passthrough drops it, which is why the tui's docs ask for the setting.
+func Clipboard(text string, tmux bool) string {
+	seq := ansi.SetSystemClipboard(text)
+	if !tmux {
+		return seq
+	}
+	return ansi.TmuxPassthrough(seq)
 }

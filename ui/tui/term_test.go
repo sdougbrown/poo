@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // fakeTerminal is a terminal that answers the startup queries from a script:
@@ -142,9 +143,9 @@ func TestTmuxPassthroughWrapsTheTitleAndTheClipboard(t *testing.T) {
 func TestCopyingTheLastReplyGoesThroughTmux(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	m.term = &adapter{tmux: true}
-	m.transcript.delta("m1", "an older reply")
+	m.transcript.delta("", "m1", "an older reply")
 	m.transcript.user("again")
-	m.transcript.delta("m2", "hi")
+	m.transcript.delta("", "m2", "hi")
 
 	press(t, m, "ctrl+p")
 	typeText(t, m, "copy")
@@ -316,5 +317,73 @@ queries: each waits at most 150ms
 		if told[i] != wantTold[i] {
 			t.Errorf("the run loop was told %#v, want %#v", told[i], wantTold[i])
 		}
+	}
+}
+
+// TestCopySlashCopiesTheLastReplysMarkdown covers /copy: the clipboard gets
+// the reply's markdown source, not the rows it drew as, and a session with no
+// reply writes nothing and says so.
+func TestCopySlashCopiesTheLastReplysMarkdown(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	delta := func(run, kind, text string) {
+		m.event(protocol.Event{Type: "message.delta", Payload: map[string]any{
+			"run_id": run, "message_id": "m1", "kind": kind, "text": text,
+		}})
+	}
+	settle := func(run string) {
+		m.event(protocol.Event{Type: "run.settled", Payload: map[string]any{"run_id": run, "reason": "end_turn"}})
+	}
+	assertCopy := func(want string) {
+		t.Helper()
+		typeText(t, m, "/copy")
+		cmd := press(t, m, "enter")
+		if cmd == nil {
+			t.Fatal("copying wrote nothing")
+		}
+		msg := cmd()
+		raw, ok := msg.(tea.RawMsg)
+		if !ok || raw.Msg != m.term.clipboard(want) {
+			t.Errorf("/copy returned %#v, want clipboard for %q (%q)", msg, want, m.term.clipboard(want))
+		}
+	}
+	delta("first", "text", "# Plan\n\n")
+	m.event(protocol.Event{Type: "tool.call", Payload: map[string]any{
+		"run_id": "first", "handle": "call-1", "tool": "lookup", "summary": "finding details",
+	}})
+	delta("first", "text", "run `go test` now\n")
+	settle("first")
+	assertCopy("# Plan\n\nrun `go test` now")
+
+	delta("second", "thinking", "working")
+	settle("second")
+	assertCopy("# Plan\n\nrun `go test` now")
+
+	delta("third", "text", "**New** reply")
+	assertCopy("**New** reply")
+
+	delta("fourth", "text", "Reply without a preceding settle")
+	assertCopy("Reply without a preceding settle")
+
+	if prompts := server.promptsSent(); len(prompts) != 0 {
+		t.Errorf("the copy reached the session as %q", prompts)
+	}
+}
+
+// TestCopySlashWithNoReplyWritesNothing covers the copy's empty side: a
+// transcript with no assistant block writes no clipboard sequence, and says
+// so instead.
+func TestCopySlashWithNoReplyWritesNothing(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	m.transcript.user("a prompt with no answer yet")
+
+	typeText(t, m, "/copy")
+	if cmd := press(t, m, "enter"); cmd != nil {
+		t.Fatalf("copying with no reply returned %v, want nothing written", cmd)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "no reply to copy") {
+		t.Errorf("the screen does not say why nothing was copied:\n%s", frame)
 	}
 }

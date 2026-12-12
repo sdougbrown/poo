@@ -12,10 +12,8 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// completionRows is the most entries the slash popup draws at once; the
-// window scrolls to keep the selection in it. It is sized past the
-// command table so a session's first skills show without scrolling.
-const completionRows = 10
+// Leave room for the first skill below the built-in commands.
+const completionRows = 11
 
 // completion is the popup's state in the draft it serves: the selection,
 // where the fragment begins — the draft-start command's position, or a

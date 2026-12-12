@@ -799,6 +799,9 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 	case commands.CD:
 		m.cd(arg)
 		return 0, false
+	case commands.Copy:
+		m.r.copyLastReply()
+		return 0, false
 	}
 	if err := m.startRun(line); err != nil {
 		m.r.failure(err.Error())
@@ -1187,6 +1190,7 @@ func (m *machine) trackRun(runID string) {
 	m.runID = runID
 	m.runIDMu.Unlock()
 	m.state = &runState{}
+	m.r.replyInRun = false
 	m.steers = nil
 	m.armFrame()
 }

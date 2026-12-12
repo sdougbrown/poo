@@ -69,6 +69,8 @@ func (m *model) command(line string) tea.Cmd {
 		return m.commandIntent("run.background", nil)
 	case commands.CD:
 		return m.cd(arg)
+	case commands.Copy:
+		return m.copyReply()
 	}
 	return nil
 }
