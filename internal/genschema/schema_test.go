@@ -54,6 +54,8 @@ func TestAttachmentSourcesMatchTheWire(t *testing.T) {
 		{`[{"blob_id":42}]`, false},
 		{`[{"blob_id":""}]`, false},
 		{`[{"blob_id":" \t\n\u2003"}]`, false},
+		{`[{"blob_id":"\u0085"}]`, false},
+		{`[{"blob_id":"\ufeff"}]`, true},
 		{`[{"blob_id":" photo "}]`, true},
 		{`[{"blob_id":"photo","extra":true}]`, false},
 	} {

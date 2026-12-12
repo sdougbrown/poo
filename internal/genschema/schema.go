@@ -184,7 +184,9 @@ func (g *generator) eventSchemas() (map[string]any, []any, error) {
 	return events, refs, nil
 }
 
-const nonBlankPattern = `\S`
+// Match the wire's Unicode White_Space set explicitly. ECMAScript \s
+// includes U+FEFF but not U+0085, while Go's regexp \s is ASCII-only.
+const nonBlankPattern = "[^\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
 
 // registerStruct walks a struct type into a definition the name holds,
 // and returns nothing: the caller reads the definition it registered.

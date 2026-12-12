@@ -74,7 +74,7 @@
       ],
       "properties": {
         "blob_id": {
-          "pattern": "\\S",
+          "pattern": "[^\t-\r    - \u2028\u2029  　]",
           "type": "string"
         },
         "data": {
