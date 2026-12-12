@@ -16,6 +16,17 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestIdleMessageWithEmptyInlineDataStillReportsNotRunning(t *testing.T) {
+	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	params := fmt.Sprintf(`{"session_id":%q,"text":"look","attachments":[{"data":""}]}`, createSession(t, h))
+	_, rerr := h.callRaw(protocol.MethodRunMessage, params)
+	if dataCode(rerr) != protocol.DataNotRunning {
+		t.Fatalf("idle message: %v, want not_running", rerr)
+	}
+}
+
 func TestAttachmentReferencesNeedAResolver(t *testing.T) {
 	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	h := newHarness(t, factory, wire.Bounds{})

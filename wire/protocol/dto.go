@@ -957,7 +957,7 @@ func (a *Attachment) UnmarshalJSON(raw []byte) error {
 			return errors.New("unknown attachment field")
 		}
 	}
-	if len(item.Data) == 0 && item.BlobID == "" {
+	if !source {
 		return errors.New("an attachment requires data or blob_id")
 	}
 	*a = item
