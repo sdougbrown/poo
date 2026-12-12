@@ -184,6 +184,10 @@ func (g *generator) eventSchemas() (map[string]any, []any, error) {
 	return events, refs, nil
 }
 
+// Match the wire's Unicode White_Space set explicitly. ECMAScript \s
+// includes U+FEFF but not U+0085, while Go's regexp \s is ASCII-only.
+const nonBlankPattern = "[^\t-\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+
 // registerStruct walks a struct type into a definition the name holds,
 // and returns nothing: the caller reads the definition it registered.
 func (g *generator) registerStruct(name string, t reflect.Type) error {
@@ -191,7 +195,18 @@ func (g *generator) registerStruct(name string, t reflect.Type) error {
 	if err != nil {
 		return err
 	}
-	g.defs[name] = object(fields, required)
+	schema := object(fields, required)
+	if t == reflect.TypeOf(protocol.Attachment{}) {
+		// Attachment.UnmarshalJSON requires exactly one source. The media
+		// type describes the content, not how the client supplied it.
+		fields["data"] = map[string]any{"type": "string", "description": "Base64-encoded bytes."}
+		fields["blob_id"] = map[string]any{"type": "string", "pattern": nonBlankPattern}
+		schema["oneOf"] = []any{
+			map[string]any{"required": []string{"data"}},
+			map[string]any{"required": []string{"blob_id"}},
+		}
+	}
+	g.defs[name] = schema
 	return nil
 }
 

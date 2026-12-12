@@ -60,8 +60,27 @@
     },
     "Attachment": {
       "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "data"
+          ]
+        },
+        {
+          "required": [
+            "blob_id"
+          ]
+        }
+      ],
       "properties": {
-        "data": {},
+        "blob_id": {
+          "pattern": "[^\t-\r    - \u2028\u2029  　]",
+          "type": "string"
+        },
+        "data": {
+          "description": "Base64-encoded bytes.",
+          "type": "string"
+        },
         "media_type": {
           "type": "string"
         }
@@ -199,6 +218,9 @@
     "Capabilities": {
       "additionalProperties": false,
       "properties": {
+        "attachment_refs": {
+          "type": "boolean"
+        },
         "compaction": {
           "type": "boolean"
         },

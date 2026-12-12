@@ -647,13 +647,9 @@ func (s *server) agentPrompt(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Text == "" {
 		return nil, invalidParams("the prompt text is required")
 	}
-	attachments := inputAttachments(params.Attachments)
-	opts, rerr := inputOptions(params.Delivered)
+	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, false)
 	if rerr != nil {
 		return nil, rerr
-	}
-	if len(attachments) > 0 {
-		opts = append(opts, core.WithAttachments(attachments...))
 	}
 	runID, err := entry.sess.Prompt(context.Background(), params.Text, opts...)
 	if err != nil {
@@ -679,13 +675,9 @@ func (s *server) agentMessage(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
-	attachments := inputAttachments(params.Attachments)
-	opts, rerr := inputOptions(params.Delivered)
+	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, true)
 	if rerr != nil {
 		return nil, rerr
-	}
-	if len(attachments) > 0 {
-		opts = append(opts, core.WithAttachments(attachments...))
 	}
 	inputID, err := entry.sess.Send(params.Text, mode, opts...)
 	if err != nil {
@@ -707,38 +699,98 @@ func inputMode(name string) (core.InputMode, *protocol.Error) {
 	return "", invalidParams("the mode must be steer, interrupt or follow_up, not %q", name)
 }
 
-// inputAttachments decodes the wire's attachments into the core's.
-//
-// The checks are the session's, not the decoder's: an attachment is accepted
-// or refused when the input is, so the prompt and the message answer with the
-// same codes whether the fault is the bytes or the model.
-func inputAttachments(attachments []protocol.Attachment) []core.Attachment {
+// inputOptions keeps references on the wire side. The session checks and
+// snapshots the complete input at admission, just as it does for inline data.
+func (s *server) inputOptions(sess *core.Session, delivered *protocol.Delivered, attachments []protocol.Attachment, message bool) ([]core.InputOption, *protocol.Error) {
+	var opts []core.InputOption
+	if delivered != nil {
+		if delivered.UpToChars < 0 {
+			return nil, invalidParams("upto_chars must not be negative")
+		}
+		if delivered.MessageID == "" {
+			return nil, invalidParams("the message id is required")
+		}
+		opts = append(opts, core.WithDelivered(delivered.MessageID, delivered.UpToChars))
+	}
 	if len(attachments) == 0 {
-		return nil
+		return opts, nil
 	}
-	out := make([]core.Attachment, 0, len(attachments))
-	for _, attachment := range attachments {
-		out = append(out, core.Attachment{
-			Modality:  core.ModalityImage,
-			MediaType: attachment.MediaType,
-			Data:      attachment.Data,
-		})
+	images := make([]core.Attachment, len(attachments))
+	var ids []string
+	for i, a := range attachments {
+		images[i] = core.Attachment{Modality: core.ModalityImage, MediaType: a.MediaType, Data: a.Data}
+		if a.BlobID != "" {
+			ids = append(ids, a.BlobID)
+		}
 	}
-	return out
+	if len(ids) != 0 {
+		if rerr := s.checkAttachmentRefs(sess, images); rerr != nil {
+			return nil, rerr
+		}
+		if message {
+			runID := sess.ActiveRunID()
+			if runID == "" {
+				return nil, failure(core.ErrNotRunning)
+			}
+			opts = append(opts, core.WithTargetRun(runID))
+		}
+		if rerr := s.resolveAttachments(sess, ids, images); rerr != nil {
+			return nil, rerr
+		}
+	}
+	return append(opts, core.WithAttachments(images...)), nil
 }
 
-// inputOptions returns the options a message carries.
-func inputOptions(delivered *protocol.Delivered) ([]core.InputOption, *protocol.Error) {
-	if delivered == nil {
-		return nil, nil
+func (s *server) checkAttachmentRefs(sess *core.Session, images []core.Attachment) *protocol.Error {
+	if s.opts.ResolveAttachments == nil {
+		return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataUnsupportedAttachment, "this binary does not resolve attachment references")
 	}
-	if delivered.UpToChars < 0 {
-		return nil, invalidParams("upto_chars must not be negative")
+	if !sess.ChatModel().Reads(core.ModalityImage) {
+		return failure(&core.ErrUnsupportedAttachment{Message: "poo: the model does not read image input"})
 	}
-	if delivered.MessageID == "" {
-		return nil, invalidParams("the message id is required")
+	if len(images) > core.MaxInputImages {
+		return invalidParams("too many images in one input")
 	}
-	return []core.InputOption{core.WithDelivered(delivered.MessageID, delivered.UpToChars)}, nil
+	// Reject a bad inline neighbor or impossible declaration before asking
+	// the binary to read anything. Only reference slots have nil data.
+	remaining := core.MaxImageBytes
+	for _, image := range images {
+		if image.Data != nil {
+			if _, err := core.CheckAttachment(image); err != nil {
+				return invalidParams("%s", err)
+			}
+			remaining -= len(image.Data)
+			if remaining <= 0 {
+				return invalidParams("no room for the referenced images")
+			}
+		} else if image.MediaType != "" && !core.IsMediaType(core.ModalityImage, image.MediaType) {
+			return invalidParams("the attachment does not declare an accepted image type")
+		}
+	}
+	return nil
+}
+
+func (s *server) resolveAttachments(sess *core.Session, ids []string, images []core.Attachment) *protocol.Error {
+	select {
+	case s.lookupSlots <- struct{}{}:
+		defer func() { <-s.lookupSlots }()
+	default:
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataBusy, "too many concurrent attachment lookups")
+	}
+	if s.lookupCtx.Err() != nil {
+		return invalidParams("could not resolve the attachments")
+	}
+	data, err := s.opts.ResolveAttachments(s.lookupCtx, sess.ID(), ids)
+	if err != nil || s.lookupCtx.Err() != nil || len(data) != len(ids) {
+		// A lookup failure can contain private IDs or storage credentials.
+		return invalidParams("could not resolve the attachments")
+	}
+	for i := range images {
+		if images[i].Data == nil {
+			images[i].Data, data = data[0], data[1:]
+		}
+	}
+	return nil
 }
 
 // agentInspect reports a session's state, its events, and the outcome
