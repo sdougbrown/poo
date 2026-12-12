@@ -1380,3 +1380,88 @@ func (s *suite) listSessions(c *client, limit int, before string) protocol.ListR
 	}
 	return page
 }
+
+// fork covers the flow of a client that branches a session. The fork's
+// history is the source's up to the cut, the two run on their own, and a
+// cut inside a run is refused.
+func (s *suite) fork() {
+	s.t.Helper()
+	endpoint := newEndpoint(s.t, s.turns)
+	settings := s.settings(endpoint, s.contextLimit, nil)
+	c := s.start(settings, endpoint)
+	init := s.handshake(c)
+	if !init.Capabilities.Fork {
+		s.skip("the binary serves no session/fork")
+		return
+	}
+
+	sessionID := s.create(c)
+	runID := s.prompt(c, sessionID, "the first question")
+	s.settled(c, sessionID, runID)
+	source := s.history(c, sessionID, 0, 500)
+	var cut int64
+	for _, item := range source.Items {
+		if item.Seq > cut {
+			cut = item.Seq
+		}
+	}
+	if cut < 1 {
+		s.t.Fatalf("the source's history holds no sequenced item: %+v", source.Items)
+	}
+
+	raw := c.call(protocol.MethodSessionFork, map[string]any{
+		"session_id": sessionID,
+		"at_seq":     cut,
+	}, &protocol.SessionInfo{})
+	var forked protocol.SessionInfo
+	if err := json.Unmarshal(raw, &forked); err != nil {
+		s.t.Fatalf("decoding the fork: %v", err)
+	}
+	if forked.SessionID == "" || forked.SessionID == sessionID {
+		s.t.Fatalf("the fork's id is %q, want a new session", forked.SessionID)
+	}
+	if forked.Lineage == nil || forked.Lineage.SessionID != sessionID || forked.Lineage.Seq != cut {
+		s.t.Fatalf("the fork's lineage is %+v, want %s at %d", forked.Lineage, sessionID, cut)
+	}
+
+	// The fork's history is the source's up to the cut: the records keep
+	// their sequence numbers, so the items are the same.
+	forkedPage := s.history(c, forked.SessionID, 0, 500)
+	if len(forkedPage.Items) != len(source.Items) {
+		s.t.Fatalf("the fork's history holds %d items, want the source's %d", len(forkedPage.Items), len(source.Items))
+	}
+	for i := range source.Items {
+		if forkedPage.Items[i] != source.Items[i] {
+			s.t.Errorf("the fork's item %d is %+v, want the source's %+v", i, forkedPage.Items[i], source.Items[i])
+		}
+	}
+
+	// A cut inside the run is refused, and the refusal says why.
+	failure := c.refuse(protocol.MethodSessionFork, map[string]any{
+		"session_id": sessionID,
+		"at_seq":     cut - 1,
+	})
+	if dataCode(failure) != protocol.DataForkCut {
+		s.t.Errorf("the failure carries %q, want %q", dataCode(failure), protocol.DataForkCut)
+	}
+
+	// Both sessions take a run, and neither sees the other's.
+	forkRun := s.prompt(c, forked.SessionID, "a question of the fork")
+	s.settled(c, forked.SessionID, forkRun)
+	sourceRun := s.prompt(c, sessionID, "a question of the source")
+	s.settled(c, sessionID, sourceRun)
+	for _, check := range []struct {
+		page   protocol.HistoryResult
+		run    string
+		holder string
+	}{
+		{s.history(c, sessionID, 0, 500), forkRun, sessionID},
+		{s.history(c, forked.SessionID, 0, 500), sourceRun, forked.SessionID},
+	} {
+		for _, item := range check.page.Items {
+			if item.RunID == check.run {
+				s.t.Errorf("the session %s holds the run %s, which belongs to the other one", check.holder, check.run)
+			}
+		}
+	}
+}

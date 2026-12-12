@@ -33,6 +33,9 @@ const (
 	// CodeInvalidSessionID means the id could reach outside the session
 	// directory.
 	CodeInvalidSessionID = "invalid_session_id"
+	// CodeForkCut means a fork's cut is not a turn boundary: the records
+	// before it leave a run, a job, a feed attempt or an input open.
+	CodeForkCut = "fork_cut"
 )
 
 // The failures the store reports.

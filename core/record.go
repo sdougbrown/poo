@@ -112,6 +112,20 @@ type SessionMetadata struct {
 	// ReasoningEffort is the reasoning_effort the session sends, empty
 	// when it sends none.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Lineage names the session this one was forked from, and the record
+	// the fork cut at. It is absent on a session that was not forked.
+	Lineage *SessionLineage `json:"lineage,omitempty"`
+}
+
+// SessionLineage is where a forked session came from.
+//
+// A fork's records are the source's up to the cut. The lineage is what
+// makes the new session's history traceable to the session it copied.
+type SessionLineage struct {
+	// SessionID identifies the session the fork was cut from.
+	SessionID string `json:"session_id"`
+	// Seq is the last record the fork copied.
+	Seq int64 `json:"seq"`
 }
 
 // SessionCreatedRecord is the first record of a session log.

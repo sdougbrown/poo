@@ -624,15 +624,8 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 // Load opens a recorded session.
 func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	f.client.set(env.Client)
-	// A process in the ephemeral mode serves no recorded session: its
-	// store is the memory, which holds nothing to read back, so it refuses
-	// the load before any store is opened.
-	if f.runtime.SessionMode == string(session.ModeEphemeral) {
-		return nil, nil, &config.Error{
-			Code:    config.CodeUnsupported,
-			Field:   "session.mode",
-			Message: fmt.Sprintf("this process is in the %q mode: it serves no recorded session", f.runtime.SessionMode),
-		}
+	if err := f.refuseEphemeral(); err != nil {
+		return nil, nil, err
 	}
 	if err := session.ValidateID(params.SessionID); err != nil {
 		return nil, nil, err
@@ -725,6 +718,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		InterruptedRuns:  resumed.Restored.Interrupted,
 		Warnings:         resumed.Restored.Warnings,
 		HistoryBeforeSeq: lastSeq + 1,
+		Lineage:          loaded.Metadata.Lineage,
 		Records:          func() []core.Record { return recorder.RecordsWith(loaded.Records) },
 		Release:          store.Close,
 	}
@@ -739,6 +733,58 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// build's prompt, and opening it says what creating it did.
 	info.Warnings = append(info.Warnings, resumed.Session.StartWarnings()...)
 	return resumed.Session, info, nil
+}
+
+// Fork copies a session up to a cut into a new session.
+//
+// The source is read without taking its authority, so a session another
+// client has open can be forked. The new session lives beside the source,
+// and it is opened and served the way a loaded one is.
+func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
+	if err := f.refuseEphemeral(); err != nil {
+		return nil, nil, err
+	}
+	if err := session.ValidateID(params.SessionID); err != nil {
+		return nil, nil, err
+	}
+	dir := params.SessionDir
+	if dir == "" {
+		dir = f.runtime.SessionDir
+	}
+	// The source's header is read without its authority. The process must
+	// be able to serve the session's mode before a fork writes one: the
+	// load that opens the fork refuses a mode this process does not serve,
+	// and a refusal after the write would leave a session behind.
+	meta, err := session.MetadataOf(dir, params.SessionID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !contains(f.Capabilities().Persistence, string(meta.Mode)) {
+		return nil, nil, &config.Error{
+			Code:    config.CodeUnsupported,
+			Field:   "session.mode",
+			Message: fmt.Sprintf("this process does not serve the %q mode", meta.Mode),
+		}
+	}
+	forked, err := session.Fork(ctx, dir, params.SessionID, params.AtSeq)
+	if err != nil {
+		return nil, nil, err
+	}
+	return f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: dir}, env)
+}
+
+// refuseEphemeral returns the failure a process in the ephemeral mode
+// answers with for a recorded session. Its store is the memory, which holds
+// nothing to read back.
+func (f *Server) refuseEphemeral() error {
+	if f.runtime.SessionMode != string(session.ModeEphemeral) {
+		return nil
+	}
+	return &config.Error{
+		Code:    config.CodeUnsupported,
+		Field:   "session.mode",
+		Message: fmt.Sprintf("this process is in the %q mode: it serves no recorded session", f.runtime.SessionMode),
+	}
 }
 
 // runtimeForLoad returns the runtime a recorded session is restored

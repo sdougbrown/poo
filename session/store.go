@@ -696,6 +696,27 @@ func (s *FileStore) Flush(ctx context.Context) error {
 	return nil
 }
 
+// appendLine writes a record's line as it was recorded, to the open
+// session.
+//
+// It is the write a fork uses. The copied records keep the sequence number
+// and timestamp they were recorded with, so the fork's history is the
+// source's.
+func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open == nil {
+		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
+	}
+	if err := s.open.owner.CheckHeld(); err != nil {
+		return err
+	}
+	if err := s.open.log.appendLine(ctx, line, seq); err != nil {
+		return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
+	}
+	return nil
+}
+
 // NeedsSync reports whether a record must be on disk before the session
 // carries on.
 //

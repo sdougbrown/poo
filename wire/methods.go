@@ -25,6 +25,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionCreate(req)
 	case protocol.MethodSessionLoad:
 		return s.sessionLoad(req)
+	case protocol.MethodSessionFork:
+		return s.sessionFork(req)
 	case protocol.MethodSessionResumeRun:
 		return s.sessionResumeRun(req.Params)
 	case protocol.MethodSessionGet:
@@ -203,12 +205,48 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 	if err != nil {
 		return nil, failure(err)
 	}
+	return s.answerOpened(req, sess, info, obs, "loaded")
+}
+
+// sessionFork copies a session up to a cut into a new session.
+//
+// The fork is served like a loaded session. The response is queued before
+// the session is attached, so the client never reads an event of a session
+// the response has not named.
+func (s *server) sessionFork(req protocol.Request) (any, *protocol.Error) {
+	var params protocol.ForkParams
+	if err := protocol.DecodeParams(req.Params, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	if params.SessionID == "" {
+		return nil, invalidParams("the session id is required")
+	}
+	forker, ok := s.factory.(Forker)
+	if !ok {
+		// The server serves the method only for a factory that can
+		// fork, and it checked before dispatching.
+		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
+			"there is no method %q", protocol.MethodSessionFork)
+	}
+	obs := &observer{srv: s}
+	sess, info, err := forker.Fork(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
+	if err != nil {
+		return nil, failure(err)
+	}
+	return s.answerOpened(req, sess, info, obs, "forked")
+}
+
+// answerOpened queues the answer of a session the factory opened.
+//
+// The load and the fork share it: both open a recorded session and serve it
+// the same way. what names the call in the failure of a factory that opened
+// nothing.
+func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *Info, obs *observer, what string) (any, *protocol.Error) {
 	if sess == nil || info == nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
-			"the factory loaded no session")
+			"the factory %s no session", what)
 	}
-	entry := newSession(sess, info)
-	return s.answerNewSession(req, entry, obs)
+	return s.answerNewSession(req, newSession(sess, info), obs)
 }
 
 // sessionInfoOf returns what the client learns about a session.
@@ -244,7 +282,20 @@ func (s *server) sessionInfoOf(entry *session) protocol.SessionInfo {
 	if pending := pendingRunOf(entry.sess); pending != nil {
 		info.PendingRun = pending
 	}
+	info.Lineage = lineageOf(entry.info.Lineage)
 	return info
+}
+
+// lineageOf returns the wire's lineage for a session's header lineage.
+//
+// The header's lineage is the core's record field, and the wire's is the
+// contract's. The conversion happens here, and the client reads the
+// protocol's type.
+func lineageOf(lineage *core.SessionLineage) *protocol.SessionLineage {
+	if lineage == nil {
+		return nil
+	}
+	return &protocol.SessionLineage{SessionID: lineage.SessionID, Seq: lineage.Seq}
 }
 
 // sessionResumeRun resumes the run a durable session holds.
@@ -304,6 +355,7 @@ func (s *server) sessionGet(raw json.RawMessage) (any, *protocol.Error) {
 	if awaiting := awaitingStatusOf(entry.sess); awaiting != nil {
 		result.Awaiting = awaiting
 	}
+	result.Lineage = lineageOf(entry.info.Lineage)
 	return result, nil
 }
 

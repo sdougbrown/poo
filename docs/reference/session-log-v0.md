@@ -133,6 +133,7 @@ The first record of a log.
 | `context_limit` | integer | The model's context window, in tokens. |
 | `tools_mode` | string | How the run asks for tool calls: `"native"`, `"text"` or `"auto"`. |
 | `reasoning_effort` | string | The `reasoning_effort` the run sends. Absent when it sends none. |
+| `lineage` | object | The session this one was forked from, and the last record the fork copied. Absent on a session that was not forked. See below. |
 | `build` | object | The binary that produced the session. |
 
 `roles` holds the session's effective roles:
@@ -151,6 +152,13 @@ pick: a session loaded by another binary keeps the roles it was made with.
 `input_limit` is the largest prompt the endpoint accepts, absent when it
 takes its whole window. The prompt is bounded by the smaller of the two,
 so a consumer that measures a prompt reads both.
+
+`lineage` holds:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `session_id` | string | The session the fork was cut from. |
+| `seq` | integer | The last record the fork copied: every record up to it is the source's, with its own sequence number and timestamp. |
 
 `model` holds:
 

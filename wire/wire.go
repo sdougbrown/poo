@@ -201,6 +201,17 @@ type SessionLister interface {
 	ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error)
 }
 
+// Forker is a factory that can copy a session into a new one.
+//
+// It is optional: a factory that implements it serves session/fork, and one
+// that does not answers method_not_found. The fork is the source's copy, so
+// a factory that can load a session can usually fork it.
+type Forker interface {
+	// Fork copies a session up to a cut into a new session, and opens
+	// it. The result is the load's.
+	Fork(ctx context.Context, params protocol.ForkParams, env FactoryEnv) (*core.Session, *Info, error)
+}
+
 // Info is what the factory says about a session it built.
 type Info struct {
 	// Mode is the session's persistence mode: "logged" or "ephemeral".
@@ -227,6 +238,9 @@ type Info struct {
 	// so live_state clients page history below it without reading records
 	// appended by the new opening.
 	HistoryBeforeSeq int64
+	// Lineage names the session this one was forked from, and is nil on
+	// a session that was not forked.
+	Lineage *core.SessionLineage
 	// Records returns the session's records, oldest first.
 	//
 	// The server projects them into the session's history, so a
@@ -708,6 +722,7 @@ func (s *server) liveStateEnabled() bool {
 func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 	caps := s.factory.Capabilities()
 	caps.LiveState = s.liveStateEnabled()
+	caps.Fork = s.canFork()
 	caps.View = nil
 	if s.viewEnabled() {
 		caps.View = &protocol.ViewServerCapability{Version: protocol.ViewVersion}
@@ -724,15 +739,28 @@ func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 
 // serves reports that this server answers the method for this client: a
 // method the build or the extension has, the live-state pull only once
-// negotiated, and the view methods only when the binary links a host.
+// negotiated, the view methods only when the binary links a host, and the
+// fork only when the factory can make one.
 func (s *server) serves(method string) bool {
 	switch {
 	case isViewMethod(method):
 		return s.host != nil
 	case method == protocol.MethodSessionLiveState:
 		return s.liveStateEnabled()
+	case method == protocol.MethodSessionFork:
+		return s.canFork()
 	}
 	return s.knownMethod(method)
+}
+
+// canFork reports that the factory can copy a session into a new one.
+//
+// The fork is optional: a factory that does not implement Forker makes the
+// method one the server does not have. The handshake then announces no fork
+// capability.
+func (s *server) canFork() bool {
+	_, ok := s.factory.(Forker)
+	return ok
 }
 
 // knownMethod reports that the server has the method: a built-in one, or one
@@ -750,6 +778,7 @@ func builtinMethod(method string) bool {
 	switch method {
 	case protocol.MethodSessionCreate,
 		protocol.MethodSessionLoad,
+		protocol.MethodSessionFork,
 		protocol.MethodSessionResumeRun,
 		protocol.MethodSessionGet,
 		protocol.MethodSessionRename,
