@@ -59,7 +59,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 
 | Method | Purpose | Key behavior |
 |---|---|---|
-| `run/prompt` | Start a new run | Requires `session_id` and `text` (optional `attachments` and `delivered` metadata). An attachment is `{"media_type": "image/png", "data": "<base64>"}`; `media_type` is optional because the bytes name the type. Each one answers to the image cap, the accepted media types, and the model reading images: a wrong type or an oversized image is `invalid_params`, and a model without image input is `unsupported_attachment`, both before the run starts. Returns `{"run_id": "..."}` immediately; watch progress via `event` notifications or `run/inspect`. A session accepts a new prompt as soon as the previous run's `run.settled` is emitted. By then the run's outcome is recorded and the session is idle. A store failure breaks the session instead, and the prompt is refused. `busy` means another run is still active. The run's `input.dropped` notifications follow its `run.settled`, before the next run's `run.started`. |
+| `run/prompt` | Start a new run | Requires `session_id` and `text` (optional `attachments` and `delivered` metadata). See [image attachments](#image-attachments) for formats and limits. Returns `{"run_id": "..."}` immediately; watch progress via `event` notifications or `run/inspect`. A session accepts a new prompt as soon as the previous run's `run.settled` is emitted. By then the run's outcome is recorded and the session is idle. A store failure breaks the session instead, and the prompt is refused. `busy` means another run is still active. The run's `input.dropped` notifications follow its `run.settled`, before the next run's `run.started`. |
 | `run/message` | Send input to an active run | Requires `session_id` and `text`, with the same optional `attachments` as `run/prompt`. `mode` is `"steer"` (default), `"interrupt"`, or `"follow_up"`. Returns `{"input_id": "..."}`. An input that reaches the model is reported by `input.delivered`, which precedes the run's own `run.settled`. |
 | `run/inspect` | Poll events and optionally wait for settle | Accepts `after_seq` and optional `wait: {"until": "settled", "run_id": "...", "timeout_ms": ...}` (default 30s). Returns `events`, `next_seq`, `has_more`, `state`, and `settled` or `timed_out: true`. |
 | `run/cancel` | Cancel an active run | Requires `session_id` and `run_id`. Idempotent for already-settled runs; returns `run_not_found` for unknown IDs. |
@@ -67,6 +67,21 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `job/cancel` | Stop a background job or feed | Requires `session_id` and `job` (e.g. `j1` or `feed:inbox`). Idempotent for unknown or finished jobs. |
 | `models/list` | Return the effective model catalog | Accepts optional `refresh: true`. Returns `{"models": [...]}`. |
 | `settings/get` | Return effective merged settings | Returns the post-override settings object. |
+
+### Image attachments
+
+`run/prompt` and `run/message` accept an ordered `attachments` array. Give each image exactly one source:
+
+- `{"media_type":"image/png","data":"<base64>"}` sends the bytes inline as one base64 string.
+- `{"blob_id":"photo-42"}` names an image the embedding binary can read. Use this form only when `poo/initialize` returns `capabilities.attachment_refs: true`.
+
+You can mix these forms across items. `blob_id` must be a nonblank string. The wire treats it as an opaque ID, never as a path or URL. Both forms accept an optional `media_type` that must match the bytes. Each image must be PNG, JPEG, GIF or WebP and at most 5 MiB.
+
+A bad source, failed lookup, wrong type or oversized image rejects the whole input with `invalid_params`. A binary without a resolver rejects references with `unsupported_attachment`. A model without image input rejects either form with the same code.
+
+Set `wire.Options.ResolveAttachments` to enable references. The resolver receives the session ID and all `blob_id` values in order, including repeats, once per input with references. Authorize every ID for that session, bound the batch and return one immutable byte slice per ID or fail the batch. The client never sees resolver errors.
+
+Keep lookups read-only. Resolution does not imply acceptance, and retrying a request can submit another input. Durable sessions record the image bytes, so a queued message can resume after the blob expires. History and input events show metadata, not IDs or bytes.
 
 ## Live state
 

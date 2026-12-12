@@ -1,10 +1,12 @@
 package protocol
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -71,6 +73,8 @@ type Capabilities struct {
 	Jobs bool `json:"jobs"`
 	// Feeds says the binary runs the feeds its settings name.
 	Feeds bool `json:"feeds"`
+	// AttachmentRefs says the binary resolves blob_id on prompts and messages.
+	AttachmentRefs bool `json:"attachment_refs,omitempty"`
 	// HistoryOrigin says the binary's session/history items carry the
 	// record's origin, from the record vocabulary the Origin constants
 	// name: "user", the delivery origins ("steer", "interrupt" or
@@ -906,15 +910,58 @@ type Delivered struct {
 
 // Attachment is a file a client sends beside its text.
 //
-// The bytes ride inline, base64 in JSON. MediaType is optional: the head of
-// the bytes names the type, and a declared type the head does not confirm is
-// refused.
+// Set exactly one of Data and BlobID. The image must match any declared type.
 type Attachment struct {
 	// MediaType is the attachment's declared media type, e.g.
 	// "image/png". Empty lets the bytes name it.
 	MediaType string `json:"media_type,omitempty"`
 	// Data is the attachment's bytes, base64 in JSON.
-	Data Base64 `json:"data"`
+	Data Base64 `json:"data,omitzero"`
+	// BlobID is an opaque reference understood only by the embedding binary.
+	BlobID string `json:"blob_id,omitempty"`
+}
+
+// UnmarshalJSON rejects ambiguous sources, including repeated keys and an
+// explicitly empty second source. Checking only the decoded values loses both.
+func (a *Attachment) UnmarshalJSON(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return errors.New("an attachment must be an object")
+	}
+	var item Attachment
+	var source, media bool
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		switch key {
+		case "media_type":
+			if media || dec.Decode(&item.MediaType) != nil {
+				return errors.New("media_type must be one string")
+			}
+			media = true
+		case "data", "blob_id":
+			if source {
+				return errors.New("an attachment takes only one of data or blob_id")
+			}
+			source = true
+			if key == "data" {
+				if err := dec.Decode(&item.Data); err != nil {
+					return err
+				}
+			} else if dec.Decode(&item.BlobID) != nil || strings.TrimSpace(item.BlobID) == "" {
+				return errors.New("blob_id must be a nonblank string")
+			}
+		default:
+			return errors.New("unknown attachment field")
+		}
+	}
+	if len(item.Data) == 0 && item.BlobID == "" {
+		return errors.New("an attachment requires data or blob_id")
+	}
+	*a = item
+	return nil
 }
 
 // Base64 is bytes that the wire carries as one base64 string.

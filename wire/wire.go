@@ -144,7 +144,17 @@ type Options struct {
 	// result fields, and notifications. Nil links none, and the server is
 	// the plain one.
 	Extension Extension
+	// ResolveAttachments enables blob_id on run/prompt and run/message.
+	// Nil accepts only inline attachments.
+	ResolveAttachments AttachmentResolver
 }
+
+// AttachmentResolver reads all references in one input, in order including
+// duplicates. Authorize every ID for the session and return one immutable
+// byte slice per ID, each at most core.MaxImageBytes, or fail the batch.
+// Calls may overlap. Bound the work and do not consume or claim the blobs:
+// resolution precedes admission and a client may repeat the request.
+type AttachmentResolver func(ctx context.Context, sessionID string, blobIDs []string) ([][]byte, error)
 
 // FactoryEnv is what the server gives the factory when it builds a session.
 type FactoryEnv struct {
@@ -707,6 +717,7 @@ func (s *server) liveStateEnabled() bool {
 // and extension builds.
 func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 	caps := s.factory.Capabilities()
+	caps.AttachmentRefs = s.opts.ResolveAttachments != nil
 	caps.LiveState = s.liveStateEnabled()
 	caps.View = nil
 	if s.viewEnabled() {
