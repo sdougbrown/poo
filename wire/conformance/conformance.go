@@ -264,6 +264,7 @@ func Run(t *testing.T, target Target) Report {
 	s.flow("attach and scrollback", s.attachAndHistory)
 	s.flow("live state history boundary", s.liveStateHistoryBoundary)
 	s.flow("resume", s.resume)
+	s.flow("session list", s.sessionList)
 	s.flow("answer before events", s.answerBeforeEvents)
 	s.flow("provider limit", s.providerLimit)
 	s.flow("failures", s.failures)

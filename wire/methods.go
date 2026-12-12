@@ -31,6 +31,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionGet(req.Params)
 	case protocol.MethodSessionRename:
 		return s.sessionRename(req.Params)
+	case protocol.MethodSessionList:
+		return s.sessionList(req.Params)
 	case protocol.MethodSessionConfigure:
 		return s.sessionConfigure(req.Params)
 	case protocol.MethodSessionFocus:
@@ -324,6 +326,45 @@ func (s *server) sessionRename(raw json.RawMessage) (any, *protocol.Error) {
 		return nil, failure(err)
 	}
 	return map[string]any{}, nil
+}
+
+// sessionList pages the sessions a store holds.
+//
+// The page contract is the wire's: a negative limit is refused, zero takes
+// the default, and a limit above the maximum is clamped. The lister is then
+// asked for exactly that page, so every SessionLister implementation serves
+// the same bounds.
+//
+// Listing is a factory's to serve: a binary whose factory implements
+// SessionLister answers, and one whose factory does not answers
+// method_not_found, as a binary without the method would.
+func (s *server) sessionList(raw json.RawMessage) (any, *protocol.Error) {
+	var params protocol.ListParams
+	if err := protocol.DecodeParams(raw, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	if params.Limit < 0 {
+		return nil, invalidParams("the limit must not be negative")
+	}
+	if params.Limit == 0 {
+		params.Limit = protocol.DefaultSessionListLimit
+	}
+	if params.Limit > protocol.MaxSessionListLimit {
+		params.Limit = protocol.MaxSessionListLimit
+	}
+	lister, ok := s.factory.(SessionLister)
+	if !ok {
+		return nil, protocol.Errorf(protocol.CodeMethodNotFound, protocol.DataMethodNotFound,
+			"this binary does not list sessions")
+	}
+	result, err := lister.ListSessions(context.Background(), params)
+	if err != nil {
+		return nil, failure(err)
+	}
+	if result.Sessions == nil {
+		result.Sessions = []protocol.SessionRow{}
+	}
+	return result, nil
 }
 
 // sessionConfigure changes a session between its runs.

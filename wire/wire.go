@@ -191,6 +191,16 @@ type Factory interface {
 	Settings(ctx context.Context) (map[string]any, error)
 }
 
+// SessionLister is what a factory implements to serve session/list.
+//
+// It is optional: a Factory that does not implement it answers
+// method_not_found, the way a binary built without the method does, so a
+// custom binary keeps compiling when it does not list sessions.
+type SessionLister interface {
+	// ListSessions pages the sessions a store holds.
+	ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error)
+}
+
 // Info is what the factory says about a session it built.
 type Info struct {
 	// Mode is the session's persistence mode: "logged" or "ephemeral".
@@ -743,6 +753,7 @@ func builtinMethod(method string) bool {
 		protocol.MethodSessionResumeRun,
 		protocol.MethodSessionGet,
 		protocol.MethodSessionRename,
+		protocol.MethodSessionList,
 		protocol.MethodSessionConfigure,
 		protocol.MethodSessionFocus,
 		protocol.MethodSessionClose,
