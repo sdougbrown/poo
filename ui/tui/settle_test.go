@@ -23,9 +23,10 @@ func TestProviderFailureInLiveTranscript(t *testing.T) {
 	}{
 		{"expired token", "provider_error", failure("auth_failed", 401, "token_expired"), "token expired (HTTP 401); refresh with the tool that manages your credentials"},
 		{"other authentication failure", "provider_error", failure("auth_failed", 401, "token_expired"+hostile), "authentication failed (HTTP 401); check your credentials"},
-		{"quota", "provider_limit", failure("usage_limit", 429, hostile), "quota exhausted"},
-		{"throttle", "provider_limit", failure("rate_limited", 429, hostile), "rate limited"},
-		{"billing", "provider_limit", failure("plan_inactive", 402, hostile), "plan inactive"},
+		{"quota", "provider_limit", failure("usage_limit", 429, hostile), "quota exhausted (HTTP 429); check your usage limits"},
+		{"throttle", "provider_limit", failure("rate_limited", 429, hostile), "rate limited (HTTP 429); try again later"},
+		{"billing", "provider_limit", failure("plan_inactive", 402, hostile), "plan inactive (HTTP 402); check billing"},
+		{"context", "context_exhausted", failure("context_length", 400, hostile), "context window (HTTP 400)"},
 		{"network", "provider_error", failure("network", 600, hostile), "network error"},
 		{"unknown kind", "provider_error", failure(hostile, 401, "token_expired"), ""},
 		{"other settle", "cancelled", failure("auth_failed", 401, "token_expired"), ""},
