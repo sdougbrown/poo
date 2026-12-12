@@ -3,7 +3,6 @@ package wire
 import (
 	"sync"
 
-	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -81,29 +80,16 @@ func (b *replayBuffer) add(evt protocol.Event) int {
 	return len(b.events)
 }
 
-// after returns the retained events after a sequence number, the
-// buffer's tail as of the snapshot, and whether the cursor is below the
-// buffer's floor: a reset, which the caller answers with the two
-// methods that rebuild the view.
-//
-// The tail is the snapshot's own: a caller that takes its cursor from a
-// second read would jump past an event the snapshot missed, and the
-// bounded buffer makes such a gap unrecoverable.
-//
-// A cursor at or above the floor never resets, even when the buffer
-// holds nothing above it: the client is current, not behind.
-func (b *replayBuffer) after(after int64) (events []protocol.Event, tail int64, reset bool) {
+// The cursor is the snapshot's tail on success and its floor on reset.
+// A second read could name a different window after eviction.
+func (b *replayBuffer) after(after int64) (events []protocol.Event, cursor int64, reset bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if after < b.floor {
-		return nil, b.tailLocked(), true
+		return nil, b.floor, true
 	}
-	for _, evt := range b.events {
-		if evt.Seq > after {
-			events = append(events, evt)
-		}
-	}
-	return events, b.tailLocked(), false
+	events, cursor = snapshotEventsAfter(b.events, after)
+	return events, cursor, false
 }
 
 // oldest returns the buffer's floor: the sequence number below which no
@@ -115,16 +101,6 @@ func (b *replayBuffer) oldest() int64 {
 	return b.floor
 }
 
-// tailLocked returns the last sequence number the buffer holds, the
-// cursor a client that replayed everything takes. Callers hold the
-// buffer's lock.
-func (b *replayBuffer) tailLocked() int64 {
-	if len(b.events) == 0 {
-		return b.floor
-	}
-	return b.events[len(b.events)-1].Seq
-}
-
 // resetError returns the failure a reset cursor is answered with: the
 // two methods that rebuild the view, named in the message the client
 // reads.
@@ -134,18 +110,11 @@ func resetError(sessionID string, floor int64) *protocol.Error {
 		sessionID, floor+1)
 }
 
-// inspect returns a response page after a cursor: the events, the next
-// cursor, whether events were left out, and whether the cursor fell
-// below the buffer's floor — the reset the caller answers with the two
-// methods that rebuild the view.
+// On reset, next is the floor that refused the cursor.
 func (b *replayBuffer) inspect(after int64, budget int) (events []protocol.Event, next int64, more bool, reset bool) {
 	events, next, reset = b.after(after)
-	if reset {
-		return nil, 0, false, true
+	if !reset {
+		events, next, more = pageEventsAfter(events, next, budget)
 	}
-	out, cut := core.PageHeadWithinByteBudget(events, sizeOfEvent, budget)
-	if cut && len(out) > 0 {
-		next = out[len(out)-1].Seq
-	}
-	return out, next, cut, false
+	return events, next, more, reset
 }

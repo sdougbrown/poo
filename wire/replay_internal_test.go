@@ -64,6 +64,9 @@ func TestReplayBufferByteBudgetEvicts(t *testing.T) {
 	}
 	floor := b.floor
 	b.mu.Unlock()
+	if _, next, _, reset := b.inspect(floor-1, 1); !reset || next != floor {
+		t.Fatalf("inspect below the floor: reset=%t, cursor=%d, want reset at %d", reset, next, floor)
+	}
 
 	if bytes > b.maxBytes {
 		t.Errorf("the buffer holds %d bytes, want it to fit the %d-byte budget", bytes, b.maxBytes)

@@ -943,16 +943,17 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	var events []protocol.Event
 	var next int64
 	var more bool
+	budget := pageBudget(s.bounds.EventPageBytes, s.bounds.QueueBytes)
 	if entry.buffer != nil {
 		// A hub session's log is the bounded buffer: a cursor below its
 		// floor is answered with the reset, never a silent gap.
 		var reset bool
-		events, next, more, reset = entry.buffer.inspect(params.AfterSeq, pageBudget(s.bounds.EventPageBytes, s.bounds.QueueBytes))
+		events, next, more, reset = entry.buffer.inspect(params.AfterSeq, budget)
 		if reset {
-			return nil, resetError(entry.id, entry.buffer.oldest())
+			return nil, resetError(entry.id, next)
 		}
 	} else {
-		events, next, more = entry.eventsAfter(params.AfterSeq, pageBudget(s.bounds.EventPageBytes, s.bounds.QueueBytes))
+		events, next, more = entry.eventsAfter(params.AfterSeq, budget)
 	}
 	result := protocol.InspectResult{
 		Events:  events,
