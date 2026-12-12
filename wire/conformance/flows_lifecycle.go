@@ -1314,7 +1314,7 @@ func (s *suite) sessionList() {
 		if row.SessionID == "" {
 			s.t.Error("a row names no session")
 		}
-		if named && last != "" && row.SessionID >= last {
+		if last != "" && row.SessionID >= last {
 			s.t.Errorf("the rows are not newest first: %q after %q", row.SessionID, last)
 		}
 		seen[row.SessionID] = true
@@ -1334,8 +1334,12 @@ func (s *suite) sessionList() {
 	}
 
 	// The next page continues below the last row, never repeats one, and
-	// holds the older of this flow's sessions.
+	// starts with the older of this flow's sessions: the three are the
+	// newest in the store, so nothing is between them.
 	next := s.listSessions(c, 2, last)
+	if len(next.Sessions) == 0 || next.Sessions[0].SessionID != ours[0] {
+		s.t.Errorf("the second page starts at %+v, want the oldest of this flow's sessions %q", next.Sessions, ours[0])
+	}
 	for _, row := range next.Sessions {
 		if seen[row.SessionID] {
 			s.t.Errorf("the second page repeats %q", row.SessionID)

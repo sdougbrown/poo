@@ -933,15 +933,27 @@ func (f *Server) Settings(ctx context.Context) (map[string]any, error) {
 
 // ListSessions pages the sessions of the process's default store.
 //
-// The rows are the ones `poo sessions list` prints, newest id first: a
-// session id is a ULID, so id order is creation order. Before is the
-// exclusive upper bound, the last id of the page a client read, so paging
-// walks older sessions. Open is whether a process holds the session now.
+// A row carries what a picker needs from what `poo sessions list` prints:
+// the id, name, working directory, mode, creation time, last activity and
+// whether the session is open. The CLI's table adds the profile, run
+// count, settle reason and size, which are not on the wire. Rows are
+// newest id first: a session id is a ULID, so id order is creation order.
+// Before is the exclusive upper bound, the last id of the page a client
+// read, so paging walks older sessions. Open is whether a process holds
+// the session now.
 //
 // The store is the process's own mode and directory, the one a create
 // with no session_dir writes. A directory that does not exist holds no
-// session: the list is empty, and nothing creates it.
+// session: the list is empty, and nothing creates it. The ephemeral mode
+// serves no recorded session, and the list refuses it as the load does.
 func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (protocol.ListResult, error) {
+	if f.runtime.SessionMode == string(session.ModeEphemeral) {
+		return protocol.ListResult{}, &config.Error{
+			Code:    config.CodeUnsupported,
+			Field:   "session.mode",
+			Message: fmt.Sprintf("this process is in the %q mode: it lists no recorded session", f.runtime.SessionMode),
+		}
+	}
 	if params.Limit < 0 {
 		return protocol.ListResult{}, &core.ErrInvalidInput{Message: "poo: the limit must not be negative"}
 	}
@@ -978,13 +990,20 @@ func (f *Server) ListSessions(ctx context.Context, params protocol.ListParams) (
 			result.HasMore = true
 			break
 		}
+		// A session whose records carry no timestamp has no last
+		// activity, and the row says so with the empty string rather than
+		// the zero time.
+		lastActivity := ""
+		if !listing.LastActivity.IsZero() {
+			lastActivity = listing.LastActivity.UTC().Format(time.RFC3339Nano)
+		}
 		result.Sessions = append(result.Sessions, protocol.SessionRow{
 			SessionID:    listing.ID,
 			Name:         listing.Name,
 			WorkingDir:   listing.WorkingDir,
 			Mode:         string(listing.Mode),
 			CreatedAt:    listing.CreatedAt.UTC().Format(time.RFC3339Nano),
-			LastActivity: listing.LastActivity.UTC().Format(time.RFC3339Nano),
+			LastActivity: lastActivity,
 			Open:         listing.Locked,
 		})
 	}

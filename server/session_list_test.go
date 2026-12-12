@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"sort"
 	"testing"
@@ -90,5 +91,20 @@ func TestAListOfAMissingStoreIsEmpty(t *testing.T) {
 	}
 	if len(got.Sessions) != 0 || got.HasMore {
 		t.Errorf("the missing store listed %+v, want an empty page", got)
+	}
+}
+
+// TestAListInTheEphemeralModeIsRefused covers the mode that serves no
+// recorded session: the list says so, as the load does, instead of
+// answering an empty page that looks like an empty store.
+func TestAListInTheEphemeralModeIsRefused(t *testing.T) {
+	settings := servedSettings(t, search.Name, `{"chat": "chat-model"}`)
+	mode := "ephemeral"
+	settings.Session.Mode = &mode
+	srv := newServer(t, settings)
+	_, err := srv.ListSessions(context.Background(), protocol.ListParams{})
+	var coded interface{ ErrorCode() string }
+	if !errors.As(err, &coded) || coded.ErrorCode() != "unsupported" {
+		t.Fatalf("the list in the ephemeral mode failed with %v, want the unsupported refusal", err)
 	}
 }
