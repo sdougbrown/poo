@@ -62,14 +62,21 @@ func IsPersistent(setting string) bool {
 	return strings.EqualFold(strings.TrimSpace(setting), core.ReasoningLevelPersistent)
 }
 
-// SilenceBound returns the progress and idle bound a request's stream needs.
+// SilenceBound returns the progress and idle bound a request body needs.
 //
 // A persistent turn may reason for its whole deadline without sending an
 // event, and the default bounds would end a healthy one. The bound is the
 // deadline plus the default margin, which still catches a stream that never
-// ends. Any other request keeps the defaults, and returns zero.
-func SilenceBound(setting string) time.Duration {
-	if !IsPersistent(setting) {
+// ends. A body that asks for anything else keeps the defaults, and returns
+// zero.
+//
+// The body is read, not the request it came from: a fork sends the snapshot's
+// body, and that is where its reasoning setting lives.
+func SilenceBound(body []byte) time.Duration {
+	var req struct {
+		Reasoning *Reasoning `json:"reasoning"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil || !req.Reasoning.Persistent() {
 		return 0
 	}
 	deadline, err := time.ParseDuration(PersistentDeadline)
@@ -90,6 +97,20 @@ func WithClock(tools []Tool, reasoning *Reasoning) []Tool {
 		return tools
 	}
 	return append(tools, Tool{Type: "clock", Hosted: true})
+}
+
+// WithoutHostedTools returns the tools without the ones the endpoint hosts.
+//
+// A compaction offers none of them: the hosted clock belongs to a persistent
+// turn, and a compaction is not one.
+func WithoutHostedTools(tools []Tool) []Tool {
+	out := make([]Tool, 0, len(tools))
+	for _, tool := range tools {
+		if !tool.Hosted {
+			out = append(out, tool)
+		}
+	}
+	return out
 }
 
 // ShapeTools returns the tools the request offers, in the order it sends

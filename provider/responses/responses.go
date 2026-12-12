@@ -126,7 +126,7 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 	}
 
 	open := func(ctx context.Context) (support.Reader, error) {
-		return t.open(ctx, body, req.SessionID, responses.SilenceBound(t.reasoningSetting(req)))
+		return t.open(ctx, body, req.SessionID)
 	}
 	report := support.Reporter(t.cfg.OnAttempt, req.OnAttempt)
 	reader, attempt, err := support.OpenWithRetry(ctx, t.policy, open, report)
@@ -177,7 +177,7 @@ func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []cor
 		}
 	}
 	open := func(ctx context.Context) (support.Reader, error) {
-		return t.open(ctx, body, prev.SessionID, 0)
+		return t.open(ctx, body, prev.SessionID)
 	}
 	report := support.Reporter(t.cfg.OnAttempt, nil)
 	reader, attempt, err := support.OpenWithRetry(ctx, t.policy, open, report)
@@ -191,14 +191,14 @@ func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []cor
 //
 // Stream and Fork both go through it, so the timeout, the headers and the
 // error classification mean the same thing for both.
-func (t *Transport) open(ctx context.Context, body []byte, session string, bound time.Duration) (*responses.Reader, error) {
+func (t *Transport) open(ctx context.Context, body []byte, session string) (*responses.Reader, error) {
 	return support.OpenStream(ctx, support.OpenOptions[*responses.Reader]{
 		Client:  t.http,
 		Timeout: t.cfg.Timeout,
 		// A persistent turn can stay silent for the whole deadline, so
 		// its bound is the deadline rather than the default.
-		ProgressTimeout: bound,
-		IdleTimeout:     bound,
+		ProgressTimeout: responses.SilenceBound(body),
+		IdleTimeout:     responses.SilenceBound(body),
 		Request: func(ctx context.Context) (*http.Request, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, ResponsesURL(t.cfg.Endpoint), bytes.NewReader(body))
 			if err != nil {

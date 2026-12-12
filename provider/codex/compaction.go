@@ -51,7 +51,7 @@ func (t *Transport) Compact(ctx context.Context, in core.NativeCompaction) (core
 	// response's own items, which the stream interface does not carry.
 	var stream *responses.Reader
 	open := func(ctx context.Context) (support.Reader, error) {
-		reader, err := t.open(ctx, body, session, 0)
+		reader, err := t.open(ctx, body, session)
 		if err != nil {
 			return nil, err
 		}
@@ -98,6 +98,12 @@ func (t *Transport) compactionBody(in core.NativeCompaction) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A compaction is not a persistent turn: it reads the view once, and
+	// the window it installs cannot hold the timing items a persistent
+	// answer carries. The reasoning control and the hosted clock are
+	// dropped from the body.
+	out.Reasoning = nil
+	out.Tools = responses.WithoutHostedTools(out.Tools)
 	out.Input = responses.AppendCompactionTrigger(out.Input)
 	return responses.Encode(out)
 }
