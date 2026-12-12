@@ -30,6 +30,9 @@ const (
 type hintKey struct {
 	entry *session
 	kind  hintKind
+	// conn keeps hints for the same session on different connections
+	// from replacing one another.
+	conn *server
 }
 
 // outItem is one queued message in output.
@@ -111,39 +114,41 @@ func newOutput(maxMessages, maxBytes int) *output {
 	return o
 }
 
-// push queues a reliable message.
+// push queues reliable lines together or not at all. A replay includes
+// its answer: the client must never see a prefix followed by a reset.
 //
 // When the queue is full because hints occupy slots or bytes, push evicts
 // the oldest hints until the reliable line fits or no hints remain. Evicted
 // hints notify their session opening outside the queue lock so the opening's
 // pump re-offers its latest revision after the queue drains.
-func (o *output) push(line []byte) error {
+func (o *output) push(lines ...[]byte) error {
+	bytes := 0
+	for _, line := range lines {
+		bytes += len(line)
+	}
 	var evicted []func()
 	o.mu.Lock()
 	if o.closed {
 		o.mu.Unlock()
 		return errOutputClosed
 	}
-	for (o.count >= o.maxMessages || o.bytes+len(line) > o.maxBytes) && o.hintHead != nil {
+	fits := func() bool { return len(lines) <= o.maxMessages-o.count && bytes <= o.maxBytes-o.bytes }
+	for !fits() && o.hintHead != nil {
 		item := o.hintHead
 		o.unlinkLocked(item)
 		if item.onEvict != nil {
 			evicted = append(evicted, item.onEvict)
 		}
 	}
-	if o.count >= o.maxMessages || o.bytes+len(line) > o.maxBytes {
-		evictHook := o.onHintEvicted
-		o.mu.Unlock()
-		for _, fn := range evicted {
-			fn()
+	var err error
+	if !fits() {
+		err = errOutputOverflow
+	} else {
+		for _, line := range lines {
+			o.appendLocked(&outItem{line: line})
 		}
-		if len(evicted) > 0 && evictHook != nil {
-			evictHook()
-		}
-		return errOutputOverflow
+		o.cond.Signal()
 	}
-	o.appendLocked(&outItem{line: line})
-	o.cond.Signal()
 	evictHook := o.onHintEvicted
 	o.mu.Unlock()
 	for _, fn := range evicted {
@@ -152,7 +157,20 @@ func (o *output) push(line []byte) error {
 	if len(evicted) > 0 && evictHook != nil {
 		evictHook()
 	}
-	return nil
+	return err
+}
+
+// A retired pump or view can finish encoding after the same socket has
+// reattached. Check the attachment and queue the hint before detach can
+// withdraw it.
+func (att *attachment) pushHint(kind hintKind, line []byte, onEvict func()) (bool, <-chan struct{}) {
+	s := att.srv
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.detaching || s.attachments[att.entry.id] != att {
+		return false, nil
+	}
+	return s.out.pushHint(hintKey{entry: att.entry, kind: kind, conn: s}, line, onEvict)
 }
 
 // pushHint queues or replaces in place the one hint line a session opening

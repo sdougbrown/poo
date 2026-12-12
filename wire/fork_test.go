@@ -164,7 +164,7 @@ func TestForkWithoutTheFactory(t *testing.T) {
 	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
 	})
-	h := newHarnessServed(t, &noForkFactory{Factory: factory}, factory, wire.Bounds{}, nil)
+	h := newHarnessServed(t, &noForkFactory{Factory: factory}, factory, wire.Bounds{}, nil, nil, nil)
 	h.initialize()
 
 	_, rerr := h.call(protocol.MethodSessionFork, protocol.ForkParams{SessionID: "any"})

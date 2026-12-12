@@ -142,6 +142,27 @@ func (s *server) viewEnabled() bool {
 	return s.view
 }
 
+// Only a shared opening can outlive connection teardown. A private host
+// can register its session without holding up unrelated requests.
+func (s *server) openSessionView(entry *session, info protocol.SessionInfo) {
+	if !s.viewEnabled() {
+		return
+	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.closing || entry.closed {
+		return
+	}
+	if s.hub != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.detaching || s.sessions[entry.id] != entry {
+			return
+		}
+	}
+	s.host.SessionOpened(entry.id, entry.sess, info)
+}
+
 // isViewMethod reports that a method belongs to the view surface. The
 // table is the one catalog of the surface, so a view method the table
 // names is routed to the host and gated on the negotiation, and one
@@ -266,17 +287,27 @@ func (c viewConn) SendView(sessionID string, update protocol.ViewUpdate) SendRes
 	}
 	s.mu.Lock()
 	entry := s.sessions[sessionID]
+	att := s.attachments[sessionID]
 	s.mu.Unlock()
-	if entry == nil {
+	if entry == nil || att == nil || att.entry != entry {
 		return SendClosed
 	}
 	update.SessionID = sessionID
-	key := hintKey{entry: entry, kind: hintView}
+	// The hint key names the connection too, so the same session's view
+	// lines on two connections are two keys and neither replaces the
+	// other.
+	return s.sendViewLine(att.entry, sessionID, update, hintKey{entry: att.entry, kind: hintView, conn: s}, att)
+}
 
-	entry.view.mu.Lock()
-	defer entry.view.mu.Unlock()
-	if entry.view.queued != nil && s.out.hintQueued(key) {
-		merged, newer := entry.view.queued.Coalesce(update)
+// sendViewLine queues one connection's view update, coalescing onto the
+// line the connection still holds queued for the session.
+func (s *server) sendViewLine(entry *session, sessionID string, update protocol.ViewUpdate, key hintKey, att *attachment) SendResult {
+	lock := &att.view.mu
+	lock.Lock()
+	defer lock.Unlock()
+	queued := att.view.queued
+	if queued != nil && s.out.hintQueued(key) {
+		merged, newer := queued.Coalesce(update)
 		if !newer {
 			// The queued line already carries a newer state.
 			return SendQueued
@@ -289,17 +320,17 @@ func (c viewConn) SendView(sessionID string, update protocol.ViewUpdate) SendRes
 	}
 	// The closing check and the push share the session's lock with
 	// markClosing, so no view line is queued behind the close that
-	// retires the opening's line.
+	// retires the attachment's line.
 	entry.mu.Lock()
 	if entry.closing || entry.closed {
 		entry.mu.Unlock()
 		return SendClosed
 	}
-	queued, drained := s.out.pushHint(key, line, func() { s.viewLost(sessionID) })
+	queuedResult, drained := att.pushHint(hintView, line, func() { s.viewLost(sessionID) })
 	entry.mu.Unlock()
 	switch {
-	case queued:
-		entry.view.queued = &update
+	case queuedResult:
+		att.view.queued = &update
 		return SendQueued
 	case drained != nil:
 		s.viewLost(sessionID)

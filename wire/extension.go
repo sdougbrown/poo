@@ -106,6 +106,9 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	s := n.srv
 	s.mu.Lock()
 	entry := s.sessions[sessionID]
+	if entry == nil && s.hub != nil {
+		entry, _ = s.hub.sessionByID(sessionID)
+	}
 	s.mu.Unlock()
 	if entry == nil {
 		return fmt.Errorf("wire: the extension sent an event for the unknown session %q", sessionID)
@@ -123,10 +126,9 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	}
 	// recordExtension numbers the event with the wire's counter and keeps
 	// it out of the settle state, so an extension cannot forge a run's
-	// outcome. It returns the event as the log holds it: the session's id
-	// and the number the wire assigned.
-	evt = entry.recordExtension(evt)
-	return s.notifyEvent(entry, evt)
+	// outcome.
+	targets, evt := entry.recordExtension(evt)
+	return announceEvent(s, targets, entry, evt)
 }
 
 // extensionMethodsOf returns the methods an extension serves, or nil when
@@ -172,31 +174,11 @@ func validateExtension(ext Extension) error {
 	return nil
 }
 
-// reservedMethod reports that the protocol already answers or sends the
-// method: a request the server dispatches, a view method, or one the server
-// sends on its own.
-//
-// The methods below are the ones outside the dispatch table, whether the
-// server answers or sends them. Keep them in step with their sites:
-//
-//   - event: server.notifyEvent (wire/session.go)
-//   - permission/ask: wireClient.AskWithMessage (wire/ask.go)
-//   - session/live_state_changed: liveStateHint (wire/livestate.go)
-//   - view/update: ViewConn.SendView (wire/view.go)
-//   - poo/initialize: the handshake answer (wire/methods.go)
+// Extensions cannot claim any protocol method, including server asks and
+// notifications that clients cannot call.
 func reservedMethod(method string) bool {
-	if builtinMethod(method) {
-		return true
-	}
-	switch method {
-	case protocol.MethodInitialize,
-		protocol.MethodEvent,
-		protocol.MethodPermissionAsk,
-		protocol.MethodSessionLiveStateChanged,
-		protocol.MethodViewUpdate:
-		return true
-	}
-	return false
+	_, reserved := protocol.Methods[method]
+	return reserved
 }
 
 // forgedEventType reports that the wire reads the event type for a run's

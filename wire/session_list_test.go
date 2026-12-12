@@ -58,7 +58,7 @@ func (f *listingFactory) calls() []protocol.ListParams {
 func TestAListNormalizesThePage(t *testing.T) {
 	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	listing := &listingFactory{testFactory: factory}
-	h := newHarnessServed(t, listing, factory, wire.Bounds{}, nil)
+	h := newHarnessServed(t, listing, factory, wire.Bounds{}, nil, nil, nil)
 	h.initialize()
 
 	cases := []struct{ given, want int }{

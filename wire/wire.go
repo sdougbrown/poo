@@ -97,6 +97,12 @@ type Bounds struct {
 	// LookupSlots is the maximum number of concurrent attachment resolver
 	// calls per connection. Nonpositive values take the default.
 	LookupSlots int
+	// ReplayMessages is how many events a hub session's replay buffer
+	// holds. Zero takes the default.
+	ReplayMessages int
+	// ReplayBytes is how many event bytes a hub session's replay buffer
+	// holds. Zero takes the default.
+	ReplayBytes int
 }
 
 // withDefaults returns the bounds with the defaults filled in.
@@ -128,6 +134,12 @@ func (b Bounds) withDefaults() Bounds {
 	if b.LookupSlots <= 0 {
 		b.LookupSlots = DefaultAttachmentLookups
 	}
+	if b.ReplayMessages <= 0 {
+		b.ReplayMessages = DefaultReplayMessages
+	}
+	if b.ReplayBytes <= 0 {
+		b.ReplayBytes = DefaultReplayBytes
+	}
 	return b
 }
 
@@ -156,6 +168,16 @@ type Options struct {
 	// ResolveAttachments enables blob_id on run/prompt and run/message.
 	// Nil accepts only inline attachments.
 	ResolveAttachments AttachmentResolver
+	// Hub owns the sessions this process serves. When it is nil, the
+	// server owns the sessions itself: they live as long as the
+	// connection does, and the connection's end closes them — the one
+	// connection of `poo serve`. When it is non-nil, the sessions the
+	// connection opens live in the hub: they outlive the connection,
+	// session/attach and session/detach are served, and the handshake
+	// announces the attach capability. A binary that serves several
+	// connections builds one hub with NewHub, passes it in every
+	// Options it serves with, and closes the hub at the process's end.
+	Hub *Hub
 }
 
 // AttachmentResolver reads all references in one input, in order including
@@ -327,14 +349,24 @@ type server struct {
 	// viewDrain names the sessions whose view lines the queue dropped.
 	viewDrain viewDrain
 
+	// hub is the hub the server serves sessions from, nil when the
+	// server owns the sessions itself.
+	hub *Hub
 	// mu guards the fields below it.
 	mu sync.Mutex
-	// sessions are the sessions the server serves, by id.
+	// sessions are the sessions the server serves, by id: its own in a
+	// private-hub server, the hub's and its attachments in a hub server.
 	sessions map[string]*session
+	// attachments are the sessions this connection attached to, by id,
+	// held beside sessions so a detach and a dropped connection end
+	// only the attachment.
+	attachments map[string]*attachment
+	// detaching seals a hub connection before teardown snapshots its attachments.
+	detaching bool
 	// nextOpening assigns each session registration its own opening number.
 	nextOpening int64
 	// pending are the outstanding permission asks, by ask id.
-	pending map[string]chan *protocol.Response
+	pending map[string]askDelivery
 	// initialized reports that the handshake is done.
 	initialized bool
 	// liveState is the negotiated live_state capability, frozen at the first
@@ -366,9 +398,11 @@ func newServer(opts Options) *server {
 		extension:        opts.Extension,
 		extensionMethods: map[string]bool{},
 		sessions:         map[string]*session{},
-		pending:          map[string]chan *protocol.Response{},
+		attachments:      map[string]*attachment{},
+		pending:          map[string]askDelivery{},
 		failed:           make(chan struct{}),
 		writerDone:       make(chan struct{}),
+		hub:              opts.Hub,
 	}
 	for _, method := range extensionMethodsOf(opts.Extension) {
 		s.extensionMethods[method] = true
@@ -378,10 +412,25 @@ func newServer(opts Options) *server {
 	if opts.ResolveAttachments != nil {
 		s.lookupSlots = make(chan struct{}, bounds.LookupSlots)
 	}
+	if s.hub != nil {
+		s.hub.addConn(s)
+	}
 	if opts.View != nil {
 		s.host = opts.View(viewConn{srv: s})
 	}
 	return s
+}
+
+// servesAttachment reports that the connection holds an attachment to the
+// session, whether it opened the session or attached to it.
+func (s *server) servesAttachment(entry *session) bool {
+	return s.attachmentOf(entry) != nil
+}
+
+// attachCapable reports that the server serves session/attach: its hub
+// is shared, so the sessions it opens outlive the connection.
+func (s *server) attachCapable() bool {
+	return s.hub != nil
 }
 
 // halfQueueBudget returns the byte budget a single large response line may
@@ -427,7 +476,9 @@ func (s *server) run() error {
 		s.fail(fmt.Errorf("wire: reading the client: %w", readErr))
 	}
 	// The sessions are closed either way: a client that hung up and a
-	// transport that broke both leave the sessions to be closed.
+	// transport that broke both leave the sessions to be closed. A hub
+	// server ends its attachments instead: the sessions live on in the
+	// hub for the connections still attached to them.
 	source := sourceCancelClose
 	if s.failedNow() {
 		source = sourceTransportFailed
@@ -435,6 +486,9 @@ func (s *server) run() error {
 	s.closeAll(source)
 	if s.host != nil {
 		s.host.CloseAll()
+	}
+	if s.hub != nil {
+		s.hub.removeConn(s)
 	}
 	if s.failedNow() {
 		// The output is not drained: the client is not reading, and
@@ -638,16 +692,31 @@ func (s *server) respond(req protocol.Request, result any, rerr *protocol.Error)
 // the response is in the ordered writer before the session's first
 // notification can be.
 func (s *server) respondResult(req protocol.Request, result any) *protocol.Error {
-	if len(req.ID) == 0 {
-		return nil
+	line, rerr := s.resultLine(req, result)
+	if line != nil {
+		_ = s.sendLine(line)
 	}
-	encoded, err := json.Marshal(s.extendResult(req.Method, result))
+	return rerr
+}
+
+func (s *server) resultLine(req protocol.Request, result any) ([]byte, *protocol.Error) {
+	if len(req.ID) == 0 {
+		return nil, nil
+	}
+	return encodeResultLine(req.ID, s.extendResult(req.Method, result))
+}
+
+// Include the JSON-RPC envelope and newline in the queue cost.
+func encodeResultLine(id json.RawMessage, result any) ([]byte, *protocol.Error) {
+	encoded, err := json.Marshal(result)
+	if err == nil {
+		encoded, err = json.Marshal(protocol.Response{JSONRPC: "2.0", ID: id, Result: encoded})
+	}
 	if err != nil {
-		return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the result could not be encoded: %v", err)
 	}
-	_ = s.send(protocol.Response{JSONRPC: "2.0", ID: req.ID, Result: encoded})
-	return nil
+	return append(encoded, '\n'), nil
 }
 
 // respondError writes a failure to a request.
@@ -720,17 +789,12 @@ func (s *server) deliverResponse(id json.RawMessage, result json.RawMessage, rer
 	}
 	key := idKey(id)
 	s.mu.Lock()
-	ch, ok := s.pending[key]
-	if ok {
-		delete(s.pending, key)
+	defer s.mu.Unlock()
+	if delivery, ok := s.pending[key]; ok {
+		delivery.ask.first.Do(func() {
+			delivery.ask.winner <- &serverAnswer{att: delivery.att, resp: &protocol.Response{ID: id, Result: result, Error: rerr}}
+		})
 	}
-	s.mu.Unlock()
-	if !ok {
-		// The answer is for an ask that is gone: the client was too
-		// slow, and the ask has already been deferred.
-		return
-	}
-	ch <- &protocol.Response{ID: id, Result: result, Error: rerr}
 }
 
 // isInitialized reports that the handshake is done.
@@ -755,6 +819,7 @@ func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 	caps.AttachmentRefs = s.opts.ResolveAttachments != nil
 	caps.LiveState = s.liveStateEnabled()
 	caps.Fork = s.canFork()
+	caps.Attach = s.attachCapable()
 	caps.View = nil
 	if s.viewEnabled() {
 		caps.View = &protocol.ViewServerCapability{Version: protocol.ViewVersion}
@@ -781,6 +846,11 @@ func (s *server) serves(method string) bool {
 		return s.liveStateEnabled()
 	case method == protocol.MethodSessionFork:
 		return s.canFork()
+	case method == protocol.MethodSessionAttach || method == protocol.MethodSessionDetach:
+		// The attach surface exists only where sessions outlive the
+		// connection: a private-hub server answers it with
+		// method_not_found, the way a build without a view host does.
+		return s.attachCapable()
 	}
 	return s.knownMethod(method)
 }

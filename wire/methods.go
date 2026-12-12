@@ -41,6 +41,10 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionFocus(req.Params)
 	case protocol.MethodSessionClose:
 		return s.sessionClose(req.Params)
+	case protocol.MethodSessionAttach:
+		return s.sessionAttach(req)
+	case protocol.MethodSessionDetach:
+		return s.sessionDetach(req.Params)
 	case protocol.MethodSessionHistory:
 		return s.sessionHistory(req.Params)
 	case protocol.MethodSessionToolInput:
@@ -139,19 +143,28 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 	// The session is registered before its response is queued: requests
 	// are dispatched concurrently, so a client that names the session the
 	// moment it reads the response must find it.
-	s.register(entry)
-	info := s.sessionInfoOf(entry)
-	// The host hears of the session before the client does, so a view/open
-	// sent the moment the client reads the answer finds it.
-	if s.viewEnabled() {
-		s.host.SessionOpened(entry.id, entry.sess, info)
+	if !s.register(entry) {
+		// The factory finished after teardown sealed admission.
+		_ = entry.hubClose(s.hub.sourceOfClose())
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+			"the hub or connection has closed")
 	}
-	if rerr := s.respondResult(req, info); rerr != nil {
-		// The session stays registered, so closing the server still
-		// closes it and releases its store.
+	info := s.sessionInfoOf(entry)
+	line, rerr := s.resultLine(req, info)
+	if rerr != nil {
+		// The hub already published the opening. Other clients still
+		// need its events even though the opener got no session ID.
+		if s.hub != nil {
+			s.hub.detachSession(s, entry)
+			obs.attach(entry)
+		}
 		return nil, rerr
 	}
-	s.startLivePump(entry)
+	s.openSessionView(entry, info)
+	if line != nil {
+		_ = s.sendLine(line)
+	}
+	s.bootHubSession(entry)
 	obs.attach(entry)
 	return responseQueued{}, nil
 }
@@ -175,8 +188,15 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataUnsupportedMode,
 			"this process does not serve the %q mode", params.Mode)
 	}
+	// A closed hub serves no more sessions: the process is ending, and a
+	// session built now would never be released.
+	if s.hub != nil && s.hub.isClosed() {
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+			"the hub has closed: the process is ending")
+	}
 	obs := &observer{srv: s}
-	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
+	client, slot := s.factoryClient()
+	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -184,7 +204,8 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the factory built no session")
 	}
-	entry := newSession(sess, info)
+	entry := s.newEntry(sess, info)
+	slot.store(entry)
 	out, rerr := s.answerNewSession(req, entry, obs)
 	return out, rerr
 }
@@ -202,12 +223,28 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 	if params.SessionID == "" {
 		return nil, invalidParams("the session id is required")
 	}
+	// A load of a session the hub already holds is an attach: the
+	// session is built once per opening, its store lease is held by the
+	// opening, and a second build could not take it. The load's contract
+	// — the recovered tail, the warnings, the history boundary —
+	// describes the opening the client is attaching to, so the
+	// answer the attach returns carries the fields the load would.
+	if s.hub != nil {
+		if s.hub.isClosed() {
+			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+				"the hub has closed: the process is ending")
+		}
+		if entry, ok := s.hub.sessionByID(params.SessionID); ok {
+			return s.joinSession(req, entry, 0)
+		}
+	}
 	obs := &observer{srv: s}
-	sess, info, err := s.factory.Load(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
+	client, slot := s.factoryClient()
+	sess, info, err := s.factory.Load(context.Background(), params, FactoryEnv{Observer: obs, Client: client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
-	return s.answerOpened(req, sess, info, obs, "loaded")
+	return s.answerOpened(req, sess, info, obs, "loaded", slot)
 }
 
 // sessionFork copies a session up to a cut into a new session.
@@ -231,11 +268,12 @@ func (s *server) sessionFork(req protocol.Request) (any, *protocol.Error) {
 			"there is no method %q", protocol.MethodSessionFork)
 	}
 	obs := &observer{srv: s}
-	sess, info, err := forker.Fork(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
+	client, slot := s.factoryClient()
+	sess, info, err := forker.Fork(context.Background(), params, FactoryEnv{Observer: obs, Client: client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
-	return s.answerOpened(req, sess, info, obs, "forked")
+	return s.answerOpened(req, sess, info, obs, "forked", slot)
 }
 
 // answerOpened queues the answer of a session the factory opened.
@@ -243,12 +281,27 @@ func (s *server) sessionFork(req protocol.Request) (any, *protocol.Error) {
 // The load and the fork share it: both open a recorded session and serve it
 // the same way. what names the call in the failure of a factory that opened
 // nothing.
-func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *Info, obs *observer, what string) (any, *protocol.Error) {
+func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *Info, obs *observer, what string, slot *sessionSlot) (any, *protocol.Error) {
 	if sess == nil || info == nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the factory %s no session", what)
 	}
-	return s.answerNewSession(req, newSession(sess, info), obs)
+	entry := s.newEntry(sess, info)
+	slot.store(entry)
+	return s.answerNewSession(req, entry, obs)
+}
+
+// newEntry returns the wire's entry for a session the factory built: a
+// hub session with a replay buffer and an ask fanout, a private
+// opening's plain entry otherwise.
+func (s *server) newEntry(sess *core.Session, info *Info) *session {
+	if s.hub == nil {
+		return newSession(sess, info)
+	}
+	return newHubSession(sess, info, s.hub, replayBudget{
+		Messages: s.bounds.ReplayMessages,
+		Bytes:    s.bounds.ReplayBytes,
+	}, s.bounds.SettleWait)
 }
 
 // sessionInfoOf returns what the client learns about a session.
@@ -495,6 +548,86 @@ func (s *server) sessionClose(raw json.RawMessage) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataStoreError,
 			"the close failed: %v", err)
 	}
+	return map[string]any{}, nil
+}
+
+// sessionAttach attaches the calling connection to a session the hub
+// serves, replaying the opening's retained events after the cursor the
+// client names.
+//
+// The replay goes out as event notifications, in sequence order, before
+// the response: a client reads the attach's answer after the events it
+// replayed, the way a create's answer follows none. The opening is the
+// one the session's create or load registered: an attach reuses it, so
+// the hints and snapshots a client holds from an earlier attachment stay
+// current, and a live_state client keeps its revision tracking.
+//
+// An ask the session is waiting on follows the replay, as the ask's own
+// request: a client that attaches while an ask is pending receives it.
+func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
+	var params protocol.AttachParams
+	if err := protocol.DecodeParams(req.Params, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	if params.SessionID == "" {
+		return nil, invalidParams("the session id is required")
+	}
+	entry, ok := s.hub.sessionByID(params.SessionID)
+	if !ok {
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+			"there is no session %q", params.SessionID)
+	}
+	return s.joinSession(req, entry, params.AfterSeq)
+}
+
+// Both attach and a load of a live opening replay before the response,
+// then offer pending asks and live-state hints.
+func (s *server) joinSession(req protocol.Request, entry *session, after int64) (any, *protocol.Error) {
+	if rerr := entry.attachAndReplay(s, req, after); rerr != nil {
+		return nil, rerr
+	}
+	s.bootHubSession(entry)
+	return responseQueued{}, nil
+}
+
+// bootHubSession starts the opening's live pump and delivers the asks
+// the opening still holds — the boot a newly attached connection gets,
+// after the response names the session. Every path that joins a hub
+// session boots it here, so the ordering of the response, the pump,
+// and the pending asks is one helper's to keep.
+func (s *server) bootHubSession(entry *session) {
+	s.startLivePump(entry)
+	if entry.ask != nil {
+		entry.ask.deliverPending(s, entry)
+	}
+}
+
+// sessionDetach ends the calling connection's attachment to a session.
+//
+// The session keeps running: only the registration this connection holds
+// ends, and the client that wants the session gone calls session/close.
+// A detach of a session the connection is not attached to is answered
+// not_attached, so a client learns its own bookkeeping is wrong.
+func (s *server) sessionDetach(raw json.RawMessage) (any, *protocol.Error) {
+	var params protocol.DetachParams
+	if err := protocol.DecodeParams(raw, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	if params.SessionID == "" {
+		return nil, invalidParams("the session id is required")
+	}
+	s.mu.Lock()
+	entry, ok := s.sessions[params.SessionID]
+	s.mu.Unlock()
+	if !ok || !s.servesAttachment(entry) {
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataNotAttached,
+			"the connection holds no attachment to the session %q", params.SessionID)
+	}
+	s.retireLivePump(entry)
+	if s.viewEnabled() {
+		s.host.SessionClosed(params.SessionID)
+	}
+	s.hub.detachSession(s, entry)
 	return map[string]any{}, nil
 }
 
@@ -807,7 +940,21 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
-	events, next, more := entry.eventsAfter(params.AfterSeq, pageBudget(s.bounds.EventPageBytes, s.bounds.QueueBytes))
+	var events []protocol.Event
+	var next int64
+	var more bool
+	budget := pageBudget(s.bounds.EventPageBytes, s.bounds.QueueBytes)
+	if entry.buffer != nil {
+		// A hub session's log is the bounded buffer: a cursor below its
+		// floor is answered with the reset, never a silent gap.
+		var reset bool
+		events, next, more, reset = entry.buffer.inspect(params.AfterSeq, budget)
+		if reset {
+			return nil, resetError(entry.id, next)
+		}
+	} else {
+		events, next, more = entry.eventsAfter(params.AfterSeq, budget)
+	}
 	result := protocol.InspectResult{
 		Events:  events,
 		NextSeq: next,
