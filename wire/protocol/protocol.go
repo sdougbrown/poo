@@ -46,6 +46,8 @@ const (
 	MethodSessionClose = "session/close"
 	// MethodSessionHistory pages a session's history.
 	MethodSessionHistory = "session/history"
+	// MethodSessionToolInput returns one recorded tool call's full arguments.
+	MethodSessionToolInput = "session/tool_input"
 	// MethodSessionLiveState returns a session's live state snapshot.
 	MethodSessionLiveState = "session/live_state"
 	// MethodSessionLiveStateChanged is the server's invalidation hint
@@ -175,6 +177,8 @@ const (
 	DataCallNotBackgroundable = "call_not_backgroundable"
 	// DataRunNotFound means the session has no such run.
 	DataRunNotFound = "run_not_found"
+	// DataToolCallNotFound means the run has no call with that handle.
+	DataToolCallNotFound = "tool_call_not_found"
 	// DataUnknownModel means the settings do not name that model.
 	DataUnknownModel = "unknown_model"
 	// DataUnknownProfile means the binary does not offer that profile.

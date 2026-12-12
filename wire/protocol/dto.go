@@ -578,6 +578,18 @@ type AttachmentMeta struct {
 	Hash string `json:"hash"`
 }
 
+// ToolInputParams are the params of session/tool_input.
+type ToolInputParams struct {
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+	Handle    string `json:"handle"`
+}
+
+// ToolInputResult holds the full recorded arguments, without a preview cap.
+type ToolInputResult struct {
+	Arguments string `json:"arguments"`
+}
+
 // HistoryItem is one entry in a session's history.
 //
 // The item is a projection: it says what happened and where, and it
@@ -614,8 +626,7 @@ type HistoryItem struct {
 	Summary string `json:"summary,omitempty"`
 	// Parent is the handle of the call that made this nested call.
 	Parent string `json:"parent,omitempty"`
-	// ElidedChars is how many characters a nested call's result text
-	// left out.
+	// ElidedChars counts characters omitted from arguments or nested results.
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome string `json:"outcome,omitempty"`

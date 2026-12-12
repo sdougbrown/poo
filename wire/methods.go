@@ -41,6 +41,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionClose(req.Params)
 	case protocol.MethodSessionHistory:
 		return s.sessionHistory(req.Params)
+	case protocol.MethodSessionToolInput:
+		return s.sessionToolInput(req)
 	case protocol.MethodSessionLiveState:
 		return s.sessionLiveState(req)
 	case protocol.MethodModelsList:

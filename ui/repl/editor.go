@@ -147,11 +147,22 @@ func newEditor(m *machine) *editorInput {
 		}
 	}
 
+	scrollInspection := func(direction int) func() {
+		return func() {
+			select {
+			case m.inspectScroll <- direction:
+			default:
+			}
+		}
+	}
+
 	sh.Keymap.Register(map[string]func(){
-		"vi-movement-mode": escape,
-		"poo-newline":      newline,
-		"poo-cycle":        cycle,
-		"poo-inspect-tool": inspect,
+		"vi-movement-mode":    escape,
+		"poo-newline":         newline,
+		"poo-cycle":           cycle,
+		"poo-inspect-tool":    inspect,
+		"poo-inspection-up":   scrollInspection(-1),
+		"poo-inspection-down": scrollInspection(1),
 	})
 
 	// Escape: an exact bind is what makes the keymap engine dispatch
@@ -162,6 +173,8 @@ func newEditor(m *machine) *editorInput {
 		sh.Config.Bind(keymapName, inputrc.Unescape(`\e`), "vi-movement-mode", false)
 		sh.Config.Bind(keymapName, inputrc.Unescape(`\e[Z`), "poo-cycle", false)
 		sh.Config.Bind(keymapName, inputrc.Unescape(`\C-o`), "poo-inspect-tool", false)
+		sh.Config.Bind(keymapName, inputrc.Unescape(`\e[5~`), "poo-inspection-up", false)
+		sh.Config.Bind(keymapName, inputrc.Unescape(`\e[6~`), "poo-inspection-down", false)
 	}
 
 	// Ctrl-J: a line break wherever Enter used to share the binding.

@@ -416,10 +416,27 @@ func isRGB(text string) bool {
 	return true
 }
 
-// Theme maps token names to their colors.
+// Theme holds colors and static tool presentation declarations.
 type Theme struct {
 	// Tokens are the theme's tokens, by name.
 	Tokens map[string]ThemeToken `json:"tokens"`
+	// ToolDisplays override tool presentation by exact tool name.
+	ToolDisplays map[string]ToolDisplay `json:"tool_displays,omitempty"`
+}
+
+// ToolDisplay declares how a client presents a tool's input fields.
+// It contains no tool arguments or executable plugin code.
+type ToolDisplay struct {
+	Fields []ToolField `json:"fields"`
+	Marker string      `json:"marker,omitempty"`
+}
+
+// ToolField names an input field and its presentation role:
+// summary, label, code or prompt.
+type ToolField struct {
+	Name  string `json:"name"`
+	Label string `json:"label,omitempty"`
+	Role  string `json:"role"`
 }
 
 // ThemeToken is one theme color in both forms a terminal can take: a client

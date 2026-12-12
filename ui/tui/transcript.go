@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -101,7 +102,8 @@ type transcript struct {
 	// click to toggle.
 	toolHeads map[int]*toolview.Call
 	// md renders the replies' markdown.
-	md markdownRenderer
+	md       markdownRenderer
+	displays map[string]protocol.ToolDisplay
 }
 
 // user adds a line the person sent.
@@ -216,12 +218,17 @@ func (t *transcript) lastReply() (string, bool) {
 	return sanitize.Text(text.String()), true
 }
 
-// setTheme paints the replies in a theme's colors, and reports whether that
-// changed them. A theme that changes them lays every block out again.
+// setTheme updates transcript colors and tool displays, invalidating cached
+// rows when either changes.
 func (t *transcript) setTheme(theme protocol.Theme) bool {
-	if !t.md.setTheme(theme) {
+	colors := t.md.setTheme(theme)
+	displays := !maps.EqualFunc(t.displays, theme.ToolDisplays, func(a, b protocol.ToolDisplay) bool {
+		return a.Marker == b.Marker && slices.Equal(a.Fields, b.Fields)
+	})
+	if !colors && !displays {
 		return false
 	}
+	t.displays = theme.ToolDisplays
 	for i := range t.blocks {
 		t.blocks[i].laid = layout{}
 	}
@@ -370,15 +377,26 @@ func (t *transcript) blockRows(block *block, width int) []string {
 		rows = t.reply(block, width)
 	case blockTool:
 		block.laid.heads = make(map[int]*toolview.Call)
-		style := t.blockStyle(blockTool)
+		style := toolview.Style{
+			Displays: t.displays,
+			Token: func(name, text string) string {
+				return tokenStyle(t.md.tokens, name).Render(text)
+			},
+			Code: func(source, language string) string {
+				if rows, ok := t.md.lines(toolview.CodeBlock(source, language), max(1, width-2)); ok {
+					return strings.Join(rows, "\n")
+				}
+				return tokenStyle(t.md.tokens, "tool_code").Render(source)
+			},
+		}
 		block.laid.logical, block.laid.continues = nil, nil
-		for i, row := range block.call.Rows(width, "⏺ ") {
+		for i, row := range block.call.Rows(width, "⏺ ", style) {
 			if row.Head != nil {
 				block.laid.heads[i] = row.Head
 			}
 			block.laid.logical = append(block.laid.logical, row.Logical)
 			block.laid.continues = append(block.laid.continues, row.Continues)
-			rows = append(rows, style.Render(row.Text))
+			rows = append(rows, row.Text)
 		}
 	default:
 		style, hang := t.blockStyle(block.kind), blockHang(block.kind)
@@ -529,8 +547,6 @@ func (t *transcript) blockStyle(kind blockKind) lipgloss.Style {
 	switch kind {
 	case blockUser, blockSteer:
 		return tokenStyle(t.md.tokens, "accent")
-	case blockTool:
-		return lipgloss.NewStyle().Faint(true)
 	case blockNotice:
 		return tokenStyle(t.md.tokens, "muted")
 	}

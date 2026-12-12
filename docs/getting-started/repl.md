@@ -36,7 +36,8 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 | `Esc` | Stop the active turn/run if working; switch to vi command mode (`vi-command`) when idle. |
 | `Ctrl-C` | Cancel the active run if working; clear the current draft if non-empty; exit the REPL (exit code `130`) when the prompt is empty. |
 | `Shift+Tab` | Cycle the chat model's reasoning level (same as `/thinking`). |
-| `Ctrl-O` | Show or hide the latest tool call's output in a strip above the prompt. |
+| `Ctrl-O` | Show or hide the latest tool call's inputs and result above the prompt. |
+| `PgUp` / `PgDn` | Page through the inspected call without changing the draft. |
 | `Ctrl-A` | Jump to the beginning of the line. |
 | `Ctrl-E` | Jump to the end of the line. |
 | `Ctrl-B` | Move cursor back one character. |
@@ -54,7 +55,9 @@ At a terminal, a steer waits on a pending line above the prompt until the sessio
 
 ### Tool calls
 
-At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own. `Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows a script's source, the pretty-printed output, and one line per nested call. Press `Ctrl-O` again to close it. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
+At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own.
+
+`Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows labelled inputs, the result, and one line per nested call. For example, inspect a delegation to read the agent's prompt or a script to read its source. When the preview cuts off, the REPL requests the full input. If the request fails, reopen the strip to retry. Use `PgUp` and `PgDn` to read a long input. Press `Ctrl-O` again to close the strip. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
 
 ## Slash Commands
 

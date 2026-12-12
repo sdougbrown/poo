@@ -2,6 +2,7 @@ package repl
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -21,9 +22,11 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 	}
 	if r.layout == nil || item.Handle == "" {
 		if item.Type == "tool_call" {
-			r.toolCall(item.Tool, item.Summary)
+			for _, row := range call.Details(r.toolWidth(), "⚙ ", r.toolStyle()) {
+				r.write(row.Text + "\n")
+			}
 			if live {
-				r.armSpinner(item.Tool, item.Summary)
+				r.armToolSpinner(call)
 			}
 		} else {
 			r.toolResult(item.Tool, item.Outcome, item.Text, item.ElidedChars)
@@ -41,7 +44,7 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 		r.finish()
 		r.openTools = append(r.openTools, call)
 		if live {
-			r.armSpinner(item.Tool, item.Summary)
+			r.armToolSpinner(call)
 		}
 	} else {
 		r.openTools = slices.DeleteFunc(r.openTools, func(open *toolview.Call) bool { return open == call })
@@ -51,11 +54,7 @@ func (r *renderer) toolItem(item protocol.HistoryItem, live bool) {
 }
 
 func (r *renderer) writeToolHead(call *toolview.Call) {
-	width := r.contentWidth()
-	if width <= 0 {
-		width = r.wrap
-	}
-	r.write(ansiCyan + call.Head(width, "⚙ ") + ansiReset + "\n")
+	r.write(call.Head(r.toolWidth(), "⚙ ", r.toolStyle()) + "\n")
 }
 
 // finishTools draws the heads of the calls whose results never landed,
@@ -93,8 +92,74 @@ func (r *renderer) paintInspection() {
 		return
 	}
 	var lines []string
-	for _, row := range r.inspected.Details(r.contentWidth(), "⚙ ") {
-		lines = append(lines, ansiDim+row.Text+ansiReset)
+	for _, row := range r.inspected.Details(r.toolWidth(), "⚙ ", r.toolStyle()) {
+		lines = append(lines, row.Text)
 	}
 	r.layout.setInspection(lines)
+}
+
+func (r *renderer) toolWidth() int {
+	if width := r.contentWidth(); width > 0 {
+		return width
+	}
+	return max(1, r.wrap)
+}
+
+func (r *renderer) toolStyle() toolview.Style {
+	return toolview.Style{
+		Token: func(name, text string) string {
+			color := ansiDim
+			switch name {
+			case "tool_name":
+				color = ansiCyan
+			case "tool_label":
+				color = ansiBold
+			case "tool_success", "tool_added":
+				color = ansiGreen
+			case "tool_error", "tool_removed":
+				color = ansiRed
+			case "tool_prompt":
+				color = ansiYellow
+			}
+			return color + text + ansiReset
+		},
+		Code: func(source, language string) string {
+			if r.tr == nil {
+				return ansiDim + source + ansiReset
+			}
+			return strings.TrimRight(r.markdown(toolview.CodeBlock(source, language)), "\n")
+		},
+	}
+}
+
+type toolInputResult struct {
+	call      *toolview.Call
+	arguments string
+	err       error
+}
+
+func (m *machine) loadToolInput(call *toolview.Call, stop <-chan struct{}) {
+	if call == nil {
+		return
+	}
+	params, ok := call.BeginInput(m.sessionID)
+	if !ok {
+		return
+	}
+	m.r.paintInspection()
+	go func() {
+		var result protocol.ToolInputResult
+		err := m.conn.Call(protocol.MethodSessionToolInput, params, &result)
+		select {
+		case m.toolInputs <- toolInputResult{call: call, arguments: result.Arguments, err: err}:
+		case <-stop:
+		}
+	}()
+}
+
+func (r *renderer) armToolSpinner(call *toolview.Call) {
+	r.armSpinner(call.Tool, call.Summary)
+	if r.block.spinner != nil {
+		r.block.spinner.call = call
+	}
 }

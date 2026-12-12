@@ -33,6 +33,7 @@ A plugin file declares its identity and what it contributes:
 | `slash(name, command, arg, fixed, before, help)` | Declares a slash command that runs a registered CLI command. |
 | `rename(name)` | Names the session. It runs in an intent or timer handler, never in a render. |
 | `theme(**tokens)` | Sets theme tokens by name. |
+| `tool_display(name, fields, marker)` | Declares how clients present a tool's input fields, without exposing arguments to the plugin. |
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
 
@@ -78,6 +79,38 @@ def auto(self, ui):
 
 every("2s", auto)
 ```
+
+## Tool displays
+
+`tool_display` customizes tool cards in the TUI, not REPL output. It declares presentation at load time, after `plugin(...)`, naming a tool exactly:
+
+```python
+plugin(name = "tool_cards")
+tool_display("avenor_spawn",
+    fields = [
+        {"name": "agent", "role": "summary"},
+        {"name": "model", "label": "Model", "role": "label"},
+        {"name": "prompt", "label": "Brief", "role": "prompt"},
+    ],
+    marker = "→ ")
+```
+
+`fields` is an ordered list of dictionaries. Each requires a nonempty `name` and a `role`; `label` is optional. The roles are:
+
+| Role | Presentation |
+|---|---|
+| `summary` | Compact text in the tool header. |
+| `label` | A labeled value in expanded details. |
+| `code` | Source code in expanded details. |
+| `prompt` | Multiline prompt text in expanded details. |
+
+`marker` is optional. Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
+
+Field names must be unique within a declaration. Unknown roles, unknown dictionary keys, and non-string values fail the plugin's load.
+
+The last declaration for a tool wins, in file-name order. A failed file contributes nothing. Undeclared tools keep the client's built-in presentation.
+
+The host sends declarations through `theme.tool_displays` in the view protocol. Clients interpret them locally; plugins receive no tool arguments, source code, prompts, or results. A render, timer, or intent handler cannot call `tool_display`.
 
 ## Slots
 

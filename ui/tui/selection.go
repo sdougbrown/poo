@@ -59,8 +59,7 @@ func (m *model) selectEnd(msg tea.MouseReleaseMsg) tea.Cmd {
 	}
 	if !s.dragged {
 		m.selection = nil
-		m.toggleTool(s.tool)
-		return nil
+		return m.toggleTool(s.tool)
 	}
 	m.selectMove(msg.X, msg.Y)
 	m.selection = nil

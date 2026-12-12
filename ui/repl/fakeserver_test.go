@@ -43,7 +43,10 @@ type fakeServer struct {
 	// handshake is the params the client's poo/initialize carried.
 	handshake protocol.InitializeParams
 	// history is what session/history pages, oldest first.
-	history []protocol.HistoryItem
+	history           []protocol.HistoryItem
+	toolInput         string
+	toolInputRequests []protocol.ToolInputParams
+	refuseToolInput   bool
 	// historyPageSize is the page size session/history answers with,
 	// ignoring the limit the request named: the server does not honor
 	// the request. Zero honors it.
@@ -254,6 +257,18 @@ func (s *fakeServer) line(line []byte) {
 		}
 		s.mu.Unlock()
 		s.reply(req.ID, response)
+	case protocol.MethodSessionToolInput:
+		var params protocol.ToolInputParams
+		json.Unmarshal(req.Params, &params)
+		s.mu.Lock()
+		s.toolInputRequests = append(s.toolInputRequests, params)
+		refuse, arguments := s.refuseToolInput, s.toolInput
+		s.mu.Unlock()
+		if refuse {
+			s.fail(req.ID, "unavailable", "input unavailable")
+		} else {
+			s.reply(req.ID, protocol.ToolInputResult{Arguments: arguments})
+		}
 	case protocol.MethodSessionHistory:
 		if s.refuseHistory {
 			s.fail(req.ID, "no_history", "the session's history is not readable")

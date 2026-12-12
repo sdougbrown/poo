@@ -27,11 +27,11 @@ The transcript streams assistant text as it arrives. A resumed session loads its
 
 When a provider request fails, the live transcript adds a short explanation and HTTP status to the settle reason when available. For example, `token expired (HTTP 401)` means you should refresh with the tool that manages your [credentials](/configuration/providers-and-auth). For a read-only Codex CLI or OpenCode store, use that tool instead of `poo auth refresh`.
 
-A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expanded output shows JSON fields on separate lines and preserves plain text. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
+A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expand a call to read its inputs and result. For example, a delegation shows the prompt sent to the agent. If the preview cuts off, the TUI requests the full input from the session. If that fails, the preview stays visible. Close and reopen the call to retry. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
-Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines and tool output stay plain text. The transcript wraps to the terminal's width, and a resize wraps every block again.
+Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines stay plain text. [UI plugins](/capabilities/ui-plugins) can label tool fields and style calls without reading the inputs or results. The transcript wraps to the terminal's width, and a resize wraps every block again.
 
 ## Keys
 
