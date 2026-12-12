@@ -266,11 +266,12 @@ func (s *server) sessionFork(req protocol.Request) (any, *protocol.Error) {
 			"there is no method %q", protocol.MethodSessionFork)
 	}
 	obs := &observer{srv: s}
-	sess, info, err := forker.Fork(context.Background(), params, FactoryEnv{Observer: obs, Client: s.client, LiveState: s.liveStateEnabled()})
+	client, slot := s.factoryClient()
+	sess, info, err := forker.Fork(context.Background(), params, FactoryEnv{Observer: obs, Client: client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
-	return s.answerOpened(req, sess, info, obs, "forked", nil)
+	return s.answerOpened(req, sess, info, obs, "forked", slot)
 }
 
 // answerOpened queues the answer of a session the factory opened.
@@ -296,8 +297,11 @@ func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *In
 // missed calls session/attach with its cursor instead.
 func (s *server) loadAttach(req protocol.Request, entry *session, params protocol.LoadParams) (any, *protocol.Error) {
 	// The whole opening's replay, registered atomically with the
-	// attachment the way an attach is.
-	if _, rerr := entry.attachAndReplay(s, 0); rerr != nil {
+	// attachment the way an attach is. The cursor is the buffer's floor:
+	// a cursor of zero would be a reset once the buffer has evicted its
+	// head, and the load has no reset path — the replay starts at the
+	// retained tail, and the load's answer still carries the boundary.
+	if _, rerr := entry.attachAndReplay(s, entry.buffer.oldest()); rerr != nil {
 		return nil, rerr
 	}
 	info := s.sessionInfoOf(entry)

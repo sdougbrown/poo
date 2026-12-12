@@ -189,17 +189,23 @@ func TestAReattachReceivesTheMissedEvents(t *testing.T) {
 	h1.awaitSettled(runID)
 	h3.awaitSettled(runID)
 
-	// The reattach read only the events after its cursor, in order:
-	// the replay holds nothing the cursor already covered, and the
-	// live events follow it.
+	// The reattach read only the events after its cursor, in order, and
+	// every one of them: the sequences it holds are exactly the first
+	// connection's above the cursor, so an off-by-one at the replay's
+	// boundary cannot pass as a gap.
 	missed := h3.eventsInOrder(sessionID)
 	if len(missed) == 0 {
 		t.Fatal("the reattach received no events")
 	}
-	for _, seq := range missed {
-		if seq <= start1.Seq {
-			t.Errorf("the reattach replayed event %d, want only events after %d", seq, start1.Seq)
+	live := h1.eventsInOrder(sessionID)
+	above := make([]string, 0, len(live))
+	for _, seq := range live {
+		if seq > start1.Seq {
+			above = append(above, strconv.FormatInt(seq, 10))
 		}
+	}
+	if strings.Join(intsOf(missed), ",") != strings.Join(above, ",") {
+		t.Errorf("the reattach read %v, want exactly %v", missed, above)
 	}
 	for i := 1; i < len(missed); i++ {
 		if missed[i] <= missed[i-1] {
@@ -285,8 +291,13 @@ func TestTheFirstAnswerWinsAcrossAttachments(t *testing.T) {
 		t.Errorf("the resolution says %q, want allow", resolution.Decision)
 	}
 
-	// The run carries on and settles, on both connections.
-	h1.event("tool.result")
+	// The run carries on and settles, on both connections: the winning
+	// allow is the decision the run applied, so the tool ran and its
+	// result says so.
+	result := h1.event("tool.result")
+	if result.Fields["outcome"] != "ok" {
+		t.Errorf("the tool's outcome = %v, want ok", result.Fields["outcome"])
+	}
 	h1.event("run.settled")
 	h2.event("run.settled")
 }
@@ -712,6 +723,56 @@ func TestAnAttachOfAClosingSessionIsRefused(t *testing.T) {
 	if err := <-closeDone; err != nil {
 		t.Fatalf("the close failed: %v", err)
 	}
+}
+
+// A forked session's asks reach every attachment: the fork is served
+// like a loaded session, and the fanout the create and the load build
+// is the one the fork builds too.
+func TestAForkedSessionsAskReachesItsAttachments(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		)
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	// The source settles one turn, so the fork's cut has a turn to fall
+	// on.
+	sessionID := createSession(t, h1)
+	startRun(t, h1, sessionID)
+	ask := theAsk(t, h1)
+	h1.answerWith(ask2Request(ask), map[string]any{"decision": "allow"})
+	h1.event("tool.result")
+	h1.event("run.settled")
+
+	raw, rerr := h1.call(protocol.MethodSessionFork, protocol.ForkParams{SessionID: sessionID})
+	if rerr != nil {
+		t.Fatalf("the fork was refused: %v", rerr)
+	}
+	var forked protocol.SessionInfo
+	if err := json.Unmarshal(raw, &forked); err != nil {
+		t.Fatalf("decoding the fork result: %v", err)
+	}
+
+	// A connection attaches to the forked session, and the run the fork
+	// starts asks it: the fork's fanout is the create's and the load's.
+	attach(t, h2, forked.SessionID, 0)
+	startRun(t, h1, forked.SessionID)
+	ask1 := theAsk(t, h1)
+	ask2 := theAsk(t, h2)
+	if ask2.AskID != ask1.AskID {
+		t.Fatalf("the attachments read different asks: %q and %q", ask1.AskID, ask2.AskID)
+	}
+	h2.answerWith(ask2Request(ask2), map[string]any{"decision": "allow"})
+	result := h1.event("tool.result")
+	if result.Fields["outcome"] != "ok" {
+		t.Errorf("the tool's outcome = %v, want ok", result.Fields["outcome"])
+	}
+	h1.event("run.settled")
+	h2.event("run.settled")
 }
 
 // An ask no attachment answers ends at the budget: every attachment
