@@ -74,7 +74,7 @@ View-feed rules:
 - **Line failures:** missing `data`, `text` or `image` present, invalid JSON, or a value over **64 KiB** fails the attempt. With `restart: true`, the feed row shows `restarting` with `last_error`. Otherwise it shows `faulted`. Every failure goes to the operator log; the model never sees it.
 - **No log leakage:** state values update live state only. They never appear in the event log, wire notifications, or session record log.
 - **Model isolation:** view feeds never appear in the system prompt, `jobs`, `cancel_job`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
-- **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. View entries in any other manifest path (a `feeds.commands` manifest, an MCP resource) are skipped with a warning naming the file; model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
+- **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. poo skips view entries from other sources, such as `feeds.commands` manifests or MCP resources, and warns you which file it skipped. Model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
 #### Where the values surface
@@ -209,9 +209,8 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 }
 ```
 
-The command argv passes through literally, so the feed binds the scoped
-URL as an environment reference and a shell wrapper expands it into the
-positional the CLI requires. A complete example with setup steps lives in
+poo passes command arguments literally. The feed binds the scoped URL as an environment reference.
+A shell wrapper expands it into the positional argument the CLI requires. A complete example with setup steps lives in
 `_examples/git-feedback/`.
 
 How subscriptions work:
@@ -321,7 +320,7 @@ A command filter runs an external command once per source record, transforming o
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
 - **`profiles.<name>.feeds_commands`**: the commands whose output is this profile's feed manifests. An omitted key inherits the base chain's list, then `feeds.commands`; `[]` runs none; a list replaces the inherited one whole. Commands decide what loads, the way `feeds.paths` does.
-- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths`, `feeds.commands`, and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This checks for **presence** only. `feeds.paths`, `feeds.commands`, and defaults still decide what loads. A model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 ## `poo daemon`
 
