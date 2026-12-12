@@ -13,8 +13,7 @@ import (
 )
 
 // completionRows is the most entries the slash popup draws at once; the
-// window scrolls to keep the selection in it. It is sized past the
-// command table so a session's first skills show without scrolling.
+// window scrolls to keep the selection in it.
 const completionRows = 10
 
 // completion is the popup's state in the draft it serves: the selection,

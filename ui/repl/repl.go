@@ -433,6 +433,15 @@ func (m *machine) line(res lineResult, input input) (int, bool) {
 	}
 }
 
+// copyReply puts the newest reply's markdown on the system clipboard. A
+// transcript with no reply writes nothing, since an empty clipboard write
+// would erase what the person had, and says so instead.
+func (m *machine) copyReply() {
+	if !m.r.copyLastReply() {
+		m.r.notice("there is no reply to copy yet")
+	}
+}
+
 // prompt is the prompt the next read sits behind: the ask's when a
 // decision waits, the mark otherwise. A host with no pinned footer
 // rides the statusline in the prompt instead — the bottom row is the
@@ -798,6 +807,9 @@ func (m *machine) command(line string, command commands.Command, arg string) (in
 		return 0, false
 	case commands.CD:
 		m.cd(arg)
+		return 0, false
+	case commands.Copy:
+		m.copyReply()
 		return 0, false
 	}
 	if err := m.startRun(line); err != nil {

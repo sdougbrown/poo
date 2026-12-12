@@ -29,6 +29,7 @@ const (
 	BG       Name = "/bg"
 	Attach   Name = "/attach"
 	CD       Name = "/cd"
+	Copy     Name = "/copy"
 )
 
 type Command struct {
@@ -51,6 +52,7 @@ var table = []Command{
 	{Name: BG, Help: "move the running call to a job", doors: both},
 	{Name: Attach, arg: "note", Help: "upload files through tssh", doors: TUI},
 	{Name: CD, arg: "dir", Help: "show or set the directory the session is working in", doors: both},
+	{Name: Copy, Help: "copy the last reply's markdown to the clipboard", doors: both},
 	{Name: HelpList, Help: "show this list", doors: both, aliases: []string{"/h", "?"}},
 }
 

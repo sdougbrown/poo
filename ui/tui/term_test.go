@@ -318,3 +318,46 @@ queries: each waits at most 150ms
 		}
 	}
 }
+
+// TestCopySlashCopiesTheLastReplysMarkdown covers /copy: the clipboard gets
+// the reply's markdown source, not the rows it drew as, and a session with no
+// reply writes nothing and says so.
+func TestCopySlashCopiesTheLastReplysMarkdown(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	m.transcript.delta("m1", "# Plan\n\nrun `go test` now\n")
+
+	typeText(t, m, "/copy")
+	cmd := press(t, m, "enter")
+	if cmd == nil {
+		t.Fatal("copying wrote nothing")
+	}
+	raw, ok := cmd().(tea.RawMsg)
+	if !ok {
+		t.Fatalf("copying returned %T, want the raw sequence", cmd())
+	}
+	if want := m.term.clipboard("# Plan\n\nrun `go test` now"); raw.Msg != want {
+		t.Errorf("copying wrote %q, want %q", raw.Msg, want)
+	}
+	if prompts := server.promptsSent(); len(prompts) != 0 {
+		t.Errorf("the copy reached the session as %q", prompts)
+	}
+}
+
+// TestCopySlashWithNoReplyWritesNothing covers the copy's empty side: a
+// transcript with no assistant block writes no clipboard sequence, and says
+// so instead.
+func TestCopySlashWithNoReplyWritesNothing(t *testing.T) {
+	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+	size(t, m, 80, 24)
+	m.transcript.user("a prompt with no answer yet")
+
+	typeText(t, m, "/copy")
+	if cmd := press(t, m, "enter"); cmd != nil {
+		t.Fatalf("copying with no reply returned %v, want nothing written", cmd)
+	}
+	if frame := screenText(m); !strings.Contains(frame, "no reply to copy") {
+		t.Errorf("the screen does not say why nothing was copied:\n%s", frame)
+	}
+}

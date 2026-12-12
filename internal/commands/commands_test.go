@@ -7,7 +7,7 @@ import (
 )
 
 func TestBothDoorsRecognizeTheSameSlashNames(t *testing.T) {
-	for _, line := range []string{"/quit", "/q", "/exit", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg"} {
+	for _, line := range []string{"/quit", "/q", "/exit", "/help", "/h", "/less", "/model", "/model some model", "/models", "/models other", "/roles", "/roles decider some model", "/thinking", "/thinking high", "/cancel", "/bg", "/copy"} {
 		r, _ := Resolve(line)
 		name := string(r.Name)
 		tuiOK := line != "/less" && !strings.HasPrefix(line, "/roles")

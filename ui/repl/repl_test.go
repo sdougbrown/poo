@@ -545,6 +545,45 @@ func TestARunRendersTheReplyTheToolsAndTheSettle(t *testing.T) {
 	}
 }
 
+// TestCopyPutsTheLastReplysMarkdownOnTheClipboard covers /copy: the OSC 52
+// sequence carries the reply's markdown source, not the rows it drew as, and
+// it goes to the terminal without joining the transcript the pager reads.
+func TestCopyPutsTheLastReplysMarkdownOnTheClipboard(t *testing.T) {
+	out, typeLine, code := startTypedRepl(t, &fakeServer{t: t})
+	typeLine("say hello\n")
+	waitFor(t, out, "allow bash?")
+	typeLine("y\n")
+	waitFor(t, out, "✓ end_turn")
+	typeLine("/copy\n")
+	waitFor(t, out, "\x1b]52;")
+	typeLine("/quit\n")
+	if got := <-code; got != 0 {
+		t.Fatalf("the repl exited %d, want 0", got)
+	}
+
+	want := ansi.SetSystemClipboard("Hello, world.")
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("the transcript lacks the clipboard sequence %q:\n%q", want, out.String())
+	}
+	if got := strings.Count(out.String(), "\x1b]52;"); got != 1 {
+		t.Errorf("the clipboard was written %d times, want 1:\n%q", got, out.String())
+	}
+}
+
+// TestCopyWithNoReplyWritesNothing covers /copy's empty side: a session with
+// no reply yet writes no clipboard sequence, since an empty one would erase
+// what the person had, and says so instead.
+func TestCopyWithNoReplyWritesNothing(t *testing.T) {
+	out, _ := startRepl(t, "/copy\n/quit\n")
+
+	if strings.Contains(out, "\x1b]52;") {
+		t.Errorf("an empty transcript wrote the clipboard:\n%q", out)
+	}
+	if !strings.Contains(out, "no reply to copy") {
+		t.Errorf("the transcript does not say why nothing was copied:\n%s", out)
+	}
+}
+
 // TestALearnedOutputLimitIsShownAsAWarning covers the event the session
 // emits when an endpoint rejects its max_tokens: the repl prints the
 // session's own message, the way it prints the warnings a session

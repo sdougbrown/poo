@@ -90,7 +90,7 @@ A skill's name anywhere in the draft is a [mention](/capabilities/skills#mention
 
 Use `/model` to open the chat model picker, or `/model <name>` to select an exact name. Other text filters the picker. `/models` re-probes the endpoints before opening the picker. `/thinking` cycles the reasoning level, and `/thinking <level>` sets it.
 
-`/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session.
+`/cancel` cancels the run, `/bg` moves an eligible call to a background job, and `/quit` closes the session. `/copy` puts the last reply on the clipboard as its Markdown source, the same text the palette's "Copy the last reply" entry copies.
 
 `/cd` lists the repositories the session has written to and marks the one the footer draws. `/cd <dir>` points the footer at the repository that holds `<dir>` and holds it there, and `/cd -` drops that choice.
 

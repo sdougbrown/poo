@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	termpkg "github.com/sdougbrown/poo/internal/term"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -81,6 +83,9 @@ type renderer struct {
 	block streamBlock
 	// live is the message the deltas are streaming right now.
 	live streamLive
+	// lastReply is the newest reply's markdown source, as it arrived:
+	// /copy puts it on the clipboard instead of the rows it drew.
+	lastReply string
 
 	tools      toolview.Calls
 	openTools  []*toolview.Call
@@ -358,6 +363,9 @@ func (r *renderer) streamDelta(id, kind, text string) {
 		if r.live.kind != "" && id != r.live.id {
 			r.finish()
 		}
+		if id != r.live.id {
+			r.lastReply = ""
+		}
 		r.live.id = id
 	}
 
@@ -373,6 +381,9 @@ func (r *renderer) streamDelta(id, kind, text string) {
 	r.pending = pending
 	if clean == "" {
 		return
+	}
+	if kind == "text" {
+		r.lastReply += clean
 	}
 	if !r.streams() {
 		r.bufferDelta(kind, clean)
@@ -741,9 +752,29 @@ func (r *renderer) steerPrompt(text string) {
 // reply renders a reply the session already recorded, the way a stream's
 // flush renders one: the markdown is laid out and written whole.
 func (r *renderer) reply(text string) {
+	r.lastReply = text
 	if body := r.chunkBody("", text); body != "" {
 		r.write(body)
 	}
+}
+
+// copyLastReply puts the newest reply's markdown on the system clipboard
+// through OSC 52, the sequence the tui writes too, and reports whether there
+// was a reply to copy.
+//
+// The sequence goes to the terminal and never the transcript: it draws
+// nothing, and the pager that reads the transcript would see its bytes. The
+// open stream is sealed first, so what is copied is the whole reply.
+func (r *renderer) copyLastReply() bool {
+	text := sanitize.Text(r.lastReply)
+	if text == "" {
+		return false
+	}
+	if r.block.hint || r.live.kind != "" {
+		r.finish()
+	}
+	fmt.Fprint(r.out, termpkg.Clipboard(text, os.Getenv("TMUX") != ""))
+	return true
 }
 
 // markdown renders one markdown source for the terminal. What it hands
