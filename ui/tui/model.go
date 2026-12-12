@@ -970,8 +970,10 @@ func (m *model) event(evt protocol.Event) {
 		}
 	case "run.settled":
 		reason, _ := evt.Payload["reason"].(string)
-		m.transcript.notice("the run settled: %s", reason)
-		m.dropSteers(evt)
+		detail := client.SettleDetail(evt.Payload)
+		m.transcript.notice("the run settled: %s", settleReason(reason, detail.Provider))
+		runID, _ := evt.Payload["run_id"].(string)
+		m.dropSteers(runID, detail.UndeliveredInput)
 		m.refreshViewport()
 	case "model.output_limit":
 		message, _ := evt.Payload["message"].(string)

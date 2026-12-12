@@ -1,0 +1,56 @@
+package tui
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+func TestProviderFailureInLiveTranscript(t *testing.T) {
+	const hostile = "sk-secret\nforged line\x1b]52;c;YQ==\a"
+	failure := func(kind string, status int, code string) protocol.SettleDetail {
+		return protocol.SettleDetail{
+			Source: "provider:" + kind, Text: hostile,
+			Provider: &protocol.ProviderDetail{Kind: kind, Status: status, Code: code, ResetsAt: hostile},
+		}
+	}
+	for _, tc := range []struct {
+		name, reason string
+		detail       any
+		want         string
+	}{
+		{"expired token", "provider_error", failure("auth_failed", 401, "token_expired"), "token expired (HTTP 401); refresh with the tool that manages your credentials"},
+		{"other authentication failure", "provider_error", failure("auth_failed", 401, "token_expired"+hostile), "authentication failed (HTTP 401); check your credentials"},
+		{"quota", "provider_limit", failure("usage_limit", 429, hostile), "quota exhausted (HTTP 429); check your usage limits"},
+		{"throttle", "provider_limit", failure("rate_limited", 429, hostile), "rate limited (HTTP 429); try again later"},
+		{"billing", "provider_limit", failure("plan_inactive", 402, hostile), "plan inactive (HTTP 402); check billing"},
+		{"context", "context_exhausted", failure("context_length", 400, hostile), "context window (HTTP 400)"},
+		{"network", "provider_error", failure("network", 600, hostile), "network error"},
+		{"unknown kind", "provider_error", failure(hostile, 401, "token_expired"), ""},
+		{"other settle", "cancelled", failure("auth_failed", 401, "token_expired"), ""},
+		{"missing", "provider_error", nil, ""},
+		{"malformed", "provider_error", map[string]any{"provider": hostile}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, _ := openTestModel(t, &fakeServer{t: t}, nil)
+			size(t, m, 55, 24)
+			feed(m, eventMsg{event: protocol.Event{Type: "run.settled", Payload: map[string]any{
+				"reason": tc.reason, "detail": tc.detail,
+			}}})
+			raw := m.render()
+			frame := ansi.Strip(raw)
+			_, rest, found := strings.Cut(frame, "the run settled: "+tc.reason)
+			line, _, _ := strings.Cut(rest, "\n")
+			if !found || !strings.Contains(strings.Join(strings.Fields(rest), " "), tc.want) || (tc.want == "" && strings.TrimSpace(line) != "") {
+				t.Errorf("want %q with explanation %q:\n%s", tc.reason, tc.want, frame)
+			}
+			for _, unsafe := range []string{"sk-secret", "forged line", "\x1b]52;", "token_expired", "poo login", "HTTP 600"} {
+				if strings.Contains(raw, unsafe) {
+					t.Errorf("unsafe transcript contains %q", unsafe)
+				}
+			}
+		})
+	}
+}
