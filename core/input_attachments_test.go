@@ -209,6 +209,19 @@ func TestTheAcceptedBytesAreTheSessions(t *testing.T) {
 	}
 }
 
+func TestInputImageCountIsBoundedEvenForTinyImages(t *testing.T) {
+	s := newTestSession(t, visionOptions(t, scripted(nil), &recordingSink{}))
+	images := make([]core.Attachment, core.MaxInputImages+1)
+	for i := range images {
+		images[i] = core.Attachment{Modality: core.ModalityImage, Data: pngHead}
+	}
+	_, err := s.Prompt(context.Background(), "look", core.WithAttachments(images...))
+	var invalid *core.ErrInvalidInput
+	if !errors.As(err, &invalid) {
+		t.Fatalf("too many small images: %v, want invalid input", err)
+	}
+}
+
 // TestAttachmentsPastTheTotalCapAreRefused covers the aggregate: one input's
 // attachments together answer to the same cap one attachment does.
 func TestAttachmentsPastTheTotalCapAreRefused(t *testing.T) {

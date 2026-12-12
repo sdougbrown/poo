@@ -406,6 +406,9 @@ func IsMediaType(modality Modality, mediaType string) bool {
 	return attachmentKinds[modality].mediaTypes[mediaType]
 }
 
+// MaxInputImages limits the number of images in one prompt or message.
+const MaxInputImages = 10_000
+
 // MaxImageBytes is the largest image a request carries. Providers cap
 // an image request themselves, the smallest of them at 5 MB, so a
 // larger image is refused before it is asked for.

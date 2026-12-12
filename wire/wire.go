@@ -59,6 +59,9 @@ const (
 	// history. It shares the core's page budget, so the knob has one
 	// definition.
 	DefaultHistoryPageBytes = core.PageByteBudget
+	// DefaultAttachmentLookups is the per-connection limit on concurrent
+	// attachment resolver calls.
+	DefaultAttachmentLookups = 3
 )
 
 // Bounds are the limits the transport enforces.
@@ -91,6 +94,9 @@ type Bounds struct {
 	// AskBudget is how long a client may take to answer a permission
 	// ask. Zero takes the asker chain's default.
 	AskBudget time.Duration
+	// LookupSlots is the maximum number of concurrent attachment resolver
+	// calls per connection. Nonpositive values take the default.
+	LookupSlots int
 	// ReplayMessages is how many events a hub session's replay buffer
 	// holds. Zero takes the default.
 	ReplayMessages int
@@ -125,6 +131,9 @@ func (b Bounds) withDefaults() Bounds {
 	if b.AskBudget <= 0 {
 		b.AskBudget = perm.DefaultWireBudget
 	}
+	if b.LookupSlots <= 0 {
+		b.LookupSlots = DefaultAttachmentLookups
+	}
 	if b.ReplayMessages <= 0 {
 		b.ReplayMessages = DefaultReplayMessages
 	}
@@ -156,6 +165,9 @@ type Options struct {
 	// result fields, and notifications. Nil links none, and the server is
 	// the plain one.
 	Extension Extension
+	// ResolveAttachments enables blob_id on run/prompt and run/message.
+	// Nil accepts only inline attachments.
+	ResolveAttachments AttachmentResolver
 	// Hub owns the sessions this process serves. When it is nil, the
 	// server owns the sessions itself: they live as long as the
 	// connection does, and the connection's end closes them — the one
@@ -167,6 +179,14 @@ type Options struct {
 	// Options it serves with, and closes the hub at the process's end.
 	Hub *Hub
 }
+
+// AttachmentResolver reads all references in one input, in order including
+// duplicates. Authorize every ID for the session and return one immutable
+// byte slice per ID. Bound the batch to core.MaxImageBytes in total.
+// Calls may overlap. Bound the work and do not consume or claim the blobs:
+// resolution precedes admission and a client may repeat the request.
+// Honor cancellation at connection teardown and set shorter I/O deadlines.
+type AttachmentResolver func(ctx context.Context, sessionID string, blobIDs []string) ([][]byte, error)
 
 // FactoryEnv is what the server gives the factory when it builds a session.
 type FactoryEnv struct {
@@ -309,6 +329,11 @@ type server struct {
 	bounds Bounds
 	// factory builds the sessions.
 	factory Factory
+	// lookupCtx ends before teardown closes the sessions.
+	lookupCtx     context.Context
+	cancelLookups context.CancelFunc
+	// lookupSlots bounds concurrent resolver calls across all sessions.
+	lookupSlots chan struct{}
 	// out is the output queue.
 	out *output
 	// client is the connected client and the permission asker's client.
@@ -381,6 +406,10 @@ func newServer(opts Options) *server {
 		s.extensionMethods[method] = true
 	}
 	s.client = &wireClient{srv: s}
+	s.lookupCtx, s.cancelLookups = context.WithCancel(context.Background())
+	if opts.ResolveAttachments != nil {
+		s.lookupSlots = make(chan struct{}, bounds.LookupSlots)
+	}
 	if s.hub != nil {
 		s.hub.addConn(s)
 	}
@@ -438,6 +467,7 @@ func (s *server) run() error {
 		// line that will never come: the teardown does not wait for
 		// it.
 	}
+	s.cancelLookups()
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		// The stream broke. It is a transport failure, and it takes the
 		// same path as a queue that overflowed.
@@ -503,6 +533,7 @@ func (s *server) fail(err error) {
 		s.mu.Lock()
 		s.failErr = err
 		s.mu.Unlock()
+		s.cancelLookups()
 		close(s.failed)
 	})
 }
@@ -773,6 +804,7 @@ func (s *server) liveStateEnabled() bool {
 // and extension builds.
 func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 	caps := s.factory.Capabilities()
+	caps.AttachmentRefs = s.opts.ResolveAttachments != nil
 	caps.LiveState = s.liveStateEnabled()
 	caps.Fork = s.canFork()
 	caps.Attach = s.attachCapable()
