@@ -78,6 +78,8 @@ At a terminal, a tool call draws one line once its result lands: the tool, its s
 | `/cancel` | Cancel the active run. |
 | `/quit` | Close the session and exit the REPL (aliases: `/q`, `/exit`). |
 
+Inside tmux, enable [`allow-passthrough`](/getting-started/tui#title-and-clipboard-through-tmux) for `/copy`. Without it, tmux drops the clipboard write.
+
 ::: tip Where the footer points
 A session opened in one repository often does its work in a [linked worktree](/getting-started/tui#the-footer). The focus follows the writes that land in another repository, and `/cd` overrides it. The session's working directory never moves: relative paths, the permission boundary and a resume all keep reading the directory the session was opened in.
 :::
