@@ -30,10 +30,8 @@ const (
 type hintKey struct {
 	entry *session
 	kind  hintKind
-	// conn is the connection the hint belongs to. It is nil for a
-	// private-hub server's hints, which name the entry alone; a hub
-	// server's hints are per attachment, so the same session's hints on
-	// two connections are two keys and neither replaces the other.
+	// conn keeps hints for the same session on different connections
+	// from replacing one another.
 	conn *server
 }
 
