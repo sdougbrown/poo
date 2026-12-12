@@ -85,6 +85,8 @@ func newControlledHarnessWithView(t *testing.T, factory *testFactory, bounds wir
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
 	cw := newControlledWriter(toClientWriter)
+	// The gate is the harness's uniform Out; the controlled writer
+	// below it does the fill and drain work.
 	gate := newGateWriter(cw)
 	h := &harness{
 		t:        t,

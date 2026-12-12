@@ -64,8 +64,9 @@ type harness struct {
 }
 
 // gateWriter is a writer the test can hold closed. A write to a
-// closed gate blocks until the gate opens, which is what a client
-// that stopped reading looks like to the server.
+// closed gate blocks until the gate opens. The gate holds its lock
+// across the underlying write, so setClosed waits for an in-flight
+// write to finish.
 type gateWriter struct {
 	w io.Writer
 	// mu guards closed and parks the writes the closed gate holds.
@@ -84,10 +85,10 @@ func newGateWriter(w io.Writer) *gateWriter {
 
 func (g *gateWriter) Write(p []byte) (int, error) {
 	g.mu.Lock()
+	defer g.mu.Unlock()
 	for g.closed {
 		g.cond.Wait()
 	}
-	g.mu.Unlock()
 	return g.w.Write(p)
 }
 
@@ -191,12 +192,11 @@ func (h *harness) read(r io.Reader) {
 	}
 }
 
-// pause stops the client from reading.
+// pause holds the server's writes, which is what a stalled client
+// looks like to the server.
 //
-// The gate holds the server's writes until the harness stops, which
-// is what a slow client looks like. Whether the reader goroutine has
-// parked on the pipe does not matter: any write the server makes from
-// now on blocks.
+// On return no write is in flight, and any write the server makes
+// from here on blocks until the harness stops.
 func (h *harness) pause() {
 	h.t.Helper()
 	h.gate.setClosed(true)
