@@ -42,10 +42,10 @@ const (
 	BinarySniffBytes = 8 << 10
 	// MaxImageBytes is the largest image the tool returns.
 	MaxImageBytes = core.MaxImageBytes
-	// MaxAudioBytes is the largest recording the tool returns. The audio part's
-	// own limit is 25 MB, so a larger file is refused here rather than sent to
-	// fail there.
-	MaxAudioBytes = 25 << 20
+	// MaxAudioBytes is the largest recording the tool returns, the cap the
+	// core enforces on a request: a larger file is refused here rather than
+	// sent to fail there.
+	MaxAudioBytes = core.MaxAudioBytes
 )
 
 // OutputCap returns the cap on a read's output.

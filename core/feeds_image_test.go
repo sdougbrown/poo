@@ -346,6 +346,17 @@ func TestAFeedQueuedEventNamesTheImage(t *testing.T) {
 	_, emit := imageFeedSession(t, opts, "shot.png", "image/png", "alice", "the look", core.WithObserver(observer))
 	close(emit)
 	waitForSink(t, sink, "the woken run to settle", func() bool { return sink.Settled() != nil })
+	// The bus delivers asynchronously, so the queued event may still be in
+	// flight when the run settles: wait for the observer to see it before
+	// closing, or the close can drop it.
+	waitFor(t, "the queued event to reach the observer", func() bool {
+		for _, evt := range observer.snapshot() {
+			if evt.Name == core.EventInputQueued {
+				return true
+			}
+		}
+		return false
+	})
 
 	queued := 0
 	for _, evt := range observer.snapshot() {
