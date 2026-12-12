@@ -150,6 +150,7 @@ func TestEveryMethodHasAShape(t *testing.T) {
 		protocol.MethodSessionHistory,
 		protocol.MethodSessionLiveState,
 		protocol.MethodSessionLiveStateChanged,
+		protocol.MethodPermissionResolved,
 		protocol.MethodModelsList,
 		protocol.MethodRunPrompt,
 		protocol.MethodRunMessage,

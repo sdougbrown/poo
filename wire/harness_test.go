@@ -155,13 +155,20 @@ func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bou
 // caller names, either possibly nil.
 func newHarnessFull(t *testing.T, factory *testFactory, bounds wire.Bounds, hub *wire.Hub, ext wire.Extension) *harness {
 	t.Helper()
-	return newHarnessServed(t, factory, factory, bounds, hub, ext)
+	return newHarnessServed(t, factory, factory, bounds, hub, ext, nil)
+}
+
+// newHarnessFullView starts a hub server with an extension and a view
+// host, either possibly nil.
+func newHarnessFullView(t *testing.T, factory *testFactory, bounds wire.Bounds, hub *wire.Hub, ext wire.Extension, view func(wire.ViewConn) wire.ViewHost) *harness {
+	t.Helper()
+	return newHarnessServed(t, factory, factory, bounds, hub, ext, view)
 }
 
 // newHarnessServed starts a server over any factory, on the hub and with
 // the extension the caller names, either possibly nil, and keeps factory
 // as the test factory the harness reports.
-func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, bounds wire.Bounds, hub *wire.Hub, ext wire.Extension) *harness {
+func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, bounds wire.Bounds, hub *wire.Hub, ext wire.Extension, view func(wire.ViewConn) wire.ViewHost) *harness {
 	t.Helper()
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
@@ -195,6 +202,7 @@ func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, b
 				PooVersion: "test",
 			},
 			Bounds: bounds,
+			View:   view,
 		})
 		_ = toClientWriter.Close()
 		h.mu.Lock()

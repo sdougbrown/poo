@@ -65,6 +65,7 @@ var Methods = map[string]MethodShape{
 	MethodJobCancel:               {Params: JobCancelParams{}},
 	MethodSettingsGet:             {Params: SettingsParams{}, Result: map[string]any{}},
 	MethodPermissionAsk:           {Params: AskParams{}, Result: AskResult{}, ServerAsk: true},
+	MethodPermissionResolved:      {Params: ResolvedParams{}, Notification: true},
 	MethodViewOpen:                {Params: ViewOpenParams{}, Result: ViewSnapshot{}, View: true},
 	MethodViewResize:              {Params: ViewResizeParams{}, Result: ViewResizeResult{}, View: true},
 	MethodViewIntent:              {Params: ViewIntentParams{}, Result: json.RawMessage{}, View: true},

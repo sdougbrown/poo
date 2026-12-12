@@ -1004,6 +1004,68 @@ func TestAnAttachWithoutTheCapabilityIsNeverAsked(t *testing.T) {
 	}
 }
 
+// Two attachments' view lines are their own: one connection's update
+// coalesces onto its own line and never the other's, and a detach
+// retires only the line of the connection that detached.
+func TestViewLinesArePerAttachment(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
+	})
+	hub := wire.NewHub()
+	host1, host2 := newFakeHost(), newFakeHost()
+	h1 := newHarnessFullView(t, factory, wire.Bounds{}, hub, nil, host1.build)
+	h2 := newHarnessFullView(t, factory, wire.Bounds{}, hub, nil, host2.build)
+	h1.initializeWithCaps(viewCaps)
+	h2.initializeWithCaps(viewCaps)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	// Each connection's host sends its own update, and each connection
+	// reads its own: neither sees the other's line.
+	if got := host1.viewConn().SendView(sessionID, partial(1, "h1", "one")); got != wire.SendQueued {
+		t.Fatalf("the first connection's update: %v, want queued", got)
+	}
+	if got := host2.viewConn().SendView(sessionID, partial(1, "h2", "two")); got != wire.SendQueued {
+		t.Fatalf("the second connection's update: %v, want queued", got)
+	}
+	awaitView(t, h1, "h1")
+	awaitView(t, h2, "h2")
+
+	// The detach retires the detached connection's line alone: the
+	// still-attached connection's host keeps sending, and the detached
+	// one's send is refused.
+	if _, rerr := h2.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the detach was refused: %v", rerr)
+	}
+	if got := host1.viewConn().SendView(sessionID, partial(2, "h1", "one")); got != wire.SendQueued {
+		t.Fatalf("the first connection's update after the detach: %v, want queued", got)
+	}
+	if got := host2.viewConn().SendView(sessionID, partial(2, "h2", "two")); got != wire.SendClosed {
+		t.Errorf("the detached connection's update: %v, want closed", got)
+	}
+	awaitView(t, h1, "h1")
+}
+
+// awaitView waits for the connection's queued view update naming the
+// slot the test sent.
+func awaitView(t *testing.T, h *harness, slot string) protocol.ViewUpdate {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case update := <-h.views:
+			for name := range update.Slots {
+				if name == slot {
+					return update
+				}
+			}
+		case <-deadline:
+			t.Fatalf("the connection never received the view update for %q", slot)
+		}
+	}
+}
+
 // startRun starts a run and returns its id.
 func startRun(t *testing.T, h *harness, sessionID string) string {
 	t.Helper()
