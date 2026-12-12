@@ -154,6 +154,7 @@ type Options struct {
 // byte slice per ID, each at most core.MaxImageBytes, or fail the batch.
 // Calls may overlap. Bound the work and do not consume or claim the blobs:
 // resolution precedes admission and a client may repeat the request.
+// Honor cancellation at connection teardown and set shorter I/O deadlines.
 type AttachmentResolver func(ctx context.Context, sessionID string, blobIDs []string) ([][]byte, error)
 
 // FactoryEnv is what the server gives the factory when it builds a session.
@@ -283,6 +284,8 @@ type server struct {
 	bounds Bounds
 	// factory builds the sessions.
 	factory Factory
+	// lookupCtx ends before teardown closes the sessions.
+	lookupCtx context.Context
 	// out is the output queue.
 	out *output
 	// client is the connected client and the permission asker's client.
@@ -375,6 +378,8 @@ func pageBudget(bound, queueBytes int) int {
 
 // run serves the client until the stream ends or the transport fails.
 func (s *server) run() error {
+	var cancelLookups context.CancelFunc
+	s.lookupCtx, cancelLookups = context.WithCancel(context.Background())
 	go s.writeLoop()
 	readDone := make(chan error, 1)
 	go func() { readDone <- s.readLoop() }()
@@ -387,6 +392,7 @@ func (s *server) run() error {
 		// line that will never come: the teardown does not wait for
 		// it.
 	}
+	cancelLookups()
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		// The stream broke. It is a transport failure, and it takes the
 		// same path as a queue that overflowed.

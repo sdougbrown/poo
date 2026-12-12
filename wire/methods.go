@@ -709,8 +709,11 @@ func (s *server) checkAttachmentRefs(sess *core.Session, images []core.Attachmen
 }
 
 func (s *server) resolveAttachments(sess *core.Session, ids []string, images []core.Attachment) *protocol.Error {
-	data, err := s.opts.ResolveAttachments(context.Background(), sess.ID(), ids)
-	if err != nil || len(data) != len(ids) {
+	if s.lookupCtx.Err() != nil {
+		return invalidParams("could not resolve the attachments")
+	}
+	data, err := s.opts.ResolveAttachments(s.lookupCtx, sess.ID(), ids)
+	if err != nil || s.lookupCtx.Err() != nil || len(data) != len(ids) {
 		// A lookup failure can contain private IDs or storage credentials.
 		return invalidParams("could not resolve the attachments")
 	}

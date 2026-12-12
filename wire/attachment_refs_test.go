@@ -192,6 +192,42 @@ func TestInvalidResolverResultsCannotStartARun(t *testing.T) {
 	}
 }
 
+func TestDisconnectCancelsLookupAndRefusesLateBytes(t *testing.T) {
+	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	started := make(chan context.Context, 1)
+	factory.resolveAttachments = func(ctx context.Context, _ string, _ []string) ([][]byte, error) {
+		started <- ctx
+		select {
+		case <-ctx.Done():
+			return [][]byte{pngHead}, nil // A read that finished as the client left.
+		case <-t.Context().Done():
+			return nil, t.Context().Err()
+		}
+	}
+	// Keep the output open through teardown so we can see the lookup refusal.
+	releasing, finish := make(chan struct{}), make(chan struct{})
+	factory.onRelease = func() {
+		close(releasing)
+		<-finish
+	}
+	h := newHarness(t, factory, wire.Bounds{})
+	defer close(finish)
+	h.initialize()
+	answer := h.callAsync(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID: createSession(t, h), Text: "look", Attachments: []protocol.Attachment{{BlobID: "photo"}},
+	})
+	ctx := awaitSignal(t, started, "the attachment lookup")
+	h.closeInput()
+	awaitSignal(t, releasing, "session release")
+	if ctx.Err() != context.Canceled {
+		t.Fatalf("lookup at session release: %v, want canceled", ctx.Err())
+	}
+	resp := awaitSignal(t, answer, "the lookup refusal")
+	if dataCode(resp.Error) != protocol.DataInvalidParams {
+		t.Fatalf("late result: %s (%v), want a failed lookup", resp.Result, resp.Error)
+	}
+}
+
 func TestMessageLookupCannotFollowTheNextRun(t *testing.T) {
 	tr := newHeldRequestTransport()
 	factory := visionFactory(t, func() core.ChatTransport { return tr })

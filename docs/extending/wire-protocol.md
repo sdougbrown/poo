@@ -83,6 +83,8 @@ A bad source, failed lookup, wrong type or oversized image rejects the whole inp
 
 Set `wire.Options.ResolveAttachments` to enable references. The resolver receives the session ID and all `blob_id` values in order, including repeats, once per input with references. Authorize every ID for that session, bound the batch and return one immutable byte slice per ID or fail the batch. The client never sees resolver errors.
 
+Honor context cancellation and set your own shorter I/O deadlines. The server cancels lookups when the connection ends and discards late results.
+
 Keep lookups read-only. Resolution does not imply acceptance, and retrying a request can submit another input. Durable sessions record the image bytes, so a queued message can resume after the blob expires. History and input events show metadata, not IDs or bytes.
 
 ## Live state
