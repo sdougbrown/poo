@@ -58,6 +58,44 @@
       ],
       "type": "object"
     },
+    "AttachParams": {
+      "additionalProperties": false,
+      "properties": {
+        "after_seq": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "AttachResult": {
+      "additionalProperties": false,
+      "properties": {
+        "history_before_seq": {
+          "type": "integer"
+        },
+        "opening": {
+          "type": "integer"
+        },
+        "replayed": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "opening",
+        "replayed",
+        "session_id"
+      ],
+      "type": "object"
+    },
     "Attachment": {
       "additionalProperties": false,
       "properties": {
@@ -199,6 +237,9 @@
     "Capabilities": {
       "additionalProperties": false,
       "properties": {
+        "attach": {
+          "type": "boolean"
+        },
         "compaction": {
           "type": "boolean"
         },
@@ -444,6 +485,18 @@
       },
       "required": [
         "from"
+      ],
+      "type": "object"
+    },
+    "DetachParams": {
+      "additionalProperties": false,
+      "properties": {
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
       ],
       "type": "object"
     },
@@ -2268,6 +2321,29 @@
       "required": [
         "exact",
         "near"
+      ],
+      "type": "object"
+    },
+    "ResolvedParams": {
+      "additionalProperties": false,
+      "properties": {
+        "answered_by": {
+          "type": "string"
+        },
+        "ask_id": {
+          "type": "string"
+        },
+        "decision": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ask_id",
+        "decision",
+        "session_id"
       ],
       "type": "object"
     },
@@ -4329,6 +4405,11 @@
           "$ref": "#/$defs/AskResult"
         }
       },
+      "permission/resolved": {
+        "params": {
+          "$ref": "#/$defs/ResolvedParams"
+        }
+      },
       "poo/initialize": {
         "params": {
           "$ref": "#/$defs/InitializeParams"
@@ -4378,6 +4459,14 @@
           "$ref": "#/$defs/PromptResult"
         }
       },
+      "session/attach": {
+        "params": {
+          "$ref": "#/$defs/AttachParams"
+        },
+        "result": {
+          "$ref": "#/$defs/AttachResult"
+        }
+      },
       "session/close": {
         "params": {
           "$ref": "#/$defs/CloseParams"
@@ -4401,6 +4490,15 @@
         },
         "result": {
           "$ref": "#/$defs/SessionInfo"
+        }
+      },
+      "session/detach": {
+        "params": {
+          "$ref": "#/$defs/DetachParams"
+        },
+        "result": {
+          "additionalProperties": false,
+          "type": "object"
         }
       },
       "session/focus": {
@@ -4722,6 +4820,26 @@
     {
       "additionalProperties": false,
       "properties": {
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "permission/resolved"
+        },
+        "params": {
+          "$ref": "#/$defs/ResolvedParams"
+        }
+      },
+      "required": [
+        "jsonrpc",
+        "method",
+        "params"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
         "id": {},
         "jsonrpc": {
           "const": "2.0"
@@ -4853,6 +4971,27 @@
           "const": "2.0"
         },
         "method": {
+          "const": "session/attach"
+        },
+        "params": {
+          "$ref": "#/$defs/AttachParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
           "const": "session/close"
         },
         "params": {
@@ -4899,6 +5038,27 @@
         },
         "params": {
           "$ref": "#/$defs/CreateParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/detach"
+        },
+        "params": {
+          "$ref": "#/$defs/DetachParams"
         }
       },
       "required": [

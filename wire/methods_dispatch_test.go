@@ -32,7 +32,12 @@ func TestEveryServedMethodIsDispatched(t *testing.T) {
 	for method, shape := range protocol.Methods {
 		if shape.Notification || shape.ServerAsk || shape.View ||
 			method == protocol.MethodInitialize || method == protocol.MethodSessionLiveState ||
-			method == protocol.MethodSessionList {
+			method == protocol.MethodSessionList ||
+			// The attach surface is served only where the hub is shared:
+			// a private-hub server answers both with method_not_found —
+			// the nil-hub contract — and the hub flows cover the
+			// dispatch.
+			method == protocol.MethodSessionAttach || method == protocol.MethodSessionDetach {
 			continue
 		}
 		// The params are garbage for every method that takes any: the

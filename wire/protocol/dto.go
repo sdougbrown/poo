@@ -87,6 +87,13 @@ type Capabilities struct {
 	// boundaries, and permission ask ids in session/history. Announced
 	// only when the binary enables it and the client declared live_state.
 	LiveState bool `json:"live_state,omitempty"`
+	// Attach says the binary serves a shared session hub: the sessions
+	// a connection opens outlive that connection, session/attach and
+	// session/detach are served, an outstanding ask goes to every
+	// attached connection, and a resolved ask is reported with
+	// permission/resolved. Announced only by a binary that serves its
+	// sessions from a hub shared across connections.
+	Attach bool `json:"attach,omitempty"`
 	// View says the binary serves the view surface. Announced only when the
 	// binary links a view host and the client negotiated both view and
 	// live_state.
@@ -580,6 +587,72 @@ type CloseParams struct {
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
 }
+
+// AttachParams are the params of session/attach.
+type AttachParams struct {
+	// SessionID identifies the session to attach to.
+	SessionID string `json:"session_id"`
+	// AfterSeq is the last sequence number the client already holds.
+	// The replay begins after it: the opening's retained events above
+	// it are sent as event notifications, in order, before the attach
+	// returns. Zero replays the whole retained opening.
+	AfterSeq int64 `json:"after_seq,omitempty"`
+}
+
+// AttachResult is the result of session/attach.
+type AttachResult struct {
+	// SessionID identifies the session, as the params named it.
+	SessionID string `json:"session_id"`
+	// Opening identifies the opening the connection is now attached to.
+	// It is the opening the session's create or load registered, and
+	// the one the session's hints and snapshots carry.
+	Opening int64 `json:"opening"`
+	// HistoryBeforeSeq is one past the last record the opening recovered,
+	// the same boundary a load reports: a client pages session/history
+	// below it, so no record is paged from the wrong opening. Present
+	// only for clients that declared the live_state capability.
+	HistoryBeforeSeq int64 `json:"history_before_seq,omitempty"`
+	// Replayed is how many events the attach replayed. The pending asks
+	// follow the replay as requests of their own, so the count names
+	// only the events. A replay that begins above sequence 1 started at
+	// the hub buffer's floor: the older events are gone from the buffer,
+	// and the records under them are paged from session/history.
+	Replayed int `json:"replayed"`
+}
+
+// DetachParams are the params of session/detach.
+type DetachParams struct {
+	// SessionID identifies the session to detach from.
+	SessionID string `json:"session_id"`
+}
+
+// ResolvedParams are the params of the permission/resolved notification.
+type ResolvedParams struct {
+	// SessionID identifies the session the ask belonged to.
+	SessionID string `json:"session_id"`
+	// AskID names the ask that resolved. It is the id the ask's own
+	// request carried, so a client retires the prompt it showed by it.
+	AskID string `json:"ask_id"`
+	// Decision is the outcome the ask resolved to: "allow", "deny",
+	// "fallback", or "defer". A client that is holding the ask's prompt
+	// retires it, and one that was about to answer does not need to: the
+	// first answer already won. A "defer" says the ask ended without an
+	// answer — the run was cancelled or the ask's budget was cut — and
+	// the prompt retires like any other resolution.
+	Decision string `json:"decision"`
+	// Answered says who answered, the way a permission.answered event's
+	// answered_by does, when the ask was answered rather than resolved
+	// by the fallback or a cancel.
+	Answered string `json:"answered_by,omitempty"`
+}
+
+// The decisions an ask can resolve to, beyond the answers a client may
+// give.
+const (
+	// DecisionFallback says nobody answered the ask: the chain's
+	// fallback resolved it.
+	DecisionFallback = "fallback"
+)
 
 // The limits a session/history page honors.
 const (
@@ -1318,6 +1391,10 @@ const (
 	DecisionAllow = "allow"
 	// DecisionDeny refuses the call.
 	DecisionDeny = "deny"
+	// DecisionDefer resolves nothing: a resolution notification that
+	// carries it says the ask ended without an answer, and the chain
+	// moved on. A client may not answer an ask with it.
+	DecisionDefer = "defer"
 )
 
 // ReasoningLevelNames are the named reasoning levels the session's

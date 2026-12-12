@@ -17,7 +17,7 @@ The client sends its supported `protocol_versions` (currently `[1]`), name, vers
 {"jsonrpc":"2.0","id":1,"method":"poo/initialize","params":{"protocol_versions":[1],"client":{"name":"my-client","version":"0.1.0","capabilities":{"permission_answers":true}}}}
 ```
 
-If no protocol version is shared, the server returns `-32001` (`protocol_version_unsupported`). On success, the server returns the negotiated version, `build` metadata, `capabilities` (`decider`, `compaction`, `persistence`, `jobs`, `feeds`, `fork`, `history_origin`), `profiles`, `default_profile`, and `roles`.
+If no protocol version is shared, the server returns `-32001` (`protocol_version_unsupported`). On success, the server returns the negotiated version, `build` metadata, `capabilities` (`decider`, `compaction`, `persistence`, `jobs`, `feeds`, `fork`, `history_origin`, and `attach` when the binary serves a shared hub), `profiles`, `default_profile`, and `roles`.
 
 ::: info Client capability: `permission_answers`
 Only a client that declares `capabilities.permission_answers: true` receives `permission/ask` requests from the server. Clients that omit it are never asked—every ask falls back immediately, and `session/create` / `session/load` report a warning.
@@ -56,7 +56,53 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
 | `session/tool_input` | Read one tool call's full recorded input | Requires `session_id`, `run_id`, and `handle`. Returns `{"arguments":"..."}` without a preview cap, including nested calls. Missing identifiers return `invalid_params`; unknown sessions return `session_not_found`, closing sessions return `session_closed`. An unknown run returns `run_not_found`; a missing handle within that run returns `tool_call_not_found`. A response exceeding half the output queue’s byte limit returns `internal_error`, never a truncated success. No capability negotiation is required. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
-| `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
+| `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. On a hub-serving binary (the handshake's `capabilities.attach`) the close retires the session for the connections attached to it; on a private-hub server the close still ends the session with the connection. |
+| `session/attach` | Attach to a live session | Requires `session_id`, optional `after_seq`. Replays the opening's retained events after `after_seq` as `event` notifications, then returns `{session_id, opening, replayed}` and streams live events. `session_id` names a session another connection opened: the opening is reused, and hints and snapshots keep their numbers. |
+| `session/detach` | End this connection's attachment | Requires `session_id`. The session keeps running; the connection stops receiving its events. Answers `not_attached` when the connection holds no attachment. Both are methods only a hub-serving binary has: a private-hub server answers them `method_not_found`. |
+
+## Sessions that outlive the connection
+
+A binary can serve its sessions from a hub shared across connections.
+Then a session's lifetime is the process's, not one connection's: the
+connection that opened it holds an attachment, a dropped connection ends
+only its attachment, and another can pick the session up with
+`session/attach`. The handshake announces `capabilities.attach` when it
+does; a client that reads no `attach` key serves a server whose sessions
+close when the connection does, exactly as `poo serve` always has.
+
+The hub performs no per-connection authorization: every connection is
+granted full read access to, and partial control over, every session the
+hub holds. Spawn connections only at the trust level of a session's
+opener.
+
+`session/attach {session_id, after_seq}` replays the opening's retained
+events after `after_seq` as `event` notifications, in sequence order,
+then answers with `{session_id, opening, replayed}` and streams live
+events. The opening is the one the session's create or load registered:
+an attach reuses it, so the hints and snapshots a client holds from an
+earlier attachment stay current, and a live_state client keeps its
+revision tracking.
+
+The hub holds a bounded replay buffer per session — the output queue's
+message and byte budgets. A cursor below the buffer's floor is answered
+`attach_reset`, and the error's message names the two methods that
+rebuild the view: page `session/history` for the records and pull
+`session/live_state` for the present. `run/inspect` answers the same
+reset for a cursor that fell out of the buffer; it never silently drops
+the events that no longer fit.
+
+A permission ask reaches every attachment that negotiated
+`permission_answers`, and the first answer wins. The connection whose
+answer won reads the decision in the ask's own result; the others are
+told with a `permission/resolved` notification carrying `session_id`,
+`ask_id`, `decision` (`allow`, `deny`, `fallback`, or `defer`) and
+`answered_by`, so their prompts retire. A `defer` says the ask ended
+without an answer — the run was cancelled or the ask's budget was cut —
+and retires the prompt like any other resolution. A client that
+attaches while an ask is pending
+receives the ask on attach, after the replay. A client that did not
+negotiate `permission_answers` is never asked, and its absence never
+stalls the ask.
 
 ## Run, job, and catalog methods
 
@@ -192,7 +238,7 @@ Unlike `event` notifications, a permission ask is a **server-initiated JSON-RPC 
 {"jsonrpc":"2.0","id":"ask-1","method":"permission/ask","params":{"session_id":"01J...","run_id":"r1","ask_id":"ask-1","tool":"bash","summary":"rm -rf build","class":"side_effecting","reason":"policy"}}
 ```
 
-For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the matching `id` and a `protocol.AskResult`:
+For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the matching `id` and a `protocol.AskResult`. On a hub-serving binary the ask reaches every attachment that negotiated `permission_answers`, and the first answer wins:
 
 ```json
 {"jsonrpc":"2.0","id":"ask-1","result":{"decision":"allow"}}
@@ -225,13 +271,13 @@ The wire contract has a machine-readable counterpart: a [JSON Schema](/schema/po
 `poo/wire/protocol` imports only the Go standard library so external Go clients can depend on the wire contract without importing `poo` or any of its runtime packages. It exports:
 
 - Envelope types: `Request`, `Response`, `Notification`, `Error`, `ErrorData`
-- Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodEvent`, etc.), the method table (`Methods`) naming each method's params and result types, and the event payload registry (`EventPayloads`)
+- Method constants (`MethodInitialize`, `MethodSessionCreate`, `MethodSessionAttach`, `MethodSessionDetach`, `MethodRunPrompt`, `MethodPermissionAsk`, `MethodPermissionResolved`, `MethodEvent`, etc.), the method table (`Methods`) naming each method's params and result types, and the event payload registry (`EventPayloads`)
 - Parameter and result DTOs for every method, including `LiveState` and its `Fit` method, plus `Event` with symmetric flat `MarshalJSON`/`UnmarshalJSON` and one payload struct per event type (`RunStarted`, `ToolCall`, `MessageDelta`, …)
 - View surface types: `ViewSnapshot`, `ViewUpdate` and its `Coalesce` method, `Slot`, `Segment`, `Color`, `Theme`, `KeyBinding`, `PaletteEntry` and `FormSnapshot`
 - JSON-RPC error codes (`-32700` to `-32603`, `-32000` `CodeServerError`, `-32001` `CodeVersionUnsupported`, `-32002` `CodeNotInitialized`)
-- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `unsupported_attachment`, `live_state_too_large`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
+- Machine-readable `ErrorData.Code` constants (`session_not_found`, `session_locked`, `lease_lost`, `busy`, `invalid_settings`, `unknown_model`, `unknown_profile`, `unknown_field`, `unsupported_attachment`, `live_state_too_large`, `attach_reset`, `not_attached`, `view_not_negotiated`, etc.)—clients should branch on `error.data.code` rather than parsing `error.message`
 
-When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait.
+When embedding `wire.Serve`, configure transport backpressure and teardown limits via `wire.Bounds`. Defaults are 10,000 queued messages, 16 MiB queue bytes, 10s write stall, 5s drain, and 10s close settle wait. The hub's per-session replay buffer shares the queue's budgets: 10,000 events and 16 MiB of event bytes, both bounded so a process that serves many long sessions holds a bounded tail of each.
 
 ## `poo/client` package
 

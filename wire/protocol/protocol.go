@@ -46,6 +46,16 @@ const (
 	MethodSessionFocus = "session/focus"
 	// MethodSessionClose closes a session.
 	MethodSessionClose = "session/close"
+	// MethodSessionAttach replays a session's opening to the calling
+	// connection and streams its events to it live.
+	//
+	// It is served only by a server whose hub is shared: a private-hub
+	// server answers it with method_not_found, the way a build without
+	// the view host answers view/*.
+	MethodSessionAttach = "session/attach"
+	// MethodSessionDetach ends the calling connection's attachment to a
+	// session. The session itself keeps running.
+	MethodSessionDetach = "session/detach"
 	// MethodSessionHistory pages a session's history.
 	MethodSessionHistory = "session/history"
 	// MethodSessionToolInput returns one recorded tool call's full arguments.
@@ -79,6 +89,14 @@ const (
 	// asked: every ask falls back, and the session's create and load
 	// results say so in their warnings.
 	MethodPermissionAsk = "permission/ask"
+	// MethodPermissionResolved is the notification that retires a
+	// prompt the client is showing: another attachment answered the
+	// ask first, or the ask fell back. The attachment whose answer won
+	// does not receive it — its own answer is the decision, and the
+	// ask's own result acknowledges that — but every other attachment
+	// that received the ask does, so no client is left holding a prompt
+	// that is already resolved.
+	MethodPermissionResolved = "permission/resolved"
 	// MethodEvent is the notification the server sends for every
 	// session event.
 	MethodEvent = "event"
@@ -207,6 +225,14 @@ const (
 	// DataLiveStateTooLarge means even the minimal live-state form does
 	// not fit the response frame budget.
 	DataLiveStateTooLarge = "live_state_too_large"
+	// DataAttachReset means the sequence number an attach or an inspect
+	// named falls below the oldest event the hub still holds. The client
+	// rebuilds its view instead: it pages session/history for the
+	// records and pulls session/live_state for the present.
+	DataAttachReset = "attach_reset"
+	// DataNotAttached means the connection holds no attachment to the
+	// session it named, so there is nothing to detach.
+	DataNotAttached = "not_attached"
 	// DataInternalError means the server failed in a way the client
 	// cannot act on.
 	DataInternalError = "internal_error"
