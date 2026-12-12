@@ -134,9 +134,9 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 		return s.notifyEvent(entry, evt)
 	}
 	for _, s := range servers {
-		if err := s.notifyEvent(entry, evt); err != nil {
-			return err
-		}
+		// One connection's full queue fails that connection alone: the
+		// fan-out goes on, so no other attachment misses the event.
+		_ = s.notifyEvent(entry, evt)
 	}
 	return nil
 }

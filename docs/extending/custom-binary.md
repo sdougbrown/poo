@@ -77,6 +77,12 @@ is there. At the process's end, `Hub.Close` closes every session the hub
 still serves — the connections that opened them are long gone by then,
 so the process is what ends them.
 
+The hub performs no per-session authorization: every connection served
+with the same `Hub` may attach to, replay, and answer the asks of every
+session it holds. A daemon whose transport is reachable beyond a single
+user confines its connections to one trust boundary in the transport
+itself.
+
 `session/load` of a session the hub already holds attaches the loading
 connection to the opening that exists: the core session is built once
 per opening, and its store lease is held for the opening's life. A

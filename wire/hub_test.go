@@ -699,6 +699,36 @@ func awaitSettledDetached(t *testing.T, h *harness, sessionID, runID string) {
 	}
 }
 
+// An extension event for a session another connection opened is found
+// through the hub and delivered to the attachments: the sending
+// connection holds no session of its own, and the fan-out reaches the
+// opening's attachments.
+func TestAnExtensionEventReachesTheHubSAttachments(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	ext := &emittingExtension{}
+	h1 := newHarnessFull(t, factory, wire.Bounds{}, hub, nil)
+	h2 := newHarnessFull(t, factory, wire.Bounds{}, hub, ext)
+	h1.initialize()
+	h2.initialize()
+
+	sessionID := createSession(t, h1)
+	ext.sessionID = sessionID
+
+	// The extension on the second connection sends an event for the
+	// session the first connection opened: the sender holds no
+	// attachment, so its own map holds nothing and the lookup falls
+	// back to the hub, and the event reaches the opening's attachments.
+	if _, rerr := h2.call("test/emit", map[string]any{}); rerr != nil {
+		t.Fatalf("the emit was refused: %v", rerr)
+	}
+	evt := h1.event("test.extension")
+	if evt.SessionID != sessionID {
+		t.Errorf("the event names the session %q, want %q", evt.SessionID, sessionID)
+	}
+}
+
 // startRun starts a run and returns its id.
 func startRun(t *testing.T, h *harness, sessionID string) string {
 	t.Helper()

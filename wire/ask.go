@@ -164,12 +164,9 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	if !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
-	conns := c.answerableConns()
-	if len(conns) == 0 {
-		return perm.Answer{Decision: perm.DecisionDefer}, nil
-	}
 	params := buildAskParams(ask)
 	pending := &pendingAsk{params: params}
+	created := false
 	f := c.entry.ask
 	f.mu.Lock()
 	if _, already := f.asks[ask.AskID]; already {
@@ -179,11 +176,29 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 		pending = f.asks[ask.AskID]
 		f.mu.Unlock()
 	} else {
-		pending.answers = make(map[*server]chan *protocol.Response, len(conns))
+		pending.answers = make(map[*server]chan *protocol.Response, c.entry.hub.connsOf())
 		pending.winners = make(chan *serverAnswer, c.entry.hub.connsOf())
 		pending.done = make(chan struct{})
 		f.asks[ask.AskID] = pending
+		created = true
 		f.mu.Unlock()
+	}
+	// The answerable set is snapshotted after the ask is registered, so a
+	// connection that attaches while the ask is made is on one side of
+	// the race or the other: its attach delivers the pending ask, or its
+	// attachment is in the set the ask reaches. No connection is left
+	// holding neither.
+	conns := c.answerableConns()
+	if len(conns) == 0 {
+		// Nobody can answer now. A new ask is withdrawn the way a defer
+		// withdraws it: the chain moves on at once, and a client that
+		// attaches later is too late for this ask.
+		if created {
+			f.mu.Lock()
+			delete(f.asks, ask.AskID)
+			f.mu.Unlock()
+		}
+		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
 	answers := pending.winners
 	for _, srv := range conns {

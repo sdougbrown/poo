@@ -589,9 +589,7 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 	if params.SessionID == "" {
 		return nil, invalidParams("the session id is required")
 	}
-	s.hub.mu.Lock()
-	entry, ok := s.hub.sessions[params.SessionID]
-	s.hub.mu.Unlock()
+	entry, ok := s.hub.sessionByID(params.SessionID)
 	if !ok {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
 			"there is no session %q", params.SessionID)
