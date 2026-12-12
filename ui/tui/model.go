@@ -297,6 +297,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.spinner, cmd = m.spinner.Update(msg)
 		return m, cmd
+	case toolInputMsg:
+		msg.call.FinishInput(msg.arguments, msg.err)
+		m.refreshViewport()
+		return m, nil
 	case callDoneMsg:
 		if msg.err != nil {
 			m.fail(msg.err.Error())
@@ -594,7 +598,7 @@ func (m *model) local(action string) tea.Cmd {
 	case "local.insert_newline":
 		m.editor.newline()
 	case "local.toggle_tool":
-		m.toggleTool(m.transcript.latestTool)
+		return m.toggleTool(m.transcript.latestTool)
 	case "local.toggle_receive":
 		m.drag.enabled = !m.drag.enabled
 		state := "off"

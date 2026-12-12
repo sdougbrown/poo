@@ -758,6 +758,7 @@ func builtinMethod(method string) bool {
 		protocol.MethodSessionFocus,
 		protocol.MethodSessionClose,
 		protocol.MethodSessionHistory,
+		protocol.MethodSessionToolInput,
 		protocol.MethodSessionLiveState,
 		protocol.MethodModelsList,
 		protocol.MethodRunPrompt,

@@ -262,7 +262,8 @@ At a terminal, the REPL uses a readline editor in **vi insert mode** (`vi-insert
 | `Esc` | Stop the active turn/run if working; switch to vi command mode (`vi-command`) when idle. |
 | `Ctrl-C` | Cancel the active run if working; clear the current draft if non-empty; exit the REPL (exit code `130`) when the prompt is empty. |
 | `Shift+Tab` | Cycle the chat model's reasoning level (same as `/thinking`). |
-| `Ctrl-O` | Show or hide the latest tool call's output in a strip above the prompt. |
+| `Ctrl-O` | Show or hide the latest tool call's inputs and result above the prompt. |
+| `PgUp` / `PgDn` | Page through the inspected call without changing the draft. |
 | `Ctrl-A` | Jump to the beginning of the line. |
 | `Ctrl-E` | Jump to the end of the line. |
 | `Ctrl-B` | Move cursor back one character. |
@@ -280,7 +281,9 @@ At a terminal, a steer waits on a pending line above the prompt until the sessio
 
 ### Tool calls
 
-At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own. `Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows a script's source, the pretty-printed output, and one line per nested call. Press `Ctrl-O` again to close it. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
+At a terminal, a tool call draws one line once its result lands: the tool, its summary, and the outcome. A `codemode` call also counts the nested calls its script made, and those calls draw no lines of their own.
+
+`Ctrl-O` opens a strip above the prompt with the latest call expanded. The strip shows labelled inputs, the result, and one line per nested call. For example, inspect a delegation to read the agent's prompt or a script to read its source. When the preview cuts off, the REPL requests the full input. If the request fails, reopen the strip to retry. Use `PgUp` and `PgDn` to read a long input. Press `Ctrl-O` again to close the strip. The strip leaves the transcript and the draft as they are. Piped output draws every call and a preview of its result.
 
 ## Slash Commands
 
@@ -401,11 +404,11 @@ The transcript streams assistant text as it arrives. A resumed session loads its
 
 When a provider request fails, the live transcript adds a short explanation and HTTP status to the settle reason when available. For example, `token expired (HTTP 401)` means you should refresh with the tool that manages your [credentials](/configuration/providers-and-auth). For a read-only Codex CLI or OpenCode store, use that tool instead of `poo auth refresh`.
 
-A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expanded output shows JSON fields on separate lines and preserves plain text. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
+A tool call starts collapsed, with its summary and outcome on one line. Click the tool line to toggle it, or press `Ctrl-O` to toggle the latest top-level call. Expand a call to read its inputs and result. For example, a delegation shows the prompt sent to the agent. If the preview cuts off, the TUI requests the full input from the session. If that fails, the preview stays visible. Close and reopen the call to retry. A collapsed script shows how many calls it made. Expand it to see its source, result, and nested call lines. Click a nested line to inspect that call on its own.
 
 A steer waits above the editor until the run delivers it. Only then does it enter the transcript, with a `»` marker. If the run settles before delivery, a notice asks you to send it again.
 
-Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines and tool output stay plain text. The transcript wraps to the terminal's width, and a resize wraps every block again.
+Replies render as markdown, as they do in [the repl](/getting-started/repl), in the theme's colors. Your own lines stay plain text. [UI plugins](/capabilities/ui-plugins) can label tool fields and style calls without reading the inputs or results. The transcript wraps to the terminal's width, and a resize wraps every block again.
 
 ## Keys
 
@@ -3719,6 +3722,7 @@ A plugin file declares its identity and what it contributes:
 | `slash(name, command, arg, fixed, before, help)` | Declares a slash command that runs a registered CLI command. |
 | `rename(name)` | Names the session. It runs in an intent or timer handler, never in a render. |
 | `theme(**tokens)` | Sets theme tokens by name. |
+| `tool_display(name, fields, marker)` | Declares how clients present a tool's input fields, without exposing arguments to the plugin. |
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
 
@@ -3764,6 +3768,38 @@ def auto(self, ui):
 
 every("2s", auto)
 ```
+
+## Tool displays
+
+`tool_display` customizes tool cards in the TUI, not REPL output. It declares presentation at load time, after `plugin(...)`, naming a tool exactly:
+
+```python
+plugin(name = "tool_cards")
+tool_display("avenor_spawn",
+    fields = [
+        {"name": "agent", "role": "summary"},
+        {"name": "model", "label": "Model", "role": "label"},
+        {"name": "prompt", "label": "Brief", "role": "prompt"},
+    ],
+    marker = "→ ")
+```
+
+`fields` is an ordered list of dictionaries. Each requires a nonempty `name` and a `role`; `label` is optional. The roles are:
+
+| Role | Presentation |
+|---|---|
+| `summary` | Compact text in the tool header. |
+| `label` | A labeled value in expanded details. |
+| `code` | Source code in expanded details. |
+| `prompt` | Multiline prompt text in expanded details. |
+
+`marker` is optional. Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
+
+Field names must be unique within a declaration. Unknown roles, unknown dictionary keys, and non-string values fail the plugin's load.
+
+The last declaration for a tool wins, in file-name order. A failed file contributes nothing. Undeclared tools keep the client's built-in presentation.
+
+The host sends declarations through `theme.tool_displays` in the view protocol. Clients interpret them locally; plugins receive no tool arguments, source code, prompts, or results. A render, timer, or intent handler cannot call `tool_display`.
 
 ## Slots
 
@@ -5406,6 +5442,8 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/configure` | Update session settings between runs | Refused with `busy` while a run is active. Steps apply in order (prompt, chat model, decider, reasoning), and a failing step keeps the earlier ones. |
 | `session/focus` | Read or set the repository the session works in | `dir` resolves to the repository root that holds it, and pins the focus there. `clear` drops the pin. Neither reads only. The session's `working_dir` never changes. |
 | `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. An item that carries files lists them in `attachments` as `{modality, media_type, size, hash}` metadata, never their bytes. |
+| `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
+| `session/tool_input` | Read one tool call's full recorded input | Requires `session_id`, `run_id`, and `handle`. Returns `{"arguments":"..."}` without a preview cap, including nested calls. Missing identifiers return `invalid_params`; unknown sessions return `session_not_found`, closing sessions return `session_closed`. An unknown run returns `run_not_found`; a missing handle within that run returns `tool_call_not_found`. An input exceeding the response queue's byte limit returns `internal_error`, never a truncated success. No capability negotiation is required. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
 | `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. |
 
@@ -5517,6 +5555,8 @@ Event types cover the full lifecycle:
 - **Jobs & feeds**: `job.started`, `job.ended`, `feed.started`, `feed.ended`
 
 A `tool.call` event carries the call's `arguments` as the same capped text its `session/history` item holds, so a live client and a replay draw the call alike. A nested call's event names its parent call's handle in `parent`.
+
+Clients request full recorded arguments only on demand through `session/tool_input`, identifying the call by `(session_id, run_id, handle)`. Its `arguments` is a string containing the recorded JSON, including the JSON-string wrapper used for malformed tool input. The method reads active and reloaded sessions alike. History, events, and live-state previews remain bounded; fetching full input does not widen them.
 
 Clients should ignore unknown event types for forward compatibility within protocol version 1.
 

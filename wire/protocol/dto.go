@@ -578,6 +578,18 @@ type AttachmentMeta struct {
 	Hash string `json:"hash"`
 }
 
+// ToolInputParams are the params of session/tool_input.
+type ToolInputParams struct {
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+	Handle    string `json:"handle"`
+}
+
+// ToolInputResult holds the full recorded arguments, without a preview cap.
+type ToolInputResult struct {
+	Arguments string `json:"arguments"`
+}
+
 // HistoryItem is one entry in a session's history.
 //
 // The item is a projection: it says what happened and where, and it

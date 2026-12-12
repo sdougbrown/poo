@@ -80,7 +80,7 @@ func TestBackgroundMovesTheSameProcessAcrossRunCancellation(t *testing.T) {
 		}
 	}
 	term.press("/bg\r")
-	waitFor(t, term, "background probe · ⚑ started")
+	waitScreen(t, term, "background probe · ⚑ started")
 	for end := time.Now().Add(5 * time.Second); len(transport.Requests()) < 2; {
 		if time.Now().After(end) {
 			t.Fatal("the foreground run did not continue after the handoff")

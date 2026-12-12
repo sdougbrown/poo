@@ -55,9 +55,10 @@ type layout struct {
 	width, height int
 	// footer is the rows reserved at the screen's bottom: the editor's
 	// rows plus the chrome's two.
-	footer     int
-	steers     string
-	inspection []string
+	footer           int
+	steers           string
+	inspection       []string
+	inspectionOffset int
 	// pinned is the portion of footer reserved above the editor.
 	pinned int
 	// last is the row the last committed transcript row was written
@@ -529,8 +530,23 @@ func (l *layout) setInspection(lines []string) {
 	defer l.mu.Unlock()
 	if !slices.Equal(l.inspection, lines) {
 		l.inspection = lines
+		if len(lines) == 0 {
+			l.inspectionOffset = 0
+		}
 		l.refreshPinnedLocked()
 	}
+}
+
+func (l *layout) scrollInspection(direction int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	rows := l.pinned
+	if l.steers != "" {
+		rows--
+	}
+	page := max(1, rows-1)
+	l.inspectionOffset = max(0, min(l.inspectionOffset+direction*page, len(l.inspection)-page))
+	l.refreshPinnedLocked()
 }
 
 func (l *layout) refreshPinnedLocked() {
@@ -561,12 +577,20 @@ func (l *layout) paintChromeLocked(b *strings.Builder) {
 		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.footerTop()+n))
 		b.WriteString(seqEraseLine + ansi.Truncate(l.steers, l.width, "…"))
 	}
-	for i, line := range l.inspection[:min(n, len(l.inspection))] {
-		if i == n-1 && len(l.inspection) > n {
-			line = "… more tool output"
-		}
+	visible := n
+	if len(l.inspection) > n {
+		visible = max(0, n-1)
+	}
+	l.inspectionOffset = min(l.inspectionOffset, max(0, len(l.inspection)-max(1, visible)))
+	start := l.inspectionOffset
+	for i, line := range l.inspection[start:min(start+visible, len(l.inspection))] {
 		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.footerTop()+i))
 		b.WriteString(seqEraseLine + ansi.Truncate(line, l.width, "…"))
+	}
+	if n > 0 && len(l.inspection) > n {
+		b.WriteString(fmt.Sprintf("\x1b[%d;1H\r", l.footerTop()+n-1))
+		hint := fmt.Sprintf("… %d–%d/%d · PgUp/PgDn", start+1, start+visible, len(l.inspection))
+		b.WriteString(seqEraseLine + ansi.Truncate(hint, l.width, "…"))
 	}
 }
 

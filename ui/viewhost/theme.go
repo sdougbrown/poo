@@ -43,6 +43,7 @@ func newStaticView(plugins *plugin.Set, forms []string) staticView {
 		theme.Tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
 	}
 	maps.Copy(theme.Tokens, plugins.Theme())
+	theme.ToolDisplays = plugins.ToolDisplays()
 	var keymap struct {
 		Bindings []protocol.KeyBinding `json:"bindings"`
 	}
