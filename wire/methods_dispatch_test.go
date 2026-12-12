@@ -19,7 +19,9 @@ import (
 // The view methods are excluded: they answer through the host, and the
 // harness links none. The live-state pull is excluded because the
 // server gates it on the negotiation the harness's handshake does not
-// declare; the live-state flows cover it. The permission ask is the
+// declare; the live-state flows cover it. The session list is excluded
+// for the same shape of reason: it is served when the factory supplies
+// a lister, and the paging flows cover it. The permission ask is the
 // client's to answer, and the event notification is the server's to
 // send: neither is dispatched.
 func TestEveryServedMethodIsDispatched(t *testing.T) {
@@ -29,7 +31,8 @@ func TestEveryServedMethodIsDispatched(t *testing.T) {
 
 	for method, shape := range protocol.Methods {
 		if shape.Notification || shape.ServerAsk || shape.View ||
-			method == protocol.MethodInitialize || method == protocol.MethodSessionLiveState {
+			method == protocol.MethodInitialize || method == protocol.MethodSessionLiveState ||
+			method == protocol.MethodSessionList {
 			continue
 		}
 		// The params are garbage for every method that takes any: the

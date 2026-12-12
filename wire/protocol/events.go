@@ -89,6 +89,9 @@ type InputQueued struct {
 	// Origin is the feed instance the input came from, for a feed's
 	// input.
 	Origin string `json:"origin,omitempty"`
+	// Attachments are the files the input carries, described by their
+	// media type, size and hash. Absent when the input has none.
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 }
 
 // InputDelivered is the payload of the input.delivered event.
@@ -103,6 +106,9 @@ type InputDelivered struct {
 	// Origin is the feed instance the input came from, for a feed's
 	// input.
 	Origin string `json:"origin,omitempty"`
+	// Attachments are the files the input carried, described by their
+	// media type, size and hash. Absent when the input has none.
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 }
 
 // InputDropped is the payload of the input.dropped event.

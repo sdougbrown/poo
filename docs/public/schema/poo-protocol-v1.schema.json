@@ -58,6 +58,40 @@
       ],
       "type": "object"
     },
+    "Attachment": {
+      "additionalProperties": false,
+      "properties": {
+        "data": {},
+        "media_type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AttachmentMeta": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "media_type": {
+          "type": "string"
+        },
+        "modality": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "media_type",
+        "modality",
+        "size"
+      ],
+      "type": "object"
+    },
     "Availability": {
       "additionalProperties": false,
       "properties": {
@@ -172,6 +206,9 @@
           "type": "boolean"
         },
         "feeds": {
+          "type": "boolean"
+        },
+        "fork": {
           "type": "boolean"
         },
         "history_origin": {
@@ -592,6 +629,24 @@
       },
       "type": "object"
     },
+    "ForkParams": {
+      "additionalProperties": false,
+      "properties": {
+        "at_seq": {
+          "type": "integer"
+        },
+        "session_dir": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id"
+      ],
+      "type": "object"
+    },
     "FormField": {
       "additionalProperties": false,
       "properties": {
@@ -742,6 +797,13 @@
             "null"
           ]
         },
+        "lineage": {
+          "$ref": "#/$defs/SessionLineage",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -780,6 +842,15 @@
         },
         "at": {
           "type": "string"
+        },
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/AttachmentMeta"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "decision": {
           "type": "string"
@@ -1109,6 +1180,39 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "ListParams": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "ListResult": {
+      "additionalProperties": false,
+      "properties": {
+        "has_more": {
+          "type": "boolean"
+        },
+        "sessions": {
+          "items": {
+            "$ref": "#/$defs/SessionRow"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "has_more"
+      ],
       "type": "object"
     },
     "LiveAside": {
@@ -1783,6 +1887,15 @@
     "MessageParams": {
       "additionalProperties": false,
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/Attachment"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "delivered": {
           "$ref": "#/$defs/Delivered",
           "type": [
@@ -2032,6 +2145,15 @@
     "PromptParams": {
       "additionalProperties": false,
       "properties": {
+        "attachments": {
+          "items": {
+            "$ref": "#/$defs/Attachment"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "delivered": {
           "$ref": "#/$defs/Delivered",
           "type": [
@@ -2249,6 +2371,13 @@
             "null"
           ]
         },
+        "lineage": {
+          "$ref": "#/$defs/SessionLineage",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
         "mode": {
           "type": "string"
         },
@@ -2309,6 +2438,56 @@
         "mode",
         "models",
         "session_id"
+      ],
+      "type": "object"
+    },
+    "SessionLineage": {
+      "additionalProperties": false,
+      "properties": {
+        "seq": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "SessionRow": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "last_activity": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "working_dir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "created_at",
+        "mode",
+        "open",
+        "session_id",
+        "working_dir"
       ],
       "type": "object"
     },
@@ -2458,6 +2637,15 @@
             "object",
             "null"
           ]
+        },
+        "tool_displays": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ToolDisplay"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2477,6 +2665,43 @@
       },
       "type": "object"
     },
+    "ToolDisplay": {
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/ToolField"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "marker": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ToolField": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "role"
+      ],
+      "type": "object"
+    },
     "ToolInfo": {
       "additionalProperties": false,
       "properties": {
@@ -2494,6 +2719,38 @@
         "background",
         "class",
         "name"
+      ],
+      "type": "object"
+    },
+    "ToolInputParams": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "run_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "run_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "ToolInputResult": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "arguments"
       ],
       "type": "object"
     },
@@ -3030,6 +3287,15 @@
           "at": {
             "type": "string"
           },
+          "attachments": {
+            "items": {
+              "$ref": "#/$defs/AttachmentMeta"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "input_id": {
             "type": "string"
           },
@@ -3141,6 +3407,15 @@
         "properties": {
           "at": {
             "type": "string"
+          },
+          "attachments": {
+            "items": {
+              "$ref": "#/$defs/AttachmentMeta"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "input_id": {
             "type": "string"
@@ -4136,6 +4411,14 @@
           "$ref": "#/$defs/FocusResult"
         }
       },
+      "session/fork": {
+        "params": {
+          "$ref": "#/$defs/ForkParams"
+        },
+        "result": {
+          "$ref": "#/$defs/SessionInfo"
+        }
+      },
       "session/get": {
         "params": {
           "$ref": "#/$defs/GetParams"
@@ -4150,6 +4433,14 @@
         },
         "result": {
           "$ref": "#/$defs/HistoryResult"
+        }
+      },
+      "session/list": {
+        "params": {
+          "$ref": "#/$defs/ListParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ListResult"
         }
       },
       "session/live_state": {
@@ -4188,6 +4479,14 @@
         },
         "result": {
           "$ref": "#/$defs/ResumeRunResult"
+        }
+      },
+      "session/tool_input": {
+        "params": {
+          "$ref": "#/$defs/ToolInputParams"
+        },
+        "result": {
+          "$ref": "#/$defs/ToolInputResult"
         }
       },
       "settings/get": {
@@ -4638,6 +4937,27 @@
           "const": "2.0"
         },
         "method": {
+          "const": "session/fork"
+        },
+        "params": {
+          "$ref": "#/$defs/ForkParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
           "const": "session/get"
         },
         "params": {
@@ -4663,6 +4983,27 @@
         },
         "params": {
           "$ref": "#/$defs/HistoryParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/list"
+        },
+        "params": {
+          "$ref": "#/$defs/ListParams"
         }
       },
       "required": [
@@ -4767,6 +5108,27 @@
         },
         "params": {
           "$ref": "#/$defs/ResumeRunParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/tool_input"
+        },
+        "params": {
+          "$ref": "#/$defs/ToolInputParams"
         }
       },
       "required": [
