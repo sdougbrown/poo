@@ -17,7 +17,8 @@ import (
 //     later binary may add them, and the client ignores the ones it
 //     does not understand.
 //   - An unknown key in the capabilities is tolerated.
-//   - An event type the client does not know is ignored.
+//   - An event type the registry does not own is a failure, unless an
+//     announced capability covers it.
 
 // decode reads a known shape and fails on a field the shape does not
 // have.
