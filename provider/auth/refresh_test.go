@@ -13,6 +13,33 @@ import (
 	"github.com/sdougbrown/poo/provider/auth"
 )
 
+func TestRefreshRejectedRefusesATradedAccountChange(t *testing.T) {
+	path := authFile(t, fmt.Sprintf(stored, expires(time.Hour)))
+	answer := traded(t, codexToken(t, newAccount), time.Hour)
+	endpoint := newTokenEndpoint(t, func() (int, string) { return http.StatusOK, answer }, nil)
+	credentials := auth.Credentials{Path: path, TokenURL: endpoint.URL, Now: clock}
+	token, err := credentials.RefreshRejected(t.Context(), auth.Codex, auth.Token{Access: oldAccess, AccountID: oldAccount})
+	if !errors.Is(err, auth.ErrRefresh) || token.Access != "" || endpoint.count() != 1 {
+		t.Fatalf("wanted one refused trade, got %d trades, token returned: %t, err: %v", endpoint.count(), token.Access != "", err)
+	}
+	if got := storedCredential(t, path); got.Access != oldAccess || got.AccountID != oldAccount {
+		t.Error("replaced the credential with a grant for another account")
+	}
+}
+
+func TestRefreshRejectedNeverTradesACodexCLIGrant(t *testing.T) {
+	path := aCodexFile(t, time.Hour)
+	endpoint := anUnusedEndpoint(t)
+	credentials := auth.Credentials{Path: path, TokenURL: endpoint.URL, Now: clock}
+	rejected, err := credentials.Access(t.Context(), auth.Codex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := credentials.RefreshRejected(t.Context(), auth.Codex, rejected); !errors.Is(err, auth.ErrForeignFile) {
+		t.Fatalf("wanted a foreign file refusal, got %v", err)
+	}
+}
+
 // TestAForcedRefreshTradesALiveCredentialOnce covers the job of the forced
 // refresh: a credential with hours left is traded anyway, exactly once. What
 // the endpoint traded is what the caller and the file hold. The access that

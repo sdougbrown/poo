@@ -546,7 +546,7 @@ type Credentials struct {
 // back. A caller that gets ErrPersist gets no token either, because the traded
 // token would go into a session the next process cannot reload.
 func (c Credentials) Access(ctx context.Context, p Provider) (Token, error) {
-	return c.token(ctx, p, false)
+	return c.token(ctx, p, false, nil)
 }
 
 // Refresh trades the credential's refresh token for a new one, whether the
@@ -561,7 +561,17 @@ func (c Credentials) Refresh(ctx context.Context, p Provider) (Token, error) {
 	if c.ReadOnly {
 		return Token{}, fmt.Errorf("%w: poo does not trade its credential", ErrReadOnly)
 	}
-	return c.token(ctx, p, true)
+	return c.token(ctx, p, true, nil)
+}
+
+// RefreshRejected replaces an access token the provider rejected before its
+// local expiry. A concurrent writer's live replacement for the same account
+// wins, even inside the refresh leeway. Only Access and AccountID are needed.
+func (c Credentials) RefreshRejected(ctx context.Context, p Provider, rejected Token) (Token, error) {
+	if rejected.Access == "" || (p.needsAccount() && rejected.AccountID == "") {
+		return Token{}, ErrNoCredential
+	}
+	return c.token(ctx, p, false, &rejected)
 }
 
 // readiness is how much life a credential must have left to be used or
@@ -635,15 +645,18 @@ func (c Credentials) readOnlyToken(ctx context.Context, p Provider) (Token, erro
 	return c.oauthToken(p, stored)
 }
 
-// token reads the credential, trades it when force says so or when it is not
-// live, and writes the traded one back. The whole of it is one critical
-// section under pi's lock.
-func (c Credentials) token(ctx context.Context, p Provider, force bool) (Token, error) {
+// token decides whether to trade and stores the result under the same lock
+// as the read. A rejection invalidates only the access token actually sent.
+func (c Credentials) token(ctx context.Context, p Provider, force bool, rejected *Token) (Token, error) {
 	if c.Path == "" {
 		return Token{}, errors.New("auth: no auth.json path")
 	}
 	if c.ReadOnly {
-		return c.readOnlyToken(ctx, p)
+		token, err := c.readOnlyToken(ctx, p)
+		if err == nil && rejected != nil && (token.Access == rejected.Access || token.AccountID != rejected.AccountID) {
+			return Token{}, ErrReadOnly
+		}
+		return token, err
 	}
 	var token Token
 	_, err := c.writeLocked(ctx, false, func(doc document) (Status, bool, error) {
@@ -653,11 +666,20 @@ func (c Credentials) token(ctx context.Context, p Provider, force bool) (Token, 
 		}
 		// The refusal of a credential that is not oauth comes before the trade:
 		// the endpoint is not asked for a token an api key cannot be.
-		if _, err := c.oauthToken(p, stored); err != nil {
+		token, err = c.oauthToken(p, stored)
+		if err != nil {
 			return Status{}, false, err
 		}
-		changed := false
-		if force || !stored.live(c.now(), c.leeway()) {
+		leeway := c.leeway()
+		if rejected != nil {
+			if token.AccountID != rejected.AccountID {
+				return Status{}, false, fmt.Errorf("%w: the stored credential changed accounts", ErrNoCredential)
+			}
+			force = token.Access == rejected.Access
+			leeway = 0
+		}
+		changed := force || !stored.live(c.now(), leeway)
+		if changed {
 			// A file the format never writes back is refused before the trade, not
 			// after it: a trade the write cannot record would spend the refresh
 			// token and leave the file holding the spent one.
@@ -668,15 +690,17 @@ func (c Credentials) token(ctx context.Context, p Provider, force bool) (Token, 
 			if err != nil {
 				return Status{}, false, err
 			}
+			token, err = c.oauthToken(p, refreshed)
+			if err != nil {
+				return Status{}, false, err
+			}
+			if rejected != nil && token.AccountID != rejected.AccountID {
+				return Status{}, false, fmt.Errorf("%w: the refreshed credential changed accounts", ErrRefresh)
+			}
 			if err := encodeEntry(doc.path, p.ID, doc.entries, refreshed); err != nil {
 				return Status{}, false, fmt.Errorf("%w: %w", ErrPersist, err)
 			}
 			stored = refreshed
-			changed = true
-		}
-		token, err = c.oauthToken(p, stored)
-		if err != nil {
-			return Status{}, false, err
 		}
 		return c.status(doc, p, stored), changed, nil
 	})

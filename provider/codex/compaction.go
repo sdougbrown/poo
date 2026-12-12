@@ -50,8 +50,9 @@ func (t *Transport) Compact(ctx context.Context, in core.NativeCompaction) (core
 	// The opened reader is kept whole because the window is read from the
 	// response's own items, which the stream interface does not carry.
 	var stream *responses.Reader
+	var recovery credentialRecovery
 	open := func(ctx context.Context) (support.Reader, error) {
-		reader, err := t.open(ctx, body, session)
+		reader, err := t.open(ctx, body, session, &recovery)
 		if err != nil {
 			return nil, err
 		}

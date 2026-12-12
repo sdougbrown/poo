@@ -76,8 +76,8 @@ type Options struct {
 	Model string
 	// Credentials resolves the credential a request goes out with.
 	//
-	// It is called once per attempt, so an expired token is replaced
-	// between attempts rather than failing the run. The transport never
+	// Each attempt calls it unless RefreshRejected supplies the credential
+	// after an explicit rejection. The transport never
 	// reads a credential file or an environment variable itself. The
 	// consumer that links this package resolves the token and the account,
 	// and a test resolves a fixed one.
@@ -94,6 +94,10 @@ type Options struct {
 	//
 	// A nil resolver fails every request with a configuration error.
 	Credentials func(ctx context.Context) (Credential, error)
+	// RefreshRejected optionally replaces a credential rejected with HTTP
+	// 401 token_expired. At most one attempt per request calls it, under
+	// that attempt's timeout. It must return a new token for the same account.
+	RefreshRejected func(ctx context.Context, rejected Credential) (Credential, error)
 	// ModelInfo is the model's info. It names the reasoning control, the
 	// tools mode and the attachments the model reads.
 	//
@@ -209,8 +213,9 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 		SessionID: session,
 	}
 
+	var recovery credentialRecovery
 	open := func(ctx context.Context) (support.Reader, error) {
-		return t.open(ctx, body, session)
+		return t.open(ctx, body, session, &recovery)
 	}
 	report := support.Reporter(t.cfg.OnAttempt, req.OnAttempt)
 	reader, attempt, err := support.OpenWithRetry(ctx, t.policy, open, report)
@@ -251,8 +256,9 @@ func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []cor
 	if err != nil {
 		return nil, err
 	}
+	var recovery credentialRecovery
 	open := func(ctx context.Context) (support.Reader, error) {
-		return t.open(ctx, body, prev.SessionID)
+		return t.open(ctx, body, prev.SessionID, &recovery)
 	}
 	report := support.Reporter(t.cfg.OnAttempt, nil)
 	reader, attempt, err := support.OpenWithRetry(ctx, t.policy, open, report)
@@ -288,10 +294,11 @@ func (e *redirectError) Error() string {
 // store that never answers cannot hold an attempt. The bound ending while
 // the run is alive is a resolution that did not finish in time, not the
 // run stopping. That is why the parent is kept apart from it.
-func (t *Transport) open(ctx context.Context, body []byte, session string) (*responses.Reader, error) {
+func (t *Transport) open(ctx context.Context, body []byte, session string, recovery *credentialRecovery) (*responses.Reader, error) {
 	// One parse serves both bounds, and open runs once per attempt.
 	bound := responses.SilenceBound(body)
-	return support.OpenStream(ctx, support.OpenOptions[*responses.Reader]{
+	var sent Credential
+	reader, err := support.OpenStream(ctx, support.OpenOptions[*responses.Reader]{
 		Client:  t.http,
 		Timeout: t.cfg.Timeout,
 		// A persistent turn can stay silent for the whole deadline, so
@@ -320,7 +327,7 @@ func (t *Transport) open(ctx context.Context, body []byte, session string) (*res
 			// a token store that never answers cannot hold an attempt. The
 			// caller's context stays apart from that bound, so a resolution
 			// the bound ended is told from the run stopping.
-			credential, err := t.credential(ctx, requestCtx)
+			credential, err := recovery.resolve(t, ctx, requestCtx)
 			if err != nil {
 				return nil, err
 			}
@@ -329,10 +336,76 @@ func (t *Transport) open(ctx context.Context, body []byte, session string) (*res
 				return nil, err
 			}
 			t.setHeaders(req, credential, session)
+			sent = credential
 			return req, nil
 		},
 		Build: responses.NewReader,
 	})
+	var failure *core.ProviderError
+	if sent.Token == "" || !errors.As(err, &failure) {
+		return reader, err
+	}
+	if recovery.refreshed && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden) {
+		failure.Message = "Codex rejected the replacement credential" + signInAdvice
+		if failure.Code != "token_expired" {
+			failure.Code = ""
+		}
+		return nil, failure
+	}
+	if failure.Status != http.StatusUnauthorized || failure.Code != "token_expired" {
+		return nil, err
+	}
+	expired := expiredCredential("Codex reported an expired access token")
+	if t.cfg.RefreshRejected == nil {
+		return nil, expired
+	}
+	recovery.rejected = sent
+	return nil, &support.RetryWithCredential{ProviderError: expired}
+}
+
+// credentialRecovery belongs to one logical request, including any attempts
+// reopened by the stream reader before its first delta.
+type credentialRecovery struct {
+	rejected  Credential
+	refreshed bool
+}
+
+func (r *credentialRecovery) resolve(t *Transport, parent, ctx context.Context) (Credential, error) {
+	if r.rejected.Token == "" {
+		return t.credential(parent, ctx)
+	}
+	var credential Credential
+	var err error
+	if !r.refreshed {
+		r.refreshed = true
+		credential, err = t.cfg.RefreshRejected(ctx, r.rejected)
+		if parent.Err() != nil {
+			return Credential{}, parent.Err()
+		}
+		if err != nil || ctx.Err() != nil {
+			return Credential{}, expiredCredential("could not refresh the expired Codex credential")
+		}
+	} else {
+		credential, err = t.credential(parent, ctx)
+		if err != nil {
+			return Credential{}, err
+		}
+	}
+	if credential.AccountID != r.rejected.AccountID || credential.Token == "" || credential.Token == r.rejected.Token {
+		return Credential{}, expiredCredential("no replacement Codex credential for the same account")
+	}
+	return credential, nil
+}
+
+// Neither the rejection body nor a resolver error is safe to include in an
+// attempt report: either can echo credentials.
+const signInAdvice = "; for a read-only or shared credential, refresh it with the tool that owns it; otherwise run poo login codex"
+
+func expiredCredential(reason string) *core.ProviderError {
+	return &core.ProviderError{
+		Kind: core.ProviderKindAuthFailed, Status: http.StatusUnauthorized, Code: "token_expired",
+		Message: reason + signInAdvice,
+	}
 }
 
 // sessionID returns the session a request names, clamped to the length the

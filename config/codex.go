@@ -51,15 +51,20 @@ func (r *Runtime) codexTransport(model core.ModelInfo) (core.ChatTransport, erro
 				"set auth_file, or pi_auth_file for pi's auth.json",
 		}
 	}
+	credentials := auth.Credentials{Path: path, HTTP: r.httpClient, ReadOnly: r.Settings.AuthReadonlyEnabled()}
 	return codex.New(codex.Options{
 		Endpoint:    endpoint,
 		Model:       model.ModelID,
-		Credentials: codexCredentials(auth.Credentials{Path: path, HTTP: r.httpClient, ReadOnly: r.Settings.AuthReadonlyEnabled()}),
-		ModelInfo:   model,
-		ToolsMode:   string(model.Tools.Mode),
-		Reasoning:   r.codexReasoning(model),
-		HTTPClient:  r.httpClient,
-		UserAgent:   r.Build.UserAgent(),
+		Credentials: codexCredentials(credentials),
+		RefreshRejected: func(ctx context.Context, rejected codex.Credential) (codex.Credential, error) {
+			token, err := credentials.RefreshRejected(ctx, auth.Codex, auth.Token{Access: rejected.Token, AccountID: rejected.AccountID})
+			return codex.Credential{Token: token.Access, AccountID: token.AccountID}, err
+		},
+		ModelInfo:  model,
+		ToolsMode:  string(model.Tools.Mode),
+		Reasoning:  r.codexReasoning(model),
+		HTTPClient: r.httpClient,
+		UserAgent:  r.Build.UserAgent(),
 	}), nil
 }
 
@@ -85,9 +90,7 @@ func (r *Runtime) codexReasoning(model core.ModelInfo) string {
 	return core.QuietestLevel(model.ReasoningLevels)
 }
 
-// codexCredentials returns the resolver the Codex transport calls once per
-// attempt, so a token that expires between attempts is refreshed rather than
-// failing the run.
+// codexCredentials resolves a credential for an ordinary Codex attempt.
 //
 // The auth store owns the read, the refresh and the write under pi's lock; this only
 // hands the transport the token and the account the token names.
