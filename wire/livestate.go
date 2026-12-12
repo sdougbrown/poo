@@ -66,22 +66,28 @@ func (s *server) startLivePump(entry *session) {
 	if !s.liveStateEnabled() {
 		return
 	}
-	att := s.attachmentOf(entry)
-	if att == nil {
+	// The start is exclusive with the attachment's removal: the session's
+	// lock is held across the closing check and the started set, and the
+	// server's lock across the lookup, so an attach that races a detach
+	// either starts a pump the removal will retire, or starts none. The
+	// lock order is the session's, then the server's, then the
+	// attachment's — the order every holder of two of them follows.
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	if entry.closing || entry.closed {
 		return
 	}
-	// A close that raced the registration has already retired an opening it
-	// saw as pump-less, so a pump must not start behind it.
-	entry.mu.Lock()
-	if entry.closing || entry.closed {
-		entry.mu.Unlock()
+	s.mu.Lock()
+	att := s.attachments[entry.id]
+	if att == nil || att.entry != entry {
+		s.mu.Unlock()
 		return
 	}
 	att.mu.Lock()
 	already := att.live.started
 	att.live.started = true
 	att.mu.Unlock()
-	entry.mu.Unlock()
+	s.mu.Unlock()
 	if already {
 		return
 	}

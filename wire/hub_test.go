@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -601,6 +602,115 @@ func TestAnAttachBelowTheByteBudgetResets(t *testing.T) {
 		if seq <= floor {
 			t.Errorf("the attach at the floor replayed event %d, want only events above %d", seq, floor)
 		}
+	}
+}
+
+// Two attachments' live-state pumps are their own: a detach ends one
+// pump and the other attachment's invalidations keep arriving.
+func TestALiveStatePumpSurvivesAnotherAttachmentsDetach(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
+	})
+	var sess *core.Session
+	factory.onCreateSession = func(s *core.Session) { sess = s }
+	hub := wire.NewHub()
+	start := func() *harness {
+		h := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
+		h.initializeWithCaps(protocol.ClientCapabilities{PermissionAnswers: true, LiveState: true})
+		return h
+	}
+	h1 := start()
+	h2 := start()
+
+	sessionID := createSession(t, h1)
+	opening := attach(t, h2, sessionID, 0).Opening
+
+	// A revision both attachments' pumps invalidate for.
+	if err := sess.SetReasoning("high"); err != nil {
+		t.Fatalf("the publication was refused: %v", err)
+	}
+	awaitHint(t, h1, sessionID, opening, 1)
+	awaitHint(t, h2, sessionID, opening, 1)
+
+	// One attachment detaches; the other's pump carries on.
+	if _, rerr := h2.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the detach was refused: %v", rerr)
+	}
+	if err := sess.SetReasoning("low"); err != nil {
+		t.Fatalf("the publication was refused: %v", err)
+	}
+	awaitHint(t, h1, sessionID, opening, 2)
+}
+
+// A detach of a session the connection never attached to is refused:
+// the client learns its own bookkeeping is wrong.
+func TestADetachOfASessionTheConnectionNeverAttachedIsRefused(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	_, rerr := h2.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID})
+	if rerr == nil {
+		t.Fatal("the detach was answered, want not_attached")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataNotAttached {
+		t.Fatalf("the detach failed with %v, want %s", rerr, protocol.DataNotAttached)
+	}
+}
+
+// An attach of a closing session is refused: the close holds the
+// store's release, and the window — the session is marked closing, its
+// records not yet released — is where a third connection arrives.
+func TestAnAttachOfAClosingSessionIsRefused(t *testing.T) {
+	releaseEntered := make(chan struct{})
+	releaseProceed := make(chan struct{})
+	var proceedOnce sync.Once
+	proceed := func() { proceedOnce.Do(func() { close(releaseProceed) }) }
+	defer proceed()
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "ok", Finish: "stop"})
+	})
+	var releaseOnce sync.Once
+	factory.onRelease = func() {
+		releaseOnce.Do(func() {
+			close(releaseEntered)
+			<-releaseProceed
+		})
+	}
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+
+	closeDone := make(chan error, 1)
+	go func() {
+		_, rerr := h1.call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: sessionID})
+		var err error
+		if rerr != nil {
+			err = rerr
+		}
+		closeDone <- err
+	}()
+	<-releaseEntered
+
+	// The close holds the store's release: the session is closing, and
+	// a connection that attaches now is refused rather than left
+	// attached to a dying opening.
+	_, rerr := h2.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: sessionID})
+	if rerr == nil {
+		t.Fatal("the attach of a closing session was answered, want session_closed")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataSessionClosed {
+		t.Fatalf("the attach failed with %v, want %s", rerr, protocol.DataSessionClosed)
+	}
+	proceed()
+	if err := <-closeDone; err != nil {
+		t.Fatalf("the close failed: %v", err)
 	}
 }
 

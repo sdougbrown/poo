@@ -594,6 +594,13 @@ func (s *server) removeSession(entry *session) {
 		delete(s.sessions, entry.id)
 	}
 	if att, ok := s.attachments[entry.id]; ok && att.entry == entry {
+		// The pump the attachment may have started is marked retired
+		// before the attachment goes: a start that raced the removal
+		// either set started first — and the pump ends on this channel —
+		// or finds the attachment gone and never starts. The hint a pump
+		// queued before it ended is withdrawn with the attachment.
+		att.live.retireOnce.Do(func() { close(att.live.retiring) })
+		s.out.retireHint(hintKey{entry: entry, kind: hintLiveState, conn: s})
 		delete(s.attachments, entry.id)
 	}
 }
