@@ -208,6 +208,7 @@ func LiveStateOf(state core.LiveState) protocol.LiveState {
 	out := protocol.LiveState{
 		Session: protocol.LiveSession{
 			ID:         state.Session.ID,
+			Name:       state.Session.Name,
 			Mode:       state.Session.Mode,
 			WorkingDir: state.Session.WorkingDir,
 			RecordsDir: state.Session.RecordsDir,

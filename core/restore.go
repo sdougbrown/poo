@@ -740,6 +740,9 @@ func (s *Session) rebuild(records []Record, out *Restored) (*CompactionRecord, e
 			if r.Reason == ReasonInterrupted {
 				out.Interrupted = append(out.Interrupted, r.RunID)
 			}
+		case *SessionNamedRecord:
+			// The latest record wins, and an empty name clears it.
+			s.name = r.Name
 		}
 	}
 	// The turns that produced no message stand where the view stands

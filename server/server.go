@@ -493,6 +493,12 @@ func rolesOf(sess *core.Session, runtime *config.Runtime) protocol.ModelRoles {
 // Create builds a session.
 func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
 	f.client.set(env.Client)
+	// The name is checked before anything is opened: a name the log cannot
+	// hold leaves no session behind.
+	name, err := core.ValidateSessionName(params.Name)
+	if err != nil {
+		return nil, nil, err
+	}
 	model := ""
 	deciderName := ""
 	if params.Models != nil {
@@ -576,8 +582,21 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		_ = store.Close()
 		return nil, nil, err
 	}
+	// The name is the request's, recorded as the session's first
+	// session.named record: the header is not where a name lives, so a
+	// rename and a create write the same record. A store that refuses the
+	// record fails the create rather than answer with a session that has
+	// no name the client asked for.
+	if name != "" {
+		if err := sess.SetName(ctx, name); err != nil {
+			_ = sess.Close()
+			_ = store.Close()
+			return nil, nil, err
+		}
+	}
 	info := &wire.Info{
 		Mode:   mode,
+		Name:   sess.Name(),
 		Tools:  toolInfos(runtime.Profile.Tools),
 		Skills: skillInfos(runtime.Skills),
 		Models: rolesOf(sess, runtime),
@@ -696,6 +715,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	}
 	info := &wire.Info{
 		Mode:             string(loaded.Metadata.Mode),
+		Name:             resumed.Session.Name(),
 		SessionDir:       session.StoreDir(store),
 		Tools:            toolInfos(runtime.Profile.Tools),
 		Skills:           skillInfos(runtime.Skills),

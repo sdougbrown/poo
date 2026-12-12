@@ -1262,3 +1262,45 @@ func TestAnAppendAfterALoadContinuesTheSequence(t *testing.T) {
 		}
 	}
 }
+
+// TestAListingCarriesTheSessionName covers the SQLite store's
+// projection: the listing holds the name the latest session.named record
+// set, and an empty record clears it.
+func TestAListingCarriesTheSessionName(t *testing.T) {
+	_, store := newTestStore(t)
+	ctx := context.Background()
+
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	for _, name := range []string{"first", "second"} {
+		if err := store.Append(ctx, &core.SessionNamedRecord{
+			RecordMeta: core.NewRecordMeta("session.named"),
+			Name:       name,
+			NamedAt:    "2026-10-20T00:00:01Z",
+		}); err != nil {
+			t.Fatalf("appending the name %q: %v", name, err)
+		}
+	}
+	summaries, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].Name != "second" {
+		t.Fatalf("the listing is %+v, want one session named second", summaries)
+	}
+
+	if err := store.Append(ctx, &core.SessionNamedRecord{
+		RecordMeta: core.NewRecordMeta("session.named"),
+		NamedAt:    "2026-10-20T00:00:02Z",
+	}); err != nil {
+		t.Fatalf("clearing the name: %v", err)
+	}
+	summaries, err = store.List(ctx)
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if summaries[0].Name != "" {
+		t.Errorf("the cleared session is listed as %q, want no name", summaries[0].Name)
+	}
+}

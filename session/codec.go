@@ -99,6 +99,7 @@ var recordTypes = map[string]func() core.Record{
 	"compaction":             func() core.Record { return &core.CompactionRecord{} },
 	"handoff":                func() core.Record { return &core.HandoffRecord{} },
 	"session.models_changed": func() core.Record { return &core.ModelsChangedRecord{} },
+	"session.named":          func() core.Record { return &core.SessionNamedRecord{} },
 	"model.output_limit":     func() core.Record { return &core.OutputLimitLearnedRecord{} },
 	"decision":               func() core.Record { return &core.DecisionRecord{} },
 	"input.queued":           func() core.Record { return &core.InputQueuedRecord{} },

@@ -767,6 +767,18 @@ type HandoffRecord struct {
 	CreatedAt string `json:"created_at"`
 }
 
+// SessionNamedRecord records the session's name and when it was set.
+//
+// The latest record wins, and an empty name clears it: a reader folds the
+// records in order, and the name it ends with is the session's.
+type SessionNamedRecord struct {
+	RecordMeta
+	// Name is the session's name. It is empty when the name was cleared.
+	Name string `json:"name"`
+	// NamedAt is the RFC 3339 time the name was set, in UTC.
+	NamedAt string `json:"named_at"`
+}
+
 // ModelsChangedRecord records that the session switched models.
 //
 // The switch is recorded between the runs, so a reader of the log knows

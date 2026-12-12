@@ -603,6 +603,10 @@ const (
 	EventModelOutputLimit EventName = "model.output_limit"
 	// EventModelsChanged is emitted when the session switches models.
 	EventModelsChanged EventName = "session.models_changed"
+	// EventSessionRenamed is emitted when the session's name is set or
+	// cleared. The session.named record is the fact; this event announces
+	// the change to attached clients.
+	EventSessionRenamed EventName = "session.renamed"
 )
 
 // Event is one thing that happened in a session.

@@ -103,6 +103,7 @@ A record that someone produced also carries an `origin`:
 | `turn.interrupted` | Once per turn an interrupt cut short. |
 | `compaction` | Once per compaction a compactor produced. |
 | `session.models_changed` | Once per model switch, between the runs. |
+| `session.named` | Once per name set or cleared. The latest record wins. |
 | `model.output_limit` | Once per learned output cap, when an endpoint rejects a request's `max_tokens`. |
 | `decision` | Once per decision call, failures included. |
 | `permission.asked` | Once per permission ask, when the run starts waiting for an answer. |
@@ -715,6 +716,21 @@ reader of the log knows which model answered which turn.
 
 The history is never truncated by a switch. A view that does not fit the
 new window is a warning, and the next run settles `context_exhausted`.
+
+## `session.named`
+
+The session's name was set or cleared. The latest record wins, and an empty
+`name` clears it, so a reader folds the records in order and keeps the last
+name it read. The record survives reload and compaction: it is a record of
+the log, not of the model's view.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `name` | string | The session's name, empty when it was cleared. |
+| `named_at` | string | RFC 3339 time the name was set, in UTC. |
+
+A rename is allowed while a run is active: the name is not part of the
+model's context.
 
 ## `model.output_limit`
 

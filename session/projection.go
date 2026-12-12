@@ -88,6 +88,9 @@ func MetadataOfRecord(created *core.SessionCreatedRecord) Metadata {
 type Listing struct {
 	// ID identifies the session.
 	ID string
+	// Name is the session's name, and empty when it has none. The latest
+	// session.named record is its source.
+	Name string
 	// CreatedAt is when the session was created.
 	CreatedAt time.Time
 	// Mode is the session's persistence mode.
@@ -131,11 +134,14 @@ func (Projection) Summarize(meta Metadata, recs []core.Record) Listing {
 			line.CreatedAt = r.CreatedAt
 			line.Mode = r.Mode
 			line.Build = r.Build
+		case *core.SessionNamedRecord:
+			line.Name = r.Name
 		}
 		scan.add(line)
 	}
 	sum := Listing{
 		ID:           meta.SessionID,
+		Name:         scan.name,
 		CreatedAt:    meta.CreatedAt,
 		Mode:         meta.Mode,
 		WorkingDir:   meta.WorkingDir,
@@ -166,6 +172,9 @@ type summaryLine struct {
 	Profile string `json:"profile"`
 	// Build names the binary of a session.created record.
 	Build core.BuildInfo `json:"build"`
+	// Name is the name a session.named record set. The latest record
+	// wins, so a reader folds them in order.
+	Name string `json:"name"`
 }
 
 // scanned is what a summary is built from.
@@ -180,6 +189,9 @@ type scanned struct {
 	profile string
 	// build names the binary that created the session.
 	build core.BuildInfo
+	// name is the session's name, as the latest session.named record set
+	// it.
+	name string
 	// runs is the number of runs the session had.
 	runs int
 	// lastReason is the settle reason of the session's last run.
@@ -201,6 +213,9 @@ func (s *scanned) add(line summaryLine) {
 		s.runs++
 	case "run.settled":
 		s.lastReason = line.Reason
+	case "session.named":
+		// The latest record wins, and an empty name clears it.
+		s.name = line.Name
 	}
 	if ts := parseTime(line.TS); ts.After(s.lastActivity) {
 		s.lastActivity = ts
