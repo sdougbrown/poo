@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -26,14 +27,44 @@ type Session struct {
 	published map[string]starlark.Value
 	// changed says a call changed what a render reads.
 	changed bool
-	// rename names the session the view belongs to, nil when the host
-	// gives no session. The rename builtin is the only caller.
-	rename func(string) error
+	// rename is the name a plugin asked for, and nil when none is pending.
+	// The host takes it after the call and applies it off the owner, so a
+	// handler never waits on the session's store.
+	rename *Rename
 }
 
-// SetRename gives the session what the rename builtin calls: the host's
-// rename of the session this projection serves.
-func (s *Session) SetRename(fn func(string) error) { s.rename = fn }
+// Rename is one name a plugin asked the host to apply.
+type Rename struct {
+	// Plugin names the plugin that asked, so a refusal reaches it.
+	Plugin string
+	// Name is the requested name, already validated.
+	Name string
+}
+
+// TakeRename returns the pending name and clears it.
+//
+// It runs on the session's owner, where every call into the plugins runs:
+// the pending name is the projection's state, and the host takes it before
+// the owner is released.
+func (s *Session) TakeRename() (Rename, bool) {
+	if s.rename == nil {
+		return Rename{}, false
+	}
+	pending := *s.rename
+	s.rename = nil
+	return pending, true
+}
+
+// RefuseRename faults the plugin whose rename the session refused, with the
+// refusal as the diagnostic. It runs on the owner.
+func (s *Session) RefuseRename(pending Rename, message string) {
+	for _, inst := range s.instances {
+		if inst.plugin.name == pending.Plugin {
+			s.fault(inst, errors.New(message))
+			return
+		}
+	}
+}
 
 // instance is one plugin's state in a session.
 type instance struct {

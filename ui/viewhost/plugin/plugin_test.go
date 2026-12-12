@@ -544,8 +544,10 @@ slot("footer.left", left)
 `,
 	})
 	session := set.Session()
-	session.SetRename(func(string) error { t.Error("a render reached the session's rename"); return nil })
 	_, diagnostics := session.Render(plugin.View{})
+	if pending, ok := session.TakeRename(); ok {
+		t.Errorf("a render asked for the name %q", pending.Name)
+	}
 	if len(diagnostics) != 1 {
 		t.Fatalf("the render reported %d diagnostics, want one: %+v", len(diagnostics), diagnostics)
 	}

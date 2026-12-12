@@ -2,7 +2,6 @@ package viewhost
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -204,7 +203,7 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 	// The reads outlive any one view: the row another session reads is built
 	// from them, so their context is the projection's.
 	gitCtx, gitCancel := context.WithCancel(context.Background())
-	p := &projection{
+	return &projection{
 		gitCtx:      gitCtx,
 		gitCancel:   gitCancel,
 		host:        h,
@@ -219,17 +218,27 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 		exited:      make(chan struct{}),
 		plugins:     h.opts.Plugins.Session(),
 	}
-	// The plugins' rename reaches the session through the wire's own
-	// dispatch, the same route a routed intent takes: the host never
-	// writes the session's name itself.
-	p.plugins.SetRename(func(name string) error {
-		_, rerr := h.conn.Dispatch(protocol.MethodSessionRename, protocol.RenameParams{SessionID: id, Name: name})
-		if rerr != nil {
-			return errors.New(rerr.Message)
-		}
-		return nil
-	})
-	return p
+}
+
+// applyRename names the session through the wire's own dispatch, the same
+// route a routed intent takes: the host never writes the session's name
+// itself.
+//
+// It runs off the owner. A rename is one small store append, but the owner
+// is shared with the view's rendering, so the append waits for the run's
+// records elsewhere.
+func (p *projection) applyRename(pending plugin.Rename) *protocol.Error {
+	_, rerr := p.host.conn.Dispatch(protocol.MethodSessionRename, protocol.RenameParams{SessionID: p.id, Name: pending.Name})
+	return rerr
+}
+
+// reportRename faults the plugin whose name the session refused, on the
+// owner, with the refusal as the diagnostic.
+func (p *projection) reportRename(pending plugin.Rename, rerr *protocol.Error) {
+	if rerr == nil {
+		return
+	}
+	_ = p.call(func() { p.plugins.RefuseRename(pending, rerr.Message) })
 }
 
 // signal sets a one-deep wake without waiting.
@@ -398,6 +407,15 @@ func (p *projection) step() {
 	}
 	if p.plugins.Tick(now, p.pluginView()) {
 		v.stale = true
+	}
+	// A timer's rename is applied off the owner: the dispatch is a store
+	// append, and the owner is where the view renders.
+	if pending, ok := p.plugins.TakeRename(); ok {
+		go func() {
+			if rerr := p.applyRename(pending); rerr != nil {
+				p.reportRename(pending, rerr)
+			}
+		}()
 	}
 	if v.stale && !now.Before(v.lastSend.Add(coalesceWindow)) {
 		p.sendPartial()

@@ -674,7 +674,7 @@ func commandBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 }
 
 // slashBuiltin declares a slash command that runs a registered CLI command:
-// slash(name, command, arg = ?, args = ?, help = ?).
+// slash(name, command, arg = ?, fixed = ?, before = ?, help = ?).
 //
 // The declaration names the registered command and how the typed text maps
 // into its arguments; it never names an executable or a shell string. The

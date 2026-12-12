@@ -1,7 +1,9 @@
 package viewhost
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/sdougbrown/poo/ui/viewhost/plugin"
@@ -92,5 +94,64 @@ func TestASlashBeforeHandlerNamesTheSession(t *testing.T) {
 	th.flush()
 	if got := slotText(viewed(snapshot, th.conn.updates()).Slots[slotFooterLeft]); got != " named 1 " {
 		t.Errorf("footer.left is %q, want the before-handler's write rendered", got)
+	}
+}
+
+// TestAFaultingBeforeHandlerStopsTheCommand covers the fault path: the
+// refusal reaches the client, the registered command never runs, and the
+// plugin is faulted with the diagnostic.
+func TestAFaultingBeforeHandlerStopsTheCommand(t *testing.T) {
+	set := namingSet(t)
+	registry := &fakeRegistry{}
+	th := newTestHost(t, Options{Plugins: set, Registry: registry}, idleState())
+	th.open()
+
+	commands := set.Commands()
+	var entry *protocol.PaletteEntry
+	for i, candidate := range commands {
+		if candidate.Slash == "/boom" {
+			entry = &commands[i]
+		}
+	}
+	if entry == nil {
+		t.Fatal("the plugin offers no /boom entry")
+	}
+	if _, rerr := th.intent(entry.Intent, `{"name":"x"}`); rerr == nil {
+		t.Fatal("the faulting before-handler was answered without an error")
+	}
+	if ran := registry.recorded(); len(ran) != 0 {
+		t.Errorf("the registry ran %+v after the before-handler faulted", ran)
+	}
+	if calls := renameDispatches(th); len(calls) != 0 {
+		t.Errorf("the faulting handler renamed the session: %+v", calls)
+	}
+	if diagnostics := th.projection().plugins.Diagnostics(); len(diagnostics) != 1 {
+		t.Errorf("the plugin has %d diagnostics, want one: %+v", len(diagnostics), diagnostics)
+	}
+}
+
+// TestARefusedSlashCommandDoesNotNameTheSession covers the order: the
+// before-handler asks for the name, and it lands only when the registered
+// command runs. A command the registry refuses leaves the session unnamed.
+func TestARefusedSlashCommandDoesNotNameTheSession(t *testing.T) {
+	set := namingSet(t)
+	registry := &fakeRegistry{run: func(context.Context, RegistryCall) (string, error) {
+		return "", errors.New("the registry refused")
+	}}
+	th := newTestHost(t, Options{Plugins: set, Registry: registry}, idleState())
+	th.open()
+
+	commands := set.Commands()
+	var entry *protocol.PaletteEntry
+	for i, candidate := range commands {
+		if candidate.Slash == "/title" {
+			entry = &commands[i]
+		}
+	}
+	if _, rerr := th.intent(entry.Intent, `{"name":"release-scout"}`); rerr == nil {
+		t.Fatal("the refused command was answered without an error")
+	}
+	if calls := renameDispatches(th); len(calls) != 0 {
+		t.Errorf("the session was renamed although the command was refused: %+v", calls)
 	}
 }

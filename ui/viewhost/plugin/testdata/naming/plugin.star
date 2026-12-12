@@ -15,6 +15,11 @@ def set_title(self, ui, name):
 
 slash("/title", "avenor_peers", arg = "name", fixed = {"action": "rename"}, before = set_title)
 
+def explode(self, ui, name):
+    fail("the before-handler failed")
+
+slash("/boom", "avenor_peers", arg = "name", fixed = {"action": "rename"}, before = explode)
+
 def left(self, ui):
     return [line([seg(" named " + str(self.named) + " ")])]
 

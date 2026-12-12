@@ -9,6 +9,7 @@ import (
 	"go.starlark.net/starlark"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -239,6 +240,11 @@ func colorOf(v starlark.Value) (protocol.Color, error) {
 // It runs in a handler phase only. A render reads state and changes nothing,
 // so a rename in one is refused; a timer or an intent may name the session,
 // and a slash command's before-handler is an intent.
+//
+// The call asks; it does not write. The host applies the name after the
+// handler returns, off the view's owner goroutine, so the handler never waits
+// on the session's store, and a slash command's name lands only when its
+// registered command runs.
 func renameBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
 	c := callOf(thread)
 	if c == nil || c.session == nil {
@@ -251,11 +257,10 @@ func renameBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.T
 	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name); err != nil {
 		return nil, err
 	}
-	if c.session.rename == nil {
-		return nil, errors.New("this view has no session to rename")
-	}
-	if err := c.session.rename(name); err != nil {
+	name, err := core.ValidateSessionName(name)
+	if err != nil {
 		return nil, err
 	}
+	c.session.rename = &Rename{Plugin: c.instance.plugin.name, Name: name}
 	return starlark.None, nil
 }
