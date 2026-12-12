@@ -823,6 +823,87 @@ func (s *suite) typedResult() {
 	}
 }
 
+// modelsChange covers the flow of a client that moves a session to
+// another model: the configure answers with the model the session
+// talks to now, and the session tells the client with the
+// session.models_changed event.
+func (s *suite) modelsChange() {
+	s.t.Helper()
+	other := "the-other-model"
+	modelEntry := func(model string) map[string]any {
+		return map[string]any{
+			"endpoint":      "fake",
+			"model_id":      model,
+			"api":           "chat_completions",
+			"tools_mode":    "native",
+			"ops":           []string{"chat"},
+			"context_limit": s.contextLimit,
+		}
+	}
+	extra := map[string]any{
+		"models": map[string]any{s.model: modelEntry(s.model), other: modelEntry(other)},
+		"roles":  map[string]any{"chat": s.model},
+	}
+	c, sessionID := s.open(s.turns, extra)
+
+	raw := c.call(protocol.MethodSessionConfigure, map[string]any{
+		"session_id": sessionID,
+		"models":     map[string]any{"chat": other},
+	}, &protocol.ConfigureResult{})
+	var configured protocol.ConfigureResult
+	if err := json.Unmarshal(raw, &configured); err != nil {
+		s.t.Fatalf("decoding the configure: %v", err)
+	}
+	if configured.Models.Chat != other {
+		s.t.Errorf("the session talks to %q, want %q", configured.Models.Chat, other)
+	}
+
+	changed := c.waitEvent("the model change", func(e event) bool {
+		return e.Type == "session.models_changed"
+	})
+	if from, _ := changed.Payload["from"].(string); from != s.model {
+		s.t.Errorf("the switch came from %q, want %q", from, s.model)
+	}
+	if to, _ := changed.Payload["to"].(string); to != other {
+		s.t.Errorf("the switch went to %q, want %q", to, other)
+	}
+}
+
+// outputLimit covers the flow of a client whose endpoint refuses the
+// request's max_tokens: the session learns the smaller limit, the
+// model.output_limit event names the two numbers, and the request is
+// sent again with the learned one.
+func (s *suite) outputLimit() {
+	s.t.Helper()
+	turns := []ScriptedAnswer{
+		{
+			Status: 400,
+			Error: &ProviderError{
+				Type:    "invalid_request_error",
+				Message: "max_tokens is too large: 8192. This model supports at most 4096 completion tokens.",
+			},
+		},
+		{Text: "the answer after the limit"},
+	}
+	c, sessionID := s.open(turns, nil)
+
+	runID := s.prompt(c, sessionID, "say hello")
+	limited := c.waitEvent("the learned output limit", func(e event) bool {
+		return e.Type == "model.output_limit" && e.Payload["run_id"] == runID
+	})
+	if previous, _ := limited.Payload["previous"].(float64); previous != 8192 {
+		s.t.Errorf("the refused max_tokens is %v, want 8192", limited.Payload["previous"])
+	}
+	if limit, _ := limited.Payload["limit"].(float64); limit != 4096 {
+		s.t.Errorf("the learned limit is %v, want 4096", limited.Payload["limit"])
+	}
+
+	settled := s.settled(c, sessionID, runID)
+	if settled.Reason != "end_turn" {
+		s.t.Errorf("the run settled %q, want end_turn: the request was sent again", settled.Reason)
+	}
+}
+
 // heardAndSaid covers the flow of a client that shows the answer as it
 // arrives: the note says what the user had seen, and the answer the
 // model gave is unchanged.

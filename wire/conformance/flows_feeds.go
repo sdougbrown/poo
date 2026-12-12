@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -44,6 +45,7 @@ func (s *suite) feeds() {
 	}
 	s.feedWakesTheSession()
 	s.feedHoldsItsInput()
+	s.feedDropsItsOldestInput()
 }
 
 // announcesFeeds reports whether the binary runs the feeds its settings
@@ -195,6 +197,40 @@ func (s *suite) feedHoldsItsInput() {
 // start.
 const holdWindow = 250 * time.Millisecond
 
+// feedDropsItsOldestInput covers the flow of a feed that outruns its
+// backlog: the cap makes room by dropping the feed's oldest undelivered
+// input, and the input.dropped event names it.
+func (s *suite) feedDropsItsOldestInput() {
+	s.t.Helper()
+	line, err := json.Marshal(map[string]string{"text": feedText, "from": feedSender})
+	if err != nil {
+		s.t.Fatalf("encoding the feed's message: %v", err)
+	}
+	manifest := s.feedManifest(feedDropName, map[string]any{
+		"description": "the messages the conformance suite prints",
+		"command":     s.feedCommandLines([]string{string(line), string(line), string(line), string(line)}),
+		"on_idle":     "hold",
+		"max_pending": 2,
+	})
+	c, _ := s.open(s.turns, s.feedSettings(manifest))
+
+	dropped := c.waitEvent("the dropped feed input", func(e event) bool {
+		return e.Type == "input.dropped"
+	})
+	if mode, _ := dropped.Payload["mode"].(string); mode != "feed" {
+		s.t.Errorf("the dropped input's mode is %q, want feed", dropped.Payload["mode"])
+	}
+	if reason, _ := dropped.Payload["reason"].(string); reason != "backlog" {
+		s.t.Errorf("the dropped input's reason is %q, want backlog", dropped.Payload["reason"])
+	}
+	if id, _ := dropped.Payload["input_id"].(string); id == "" {
+		s.t.Errorf("the dropped input names no id: %v", dropped.Payload)
+	}
+}
+
+// feedDropName names the feed whose backlog the drop flow fills.
+const feedDropName = "suite-drop"
+
 // feedCommand returns the command a scripted feed runs: one message on
 // stdout, then a bounded wait, so the process ends by itself when no one
 // stops it.
@@ -204,9 +240,21 @@ func (s *suite) feedCommand() []string {
 	if err != nil {
 		s.t.Fatalf("encoding the feed's message: %v", err)
 	}
+	return s.feedCommandLines([]string{string(line)})
+}
+
+// feedCommandLines returns the feed command that prints the messages,
+// one per line, and then idles, so the feed stays running the way a
+// feed the session keeps does.
+func (s *suite) feedCommandLines(lines []string) []string {
+	s.t.Helper()
+	printed := make([]string, 0, len(lines))
+	for _, line := range lines {
+		printed = append(printed, shellQuote(line))
+	}
 	return []string{"sh", "-c", fmt.Sprintf(
 		`printf '%%s\n' %s; i=0; while [ "$i" -lt %d ]; do sleep 0.05; i=$((i+1)); done`,
-		shellQuote(string(line)), feedWaitSteps)}
+		strings.Join(printed, " "), feedWaitSteps)}
 }
 
 // feedManifest writes a manifest naming one feed and returns its path.

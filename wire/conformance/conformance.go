@@ -257,6 +257,8 @@ func Run(t *testing.T, target Target) Report {
 	s.flow("interrupt", s.interrupt)
 	s.flow("follow-up message", s.followUpMessage)
 	s.flow("typed result", s.typedResult)
+	s.flow("models change", s.modelsChange)
+	s.flow("output limit", s.outputLimit)
 	s.flow("heard and said", s.heardAndSaid)
 	s.flow("handoff", s.handoff)
 	s.flow("pointer", s.pointer)
