@@ -56,10 +56,9 @@ type Options struct {
 	// the transcript. Off (--mouse=false), the terminal keeps the mouse for
 	// its own selection. Alt-M or the palette toggles it while it runs.
 	Mouse bool
-	// CopyScreen starts a drag copying the screen's rows as they read,
-	// wrapped line breaks included. Off (--copy=screen), a drag copies what
-	// the text was before the width wrapped it: a paragraph on one row, and
-	// a url the wrap split whole. The palette toggles it while it runs.
+	// CopyScreen preserves screen line breaks in drag copies. The CLI sets
+	// it when ui_copy is screen. Otherwise a drag rejoins wrapped lines
+	// where possible. The palette toggles it while the interface runs.
 	CopyScreen bool
 	// StartServer starts the poo server. It returns the server's input, its
 	// output, and the wait for its exit. The default runs this binary with the
