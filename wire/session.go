@@ -54,6 +54,11 @@ type session struct {
 	// buffer is the opening's bounded replay buffer, nil when the
 	// opening keeps its whole log the way a private-hub opening does.
 	buffer *replayBuffer
+	// settleWait is the bound a hub close waits for a run another
+	// goroutine is finalizing: the serving binary's own SettleWait, so
+	// a session the hub closes settles under the same bound a
+	// connection's close would.
+	settleWait time.Duration
 	// ask is the opening's ask fanout, nil without a hub.
 	ask *askFanout
 
@@ -94,12 +99,15 @@ func newSession(sess *core.Session, info *Info) *session {
 //
 // The entry owns a bounded replay buffer, so a connection that arrives
 // late or falls behind replays what the buffer still holds, and an ask
-// fanout, so one ask reaches every attachment that can answer.
-func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget) *session {
+// fanout, so one ask reaches every attachment that can answer. The
+// settle wait is the serving binary's own: the hub's close waits as
+// long for a run's settle as a connection's close would.
+func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget, settleWait time.Duration) *session {
 	entry := newSession(sess, info)
 	entry.hub = hub
 	entry.buffer = newReplayBuffer(budget)
 	entry.ask = newAskFanout()
+	entry.settleWait = settleWait
 	return entry
 }
 
@@ -108,7 +116,7 @@ func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget
 // teardown runs the work for a session several connections opened.
 func (entry *session) hubClose(source string) error {
 	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, DefaultSettleWait, entry.hub.serversForClose(entry))
+		entry.closeErr = entry.closeWork(source, entry.settleWait, entry.hub.serversForClose(entry))
 	})
 	return entry.closeErr
 }
@@ -748,8 +756,11 @@ func (entry *session) closeWork(source string, settleWait time.Duration, servers
 	// Every host's view of the session ends with the session's own
 	// events. The session has been closing since step 1, so the hosts'
 	// sends are refused, and the view lines still queued are withdrawn.
+	// A connection whose detach ran during the settle wait already
+	// retired its line and heard the close: the attachment is gone, and
+	// the host hears the close of a session it no longer serves once.
 	for _, s := range servers {
-		if s.viewEnabled() {
+		if s.viewEnabled() && s.attachmentOf(entry) != nil {
 			s.host.SessionClosed(entry.id)
 			s.out.retireHint(hintKey{entry: entry, kind: hintView, conn: s})
 		}

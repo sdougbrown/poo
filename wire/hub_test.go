@@ -556,6 +556,54 @@ func TestAnAttachBelowTheEvictedTailResets(t *testing.T) {
 	}
 }
 
+// The replay buffer's byte budget bites on its own: a session whose
+// events exceed the byte budget while the message budget would hold
+// them still evicts, and an attach below the evicted tail is a reset.
+func TestAnAttachBelowTheByteBudgetResets(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	})
+	hub := wire.NewHub()
+	// The message budget holds plenty; the bytes decide.
+	h1 := newHarnessOnHub(t, factory, wire.Bounds{ReplayMessages: 100, ReplayBytes: 400}, hub)
+	h1.initialize()
+
+	sessionID := createSession(t, h1)
+	for i := 0; i < 3; i++ {
+		runID := startRun(t, h1, sessionID)
+		h1.awaitSettled(runID)
+	}
+
+	h2 := newHubHarness(t, factory, hub)
+	_, rerr := h2.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: sessionID, AfterSeq: 0})
+	if rerr == nil {
+		t.Fatal("the attach below the byte-evicted tail was answered, want the reset")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataAttachReset {
+		t.Fatalf("the attach failed with %v, want %s", rerr, protocol.DataAttachReset)
+	}
+	// The attach at the floor replays the retained tail: at least one
+	// event, and none below the floor the reset named.
+	match := regexp.MustCompile(`from sequence (\d+) up`).FindStringSubmatch(rerr.Message)
+	if match == nil {
+		t.Fatalf("the reset message is %q, want it to name the retained floor", rerr.Message)
+	}
+	floor, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		t.Fatalf("parsing the floor from %q: %v", rerr.Message, err)
+	}
+	floor-- // the message names one past the floor
+	result := attach(t, h2, sessionID, floor)
+	if result.Replayed == 0 {
+		t.Error("the attach at the floor replayed nothing, want the retained tail")
+	}
+	for _, seq := range h2.eventsInOrder(sessionID) {
+		if seq <= floor {
+			t.Errorf("the attach at the floor replayed event %d, want only events above %d", seq, floor)
+		}
+	}
+}
+
 // An ask no attachment answers ends at the budget: every attachment
 // hears the fallback resolution, and the run carries on to the
 // fallback's outcome.

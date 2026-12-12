@@ -322,7 +322,7 @@ func (s *server) newEntry(sess *core.Session, info *Info) *session {
 	return newHubSession(sess, info, s.hub, replayBudget{
 		Messages: s.bounds.ReplayMessages,
 		Bytes:    s.bounds.ReplayBytes,
-	})
+	}, s.bounds.SettleWait)
 }
 
 // sessionInfoOf returns what the client learns about a session.

@@ -47,17 +47,13 @@ func NewHub() *Hub {
 	}
 }
 
-// registerSession adds a session the hub serves, and numbers its
-// opening.
-//
-// A load of a session the hub already holds attaches the loading
-// connection to the session the hub has: the session is built once per
-// opening, and a second build would take the store's lease the first one
-// holds.
 // registerSession adds a session to the hub's map and numbers its
 // opening. It reports false when the hub has closed: the map takes
 // nothing a Close would no longer release, and the caller releases the
-// opening itself.
+// opening itself. A load of a session the hub already holds attaches
+// the loading connection to the session the hub has: the session is
+// built once per opening, and a second build would take the store's
+// lease the first one holds.
 func (h *Hub) registerSession(entry *session) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -89,7 +85,6 @@ func (h *Hub) removeConn(s *server) {
 //
 // The hub's lock is held by the caller of this method only for the map
 // read; the entry the method returns is safe on its own.
-// snapshotSessions returns the hub's live sessions as a stable slice.
 func (h *Hub) sessionByID(id string) (*session, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -270,15 +265,6 @@ func (p *pendingAsk) join(srv *server, entry *session, answers chan *serverAnswe
 	}()
 }
 
-// deliverPending sends the asks the opening is still waiting on to a
-// connection that just attached, so a client that arrives while an ask
-// is pending receives it.
-//
-// The asks go as the requests they are: the client answers by the ask's
-// id, and the first answer wins across the connections that hold the
-// ask. The waiters the ask's own delivery registered are joined by the
-// ones this delivery adds, so a late attachment's answer wins the ask
-// the same way an early one's does.
 // deliverPending sends the asks the opening is still waiting on to a
 // connection that just attached, so a client that arrives while an ask
 // is pending receives it.
