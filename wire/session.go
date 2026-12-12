@@ -689,12 +689,18 @@ func (s *server) detachAll(source string) {
 	for _, entry := range s.sessions {
 		entries = append(entries, entry)
 	}
-	s.sessions = map[string]*session{}
-	s.attachments = map[string]*attachment{}
 	s.mu.Unlock()
+	// The pumps retire while the attachments are still held: the
+	// retirement looks the attachment up on this server, so a map
+	// cleared first would leave every pump of this connection unretired
+	// — a goroutine that waits forever for a session that lives on.
 	for _, entry := range entries {
 		s.retireLivePump(entry)
 	}
+	s.mu.Lock()
+	s.sessions = map[string]*session{}
+	s.attachments = map[string]*attachment{}
+	s.mu.Unlock()
 }
 
 // closeSession closes one session, once.

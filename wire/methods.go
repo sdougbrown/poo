@@ -242,7 +242,7 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 	if err != nil {
 		return nil, failure(err)
 	}
-	return s.answerOpened(req, sess, info, obs, "loaded")
+	return s.answerOpened(req, sess, info, obs, "loaded", slot)
 }
 
 // sessionFork copies a session up to a cut into a new session.
@@ -270,7 +270,7 @@ func (s *server) sessionFork(req protocol.Request) (any, *protocol.Error) {
 	if err != nil {
 		return nil, failure(err)
 	}
-	return s.answerOpened(req, sess, info, obs, "forked")
+	return s.answerOpened(req, sess, info, obs, "forked", nil)
 }
 
 // answerOpened queues the answer of a session the factory opened.
@@ -278,7 +278,7 @@ func (s *server) sessionFork(req protocol.Request) (any, *protocol.Error) {
 // The load and the fork share it: both open a recorded session and serve it
 // the same way. what names the call in the failure of a factory that opened
 // nothing.
-func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *Info, obs *observer, what string) (any, *protocol.Error) {
+func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *Info, obs *observer, what string, slot *sessionSlot) (any, *protocol.Error) {
 	if sess == nil || info == nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the factory %s no session", what)
