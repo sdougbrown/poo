@@ -191,7 +191,17 @@ func (g *generator) registerStruct(name string, t reflect.Type) error {
 	if err != nil {
 		return err
 	}
-	g.defs[name] = object(fields, required)
+	schema := object(fields, required)
+	if t == reflect.TypeOf(protocol.Attachment{}) {
+		// Attachment.UnmarshalJSON requires exactly one source. The media
+		// type describes the content, not how the client supplied it.
+		fields["data"] = map[string]any{"type": "string", "description": "Base64-encoded bytes."}
+		schema["oneOf"] = []any{
+			map[string]any{"required": []string{"data"}},
+			map[string]any{"required": []string{"blob_id"}},
+		}
+	}
+	g.defs[name] = schema
 	return nil
 }
 
