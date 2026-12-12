@@ -5552,8 +5552,11 @@ A permission ask reaches every attachment that negotiated
 `permission_answers`, and the first answer wins. The connection whose
 answer won reads the decision in the ask's own result; the others are
 told with a `permission/resolved` notification carrying `session_id`,
-`ask_id`, `decision` (`allow`, `deny`, or `fallback`) and `answered_by`,
-so their prompts retire. A client that attaches while an ask is pending
+`ask_id`, `decision` (`allow`, `deny`, `fallback`, or `defer`) and
+`answered_by`, so their prompts retire. A `defer` says the ask ended
+without an answer — the run was cancelled or the ask's budget was cut —
+and retires the prompt like any other resolution. A client that
+attaches while an ask is pending
 receives the ask on attach, after the replay. A client that did not
 negotiate `permission_answers` is never asked, and its absence never
 stalls the ask.

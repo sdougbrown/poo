@@ -633,10 +633,12 @@ type ResolvedParams struct {
 	// AskID names the ask that resolved. It is the id the ask's own
 	// request carried, so a client retires the prompt it showed by it.
 	AskID string `json:"ask_id"`
-	// Decision is the outcome the ask resolved to: "allow", "deny", or
-	// "fallback". A client that is holding the ask's prompt retires it,
-	// and one that was about to answer does not need to: the first
-	// answer already won.
+	// Decision is the outcome the ask resolved to: "allow", "deny",
+	// "fallback", or "defer". A client that is holding the ask's prompt
+	// retires it, and one that was about to answer does not need to: the
+	// first answer already won. A "defer" says the ask ended without an
+	// answer — the run was cancelled or the ask's budget was cut — and
+	// the prompt retires like any other resolution.
 	Decision string `json:"decision"`
 	// Answered says who answered, the way a permission.answered event's
 	// answered_by does, when the ask was answered rather than resolved
