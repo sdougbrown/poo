@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"context"
 	"sync"
 
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -128,14 +127,6 @@ func (h *Hub) serversForClose(entry *session) []*server {
 	return servers
 }
 
-// connsOf returns how many connections the hub serves, for sizing the
-// buffers an ask's waiters share.
-func (h *Hub) connsOf() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.conns)
-}
-
 // collectConns returns the hub's servers as a stable slice.
 func (h *Hub) collectConns() []*server {
 	h.mu.Lock()
@@ -152,6 +143,8 @@ func (h *Hub) collectConns() []*server {
 // The session itself keeps running: this is the detach and the dropped
 // connection's path, not the close.
 func (h *Hub) detachSession(s *server, entry *session) {
+	entry.ask.mu.Lock()
+	defer entry.ask.mu.Unlock()
 	s.removeSession(entry)
 }
 
@@ -201,98 +194,30 @@ type askFanout struct {
 	asks map[string]*pendingAsk
 }
 
-// pendingAsk is one ask the opening is waiting on.
+// All attachments send to the same single-writer, buffered result.
+// The connection reader chooses the winner before returning to its stream.
 type pendingAsk struct {
-	// params is the ask as the wire sends it to a client.
-	params protocol.AskParams
-	// mu guards answers: the ask's own delivery and a late attach's
-	// delivery both add to it, from the connections' request handlers.
-	mu sync.Mutex
-	// answers is where each connection's answer arrives, by ask id: the
-	// connection's own deliverResponse route holds the channel under
-	// the ask id, and the ask's waiters read it from here.
-	answers map[*server]chan *protocol.Response
-	// winners is where a waiter publishes the first answer it read.
-	// Every waiter — the ask's own and the ones a late attach added —
-	// forwards its connection's answer here, so the first answer wins
-	// whichever connection it came from and however late the
-	// connection arrived.
-	winners chan *serverAnswer
-	// done is closed when the ask resolves, whichever way it resolves.
-	// A waiter still waiting for its connection's answer then ends, so a
-	// resolved ask leaves no waiter behind.
-	done chan struct{}
-	// closeOnce closes done once, for the resolve paths that can race.
-	closeOnce sync.Once
+	request protocol.Request
+	key     string
+	first   sync.Once
+	winner  chan *serverAnswer
 }
 
-// newAskFanout returns a fanout for one opening.
+// askDelivery belongs to one attachment, not the lifetime of the socket.
+type askDelivery struct {
+	ask *pendingAsk
+	att *attachment
+}
+
 func newAskFanout() *askFanout {
-	return &askFanout{
-		asks: map[string]*pendingAsk{},
-	}
+	return &askFanout{asks: map[string]*pendingAsk{}}
 }
 
-// join delivers the ask to a connection that does not hold it yet, and
-// registers a waiter that forwards the connection's answer to the ask's
-// winners. It is the one path that adds to answers, so the ask's own
-// delivery and a late attach's delivery agree under the ask's lock.
-func (p *pendingAsk) join(srv *server, entry *session, answers chan *serverAnswer, ctx context.Context) {
-	p.mu.Lock()
-	if _, held := p.answers[srv]; held {
-		p.mu.Unlock()
-		return
-	}
-	// The delivery sends on the connection's queue, so it runs outside
-	// the lock: a slow connection must not hold the ask's bookkeeping.
-	p.mu.Unlock()
-	ch := srv.deliverAsk(entry, p)
-	if ch == nil {
-		return
-	}
-	p.mu.Lock()
-	p.answers[srv] = ch
-	p.mu.Unlock()
-	go func() {
-		select {
-		case resp := <-ch:
-			// The winners channel holds the losing answers the ask's
-			// creation sized it for; a late attach's forwarder sends
-			// past that capacity, so the send yields to the ask's
-			// resolution instead of blocking on it forever.
-			select {
-			case answers <- &serverAnswer{srv: srv, resp: resp}:
-			case <-p.done:
-			}
-		case <-ctx.Done():
-		case <-p.done:
-			// The ask resolved while this connection held it: its
-			// answer arrives too late, and the waiter ends instead of
-			// leaking on a channel nothing will send to.
-		}
-	}()
-}
-
-// deliverPending sends the asks the opening is still waiting on to a
-// connection that just attached, so a client that arrives while an ask
-// is pending receives it.
-//
-// The asks go as the requests they are: the client answers by the ask's
-// id, and the first answer wins across the connections that hold the
-// ask. The waiters the ask's own delivery registered are joined by the
-// ones this delivery adds, so a late attachment's answer wins the ask
-// the same way an early one's does.
-//
-// The deliveries hold the fanout's lock, the resolution's lock: an ask
-// is delivered and resolved under the same lock, so an attach that
-// races a resolution either delivers before the resolution — and hears
-// it — or never sees the ask. The sends are queue pushes that fail
-// rather than wait, so the lock is held for microstatements.
 func (f *askFanout) deliverPending(s *server, entry *session) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, ask := range f.asks {
-		ask.join(s, entry, ask.winners, context.Background())
+		_ = s.deliverAsk(entry, ask)
 	}
 }
 

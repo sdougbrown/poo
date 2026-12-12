@@ -364,7 +364,7 @@ type server struct {
 	// nextOpening assigns each session registration its own opening number.
 	nextOpening int64
 	// pending are the outstanding permission asks, by ask id.
-	pending map[string]chan *protocol.Response
+	pending map[string]askDelivery
 	// initialized reports that the handshake is done.
 	initialized bool
 	// liveState is the negotiated live_state capability, frozen at the first
@@ -397,7 +397,7 @@ func newServer(opts Options) *server {
 		extensionMethods: map[string]bool{},
 		sessions:         map[string]*session{},
 		attachments:      map[string]*attachment{},
-		pending:          map[string]chan *protocol.Response{},
+		pending:          map[string]askDelivery{},
 		failed:           make(chan struct{}),
 		writerDone:       make(chan struct{}),
 		hub:              opts.Hub,
@@ -772,17 +772,12 @@ func (s *server) deliverResponse(id json.RawMessage, result json.RawMessage, rer
 	}
 	key := idKey(id)
 	s.mu.Lock()
-	ch, ok := s.pending[key]
-	if ok {
-		delete(s.pending, key)
+	defer s.mu.Unlock()
+	if delivery, ok := s.pending[key]; ok {
+		delivery.ask.first.Do(func() {
+			delivery.ask.winner <- &serverAnswer{att: delivery.att, resp: &protocol.Response{ID: id, Result: result, Error: rerr}}
+		})
 	}
-	s.mu.Unlock()
-	if !ok {
-		// The answer is for an ask that is gone: the client was too
-		// slow, and the ask has already been deferred.
-		return
-	}
-	ch <- &protocol.Response{ID: id, Result: result, Error: rerr}
 }
 
 // isInitialized reports that the handshake is done.

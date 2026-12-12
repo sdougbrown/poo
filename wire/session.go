@@ -601,6 +601,11 @@ func (s *server) removeSession(entry *session) {
 		// queued before it ended is withdrawn with the attachment.
 		att.live.retireOnce.Do(func() { close(att.live.retiring) })
 		s.out.retireHint(hintKey{entry: entry, kind: hintLiveState, conn: s})
+		for key, delivery := range s.pending {
+			if delivery.att == att {
+				delete(s.pending, key)
+			}
+		}
 		delete(s.attachments, entry.id)
 	}
 }
@@ -685,6 +690,7 @@ func (s *server) closeAll(source string) {
 // the host itself.
 func (s *server) detachAll(source string) {
 	s.mu.Lock()
+	clear(s.pending)
 	entries := make([]*session, 0, len(s.sessions))
 	for _, entry := range s.sessions {
 		entries = append(entries, entry)
