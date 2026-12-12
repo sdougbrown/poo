@@ -34,7 +34,7 @@ func TestTheFixtureLinesSpeakTheProtocol(t *testing.T) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		where := fmt.Sprintf("fixture line %d", n)
+		where := fmt.Sprintf("fixture line %d", n+1)
 		var msg message
 		if err := json.Unmarshal([]byte(line), &msg); err != nil {
 			t.Errorf("%s is not JSON: %v", where, err)

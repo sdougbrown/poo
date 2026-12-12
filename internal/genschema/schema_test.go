@@ -118,6 +118,16 @@ func TestTheValidatorJudgesANullByItsMark(t *testing.T) {
 	}
 }
 
+// TestTheValidatorRefusesAKeywordItDoesNotKnow covers the guard the
+// package promises: a keyword the generator starts emitting without
+// the validator following fails loudly rather than passing silently.
+func TestTheValidatorRefusesAKeywordItDoesNotKnow(t *testing.T) {
+	err := Validate(map[string]any{"type": "string", "pattern": "^a"}, "a")
+	if err == nil || !strings.Contains(err.Error(), "does not know") {
+		t.Errorf("validating against an unknown keyword: %v, want a failure naming it", err)
+	}
+}
+
 // TestEveryMethodHasAShape covers the method table against the method
 // constants: a method the package declares that the table does not name
 // has no schema, so the two are checked against each other.
