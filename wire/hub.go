@@ -106,8 +106,9 @@ func (h *Hub) removeSession(entry *session) {
 // reaches the session's attachments and no other client, even when no
 // one is attached any more.
 func (h *Hub) serversFor(entry *session) []*server {
-	servers := make([]*server, 0, len(h.conns))
-	for _, s := range h.collectConns() {
+	conns := h.collectConns()
+	servers := make([]*server, 0, len(conns))
+	for _, s := range conns {
 		if s.servesAttachment(entry) {
 			servers = append(servers, s)
 		}
