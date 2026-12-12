@@ -2,6 +2,7 @@ package viewhost
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -203,7 +204,7 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 	// The reads outlive any one view: the row another session reads is built
 	// from them, so their context is the projection's.
 	gitCtx, gitCancel := context.WithCancel(context.Background())
-	return &projection{
+	p := &projection{
 		gitCtx:      gitCtx,
 		gitCancel:   gitCancel,
 		host:        h,
@@ -218,6 +219,17 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 		exited:      make(chan struct{}),
 		plugins:     h.opts.Plugins.Session(),
 	}
+	// The plugins' rename reaches the session through the wire's own
+	// dispatch, the same route a routed intent takes: the host never
+	// writes the session's name itself.
+	p.plugins.SetRename(func(name string) error {
+		_, rerr := h.conn.Dispatch(protocol.MethodSessionRename, protocol.RenameParams{SessionID: id, Name: name})
+		if rerr != nil {
+			return errors.New(rerr.Message)
+		}
+		return nil
+	})
+	return p
 }
 
 // signal sets a one-deep wake without waiting.

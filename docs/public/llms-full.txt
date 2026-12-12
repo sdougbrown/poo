@@ -3694,7 +3694,8 @@ A plugin file declares its identity and what it contributes:
 | `intent(id, call, title, args)` | Declares an intent a client reaches as `plugin.<name>.<id>`, with strict typed arguments. |
 | `bind(scope, key, ids)` | Binds a key to intents. The scope may be any scope the base keymap binds; `overlay.ask` is refused. |
 | `command(title, intent, args)` | Adds a palette entry that runs an intent. |
-| `slash(name, command, arg, fixed, help)` | Declares a slash command that runs a registered CLI command. |
+| `slash(name, command, arg, fixed, before, help)` | Declares a slash command that runs a registered CLI command. |
+| `rename(name)` | Names the session. It runs in an intent or timer handler, never in a render. |
 | `theme(**tokens)` | Sets theme tokens by name. |
 
 Segment and measure builtins build render output: `seg`, `line`, `trunc`, `tokens`, and `pct`. The Starlark `json` module is available.
@@ -3715,9 +3716,32 @@ slash("/rename", "avenor_peers", arg = "name", fixed = {"action": "rename"},
 
 The first argument is the slash name. The second is a registered command's name from the [CLI registry](/capabilities/cli-registry), never an executable or a shell line. `arg` names the one registry argument the text after the command binds to. `fixed` are registry arguments the plugin supplies itself. The example runs `avenor_peers` with `{"action": "rename", "name": <what you typed>}`.
 
+`before` is an optional plugin function that runs first, on the session's own view, with `self`, `ui` and the typed text. In the example above, `before = set_name` runs `set_name(self, ui, name)`. It is where a plugin records the invocation, or names the session it is about. A handler that fails stops the command.
+
 The registry's schema validates the merged arguments before any process exists. A name the entry does not take is refused with the registry's own message. The command runs where the session's tools run: the session's working directory, executor, and environment bindings, `session:id` included. It runs off the view's owner, and the TUI shows what it wrote. A slash command is the person's own action, so it raises no permission ask: the operator who invokes it is the authorization.
 
 The command is an explicit operator action. A render, a timer, or a model call cannot reach it. Only a person's action sends the intent: the slash command, or a palette entry that names the same intent. The plugin cannot name an executable.
+
+## Naming the session
+
+`rename(name)` records the session's name in its log, so the listing, the wire and every attached client see it. The name is bounded at 120 characters, holds no control character, and an empty name clears it. A rename is allowed while a run is active.
+
+The heuristic is the plugin's. This timer names the session once, from the branch or the working directory. Its own state stops it from overwriting a later rename by the person:
+
+```python
+plugin(name = "autoname", state = {"named": False})
+
+def auto(self, ui):
+    if self.named or ui.run.active:
+        return
+    name = ui.cwd.base
+    if ui.git and ui.git.branch:
+        name = ui.git.branch
+    rename(name)
+    self.named = True
+
+every("2s", auto)
+```
 
 ## Slots
 

@@ -531,3 +531,25 @@ slot("footer.left", lambda state, ui: [
 		}
 	}
 }
+
+// TestARenderCannotNameTheSession covers the phase gate: rename changes the
+// session, so a render is refused and the refusal is the plugin's fault.
+func TestARenderCannotNameTheSession(t *testing.T) {
+	set := loadFiles(t, testLimits, map[string]string{
+		"10-render.star": `plugin(name = "renderer")
+def left(self, ui):
+    rename("from a render")
+    return [line([seg(" named ")])]
+slot("footer.left", left)
+`,
+	})
+	session := set.Session()
+	session.SetRename(func(string) error { t.Error("a render reached the session's rename"); return nil })
+	_, diagnostics := session.Render(plugin.View{})
+	if len(diagnostics) != 1 {
+		t.Fatalf("the render reported %d diagnostics, want one: %+v", len(diagnostics), diagnostics)
+	}
+	if !strings.Contains(diagnostics[0].Message, "not in a render") {
+		t.Errorf("the diagnostic is %q, want the phase refusal", diagnostics[0].Message)
+	}
+}

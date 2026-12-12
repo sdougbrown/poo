@@ -37,7 +37,7 @@ func TestASlashCommandBuildsTheRegistryCall(t *testing.T) {
 	}
 
 	session := set.Session()
-	call, handled, rerr := session.SlashIntent(entry.Intent, []byte(`{"name":"release-scout"}`))
+	call, handled, rerr := session.SlashIntent(entry.Intent, []byte(`{"name":"release-scout"}`), plugin.View{})
 	if !handled || rerr != nil {
 		t.Fatalf("SlashIntent: handled %v, error %v", handled, rerr)
 	}
@@ -54,12 +54,12 @@ func TestASlashCommandBuildsTheRegistryCall(t *testing.T) {
 	}
 	// The typed arguments are strict, and the typed text is not empty.
 	for _, raw := range []string{`{"name":"x","other":1}`, `{}`, `{"name":"  "}`, `{"name":3}`} {
-		if _, handled, rerr := session.SlashIntent(entry.Intent, []byte(raw)); !handled || rerr == nil {
+		if _, handled, rerr := session.SlashIntent(entry.Intent, []byte(raw), plugin.View{}); !handled || rerr == nil {
 			t.Errorf("%s: handled %v, error %v; want a refusal", raw, handled, rerr)
 		}
 	}
 	// An ordinary plugin intent is not a registry call.
-	if _, handled, _ := session.SlashIntent("plugin.ops.other", nil); handled {
+	if _, handled, _ := session.SlashIntent("plugin.ops.other", nil, plugin.View{}); handled {
 		t.Error("an undeclared intent read as a registry call")
 	}
 }
@@ -76,7 +76,7 @@ slash("/ping", "avenor_peers", fixed = {"action": "ping"})
 	if entry.Arg != "" || entry.Slash != "/ping" {
 		t.Errorf("the entry is %+v, want /ping with no argument", entry)
 	}
-	call, handled, rerr := set.Session().SlashIntent(entry.Intent, nil)
+	call, handled, rerr := set.Session().SlashIntent(entry.Intent, nil, plugin.View{})
 	if !handled || rerr != nil {
 		t.Fatalf("SlashIntent: handled %v, error %v", handled, rerr)
 	}

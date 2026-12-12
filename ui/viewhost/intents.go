@@ -173,7 +173,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 			return
 		}
 		p.refresh()
-		call, handled, err := p.plugins.SlashIntent(id, args)
+		call, handled, err := p.plugins.SlashIntent(id, args, p.pluginView())
 		if handled {
 			if err == nil {
 				registry = &call

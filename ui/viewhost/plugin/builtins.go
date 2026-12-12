@@ -26,6 +26,7 @@ var builtins = starlark.StringDict{
 	"command": starlark.NewBuiltin("command", commandBuiltin),
 	"slash":   starlark.NewBuiltin("slash", slashBuiltin),
 	"theme":   starlark.NewBuiltin("theme", themeBuiltin),
+	"rename":  starlark.NewBuiltin("rename", renameBuiltin),
 	"publish": starlark.NewBuiltin("publish", publishBuiltin),
 	"seg":     starlark.NewBuiltin("seg", segBuiltin),
 	"line":    starlark.NewBuiltin("line", lineBuiltin),
@@ -231,4 +232,30 @@ func colorOf(v starlark.Value) (protocol.Color, error) {
 		return protocol.Color{}, fmt.Errorf("%s is not a token, a 0–255 index or #rrggbb", v)
 	}
 	return protocol.ColorIndex(uint8(index)), nil
+}
+
+// renameBuiltin names the session: rename(name).
+//
+// It runs in a handler phase only. A render reads state and changes nothing,
+// so a rename in one is refused; a timer or an intent may name the session,
+// and a slash command's before-handler is an intent.
+func renameBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	c := callOf(thread)
+	if c == nil || c.session == nil {
+		return nil, errors.New("rename runs inside a plugin")
+	}
+	if c.phase != phaseHandler {
+		return nil, errors.New("rename runs in an intent or a timer, not in a render")
+	}
+	var name string
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name); err != nil {
+		return nil, err
+	}
+	if c.session.rename == nil {
+		return nil, errors.New("this view has no session to rename")
+	}
+	if err := c.session.rename(name); err != nil {
+		return nil, err
+	}
+	return starlark.None, nil
 }

@@ -26,7 +26,14 @@ type Session struct {
 	published map[string]starlark.Value
 	// changed says a call changed what a render reads.
 	changed bool
+	// rename names the session the view belongs to, nil when the host
+	// gives no session. The rename builtin is the only caller.
+	rename func(string) error
 }
+
+// SetRename gives the session what the rename builtin calls: the host's
+// rename of the session this projection serves.
+func (s *Session) SetRename(fn func(string) error) { s.rename = fn }
 
 // instance is one plugin's state in a session.
 type instance struct {
@@ -201,7 +208,7 @@ type SlashCall struct {
 // starts nothing: the host runs the command off the owner, so a long command
 // never holds the view's rendering. The typed arguments are checked against
 // the intent's own schema here, and the registry's schema is the host's check.
-func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, *protocol.Error) {
+func (s *Session) SlashIntent(id string, raw json.RawMessage, view View) (SlashCall, bool, *protocol.Error) {
 	inst, decl, ok := s.intent(id)
 	if !ok || decl.slash == nil {
 		return SlashCall{}, false, nil
@@ -228,6 +235,20 @@ func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, 
 			return SlashCall{}, true, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %s needs a value", id, decl.slash.arg)
 		}
 		call.Args[decl.slash.arg] = text
+	}
+	// The before-handler runs on the owner, before the host starts the
+	// command: it is where a plugin names the session, or records what it
+	// is about to run. A handler that faults stops the command.
+	if decl.slash.before != nil {
+		typed := ""
+		if decl.slash.arg != "" {
+			typed, _ = call.Args[decl.slash.arg].(string)
+		}
+		if _, err := s.call(inst, phaseHandler, decl.slash.before, s.uiState(view).value(s), starlark.String(typed)); err != nil {
+			s.fault(inst, err)
+			return SlashCall{}, true, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable,
+				"%s: the before-handler failed: %v", id, err)
+		}
 	}
 	return call, true, nil
 }
