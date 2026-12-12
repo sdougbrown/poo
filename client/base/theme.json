@@ -14,5 +14,14 @@
   {"name": "green", "index": 71, "rgb": "#5faf5f"},
   {"name": "gold", "index": 220, "rgb": "#ffd700"},
   {"name": "orange", "index": 208, "rgb": "#ff8700"},
-  {"name": "red", "index": 196, "rgb": "#ff0000"}
+  {"name": "red", "index": 196, "rgb": "#ff0000"},
+  {"name": "tool_name", "index": 81, "rgb": "#5fd7ff"},
+  {"name": "tool_summary", "index": 249, "rgb": "#b2b2b2"},
+  {"name": "tool_label", "index": 246, "rgb": "#949494"},
+  {"name": "tool_code", "index": 252, "rgb": "#d0d0d0"},
+  {"name": "tool_prompt", "index": 221, "rgb": "#ffd75f"},
+  {"name": "tool_success", "index": 71, "rgb": "#5faf5f"},
+  {"name": "tool_error", "index": 203, "rgb": "#ff5f5f"},
+  {"name": "tool_added", "index": 71, "rgb": "#5faf5f"},
+  {"name": "tool_removed", "index": 203, "rgb": "#ff5f5f"}
 ]

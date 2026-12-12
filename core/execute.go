@@ -700,9 +700,11 @@ func (s *Session) executeOne(owner *callOwner, turn int, plan callPlan) {
 	}
 	// The arguments are the history's projection of the call record's
 	// arguments, so a live client and a replay draw the same call.
-	// The arguments a tool.call shows are the ones its history item
-	// shows, capped like a summary: the live and replay views agree.
-	payload["arguments"] = CapSummary(string(recordArgs(call.Arguments)))
+	arguments, elided := capSummary(string(recordArgs(call.Arguments)))
+	payload["arguments"] = arguments
+	if elided > 0 {
+		payload["elided_chars"] = elided
+	}
 	if plan.parent != "" {
 		// The parent's presence is what says the call is nested.
 		payload["parent"] = plan.parent

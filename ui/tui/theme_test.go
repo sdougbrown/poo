@@ -12,6 +12,20 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestHostlessToolColorOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"tool_error":"#123456"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := theme.Tokens["tool_error"].RGB; got != "#123456" {
+		t.Fatalf("tool error override = %q", got)
+	}
+}
+
 func TestHostlessThemeOverrideChangesClientColorsOnlyForNamedTokens(t *testing.T) {
 	dir := t.TempDir()
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)

@@ -151,8 +151,10 @@ type machine struct {
 	// The main goroutine owns it; nil when idle.
 	frame *time.Ticker
 	// esc carries the run an Escape asked to stop.
-	esc     chan string
-	inspect chan struct{}
+	esc           chan string
+	inspect       chan struct{}
+	inspectScroll chan int
+	toolInputs    chan toolInputResult
 	// runID is the run the session is working on, empty when idle.
 	// The cancel names it: the wire refuses a run/cancel that does
 	// not say what to stop.
@@ -238,6 +240,8 @@ func (m *machine) run() int {
 	m.lines = make(chan lineResult)
 	m.esc = make(chan string, 1)
 	m.inspect = make(chan struct{}, 1)
+	m.inspectScroll = make(chan int, 1)
+	m.toolInputs = make(chan toolInputResult, 1)
 	defer m.disarmFrame()
 
 	resizes := make(chan os.Signal, 1)
@@ -330,6 +334,14 @@ func (m *machine) run() int {
 			m.cancelRun(runID)
 		case <-m.inspect:
 			m.r.toggleInspection()
+			m.loadToolInput(m.r.inspected, stop)
+		case direction := <-m.inspectScroll:
+			if m.r.layout != nil {
+				m.r.layout.scrollInspection(direction)
+			}
+		case result := <-m.toolInputs:
+			result.call.FinishInput(result.arguments, result.err)
+			m.r.paintInspection()
 		case res := <-m.lines:
 			m.reading = false
 			if code, done := m.line(res, input); done {

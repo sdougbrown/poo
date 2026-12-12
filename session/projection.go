@@ -42,6 +42,9 @@ type Metadata struct {
 	ToolsMode string
 	// Build names the binary that created the session.
 	Build core.BuildInfo
+	// Lineage names the session this one was forked from, and the record
+	// the fork cut at. It is nil on a session that was not forked.
+	Lineage *core.SessionLineage
 }
 
 // metadataOf reads a session's header from a log's first line.
@@ -78,6 +81,7 @@ func MetadataOfRecord(created *core.SessionCreatedRecord) Metadata {
 		ContextLimit: created.ContextLimit,
 		ToolsMode:    string(created.ToolsMode),
 		Build:        created.Build,
+		Lineage:      created.Lineage,
 	}
 }
 

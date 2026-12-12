@@ -75,6 +75,9 @@ type Capabilities struct {
 	Feeds bool `json:"feeds"`
 	// AttachmentRefs says the binary resolves blob_id on prompts and messages.
 	AttachmentRefs bool `json:"attachment_refs,omitempty"`
+	// Fork says the binary can copy a session into a new one with
+	// session/fork.
+	Fork bool `json:"fork,omitempty"`
 	// HistoryOrigin says the binary's session/history items carry the
 	// record's origin, from the record vocabulary the Origin constants
 	// name: "user", the delivery origins ("steer", "interrupt" or
@@ -327,6 +330,25 @@ type LoadParams struct {
 	SessionDir string `json:"session_dir,omitempty"`
 }
 
+// ForkParams are the params of session/fork.
+//
+// The fork copies a session's records up to a cut into a new session,
+// which is opened and served like a loaded one. The result is the load's.
+type ForkParams struct {
+	// SessionID identifies the session to fork.
+	SessionID string `json:"session_id"`
+	// AtSeq is the record the cut falls at: every record up to it is
+	// copied. It defaults to the last settled turn.
+	//
+	// The cut must fall on a turn boundary. A cut that falls inside a
+	// run, or at a pending ask, is refused with fork_cut.
+	AtSeq int64 `json:"at_seq,omitempty"`
+	// SessionDir is where the source session's records live. It
+	// defaults to the settings' session directory. The fork's own
+	// records live beside them.
+	SessionDir string `json:"session_dir,omitempty"`
+}
+
 // ResumeRunParams are the params of session/resume_run.
 type ResumeRunParams struct {
 	// SessionID identifies the session.
@@ -341,7 +363,7 @@ type ResumeRunResult struct {
 
 // SessionInfo is what a client learns about a session it opened.
 //
-// The create and load results share it.
+// The create, load, and fork results share it.
 type SessionInfo struct {
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
@@ -379,11 +401,23 @@ type SessionInfo struct {
 	// Opening identifies this registration of the session on the wire.
 	// Present only for clients that declared the live_state capability.
 	Opening int64 `json:"opening,omitempty"`
-	// HistoryBeforeSeq is one past the last record recovered by
-	// session/load. A live_state client pages session/history below it
-	// so no record from the new opening is paged. Present only on load
+	// HistoryBeforeSeq is one past the last record the opening recovered:
+	// session/load reads the session's records, and a fork opens its copy
+	// the same way. A live_state client pages session/history below it so
+	// no record from the new opening is paged. Present on load and fork
 	// for clients that declared the live_state capability.
 	HistoryBeforeSeq int64 `json:"history_before_seq,omitempty"`
+	// Lineage names the session this one was forked from, and absent on
+	// a session that was not forked.
+	Lineage *SessionLineage `json:"lineage,omitempty"`
+}
+
+// SessionLineage is where a forked session came from.
+type SessionLineage struct {
+	// SessionID identifies the session the fork was cut from.
+	SessionID string `json:"session_id"`
+	// Seq is the last record the fork copied.
+	Seq int64 `json:"seq"`
 }
 
 // GetParams are the params of session/get.
@@ -477,6 +511,9 @@ type GetResult struct {
 	// Awaiting is what the session's run waits on, and nil when it
 	// waits on nothing.
 	Awaiting *AwaitingStatus `json:"awaiting,omitempty"`
+	// Lineage names the session this one was forked from, and is
+	// absent on a session that was not forked.
+	Lineage *SessionLineage `json:"lineage,omitempty"`
 }
 
 // ConfigureParams are the params of session/configure.
@@ -582,6 +619,18 @@ type AttachmentMeta struct {
 	Hash string `json:"hash"`
 }
 
+// ToolInputParams are the params of session/tool_input.
+type ToolInputParams struct {
+	SessionID string `json:"session_id"`
+	RunID     string `json:"run_id"`
+	Handle    string `json:"handle"`
+}
+
+// ToolInputResult holds the full recorded arguments, without a preview cap.
+type ToolInputResult struct {
+	Arguments string `json:"arguments"`
+}
+
 // HistoryItem is one entry in a session's history.
 //
 // The item is a projection: it says what happened and where, and it
@@ -618,8 +667,7 @@ type HistoryItem struct {
 	Summary string `json:"summary,omitempty"`
 	// Parent is the handle of the call that made this nested call.
 	Parent string `json:"parent,omitempty"`
-	// ElidedChars is how many characters a nested call's result text
-	// left out.
+	// ElidedChars counts characters omitted from arguments or nested results.
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome string `json:"outcome,omitempty"`

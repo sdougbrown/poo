@@ -49,6 +49,30 @@ Poo enforces single-writer exclusivity on every open session:
   - If the owner dies or stops heartbeating past `expires_at`, a new owner can take over the lease. The takeover logs a warning naming the previous owner and expiry time.
   - Once a lease is lost or taken over, the previous owner is fenced by its token. Subsequent writes fail with `ErrLeaseLost`, and late releases leave the new owner's lease untouched.
 
+## Forking a Session
+
+`session/fork` branches a stored session into a new one. The fork copies the
+source's records up to a cut, and the new session runs on its own from there:
+a later run in either session leaves the other's records alone.
+
+- **The cut** is a record's sequence number (`at_seq`), and it defaults to the
+  last settled turn. It must fall on a turn boundary: a cut inside a run, or at
+  a pending ask, is refused with `fork_cut`. A cut that would leave a job, a
+  feed attempt or an input open is refused the same way, because the fork would
+  otherwise have to repair what the source was in the middle of.
+- **The source is only read.** The fork takes no lock on it, so a session
+  another process has open can be forked, and the source's log is never
+  truncated or written.
+- **The copy is exact.** Every copied record keeps its sequence number and
+  timestamp, so the fork's history is the source's, and its run ids and
+  message ids continue the ones it copied.
+- **The lineage is recorded.** The fork's header names the source session and
+  the cut in `lineage`, which `session/get` and `session/load` report, so a fork
+  stays traceable after it is reloaded.
+
+The fork lives in the source's directory. A fork over a SQLite-backed store is
+not served: the copy reads the session's JSONL log.
+
 ## Crash Recovery and Resumption
 
 Loading a stored session (`session/load` over the wire, `session.Resume` in Go, or `poo repl --continue` / `--resume`) scans the session log and recovers any incomplete state.

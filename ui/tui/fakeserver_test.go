@@ -58,7 +58,10 @@ type fakeServer struct {
 	historyBeforeSeq int64
 	// historyFails makes every session/history call refuse, the way a
 	// store hiccup does.
-	historyFails bool
+	historyFails   bool
+	toolInput      string
+	toolInputFails bool
+	toolInputAsks  []protocol.ToolInputParams
 	// refuseRefresh makes every models/list refresh refuse, the way an
 	// unreachable endpoint registry does.
 	refuseRefresh bool
@@ -306,6 +309,18 @@ func (s *fakeServer) line(line string) {
 			page = page[len(page)-limit:]
 		}
 		s.reply(request.ID, map[string]any{"items": page, "has_more": hasMore})
+	case protocol.MethodSessionToolInput:
+		var params protocol.ToolInputParams
+		_ = json.Unmarshal(request.Params, &params)
+		s.mu.Lock()
+		s.toolInputAsks = append(s.toolInputAsks, params)
+		failed, arguments := s.toolInputFails, s.toolInput
+		s.mu.Unlock()
+		if failed {
+			s.fail(request.ID, "input_unavailable", "input unavailable")
+			return
+		}
+		s.reply(request.ID, protocol.ToolInputResult{Arguments: arguments})
 	case protocol.MethodModelsList:
 		var params protocol.ModelsParams
 		_ = json.Unmarshal(request.Params, &params)

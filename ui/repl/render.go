@@ -120,6 +120,7 @@ type streamBlock struct {
 // run loop paints its row while it waits, after a delay that keeps a
 // fast call's row from ever appearing.
 type toolSpinner struct {
+	call *toolview.Call
 	// tool names the call.
 	tool string
 	// summary is the call's first summary line, when the event gave
@@ -903,6 +904,12 @@ func (r *renderer) paintSpinner() {
 	}
 	row += suffix
 	frame := brailleFrames[int(elapsed/(100*time.Millisecond))%len(brailleFrames)]
+	if s.call != nil {
+		width := max(1, r.toolWidth()-ansi.StringWidth(suffix))
+		row = s.call.Head(width, string(frame)+" ", r.toolStyle()) + ansiDim + suffix + ansiReset
+		r.layout.hint(row)
+		return
+	}
 	r.layout.hint(ansiDim + string(frame) + " " + row + ansiReset)
 }
 

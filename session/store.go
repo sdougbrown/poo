@@ -499,16 +499,9 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	}
 	// The format is in the log's first line. A log in another format
 	// is migrated before it is read.
-	format, err := logFormat(lines[0])
+	lines, err = migratedLines(s.codec, lines)
 	if err != nil {
 		return nil, err
-	}
-	if format != s.codec.Version() {
-		migrated, err := s.codec.Migrate(format, lines)
-		if err != nil {
-			return nil, err
-		}
-		lines = migrated
 	}
 	recs, err := s.decodeRecords(lines)
 	if err != nil {
@@ -692,6 +685,27 @@ func (s *FileStore) Flush(ctx context.Context) error {
 	}
 	if err := s.open.log.Flush(ctx); err != nil {
 		return &Error{Code: CodeStoreError, Message: "flushing the session", Err: err}
+	}
+	return nil
+}
+
+// appendLine writes a record's line as it was recorded, to the open
+// session.
+//
+// It is the write a fork uses. The copied records keep the sequence number
+// and timestamp they were recorded with, so the fork's history is the
+// source's.
+func (s *FileStore) appendLine(ctx context.Context, line []byte, seq int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.open == nil {
+		return &Error{Code: CodeStoreError, Message: "the store has no open session"}
+	}
+	if err := s.open.owner.CheckHeld(); err != nil {
+		return err
+	}
+	if err := s.open.log.appendLine(ctx, line, seq); err != nil {
+		return &Error{Code: CodeStoreError, Message: "writing a copied record", Err: err}
 	}
 	return nil
 }

@@ -125,14 +125,15 @@ type plugin struct {
 	// file is the file's name, the source its diagnostics name.
 	file string
 	// name is the name plugin() declared.
-	name     string
-	state    map[string]starlark.Value
-	slots    []owner
-	timers   []timer
-	intents  map[string]intentDecl
-	bindings []protocol.KeyBinding
-	commands []protocol.PaletteEntry
-	theme    map[string]protocol.ThemeToken
+	name         string
+	state        map[string]starlark.Value
+	slots        []owner
+	timers       []timer
+	intents      map[string]intentDecl
+	bindings     []protocol.KeyBinding
+	commands     []protocol.PaletteEntry
+	theme        map[string]protocol.ThemeToken
+	toolDisplays map[string]protocol.ToolDisplay
 }
 
 // owner is a slot and the plugin that renders it.
@@ -410,6 +411,19 @@ func (s *Set) Theme() map[string]protocol.ThemeToken {
 	for _, p := range s.plugins {
 		for name, token := range p.theme {
 			out[name] = token
+		}
+	}
+	return out
+}
+
+// ToolDisplays returns static declarations by exact tool name. As with theme
+// tokens, the last declaration in file-name order wins.
+func (s *Set) ToolDisplays() map[string]protocol.ToolDisplay {
+	out := map[string]protocol.ToolDisplay{}
+	for _, p := range s.plugins {
+		for name, display := range p.toolDisplays {
+			display.Fields = slices.Clone(display.Fields)
+			out[name] = display
 		}
 	}
 	return out

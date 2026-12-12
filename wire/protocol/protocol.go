@@ -29,6 +29,8 @@ const (
 	MethodSessionCreate = "session/create"
 	// MethodSessionLoad opens a recorded session.
 	MethodSessionLoad = "session/load"
+	// MethodSessionFork copies a session up to a cut into a new one.
+	MethodSessionFork = "session/fork"
 	// MethodSessionResumeRun resumes the run a durable session holds.
 	MethodSessionResumeRun = "session/resume_run"
 	// MethodSessionGet reports a session's state.
@@ -46,6 +48,8 @@ const (
 	MethodSessionClose = "session/close"
 	// MethodSessionHistory pages a session's history.
 	MethodSessionHistory = "session/history"
+	// MethodSessionToolInput returns one recorded tool call's full arguments.
+	MethodSessionToolInput = "session/tool_input"
 	// MethodSessionLiveState returns a session's live state snapshot.
 	MethodSessionLiveState = "session/live_state"
 	// MethodSessionLiveStateChanged is the server's invalidation hint
@@ -175,6 +179,8 @@ const (
 	DataCallNotBackgroundable = "call_not_backgroundable"
 	// DataRunNotFound means the session has no such run.
 	DataRunNotFound = "run_not_found"
+	// DataToolCallNotFound means the run has no call with that handle.
+	DataToolCallNotFound = "tool_call_not_found"
 	// DataUnknownModel means the settings do not name that model.
 	DataUnknownModel = "unknown_model"
 	// DataUnknownProfile means the binary does not offer that profile.
@@ -188,6 +194,10 @@ const (
 	DataNoPolicy = "no_policy"
 	// DataCorruptLog means the log does not hold a session.
 	DataCorruptLog = "corrupt_log"
+	// DataForkCut means a fork's cut is not a turn boundary: the records
+	// before it leave a run, an ask, a job, a feed attempt or an input
+	// open.
+	DataForkCut = "fork_cut"
 	// DataUnansweredCall means the session holds a tool call with no
 	// result.
 	DataUnansweredCall = "unanswered_call"
