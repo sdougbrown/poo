@@ -83,6 +83,13 @@ func (p Policy) With(retry *core.Retry) Policy {
 	return p
 }
 
+// RetryWithCredential marks an opening failure for which the transport has
+// arranged a credential replacement on the next attempt. It spends the usual
+// attempt budget without making authentication failures broadly retryable.
+type RetryWithCredential struct{ *core.ProviderError }
+
+func (e *RetryWithCredential) Unwrap() error { return e.ProviderError }
+
 // Delay returns the wait before the next attempt, and whether there is
 // one.
 //
@@ -106,6 +113,9 @@ func (p Policy) Delay(attempt int, err error) (time.Duration, bool) {
 	}
 	if attempt >= budget {
 		return 0, false
+	}
+	if _, ok := err.(*RetryWithCredential); ok {
+		return 0, true
 	}
 	if !errors.As(err, &pe) {
 		return 0, false

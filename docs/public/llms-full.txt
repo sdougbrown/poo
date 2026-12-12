@@ -1254,6 +1254,14 @@ poo login codex --no-browser
 
 Open the printed URL on a machine with a browser, then paste the full final redirect URL back into the terminal (including its `state` query parameter; a bare authorization code is rejected).
 
+**When Codex rejects a token early:**
+
+Codex can return HTTP 401 with `token_expired` before the expiry recorded in the credential file. If the request has another attempt left, `poo` checks the file again under lock.
+
+`poo` retries once with a new token for the same account, reusing another process’s replacement or refreshing the rejected token. It never trades a read-only credential or repeats a request after output starts.
+
+If refresh fails or Codex rejects the replacement, run `poo login codex` for a credential you manage with `poo`. For a shared credential, refresh it with the tool that owns the file.
+
 **Background token refresh (`poo auth refresh`):**
 
 `poo auth refresh` checks the same credential file that sessions use and refreshes `openai-codex` when the access token has 5 minutes or less remaining. It prints nothing on success, exits non-zero on failure, and makes no model request.
