@@ -77,10 +77,11 @@ const (
 	// when the settings do not say.
 	DefaultSessionMode = "logged"
 	// DefaultContextStrategy is how the view is compacted when the
-	// settings do not say. A run that hits the window reconstructs the
-	// work from the retained transcript and carries on; a consumer that
-	// wants the run to stop instead names handoff.
-	DefaultContextStrategy = "mine"
+	// settings do not say. A run that hits the window composes the
+	// working context from pointers over the retained history instead
+	// of rereading the covered transcript whole, and carries on; a
+	// consumer that wants the run to stop instead names handoff.
+	DefaultContextStrategy = "pointer"
 	// DefaultExecutor is the executor the commands run through when
 	// the settings do not say.
 	DefaultExecutor = "local"
