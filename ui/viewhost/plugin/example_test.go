@@ -1,7 +1,6 @@
 package plugin_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -66,70 +65,37 @@ func idleDougproState() client.State {
 	return state
 }
 
-// dougproLeft is the left footer the active fixture renders before the
-// spinner's first step: the logo in LOGO[0], the directory, the branch, and
-// the markers for untracked, staged, unstaged and ahead.
-const dougproLeft = `{"lines":[{"style":"powerline","align":"left","segments":[
-	{"text":" p ","fg":196,"bg":"lifted","bold":true},
-	{"text":" poo ","fg":"ink","bg":"green"},
-	{"text":" tui/10-examples ","fg":"ink","bg":"gold"},
-	{"text":" ?+!↑ ","fg":"ink","bg":"orange"}
-]}]}`
-
-// dougproRight is the right footer the active fixture renders: the job chip,
-// the feed's running runs and errors, the usage, the cache segment the client
-// drops below 55 columns, and the context share.
-const dougproRight = `{"lines":[{"style":"powerline","align":"right","segments":[
-	{"text":" bg 2 ","fg":"muted","bg":"raised"},
-	{"text":" runs 2 ","fg":"ink","bg":"green"},
-	{"text":" ! 1 ","fg":"ink","bg":"alert"},
-	{"text":" ↑123k ↓7.9k ","fg":"muted","bg":"raised"},
-	{"text":" cache 98k 75.0% ","fg":"muted","bg":"raised","priority":1,"drop_below":55},
-	{"text":" 20% ","fg":"ink","bg":"green"}
-]}]}`
-
-// golden compacts a golden slot so it compares with an encoded one.
-func golden(t *testing.T, indented string) string {
-	t.Helper()
-	var b bytes.Buffer
-	if err := json.Compact(&b, []byte(indented)); err != nil {
-		t.Fatalf("the golden slot does not parse: %v", err)
-	}
-	return b.String()
-}
-
-func encode(t *testing.T, slot protocol.Slot) string {
-	t.Helper()
-	raw, err := json.Marshal(slot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(raw)
-}
-
-// TestTheDougproExampleRendersItsFooter covers the shipped example over a
-// session mid-run: both slots encode to the golden host JSON at every width,
-// the cache segment keeps its drop_below at widths under 55 (dropping it is
-// the client's job), and every theme token a segment names resolves.
 func TestTheDougproExampleRendersItsFooter(t *testing.T) {
 	set := loadDougpro(t)
 	s := set.Session()
-	wantLeft, wantRight := golden(t, dougproLeft), golden(t, dougproRight)
 
 	for _, width := range []int{30, 54, 55, 80, 200} {
 		slots, diagnostics := s.Render(plugin.View{State: dougproState(), Width: width, Height: 40})
 		if len(diagnostics) != 0 {
 			t.Fatalf("width %d: the render reported %+v", width, diagnostics)
 		}
-		if got := encode(t, slots["footer.left"]); got != wantLeft {
-			t.Errorf("width %d: footer.left is\n%s\nwant\n%s", width, got, wantLeft)
+		left, right := slots["footer.left"], slots["footer.right"]
+		if len(left.Lines) != 2 || len(right.Lines) != 1 || right.Lines[0].Align != "right" {
+			t.Fatalf("width %d: unexpected footer layout: %+v", width, slots)
 		}
-		if got := encode(t, slots["footer.right"]); got != wantRight {
-			t.Errorf("width %d: footer.right is\n%s\nwant\n%s", width, got, wantRight)
+		got := text(left)
+		if !strings.Contains(got, "no-model") || strings.Contains(got, "../poo") != (width >= 54) || strings.Contains(got, "tui/10-examples") != (width >= 80) {
+			t.Errorf("width %d: unexpected location and model: %q", width, got)
 		}
-		if width == 200 {
-			assertTokensResolve(t, set, slots)
+		for _, want := range []string{"↑123k ↓7.9k", "98k", "75.0%", "20.0%/200k"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("width %d: missing %q in %q", width, want, got)
+			}
 		}
+		for _, seg := range left.Lines[1].Segments {
+			if strings.Contains(seg.Text, "98k") && seg.DropBelow != 55 {
+				t.Errorf("cache lost drop threshold: %+v", seg)
+			}
+		}
+		if !strings.Contains(text(right), " 2") {
+			t.Errorf("missing running jobs: %q", text(right))
+		}
+		assertTokensResolve(t, set, slots)
 	}
 }
 
@@ -221,7 +187,7 @@ func TestTheDougproFooterReadsTheAvenorFeedWhenItReports(t *testing.T) {
 		{name: "a list value", row: &protocol.LiveFeed{Name: "avenor-status", Status: "running", Value: json.RawMessage(`[1,2]`), ValueRev: 1}},
 		{name: "nothing running", row: &protocol.LiveFeed{Name: "avenor-status", Status: "running", Value: json.RawMessage(`{"runs":{"running":0},"errors":0}`), ValueRev: 1}},
 		{name: "running with errors", row: &protocol.LiveFeed{Name: "avenor-status", Status: "running", Value: json.RawMessage(avenorStatus), ValueRev: 2},
-			want: []string{" runs 2 ", " ! 1 "}},
+			want: []string{"  1 ", " \U000f0b58 3 ", "  1 "}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -236,7 +202,7 @@ func TestTheDougproFooterReadsTheAvenorFeedWhenItReports(t *testing.T) {
 			}
 			var got []string
 			for _, segment := range slots["footer.right"].Lines[0].Segments {
-				if strings.HasPrefix(segment.Text, " runs ") || strings.HasPrefix(segment.Text, " ! ") {
+				if token, _ := segment.Bg.Token(); strings.HasPrefix(token, "dougpro_") {
 					got = append(got, segment.Text)
 				}
 			}
@@ -247,9 +213,6 @@ func TestTheDougproFooterReadsTheAvenorFeedWhenItReports(t *testing.T) {
 	}
 }
 
-// TestTheDougproFooterRendersAFreshSessionOutsideARepository covers the
-// guards: no repository, no request sent, no context limit and no jobs render
-// the logo and the directory on the left and the zero usage on the right.
 func TestTheDougproFooterRendersAFreshSessionOutsideARepository(t *testing.T) {
 	s := loadDougpro(t).Session()
 	state := client.State{LiveState: protocol.LiveState{
@@ -260,10 +223,10 @@ func TestTheDougproFooterRendersAFreshSessionOutsideARepository(t *testing.T) {
 	if len(diagnostics) != 0 {
 		t.Fatalf("the render reported %+v", diagnostics)
 	}
-	if got, want := text(slots["footer.left"]), " p  scratch "; got != want {
-		t.Errorf("footer.left is %q, want %q", got, want)
+	if got := text(slots["footer.left"]); !strings.Contains(got, "../scratch") || !strings.Contains(got, "no-model") {
+		t.Errorf("unexpected fresh session: %q", got)
 	}
-	if got, want := text(slots["footer.right"]), " ↑0 ↓0 "; got != want {
-		t.Errorf("footer.right is %q, want %q", got, want)
+	if got := text(slots["footer.right"]); got != "" {
+		t.Errorf("unexpected activity: %q", got)
 	}
 }

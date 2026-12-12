@@ -104,7 +104,7 @@ Each view feed instance is a row under `feeds` in the session's [live state](/ex
 }
 ```
 
-Copy it into `$XDG_CONFIG_HOME/poo/feeds/` or any directory `feeds.paths` names. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) draws its running runs and errors.
+Copy it into `$XDG_CONFIG_HOME/poo/feeds/` or any directory `feeds.paths` names. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) shows unread messages, nested runs and errors.
 
 Avenor owns the `avenor feed status` command, not poo. The command has this contract:
 
