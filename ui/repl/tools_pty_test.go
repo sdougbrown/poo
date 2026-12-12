@@ -6,9 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"testing"
 
 	"github.com/sdougbrown/poo/wire/protocol"
-	"testing"
 )
 
 func TestCtrlOLoadsFullInputAndPageDownKeepsTheDraft(t *testing.T) {
@@ -34,11 +34,17 @@ func TestCtrlOLoadsFullInputAndPageDownKeepsTheDraft(t *testing.T) {
 		}
 	}
 	term.press("draft\x0f")
-	waitScreen(t, term, "delegation input")
-	for _, text := range []string{"delegation input 15", "delegation input 25", "last input line"} {
+	waitScreen(t, term, "delegation input 00")
+	for i := 0; i < 35 && term.rowOf("last input line") < 0; i++ {
+		line := fmt.Sprintf("delegation input %02d", i)
+		if term.rowOf(line) < 0 {
+			continue
+		}
 		term.press("\x1b[6~")
-		waitScreen(t, term, text)
+		waitScreenWithout(t, term, line)
 	}
+	waitScreen(t, term, "last input line")
+	waitScreenWithout(t, term, "delegation input 00")
 	if !strings.Contains(term.screen(), "draft") {
 		t.Fatalf("paging erased draft:\n%s", term.screen())
 	}

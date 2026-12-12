@@ -56,6 +56,14 @@ func TestExpandedGenericAndRegistryPrompts(t *testing.T) {
 	}
 }
 
+func TestExpandedSingleEditShowsRemovedAndAddedLines(t *testing.T) {
+	call := &Call{Tool: "edit", Arguments: `{"path":"main.go","old":"before","new":"after"}`}
+	got := drawn(call.Details(80, "* "))
+	if !strings.Contains(got, "- before") || !strings.Contains(got, "+ after") {
+		t.Fatalf("missing single edit replacement:\n%s", got)
+	}
+}
+
 func TestExpandedEditShowsRemovedAndAddedLines(t *testing.T) {
 	call := &Call{Tool: "edit", Arguments: `{"path":"main.go","edits":[{"old":"before\nkeep","new":"after\nkeep"},{"old":"x","new":"y","replace_all":true}]}`}
 	got := drawn(call.Details(80, "* "))
