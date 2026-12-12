@@ -7,7 +7,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -124,10 +123,8 @@ func (m *model) deliverSteer(id string) {
 	}
 }
 
-func (m *model) dropSteers(event protocol.Event) {
+func (m *model) dropSteers(runID string, dropped []protocol.UndeliveredInput) {
 	q := &m.steers
-	runID, _ := event.Payload["run_id"].(string)
-	dropped := client.SettleDetail(event.Payload).UndeliveredInput
 	q.pending = slices.DeleteFunc(q.pending, func(entry *pendingSteer) bool {
 		unsent := entry.send != nil && runID != "" && runID == entry.runID
 		if unsent || slices.ContainsFunc(dropped, func(input protocol.UndeliveredInput) bool { return input.InputID == entry.inputID }) {

@@ -127,6 +127,54 @@ func (t *transcript) notice(format string, args ...any) {
 	t.blocks = append(t.blocks, block{kind: blockNotice, text: fmt.Sprintf(format, args...)})
 }
 
+// settleReason uses only local descriptions: provider text and codes can
+// contain credentials. The event does not identify the credential owner.
+func settleReason(reason string, provider *protocol.ProviderDetail) string {
+	if provider == nil || (reason != "provider_error" && reason != "provider_limit" && reason != "context_exhausted") {
+		return reason
+	}
+	var cause, advice string
+	switch provider.Kind {
+	case "auth_failed":
+		if provider.Code == "token_expired" {
+			cause, advice = "token expired", "refresh with the tool that manages your credentials"
+		} else {
+			cause, advice = "authentication failed", "check your credentials"
+		}
+	case "usage_limit":
+		cause, advice = "quota exhausted", "check your usage limits"
+	case "plan_inactive":
+		cause, advice = "plan inactive", "check billing"
+	case "rate_limited":
+		cause, advice = "rate limited", "try again later"
+	case "server":
+		cause, advice = "provider server error", "try again later"
+	case "network":
+		cause, advice = "network error", "check your connection"
+	case "invalid_request":
+		cause = "provider rejected the request"
+	case "interrupted_stream":
+		cause = "response stream interrupted"
+	case "context_length":
+		cause = "request exceeds the model's context window"
+	case "output_limit":
+		cause = "requested output exceeds the model's limit"
+	case "session_incompatible":
+		cause = "session history is incompatible with this provider"
+	case "deadline_exceeded":
+		cause = "provider request timed out"
+	default:
+		return reason
+	}
+	if provider.Status >= 100 && provider.Status <= 599 {
+		cause += fmt.Sprintf(" (HTTP %d)", provider.Status)
+	}
+	if advice != "" {
+		cause += "; " + advice
+	}
+	return reason + " — " + cause
+}
+
 // lastReply is the newest reply's text, sanitized, and whether there is one.
 func (t *transcript) lastReply() (string, bool) {
 	for i := len(t.blocks) - 1; i >= 0; i-- {
