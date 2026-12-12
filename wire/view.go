@@ -148,17 +148,19 @@ func (s *server) openSessionView(entry *session, info protocol.SessionInfo) {
 	if !s.viewEnabled() {
 		return
 	}
-	if s.hub == nil {
-		s.host.SessionOpened(entry.id, entry.sess, info)
-		return
-	}
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.detaching && !entry.closing && s.sessions[entry.id] == entry {
-		s.host.SessionOpened(entry.id, entry.sess, info)
+	if entry.closing || entry.closed {
+		return
 	}
+	if s.hub != nil {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.detaching || s.sessions[entry.id] != entry {
+			return
+		}
+	}
+	s.host.SessionOpened(entry.id, entry.sess, info)
 }
 
 // isViewMethod reports that a method belongs to the view surface. The
