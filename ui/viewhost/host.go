@@ -331,9 +331,6 @@ func (h *Host) drained(sessionID string) {
 // converted at the plugin boundary.
 func (h *Host) Siblings(except string) []plugin.Sibling {
 	fleet := h.fleet.Load()
-	if fleet == nil {
-		return nil
-	}
 	rows := make([]plugin.Sibling, 0, len(fleet.rows))
 	for _, row := range fleet.rows {
 		if row.ID != except {
@@ -402,9 +399,9 @@ func (h *Host) fleetLocked() *fleetRows {
 }
 
 // wakeViews marks every open view stale, so each renders the fleet the host
-// just published, except the session that published it: its own owner is
-// already rendering its change. A session with no open view is left alone,
-// and its next render reads the snapshot anyway.
+// just published. The session that published is excepted: its own owner is
+// already rendering its change. A session with no open view takes the kick
+// and no-ops it in wakeFleet; its next render reads the snapshot anyway.
 func (h *Host) wakeViews(except string) {
 	h.mu.Lock()
 	projections := make([]*projection, 0, len(h.projections))

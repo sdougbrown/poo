@@ -352,6 +352,9 @@ func TestAnOpenViewFollowsASiblingNobodyWatches(t *testing.T) {
 // TestAnOpenViewFollowsASiblingsGitRefresh covers the other moment a row
 // changes: a session with no view finishes a repository read. The branch it
 // found reaches the watching view without a live-state revision behind it.
+//
+// The fleet wake itself is pinned by TestAnOpenViewFollowsASiblingNobodyWatches;
+// this test covers the refreshed row reaching the watching view.
 func TestAnOpenViewFollowsASiblingsGitRefresh(t *testing.T) {
 	set := plugin.LoadLimits("plugin/testdata/fleet", pluginLimits)
 	const otherDir = "/home/me/Code/other-session"

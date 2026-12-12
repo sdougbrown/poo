@@ -3738,7 +3738,7 @@ The `ui` is the contract's boundary: rows that could carry a tool's arguments â€
 
 A sibling's row is built from that session's state by the host that owns it. The row carries what chrome needs: the repository, the branch, and the shape of the run. It carries no conversation, no tool arguments, and no asks.
 
-An open view redraws a sibling's row when that session's focus, branch, or run changes, even with no view of its own open.
+An open view redraws a sibling's row when any field of that row changes, even with no view of its own open.
 
 A session renders alone unless its host serves more than one session. The fullscreen interface starts a server per session, so `ui.siblings` is empty there. It fills in when several sessions share one `poo serve`.
 
