@@ -44,7 +44,7 @@ description: What poo adopts and rejects from mini-swe-agent and pi-durable, and
 - **Section-based prompts.** Like `pi-durable`, `poo` assembles prompts from named sections. Unlike `pi-durable`, `poo` freezes the rendered prompt for the length of a run so provider prompt caches stay valid.
 - **Structured tool-call records.** Every tool call is recorded with its intent and outcome as it runs.
 - **Transport-level prefix forks.** [Compaction strategies](/capabilities/compaction) (`mine`, `pointer`, `handoff`) fork the last main request byte-for-byte to reuse the provider's prompt cache without creating a separate conversation branch.
-- **Handoff notes.** `poo`'s `handoff` compaction strategy mirrors `pi-durable`'s `reset(note)` pattern as an opt-in strategy alongside the default `mine` strategy.
+- **Handoff notes.** `poo`'s `handoff` compaction strategy mirrors `pi-durable`'s `reset(note)` pattern as an opt-in strategy alongside the default `pointer` strategy.
 
 ### Rejected
 

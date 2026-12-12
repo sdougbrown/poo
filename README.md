@@ -13,7 +13,7 @@
 - **Compile-time composition.** Core `package poo` depends only on the Go standard library (enforced by `internal/depcheck`). Link only what you want via `server.New`—unlinked tools and executors cannot be reached at runtime.
 - **No-rebuild extensibility when you want it.** Drop a JSON manifest into `~/.config/poo/cli-registry/` to expose a CLI or script as a tool. Attach `mcp.json` servers per profile, or add `SKILL.md` directories.
 - **Feeds & resident daemon (`poo daemon`).** Long-lived commands and MCP resource subscriptions push async inputs into a durable, lease-backed session. Each feed supports decision-model or script filtering and idle-wake controls.
-- **Transparent compaction.** Choose `mine` (default), `pointer`, `summary`, `handoff`, `native` (Codex), or `none`, optionally with a dedicated `roles.compaction` model. Nothing rewrites stored history silently.
+- **Transparent compaction.** Choose `pointer` (default), `mine`, `summary`, `handoff`, `native` (Codex), or `none`, optionally with a dedicated `roles.compaction` model. Nothing rewrites stored history silently.
 - **Decision model (`roles.decider`).** Wire a fast classifier model (such as TypeSafe Jev) into permission askers, feed record filters, and large tool-catalog search (`find_tool`).
 - **Defense-in-depth safety.** Permission rules and asker chains, doom-loop detection, protected paths, per-tool working-directory controls, child env scrubbing, and a Bubblewrap (`bwrap`) sandbox executor.
 - **Explicit FSM & wire conformance.** Closed settle-reason enum mapped 1:1 to exit codes, JSON-RPC 2.0 over stdio (`poo serve`), and an exported black-box conformance suite (`wire/conformance`) with `FakeEndpoint`.

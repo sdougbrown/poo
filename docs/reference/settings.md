@@ -304,7 +304,7 @@ See [Context Compaction](/capabilities/compaction).
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `context.strategy` | `string` | `mine` | Compaction strategy: `summary`, `mine`, `pointer`, `handoff`, `native`, or `none`. `native` requires a model declaring the `compact` op and a native-compacting transport. |
+| `context.strategy` | `string` | `pointer` | Compaction strategy: `summary`, `mine`, `pointer`, `handoff`, `native`, or `none`. `native` requires a model declaring the `compact` op and a native-compacting transport. |
 | `context.notice_ratio` | `float` | Removed (ignored) | Removed setting. Accepted for backward compatibility and emits a warning. |
 | `context.hard_ratio` | `float` | Removed (ignored) | Removed setting. Accepted for backward compatibility and emits a warning. |
 | `context.handoff.ratio` | `float` | Strategy default | Fraction of the prompt limit (`0`–`1`) that triggers handoff compaction. |

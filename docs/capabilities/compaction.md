@@ -5,7 +5,9 @@ description: How poo manages long sessions transparently with mine, pointer, sum
 
 # Context Compaction
 
-Long sessions eventually exceed a model's context window or an endpoint's prompt limit. `poo` handles this through pluggable **compaction strategies** configured under `context.strategy` (default: `mine`).
+Long sessions eventually exceed a model's context window or an endpoint's prompt limit. `poo` handles this through pluggable **compaction strategies** configured under `context.strategy` (default: `pointer`).
+
+The default is forward-looking: `pointer` suits frontier models, whose long windows make a bounded, selective reconstruction the better trade. `mine` is an excellent fallback for smaller context windows and smaller models, where reading the covered transcript whole is affordable and gives the best fidelity.
 
 ## Transparent history
 
@@ -51,8 +53,8 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 
 | Strategy | How it works | When to use | Requirements | Trade-offs |
 |---|---|---|---|---|
-| `mine` *(default)* | Forks the chat model for advisory pointers, then reads the covered transcript in a fresh request to reconstruct task-shaped working context. | General-purpose long sessions where task state matters more than chronological order. | Model must handle two side requests (fork + ask). | Higher compaction token cost (reads covered transcript); best fidelity for complex work. |
-| `pointer` | Forks the chat model for JSON search queries and notes. Runs literal searches over retained history and composes context from matches and seed without reading the full transcript. | Very long sessions or when using a smaller-window `roles.compaction` model. | Readable session history for query extraction; falls back to `mine` on failure. | Bounded compose input; can miss unqueried details (recoverable via `history` tool). |
+| `mine` | Forks the chat model for advisory pointers, then reads the covered transcript in a fresh request to reconstruct task-shaped working context. | Excellent fallback for smaller context windows and smaller models; best fidelity for complex work. | Model must handle two side requests (fork + ask). | Higher compaction token cost (reads covered transcript); best fidelity for complex work. |
+| `pointer` *(default)* | Forks the chat model for JSON search queries and notes. Runs literal searches over retained history and composes context from matches and seed without reading the full transcript. | Very long sessions or when using a smaller-window `roles.compaction` model. | Readable session history for query extraction; falls back to `mine` on failure. | Bounded compose input; can miss unqueried details (recoverable via `history` tool). |
 | `summary` | Single fresh request reads the covered turns and writes a structured chronological checkpoint. | Conventional summarization with a smaller output budget and no fork pass. | Model must handle one side request (ask). | No fork pass and no retention pointer; chronological summary can lose non-linear details. |
 | `handoff` | Forks the chat model to write a continuation note, then ends the run (`context_exhausted`) with the handoff text. | Orchestrators that prefer starting fresh sessions from an explicit handoff rather than mutating history. | Caller must handle `context_exhausted` and seed a new session. | Terminates the run; does not continue in-place. |
 | `native` | Asks the provider's own compaction endpoint to produce an opaque compacted window and installs it as the view. | When using a provider that supports server-side state compaction. | Model declares `ops: [chat, compact]` and uses a transport implementing `NativeCompactor` (currently `openai-codex`). | Provider-locked; opaque state cannot be transferred across models or providers. |
@@ -60,7 +62,7 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 
 ## Strategies in detail
 
-### `mine` (default)
+### `mine`
 
 `context.strategy: mine` reconstructs the covered turns into a task-shaped working context using two requests:
 
@@ -86,7 +88,7 @@ context:
 | `max_tokens` | `32768` | Output token limit for the mining request. |
 | `pointer_max_tokens` | window-scaled | Output token limit for the fork pass. Defaults to `8192` (`< 64k` window), `16384` (`64k–128k` or unknown), or `32768` (`>= 128k`). |
 
-### `pointer`
+### `pointer` (default)
 
 `context.strategy: pointer` keeps `mine`'s fork but makes the pointers load-bearing so the covered transcript is never read whole:
 
