@@ -488,11 +488,7 @@ func (r *Reader) itemDone(ev event) []core.StreamItem {
 		// persistent request runs under, the time reminders, and the clock
 		// calls. They are opaque to the harness and have to travel back
 		// with the next request, the way reasoning does.
-		r.timing = append(r.timing, core.ProviderBlock{
-			API:  core.APIResponses,
-			Type: it.Type,
-			Data: append(json.RawMessage(nil), ev.Item...),
-		})
+		r.timing = append(r.timing, timingBlock(ev.Item, it))
 		return nil
 	}
 	switch it.Type {
@@ -623,6 +619,9 @@ func (r *Reader) terminal(ev event) ([]core.StreamItem, error) {
 	}
 	if blocks, ok := terminalReasoning(resp.Output); ok {
 		r.reasoning = blocks
+	}
+	if blocks, ok := terminalTiming(resp.Output); ok {
+		r.timing = blocks
 	}
 
 	switch resp.Status {
@@ -782,6 +781,37 @@ func terminalReasoning(output []json.RawMessage) ([]core.ProviderBlock, bool) {
 		}
 	}
 	return blocks, len(blocks) > 0
+}
+
+// terminalTiming returns the timing items the terminal response carries,
+// and reports whether it carried any.
+//
+// The endpoint may report the timing items only in the terminal response's
+// output, as it does the encrypted reasoning. The terminal items are the
+// response's items whole, so they replace what the stream holds when there
+// are any. A response that reports none keeps the items its events carried.
+func terminalTiming(output []json.RawMessage) ([]core.ProviderBlock, bool) {
+	var blocks []core.ProviderBlock
+	for _, raw := range output {
+		it, ok := decodeItem(raw)
+		if !ok || !isTimingItem(it.Type) {
+			continue
+		}
+		blocks = append(blocks, timingBlock(raw, it))
+	}
+	return blocks, len(blocks) > 0
+}
+
+// timingBlock returns the provider block a timing item rides as.
+//
+// The item is the endpoint's own, and the API asks for it back with the next
+// request, so it is kept verbatim.
+func timingBlock(raw json.RawMessage, it item) core.ProviderBlock {
+	return core.ProviderBlock{
+		API:  core.APIResponses,
+		Type: it.Type,
+		Data: append(json.RawMessage(nil), raw...),
+	}
 }
 
 // reasoningBlock returns the provider block a reasoning item rides as,
