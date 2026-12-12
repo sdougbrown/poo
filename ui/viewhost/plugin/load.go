@@ -165,6 +165,10 @@ type slashDecl struct {
 	arg string
 	// fixed are the registry arguments the plugin supplies.
 	fixed map[string]any
+	// before runs on the owner before the registered command, with the
+	// typed text. It is where a plugin records the invocation, or names
+	// the session it is about.
+	before starlark.Callable
 }
 
 // Option adjusts a load.
@@ -670,7 +674,7 @@ func commandBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.
 }
 
 // slashBuiltin declares a slash command that runs a registered CLI command:
-// slash(name, command, arg = ?, args = ?, help = ?).
+// slash(name, command, arg = ?, fixed = ?, before = ?, help = ?).
 //
 // The declaration names the registered command and how the typed text maps
 // into its arguments; it never names an executable or a shell string. The
@@ -686,10 +690,19 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 		name, command string
 		arg           string
 		fixed         starlark.Value = starlark.None
+		before        starlark.Value = starlark.None
 		help          string
 	)
-	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command", &command, "arg?", &arg, "fixed?", &fixed, "help?", &help); err != nil {
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name, "command", &command, "arg?", &arg, "fixed?", &fixed, "before?", &before, "help?", &help); err != nil {
 		return nil, err
+	}
+	var beforeFn starlark.Callable
+	if before != starlark.None {
+		call, ok := before.(starlark.Callable)
+		if !ok {
+			return nil, fmt.Errorf("slash %s before is a function, not %s", name, before.Type())
+		}
+		beforeFn = call
 	}
 	if !strings.HasPrefix(name, "/") || !nameRE.MatchString(strings.TrimPrefix(name, "/")) {
 		return nil, fmt.Errorf("slash name %q is / then letters, digits, - and _", name)
@@ -733,7 +746,7 @@ func slashBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	if _, ok := p.intents[id]; ok {
 		return nil, fmt.Errorf("slash command %s's intent %q is already declared", name, id)
 	}
-	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, command: command, arg: arg, fixed: fixedArgs}}
+	info := intentDecl{title: name, args: map[string]string{}, slash: &slashDecl{name: name, command: command, arg: arg, fixed: fixedArgs, before: beforeFn}}
 	if help != "" {
 		info.title = sanitize.Line(help)
 	}

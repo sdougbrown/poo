@@ -37,15 +37,15 @@ func TestASlashCommandBuildsTheRegistryCall(t *testing.T) {
 	}
 
 	session := set.Session()
-	call, handled, rerr := session.SlashIntent(entry.Intent, []byte(`{"name":"release-scout"}`))
-	if !handled || rerr != nil {
-		t.Fatalf("SlashIntent: handled %v, error %v", handled, rerr)
+	run, rerr := session.SlashIntent(entry.Intent, []byte(`{"name":"release-scout"}`), plugin.View{})
+	if !run.Handled || rerr != nil {
+		t.Fatalf("SlashIntent: handled %v, error %v", run.Handled, rerr)
 	}
-	if call.Command != "avenor_peers" {
-		t.Errorf("the call runs %q, want avenor_peers", call.Command)
+	if run.Call.Command != "avenor_peers" {
+		t.Errorf("the call runs %q, want avenor_peers", run.Call.Command)
 	}
-	if call.Args["action"] != "rename" || call.Args["name"] != "release-scout" {
-		t.Errorf("the call's arguments are %v, want the plugin's action and the typed name", call.Args)
+	if run.Call.Args["action"] != "rename" || run.Call.Args["name"] != "release-scout" {
+		t.Errorf("the call's arguments are %v, want the plugin's action and the typed name", run.Call.Args)
 	}
 
 	// The intent is never a handler's: the host runs the command.
@@ -54,12 +54,12 @@ func TestASlashCommandBuildsTheRegistryCall(t *testing.T) {
 	}
 	// The typed arguments are strict, and the typed text is not empty.
 	for _, raw := range []string{`{"name":"x","other":1}`, `{}`, `{"name":"  "}`, `{"name":3}`} {
-		if _, handled, rerr := session.SlashIntent(entry.Intent, []byte(raw)); !handled || rerr == nil {
-			t.Errorf("%s: handled %v, error %v; want a refusal", raw, handled, rerr)
+		if run, rerr := session.SlashIntent(entry.Intent, []byte(raw), plugin.View{}); !run.Handled || rerr == nil {
+			t.Errorf("%s: handled %v, error %v; want a refusal", raw, run.Handled, rerr)
 		}
 	}
 	// An ordinary plugin intent is not a registry call.
-	if _, handled, _ := session.SlashIntent("plugin.ops.other", nil); handled {
+	if run, _ := session.SlashIntent("plugin.ops.other", nil, plugin.View{}); run.Handled {
 		t.Error("an undeclared intent read as a registry call")
 	}
 }
@@ -76,24 +76,25 @@ slash("/ping", "avenor_peers", fixed = {"action": "ping"})
 	if entry.Arg != "" || entry.Slash != "/ping" {
 		t.Errorf("the entry is %+v, want /ping with no argument", entry)
 	}
-	call, handled, rerr := set.Session().SlashIntent(entry.Intent, nil)
-	if !handled || rerr != nil {
-		t.Fatalf("SlashIntent: handled %v, error %v", handled, rerr)
+	run, rerr := set.Session().SlashIntent(entry.Intent, nil, plugin.View{})
+	if !run.Handled || rerr != nil {
+		t.Fatalf("SlashIntent: handled %v, error %v", run.Handled, rerr)
 	}
-	if call.Command != "avenor_peers" || call.Args["action"] != "ping" {
-		t.Errorf("the call is %+v, want avenor_peers with action ping", call)
+	if run.Call.Command != "avenor_peers" || run.Call.Args["action"] != "ping" {
+		t.Errorf("the call is %+v, want avenor_peers with action ping", run.Call)
 	}
 }
 
 func TestASlashCommandRefusesWhatItCannotMean(t *testing.T) {
 	cases := map[string]string{
-		"no slash":        `slash("rename", "avenor_peers")`,
-		"empty name":      `slash("/", "avenor_peers")`,
-		"a space":         `slash("/re name", "avenor_peers")`,
-		"no command":      `slash("/rename", "")`,
-		"args not object": `slash("/rename", "avenor_peers", arg = "name", fixed = ["rename"])`,
-		"arg twice":       `slash("/rename", "avenor_peers", arg = "name", fixed = {"name": "fixed"})`,
-		"twice":           "slash(\"/rename\", \"avenor_peers\")\nslash(\"/rename\", \"other\")",
+		"no slash":              `slash("rename", "avenor_peers")`,
+		"empty name":            `slash("/", "avenor_peers")`,
+		"a space":               `slash("/re name", "avenor_peers")`,
+		"no command":            `slash("/rename", "")`,
+		"args not object":       `slash("/rename", "avenor_peers", arg = "name", fixed = ["rename"])`,
+		"arg twice":             `slash("/rename", "avenor_peers", arg = "name", fixed = {"name": "fixed"})`,
+		"twice":                 "slash(\"/rename\", \"avenor_peers\")\nslash(\"/rename\", \"other\")",
+		"before not a function": `slash("/rename", "avenor_peers", before = 5)`,
 	}
 	for name, declaration := range cases {
 		t.Run(name, func(t *testing.T) {

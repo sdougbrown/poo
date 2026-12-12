@@ -9,6 +9,7 @@ import (
 	"go.starlark.net/starlark"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -26,6 +27,7 @@ var builtins = starlark.StringDict{
 	"command": starlark.NewBuiltin("command", commandBuiltin),
 	"slash":   starlark.NewBuiltin("slash", slashBuiltin),
 	"theme":   starlark.NewBuiltin("theme", themeBuiltin),
+	"rename":  starlark.NewBuiltin("rename", renameBuiltin),
 	"publish": starlark.NewBuiltin("publish", publishBuiltin),
 	"seg":     starlark.NewBuiltin("seg", segBuiltin),
 	"line":    starlark.NewBuiltin("line", lineBuiltin),
@@ -231,4 +233,34 @@ func colorOf(v starlark.Value) (protocol.Color, error) {
 		return protocol.Color{}, fmt.Errorf("%s is not a token, a 0–255 index or #rrggbb", v)
 	}
 	return protocol.ColorIndex(uint8(index)), nil
+}
+
+// renameBuiltin names the session: rename(name).
+//
+// It runs in a handler phase only. A render reads state and changes nothing,
+// so a rename in one is refused; a timer or an intent may name the session,
+// and a slash command's before-handler is an intent.
+//
+// The call asks; it does not write. The host applies the name after the
+// handler returns, off the view's owner goroutine, so the handler never waits
+// on the session's store, and a slash command's name lands only when its
+// registered command runs.
+func renameBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tuple, kwargs []starlark.Tuple) (starlark.Value, error) {
+	c := callOf(thread)
+	if c == nil || c.session == nil {
+		return nil, errors.New("rename runs inside a plugin")
+	}
+	if c.phase != phaseHandler {
+		return nil, errors.New("rename runs in an intent or a timer, not in a render")
+	}
+	var name string
+	if err := starlark.UnpackArgs(b.Name(), args, kwargs, "name", &name); err != nil {
+		return nil, err
+	}
+	name, err := core.ValidateSessionName(name)
+	if err != nil {
+		return nil, err
+	}
+	c.session.renames = append(c.session.renames, Rename{Plugin: c.instance.plugin.name, Name: name})
+	return starlark.None, nil
 }

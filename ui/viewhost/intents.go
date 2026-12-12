@@ -164,6 +164,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 	var (
 		rerr     *protocol.Error
 		registry *plugin.SlashCall
+		pending  []plugin.Rename
 		dir      string
 		ctx      = context.Background()
 	)
@@ -173,15 +174,19 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 			return
 		}
 		p.refresh()
-		call, handled, err := p.plugins.SlashIntent(id, args)
-		if handled {
+		run, err := p.plugins.SlashIntent(id, args, p.pluginView())
+		if run.Handled {
+			if run.Changed {
+				p.view.stale = true
+			}
 			if err == nil {
-				registry = &call
+				registry = &run.Call
 				dir = p.state.Session.WorkingDir
 				// The view's context ends the command with the view:
 				// a person who closes it stops what it started.
 				ctx = p.view.ctx
 			}
+			pending = p.plugins.TakeRenames()
 			rerr = err
 			return
 		}
@@ -189,6 +194,7 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 		if changed {
 			p.view.stale = true
 		}
+		pending = p.plugins.TakeRenames()
 		rerr = err
 	}); err != nil {
 		return nil, err
@@ -197,7 +203,18 @@ func (p *projection) pluginIntent(id string, args json.RawMessage) (json.RawMess
 		return nil, rerr
 	}
 	if registry != nil {
-		return p.host.runRegistry(ctx, p.id, dir, *registry)
+		answer, rerr := p.host.runRegistry(ctx, p.id, dir, *registry)
+		if rerr == nil {
+			// The before-handler asked for the name, and the command ran:
+			// now it lands. A refused command leaves the session unnamed.
+			for _, name := range pending {
+				p.queueRename(name)
+			}
+		}
+		return answer, rerr
+	}
+	for _, name := range pending {
+		p.queueRename(name)
 	}
 	return json.RawMessage("{}"), nil
 }

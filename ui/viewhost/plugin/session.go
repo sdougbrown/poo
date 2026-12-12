@@ -3,6 +3,7 @@ package plugin
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -26,6 +27,44 @@ type Session struct {
 	published map[string]starlark.Value
 	// changed says a call changed what a render reads.
 	changed bool
+	// renames are the names the plugins asked for, in the order they asked.
+	// The host takes them after the call and applies them off the owner, so
+	// a handler never waits on the session's store, and one plugin's name
+	// never displaces another's.
+	renames []Rename
+}
+
+// Rename is one name a plugin asked the host to apply.
+type Rename struct {
+	// Plugin names the plugin that asked, so a refusal reaches it.
+	Plugin string
+	// Name is the requested name, already validated.
+	Name string
+}
+
+// TakeRenames returns the pending names and clears them, oldest first.
+//
+// It runs on the session's owner, where every call into the plugins runs:
+// the pending names are the projection's state, and the host takes them
+// before the owner is released.
+func (s *Session) TakeRenames() []Rename {
+	if len(s.renames) == 0 {
+		return nil
+	}
+	pending := s.renames
+	s.renames = nil
+	return pending
+}
+
+// RefuseRename faults the plugin whose rename the session refused, with the
+// refusal as the diagnostic. It runs on the owner.
+func (s *Session) RefuseRename(pending Rename, message string) {
+	for _, inst := range s.instances {
+		if inst.plugin.name == pending.Plugin {
+			s.fault(inst, errors.New(message))
+			return
+		}
+	}
 }
 
 // instance is one plugin's state in a session.
@@ -193,25 +232,37 @@ type SlashCall struct {
 	Args map[string]any
 }
 
+// SlashRun is what a slash command's intent asks of the host.
+type SlashRun struct {
+	// Call is the registered command and its arguments, run when Handled is
+	// set and no error is returned.
+	Call SlashCall
+	// Handled reports that the intent is a slash command's.
+	Handled bool
+	// Changed reports that the before-handler changed what a render reads:
+	// it wrote the plugin's state, published a value, or faulted.
+	Changed bool
+}
+
 // SlashIntent reads id as a slash command's intent and builds the
-// registered-command call it asks for, or reports handled false when the
+// registered-command call it asks for, or reports Handled false when the
 // intent is an ordinary handler's.
 //
 // It runs on the session's owner, where every call into the plugins runs, and
 // starts nothing: the host runs the command off the owner, so a long command
 // never holds the view's rendering. The typed arguments are checked against
 // the intent's own schema here, and the registry's schema is the host's check.
-func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, *protocol.Error) {
+func (s *Session) SlashIntent(id string, raw json.RawMessage, view View) (SlashRun, *protocol.Error) {
 	inst, decl, ok := s.intent(id)
 	if !ok || decl.slash == nil {
-		return SlashCall{}, false, nil
+		return SlashRun{}, nil
 	}
 	if inst.fault != nil {
-		return SlashCall{}, true, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)
+		return SlashRun{Handled: true}, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable, "the %s plugin stopped: %s", inst.plugin.name, inst.fault.Message)
 	}
 	args, rerr := decodeArgs(id, decl.args, raw)
 	if rerr != nil {
-		return SlashCall{}, true, rerr
+		return SlashRun{Handled: true}, rerr
 	}
 	call := SlashCall{Command: decl.slash.command, Args: maps.Clone(decl.slash.fixed)}
 	if call.Args == nil {
@@ -220,16 +271,33 @@ func (s *Session) SlashIntent(id string, raw json.RawMessage) (SlashCall, bool, 
 	if decl.slash.arg != "" {
 		dict, ok := args.(*starlark.Dict)
 		if !ok {
-			return SlashCall{}, true, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: the arguments are not an object", id)
+			return SlashRun{Handled: true}, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: the arguments are not an object", id)
 		}
 		value, _, _ := dict.Get(starlark.String(decl.slash.arg))
 		text, _ := starlark.AsString(value)
 		if strings.TrimSpace(text) == "" {
-			return SlashCall{}, true, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %s needs a value", id, decl.slash.arg)
+			return SlashRun{Handled: true}, protocol.Errorf(protocol.CodeInvalidParams, protocol.DataViewArgsInvalid, "%s: %s needs a value", id, decl.slash.arg)
 		}
 		call.Args[decl.slash.arg] = text
 	}
-	return call, true, nil
+	// The before-handler runs on the owner, before the host starts the
+	// command: it is where a plugin names the session, or records what it
+	// is about to run. A handler that faults stops the command. Its effect
+	// is the run's too, so the view re-renders when it wrote state or
+	// faulted.
+	s.changed = false
+	if decl.slash.before != nil {
+		typed := ""
+		if decl.slash.arg != "" {
+			typed, _ = call.Args[decl.slash.arg].(string)
+		}
+		if _, err := s.call(inst, phaseHandler, decl.slash.before, s.uiState(view).value(s), starlark.String(typed)); err != nil {
+			s.fault(inst, err)
+			return SlashRun{Handled: true, Changed: s.changed}, protocol.Errorf(protocol.CodeServerError, protocol.DataIntentUnavailable,
+				"%s: the before-handler failed: %v", id, err)
+		}
+	}
+	return SlashRun{Call: call, Handled: true, Changed: s.changed}, nil
 }
 
 // intent finds a plugin intent by its full id.
