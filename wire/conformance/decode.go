@@ -135,14 +135,14 @@ func knownFields(shape any) map[string]bool {
 //
 // The event's envelope is the contract's: the session, the sequence
 // number, the type and the timestamp. The rest is the event's own
-// data, and the client reads the fields it knows. An event type the
-// client does not know is read the same way: the type is a name, and
-// the data is the event's own.
+// data, and the client reads the fields it knows.
 //
-// An event type the contract gives a payload struct is decoded through
-// it too, so a payload the core emits that the struct does not own is
-// a failure here: the structs own the shape the schema is generated
-// from, and this is where the live traffic proves it.
+// Every type the binary can put on the wire the registry owns: a
+// payload struct names its shape, the schema is generated from it, and
+// the payload is decoded through it. An event type the registry does
+// not own has no schema and no typed decode, so it is a failure here —
+// an event the core emits without a registry entry would otherwise
+// reach the wire and pass every check silently.
 func decodeEvent(raw json.RawMessage) (event, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -175,23 +175,25 @@ func decodeEvent(raw json.RawMessage) (event, error) {
 			out.Payload[name] = decoded
 		}
 	}
-	if shape, ok := protocol.EventPayloads[out.Type]; ok {
-		typed := reflect.New(reflect.TypeOf(shape))
-		encoded, err := json.Marshal(out.Payload)
-		if err != nil {
-			return event{}, err
-		}
-		if err := json.Unmarshal(encoded, typed.Interface()); err != nil {
-			return event{}, fmt.Errorf("the %s event's payload is not what the contract says: %v", out.Type, err)
-		}
-		// The payload holds nothing the struct does not own: a field
-		// the core emits that the contract does not name is drift, and
-		// a schema generated from the structs would never carry it.
-		owned := knownFields(typed.Interface())
-		for key := range out.Payload {
-			if !owned[key] {
-				return event{}, fmt.Errorf("the %s event carries the field %q, which the contract does not own", out.Type, key)
-			}
+	shape, ok := protocol.EventPayloads[out.Type]
+	if !ok {
+		return event{}, fmt.Errorf("the event type %q is not one the contract's registry owns", out.Type)
+	}
+	typed := reflect.New(reflect.TypeOf(shape))
+	encoded, err := json.Marshal(out.Payload)
+	if err != nil {
+		return event{}, err
+	}
+	if err := json.Unmarshal(encoded, typed.Interface()); err != nil {
+		return event{}, fmt.Errorf("the %s event's payload is not what the contract says: %v", out.Type, err)
+	}
+	// The payload holds nothing the struct does not own: a field
+	// the core emits that the contract does not name is drift, and
+	// a schema generated from the structs would never carry it.
+	owned := knownFields(typed.Interface())
+	for key := range out.Payload {
+		if !owned[key] {
+			return event{}, fmt.Errorf("the %s event carries the field %q, which the contract does not own", out.Type, key)
 		}
 	}
 	return out, nil

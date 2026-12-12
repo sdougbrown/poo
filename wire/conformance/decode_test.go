@@ -6,10 +6,9 @@ import (
 )
 
 // TestDecodeEventJudgesThePayloadByItsStruct covers the typed decode:
-// a payload of the right shape decodes, a value of the wrong type and
-// a field the contract does not own fail, and an event type the
-// contract does not know is tolerated the way the forward-compatibility
-// rule says.
+// a payload of the right shape decodes, a value of the wrong type, a
+// field the contract does not own, and an event type the registry
+// does not own all fail.
 func TestDecodeEventJudgesThePayloadByItsStruct(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -31,8 +30,9 @@ func TestDecodeEventJudgesThePayloadByItsStruct(t *testing.T) {
 			wantErr: "fresh_field",
 		},
 		{
-			name: "an event type the contract does not know",
-			line: `{"session_id":"s1","seq":1,"type":"session.extension","note":"hello"}`,
+			name:    "an event type the contract does not know",
+			line:    `{"session_id":"s1","seq":1,"type":"session.extension","note":"hello"}`,
+			wantErr: "session.extension",
 		},
 	}
 	for _, testCase := range cases {
