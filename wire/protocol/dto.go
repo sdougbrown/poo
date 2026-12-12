@@ -1090,8 +1090,12 @@ type UsageEvent struct {
 	InputTokens int `json:"input_tokens"`
 	// OutputTokens is the request's completion-token count.
 	OutputTokens int `json:"output_tokens"`
-	// CacheReadTokens is the number of prompt tokens served from cache.
-	CacheReadTokens int `json:"cache_read_tokens,omitempty"`
+	// CacheReadTokens is the number of prompt tokens served from
+	// cache, and nil when the request reported none.
+	CacheReadTokens *int `json:"cache_read_tokens,omitempty"`
+	// Origin is what the request was for, when it was not the run's
+	// own: a compaction's request, say.
+	Origin string `json:"origin,omitempty"`
 }
 
 // InspectWait asks the server to wait for something.

@@ -609,6 +609,45 @@ const (
 	EventSessionRenamed EventName = "session.renamed"
 )
 
+// EventNames are the event names the core emits, in the order the
+// constants above declare them.
+//
+// The set is closed: the core emits these events and nothing else. A
+// name added at an emit site is added here in the same change, so the
+// wire contract's event registry and its published schema — both read
+// this list's counterpart in wire/protocol — can never silently miss
+// one. The one name that never reaches the wire is the record-only
+// diagnostic, which the schema's registry documents separately.
+var EventNames = []EventName{
+	EventRunStarted,
+	EventRunSettling,
+	EventRunSettled,
+	EventInputQueued,
+	EventInputDelivered,
+	EventInputDropped,
+	EventInputHeld,
+	EventTurnInterrupted,
+	EventTurnStarted,
+	EventTurnEnded,
+	EventJobStarted,
+	EventJobEnded,
+	EventFeedStarted,
+	EventFeedEnded,
+	EventMessageDelta,
+	EventProviderRetry,
+	EventToolCall,
+	EventToolResult,
+	EventPermissionAsked,
+	EventPermissionAnswered,
+	EventDecision,
+	EventUsage,
+	EventCompactionStarted,
+	EventCompactionEnded,
+	EventModelOutputLimit,
+	EventModelsChanged,
+	EventSessionRenamed,
+}
+
 // Event is one thing that happened in a session.
 //
 // The events carry a session-monotonic sequence number, so an observer

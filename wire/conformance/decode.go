@@ -2,6 +2,7 @@ package conformance
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 
@@ -16,7 +17,8 @@ import (
 //     later binary may add them, and the client ignores the ones it
 //     does not understand.
 //   - An unknown key in the capabilities is tolerated.
-//   - An event type the client does not know is ignored.
+//   - An event type the registry does not own is a failure, unless an
+//     announced capability covers it.
 
 // decode reads a known shape and fails on a field the shape does not
 // have.
@@ -106,6 +108,28 @@ func (c *client) covered(field string) bool {
 	return false
 }
 
+// coveredEvent reports whether an announced capability covers an event
+// type.
+//
+// An event type is a dotted name, and a capability covers the type one
+// of its names belongs to: the extension that announces itself owns
+// the events it sends, and the client that does not know them reads
+// the type as a name and the data as the event's own. An event type
+// the registry does not own and no capability names is drift, and the
+// caller refuses it.
+func (c *client) coveredEvent(eventType string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, segment := range strings.Split(eventType, ".") {
+		for name := range c.capabilities {
+			if segment == name || strings.HasPrefix(segment, name+"_") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // knownFields returns the JSON field names a shape holds.
 func knownFields(shape any) map[string]bool {
 	out := map[string]bool{}
@@ -134,10 +158,16 @@ func knownFields(shape any) map[string]bool {
 //
 // The event's envelope is the contract's: the session, the sequence
 // number, the type and the timestamp. The rest is the event's own
-// data, and the client reads the fields it knows. An event type the
-// client does not know is read the same way: the type is a name, and
-// the data is the event's own.
-func decodeEvent(raw json.RawMessage) (event, error) {
+// data, and the client reads the fields it knows.
+//
+// Every type the binary can put on the wire the registry owns: a
+// payload struct names its shape, the schema is generated from it, and
+// the payload is decoded through it. An event type the registry does
+// not own is a failure, unless an announced capability covers it — an
+// extension's events are its own, and the extension announces itself.
+// A type neither side names would reach the wire with no schema and no
+// typed decode, so it is refused.
+func decodeEvent(raw json.RawMessage, coveredEvent func(string) bool) (event, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return event{}, err
@@ -167,6 +197,30 @@ func decodeEvent(raw json.RawMessage) (event, error) {
 				return event{}, err
 			}
 			out.Payload[name] = decoded
+		}
+	}
+	shape, ok := protocol.EventPayloads[out.Type]
+	if !ok {
+		if coveredEvent != nil && coveredEvent(out.Type) {
+			return out, nil
+		}
+		return event{}, fmt.Errorf("the event type %q is not one the contract's registry owns", out.Type)
+	}
+	typed := reflect.New(reflect.TypeOf(shape))
+	encoded, err := json.Marshal(out.Payload)
+	if err != nil {
+		return event{}, err
+	}
+	if err := json.Unmarshal(encoded, typed.Interface()); err != nil {
+		return event{}, fmt.Errorf("the %s event's payload is not what the contract says: %v", out.Type, err)
+	}
+	// The payload holds nothing the struct does not own: a field
+	// the core emits that the contract does not name is drift, and
+	// a schema generated from the structs would never carry it.
+	owned := knownFields(typed.Interface())
+	for key := range out.Payload {
+		if !owned[key] {
+			return event{}, fmt.Errorf("the %s event carries the field %q, which the contract does not own", out.Type, key)
 		}
 	}
 	return out, nil

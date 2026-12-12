@@ -11,6 +11,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/configdir"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -43,6 +44,7 @@ func loadTheme(paths ...string) (protocol.Theme, error) {
 		if overrides == nil {
 			return protocol.Theme{}, fmt.Errorf("invalid theme %s: expected an object of color tokens", path)
 		}
+		colors := make(map[string]protocol.ThemeToken, len(overrides))
 		for _, name := range slices.Sorted(maps.Keys(overrides)) {
 			if _, ok := theme.Tokens[name]; !ok {
 				return protocol.Theme{}, fmt.Errorf("invalid theme %s: unknown token %q", path, name)
@@ -53,13 +55,14 @@ func loadTheme(paths ...string) (protocol.Theme, error) {
 			rgb, hex := color.RGB()
 			switch {
 			case err == nil && indexed:
-				theme.Tokens[name] = protocol.ThemeToken{Index: &index}
+				colors[name] = protocol.ThemeToken{Index: &index}
 			case err == nil && hex:
-				theme.Tokens[name] = protocol.ThemeToken{RGB: rgb}
+				colors[name] = protocol.ThemeToken{RGB: rgb}
 			default:
 				return protocol.Theme{}, fmt.Errorf("invalid theme %s: token %q needs a 0–255 index or #rrggbb color", path, name)
 			}
 		}
+		theme.Tokens = client.ResolveTheme(colors)
 		return theme, nil
 	}
 	return theme, nil
@@ -77,6 +80,7 @@ func (m *model) setTheme(theme protocol.Theme) {
 	if len(theme.Tokens) == 0 {
 		return
 	}
+	theme.Tokens = client.ResolveTheme(theme.Tokens)
 	m.renderer.setTheme(theme)
 	m.editor.setTheme(theme)
 	if m.transcript.setTheme(theme) {

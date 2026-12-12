@@ -12,6 +12,27 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestThemeRoleOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"green":0,"tool_added":"#123456","blue":12,"markdown_link_text":42}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := theme.Tokens["tool_success"]; got.Index == nil || *got.Index != 0 || got.RGB != "" {
+		t.Errorf("success did not inherit the palette override: %+v", got)
+	}
+	if got := theme.Tokens["tool_added"]; got.RGB != "#123456" || got.Index != nil {
+		t.Errorf("addition lost its own color: %+v", got)
+	}
+	style := themedStyle(theme.Tokens)
+	if *style.Link.Color != "12" || *style.LinkText.Color != "42" {
+		t.Errorf("link colors = %s, %s", *style.Link.Color, *style.LinkText.Color)
+	}
+}
+
 func TestHostlessToolColorOverride(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "theme.json")
 	if err := os.WriteFile(path, []byte(`{"tool_error":"#123456"}`), 0600); err != nil {

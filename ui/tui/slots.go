@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/sdougbrown/poo/client/base"
+	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -33,16 +33,8 @@ func declaredSlots() []string {
 	return slices.Clone(protocol.DeclaredSlots)
 }
 
-// baseTheme is the token set the client starts from, read from the base data
-// every client holds, so the fallback paints what the host paints. A host's
-// theme replaces this one token by token.
 func baseTheme() protocol.Theme {
-	tokens := make(map[string]protocol.ThemeToken, 16)
-	for _, token := range base.Theme() {
-		index := token.Index
-		tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
-	}
-	return protocol.Theme{Tokens: tokens}
+	return protocol.Theme{Tokens: client.ResolveTheme(nil)}
 }
 
 // slotRenderer turns the host's slot trees into styled lines.

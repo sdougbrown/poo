@@ -107,12 +107,12 @@ func (l LiveState) MarshalJSON() ([]byte, error) {
 }
 
 // summaryDocument returns the summary form's document.
-func (l LiveState) summaryDocument() liveSummary {
-	return liveSummary{
+func (l LiveState) summaryDocument() LiveStateSummary {
+	return LiveStateSummary{
 		Session:   l.Session,
 		Admission: l.Admission,
 		Run:       l.Run,
-		Model: liveSummaryModel{
+		Model: LiveStateSummaryModel{
 			Chat:          l.Model.Chat,
 			Reasoning:     l.Model.Reasoning,
 			ReasoningMode: l.Model.ReasoningMode,
@@ -128,9 +128,9 @@ func (l LiveState) summaryDocument() liveSummary {
 }
 
 // minimalDocument returns the minimal form's document.
-func (l LiveState) minimalDocument() liveMinimal {
-	return liveMinimal{
-		Session:   liveMinimalSession{ID: l.Session.ID},
+func (l LiveState) minimalDocument() LiveStateMinimal {
+	return LiveStateMinimal{
+		Session:   LiveStateMinimalSession{ID: l.Session.ID},
 		Admission: l.Admission,
 		Run:       l.Run,
 		Rev:       l.Rev,
@@ -138,25 +138,25 @@ func (l LiveState) minimalDocument() liveMinimal {
 	}
 }
 
-// liveSummary is the shape the summary form encodes.
+// LiveStateSummary is the shape the summary form encodes.
 //
 // It is a type of its own, so a collection cannot leak into a form that
 // promises not to carry one.
-type liveSummary struct {
-	Session   LiveSession      `json:"session"`
-	Admission string           `json:"admission"`
-	Run       *LiveRun         `json:"run,omitempty"`
-	Model     liveSummaryModel `json:"model"`
-	Context   LiveContext      `json:"context"`
-	Rev       int64            `json:"rev"`
-	Counts    map[string]int   `json:"counts"`
-	Truncated bool             `json:"truncated"`
+type LiveStateSummary struct {
+	Session   LiveSession           `json:"session"`
+	Admission string                `json:"admission"`
+	Run       *LiveRun              `json:"run,omitempty"`
+	Model     LiveStateSummaryModel `json:"model"`
+	Context   LiveContext           `json:"context"`
+	Rev       int64                 `json:"rev"`
+	Counts    map[string]int        `json:"counts"`
+	Truncated bool                  `json:"truncated"`
 }
 
-// liveSummaryModel is the model the summary form carries: the name and the
+// LiveStateSummaryModel is the model the summary form carries: the name and the
 // limits, without the level list, which is the largest part of the model and
 // not needed to read the rest of the state.
-type liveSummaryModel struct {
+type LiveStateSummaryModel struct {
 	Chat          string `json:"chat"`
 	Reasoning     string `json:"reasoning,omitempty"`
 	ReasoningMode string `json:"reasoning_mode,omitempty"`
@@ -165,19 +165,19 @@ type liveSummaryModel struct {
 	MaxOutput     int    `json:"max_output,omitempty"`
 }
 
-// liveMinimal is the shape the minimal form encodes.
+// LiveStateMinimal is the shape the minimal form encodes.
 //
 // The form carries the session id rather than the whole identity because the
 // id is how a client names the session, and it is never cut.
-type liveMinimal struct {
-	Session   liveMinimalSession `json:"session"`
-	Admission string             `json:"admission"`
-	Run       *LiveRun           `json:"run,omitempty"`
-	Rev       int64              `json:"rev"`
-	Truncated bool               `json:"truncated"`
+type LiveStateMinimal struct {
+	Session   LiveStateMinimalSession `json:"session"`
+	Admission string                  `json:"admission"`
+	Run       *LiveRun                `json:"run,omitempty"`
+	Rev       int64                   `json:"rev"`
+	Truncated bool                    `json:"truncated"`
 }
 
-// liveMinimalSession is the identity the minimal form carries.
-type liveMinimalSession struct {
+// LiveStateMinimalSession is the identity the minimal form carries.
+type LiveStateMinimalSession struct {
 	ID string `json:"id"`
 }
