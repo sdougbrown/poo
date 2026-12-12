@@ -5793,7 +5793,7 @@ Unless the settings file or a roles file assigns a `chat` role, `--endpoint`, `-
 | `--max-turns` | int | `0` (unlimited) | Turn limit for the run. |
 | `--max-output` | int | model default | Override the model's output-token limit. |
 | `--truncation-retries` | int | `1` | Consecutive output-limit truncations to retry more concisely before settling (`0` disables retries). |
-| `--context-strategy` | string | `mine` | Compaction strategy: `summary`, `mine`, `pointer`, `native`, `handoff`, or `none`. |
+| `--context-strategy` | string | `pointer` | Compaction strategy: `summary`, `mine`, `pointer`, `native`, `handoff`, or `none`. |
 | `--context-keep-recent` | int | strategy default | Verbatim tail retained by block compaction strategies (`summary`, `mine`, `pointer`), in tokens. |
 | `--log` | string | — | Write session records to a specific JSONL file instead of the session store. |
 | `--working-dir` | string | current directory | Working directory for tools (must exist). |
