@@ -118,6 +118,23 @@ func result(t *testing.T, answer map[string]any) map[string]any {
 	return res
 }
 
+func TestStockServeDoesNotAdvertiseAttachmentRefs(t *testing.T) {
+	dir := t.TempDir()
+	settings := theSettings(t, dir, newFakeEndpoint(t, "").URL+"/v1")
+	client := startServe(t, "--settings", settings, "--session-dir", filepath.Join(dir, "sessions"))
+	handshake := result(t, client.call(t, "poo/initialize", map[string]any{
+		"protocol_versions": []int{1},
+		"client":            map[string]any{"name": "test", "version": "test"},
+	}))
+	caps, ok := handshake["capabilities"].(map[string]any)
+	if !ok {
+		t.Fatal("missing capabilities in the handshake")
+	}
+	if _, present := caps["attachment_refs"]; present {
+		t.Error("the stock CLI advertised attachment references without a resolver")
+	}
+}
+
 // TestTheHandshakeReportsTheSettingsProfiles covers the handshake: the
 // profiles the settings build are the ones the client is told about,
 // with the tools they offer.
