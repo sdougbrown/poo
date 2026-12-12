@@ -54,12 +54,20 @@ func NewHub() *Hub {
 // connection to the session the hub has: the session is built once per
 // opening, and a second build would take the store's lease the first one
 // holds.
-func (h *Hub) registerSession(entry *session) {
+// registerSession adds a session to the hub's map and numbers its
+// opening. It reports false when the hub has closed: the map takes
+// nothing a Close would no longer release, and the caller releases the
+// opening itself.
+func (h *Hub) registerSession(entry *session) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.closed {
+		return false
+	}
 	h.nextOpening++
 	entry.opening = h.nextOpening
 	h.sessions[entry.id] = entry
+	return true
 }
 
 // addConn says a server serves sessions from this hub.
@@ -177,9 +185,19 @@ func (h *Hub) Close() {
 	}
 }
 
+// isClosed reports that the hub has closed: it serves no more sessions.
+func (h *Hub) isClosed() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.closed
+}
+
 // askFanout is one session opening's ask bookkeeping in a hub: the asks
-// the opening is waiting on, by ask id, and the answer that won, if one
-// has.
+// the opening is waiting on, by ask id.
+//
+// A late answer is refused because resolve deletes the ask from each
+// connection's pending map, so the connection's deliverResponse route
+// finds nothing to hand it to.
 type askFanout struct {
 	// mu guards the fields below it.
 	mu sync.Mutex
@@ -187,13 +205,6 @@ type askFanout struct {
 	// that attaches while an ask is pending receives it on attach, so
 	// the entry keeps the ask's params until the ask resolves.
 	asks map[string]*pendingAsk
-	// resolved are the answers that won, by ask id, kept until every
-	// attachment has been told, so a late answer is refused rather than
-	// resolved twice.
-	resolved map[string]string
-	// askID routes an answer by the ask's id: an ask reaches several
-	// connections, each with its own pending map, so the answer's key
-	// names the ask and not the connection.
 }
 
 // pendingAsk is one ask the opening is waiting on.
@@ -213,13 +224,18 @@ type pendingAsk struct {
 	// whichever connection it came from and however late the
 	// connection arrived.
 	winners chan *serverAnswer
+	// done is closed when the ask resolves, whichever way it resolves.
+	// A waiter still waiting for its connection's answer then ends, so a
+	// resolved ask leaves no waiter behind.
+	done chan struct{}
+	// closeOnce closes done once, for the resolve paths that can race.
+	closeOnce sync.Once
 }
 
 // newAskFanout returns a fanout for one opening.
 func newAskFanout() *askFanout {
 	return &askFanout{
-		asks:     map[string]*pendingAsk{},
-		resolved: map[string]string{},
+		asks: map[string]*pendingAsk{},
 	}
 }
 
@@ -248,6 +264,10 @@ func (p *pendingAsk) join(srv *server, entry *session, answers chan *serverAnswe
 		case resp := <-ch:
 			answers <- &serverAnswer{srv: srv, resp: resp}
 		case <-ctx.Done():
+		case <-p.done:
+			// The ask resolved while this connection held it: its
+			// answer arrives too late, and the waiter ends instead of
+			// leaking on a channel nothing will send to.
 		}
 	}()
 }

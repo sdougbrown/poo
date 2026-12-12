@@ -2,6 +2,7 @@ package wire_test
 
 import (
 	"encoding/json"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -398,6 +399,218 @@ func TestANilHubServeHasNoAttachSurface(t *testing.T) {
 	if rerr.Data == nil || rerr.Data.Code != protocol.DataMethodNotFound {
 		t.Errorf("the attach failed with %v, want method_not_found", rerr)
 	}
+}
+
+// Closing the hub releases every session it serves, a second close is
+// safe, and the closed hub refuses to serve or take sessions.
+func TestClosingTheHubReleasesItsSessions(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	hub.Close()
+	if got := factory.releasedSessions(); got != 1 {
+		t.Errorf("the close released %d sessions, want 1", got)
+	}
+	hub.Close()
+	if got := factory.releasedSessions(); got != 1 {
+		t.Errorf("the second close released %d sessions, want none more", got)
+	}
+	if _, rerr := h1.call(protocol.MethodSessionGet, protocol.GetParams{SessionID: sessionID}); rerr == nil {
+		t.Error("the get on the closed hub was answered, want a refusal")
+	}
+	if _, rerr := h2.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: sessionID}); rerr == nil {
+		t.Error("the attach on the closed hub was answered, want a refusal")
+	}
+	// A create on the closed hub is refused rather than re-registering
+	// the session: nothing is left that a later close would fail to
+	// release.
+	if _, rerr := h1.call(protocol.MethodSessionCreate, protocol.CreateParams{WorkingDir: h1.factory.dir}); rerr == nil {
+		t.Error("the create on the closed hub was answered, want a refusal")
+	}
+	if got := factory.releasedSessions(); got != 1 {
+		t.Errorf("the closed hub holds %d released sessions, want 1", got)
+	}
+}
+
+// A session/load of a session the hub holds is an attach: the load
+// reuses the opening the create built, and the loaded connection sees
+// the same live events.
+func TestALoadOfALiveSessionAttaches(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	raw, rerr := h2.call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: sessionID})
+	if rerr != nil {
+		t.Fatalf("the load was refused: %v", rerr)
+	}
+	var loaded protocol.SessionInfo
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		t.Fatalf("decoding the load result: %v", err)
+	}
+	if loaded.SessionID != sessionID {
+		t.Errorf("the load names the session %q, want %q", loaded.SessionID, sessionID)
+	}
+	if got := factory.releasedSessions(); got != 0 {
+		t.Errorf("the factory released %d sessions, want none: the opening is reused", got)
+	}
+
+	// The loaded connection is attached to the live opening: a run the
+	// first connection starts settles for it too.
+	runID := startRun(t, h1, sessionID)
+	transport.waitStarted(t)
+	transport.release()
+	h1.awaitSettled(runID)
+	h2.awaitSettled(runID)
+}
+
+// An attach of a load-opened session carries the load's history
+// boundary: both answers name one past the records the opening
+// recovered, whichever path opened it — not the replay buffer's tail,
+// which moves past the boundary as events arrive.
+func TestAnAttachOfALoadedSessionCarriesTheLoadBoundary(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
+	h2.initializeWithCaps(protocol.ClientCapabilities{PermissionAnswers: true, LiveState: true})
+
+	sessionID := createSession(t, h1)
+	// A run settles, so the replay buffer's tail moves past the opening's
+	// boundary: the two were confused before the boundary was the
+	// opening's own.
+	runID := startRun(t, h1, sessionID)
+	h1.awaitSettled(runID)
+
+	raw, rerr := h2.call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: sessionID})
+	if rerr != nil {
+		t.Fatalf("the load was refused: %v", rerr)
+	}
+	var loaded protocol.SessionInfo
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		t.Fatalf("decoding the load result: %v", err)
+	}
+	result := attach(t, h2, sessionID, 0)
+	if result.HistoryBeforeSeq != loaded.HistoryBeforeSeq {
+		t.Errorf("the attach boundary is %d, want the load's %d", result.HistoryBeforeSeq, loaded.HistoryBeforeSeq)
+	}
+}
+
+// Events beyond the buffer's budget are evicted: an attach below the
+// evicted tail is a reset, and an attach at the floor replays only the
+// retained events.
+func TestAnAttachBelowTheEvictedTailResets(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+	})
+	hub := wire.NewHub()
+	h1 := newHarnessOnHub(t, factory, wire.Bounds{ReplayMessages: 2}, hub)
+	h1.initialize()
+
+	sessionID := createSession(t, h1)
+	// Settled runs push the buffer past its budget of two events.
+	for i := 0; i < 3; i++ {
+		runID := startRun(t, h1, sessionID)
+		h1.awaitSettled(runID)
+	}
+
+	h2 := newHubHarness(t, factory, hub)
+	_, rerr := h2.call(protocol.MethodSessionAttach, protocol.AttachParams{SessionID: sessionID, AfterSeq: 0})
+	if rerr == nil {
+		t.Fatal("the attach below the evicted tail was answered, want the reset")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataAttachReset {
+		t.Fatalf("the attach failed with %v, want %s", rerr, protocol.DataAttachReset)
+	}
+	// The reset names the sequence the retained events start at; an
+	// attach at the floor is not a reset, and replays only what the
+	// buffer still holds.
+	match := regexp.MustCompile(`from sequence (\d+) up`).FindStringSubmatch(rerr.Message)
+	if match == nil {
+		t.Fatalf("the reset message is %q, want it to name the retained floor", rerr.Message)
+	}
+	floor, err := strconv.ParseInt(match[1], 10, 64)
+	if err != nil {
+		t.Fatalf("parsing the floor from %q: %v", rerr.Message, err)
+	}
+	floor-- // the message names one past the floor
+	result := attach(t, h2, sessionID, floor)
+	if result.Replayed == 0 || result.Replayed > 2 {
+		t.Errorf("the attach at the floor replayed %d events, want the 1 or 2 the buffer retains", result.Replayed)
+	}
+	for _, seq := range h2.eventsInOrder(sessionID) {
+		if seq <= floor {
+			t.Errorf("the attach at the floor replayed event %d, want only events above %d", seq, floor)
+		}
+	}
+}
+
+// An ask no attachment answers ends at the budget: every attachment
+// hears the fallback resolution, and the run carries on to the
+// fallback's outcome.
+func TestAFanoutAskTimeoutResolvesEveryAttachment(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		)
+	})
+	hub := wire.NewHub()
+	start := func() *harness {
+		h := newHarnessOnHub(t, factory, wire.Bounds{AskBudget: 100 * time.Millisecond}, hub)
+		h.initialize()
+		return h
+	}
+	h1 := start()
+	h2 := start()
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	runID := startRun(t, h1, sessionID)
+	ask1 := theAsk(t, h1)
+	ask2 := theAsk(t, h2)
+	if ask2.AskID != ask1.AskID {
+		t.Fatalf("the attachments read different asks: %q and %q", ask1.AskID, ask2.AskID)
+	}
+
+	// Neither answers: the budget ends the ask for both, and the
+	// resolution names no answerer.
+	r1 := h1.resolved(t)
+	r2 := h2.resolved(t)
+	if r1.AskID != ask1.AskID || r2.AskID != ask1.AskID {
+		t.Errorf("the resolutions name %q and %q, want the ask %q", r1.AskID, r2.AskID, ask1.AskID)
+	}
+	if r1.Decision != protocol.DecisionFallback || r2.Decision != protocol.DecisionFallback {
+		t.Errorf("the resolutions say %q and %q, want the fallback", r1.Decision, r2.Decision)
+	}
+	if r1.Answered != "" || r2.Answered != "" {
+		t.Errorf("the resolutions name answerers %q and %q, want none", r1.Answered, r2.Answered)
+	}
+
+	// The run carries on: the fallback denied the call, and the run
+	// settles on both connections.
+	settled := h1.awaitSettled(runID)
+	if settled.Reason != "end_turn" {
+		t.Errorf("the run settled %q, want end_turn", settled.Reason)
+	}
+	result := h1.event("tool.result")
+	if result.Fields["outcome"] != "denied" {
+		t.Errorf("the tool's outcome = %v, want denied", result.Fields["outcome"])
+	}
+	h2.awaitSettled(runID)
+	h2.event("tool.result")
 }
 
 // startRun starts a run and returns its id.

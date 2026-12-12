@@ -143,7 +143,14 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 	// The session is registered before its response is queued: requests
 	// are dispatched concurrently, so a client that names the session the
 	// moment it reads the response must find it.
-	s.register(entry)
+	if !s.register(entry) {
+		// The hub closed while the factory built the session. Nothing was
+		// registered, so the opening is released at once and the client
+		// hears that the session is gone.
+		_ = entry.hubClose(s.hub.sourceOfClose())
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+			"the hub has closed: the process is ending")
+	}
 	info := s.sessionInfoOf(entry)
 	// The host hears of the session before the client does, so a view/open
 	// sent the moment the client reads the answer finds it.
@@ -179,6 +186,12 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataUnsupportedMode,
 			"this process does not serve the %q mode", params.Mode)
 	}
+	// A closed hub serves no more sessions: the process is ending, and a
+	// session built now would never be released.
+	if s.hub != nil && s.hub.isClosed() {
+		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+			"the hub has closed: the process is ending")
+	}
 	obs := &observer{srv: s}
 	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: s.factoryClient(), LiveState: s.liveStateEnabled()})
 	if err != nil {
@@ -212,7 +225,17 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 	// — the recovered tail, the warnings, the history boundary —
 	// describes the opening the client is attaching to, so the
 	// answer the attach returns carries the fields the load would.
+	// A load of a session the hub already holds is an attach: the
+	// session is built once per opening, its store lease is held by the
+	// opening, and a second build could not take it. The load's contract
+	// — the recovered tail, the warnings, the history boundary —
+	// describes the opening the client is attaching to, so the
+	// answer the attach returns carries the fields the load would.
 	if s.hub != nil {
+		if s.hub.isClosed() {
+			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
+				"the hub has closed: the process is ending")
+		}
 		if entry, ok := s.hub.sessionByID(params.SessionID); ok && !entry.isClosed() {
 			return s.loadAttach(req, entry, params)
 		}
@@ -298,7 +321,10 @@ func (s *server) newEntry(sess *core.Session, info *Info) *session {
 	if s.hub == nil {
 		return newSession(sess, info)
 	}
-	return newHubSession(sess, info, s.hub, replayBudget{})
+	return newHubSession(sess, info, s.hub, replayBudget{
+		Messages: s.bounds.ReplayMessages,
+		Bytes:    s.bounds.ReplayBytes,
+	})
 }
 
 // sessionInfoOf returns what the client learns about a session.
@@ -598,7 +624,11 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 		Replayed:  replayed,
 	}
 	if s.liveStateEnabled() {
-		info.HistoryBeforeSeq = entry.buffer.tail() + 1
+		// The boundary is the opening's own: one past the records the
+		// opening recovered, the value a load reports for the same
+		// session, so a client that attaches pages history below a
+		// boundary it already trusts.
+		info.HistoryBeforeSeq = entry.info.HistoryBeforeSeq
 	}
 	if s.viewEnabled() {
 		s.host.SessionOpened(entry.id, entry.sess, s.sessionInfoOf(entry))

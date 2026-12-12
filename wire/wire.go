@@ -91,6 +91,12 @@ type Bounds struct {
 	// AskBudget is how long a client may take to answer a permission
 	// ask. Zero takes the asker chain's default.
 	AskBudget time.Duration
+	// ReplayMessages is how many events a hub session's replay buffer
+	// holds. Zero takes the default.
+	ReplayMessages int
+	// ReplayBytes is how many event bytes a hub session's replay buffer
+	// holds. Zero takes the default.
+	ReplayBytes int
 }
 
 // withDefaults returns the bounds with the defaults filled in.
@@ -118,6 +124,12 @@ func (b Bounds) withDefaults() Bounds {
 	}
 	if b.AskBudget <= 0 {
 		b.AskBudget = perm.DefaultWireBudget
+	}
+	if b.ReplayMessages <= 0 {
+		b.ReplayMessages = DefaultReplayMessages
+	}
+	if b.ReplayBytes <= 0 {
+		b.ReplayBytes = DefaultReplayBytes
 	}
 	return b
 }

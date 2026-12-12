@@ -159,7 +159,12 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*server,
 		evt.Seq = s.wireSeq + 1
 	}
 	s.wireSeq = evt.Seq
-	s.events = append(s.events, evt)
+	if s.buffer == nil {
+		// A private-hub opening keeps its whole log here. A hub session's
+		// log is the replay buffer: a second, unbounded copy would defeat
+		// the bound the buffer exists to provide.
+		s.events = append(s.events, evt)
+	}
 	if isSettled {
 		if _, ok := s.settled[settled.RunID]; !ok {
 			s.settled[settled.RunID] = settled
@@ -532,14 +537,18 @@ func detailOf(detail core.SettleDetail) protocol.SettleDetail {
 // register adds a session the server serves, and numbers its opening.
 //
 // A hub server registers the session with the hub, which owns it; the
-// server's own map holds it for the requests this connection names.
-func (s *server) register(entry *session) {
+// server's own map holds it for the requests this connection names. It
+// reports false when the hub closed while the factory built the
+// session: nothing was registered, and the caller releases the opening.
+func (s *server) register(entry *session) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.hub != nil {
 		// The hub's numbering is the opening a client reads: one opening
 		// for the session, whichever connection the client attaches from.
-		s.hub.registerSession(entry)
+		if !s.hub.registerSession(entry) {
+			return false
+		}
 	} else {
 		s.nextOpening++
 		entry.opening = s.nextOpening
@@ -549,6 +558,7 @@ func (s *server) register(entry *session) {
 	// attachment, and a hub connection that drops ends only its own.
 	s.attachments[entry.id] = newAttachment(entry)
 	s.sessions[entry.id] = entry
+	return true
 }
 
 // removeSession takes a session out of the server.

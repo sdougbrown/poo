@@ -91,11 +91,11 @@ const (
 	MethodPermissionAsk = "permission/ask"
 	// MethodPermissionResolved is the notification that retires a
 	// prompt the client is showing: another attachment answered the
-	// ask first, or the ask fell back. A client that is itself waiting
-	// for an answer it has already given does not need it — its own
-	// answer is the decision — but the notification is sent to every
-	// attachment that received the ask either way, so no client is
-	// left holding a prompt that is already resolved.
+	// ask first, or the ask fell back. The attachment whose answer won
+	// does not receive it — its own answer is the decision, and the
+	// ask's own result acknowledges that — but every other attachment
+	// that received the ask does, so no client is left holding a prompt
+	// that is already resolved.
 	MethodPermissionResolved = "permission/resolved"
 	// MethodEvent is the notification the server sends for every
 	// session event.

@@ -195,6 +195,7 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	} else {
 		pending.answers = make(map[*server]chan *protocol.Response, len(conns))
 		pending.winners = make(chan *serverAnswer, c.entry.hub.connsOf())
+		pending.done = make(chan struct{})
 		f.asks[ask.AskID] = pending
 		f.mu.Unlock()
 	}
@@ -238,6 +239,9 @@ func (c *fanoutClient) resolve(askID string, winner *server, decision string) {
 	if !ok {
 		return
 	}
+	// The waiters the ask still holds — a late attach's among them —
+	// end here instead of waiting on a channel nothing will send to.
+	pending.closeOnce.Do(func() { close(pending.done) })
 	resolved := protocol.ResolvedParams{
 		SessionID: c.entry.id,
 		AskID:     askID,
