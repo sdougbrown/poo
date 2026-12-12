@@ -126,11 +126,9 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	}
 	// recordExtension numbers the event with the wire's counter and keeps
 	// it out of the settle state, so an extension cannot forge a run's
-	// outcome. It returns the event as the log holds it: the session's id
-	// and the number the wire assigned, beside the servers the
-	// notification reaches.
-	servers, evt := entry.recordExtension(evt)
-	return announceEvent(s, servers, entry, evt)
+	// outcome.
+	targets, evt := entry.recordExtension(evt)
+	return announceEvent(s, targets, entry, evt)
 }
 
 // extensionMethodsOf returns the methods an extension serves, or nil when

@@ -626,7 +626,6 @@ func (s *server) sessionDetach(raw json.RawMessage) (any, *protocol.Error) {
 	s.retireLivePump(entry)
 	if s.viewEnabled() {
 		s.host.SessionClosed(params.SessionID)
-		s.out.retireHint(hintKey{entry: entry, kind: hintView, conn: s})
 	}
 	s.hub.detachSession(s, entry)
 	return map[string]any{}, nil

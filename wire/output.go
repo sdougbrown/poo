@@ -160,6 +160,19 @@ func (o *output) push(lines ...[]byte) error {
 	return err
 }
 
+// A retired pump or view can finish encoding after the same socket has
+// reattached. Check the attachment and queue the hint before detach can
+// withdraw it.
+func (att *attachment) pushHint(kind hintKind, line []byte, onEvict func()) (bool, <-chan struct{}) {
+	s := att.srv
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.detaching || s.attachments[att.entry.id] != att {
+		return false, nil
+	}
+	return s.out.pushHint(hintKey{entry: att.entry, kind: kind, conn: s}, line, onEvict)
+}
+
 // pushHint queues or replaces in place the one hint line a session opening
 // holds of a kind.
 //

@@ -317,7 +317,7 @@ func (s *server) sendViewLine(entry *session, sessionID string, update protocol.
 		entry.mu.Unlock()
 		return SendClosed
 	}
-	queuedResult, drained := s.out.pushHint(key, line, func() { s.viewLost(sessionID) })
+	queuedResult, drained := att.pushHint(hintView, line, func() { s.viewLost(sessionID) })
 	entry.mu.Unlock()
 	switch {
 	case queuedResult:

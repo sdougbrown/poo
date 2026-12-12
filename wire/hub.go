@@ -100,19 +100,17 @@ func (h *Hub) removeSession(entry *session) {
 	}
 }
 
-// serversFor returns the servers whose connection holds an attachment
-// to the session, and no others: an event, an ask, or a resolution
-// reaches the session's attachments and no other client, even when no
-// one is attached any more.
-func (h *Hub) serversFor(entry *session) []*server {
+// A connection can detach and rejoin between recording an event and
+// queuing it. Capture the attachment, not just its connection.
+func (h *Hub) attachmentsFor(entry *session) []*attachment {
 	conns := h.collectConns()
-	servers := make([]*server, 0, len(conns))
+	attachments := make([]*attachment, 0, len(conns))
 	for _, s := range conns {
-		if s.servesAttachment(entry) {
-			servers = append(servers, s)
+		if att := s.attachmentOf(entry); att != nil {
+			attachments = append(attachments, att)
 		}
 	}
-	return servers
+	return attachments
 }
 
 // serversForClose returns the servers a close of the session reaches:
@@ -120,9 +118,13 @@ func (h *Hub) serversFor(entry *session) []*server {
 // connections that opened the session may all be gone, and a close
 // that finds no server still names one, for the settle wait's bound.
 func (h *Hub) serversForClose(entry *session) []*server {
-	servers := h.serversFor(entry)
-	if len(servers) == 0 {
+	attachments := h.attachmentsFor(entry)
+	if len(attachments) == 0 {
 		return h.collectConns()
+	}
+	servers := make([]*server, 0, len(attachments))
+	for _, att := range attachments {
+		servers = append(servers, att.srv)
 	}
 	return servers
 }
@@ -237,6 +239,7 @@ func (h *Hub) sourceOfClose() string {
 // connection's own, so a detach and a dropped connection end them
 // without touching the other connections attached to the same session.
 type attachment struct {
+	srv *server
 	// entry is the session the connection is attached to.
 	entry *session
 	// mu guards started, so the close and the registration that starts
@@ -250,8 +253,9 @@ type attachment struct {
 }
 
 // newAttachment returns an attachment for a session.
-func newAttachment(entry *session) *attachment {
+func newAttachment(srv *server, entry *session) *attachment {
 	return &attachment{
+		srv:   srv,
 		entry: entry,
 		live: livePump{
 			retiring: make(chan struct{}),

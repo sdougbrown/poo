@@ -122,12 +122,12 @@ func (entry *session) hubClose(source string) error {
 }
 
 // record adds an event to the session's log and wakes the waiters. It
-// returns the servers the event's notification reaches, captured under
+// returns the attachments the event's notification reaches, captured under
 // the session's lock: the set a hub fan-out announces to is taken while
 // the event enters the log and the buffer, so a connection that attaches
 // concurrently reads the event from the replay or from the fan-out —
 // never both, and never neither.
-func (s *session) record(evt protocol.Event) ([]*server, protocol.Event) {
+func (s *session) record(evt protocol.Event) ([]*attachment, protocol.Event) {
 	return s.recordEvent(evt, true)
 }
 
@@ -136,7 +136,7 @@ func (s *session) record(evt protocol.Event) ([]*server, protocol.Event) {
 //
 // The event is not read for a run's outcome: only the observer's own
 // delivery settles a run, so an extension cannot forge one.
-func (s *session) recordExtension(evt protocol.Event) ([]*server, protocol.Event) {
+func (s *session) recordExtension(evt protocol.Event) ([]*attachment, protocol.Event) {
 	return s.recordEvent(evt, false)
 }
 
@@ -146,19 +146,19 @@ func (s *session) recordExtension(evt protocol.Event) ([]*server, protocol.Event
 // events independently, so a core event and an extension event that arrive
 // close together would otherwise collide. An event that names a number the
 // wire has already passed takes the next one, and every number in the log
-// is unique and increasing. The servers the event's notification reaches
+// is unique and increasing. The attachments the event's notification reaches
 // are captured under the same lock beside the event's entry into the log
 // and the buffer, so a connection that attaches concurrently reads the
 // event from its replay or from the fan-out — never both, and never
 // neither. When trackSettled is set, a settle event records its run's
 // outcome for the waiters.
-func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*server, protocol.Event) {
+func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachment, protocol.Event) {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
 	if trackSettled && evt.Type == string(core.EventRunSettled) {
 		settled, isSettled = settledOf(evt)
 	}
-	var servers []*server
+	var targets []*attachment
 	s.mu.Lock()
 	if evt.Seq <= s.wireSeq {
 		evt.Seq = s.wireSeq + 1
@@ -179,11 +179,11 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*server,
 		s.buffer.add(evt)
 	}
 	if s.hub != nil {
-		servers = s.hub.serversFor(s)
+		targets = s.hub.attachmentsFor(s)
 	}
 	s.mu.Unlock()
 	s.signal()
-	return servers, evt
+	return targets, evt
 }
 
 // signal wakes the waiters.
@@ -479,23 +479,37 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	// lock, so a connection that attaches concurrently reads the event
 	// from its replay or from this fan-out, never both.
 	evt.SessionID = entry.id
-	servers, evt := entry.record(evt)
-	return announceEvent(o.srv, servers, entry, evt)
+	targets, evt := entry.record(evt)
+	return announceEvent(o.srv, targets, entry, evt)
 }
 
-// announceEvent sends a recorded event to the servers the record
-// captured, or to the recording connection alone when the record
-// captured none — the private path's opening, whose connection owns
-// its events. One connection's full queue fails that connection alone:
-// the fan-out goes on, so no other attachment misses the event. It is
-// the one fan-out the session's own events and the extension's share,
-// so the two cannot drift apart.
-func announceEvent(srv *server, servers []*server, entry *session, evt protocol.Event) error {
-	if servers == nil {
+// Only the private server owns its events. A shared session with no
+// attachments records the event for replay without notifying anyone.
+func announceEvent(srv *server, targets []*attachment, entry *session, evt protocol.Event) error {
+	if entry.hub == nil {
 		return srv.notifyEvent(entry, evt)
 	}
-	for _, s := range servers {
-		_ = s.notifyEvent(entry, evt)
+	if len(targets) == 0 {
+		return nil
+	}
+	line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+	for _, att := range targets {
+		s := att.srv
+		s.mu.Lock()
+		if s.detaching || s.attachments[entry.id] != att {
+			s.mu.Unlock()
+			continue
+		}
+		sendErr := err
+		if sendErr == nil {
+			sendErr = s.out.push(line)
+		}
+		s.mu.Unlock()
+		if sendErr != nil {
+			s.fail(sendErr)
+		} else if s.viewEnabled() {
+			s.host.Event(entry.id, evt)
+		}
 	}
 	return nil
 }
@@ -635,6 +649,7 @@ func (s *server) removeSession(entry *session) {
 		// queued before it ended is withdrawn with the attachment.
 		att.live.retireOnce.Do(func() { close(att.live.retiring) })
 		s.out.retireHint(hintKey{entry: entry, kind: hintLiveState, conn: s})
+		s.out.retireHint(hintKey{entry: entry, kind: hintView, conn: s})
 		for key, delivery := range s.pending {
 			if delivery.att == att {
 				delete(s.pending, key)
@@ -646,7 +661,7 @@ func (s *server) removeSession(entry *session) {
 
 func (s *server) attachLocked(entry *session) {
 	if s.sessions[entry.id] != entry {
-		s.attachments[entry.id] = newAttachment(entry)
+		s.attachments[entry.id] = newAttachment(s, entry)
 		s.sessions[entry.id] = entry
 	}
 }

@@ -272,9 +272,9 @@ func (c *fanoutClient) resolve(askID string, winner *attachment, decision string
 	if decision == protocol.DecisionAllow || decision == protocol.DecisionDeny {
 		resolved.Answered = "wire"
 	}
-	for _, srv := range c.entry.hub.serversFor(c.entry) {
-		if att := srv.retireAsk(pending); att != nil && att != winner {
-			_ = srv.sendNotification(protocol.MethodPermissionResolved, resolved)
+	for _, att := range c.entry.hub.attachmentsFor(c.entry) {
+		if delivered := att.srv.retireAsk(pending); delivered != nil && delivered != winner {
+			_ = att.srv.sendNotification(protocol.MethodPermissionResolved, resolved)
 		}
 	}
 	f.mu.Unlock()
@@ -327,11 +327,11 @@ func (f *askFanout) answerable(entry *session) []*server {
 	if entry.hub == nil {
 		return nil
 	}
-	servers := entry.hub.serversFor(entry)
-	out := make([]*server, 0, len(servers))
-	for _, srv := range servers {
-		if srv.permissionAnswersEnabled() {
-			out = append(out, srv)
+	attachments := entry.hub.attachmentsFor(entry)
+	out := make([]*server, 0, len(attachments))
+	for _, att := range attachments {
+		if att.srv.permissionAnswersEnabled() {
+			out = append(out, att.srv)
 		}
 	}
 	return out

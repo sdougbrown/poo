@@ -147,7 +147,7 @@ func (s *server) offerLiveState(att *attachment, rev int64) (bool, <-chan struct
 	// The count is read before the offer, so a hint the queue evicts after it
 	// leaves a count the pump has not offered at.
 	evictions := att.live.evictions.Load()
-	queued, drained := s.out.pushHint(hintKey{entry: entry, kind: hintLiveState, conn: s}, line, func() {
+	queued, drained := att.pushHint(hintLiveState, line, func() {
 		att.live.evictions.Add(1)
 		att.live.markDirty()
 	})

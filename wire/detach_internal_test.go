@@ -24,6 +24,36 @@ func openingForTest(t *testing.T, srv *server) *session {
 	return srv.newEntry(sess, &Info{})
 }
 
+func TestOldDeliveryCannotFollowReplayOnTheSameConnection(t *testing.T) {
+	srv := newServer(Options{Hub: NewHub()})
+	entry := openingForTest(t, srv)
+	srv.register(entry)
+	old := srv.attachmentOf(entry)
+	targets, event := entry.record(protocol.Event{Type: "test"})
+	params := json.RawMessage(`{"session_id":"s1"}`)
+	if _, err := srv.sessionDetach(params); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.sessionAttach(protocol.Request{Method: protocol.MethodSessionAttach, Params: params}); err != nil {
+		t.Fatal(err)
+	}
+	if err := announceEvent(srv, targets, entry, event); err != nil {
+		t.Fatal(err)
+	}
+	if queued, _ := srv.offerLiveState(old, 1); queued {
+		t.Error("a retired pump queued a hint after reattach")
+	}
+	srv.out.close()
+	line, ok := srv.out.pop()
+	var replay protocol.Notification
+	if !ok || json.Unmarshal(line, &replay) != nil || replay.Method != protocol.MethodEvent {
+		t.Fatalf("missing replay: %s", line)
+	}
+	if line, ok := srv.out.pop(); ok {
+		t.Fatalf("old attachment delivered after replay: %s", line)
+	}
+}
+
 func TestLoadCannotReattachAnOpeningClosedAfterLookup(t *testing.T) {
 	owner := newServer(Options{Hub: NewHub()})
 	other := newServer(Options{Hub: owner.hub})
