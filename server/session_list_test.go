@@ -22,6 +22,10 @@ func TestAListPagesTheStoresSessions(t *testing.T) {
 	settings.Session.Dir = &dir
 	srv := newServer(t, settings)
 
+	// The id is a ULID with no monotonic counter, so ids made in one
+	// millisecond sort arbitrarily: the name is read by id, never by
+	// creation order.
+	names := map[string]string{}
 	var ids []string
 	for _, name := range []string{"one", "two", "three"} {
 		sess, info, err := srv.Create(ctx, protocol.CreateParams{
@@ -32,6 +36,7 @@ func TestAListPagesTheStoresSessions(t *testing.T) {
 			t.Fatalf("creating the session %q: %v", name, err)
 		}
 		ids = append(ids, sess.ID())
+		names[sess.ID()] = name
 		if err := sess.Close(); err != nil {
 			t.Fatalf("closing the session: %v", err)
 		}
@@ -51,8 +56,8 @@ func TestAListPagesTheStoresSessions(t *testing.T) {
 	if got := first.Sessions[0].SessionID; got != ids[2] {
 		t.Errorf("the first row is %q, want the newest %q", got, ids[2])
 	}
-	if got := first.Sessions[0].Name; got != "three" {
-		t.Errorf("the first row is named %q, want three", got)
+	if got, want := first.Sessions[0].Name, names[first.Sessions[0].SessionID]; got != want {
+		t.Errorf("the first row is named %q, want %q", got, want)
 	}
 	if first.Sessions[0].Mode != "logged" || first.Sessions[0].WorkingDir == "" {
 		t.Errorf("the row is %+v, want the session's mode and working directory", first.Sessions[0])

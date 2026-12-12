@@ -1298,9 +1298,22 @@ func (s *suite) sessionList() {
 		"name":       "listed session",
 	}, nil)
 
+	// The list is optional: a binary whose factory does not list sessions
+	// answers method_not_found, and that is a skip, not a failure.
+	raw, failure := c.tryCall(protocol.MethodSessionList, map[string]any{"limit": 2})
+	if failure != nil {
+		if failure.Code == protocol.CodeMethodNotFound {
+			s.skip("the binary does not list sessions")
+			return
+		}
+		s.t.Fatalf("session/list was refused: %s", failure.Message)
+	}
+	var page protocol.ListResult
+	if err := json.Unmarshal(raw, &page); err != nil {
+		s.t.Fatalf("decoding the session list: %v", err)
+	}
 	// The store holds at least this flow's three sessions, so a page of
 	// two leaves more.
-	page := s.listSessions(c, 2, "")
 	if len(page.Sessions) != 2 {
 		s.t.Fatalf("the first page holds %d rows, want 2", len(page.Sessions))
 	}
