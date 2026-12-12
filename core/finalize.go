@@ -953,13 +953,16 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 	// input is never lost. The write runs outside the lock, so a drain
 	// never hangs on the store.
 	if err := s.writeClaimed(context.Background(), &InputQueuedRecord{
-		RecordMeta:   NewRecordMeta("input.queued"),
-		SessionID:    s.opts.SessionID,
-		RunID:        run.id,
-		InputID:      id,
-		Mode:         mode,
-		Text:         text,
-		Attachments:  cloneAttachments(attachments),
+		RecordMeta: NewRecordMeta("input.queued"),
+		SessionID:  s.opts.SessionID,
+		RunID:      run.id,
+		InputID:    id,
+		Mode:       mode,
+		Text:       text,
+		// The record references the session-owned copy prepareInputLocked
+		// made: both are read-only after this, so one deep copy is the
+		// ownership boundary, not two.
+		Attachments:  attachments,
 		DeliveryNote: note,
 		QueuedAt:     nowRFC3339(),
 	}, gate); err != nil {

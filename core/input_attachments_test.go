@@ -230,23 +230,19 @@ func TestAttachmentsPastTheTotalCapAreRefused(t *testing.T) {
 // recording between the image and the audio caps passes where the same
 // size in images is refused.
 func TestTheAudioTotalFollowsTheAudioCap(t *testing.T) {
-	s := newTestSession(t, visionAudioOptions(t, scripted(nil), &recordingSink{}))
+	// The first request is held, so the run is open while the steer lands,
+	// and it settles once released: no state poll decides the window.
+	tr := newGatedTransport(t, fakeResponse{text: "the answer"}.turn())
+	s := newTestSession(t, visionAudioOptions(t, tr, &recordingSink{}))
 	big := make([]byte, core.MaxImageBytes+(1<<20))
 	if _, err := s.Prompt(context.Background(), "the sound", core.WithAttachments(
 		core.Attachment{Modality: core.ModalityAudio, MediaType: "audio/wav", Data: big},
 	)); err != nil {
 		t.Fatalf("the audio input was refused: %v", err)
 	}
-	// The run is still going, so the image input goes to it as a steer:
-	// two images whose per-attachment sizes pass, but whose total does
-	// not.
-	waitFor(t, "the run to take the first input", func() bool {
-		switch s.State() {
-		case core.StateRequesting, core.StateStreaming, core.StateExecuting, core.StateCompacting, core.StateWaiting, core.StateSettling:
-			return true
-		}
-		return false
-	})
+	awaitSignal(t, tr.entered, "the first request")
+	// The steer carries two images whose per-attachment sizes pass, but
+	// whose total does not.
 	half := append(append([]byte{}, pngHead...), make([]byte, core.MaxImageBytes/2+1-len(pngHead))...)
 	if _, err := s.Send("the look", core.Steer, core.WithAttachments(
 		core.Attachment{Modality: core.ModalityImage, MediaType: "image/png", Data: half},
@@ -254,6 +250,7 @@ func TestTheAudioTotalFollowsTheAudioCap(t *testing.T) {
 	)); err == nil || !strings.Contains(err.Error(), "in total") {
 		t.Fatalf("the images' refusal is %v, want the total cap", err)
 	}
+	close(tr.release)
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
