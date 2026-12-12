@@ -732,13 +732,17 @@ The view host reads `*.star` UI plugins from `ui/` in the user config directory,
 
 Against a server with no view host, [the TUI](/getting-started/tui) reads an optional `theme.json` from the user config directory at startup. On Linux that is `$XDG_CONFIG_HOME/poo/theme.json`, with `~/.config/poo/` as the fallback. On macOS it is the native directory, with `~/.config/poo/theme.json` standing in when the native file is absent. A server with a view host draws the host's theme, and the TUI ignores the file.
 
-The file is a JSON object from token names to colors. A color is a 0–255 palette index or a `#rrggbb` string. Each token replaces the embedded base theme's color, and an omitted token keeps the base color:
+The file is a JSON object from token names to colors. A color is a 0–255 palette index or a `#rrggbb` string. Override a palette color to change all roles that inherit it. Override a role to change just that role and its descendants:
 
 ```json
-{"accent": 39, "muted": "#7a7a7a"}
+{"green": 39, "tool_added": "#7a7a7a", "footer_cwd": 214}
 ```
 
-The tokens are `fg`, `bg`, `ink`, `surface`, `raised`, `lifted`, `muted`, `accent`, `ok`, `warn`, `alert`, `blue`, `green`, `gold`, `orange` and `red`. An unknown token, a malformed color, or invalid JSON stops the TUI with an error that names the file.
+Here `ok` inherits `green`, and `tool_success` inherits `ok`. The explicit `tool_added` color wins over `green`, regardless of key order. The directory changes independently of the branch.
+
+See the [base theme](https://github.com/sdougbrown/poo/blob/main/client/base/theme.json) for every name. Entries with `index` and `rgb` define the palette. A role's `ref` names its default source. The `editor_*`, `transcript_*`, `markdown_*`, `tool_*` and `footer_*` roles control individual parts of the TUI.
+
+Only the base table defines references. Use concrete colors in your file or a [UI plugin](/capabilities/ui-plugins). An unknown token, a malformed color, or invalid JSON stops the TUI with an error that names the file.
 
 ---
 
@@ -1884,7 +1888,7 @@ View-feed rules:
 - **Line failures:** missing `data`, `text` or `image` present, invalid JSON, or a value over **64 KiB** fails the attempt. With `restart: true`, the feed row shows `restarting` with `last_error`. Otherwise it shows `faulted`. Every failure goes to the operator log; the model never sees it.
 - **No log leakage:** state values update live state only. They never appear in the event log, wire notifications, or session record log.
 - **Model isolation:** view feeds never appear in the system prompt, `jobs`, `cancel_job`, or `subscribe_feed`. They do not enable job tools or consume the 8-instance subscription cap. Previously accepted `input.queued` messages and recorded prompts stay intact if a feed's target later changes.
-- **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. View entries in any other manifest path (a `feeds.commands` manifest, an MCP resource) are skipped with a warning naming the file; model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
+- **Provenance:** a view feed loads only from a manifest the operator trusts: the user feeds directory (`$XDG_CONFIG_HOME/poo/feeds/`) or a path `feeds.paths` names. poo skips view entries from other sources, such as `feeds.commands` manifests or MCP resources, and warns you which file it skipped. Model feeds in the same file still load. `feeds.defaults: false`, or a profile's `feeds_defaults: false`, stops the user feeds directory loading unless `feeds.paths` names it.
 - **Activation and executors:** view feeds run only for openings whose client negotiated the `live_state` capability. A binary without an executor needs none for view feeds when `live_state` is not negotiated. On a negotiated opening without an executor, the opening succeeds and each view feed row shows `faulted` with `last_error` naming the missing executor.
 
 #### Where the values surface
@@ -1914,7 +1918,7 @@ Each view feed instance is a row under `feeds` in the session's [live state](/ex
 }
 ```
 
-Copy it into `$XDG_CONFIG_HOME/poo/feeds/` or any directory `feeds.paths` names. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) draws its running runs and errors.
+Copy it into `$XDG_CONFIG_HOME/poo/feeds/` or any directory `feeds.paths` names. The `dougpro` [plugin example](/capabilities/ui-plugins#a-complete-footer-dougpro) shows unread messages, nested runs and errors.
 
 Avenor owns the `avenor feed status` command, not poo. The command has this contract:
 
@@ -2019,9 +2023,8 @@ Optional feeds can declare a `scope` — string fields (with optional regex `pat
 }
 ```
 
-The command argv passes through literally, so the feed binds the scoped
-URL as an environment reference and a shell wrapper expands it into the
-positional the CLI requires. A complete example with setup steps lives in
+poo passes command arguments literally. The feed binds the scoped URL as an environment reference.
+A shell wrapper expands it into the positional argument the CLI requires. A complete example with setup steps lives in
 `_examples/git-feedback/`.
 
 How subscriptions work:
@@ -2131,7 +2134,7 @@ A command filter runs an external command once per source record, transforming o
 
 - **`feeds.defaults`** (default `true`): controls whether `$XDG_CONFIG_HOME/poo/feeds/` loads automatically alongside `feeds.paths`. A profile's `feeds_defaults` overrides `feeds.defaults` and is inherited from its `base` profile. See [Manifests Reference](/reference/manifests#defaults-and-profile-interaction).
 - **`profiles.<name>.feeds_commands`**: the commands whose output is this profile's feed manifests. An omitted key inherits the base chain's list, then `feeds.commands`; `[]` runs none; a list replaces the inherited one whole. Commands decide what loads, the way `feeds.paths` does.
-- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This is a **presence assertion** over model feeds, not a switch — `feeds.paths`, `feeds.commands`, and defaults still decide what loads, and a model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
+- **`profiles.<name>.feeds`**: declares feed names that a profile expects to be present as model feeds (inherited and merged from `base`). This checks for **presence** only. `feeds.paths`, `feeds.commands`, and defaults still decide what loads. A model-targeted manifest feed or an MCP resource feed satisfies the name. A loaded state/view feed does not answer it. If a declared feed has no loaded model feed, `poo` emits a warning rather than failing the build. See [Profiles & Prompts](/configuration/profiles-and-prompts).
 
 ## `poo daemon`
 
@@ -3850,13 +3853,13 @@ The state, published values, and timer schedule are per session: two sessions se
 
 ## A complete footer: dougpro
 
-[`_examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/_examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory to use it. It shows:
+[`_examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/_examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory and use a Nerd Font. The top row pairs the repository with the model and reasoning level. The bottom row shows usage, context, jobs and feeds.
 
-- **Theme tokens:** `theme(...)` sets the palette, and segments name tokens rather than raw colors.
+- **Theme tokens:** `theme(...)` overrides [base colors and roles](/configuration/settings-discovery#tui-theme-discovery) and adds plugin roles. Change `dougpro_cwd` without changing `dougpro_running`.
 - **A run spinner:** an `every("120ms", ..., when = "run_active")` timer steps the logo through a color list. An idle footer draws the logo in the `raised` token, so the timer needs no reset when the run ends.
 - **Repository markers:** `footer.left` shows the directory, the branch, and markers for untracked, staged, unstaged, ahead, and behind. It skips them outside a repository.
-- **Narrow widths:** the cache segment sets `drop_below = 55` and `priority = 1`. The host always sends it; the client drops it from a slot narrower than 55 columns.
-- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and draws the running runs and the errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
+- **Narrow widths:** the top row drops markers, branch and directory in order. The client hides the cache segment below 55 columns.
+- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and shows unread messages, nested runs and errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
 
 ---
 

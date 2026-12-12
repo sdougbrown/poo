@@ -161,10 +161,10 @@ The state, published values, and timer schedule are per session: two sessions se
 
 ## A complete footer: dougpro
 
-[`_examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/_examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory to use it. It shows:
+[`_examples/ui/dougpro.star`](https://github.com/sdougbrown/poo/blob/main/_examples/ui/dougpro.star) is a full powerline footer, after the dougpro theme for pi. Copy it into the `ui` directory and use a Nerd Font. The top row pairs the repository with the model and reasoning level. The bottom row shows usage, context, jobs and feeds.
 
-- **Theme tokens:** `theme(...)` sets the palette, and segments name tokens rather than raw colors.
+- **Theme tokens:** `theme(...)` overrides [base colors and roles](/configuration/settings-discovery#tui-theme-discovery) and adds plugin roles. Change `dougpro_cwd` without changing `dougpro_running`.
 - **A run spinner:** an `every("120ms", ..., when = "run_active")` timer steps the logo through a color list. An idle footer draws the logo in the `raised` token, so the timer needs no reset when the run ends.
 - **Repository markers:** `footer.left` shows the directory, the branch, and markers for untracked, staged, unstaged, ahead, and behind. It skips them outside a repository.
-- **Narrow widths:** the cache segment sets `drop_below = 55` and `priority = 1`. The host always sends it; the client drops it from a slot narrower than 55 columns.
-- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and draws the running runs and the errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).
+- **Narrow widths:** the top row drops markers, branch and directory in order. The client hides the cache segment below 55 columns.
+- **A view feed:** `footer.right` reads `ui.feeds.get("avenor-status")` and shows unread messages, nested runs and errors. With no feed installed, or no value yet, the segments are left out. The feed's manifest is [`_examples/feeds/avenor-status.json`](https://github.com/sdougbrown/poo/blob/main/_examples/feeds/avenor-status.json); see [view feeds](/capabilities/feeds-and-daemon#state-feeds-for-the-view-kind-state-target-view).

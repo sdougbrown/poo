@@ -64,11 +64,10 @@ type ThemeToken struct {
 	Name  string `json:"name"`
 	Index uint8  `json:"index"`
 	RGB   string `json:"rgb"`
+	Ref   string `json:"ref,omitempty"`
 }
 
-// Theme is the base theme: the token set every view starts from. A host's
-// theme replaces this one token by token, so the names here are the names a
-// host's table uses.
+// Each role references an earlier token so clients can apply overrides in one pass.
 //
 //go:embed theme.json
 var themeJSON []byte
@@ -77,6 +76,18 @@ var themeTable = func() []ThemeToken {
 	var tokens []ThemeToken
 	if err := json.Unmarshal(themeJSON, &tokens); err != nil {
 		panic(fmt.Sprintf("base: the theme table does not decode: %v", err))
+	}
+	seen := make(map[string]ThemeToken, len(tokens))
+	for i, token := range tokens {
+		if token.Ref != "" {
+			parent, ok := seen[token.Ref]
+			if !ok {
+				panic(fmt.Sprintf("base: %s references missing or later token %s", token.Name, token.Ref))
+			}
+			token.Index, token.RGB = parent.Index, parent.RGB
+			tokens[i] = token
+		}
+		seen[token.Name] = token
 	}
 	return tokens
 }()

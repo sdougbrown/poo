@@ -114,14 +114,14 @@ func themedStyle(tokens map[string]protocol.ThemeToken) gansi.StyleConfig {
 		}
 	}
 	paint(&style.Document.Color, "fg")
-	paint(&style.Heading.Color, "accent")
-	paint(&style.H1.Color, "ink")
-	paint(&style.H1.BackgroundColor, "accent")
-	paint(&style.Code.BackgroundColor, "surface")
-	paint(&style.CodeBlock.Color, "muted")
-	paint(&style.HorizontalRule.Color, "muted")
-	paint(&style.Link.Color, "blue")
-	paint(&style.LinkText.Color, "accent")
+	paint(&style.Heading.Color, "markdown_heading")
+	paint(&style.H1.Color, "markdown_title")
+	paint(&style.H1.BackgroundColor, "markdown_title_bg")
+	paint(&style.Code.BackgroundColor, "markdown_code_bg")
+	paint(&style.CodeBlock.Color, "markdown_code_block")
+	paint(&style.HorizontalRule.Color, "markdown_rule")
+	paint(&style.Link.Color, "markdown_link")
+	paint(&style.LinkText.Color, "markdown_link_text")
 	return style
 }
 
