@@ -57,6 +57,11 @@ type session struct {
 	mu sync.Mutex
 	// events are the session's events, oldest first.
 	events []protocol.Event
+	// wireSeq is the highest sequence number the wire has put on an event.
+	// The core numbers its own events independently, and an extension's
+	// event arrives without one, so the wire keeps its own counter: every
+	// number in the log is unique and increasing, whichever sender made it.
+	wireSeq int64
 	// settled holds the outcome of every run whose settle event the
 	// observer delivered, by run id. The delivery is its only writer, so a
 	// run that settled without one is answered from the session's result.
@@ -90,19 +95,39 @@ func newSession(sess *core.Session, info *Info) *session {
 //
 // The log holds the events as the observer delivered them, so a run's
 // settle record reaches the waiters through the same delivery as the
-// event. An event that names no sequence number takes the session's next
-// one, which is how an extension's event reads in order with the session's
-// own.
+// event.
 func (s *session) record(evt protocol.Event) protocol.Event {
+	return s.recordEvent(evt, true)
+}
+
+// recordExtension adds an extension's event to the session's log and wakes
+// the waiters.
+//
+// The event is not read for a run's outcome: only the observer's own
+// delivery settles a run, so an extension cannot forge one.
+func (s *session) recordExtension(evt protocol.Event) protocol.Event {
+	return s.recordEvent(evt, false)
+}
+
+// recordEvent numbers the event, appends it, and wakes the waiters.
+//
+// The number is the wire's own and it only rises: the core numbers its
+// events independently, so a core event and an extension event that arrive
+// close together would otherwise collide. An event that names a number the
+// wire has already passed takes the next one, and every number in the log is
+// unique and increasing. When trackSettled is set, a settle event records its
+// run's outcome for the waiters.
+func (s *session) recordEvent(evt protocol.Event, trackSettled bool) protocol.Event {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
-	if evt.Type == string(core.EventRunSettled) {
+	if trackSettled && evt.Type == string(core.EventRunSettled) {
 		settled, isSettled = settledOf(evt)
 	}
 	s.mu.Lock()
-	if evt.Seq == 0 {
-		evt.Seq = s.lastSeqLocked() + 1
+	if evt.Seq <= s.wireSeq {
+		evt.Seq = s.wireSeq + 1
 	}
+	s.wireSeq = evt.Seq
 	s.events = append(s.events, evt)
 	if isSettled {
 		if _, ok := s.settled[settled.RunID]; !ok {
@@ -112,20 +137,6 @@ func (s *session) record(evt protocol.Event) protocol.Event {
 	s.mu.Unlock()
 	s.signal()
 	return evt
-}
-
-// lastSeqLocked returns the sequence number of the session's last event.
-//
-// The caller holds the session's lock, so the number a recorder reads is the
-// one its append takes.
-func (s *session) lastSeqLocked() int64 {
-	var last int64
-	for _, evt := range s.events {
-		if evt.Seq > last {
-			last = evt.Seq
-		}
-	}
-	return last
 }
 
 // signal wakes the waiters.
@@ -332,10 +343,11 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	if o.deliver != nil {
 		return o.deliver(entry, evt)
 	}
-	// The notification names the session the event belongs to, so the
-	// client reads one event from several sessions apart.
-	evt.SessionID = entry.id
-	entry.record(evt)
+	// The notification carries the event as the log holds it: the session
+	// it belongs to, and the sequence number the wire assigned. The client
+	// and the log therefore read the same number, so paging never misses
+	// an event.
+	evt = entry.record(evt)
 	return o.srv.notifyEvent(entry, evt)
 }
 

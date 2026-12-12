@@ -3,6 +3,7 @@ package wire_test
 import (
 	"encoding/json"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +21,10 @@ import (
 type testExtension struct {
 	// dispatched counts the methods the server handed to the extension.
 	dispatched chan string
+	// onDispatch runs inside Dispatch, before it answers, when it is set.
+	// A test that interleaves an extension event with core events sends it
+	// from here.
+	onDispatch func(notify wire.Notifier)
 }
 
 // newTestExtension returns an extension whose dispatches the test reads.
@@ -40,6 +45,9 @@ func (e *testExtension) Capabilities() map[string]any {
 // Dispatch answers the extension's method and sends a notification.
 func (e *testExtension) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
 	e.dispatched <- method
+	if e.onDispatch != nil {
+		e.onDispatch(notify)
+	}
 	var in struct {
 		Text string `json:"text"`
 	}
@@ -187,35 +195,57 @@ func TestTheExtensionAddsAFieldToAResult(t *testing.T) {
 	}
 }
 
-// An extension cannot shadow a built-in method: Serve refuses it before the
-// server starts.
+// An extension cannot shadow a method the protocol serves or sends: Serve
+// refuses it before the server starts, and the error names the method.
 func TestAnExtensionCannotShadowABuiltInMethod(t *testing.T) {
-	for _, method := range []string{
-		protocol.MethodInitialize,
-		protocol.MethodSessionGet,
-		protocol.MethodViewOpen,
-		protocol.MethodEvent,
-		protocol.MethodPermissionAsk,
-	} {
-		t.Run(method, func(t *testing.T) {
+	cases := []struct {
+		name    string
+		methods []string
+		want    string
+	}{
+		{name: "initialize", methods: []string{protocol.MethodInitialize}, want: protocol.MethodInitialize},
+		{name: "builtin", methods: []string{protocol.MethodSessionGet}, want: protocol.MethodSessionGet},
+		{name: "view", methods: []string{protocol.MethodViewOpen}, want: protocol.MethodViewOpen},
+		{name: "event", methods: []string{protocol.MethodEvent}, want: protocol.MethodEvent},
+		{name: "ask", methods: []string{protocol.MethodPermissionAsk}, want: protocol.MethodPermissionAsk},
+		{name: "live_state_changed", methods: []string{protocol.MethodSessionLiveStateChanged}, want: protocol.MethodSessionLiveStateChanged},
+		{name: "view_update", methods: []string{protocol.MethodViewUpdate}, want: protocol.MethodViewUpdate},
+		{name: "empty", methods: []string{""}, want: "empty"},
+		{name: "duplicate", methods: []string{"test/echo", "test/echo"}, want: "test/echo"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
 			factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
-			inR, inW := io.Pipe()
-			defer func() { _ = inW.Close() }()
-			defer func() { _ = inR.Close() }()
-			outR, outW := io.Pipe()
-			defer func() { _ = outW.Close() }()
-			defer func() { _ = outR.Close() }()
-
+			// An empty reader ends the server at once, so a Serve that does
+			// not refuse returns instead of blocking the test.
 			err := wire.Serve(wire.Options{
-				In:        inR,
-				Out:       outW,
+				In:        strings.NewReader(""),
+				Out:       io.Discard,
 				Factory:   factory,
-				Extension: shadowExtension{method: method},
+				Extension: shadowExtension{methods: tc.methods},
 			})
 			if err == nil {
-				t.Fatalf("the server started with an extension that shadows %q", method)
+				t.Fatalf("the server started with an extension that names %q", tc.methods)
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("the refusal %q does not name %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// A typed nil extension is refused: its methods would run on a nil pointer.
+func TestANilExtensionValueIsRefused(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	var ext *testExtension
+	err := wire.Serve(wire.Options{
+		In:        strings.NewReader(""),
+		Out:       io.Discard,
+		Factory:   factory,
+		Extension: ext,
+	})
+	if err == nil {
+		t.Fatal("the server started with a typed nil extension")
 	}
 }
 
@@ -284,15 +314,297 @@ func TestTheExtensionSaysGoodbyeOnClose(t *testing.T) {
 	}
 }
 
-// shadowExtension names a method it must not have.
+// shadowExtension names the methods the refusal tests hand it.
 type shadowExtension struct {
-	method string
+	methods []string
 }
 
-func (e shadowExtension) Methods() []string { return []string{e.method} }
+func (e shadowExtension) Methods() []string { return e.methods }
 
 func (e shadowExtension) Capabilities() map[string]any { return nil }
 
 func (e shadowExtension) Dispatch(string, json.RawMessage, wire.Notifier) (any, *protocol.Error) {
 	return nil, nil
+}
+
+// emittingExtension sends extension events for the session it is told.
+type emittingExtension struct {
+	testExtension
+	// sessionID is the session the extension's events name.
+	sessionID string
+}
+
+// Methods names the extension's methods.
+func (e *emittingExtension) Methods() []string {
+	return []string{"test/emit"}
+}
+
+// Capabilities announces nothing extra.
+func (e *emittingExtension) Capabilities() map[string]any { return nil }
+
+// Dispatch records one extension event and answers.
+func (e *emittingExtension) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+	if err := notify.NotifyEvent(e.sessionID, protocol.Event{
+		Type:    "test.extension",
+		Payload: map[string]any{"note": "extension"},
+	}); err != nil {
+		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "%s", err.Error())
+	}
+	return map[string]any{}, nil
+}
+
+// An extension event interleaved with a session's own events keeps the log's
+// sequence numbers unique and increasing, and paging across it returns every
+// event.
+//
+// The core numbers its events independently, so an extension event recorded
+// between two core events would collide with the next core event's number if
+// the wire did not keep its own counter. A collision drops one event from a
+// run/inspect page.
+func TestAnExtensionEventKeepsTheSequenceNumbersUnique(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "one", Finish: "stop"}, pootest.Turn{Text: "two", Finish: "stop"})
+	})
+	ext := &emittingExtension{}
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, ext)
+	h.initialize()
+	sessionID := createSession(t, h)
+	ext.sessionID = sessionID
+
+	// A run's events come first, then an extension event, then another
+	// run's events: the extension event sits between two core events.
+	waitSettled(t, h, sessionID, promptRun(t, h, sessionID, "first").RunID)
+	if _, rerr := h.call("test/emit", map[string]any{}); rerr != nil {
+		t.Fatalf("the extension's event was refused: %v", rerr)
+	}
+	waitSettled(t, h, sessionID, promptRun(t, h, sessionID, "second").RunID)
+
+	// The log the client pages holds every event, numbered once each and
+	// in order.
+	paged := map[int64]int{}
+	seenExtension := false
+	var after int64
+	for {
+		raw, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{SessionID: sessionID, AfterSeq: after})
+		if rerr != nil {
+			t.Fatalf("the inspect was refused: %v", rerr)
+		}
+		var page protocol.InspectResult
+		if err := json.Unmarshal(raw, &page); err != nil {
+			t.Fatalf("decoding the inspect: %v", err)
+		}
+		for _, evt := range page.Events {
+			if evt.Seq <= 0 {
+				t.Fatalf("the event %q has seq %d", evt.Type, evt.Seq)
+			}
+			if evt.Seq <= after {
+				t.Fatalf("the event %q has seq %d, not past %d", evt.Type, evt.Seq, after)
+			}
+			paged[evt.Seq]++
+			after = evt.Seq
+			if evt.Type == "test.extension" {
+				seenExtension = true
+			}
+		}
+		if !page.HasMore {
+			break
+		}
+	}
+	if !seenExtension {
+		t.Fatal("paging across the extension's event lost it")
+	}
+	for seq, count := range paged {
+		if count != 1 {
+			t.Errorf("the event seq %d was paged %d times, want once", seq, count)
+		}
+	}
+	for i := int64(1); i <= after; i++ {
+		if paged[i] == 0 {
+			t.Errorf("the log has no event at seq %d, so one was dropped", i)
+		}
+	}
+}
+
+// A notification's event carries the same sequence number as the log.
+func TestAnExtensionNotificationCarriesTheLogsSequence(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	ext := &emittingExtension{}
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, ext)
+	h.initialize()
+	ext.sessionID = createSession(t, h)
+
+	if _, rerr := h.call("test/emit", map[string]any{}); rerr != nil {
+		t.Fatalf("the extension's event was refused: %v", rerr)
+	}
+	notified := h.event("test.extension")
+	if notified.Seq <= 0 {
+		t.Fatalf("the notification's event has seq %d", notified.Seq)
+	}
+	raw, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{SessionID: ext.sessionID})
+	if rerr != nil {
+		t.Fatalf("the inspect was refused: %v", rerr)
+	}
+	var page protocol.InspectResult
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("decoding the inspect: %v", err)
+	}
+	var logged int64
+	for _, evt := range page.Events {
+		if evt.Type == "test.extension" {
+			logged = evt.Seq
+		}
+	}
+	if logged != notified.Seq {
+		t.Errorf("the notification carries seq %d and the log %d", notified.Seq, logged)
+	}
+}
+
+// refusingExtension shows what its Notifier refused.
+type refusingExtension struct {
+	testExtension
+	// sessionID names the session a forged settle event is sent for.
+	sessionID string
+}
+
+// Methods names the extension's methods.
+func (e *refusingExtension) Methods() []string {
+	return []string{"test/refuse"}
+}
+
+// Capabilities announces nothing extra.
+func (e *refusingExtension) Capabilities() map[string]any { return nil }
+
+// Dispatch tries three sends that must be refused and reports which were.
+func (e *refusingExtension) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+	refusedEvent := notify.Notify(protocol.MethodEvent, map[string]any{
+		"session_id": e.sessionID,
+		"type":       "test.spoofed",
+	})
+	refusedUnknown := notify.NotifyEvent("no-such-session", protocol.Event{Type: "test.extension"})
+	refusedSettle := notify.NotifyEvent(e.sessionID, protocol.Event{
+		Type:    string(core.EventRunSettled),
+		Payload: map[string]any{"run_id": "forged", "reason": "end_turn"},
+	})
+	return map[string]any{
+		"event":   refusedEvent != nil,
+		"unknown": refusedUnknown != nil,
+		"settle":  refusedSettle != nil,
+	}, nil
+}
+
+// The Notifier refuses the protocol's own event method and an unknown
+// session, and no spoofed event reaches the client.
+func TestTheNotifierRefusesReservedSends(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	ext := &refusingExtension{}
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, ext)
+	h.initialize()
+	ext.sessionID = createSession(t, h)
+
+	raw, rerr := h.call("test/refuse", map[string]any{})
+	if rerr != nil {
+		t.Fatalf("the extension's method was refused: %v", rerr)
+	}
+	var got map[string]bool
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decoding the result: %v", err)
+	}
+	for _, key := range []string{"event", "unknown", "settle"} {
+		if !got[key] {
+			t.Errorf("the Notifier did not refuse the %s send", key)
+		}
+	}
+	// The spoofed event is not the client's to read.
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		for _, evt := range h.allEvents() {
+			if evt.Type == "test.spoofed" {
+				t.Fatal("the client read an event the reserved send tried to spoof")
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// An extension cannot forge a run's settle: the forged settle is refused, and
+// a wait on the forged run does not settle.
+func TestAnExtensionCannotForgeASettle(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	ext := &refusingExtension{}
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, ext)
+	h.initialize()
+	ext.sessionID = createSession(t, h)
+
+	if _, rerr := h.call("test/refuse", map[string]any{}); rerr != nil {
+		t.Fatalf("the extension's method was refused: %v", rerr)
+	}
+	// A wait on the run the extension tried to settle runs out: if the forged
+	// event had reached the settle state, it would answer at once.
+	raw, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{
+		SessionID: ext.sessionID,
+		Wait:      &protocol.InspectWait{Until: "settled", RunID: "forged", TimeoutMS: 50},
+	})
+	if rerr != nil {
+		t.Fatalf("the wait was refused: %v", rerr)
+	}
+	var page protocol.InspectResult
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("decoding the inspect: %v", err)
+	}
+	if !page.TimedOut {
+		t.Fatal("the forged settle settled the wait")
+	}
+	if page.Settled != nil {
+		t.Errorf("the forged settle came back as %+v", page.Settled)
+	}
+}
+
+// collidingExtension adds a field the result already has.
+type collidingExtension struct {
+	testExtension
+}
+
+// ResultFields names a field the session state already holds.
+func (e *collidingExtension) ResultFields(method string) map[string]any {
+	if method == protocol.MethodSessionGet {
+		return map[string]any{"state": "overwritten"}
+	}
+	return nil
+}
+
+// An extension field that collides with the result is refused, not written
+// over the contract's field.
+func TestAnExtensionFieldCannotOverwriteTheResult(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, &collidingExtension{})
+	h.initialize()
+	sessionID := createSession(t, h)
+
+	_, rerr := h.call(protocol.MethodSessionGet, protocol.GetParams{SessionID: sessionID})
+	if rerr == nil {
+		t.Fatal("the colliding field was written over the result")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataInternalError {
+		t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataInternalError)
+	}
+}
+
+// waitSettled waits for a run to settle and returns its outcome.
+func waitSettled(t *testing.T, h *harness, sessionID, runID string) protocol.Settled {
+	t.Helper()
+	raw, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{
+		SessionID: sessionID,
+		Wait:      &protocol.InspectWait{Until: "settled", RunID: runID, TimeoutMS: 20000},
+	})
+	if rerr != nil {
+		t.Fatalf("waiting for the run: %v", rerr)
+	}
+	var page protocol.InspectResult
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatalf("decoding the inspect: %v", err)
+	}
+	if page.Settled == nil {
+		t.Fatalf("the run %q did not settle: %+v", runID, page)
+	}
+	return *page.Settled
 }

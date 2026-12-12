@@ -3,8 +3,10 @@ package wire
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"time"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -18,8 +20,10 @@ import (
 // The optional interfaces below add the rest of the seam. An extension that
 // implements none of them still serves its methods and announces nothing.
 type Extension interface {
-	// Methods names the methods the extension serves. A name the built-in
-	// protocol has, or a view method, is refused by Serve.
+	// Methods names the methods the extension serves. The server reads it
+	// once, when Serve starts, so a set that changes later is not seen. A
+	// name the built-in protocol has, or a view method, is refused by
+	// Serve.
 	Methods() []string
 	// Capabilities returns the keys the extension adds to the capability
 	// object of the poo/initialize result. The values marshal as JSON.
@@ -35,25 +39,26 @@ type Extension interface {
 	Dispatch(method string, params json.RawMessage, notify Notifier) (any, *protocol.Error)
 }
 
-// ResultFields is an optional part of an Extension: an extension that
-// implements it adds fields to a method's result.
+// ResultFields is the optional half of an Extension that adds result fields.
 //
 // The fields are spread into the result object, so a client reads one flat
 // shape. A field belongs under a capability the extension announces, per the
 // protocol's forward-compatibility rule: a client ignores a field its
-// capability tells it about and does not understand. A method the extension
-// leaves alone returns nil.
+// capability tells it about and does not understand. A field whose key the
+// result already has is refused rather than overwriting the contract's. A
+// method the extension leaves alone returns nil.
 type ResultFields interface {
 	ResultFields(method string) map[string]any
 }
 
-// SessionCloser is an optional part of an Extension: an extension that
-// implements it hears a session close.
+// SessionCloser is the optional half of an Extension that hears a session
+// close.
 //
 // It runs on the goroutine that closes the session, after the session's own
 // events are sent and before the session's waiters are released. The session
-// is closing, so its methods are refused; an event the extension sends here
-// is the last one the client reads for the session.
+// is closing, so its methods are refused. An event the extension sends here
+// is queued before the close returns, but the close does not wait for the
+// client to read it: a stalled client can still lose it.
 type SessionCloser interface {
 	SessionClosed(sessionID string, notify Notifier)
 }
@@ -69,10 +74,13 @@ type Notifier interface {
 	// requests are the server's, and a send of one is refused.
 	Notify(method string, params any) error
 	// NotifyEvent records an event in a session's log and sends it as the
-	// event notification. The server fills in the session id. An event that
-	// names no sequence number or timestamp takes the session's next number
-	// and the current time, so it reads in order with the session's own. An
-	// unknown session is refused.
+	// event notification. The server fills in the session id. A sequence
+	// number the wire has already passed is replaced by the next one, so
+	// the event reads in order with the session's own; an empty timestamp
+	// takes the current time.
+	//
+	// An unknown session is refused, and so is an event whose type is one
+	// the wire reads for a run's outcome: an extension cannot settle a run.
 	NotifyEvent(sessionID string, evt protocol.Event) error
 }
 
@@ -102,14 +110,22 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	if entry == nil {
 		return fmt.Errorf("wire: the extension sent an event for the unknown session %q", sessionID)
 	}
+	if forgedEventType(evt.Type) {
+		// A run's outcome is the core's to report. An event of one of these
+		// types from an extension could settle a run the core did not,
+		// and the log and the waiters would then disagree with the session.
+		return fmt.Errorf("wire: the extension cannot send the reserved event type %q", evt.Type)
+	}
 	// An empty timestamp is the server's to fill, so an extension need not
 	// carry a clock just to send an event.
 	if evt.At == "" {
 		evt.At = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	// record returns the event as the log holds it: the session's id, and
-	// the sequence number an event that named none took.
-	evt = entry.record(evt)
+	// recordExtension numbers the event with the wire's counter and keeps
+	// it out of the settle state, so an extension cannot forge a run's
+	// outcome. It returns the event as the log holds it: the session's id
+	// and the number the wire assigned.
+	evt = entry.recordExtension(evt)
 	return s.notifyEvent(entry, evt)
 }
 
@@ -127,9 +143,19 @@ func extensionMethodsOf(ext Extension) []string {
 // The check is at Serve, not at dispatch: a name that collides is a mistake in
 // the binary's composition, and the binary should hear about it when it starts
 // rather than when a client calls the method.
+//
+// A nil extension is the stock server. A typed nil, such as a nil pointer in
+// an interface, is refused: the extension's methods would be called on it.
 func validateExtension(ext Extension) error {
 	if ext == nil {
 		return nil
+	}
+	value := reflect.ValueOf(ext)
+	switch value.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Func, reflect.Chan, reflect.Slice, reflect.Interface:
+		if value.IsNil() {
+			return fmt.Errorf("wire: the extension is a nil %s", value.Kind())
+		}
 	}
 	seen := map[string]bool{}
 	for _, method := range extensionMethodsOf(ext) {
@@ -147,8 +173,17 @@ func validateExtension(ext Extension) error {
 }
 
 // reservedMethod reports that the protocol already answers or sends the
-// method: a request the server dispatches, a view method, or a notification or
-// request the server sends on its own.
+// method: a request the server dispatches, a view method, or one the server
+// sends on its own.
+//
+// The methods below are the sends outside the dispatch table. Keep them in
+// step with their send sites:
+//
+//   - event: server.notifyEvent (wire/session.go)
+//   - permission/ask: wireClient.AskWithMessage (wire/ask.go)
+//   - session/live_state_changed: liveStateHint (wire/livestate.go)
+//   - view/update: ViewConn.SendView (wire/view.go)
+//   - poo/initialize: the handshake (wire/methods.go)
 func reservedMethod(method string) bool {
 	if builtinMethod(method) || isViewMethod(method) {
 		return true
@@ -159,6 +194,16 @@ func reservedMethod(method string) bool {
 		protocol.MethodPermissionAsk,
 		protocol.MethodSessionLiveStateChanged,
 		protocol.MethodViewUpdate:
+		return true
+	}
+	return false
+}
+
+// forgedEventType reports that the wire reads the event type for a run's
+// outcome, so only the core may send it.
+func forgedEventType(name string) bool {
+	switch name {
+	case string(core.EventRunSettling), string(core.EventRunSettled):
 		return true
 	}
 	return false
@@ -221,6 +266,12 @@ func (r extensionResult) MarshalJSON() ([]byte, error) {
 		fields["capabilities"] = merged
 	}
 	for key, value := range r.Fields {
+		if _, exists := fields[key]; exists {
+			// A field the result already has is the contract's: an extension
+			// cannot overwrite it. The result fails to encode, and the request
+			// is answered with internal_error.
+			return nil, fmt.Errorf("wire: the extension field %q collides with the result", key)
+		}
 		raw, err := json.Marshal(value)
 		if err != nil {
 			return nil, fmt.Errorf("wire: encoding the field %q: %w", key, err)

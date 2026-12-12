@@ -4955,14 +4955,14 @@ func (extension) Dispatch(method string, params json.RawMessage, notify wire.Not
 }
 ```
 
-The server calls `Dispatch` off the reader goroutine, the way it calls a built-in method, and answers with what it returns. Decode params with `protocol.DecodeParams` to get the built-in methods' strict decoding. A method the extension does not name is answered `method_not_found`. `wire.Serve` refuses an extension that names a built-in method or a `view/*` method, so an extension never shadows the protocol.
+The server calls `Dispatch` off the reader goroutine, the way it calls a built-in method, and answers with what it returns. Decode params with `protocol.DecodeParams` to get the built-in methods' strict decoding. A method the extension does not name is answered `method_not_found`. The server reads `Methods` once, when it starts. `wire.Serve` refuses an extension that names a method the protocol serves or sends. It also refuses a nil extension value. An extension therefore never shadows the protocol.
 
 Two optional interfaces add the rest of the seam:
 
-- **`wire.ResultFields`**: `ResultFields(method)` returns fields spread into that method's result object. A field belongs under a capability your extension announces, so a client that does not know it ignores it.
-- **`wire.SessionCloser`**: `SessionClosed(sessionID, notify)` runs once per session close, after the session's own events and before its waiters are released. Use `notify.NotifyEvent` to send one last event.
+- **`wire.ResultFields`**: `ResultFields(method)` returns fields spread into that method's result object. A field belongs under a capability your extension announces, so a client that does not know it ignores it. A field whose key the result already holds is refused, and the request answers `internal_error`.
+- **`wire.SessionCloser`**: `SessionClosed(sessionID, notify)` runs once per session close, after the session's own events and before its waiters are released. Use `notify.NotifyEvent` to send one last event; the close queues it but does not wait for the client to read it.
 
-`wire.Notifier.Notify` sends a notification of your own method. `NotifyEvent` records an event in a session's log and sends it as the `event` notification. An event that names no `seq` takes the session's next one, so it reads in order with the session's own events. Both report a full output queue as an error: the client stopped reading, and the transport fails.
+`wire.Notifier.Notify` sends a notification of your own method. The protocol's own methods are refused, so an event always goes through `NotifyEvent`. `NotifyEvent` records an event in a session's log and sends it as the `event` notification. The wire numbers the event itself, so the log stays unique and increasing beside the core's events. The notification carries the number the log holds. An unknown session and an event type the wire reads for a run's outcome are refused, so an extension cannot settle a run. Both sends report a full output queue as an error: the client stopped reading, and the transport fails.
 
 A nil extension keeps today's traffic exactly.
 
@@ -5505,10 +5505,10 @@ A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-exte
 
 - The handshake's `capabilities` object carries the extension's keys beside the contract's. A client ignores a key it does not know.
 - A request for one of the extension's methods is answered like a built-in method. It dispatches off the reader goroutine, and its result or failure is the extension's. A method the extension does not serve, or any method when the binary links no extension, is answered `method_not_found`.
-- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know.
-- An extension sends notifications under its own method names and may send `event` notifications of its own types. `seq` still counts the session's events in order, and a client ignores an event type it does not know.
+- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know. A field whose key the result already holds is refused, and the method answers `internal_error`.
+- An extension sends notifications under its own method names and may send `event` notifications of its own types. The server numbers those events with the same counter the session's own events use, so `seq` stays unique and increasing across both. A client ignores an event type it does not know. A type the wire reads for a run's outcome (`run.settling`, `run.settled`) is refused, so an extension cannot settle a run.
 
-The extension cannot shadow a built-in method: `wire.Serve` refuses one that names a method this contract or the view surface already has.
+The extension cannot shadow a method the protocol serves or sends. `wire.Serve` refuses a built-in method, a `view/*` method, and a notification or request the server sends on its own.
 
 ## `poo/wire/protocol` package
 

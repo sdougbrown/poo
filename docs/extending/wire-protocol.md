@@ -199,10 +199,10 @@ A custom binary may link a [`wire.Extension`](/extending/custom-binary#wire-exte
 
 - The handshake's `capabilities` object carries the extension's keys beside the contract's. A client ignores a key it does not know.
 - A request for one of the extension's methods is answered like a built-in method. It dispatches off the reader goroutine, and its result or failure is the extension's. A method the extension does not serve, or any method when the binary links no extension, is answered `method_not_found`.
-- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know.
-- An extension sends notifications under its own method names and may send `event` notifications of its own types. `seq` still counts the session's events in order, and a client ignores an event type it does not know.
+- An extension's result fields are spread into a method's result object. Each belongs under a capability the extension announced, so a client ignores the ones it does not know. A field whose key the result already holds is refused, and the method answers `internal_error`.
+- An extension sends notifications under its own method names and may send `event` notifications of its own types. The server numbers those events with the same counter the session's own events use, so `seq` stays unique and increasing across both. A client ignores an event type it does not know. A type the wire reads for a run's outcome (`run.settling`, `run.settled`) is refused, so an extension cannot settle a run.
 
-The extension cannot shadow a built-in method: `wire.Serve` refuses one that names a method this contract or the view surface already has.
+The extension cannot shadow a method the protocol serves or sends. `wire.Serve` refuses a built-in method, a `view/*` method, and a notification or request the server sends on its own.
 
 ## `poo/wire/protocol` package
 
