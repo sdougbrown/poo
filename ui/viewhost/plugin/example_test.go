@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/client/base"
 	"github.com/sdougbrown/poo/ui/viewhost/plugin"
@@ -96,6 +98,23 @@ func TestTheDougproExampleRendersItsFooter(t *testing.T) {
 			t.Errorf("missing running jobs: %q", text(right))
 		}
 		assertTokensResolve(t, set, slots)
+	}
+}
+
+func TestDougproFitsWideDirectory(t *testing.T) {
+	state := dougproState()
+	state.Session.WorkingDir = "/tmp/資料"
+	state.Git = nil
+	const width = 80
+	slots, diagnostics := loadDougpro(t).Session().Render(plugin.View{State: state, Width: width})
+	if len(diagnostics) != 0 {
+		t.Fatal(diagnostics)
+	}
+	top := slots["footer.left"].Lines[0]
+	row := text(protocol.Slot{Lines: []protocol.Line{top}})
+	// The powerline renderer adds one transition between logo and directory.
+	if !strings.Contains(row, "資料") || ansi.StringWidth(row)+1 != width {
+		t.Errorf("top row does not fit %d cells: %q", width, row)
 	}
 }
 

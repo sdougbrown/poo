@@ -70,7 +70,17 @@ def join_left(prev, nxt):
     return [stop(), part(ARROW_L, fg = nxt, bg = prev), stop()]
 
 def cols(text):
-    return len([c for c in text.codepoints()])
+    # Find the smallest cell width that fits, using the renderer's truncation rules.
+    lo, hi = 0, len(text)
+    for _ in range(hi):
+        if lo == hi:
+            break
+        mid = (lo + hi) // 2
+        if trunc(text, mid) == text:
+            hi = mid
+        else:
+            lo = mid + 1
+    return lo
 
 # The width poo draws: each part's text, plus one column for each automatic
 # transition (two neighbours that both have a background) and the closing
