@@ -304,6 +304,22 @@ func TestAForkWithNothingSettledIsRefused(t *testing.T) {
 	}
 }
 
+// TestAForkOfAHeaderOnlySessionIsRefused covers the smallest named cut. A
+// session that holds only its header has nothing to fork, so the cut is
+// refused rather than served as an empty session.
+func TestAForkOfAHeaderOnlySessionIsRefused(t *testing.T) {
+	dir, store := newTestStore(t)
+	ctx := context.Background()
+	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	_, err := Fork(ctx, dir, "s1", 1, testBuild)
+	code, ok := CodeOf(err)
+	if !ok || code != CodeForkCut {
+		t.Fatalf("the fork returned %v, want the %q code", err, CodeForkCut)
+	}
+}
+
 // TestAForkOfASessionThatIsNotThere covers the missing source.
 func TestAForkOfASessionThatIsNotThere(t *testing.T) {
 	dir, _ := newTestStore(t)

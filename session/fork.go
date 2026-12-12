@@ -108,6 +108,11 @@ func Discard(dir, id string) error {
 	if err := os.Remove(filepath.Join(dir, id+".jsonl")); err != nil {
 		return &Error{Code: CodeStoreError, Message: "removing " + id, Err: err}
 	}
+	// A removal is durable only once the directory that held the entry is
+	// synced.
+	if err := syncDir(dir); err != nil {
+		return &Error{Code: CodeStoreError, Message: "syncing " + dir, Err: err}
+	}
 	return nil
 }
 
