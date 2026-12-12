@@ -176,14 +176,14 @@ func validateExtension(ext Extension) error {
 // method: a request the server dispatches, a view method, or one the server
 // sends on its own.
 //
-// The methods below are the sends outside the dispatch table. Keep them in
-// step with their send sites:
+// The methods below are the ones outside the dispatch table, whether the
+// server answers or sends them. Keep them in step with their sites:
 //
 //   - event: server.notifyEvent (wire/session.go)
 //   - permission/ask: wireClient.AskWithMessage (wire/ask.go)
 //   - session/live_state_changed: liveStateHint (wire/livestate.go)
 //   - view/update: ViewConn.SendView (wire/view.go)
-//   - poo/initialize: the handshake (wire/methods.go)
+//   - poo/initialize: the handshake answer (wire/methods.go)
 func reservedMethod(method string) bool {
 	if builtinMethod(method) || isViewMethod(method) {
 		return true
@@ -253,6 +253,13 @@ func (r extensionResult) MarshalJSON() ([]byte, error) {
 			}
 		}
 		for key, value := range r.Capabilities {
+			if _, exists := capabilities[key]; exists {
+				// A capability key the protocol already has is the contract's:
+				// an extension announcing it would shadow the rule the
+				// handshake announces, the way a shadowed method would. The
+				// result fails to encode.
+				return nil, fmt.Errorf("wire: the extension capability %q collides with the protocol's", key)
+			}
 			raw, err := json.Marshal(value)
 			if err != nil {
 				return nil, fmt.Errorf("wire: encoding the capability %q: %w", key, err)

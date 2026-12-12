@@ -146,6 +146,37 @@ func TestTheHandshakeAnnouncesTheExtensionCapability(t *testing.T) {
 	}
 }
 
+// An extension cannot announce a capability key the contract already has: the
+// handshake fails to encode rather than shadow the protocol's key.
+func TestAnExtensionCapabilityCannotShadowTheProtocolsKey(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, shadowingCapabilityExtension{})
+
+	_, rerr := h.call(protocol.MethodInitialize, protocol.InitializeParams{
+		ProtocolVersions: []int{protocol.Version},
+		Client:           protocol.Client{Name: "test", Version: "test"},
+	})
+	if rerr == nil {
+		t.Fatal("the handshake announced an extension key over the protocol's")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataInternalError {
+		t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataInternalError)
+	}
+}
+
+// shadowingCapabilityExtension announces a key the contract already has.
+type shadowingCapabilityExtension struct{}
+
+func (shadowingCapabilityExtension) Methods() []string { return nil }
+
+func (shadowingCapabilityExtension) Capabilities() map[string]any {
+	return map[string]any{"compaction": true}
+}
+
+func (shadowingCapabilityExtension) Dispatch(string, json.RawMessage, wire.Notifier) (any, *protocol.Error) {
+	return nil, nil
+}
+
 // An extension's notification reaches the client.
 func TestTheExtensionNotificationReachesTheClient(t *testing.T) {
 	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
@@ -344,6 +375,9 @@ func (e *emittingExtension) Capabilities() map[string]any { return nil }
 
 // Dispatch records one extension event and answers.
 func (e *emittingExtension) Dispatch(method string, params json.RawMessage, notify wire.Notifier) (any, *protocol.Error) {
+	if e.onDispatch != nil {
+		e.onDispatch(notify)
+	}
 	if err := notify.NotifyEvent(e.sessionID, protocol.Event{
 		Type:    "test.extension",
 		Payload: map[string]any{"note": "extension"},
@@ -381,8 +415,24 @@ func TestAnExtensionEventKeepsTheSequenceNumbersUnique(t *testing.T) {
 
 	// The log the client pages holds every event, numbered once each and
 	// in order.
-	paged := map[int64]int{}
-	seenExtension := false
+	events := pageEvents(t, h, sessionID)
+	assertTheLogIsNumberedOnce(t, events)
+	seen := false
+	for _, evt := range events {
+		if evt.Type == "test.extension" {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatal("paging across the extension's event lost it")
+	}
+}
+
+// pageEvents reads every event the session's log holds, paging forward
+// through run/inspect until it reports no more.
+func pageEvents(t *testing.T, h *harness, sessionID string) []protocol.Event {
+	t.Helper()
+	var out []protocol.Event
 	var after int64
 	for {
 		raw, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{SessionID: sessionID, AfterSeq: after})
@@ -393,35 +443,77 @@ func TestAnExtensionEventKeepsTheSequenceNumbersUnique(t *testing.T) {
 		if err := json.Unmarshal(raw, &page); err != nil {
 			t.Fatalf("decoding the inspect: %v", err)
 		}
+		out = append(out, page.Events...)
 		for _, evt := range page.Events {
-			if evt.Seq <= 0 {
-				t.Fatalf("the event %q has seq %d", evt.Type, evt.Seq)
-			}
-			if evt.Seq <= after {
-				t.Fatalf("the event %q has seq %d, not past %d", evt.Type, evt.Seq, after)
-			}
-			paged[evt.Seq]++
-			after = evt.Seq
-			if evt.Type == "test.extension" {
-				seenExtension = true
+			if evt.Seq > after {
+				after = evt.Seq
 			}
 		}
 		if !page.HasMore {
-			break
+			return out
 		}
 	}
-	if !seenExtension {
-		t.Fatal("paging across the extension's event lost it")
+}
+
+// assertTheLogIsNumberedOnce fails when the log holds a number twice, a
+// number at or below an earlier one, or a gap.
+func assertTheLogIsNumberedOnce(t *testing.T, events []protocol.Event) {
+	t.Helper()
+	highest := int64(0)
+	seen := map[int64]string{}
+	for _, evt := range events {
+		if evt.Seq <= 0 {
+			t.Fatalf("the event %q has seq %d", evt.Type, evt.Seq)
+		}
+		if other, ok := seen[evt.Seq]; ok {
+			t.Fatalf("the events %q and %q share seq %d", other, evt.Type, evt.Seq)
+		}
+		seen[evt.Seq] = evt.Type
+		if evt.Seq <= highest {
+			t.Fatalf("the event %q has seq %d, not past %d", evt.Type, evt.Seq, highest)
+		}
+		highest = evt.Seq
 	}
-	for seq, count := range paged {
-		if count != 1 {
-			t.Errorf("the event seq %d was paged %d times, want once", seq, count)
+	for seq := int64(1); seq <= highest; seq++ {
+		if _, ok := seen[seq]; !ok {
+			t.Errorf("the log has no event at seq %d, so one was dropped", seq)
 		}
 	}
-	for i := int64(1); i <= after; i++ {
-		if paged[i] == 0 {
-			t.Errorf("the log has no event at seq %d, so one was dropped", i)
-		}
+}
+
+// The extension's dispatch records on its own goroutine: a run streaming at
+// the same time records from the observer's, and the log must still hold one
+// number per event, in order.
+func TestAnExtensionEventRecordedAgainstARunKeepsTheNumbersUnique(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "one", Finish: "stop"})
+	})
+	ext := &emittingExtension{}
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, ext)
+	h.initialize()
+	sessionID := createSession(t, h)
+	ext.sessionID = sessionID
+
+	ext.onDispatch = func(notify wire.Notifier) {
+		_ = notify.NotifyEvent(sessionID, protocol.Event{Type: "test.extension.early"})
+	}
+	run := promptRun(t, h, sessionID, "run")
+	answered := h.callAsync("test/emit", map[string]any{})
+	waitSettled(t, h, sessionID, run.RunID)
+	select {
+	case <-answered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the extension's dispatch never returned")
+	}
+
+	events := pageEvents(t, h, sessionID)
+	assertTheLogIsNumberedOnce(t, events)
+	sent := map[string]bool{}
+	for _, evt := range events {
+		sent[evt.Type] = true
+	}
+	if !sent["test.extension"] || !sent["test.extension.early"] {
+		t.Fatalf("the log holds %v, want both extension events", sent)
 	}
 }
 
@@ -456,6 +548,41 @@ func TestAnExtensionNotificationCarriesTheLogsSequence(t *testing.T) {
 	}
 	if logged != notified.Seq {
 		t.Errorf("the notification carries seq %d and the log %d", notified.Seq, logged)
+	}
+}
+
+// A core event recorded after an extension event is renumbered, and the
+// notification the client reads must carry the number the log holds: the
+// observer sends the event the log returned, not the one it was handed.
+func TestACoreEventAfterAnExtensionEventCarriesTheLogsSequence(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "one", Finish: "stop"})
+	})
+	ext := &emittingExtension{}
+	h := newHarnessWithExtension(t, factory, wire.Bounds{}, ext)
+	h.initialize()
+	sessionID := createSession(t, h)
+	ext.sessionID = sessionID
+
+	if _, rerr := h.call("test/emit", map[string]any{}); rerr != nil {
+		t.Fatalf("the extension's event was refused: %v", rerr)
+	}
+	waitSettled(t, h, sessionID, promptRun(t, h, sessionID, "run").RunID)
+
+	notified := h.event(string(core.EventRunSettled))
+	events := pageEvents(t, h, sessionID)
+	assertTheLogIsNumberedOnce(t, events)
+	var logged int64
+	for _, evt := range events {
+		if evt.Type == string(core.EventRunSettled) {
+			logged = evt.Seq
+		}
+	}
+	if logged == 0 {
+		t.Fatal("the log holds no settle event")
+	}
+	if notified.Seq != logged {
+		t.Errorf("the settle notification carries seq %d and the log %d", notified.Seq, logged)
 	}
 }
 

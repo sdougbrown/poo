@@ -79,7 +79,7 @@ func (extension) Dispatch(method string, params json.RawMessage, notify wire.Not
 }
 ```
 
-The server calls `Dispatch` off the reader goroutine, the way it calls a built-in method, and answers with what it returns. Decode params with `protocol.DecodeParams` to get the built-in methods' strict decoding. A method the extension does not name is answered `method_not_found`. The server reads `Methods` once, when it starts. `wire.Serve` refuses an extension that names a method the protocol serves or sends. It also refuses a nil extension value. An extension therefore never shadows the protocol.
+The server calls `Dispatch` off the reader goroutine, the way it calls a built-in method, and answers with what it returns. Decode params with `protocol.DecodeParams` to get the built-in methods' strict decoding. A method the extension does not name is answered `method_not_found`. The server reads `Methods` once, when it starts. `wire.Serve` refuses an extension that names a method the protocol serves or sends. It also refuses a nil extension value, and a capability key the contract already has makes the handshake fail to encode rather than shadow it. An extension therefore never shadows the protocol.
 
 Two optional interfaces add the rest of the seam:
 
