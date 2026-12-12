@@ -285,7 +285,8 @@ type server struct {
 	// factory builds the sessions.
 	factory Factory
 	// lookupCtx ends before teardown closes the sessions.
-	lookupCtx context.Context
+	lookupCtx     context.Context
+	cancelLookups context.CancelFunc
 	// lookupSlots bounds concurrent resolver calls across all sessions.
 	lookupSlots chan struct{}
 	// out is the output queue.
@@ -350,6 +351,7 @@ func newServer(opts Options) *server {
 		s.extensionMethods[method] = true
 	}
 	s.client = &wireClient{srv: s}
+	s.lookupCtx, s.cancelLookups = context.WithCancel(context.Background())
 	if opts.ResolveAttachments != nil {
 		// Allow one lookup per full-size image the byte budget can hold.
 		slots := max(1, bounds.QueueBytes/core.MaxImageBytes)
@@ -385,8 +387,6 @@ func pageBudget(bound, queueBytes int) int {
 
 // run serves the client until the stream ends or the transport fails.
 func (s *server) run() error {
-	var cancelLookups context.CancelFunc
-	s.lookupCtx, cancelLookups = context.WithCancel(context.Background())
 	go s.writeLoop()
 	readDone := make(chan error, 1)
 	go func() { readDone <- s.readLoop() }()
@@ -399,7 +399,7 @@ func (s *server) run() error {
 		// line that will never come: the teardown does not wait for
 		// it.
 	}
-	cancelLookups()
+	s.cancelLookups()
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		// The stream broke. It is a transport failure, and it takes the
 		// same path as a queue that overflowed.
@@ -460,6 +460,7 @@ func (s *server) fail(err error) {
 		s.mu.Lock()
 		s.failErr = err
 		s.mu.Unlock()
+		s.cancelLookups()
 		close(s.failed)
 	})
 }
