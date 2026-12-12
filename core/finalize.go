@@ -1153,8 +1153,14 @@ func (s *Session) prepareInputLocked(opts []InputOption) ([]Attachment, *Deliver
 	// and an audio recording together answer to the audio cap, and a
 	// refusal never names a cap the per-attachment check would have
 	// admitted.
-	var total, bound int
+	var total, bound, images int
 	for _, attachment := range attachments {
+		if attachment.Modality == ModalityImage {
+			images++
+			if images > MaxInputImages {
+				return nil, nil, &ErrInvalidInput{Message: "poo: too many images in one input"}
+			}
+		}
 		total += len(attachment.Data)
 		if cap := capOf(attachment.Modality); cap > bound {
 			bound = cap

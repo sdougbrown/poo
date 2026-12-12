@@ -67,11 +67,11 @@ const (
 // write that may take a millisecond make the failure paths reachable
 // without waiting.
 type Bounds struct {
-	// QueueMessages limits output messages and the image count of an
-	// input with references. Zero takes the default.
+	// QueueMessages is how many messages the output queue holds. Zero
+	// takes the default.
 	QueueMessages int
-	// QueueBytes limits output bytes and the combined image bytes of an
-	// input with references. Zero takes the default.
+	// QueueBytes is how many bytes the output queue holds. Zero takes
+	// the default.
 	QueueBytes int
 	// WriteStall is how long one write to the client may take. Zero
 	// takes the default.
@@ -151,7 +151,7 @@ type Options struct {
 
 // AttachmentResolver reads all references in one input, in order including
 // duplicates. Authorize every ID for the session and return one immutable
-// byte slice per ID, each at most core.MaxImageBytes, or fail the batch.
+// byte slice per ID. Bound the batch to core.MaxImageBytes in total.
 // Calls may overlap. Bound the work and do not consume or claim the blobs:
 // resolution precedes admission and a client may repeat the request.
 // Honor cancellation at connection teardown and set shorter I/O deadlines.
@@ -353,9 +353,8 @@ func newServer(opts Options) *server {
 	s.client = &wireClient{srv: s}
 	s.lookupCtx, s.cancelLookups = context.WithCancel(context.Background())
 	if opts.ResolveAttachments != nil {
-		// Allow one lookup per full-size image the byte budget can hold.
-		slots := max(1, bounds.QueueBytes/core.MaxImageBytes)
-		s.lookupSlots = make(chan struct{}, min(slots, bounds.QueueMessages))
+		const maxAttachmentLookups = 3
+		s.lookupSlots = make(chan struct{}, maxAttachmentLookups)
 	}
 	if opts.View != nil {
 		s.host = opts.View(viewConn{srv: s})

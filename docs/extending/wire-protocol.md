@@ -75,17 +75,17 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 - `{"media_type":"image/png","data":"<base64>"}` sends the bytes inline as one base64 string.
 - `{"blob_id":"photo-42"}` names an image the embedding binary can read. Use this form only when `poo/initialize` returns `capabilities.attachment_refs: true`.
 
-You can mix these forms across items. `blob_id` must be a nonblank string. The wire treats it as an opaque ID, never as a path or URL. Both forms accept an optional `media_type` that must match the bytes. Each image must be PNG, JPEG, GIF or WebP and at most 5 MiB.
+You can mix these forms across items. `blob_id` must be a nonblank string. The wire treats it as an opaque ID, never as a path or URL. Both forms accept an optional `media_type` that must match the bytes. Each image must be PNG, JPEG, GIF or WebP.
 
 A bad source, failed lookup, wrong type or oversized image rejects the whole input with `invalid_params`. A binary without a resolver rejects references with `unsupported_attachment`. A model without image input rejects either form with the same code.
 
-For inputs with references, `wire.Bounds.QueueMessages` limits the image count and `QueueBytes` limits their combined bytes (defaults: 10,000 images and 16 MiB). Inline images and repeated references count toward both limits. Exceeding either returns `invalid_params`.
+One prompt or message accepts up to 10,000 images totaling at most 5 MiB of decoded bytes. Each occurrence counts, including repeated references. The same limits apply to inline, referenced and mixed inputs, regardless of the output queue size. Exceeding either limit returns `invalid_params`.
 
 `run/message` targets the run active before lookup. If no run is active or that run settles before admission, the request fails with `not_running`. The message never moves to a later run.
 
 Set `wire.Options.ResolveAttachments` to enable references. The resolver receives the session ID and all `blob_id` values in order, including repeats, once per input with references. Authorize every ID for that session, bound the batch and return one immutable byte slice per ID or fail the batch. The client never sees resolver errors.
 
-Each connection allows one concurrent lookup per full 5 MiB of `QueueBytes`, with at least one and at most `QueueMessages`. The default is three. Further requests with references get `busy` instead of waiting.
+Each connection allows three concurrent resolver calls. Further requests with references get `busy` instead of waiting.
 
 Honor context cancellation and set your own shorter I/O deadlines. The server cancels lookups when the connection ends and discards late results.
 

@@ -122,11 +122,10 @@ func TestMalformedAttachmentsNeverReachTheResolver(t *testing.T) {
 		t.Error("resolver called for a malformed batch")
 		return nil, nil
 	}
-	h := newHarness(t, factory, wire.Bounds{QueueMessages: 4})
+	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 	id := createSession(t, h)
 	for _, item := range []string{
-		`{"blob_id":"b"},{"blob_id":"b"},{"blob_id":"b"},{"blob_id":"b"}`,
 		`{}`, `{"blob_id":"  "}`, `{"blob_id":"b","data":""}`, `{"blob_id":"","data":"R0lGODlh"}`,
 		`{"blob_id":"b","data":"R0lGODlh"}`, `{"blob_id":"b","blob_id":"c"}`, `{"blob_id":null}`,
 		`{"blob_id":"b","media_type":"application/pdf"}`, `{"data":"YQ=="}`,
@@ -204,15 +203,78 @@ func TestInvalidResolverResultsCannotStartARun(t *testing.T) {
 	}
 }
 
+func TestImageInputsIgnoreOutputQueueBounds(t *testing.T) {
+	bounds := wire.Bounds{QueueMessages: 16, QueueBytes: 64 << 10}
+	large := make([]byte, bounds.QueueBytes+1)
+	copy(large, pngHead)
+	for _, tc := range []struct {
+		name  string
+		photo []byte
+		count int
+	}{
+		{"bytes", large, 1},
+		{"count", pngHead, bounds.QueueMessages + 1},
+	} {
+		for _, source := range []string{"inline", "reference"} {
+			t.Run(tc.name+"/"+source, func(t *testing.T) {
+				tr := newHeldRequestTransport()
+				factory := visionFactory(t, func() core.ChatTransport { return tr })
+				photos := albums{}
+				factory.resolveAttachments = photos.resolve
+				h := newHarness(t, factory, bounds)
+				h.initialize()
+				id := createSession(t, h)
+				photos[id] = map[string][]byte{"photo": tc.photo}
+				image := protocol.Attachment{Data: tc.photo}
+				if source == "reference" {
+					image = protocol.Attachment{BlobID: "photo"}
+				}
+				promptRun(t, h, id, "start")
+				tr.waitStarted(t)
+				_, rerr := h.call(protocol.MethodRunMessage, protocol.MessageParams{
+					SessionID: id, Text: "compare", Attachments: slices.Repeat([]protocol.Attachment{image}, tc.count),
+				})
+				if rerr != nil {
+					t.Fatal(rerr)
+				}
+				if got, _ := h.event("input.queued").Fields["attachments"].([]any); len(got) != tc.count {
+					t.Fatalf("queued %d images, want %d", len(got), tc.count)
+				}
+			})
+		}
+	}
+}
+
+func TestOverBudgetInputsSkipLookup(t *testing.T) {
+	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	factory.resolveAttachments = func(context.Context, string, []string) ([][]byte, error) {
+		t.Error("looked up a batch that could not fit")
+		return nil, nil
+	}
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	id := createSession(t, h)
+	full := make([]byte, core.MaxImageBytes)
+	copy(full, pngHead)
+	for _, items := range [][]protocol.Attachment{
+		slices.Repeat([]protocol.Attachment{{BlobID: "photo"}}, core.MaxInputImages+1),
+		{{Data: full}, {BlobID: "photo"}},
+	} {
+		_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: id, Text: "look", Attachments: items})
+		if dataCode(rerr) != protocol.DataInvalidParams {
+			t.Fatalf("oversized input: %v, want invalid_params", rerr)
+		}
+	}
+}
+
 func TestAttachmentExpansionCountsRepeatsAndInlineBytes(t *testing.T) {
-	const budget = 64 << 10
-	photo := make([]byte, budget/2)
+	photo := make([]byte, core.MaxImageBytes/2)
 	copy(photo, pngHead)
 	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
 	factory.resolveAttachments = func(context.Context, string, []string) ([][]byte, error) {
 		return [][]byte{photo, photo}, nil
 	}
-	h := newHarness(t, factory, wire.Bounds{QueueBytes: budget})
+	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
 		SessionID: createSession(t, h), Text: "compare",
@@ -228,24 +290,26 @@ func TestAttachmentLookupsShareTheConnectionLimit(t *testing.T) {
 	started := make(chan struct{})
 	factory.resolveAttachments = func(ctx context.Context, _ string, ids []string) ([][]byte, error) {
 		if ids[0] == "held" {
-			close(started)
+			started <- struct{}{}
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
-		t.Error("second session reached the resolver while the connection was full")
+		t.Error("another session reached the resolver while the connection was full")
 		return nil, nil
 	}
-	h := newHarness(t, factory, wire.Bounds{QueueBytes: core.MaxImageBytes})
+	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
-	h.send(protocol.MethodRunPrompt, protocol.PromptParams{
-		SessionID: createSession(t, h), Text: "first", Attachments: []protocol.Attachment{{BlobID: "held"}},
-	})
-	awaitSignal(t, started, "the first lookup")
+	for range 3 {
+		h.send(protocol.MethodRunPrompt, protocol.PromptParams{
+			SessionID: createSession(t, h), Text: "look", Attachments: []protocol.Attachment{{BlobID: "held"}},
+		})
+		awaitSignal(t, started, "the pending lookup")
+	}
 	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
 		SessionID: createSession(t, h), Text: "second", Attachments: []protocol.Attachment{{BlobID: "next"}},
 	})
 	if dataCode(rerr) != protocol.DataBusy {
-		t.Fatalf("second lookup: %v, want busy", rerr)
+		t.Fatalf("excess lookup: %v, want busy", rerr)
 	}
 }
 
