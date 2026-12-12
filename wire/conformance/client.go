@@ -303,7 +303,7 @@ func (c *client) recordLiveStateHint(raw json.RawMessage) {
 
 // record files an event the binary sent.
 func (c *client) record(raw json.RawMessage) {
-	evt, err := decodeEvent(raw)
+	evt, err := decodeEvent(raw, c.coveredEvent)
 	if err != nil {
 		c.t.Errorf("the event is not what the contract says: %v", err)
 		return

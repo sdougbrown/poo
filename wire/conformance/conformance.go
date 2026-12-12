@@ -13,8 +13,9 @@
 //
 // The messages the binary sends are decoded under the plan's
 // forward-compatibility rule: a field a known shape does not have is a
-// failure, unless an announced capability covers it, and an unknown
-// capability key or an unknown event type is tolerated.
+// failure, unless an announced capability covers it, an unknown
+// capability key is tolerated, and an event type the registry does not
+// own is a failure unless an announced capability covers it.
 //
 // The fake endpoint is exported. A wire client's tests start the same
 // endpoint the suite runs, script their turns with the suite's answer

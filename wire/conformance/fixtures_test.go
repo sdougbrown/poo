@@ -68,7 +68,10 @@ func TestTheFixtureLinesSpeakTheProtocol(t *testing.T) {
 			}
 			switch msg.Method {
 			case protocol.MethodEvent:
-				if _, err := decodeEvent(msg.Params); err != nil {
+				// The fixtures hold the plain binary's traffic: an
+				// event type the registry does not own is a failure,
+				// and no capability can cover one.
+				if _, err := decodeEvent(msg.Params, nil); err != nil {
 					t.Errorf("%s carries an event the contract does not read: %v", where, err)
 				}
 			case protocol.MethodSessionLiveStateChanged:

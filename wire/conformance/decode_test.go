@@ -6,9 +6,10 @@ import (
 )
 
 // TestDecodeEventJudgesThePayloadByItsStruct covers the typed decode:
-// a payload of the right shape decodes, a value of the wrong type, a
-// field the contract does not own, and an event type the registry
-// does not own all fail.
+// a payload of the right shape decodes, a value of the wrong type and
+// a field the contract does not own fail, and an event type the
+// registry does not own fails unless an announced capability covers
+// it.
 func TestDecodeEventJudgesThePayloadByItsStruct(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -30,14 +31,19 @@ func TestDecodeEventJudgesThePayloadByItsStruct(t *testing.T) {
 			wantErr: "fresh_field",
 		},
 		{
-			name:    "an event type the contract does not know",
+			name:    "an event type no capability names",
 			line:    `{"session_id":"s1","seq":1,"type":"session.extension","note":"hello"}`,
 			wantErr: "session.extension",
+		},
+		{
+			name: "an event type an announced capability covers",
+			line: `{"session_id":"s1","seq":1,"type":"session.extension","note":"hello"}`,
 		},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
-			_, err := decodeEvent([]byte(testCase.line))
+			covered := func(string) bool { return testCase.name == "an event type an announced capability covers" }
+			_, err := decodeEvent([]byte(testCase.line), covered)
 			switch {
 			case testCase.wantErr == "" && err != nil:
 				t.Errorf("decoding %s: %v", testCase.line, err)
