@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/ui/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -144,6 +145,19 @@ func (c *fakeConn) updates() []protocol.ViewUpdate {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return append([]protocol.ViewUpdate(nil), c.sends...)
+}
+
+// updatesFor returns the updates the host sent for one session, in order.
+func (c *fakeConn) updatesFor(sessionID string) []protocol.ViewUpdate {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []protocol.ViewUpdate
+	for _, update := range c.sends {
+		if update.SessionID == sessionID {
+			out = append(out, update)
+		}
+	}
+	return out
 }
 
 // routed returns the dispatched calls that were not the catalog listing.
@@ -303,9 +317,19 @@ func (th *testHost) open() protocol.ViewSnapshot {
 // every deadline the clock has passed.
 func (th *testHost) sync() {
 	th.t.Helper()
-	p := th.projection()
+	th.syncSession("s1")
+}
+
+// syncSession is sync for any session on the host, so a test can drive a
+// sibling whose view nobody watches.
+func (th *testHost) syncSession(id string) {
+	th.t.Helper()
+	p := th.host.projection(id)
+	if p == nil {
+		th.t.Fatalf("the host holds no projection of %s", id)
+	}
 	if rerr := p.call(p.catchUp); rerr != nil {
-		th.t.Fatalf("the owner is gone: %v", rerr)
+		th.t.Fatalf("%s's owner is gone: %v", id, rerr)
 	}
 }
 
@@ -408,4 +432,12 @@ func awaitValue[T any](t *testing.T, ch <-chan T, what string) T {
 		var zero T
 		return zero
 	}
+}
+
+// siblingOf returns the row a session published to the connection's fleet,
+// empty before its owner's first pass.
+func (p *projection) siblingOf() plugin.Sibling {
+	p.host.mu.Lock()
+	defer p.host.mu.Unlock()
+	return p.host.rows[p.id]
 }

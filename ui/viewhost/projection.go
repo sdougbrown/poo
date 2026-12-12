@@ -53,6 +53,7 @@ type projection struct {
 	gitKick     chan struct{}
 	drain       chan struct{}
 	catalogKick chan struct{}
+	fleetKick   chan struct{}
 	// gitResults carries finished repository reads back to the owner.
 	gitResults chan gitResult
 	// done is closed when the projection retires; exited when the owner
@@ -74,14 +75,6 @@ type projection struct {
 	plugins *plugin.Session
 	// view is the open view, nil when none is open.
 	view *view
-	// sibling is what other sessions' plugins read of this one: the facts
-	// that say which repository it works in and what it is doing there.
-	//
-	// The owner writes it on the goroutine that owns the state, and a
-	// sibling's owner reads it under siblingMu: a session's state is never
-	// read across goroutines without that lock.
-	sibling   plugin.Sibling
-	siblingMu sync.Mutex
 
 	// gitDue is when the next repository read starts; gitRunning says one is
 	// under way. They belong to the session, not to a view: the row another
@@ -129,22 +122,11 @@ type view struct {
 // setSibling publishes what a sibling's plugins read of this session.
 //
 // The owner calls it after the state is applied, so a sibling reads the
-// session as it is now rather than as the last render left it.
-//
-// The row is the type the plugins read, not a copy of it. A mirrored struct
-// would need a field added in two places and a conversion kept in step by
-// hand, and a missed field would reach every plugin as a zero value.
+// session as it is now rather than as the last render left it. The host keeps
+// the connection's one copy and wakes the views that render it; a row that
+// matches what is on display wakes none of them.
 func (p *projection) setSibling(row plugin.Sibling) {
-	p.siblingMu.Lock()
-	defer p.siblingMu.Unlock()
-	p.sibling = row
-}
-
-// siblingOf returns what a sibling's plugins read of this session.
-func (p *projection) siblingOf() plugin.Sibling {
-	p.siblingMu.Lock()
-	defer p.siblingMu.Unlock()
-	return p.sibling
+	p.host.publishSibling(p, row)
 }
 
 // siblingRowOf builds the row from the state the owner holds.
@@ -213,6 +195,7 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 		gitKick:     make(chan struct{}, 1),
 		drain:       make(chan struct{}, 1),
 		catalogKick: make(chan struct{}, 1),
+		fleetKick:   make(chan struct{}, 1),
 		gitResults:  make(chan gitResult),
 		done:        make(chan struct{}),
 		exited:      make(chan struct{}),
@@ -283,6 +266,8 @@ func (p *projection) run() {
 			fn()
 		case <-changed:
 		case <-p.catalogKick:
+		case <-p.fleetKick:
+			p.wakeFleet()
 		case <-p.gitKick:
 			p.kickGit()
 		case <-p.drain:
@@ -295,12 +280,18 @@ func (p *projection) run() {
 }
 
 // catchUp acts on everything already pending, whichever wake arrived: the
-// latest revision, a drain, a git refresh, and what the clock has made due.
+// latest revision, a fleet change, a drain, a git refresh, and what the clock
+// has made due.
 func (p *projection) catchUp() {
 	p.refresh()
 	select {
 	case <-p.drain:
 		p.drained()
+	default:
+	}
+	select {
+	case <-p.fleetKick:
+		p.wakeFleet()
 	default:
 	}
 	select {
@@ -321,6 +312,15 @@ func (p *projection) kickGit() {
 func (p *projection) drained() {
 	if p.view != nil {
 		p.sendFull()
+	}
+}
+
+// wakeFleet marks the open view stale for a change in the connection's
+// sibling rows. The host has already stored the new snapshot; the next
+// render reads it, so only the view's staleness is left to record.
+func (p *projection) wakeFleet() {
+	if p.view != nil {
+		p.view.stale = true
 	}
 }
 
