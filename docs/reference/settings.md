@@ -20,6 +20,7 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `ui` | `string` | Binary's default front door (`repl`) | Interface launched by a bare `poo` invocation. Must be linked into the binary. |
+| `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins the rows the width wrapped, so a paragraph copies as one line and a split url copies whole; `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
 
 ## Profiles
 

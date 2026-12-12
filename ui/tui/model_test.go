@@ -225,7 +225,9 @@ func openTestModel(t *testing.T, server *fakeServer, mutate func(*Options)) (*mo
 		t.Fatalf("opening the session: %v", err)
 	}
 	t.Cleanup(sess.close)
-	return newModel(ctx, sess, &adapter{mouse: opts.Mouse}), sess
+	m := newModel(ctx, sess, &adapter{mouse: opts.Mouse})
+	m.copyScreen = opts.CopyScreen
+	return m, sess
 }
 
 // size feeds the model a terminal size and runs the command it returns.

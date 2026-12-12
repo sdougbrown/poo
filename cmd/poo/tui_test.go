@@ -2,6 +2,8 @@ package main
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -91,6 +93,54 @@ func TestTheDoctorStartsNothing(t *testing.T) {
 		}
 		if doctored.Mouse != tc.mouse {
 			t.Errorf("poo %v reports mouse capture %v, want %v", args, doctored.Mouse, tc.mouse)
+		}
+	}
+}
+
+// TestUICopyReachesTheInterface covers the ui_copy setting: the resolved
+// session carries it to the fullscreen interface, and a value the schema does
+// not allow is refused before the interface starts.
+func TestUICopyReachesTheInterface(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, tc := range []struct {
+		value      string
+		copyScreen bool
+		refused    bool
+	}{
+		{"source", false, false},
+		{"screen", true, false},
+		{"", false, false},
+		{"clipboard", false, true},
+	} {
+		settings := filepath.Join(t.TempDir(), "settings.yaml")
+		body := "version: 1\n"
+		if tc.value != "" {
+			body += "ui_copy: " + tc.value + "\n"
+		}
+		if err := os.WriteFile(settings, []byte(body), 0o644); err != nil {
+			t.Fatalf("writing the settings: %v", err)
+		}
+		t.Setenv("POO_SETTINGS", settings)
+
+		var started *tui.Options
+		restoreTUI := runTUI
+		runTUI = func(opts tui.Options) int {
+			started = &opts
+			return 0
+		}
+		code, stderr := runCLI(t, "tui", "--working-dir", t.TempDir())
+		runTUI = restoreTUI
+		if tc.refused {
+			if code == 0 || !strings.Contains(stderr, "ui_copy") {
+				t.Errorf("ui_copy %q was not refused: exit %d: %s", tc.value, code, stderr)
+			}
+			continue
+		}
+		if code != 0 {
+			t.Fatalf("poo tui exited %d: %s", code, stderr)
+		}
+		if started == nil || started.CopyScreen != tc.copyScreen {
+			t.Errorf("ui_copy %q did not reach the interface: %+v", tc.value, started)
 		}
 	}
 }

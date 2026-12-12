@@ -14,6 +14,7 @@ func fieldsOf(s *Settings) SettingsFields {
 
 	f.Version = number(float64(s.Version))
 	f.Ui = text(s.UI)
+	f.UiCopy = text(s.UICopy)
 	f.ModelsFile = text(s.ModelsFile)
 	f.RolesFile = text(s.RolesFile)
 	f.AuthFile = text(s.AuthFile)

@@ -133,9 +133,12 @@ type model struct {
 	// mouse says the interface captures the mouse, so the wheel scrolls and
 	// a click expands a tool call: the terminal adapter's startup choice
 	// until the person toggles it.
-	mouse     bool
-	drag      dragRouter
-	selection *selection
+	mouse bool
+	// copyScreen says a drag copies the screen's rows as they read, not the
+	// source they were laid out from.
+	copyScreen bool
+	drag       dragRouter
+	selection  *selection
 }
 
 // newModel returns the interface over a session.
@@ -603,6 +606,14 @@ func (m *model) local(action string) tea.Cmd {
 		if !m.drag.enabled {
 			return m.replayDrag(m.drag.take())
 		}
+	case "local.toggle_copy":
+		m.copyScreen = !m.copyScreen
+		state := "the source"
+		if m.copyScreen {
+			state = "the screen, wrapped rows as they read"
+		}
+		m.transcript.notice("drag copies %s", state)
+		m.refreshViewport()
 	case "local.toggle_mouse":
 		m.mouse = !m.mouse
 		if m.mouse {
@@ -1091,6 +1102,10 @@ func (m *model) aboveLines() []string {
 
 // render draws the whole interface.
 func (m *model) render() string {
+	return m.renderFrame(nil)
+}
+
+func (m *model) renderFrame(s *selection) string {
 	m.renderer.width = m.width
 	m.editor.mark = promptMark
 	if client.RunActive(m.state) {
@@ -1100,13 +1115,15 @@ func (m *model) render() string {
 
 	rows := make([]string, 0, m.height)
 	rows = append(rows, m.headerLines()...)
+	bodyTop, bodyHeight := len(rows), m.bodyHeight()
 	var body []string
 	if m.jobs.open {
-		body = m.jobs.lines(m.rows, m.width, m.bodyHeight())
+		body = m.jobs.lines(m.rows, m.width, bodyHeight)
 	} else {
 		body = strings.Split(strings.TrimRight(m.viewport.View(), "\n"), "\n")
 	}
-	rows = append(rows, cover(body, m.overlayLines(), m.bodyHeight())...)
+	overlay := m.overlayLines()
+	rows = append(rows, cover(body, overlay, bodyHeight)...)
 	rows = append(rows, "")
 	rows = append(rows, m.aboveLines()...)
 	rows = append(rows, m.steerLines()...)
@@ -1116,8 +1133,13 @@ func (m *model) render() string {
 
 	// The frame is exactly the terminal's: a frame one row short leaves the
 	// last row of the previous one on the screen.
-	if len(rows) > m.height {
-		rows = rows[len(rows)-m.height:]
+	clipped := max(0, len(rows)-m.height)
+	rows = rows[clipped:]
+	if s != nil && !m.copyScreen && !m.jobs.open {
+		s.body = max(0, bodyTop-clipped)
+		s.bodyEnd = max(s.body, bodyTop+bodyHeight-len(overlay)-clipped)
+		s.offset = m.viewport.YOffset() + max(0, clipped-bodyTop)
+		s.blocks = m.transcript.visibleBlocks(s.offset, s.bodyEnd-s.body)
 	}
 	for len(rows) < m.height {
 		rows = append(rows, "")
