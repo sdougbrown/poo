@@ -53,7 +53,8 @@ func TestALeakedCallKeepsItsProse(t *testing.T) {
 }
 
 // TestALeakedCallSurvivesSplitDeltas covers a marker that arrives split
-// over deltas: the tokens still go, and no prose is held past its token.
+// over deltas: the tokens still go, the prose before the token stays,
+// and no token debris reaches the prose.
 func TestALeakedCallSurvivesSplitDeltas(t *testing.T) {
 	for _, pieces := range [][]string{
 		{"<|", "SQML| invoke>x</|SQML", "| invoke>after"},
@@ -61,12 +62,28 @@ func TestALeakedCallSurvivesSplitDeltas(t *testing.T) {
 	} {
 		f := NewLeakedMarkupFilter()
 		text, errs := feedLeaked(t, f, pieces)
-		if strings.Contains(text, "SQML") {
-			t.Errorf("the text %q holds a marker", text)
+		if strings.Contains(text, "SQML") || strings.Contains(text, "eter") {
+			t.Errorf("the text %q holds token debris", text)
 		}
 		if len(errs) != 1 {
 			t.Errorf("the filter noted %d errors, want one", len(errs))
 		}
+	}
+}
+
+// TestALeakedCallKeepsProseWithABracket covers prose that compares with
+// a less-than: the stray bracket is the model's own, and the token is
+// read from the bracket before its marker.
+func TestALeakedCallKeepsProseWithABracket(t *testing.T) {
+	f := NewLeakedMarkupFilter()
+	text, errs := feedLeaked(t, f, []string{
+		"if n < m then <|SQML| invoke>name=\"bash\"</|SQML| invoke> done",
+	})
+	if text != "if n < m then  done" {
+		t.Errorf("the text is %q, want the prose with its bracket kept", text)
+	}
+	if len(errs) != 1 {
+		t.Fatalf("the filter noted %d errors, want one", len(errs))
 	}
 }
 

@@ -272,10 +272,15 @@ func (f *leakedMarkupFilter) Flush() []core.StreamItem {
 // drain walks the buffer, emitting the prose with the serializer's
 // tokens and payload gone.
 //
-// A token runs from the angle bracket before its marker to the one after
-// it. A token that opens raises the depth, and a token that closes lower
-// it: the text under an open token is the call's payload and is dropped.
-// At a stream's end everything held is let go.
+// A token opens at the bracket before its marker — the serializer writes
+// `<|SQML|` and `</|SQML|`, and a marker with no bracket before it is a
+// token of its own — and closes at the bracket after it. A token that
+// opens raises the depth, and a token that closes lower it: the text
+// under an open token is the call's payload and is dropped. The prose
+// before a token, stray brackets included, is the model's own. A token
+// whose close has not arrived holds the prose before it, because the
+// close may arrive in the next delta; a close that never arrives is
+// decided at the flush. At a stream's end everything held is let go.
 func (f *leakedMarkupFilter) drain(flush bool) []core.StreamItem {
 	var out []core.StreamItem
 	for {
@@ -283,23 +288,32 @@ func (f *leakedMarkupFilter) drain(flush bool) []core.StreamItem {
 		if i < 0 {
 			break
 		}
-		start := strings.LastIndex(f.buf[:i], "<")
-		if start < 0 {
-			start = i
+		start := i
+		switch {
+		case i >= 2 && (f.buf[i-2:i] == "<|" || f.buf[i-2:i] == "</"):
+			start = i - 2
+		case i >= 1 && f.buf[i-1] == '<':
+			start = i - 1
 		}
 		end := strings.Index(f.buf[i:], ">")
 		if end < 0 {
-			// The token's close has not arrived, so the token
-			// and everything after it are markup all the same.
+			if !flush {
+				return out
+			}
+			// At the stream's end the close never came, so
+			// the prose before the token is the model's own
+			// and the rest is markup.
+			if f.depth == 0 && start > 0 {
+				if prose := f.buf[:start]; strings.TrimSpace(prose) != "" {
+					out = append(out, textEvent(prose))
+				}
+			}
 			f.note(&out)
 			f.buf = ""
 			return out
 		}
 		end += i
-		if f.depth == 0 {
-			// The prose before the serializer's first open
-			// token, or before a stray close, is the model's
-			// own.
+		if f.depth == 0 && start > 0 {
 			if prose := f.buf[:start]; strings.TrimSpace(prose) != "" {
 				out = append(out, textEvent(prose))
 			}

@@ -89,6 +89,26 @@ func TestTheFamilyNotesSayWhatTheModelNeeds(t *testing.T) {
 	}
 }
 
+// TestTheSavantFamilyNamesQuirksTheTransportKnows covers the family rule's
+// quirk list: every name it gives is one the transport ships, because a
+// name the transport does not know is skipped with a warning and the
+// repair it carries never runs.
+func TestTheSavantFamilyNamesQuirksTheTransportKnows(t *testing.T) {
+	settings := localSettings()
+	settings.Models["subq-savant-latest"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "subq-savant-latest",
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("subq-savant-latest")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if !slices.Contains(info.Quirks, "leaked_tool_markup") {
+		t.Errorf("the quirks are %v, want leaked_tool_markup among them", info.Quirks)
+	}
+}
+
 func TestTheSettingsLayerWinsFieldByField(t *testing.T) {
 	settings := localSettings()
 	settings.Models["gemma4"] = catalog.ModelSettings{
