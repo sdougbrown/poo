@@ -245,19 +245,30 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool,
 }
 
 func editFields(arguments string) []inputField {
+	type replacement struct {
+		Old, New   string
+		ReplaceAll bool `json:"replace_all"`
+	}
 	var args struct {
-		Old, New string
-		Edits    []struct{ Old, New string }
+		replacement
+		Edits []replacement
 	}
 	if json.Unmarshal([]byte(arguments), &args) != nil {
 		return nil
 	}
 	edits := args.Edits
 	if edits == nil {
-		edits = append(edits, struct{ Old, New string }{args.Old, args.New})
+		edits = []replacement{args.replacement}
 	}
 	var fields []inputField
-	for _, edit := range edits {
+	for i, edit := range edits {
+		if args.Edits != nil {
+			scope := "first match"
+			if edit.ReplaceAll {
+				scope = "all matches"
+			}
+			fields = append(fields, inputField{text: fmt.Sprintf("edit %d: %s", i+1, scope), role: "label"})
+		}
 		for _, part := range []struct{ text, prefix, role string }{{edit.Old, "- ", "removed"}, {edit.New, "+ ", "added"}} {
 			if part.text == "" {
 				continue

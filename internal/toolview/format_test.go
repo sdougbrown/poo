@@ -55,9 +55,9 @@ func TestExpandedGenericAndRegistryPrompts(t *testing.T) {
 }
 
 func TestExpandedEditShowsRemovedAndAddedLines(t *testing.T) {
-	call := &Call{Tool: "edit", Arguments: `{"path":"main.go","edits":[{"old":"before\nkeep","new":"after\nkeep"}]}`}
+	call := &Call{Tool: "edit", Arguments: `{"path":"main.go","edits":[{"old":"before\nkeep","new":"after\nkeep"},{"old":"x","new":"y","replace_all":true}]}`}
 	got := drawn(call.Details(80, "* "))
-	for _, want := range []string{"main.go", "- before", "+ after"} {
+	for _, want := range []string{"main.go", "edit 1: first match", "- before", "+ after", "edit 2: all matches", "- x", "+ y"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q:\n%s", want, got)
 		}
