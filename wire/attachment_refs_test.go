@@ -267,6 +267,49 @@ func TestOverBudgetInputsSkipLookup(t *testing.T) {
 	}
 }
 
+func TestImageAdmissionAgreesAtTheByteLimit(t *testing.T) {
+	full := make([]byte, core.MaxImageBytes)
+	copy(full, pngHead)
+	remaining := len(full) - len(pngHead)
+	for _, tc := range []struct {
+		name          string
+		first, second []byte
+		want          string
+	}{
+		{"exactly at the limit", pngHead, full[:remaining], ""},
+		{"one byte over", pngHead, full[:remaining+1], protocol.DataInvalidParams},
+		{"no room for a second image", full, pngHead, protocol.DataInvalidParams},
+	} {
+		for _, source := range []string{"inline", "reference"} {
+			t.Run(tc.name+"/"+source, func(t *testing.T) {
+				tr := newHeldRequestTransport()
+				factory := visionFactory(t, func() core.ChatTransport { return tr })
+				photos := albums{}
+				factory.resolveAttachments = photos.resolve
+				h := newHarness(t, factory, wire.Bounds{})
+				h.initialize()
+				id := createSession(t, h)
+				photos[id] = map[string][]byte{"photo": tc.second}
+				second := protocol.Attachment{Data: tc.second}
+				if source == "reference" {
+					second = protocol.Attachment{BlobID: "photo"}
+				}
+				_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+					SessionID: id, Text: "compare", Attachments: []protocol.Attachment{{Data: tc.first}, second},
+				})
+				if tc.want == "" {
+					if rerr != nil {
+						t.Fatal(rerr)
+					}
+					tr.waitStarted(t)
+				} else if rerr == nil || rerr.Code != protocol.CodeInvalidParams || dataCode(rerr) != tc.want {
+					t.Fatalf("got %v, want invalid params (%s)", rerr, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestAttachmentExpansionCountsRepeatsAndInlineBytes(t *testing.T) {
 	photo := make([]byte, core.MaxImageBytes/2)
 	copy(photo, pngHead)
