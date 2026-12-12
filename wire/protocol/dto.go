@@ -260,6 +260,57 @@ type RenameParams struct {
 	Name string `json:"name"`
 }
 
+// The bounds on a session/list page.
+const (
+	// DefaultSessionListLimit is the page size a request that names no
+	// limit reads.
+	DefaultSessionListLimit = 50
+	// MaxSessionListLimit is the largest page a request reads. A larger
+	// limit is clamped to it.
+	MaxSessionListLimit = 500
+)
+
+// ListParams are the params of session/list.
+type ListParams struct {
+	// Limit is the most rows the page holds. It is clamped to
+	// MaxSessionListLimit, and 0 takes DefaultSessionListLimit.
+	Limit int `json:"limit,omitempty"`
+	// Before pages: the page holds the sessions whose id is less than
+	// it, so a client passes the last id of the page it read. An empty
+	// value starts at the newest session.
+	Before string `json:"before,omitempty"`
+}
+
+// SessionRow is one session in a session/list page.
+type SessionRow struct {
+	// SessionID identifies the session.
+	SessionID string `json:"session_id"`
+	// Name is the session's name, and absent when it has none.
+	Name string `json:"name,omitempty"`
+	// WorkingDir is the directory the session works in.
+	WorkingDir string `json:"working_dir"`
+	// Mode is the session's persistence mode.
+	Mode string `json:"mode"`
+	// CreatedAt is when the session was created, RFC 3339 in UTC.
+	CreatedAt string `json:"created_at"`
+	// LastActivity is when the session's last record was written,
+	// RFC 3339 in UTC. It is empty when the session has no timestamped
+	// record.
+	LastActivity string `json:"last_activity,omitempty"`
+	// Open reports that a process holds the session now: its lock or
+	// its lease.
+	Open bool `json:"open"`
+}
+
+// ListResult is the result of session/list.
+type ListResult struct {
+	// Sessions are the page's rows, newest id first.
+	Sessions []SessionRow `json:"sessions"`
+	// HasMore reports that the store holds rows after this page, so a
+	// client asks again with the last id.
+	HasMore bool `json:"has_more"`
+}
+
 // LoadParams are the params of session/load.
 type LoadParams struct {
 	// SessionID identifies the session.
