@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -105,5 +106,58 @@ func TestTheFixtureLinesSpeakTheProtocol(t *testing.T) {
 	}
 	if !sawEvent {
 		t.Error("the fixtures hold no event")
+	}
+}
+
+// TestEveryCoreEventNameHasAPayload holds the event registry against
+// the core's event names. The core's set is closed, and a name it
+// emits that the registry does not own would silently lose its schema
+// and its typed decode. The one exception is the record-only
+// diagnostic, which never reaches the wire as an event.
+func TestEveryCoreEventNameHasAPayload(t *testing.T) {
+	names := []core.EventName{
+		core.EventRunStarted,
+		core.EventRunSettling,
+		core.EventRunSettled,
+		core.EventInputQueued,
+		core.EventInputDelivered,
+		core.EventInputDropped,
+		core.EventInputHeld,
+		core.EventTurnInterrupted,
+		core.EventTurnStarted,
+		core.EventTurnEnded,
+		core.EventJobStarted,
+		core.EventJobEnded,
+		core.EventFeedStarted,
+		core.EventFeedEnded,
+		core.EventMessageDelta,
+		core.EventProviderRetry,
+		core.EventToolCall,
+		core.EventToolResult,
+		core.EventPermissionAsked,
+		core.EventPermissionAnswered,
+		core.EventDecision,
+		core.EventUsage,
+		core.EventCompactionStarted,
+		core.EventCompactionEnded,
+		core.EventModelOutputLimit,
+		core.EventModelsChanged,
+	}
+	for _, name := range names {
+		if _, ok := protocol.EventPayloads[string(name)]; !ok {
+			t.Errorf("the core emits the event %q, which the registry does not own", name)
+		}
+	}
+	for name := range protocol.EventPayloads {
+		known := false
+		for _, event := range names {
+			if string(event) == name {
+				known = true
+				break
+			}
+		}
+		if !known {
+			t.Errorf("the registry owns the event %q, which the core does not emit", name)
+		}
 	}
 }

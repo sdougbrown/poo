@@ -7,10 +7,10 @@ import "encoding/json"
 //
 // The dispatch reads its own decode calls, and this table is the one
 // catalog the published JSON Schema is generated from: a method the
-// table does not name has no schema, and a type the table names that
-// the dispatch does not decode fails the conformance suite. A method
-// that changes shape changes its entry here and regenerates the
-// schema in the same change.
+// table does not name has no schema, and a shape the table names that
+// the recorded traffic does not speak fails the test that validates
+// the traffic against the schema. A method that changes shape changes
+// its entry here and regenerates the schema in the same change.
 
 // MethodShape is what one method exchanges.
 type MethodShape struct {

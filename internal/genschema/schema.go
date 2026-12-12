@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,9 @@ func Generate() ([]byte, error) {
 type generator struct {
 	defs map[string]any
 	root map[string]any
+	// eventRefs are the refs the event schemas are offered by. The
+	// Event definition and the event notification's params share them.
+	eventRefs []any
 }
 
 // generate walks the method table and the event registry into the root
@@ -63,6 +67,7 @@ func (g *generator) generate() error {
 	if err != nil {
 		return err
 	}
+	g.eventRefs = eventRefs
 	g.defs["events"] = events
 
 	for _, name := range sortedMethodNames() {
@@ -179,6 +184,64 @@ func (g *generator) eventSchemas() (map[string]any, []any, error) {
 	return events, refs, nil
 }
 
+// registerStruct walks a struct type into a definition the name holds,
+// and returns nothing: the caller reads the definition it registered.
+func (g *generator) registerStruct(name string, t reflect.Type) error {
+	fields, required, err := g.structFields(t)
+	if err != nil {
+		return err
+	}
+	g.defs[name] = object(fields, required)
+	return nil
+}
+
+// liveStateDefs registers the live state's three forms: the full state
+// the struct walks into, and the summary and minimal forms Fit fits the
+// state into, named for the unexported types that encode them. The
+// state's definition is the one of the three the wire carries.
+func (g *generator) liveStateDefs() error {
+	if _, ok := g.defs["LiveState"]; ok {
+		return nil
+	}
+	if err := g.registerStruct("LiveStateFull", reflect.TypeOf(protocol.LiveState{})); err != nil {
+		return err
+	}
+	g.defs["LiveStateSummaryModel"] = object(map[string]any{
+		"chat":           map[string]any{"type": "string"},
+		"reasoning":      map[string]any{"type": "string"},
+		"reasoning_mode": map[string]any{"type": "string"},
+		"context_limit":  map[string]any{"type": "integer"},
+		"input_limit":    map[string]any{"type": "integer"},
+		"max_output":     map[string]any{"type": "integer"},
+	}, []string{"chat", "context_limit"})
+	g.defs["LiveStateSummary"] = object(map[string]any{
+		"session":   map[string]any{"$ref": "#/$defs/LiveSession"},
+		"admission": map[string]any{"type": "string"},
+		"run":       map[string]any{"$ref": "#/$defs/LiveRun", "type": []string{"object", "null"}},
+		"model":     map[string]any{"$ref": "#/$defs/LiveStateSummaryModel"},
+		"context":   map[string]any{"$ref": "#/$defs/LiveContext"},
+		"rev":       map[string]any{"type": "integer"},
+		"counts":    map[string]any{"type": []string{"object", "null"}, "additionalProperties": map[string]any{"type": "integer"}},
+		"truncated": map[string]any{"type": "boolean"},
+	}, []string{"admission", "context", "model", "rev", "session", "truncated"})
+	g.defs["LiveStateMinimalSession"] = object(map[string]any{
+		"id": map[string]any{"type": "string"},
+	}, []string{"id"})
+	g.defs["LiveStateMinimal"] = object(map[string]any{
+		"session":   map[string]any{"$ref": "#/$defs/LiveStateMinimalSession"},
+		"admission": map[string]any{"type": "string"},
+		"run":       map[string]any{"$ref": "#/$defs/LiveRun", "type": []string{"object", "null"}},
+		"rev":       map[string]any{"type": "integer"},
+		"truncated": map[string]any{"type": "boolean"},
+	}, []string{"admission", "rev", "session", "truncated"})
+	g.defs["LiveState"] = map[string]any{"oneOf": []any{
+		map[string]any{"$ref": "#/$defs/LiveStateFull"},
+		map[string]any{"$ref": "#/$defs/LiveStateSummary"},
+		map[string]any{"$ref": "#/$defs/LiveStateMinimal"},
+	}}
+	return nil
+}
+
 // eventSchema returns the flat schema of one event: the envelope
 // fields, the type as the discriminator, and the payload struct's
 // fields beside them.
@@ -195,6 +258,9 @@ func (g *generator) eventSchema(name string, payload any) (map[string]any, error
 		return nil, err
 	}
 	for field, schema := range fields {
+		if _, clash := props[field]; clash {
+			return nil, fmt.Errorf("genschema: the %s event's payload names the envelope field %q", name, field)
+		}
 		props[field] = schema
 	}
 	required = append(required, fieldRequired...)
@@ -209,6 +275,15 @@ func (g *generator) schema(t reflect.Type) (any, error) {
 	case t == reflect.TypeOf(json.RawMessage(nil)):
 		// A raw JSON value: any JSON is allowed.
 		return map[string]any{}, nil
+	case t == reflect.TypeOf(protocol.Event{}):
+		// The event's wire form is the flat shape: the envelope fields
+		// and the payload's own beside them, one schema per type. The
+		// struct itself never walks, so the definition holds every
+		// event the registry names.
+		if _, ok := g.defs["Event"]; !ok {
+			g.defs["Event"] = map[string]any{"oneOf": g.eventRefs}
+		}
+		return map[string]any{"$ref": "#/$defs/Event"}, nil
 	case t == reflect.TypeOf(time.Time{}):
 		return map[string]any{"type": "string", "format": "date-time"}, nil
 	case t == reflect.TypeOf(protocol.Color{}):
@@ -227,12 +302,19 @@ func (g *generator) schema(t reflect.Type) (any, error) {
 		if t.Name() == "" {
 			return nil, fmt.Errorf("genschema: %s holds an anonymous struct", t)
 		}
-		if _, ok := g.defs[t.Name()]; !ok {
-			fields, required, err := g.structFields(t)
-			if err != nil {
+		if t == reflect.TypeOf(protocol.LiveState{}) {
+			// The state encodes in three forms: the full state, and
+			// the two fitted forms Fit measures. The definition is the
+			// one of them the state on the wire carries.
+			if err := g.liveStateDefs(); err != nil {
 				return nil, err
 			}
-			g.defs[t.Name()] = object(fields, required)
+			return map[string]any{"$ref": "#/$defs/LiveState"}, nil
+		}
+		if _, ok := g.defs[t.Name()]; !ok {
+			if err := g.registerStruct(t.Name(), t); err != nil {
+				return nil, err
+			}
 		}
 		return map[string]any{"$ref": "#/$defs/" + t.Name()}, nil
 	case reflect.Map:
@@ -299,6 +381,12 @@ func (g *generator) structFields(t reflect.Type) (map[string]any, []string, erro
 		if err != nil {
 			return nil, nil, err
 		}
+		// A nil pointer, slice or map encodes as JSON null whenever
+		// the key is present, so the schema takes the null beside the
+		// shape.
+		if isAbsentWhenZero(field.Type) {
+			fieldSchema = nullable(fieldSchema)
+		}
 		props[name] = fieldSchema
 		if !optional && !isAbsentWhenZero(field.Type) {
 			required = append(required, name)
@@ -306,6 +394,33 @@ func (g *generator) structFields(t reflect.Type) (map[string]any, []string, erro
 	}
 	sort.Strings(required)
 	return props, required, nil
+}
+
+// nullable widens a schema to also accept null, for a value whose Go
+// zero value encodes as null.
+func nullable(schema any) any {
+	object, ok := schema.(map[string]any)
+	if !ok {
+		return schema
+	}
+	if ref, ok := object["$ref"]; ok {
+		// A reference stands for a struct, so the null beside it is an
+		// object's.
+		return map[string]any{"$ref": ref, "type": []string{"object", "null"}}
+	}
+	switch value := object["type"].(type) {
+	case string:
+		out := make(map[string]any, len(object)+1)
+		for key, item := range object {
+			out[key] = item
+		}
+		out["type"] = []string{value, "null"}
+		return out
+	case []string:
+		// Already nullable.
+		return schema
+	}
+	return schema
 }
 
 // isAbsentWhenZero reports whether a value of the type encodes as
@@ -354,7 +469,7 @@ func sortedEventNames() []string {
 	return names
 }
 
-// itoa renders a small integer, so the title needs no import.
+// itoa renders a small integer for the title.
 func itoa(n int) string {
-	return strings.TrimSpace(fmt.Sprint(n))
+	return strconv.Itoa(n)
 }

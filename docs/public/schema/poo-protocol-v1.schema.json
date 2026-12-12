@@ -13,7 +13,11 @@
           "type": "string"
         },
         "repeat_count": {
-          "$ref": "#/$defs/RepeatCount"
+          "$ref": "#/$defs/RepeatCount",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "run_id": {
           "type": "string"
@@ -77,7 +81,10 @@
         },
         "deadline": {
           "format": "date-time",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "kind": {
           "type": "string"
@@ -180,10 +187,17 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "view": {
-          "$ref": "#/$defs/ViewServerCapability"
+          "$ref": "#/$defs/ViewServerCapability",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -224,7 +238,11 @@
           "type": "boolean"
         },
         "view": {
-          "$ref": "#/$defs/ViewCapability"
+          "$ref": "#/$defs/ViewCapability",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -266,7 +284,11 @@
       "additionalProperties": false,
       "properties": {
         "fork": {
-          "$ref": "#/$defs/CompactionFork"
+          "$ref": "#/$defs/CompactionFork",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -275,10 +297,18 @@
       "additionalProperties": false,
       "properties": {
         "models": {
-          "$ref": "#/$defs/ModelRoles"
+          "$ref": "#/$defs/ModelRoles",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "prompt_overrides": {
-          "$ref": "#/$defs/PromptOverrides"
+          "$ref": "#/$defs/PromptOverrides",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "reasoning": {
           "type": "string"
@@ -314,13 +344,21 @@
           "type": "string"
         },
         "models": {
-          "$ref": "#/$defs/ModelRoles"
+          "$ref": "#/$defs/ModelRoles",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "profile": {
           "type": "string"
         },
         "prompt_overrides": {
-          "$ref": "#/$defs/PromptOverrides"
+          "$ref": "#/$defs/PromptOverrides",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "session_dir": {
           "type": "string"
@@ -358,7 +396,10 @@
         },
         "table": {
           "additionalProperties": {},
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -392,7 +433,11 @@
           "type": "integer"
         },
         "data": {
-          "$ref": "#/$defs/ErrorData"
+          "$ref": "#/$defs/ErrorData",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "message": {
           "type": "string"
@@ -420,27 +465,86 @@
       "type": "object"
     },
     "Event": {
-      "additionalProperties": false,
-      "properties": {
-        "at": {
-          "type": "string"
+      "oneOf": [
+        {
+          "$ref": "#/$defs/events/compaction.ended"
         },
-        "seq": {
-          "type": "integer"
+        {
+          "$ref": "#/$defs/events/compaction.started"
         },
-        "session_id": {
-          "type": "string"
+        {
+          "$ref": "#/$defs/events/decision"
         },
-        "type": {
-          "type": "string"
+        {
+          "$ref": "#/$defs/events/feed.ended"
+        },
+        {
+          "$ref": "#/$defs/events/feed.started"
+        },
+        {
+          "$ref": "#/$defs/events/input.delivered"
+        },
+        {
+          "$ref": "#/$defs/events/input.dropped"
+        },
+        {
+          "$ref": "#/$defs/events/input.held"
+        },
+        {
+          "$ref": "#/$defs/events/input.queued"
+        },
+        {
+          "$ref": "#/$defs/events/job.ended"
+        },
+        {
+          "$ref": "#/$defs/events/job.started"
+        },
+        {
+          "$ref": "#/$defs/events/message.delta"
+        },
+        {
+          "$ref": "#/$defs/events/model.output_limit"
+        },
+        {
+          "$ref": "#/$defs/events/permission.answered"
+        },
+        {
+          "$ref": "#/$defs/events/permission.asked"
+        },
+        {
+          "$ref": "#/$defs/events/provider.retry"
+        },
+        {
+          "$ref": "#/$defs/events/run.settled"
+        },
+        {
+          "$ref": "#/$defs/events/run.settling"
+        },
+        {
+          "$ref": "#/$defs/events/run.started"
+        },
+        {
+          "$ref": "#/$defs/events/session.models_changed"
+        },
+        {
+          "$ref": "#/$defs/events/tool.call"
+        },
+        {
+          "$ref": "#/$defs/events/tool.result"
+        },
+        {
+          "$ref": "#/$defs/events/turn.ended"
+        },
+        {
+          "$ref": "#/$defs/events/turn.interrupted"
+        },
+        {
+          "$ref": "#/$defs/events/turn.started"
+        },
+        {
+          "$ref": "#/$defs/events/usage"
         }
-      },
-      "required": [
-        "seq",
-        "session_id",
-        "type"
-      ],
-      "type": "object"
+      ]
     },
     "FocusParams": {
       "additionalProperties": false,
@@ -464,13 +568,20 @@
       "additionalProperties": false,
       "properties": {
         "focus": {
-          "$ref": "#/$defs/LiveFocus"
+          "$ref": "#/$defs/LiveFocus",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "roots": {
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -494,7 +605,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -525,19 +639,28 @@
       "properties": {
         "conditions": {
           "additionalProperties": {},
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "derived": {
           "additionalProperties": {
             "$ref": "#/$defs/DerivedCondition"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "fields": {
           "items": {
             "$ref": "#/$defs/FormField"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "form": {
           "type": "string"
@@ -545,7 +668,10 @@
         "schema": {},
         "values": {
           "additionalProperties": {},
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -564,7 +690,10 @@
         },
         "values": {
           "additionalProperties": {},
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -589,7 +718,11 @@
       "additionalProperties": false,
       "properties": {
         "awaiting": {
-          "$ref": "#/$defs/AwaitingStatus"
+          "$ref": "#/$defs/AwaitingStatus",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "broken": {
           "type": "boolean"
@@ -598,10 +731,17 @@
           "items": {
             "$ref": "#/$defs/JobInfo"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "pending_run": {
-          "$ref": "#/$defs/PendingRunInfo"
+          "$ref": "#/$defs/PendingRunInfo",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "prompt": {
           "$ref": "#/$defs/PromptStateInfo"
@@ -712,7 +852,10 @@
           "items": {
             "$ref": "#/$defs/HistoryItem"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -730,7 +873,10 @@
           "items": {
             "type": "integer"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -757,7 +903,10 @@
           "items": {
             "$ref": "#/$defs/ProfileInfo"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "protocol_version": {
           "type": "integer"
@@ -781,7 +930,11 @@
           "type": "string"
         },
         "wait": {
-          "$ref": "#/$defs/InspectWait"
+          "$ref": "#/$defs/InspectWait",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -796,7 +949,10 @@
           "items": {
             "$ref": "#/$defs/Event"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "has_more": {
           "type": "boolean"
@@ -805,7 +961,11 @@
           "type": "integer"
         },
         "settled": {
-          "$ref": "#/$defs/Settled"
+          "$ref": "#/$defs/Settled",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "state": {
           "type": "string"
@@ -896,30 +1056,6 @@
       ],
       "type": "object"
     },
-    "JobRef": {
-      "additionalProperties": false,
-      "properties": {
-        "handle": {
-          "type": "string"
-        },
-        "job": {
-          "type": "string"
-        },
-        "outcome": {
-          "type": "string"
-        },
-        "tool": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "handle",
-        "job",
-        "outcome",
-        "tool"
-      ],
-      "type": "object"
-    },
     "KeyBinding": {
       "additionalProperties": false,
       "properties": {
@@ -927,7 +1063,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "key": {
           "type": "string"
@@ -952,7 +1091,10 @@
           "items": {
             "$ref": "#/$defs/Segment"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "style": {
           "type": "string"
@@ -1040,7 +1182,10 @@
           "type": "boolean"
         },
         "input_tokens": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "limit": {
           "type": "integer"
@@ -1073,7 +1218,10 @@
           "additionalProperties": {
             "type": "string"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "status": {
           "type": "string"
@@ -1082,7 +1230,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "value": {},
         "value_at": {
@@ -1150,10 +1301,16 @@
       "additionalProperties": false,
       "properties": {
         "cache_read": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "input": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -1180,7 +1337,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "reasoning_mode": {
           "type": "string"
@@ -1253,6 +1413,39 @@
       "type": "object"
     },
     "LiveState": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/LiveStateFull"
+        },
+        {
+          "$ref": "#/$defs/LiveStateSummary"
+        },
+        {
+          "$ref": "#/$defs/LiveStateMinimal"
+        }
+      ]
+    },
+    "LiveStateChangedParams": {
+      "additionalProperties": false,
+      "properties": {
+        "opening": {
+          "type": "integer"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "opening",
+        "rev",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "LiveStateFull": {
       "additionalProperties": false,
       "properties": {
         "admission": {
@@ -1262,22 +1455,35 @@
           "items": {
             "$ref": "#/$defs/LiveAside"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "asks": {
           "additionalProperties": {
             "$ref": "#/$defs/LiveAsk"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "calls": {
           "additionalProperties": {
             "$ref": "#/$defs/LiveCall"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "compaction": {
-          "$ref": "#/$defs/LiveCompaction"
+          "$ref": "#/$defs/LiveCompaction",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "context": {
           "$ref": "#/$defs/LiveContext"
@@ -1286,34 +1492,54 @@
           "additionalProperties": {
             "type": "integer"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "feeds": {
           "additionalProperties": {
             "$ref": "#/$defs/LiveFeed"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "feeds_truncated": {
           "type": "integer"
         },
         "focus": {
-          "$ref": "#/$defs/LiveFocus"
+          "$ref": "#/$defs/LiveFocus",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "interrupted_runs": {
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "jobs": {
           "additionalProperties": {
             "$ref": "#/$defs/LiveJob"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "last_request": {
-          "$ref": "#/$defs/LiveLastRequest"
+          "$ref": "#/$defs/LiveLastRequest",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "model": {
           "$ref": "#/$defs/LiveModel"
@@ -1322,7 +1548,10 @@
           "additionalProperties": {
             "$ref": "#/$defs/LiveResult"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "results_truncated": {
           "type": "integer"
@@ -1331,7 +1560,11 @@
           "type": "integer"
         },
         "run": {
-          "$ref": "#/$defs/LiveRun"
+          "$ref": "#/$defs/LiveRun",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "session": {
           "$ref": "#/$defs/LiveSession"
@@ -1353,23 +1586,46 @@
       ],
       "type": "object"
     },
-    "LiveStateChangedParams": {
+    "LiveStateMinimal": {
       "additionalProperties": false,
       "properties": {
-        "opening": {
-          "type": "integer"
+        "admission": {
+          "type": "string"
         },
         "rev": {
           "type": "integer"
         },
-        "session_id": {
+        "run": {
+          "$ref": "#/$defs/LiveRun",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/LiveStateMinimalSession"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "admission",
+        "rev",
+        "session",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "LiveStateMinimalSession": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
           "type": "string"
         }
       },
       "required": [
-        "opening",
-        "rev",
-        "session_id"
+        "id"
       ],
       "type": "object"
     },
@@ -1398,6 +1654,82 @@
       "required": [
         "opening",
         "state"
+      ],
+      "type": "object"
+    },
+    "LiveStateSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "admission": {
+          "type": "string"
+        },
+        "context": {
+          "$ref": "#/$defs/LiveContext"
+        },
+        "counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "model": {
+          "$ref": "#/$defs/LiveStateSummaryModel"
+        },
+        "rev": {
+          "type": "integer"
+        },
+        "run": {
+          "$ref": "#/$defs/LiveRun",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "session": {
+          "$ref": "#/$defs/LiveSession"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "admission",
+        "context",
+        "model",
+        "rev",
+        "session",
+        "truncated"
+      ],
+      "type": "object"
+    },
+    "LiveStateSummaryModel": {
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "string"
+        },
+        "context_limit": {
+          "type": "integer"
+        },
+        "input_limit": {
+          "type": "integer"
+        },
+        "max_output": {
+          "type": "integer"
+        },
+        "reasoning": {
+          "type": "string"
+        },
+        "reasoning_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chat",
+        "context_limit"
       ],
       "type": "object"
     },
@@ -1440,7 +1772,11 @@
       "additionalProperties": false,
       "properties": {
         "delivered": {
-          "$ref": "#/$defs/Delivered"
+          "$ref": "#/$defs/Delivered",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "mode": {
           "type": "string"
@@ -1486,7 +1822,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "max_output": {
           "type": "integer"
@@ -1501,13 +1840,19 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "reasoning_levels": {
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "reasoning_mode": {
           "type": "string"
@@ -1553,7 +1898,10 @@
           "items": {
             "$ref": "#/$defs/ModelInfo"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -1622,7 +1970,10 @@
           "items": {
             "$ref": "#/$defs/ToolInfo"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "unmatched": {
           "type": "string"
@@ -1646,7 +1997,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "replace": {
           "type": "string"
@@ -1655,7 +2009,10 @@
           "additionalProperties": {
             "type": "string"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -1664,7 +2021,11 @@
       "additionalProperties": false,
       "properties": {
         "delivered": {
-          "$ref": "#/$defs/Delivered"
+          "$ref": "#/$defs/Delivered",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "session_id": {
           "type": "string"
@@ -1704,7 +2065,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "text": {
           "type": "string"
@@ -1852,7 +2216,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "mode": {
           "type": "string"
@@ -1864,7 +2231,11 @@
           "type": "integer"
         },
         "pending_run": {
-          "$ref": "#/$defs/PendingRunInfo"
+          "$ref": "#/$defs/PendingRunInfo",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "recovered_tail": {
           "type": "boolean"
@@ -1879,19 +2250,28 @@
           "items": {
             "$ref": "#/$defs/SkillInfo"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "tools": {
           "items": {
             "$ref": "#/$defs/ToolInfo"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "warnings": {
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1916,16 +2296,26 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "losing": {
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "provider": {
-          "$ref": "#/$defs/ProviderDetail"
+          "$ref": "#/$defs/ProviderDetail",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "result": {},
         "source": {
@@ -1938,10 +2328,17 @@
           "items": {
             "$ref": "#/$defs/UndeliveredInput"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "usage": {
-          "$ref": "#/$defs/SettleUsage"
+          "$ref": "#/$defs/SettleUsage",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [
@@ -2011,7 +2408,10 @@
           "items": {
             "$ref": "#/$defs/Line"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2023,7 +2423,10 @@
           "additionalProperties": {
             "$ref": "#/$defs/ThemeToken"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "type": "object"
@@ -2032,7 +2435,10 @@
       "additionalProperties": false,
       "properties": {
         "index": {
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "rgb": {
           "type": "string"
@@ -2083,7 +2489,10 @@
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "version": {
           "type": "integer"
@@ -2194,31 +2603,46 @@
           "additionalProperties": {
             "$ref": "#/$defs/Availability"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "diagnostics": {
           "items": {
             "$ref": "#/$defs/Diagnostic"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "intents": {
           "additionalProperties": {
             "$ref": "#/$defs/IntentInfo"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "keymap": {
           "items": {
             "$ref": "#/$defs/KeyBinding"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "palette": {
           "items": {
             "$ref": "#/$defs/PaletteEntry"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "rev": {
           "type": "integer"
@@ -2227,7 +2651,10 @@
           "additionalProperties": {
             "$ref": "#/$defs/Slot"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "state": {},
         "theme": {
@@ -2251,13 +2678,19 @@
           "additionalProperties": {
             "$ref": "#/$defs/Availability"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "diagnostics": {
           "items": {
             "$ref": "#/$defs/Diagnostic"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "full": {
           "type": "boolean"
@@ -2266,25 +2699,37 @@
           "additionalProperties": {
             "$ref": "#/$defs/IntentInfo"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "keymap": {
           "items": {
             "$ref": "#/$defs/KeyBinding"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "palette": {
           "items": {
             "$ref": "#/$defs/PaletteEntry"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "removed_slots": {
           "items": {
             "type": "string"
           },
-          "type": "array"
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "rev": {
           "type": "integer"
@@ -2296,11 +2741,18 @@
           "additionalProperties": {
             "$ref": "#/$defs/Slot"
           },
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "state": {},
         "theme": {
-          "$ref": "#/$defs/Theme"
+          "$ref": "#/$defs/Theme",
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "view": {
           "type": "integer"
@@ -2311,6 +2763,30 @@
         "rev",
         "session_id",
         "view"
+      ],
+      "type": "object"
+    },
+    "WokenJob": {
+      "additionalProperties": false,
+      "properties": {
+        "handle": {
+          "type": "string"
+        },
+        "job": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "handle",
+        "job",
+        "outcome",
+        "tool"
       ],
       "type": "object"
     },
@@ -2334,7 +2810,11 @@
             "type": "string"
           },
           "side": {
-            "$ref": "#/$defs/CompactionSide"
+            "$ref": "#/$defs/CompactionSide",
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "strategy": {
             "type": "string"
@@ -2599,7 +3079,10 @@
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "reason": {
             "type": "string"
@@ -2904,7 +3387,11 @@
             "type": "string"
           },
           "repeat_count": {
-            "$ref": "#/$defs/RepeatCount"
+            "$ref": "#/$defs/RepeatCount",
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "run_id": {
             "type": "string"
@@ -3061,13 +3548,19 @@
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "jobs": {
             "items": {
-              "$ref": "#/$defs/JobRef"
+              "$ref": "#/$defs/WokenJob"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "prompt_hash": {
             "type": "string"
@@ -3123,7 +3616,10 @@
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3273,7 +3769,10 @@
             "items": {
               "type": "string"
             },
-            "type": "array"
+            "type": [
+              "array",
+              "null"
+            ]
           },
           "run_id": {
             "type": "string"
@@ -3338,7 +3837,10 @@
             "type": "string"
           },
           "cache_read_tokens": {
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "input_tokens": {
             "type": "integer"

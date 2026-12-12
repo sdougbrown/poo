@@ -184,6 +184,15 @@ func decodeEvent(raw json.RawMessage) (event, error) {
 		if err := json.Unmarshal(encoded, typed.Interface()); err != nil {
 			return event{}, fmt.Errorf("the %s event's payload is not what the contract says: %v", out.Type, err)
 		}
+		// The payload holds nothing the struct does not own: a field
+		// the core emits that the contract does not name is drift, and
+		// a schema generated from the structs would never carry it.
+		owned := knownFields(typed.Interface())
+		for key := range out.Payload {
+			if !owned[key] {
+				return event{}, fmt.Errorf("the %s event carries the field %q, which the contract does not own", out.Type, key)
+			}
+		}
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -61,8 +62,14 @@ func startFixtureRecording(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opening the fixture file %s: %v", path, err)
 	}
-	t.Cleanup(func() { _ = file.Close() })
 	var mu sync.Mutex
+	var closed atomic.Bool
+	t.Cleanup(func() {
+		mu.Lock()
+		defer mu.Unlock()
+		closed.Store(true)
+		_ = file.Close()
+	})
 	watchFixture(func(line []byte) {
 		trimmed := bytes.TrimSpace(line)
 		if !json.Valid(trimmed) {
@@ -70,6 +77,11 @@ func startFixtureRecording(t *testing.T) {
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		if closed.Load() {
+			// The run ended while a reader goroutine was still
+			// delivering: the file is closed, and the line is dropped.
+			return
+		}
 		if _, err := file.Write(append(trimmed, '\n')); err != nil {
 			t.Errorf("writing the fixture file: %v", err)
 		}

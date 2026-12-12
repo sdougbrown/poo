@@ -213,7 +213,7 @@ The extension cannot shadow a method the protocol serves or sends. `wire.Serve` 
 
 ## Published JSON Schema and fixtures
 
-The wire contract has a machine-readable counterpart: a [JSON Schema](/schema/poo-protocol-v1.schema.json) generated from the Go types in `wire/protocol` and checked in at `docs/public/schema/poo-protocol-v1.schema.json`.
+The wire contract has a machine-readable counterpart: a [JSON Schema](/schema/poo-protocol-v1.schema.json) generated from the Go types in `wire/protocol` and checked in at `docs/public/schema/poo-protocol-v1.schema.json`. The schema discriminates a line of the wire on its envelope: the method name separates one request from another, the `id`'s presence separates requests and asks from notifications, and a message with neither a method nor an id is a response.
 
 - Every method's params and result schema comes from the method table (`protocol.Methods`), one schema per event type comes from the payload registry (`protocol.EventPayloads`), and the root schema discriminates the four message kinds on their envelope: client requests, the server's permission ask, the server's notifications (events discriminated on `type`, `session/live_state_changed`, `view/update`), and responses.
 - The generator lives at `cmd/poo-schema` (`go run ./cmd/poo-schema`). A protocol type that changes without the schema being regenerated fails `internal/genschema`'s drift test, which runs in CI.

@@ -24,13 +24,13 @@ type RunStarted struct {
 	// Trigger is what started the run: "prompt", "job" or "feed".
 	Trigger string `json:"trigger"`
 	// Jobs are the job results the run was woken with.
-	Jobs []JobRef `json:"jobs,omitempty"`
+	Jobs []WokenJob `json:"jobs,omitempty"`
 	// Feeds are the feed instances the run was woken with.
 	Feeds []string `json:"feeds,omitempty"`
 }
 
-// JobRef is one job result a run was woken with.
-type JobRef struct {
+// WokenJob is one job result a run was woken with.
+type WokenJob struct {
 	// Job identifies the job.
 	Job string `json:"job"`
 	// Handle is the call's handle.
@@ -123,7 +123,8 @@ type InputDropped struct {
 
 // InputHeld is the payload of the input.held event.
 type InputHeld struct {
-	// Jobs are the job ids the held results came from.
+	// Jobs are the job ids — or, for a held feed's input, the feed
+	// origins — the held results came from.
 	Jobs []string `json:"jobs"`
 	// Reason is why the results are held.
 	Reason string `json:"reason"`
@@ -296,8 +297,8 @@ type PermissionAnswered struct {
 	Message string `json:"message,omitempty"`
 }
 
-// DecisionEvent is the payload of the decision event.
-type DecisionEvent struct {
+// Decision is the payload of the decision event.
+type Decision struct {
 	// Origin is what asked for the decision.
 	Origin string `json:"origin"`
 	// Outcome is how the decision call ended.
@@ -424,7 +425,7 @@ var EventPayloads = map[string]any{
 	"tool.result":            ToolResult{},
 	"permission.asked":       PermissionAsked{},
 	"permission.answered":    PermissionAnswered{},
-	"decision":               DecisionEvent{},
+	"decision":               Decision{},
 	"usage":                  UsageEvent{},
 	"compaction.started":     CompactionStarted{},
 	"compaction.ended":       CompactionEnded{},
