@@ -195,46 +195,74 @@ func (s *session) signal() {
 	close(changed)
 }
 
-// attachAndReplay registers the connection's attachment and sends the
-// buffer's retained events after the cursor, under the session's lock.
-//
-// The lock is what makes the two agree with the fan-out: an event the
-// replay sends was announced to a server set the record captured before
-// this connection joined, and an event recorded while the replay holds
-// the lock waits behind it, then reaches this connection through the
-// live fan-out. The sends are queue pushes that fail rather than wait,
-// so the lock is held for microstatements, not for a slow client.
-func (s *session) attachAndReplay(srv *server, after int64) (int, *protocol.Error) {
+// The replay and registration share recordEvent's lock. A new attachment
+// sees each event either in the replay or live behind the answer.
+func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64) *protocol.Error {
+	load := req.Method == protocol.MethodSessionLoad
+	var info protocol.SessionInfo
+	if load || srv.viewEnabled() {
+		info = srv.sessionInfoOf(s)
+	}
+	attached := protocol.AttachResult{SessionID: s.id, Opening: s.opening}
+	var result any = &attached
+	if load {
+		result = info
+	} else if srv.liveStateEnabled() {
+		attached.HistoryBeforeSeq = s.info.HistoryBeforeSeq
+	}
+	// Ask the extension for its fields outside the session lock. The
+	// replay count is filled in when the snapshot is known.
+	if len(req.ID) != 0 {
+		result = srv.extendResult(req.Method, result)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing || s.closed || s.hub.isClosed() {
-		return 0, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed,
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed,
 			"the session %q is closing", s.id)
 	}
-	// A refused attach leaves the connection as it was: an attachment
-	// the connection did not hold is rolled back, so a client the reset
-	// told no is not left streaming a session it never joined.
-	fresh := srv.attachmentOf(s) == nil
-	if srv.attach(s) == nil {
-		return 0, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed, "the connection has ended")
+	if load {
+		after = s.buffer.oldest()
 	}
-	if s.buffer == nil {
-		return 0, nil
-	}
-	events, _, reset := s.buffer.after(after)
+	events, tail, reset := s.buffer.after(after)
 	if reset {
-		if fresh {
-			srv.removeSession(s)
-		}
-		return 0, resetError(s.id, s.buffer.oldest())
+		return resetError(s.id, s.buffer.oldest())
 	}
+	lines := make([][]byte, 0, len(events)+1)
 	for _, evt := range events {
-		if err := srv.sendNotification(protocol.MethodEvent, evt); err != nil {
-			return 0, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
-				"the replay could not be sent: %v", err)
+		line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+		if err != nil {
+			return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+				"the replay could not be encoded: %v", err)
 		}
+		lines = append(lines, line)
 	}
-	return len(events), nil
+	if len(req.ID) != 0 {
+		attached.Replayed = len(events)
+		line, rerr := encodeResultLine(req.ID, result)
+		if rerr != nil {
+			return rerr
+		}
+		lines = append(lines, line)
+	}
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	if srv.detaching {
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed, "the connection has ended")
+	}
+	if err := srv.out.push(lines...); err == errOutputOverflow {
+		return protocol.Errorf(protocol.CodeServerError, protocol.DataAttachReset,
+			"the replay through sequence %d does not fit; page session/history and pull session/live_state", tail)
+	} else if err != nil {
+		return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the replay could not be sent: %v", err)
+	}
+	// A request sent on receipt of the answer cannot dispatch until this
+	// connection releases its lock with the attachment and view in place.
+	srv.attachLocked(s)
+	if srv.view {
+		srv.host.SessionOpened(s.id, s.sess, info)
+	}
+	return nil
 }
 
 // eventsAfter returns the events after a sequence number, and the
@@ -584,8 +612,7 @@ func (s *server) register(entry *session) bool {
 	// The connection that registered the session holds an attachment
 	// like any other: the session's pump and view line belong to the
 	// attachment, and a hub connection that drops ends only its own.
-	s.attachments[entry.id] = newAttachment(entry)
-	s.sessions[entry.id] = entry
+	s.attachLocked(entry)
 	return true
 }
 
@@ -617,21 +644,11 @@ func (s *server) removeSession(entry *session) {
 	}
 }
 
-// attach records the connection's attachment to a hub session,
-// idempotently, and returns it.
-func (s *server) attach(entry *session) *attachment {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.detaching {
-		return nil
+func (s *server) attachLocked(entry *session) {
+	if s.sessions[entry.id] != entry {
+		s.attachments[entry.id] = newAttachment(entry)
+		s.sessions[entry.id] = entry
 	}
-	att, ok := s.attachments[entry.id]
-	if !ok {
-		att = newAttachment(entry)
-		s.attachments[entry.id] = att
-	}
-	s.sessions[entry.id] = entry
-	return att
 }
 
 // attachmentOf returns the connection's attachment to a session, and

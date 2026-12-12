@@ -33,7 +33,7 @@ func TestLoadCannotReattachAnOpeningClosedAfterLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := protocol.Request{Method: protocol.MethodSessionLoad, ID: json.RawMessage(`1`)}
-	if _, err := other.loadAttach(req, entry, protocol.LoadParams{SessionID: entry.id}); err == nil || err.Data.Code != protocol.DataSessionClosed {
+	if _, err := other.joinSession(req, entry, 0); err == nil || err.Data.Code != protocol.DataSessionClosed {
 		t.Fatalf("load of the retired opening: %v", err)
 	}
 	if _, err := other.lookup(entry.id); err == nil || err.Data.Code != protocol.DataSessionNotFound {

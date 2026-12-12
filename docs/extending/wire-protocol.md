@@ -83,13 +83,16 @@ an attach reuses it, so the hints and snapshots a client holds from an
 earlier attachment stay current, and a live_state client keeps its
 revision tracking.
 
-The hub holds a bounded replay buffer per session — the output queue's
-message and byte budgets. A cursor below the buffer's floor is answered
-`attach_reset`, and the error's message names the two methods that
-rebuild the view: page `session/history` for the records and pull
-`session/live_state` for the present. `run/inspect` answers the same
-reset for a cursor that fell out of the buffer; it never silently drops
-the events that no longer fit.
+The hub bounds each session's replay buffer by event count and bytes.
+`session/load` on a live session replays the retained tail.
+`session/attach` and `run/inspect` return `attach_reset` for a cursor
+below the buffer's floor.
+
+A replay and its response must fit together in the receiving connection's
+output queue. Otherwise `session/attach` or `session/load` returns
+`attach_reset` without sending a partial replay or adding an attachment.
+To rebuild the view, page `session/history` for the records and pull
+`session/live_state` for the present.
 
 A permission ask reaches every attachment that negotiated
 `permission_answers`, and the first answer wins. The connection whose

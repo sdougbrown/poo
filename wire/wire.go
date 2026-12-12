@@ -699,14 +699,18 @@ func (s *server) respondResult(req protocol.Request, result any) *protocol.Error
 	return rerr
 }
 
-// resultLine includes the JSON-RPC envelope and newline in the queue cost.
 func (s *server) resultLine(req protocol.Request, result any) ([]byte, *protocol.Error) {
 	if len(req.ID) == 0 {
 		return nil, nil
 	}
-	encoded, err := json.Marshal(s.extendResult(req.Method, result))
+	return encodeResultLine(req.ID, s.extendResult(req.Method, result))
+}
+
+// Include the JSON-RPC envelope and newline in the queue cost.
+func encodeResultLine(id json.RawMessage, result any) ([]byte, *protocol.Error) {
+	encoded, err := json.Marshal(result)
 	if err == nil {
-		encoded, err = json.Marshal(protocol.Response{JSONRPC: "2.0", ID: req.ID, Result: encoded})
+		encoded, err = json.Marshal(protocol.Response{JSONRPC: "2.0", ID: id, Result: encoded})
 	}
 	if err != nil {
 		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,

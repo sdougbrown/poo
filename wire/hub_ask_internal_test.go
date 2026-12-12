@@ -24,9 +24,11 @@ func startSharedAsk(t *testing.T) (*session, *server, *server, <-chan perm.Decis
 	one, two := newServer(Options{Hub: hub}), newServer(Options{Hub: hub})
 	one.clientInfo.Capabilities.PermissionAnswers = true
 	two.clientInfo.Capabilities.PermissionAnswers = true
-	entry := &session{id: "s", hub: hub, ask: newAskFanout()}
+	entry := &session{id: "s", hub: hub, ask: newAskFanout(), buffer: newReplayBuffer(replayBudget{})}
 	one.register(entry)
-	two.attach(entry)
+	if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
+		t.Fatal(err)
+	}
 	decision := make(chan perm.Decision, 1)
 	go func() {
 		client := fanoutClient{srv: one, entry: entry}
@@ -96,8 +98,9 @@ func TestDetachedAnswerCannotWinAndRejoinReceivesPendingAsk(t *testing.T) {
 			t.Fatalf("detached client decided the ask: %v", got)
 		default:
 		}
-		two.attach(entry)
-		two.bootHubSession(entry)
+		if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
+			t.Fatal(err)
+		}
 		two.out.close()
 		line, ok := two.out.pop()
 		var req protocol.Request

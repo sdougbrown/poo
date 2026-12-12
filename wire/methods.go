@@ -234,8 +234,8 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
 				"the hub has closed: the process is ending")
 		}
-		if entry, ok := s.hub.sessionByID(params.SessionID); ok && !entry.isClosed() {
-			return s.loadAttach(req, entry, params)
+		if entry, ok := s.hub.sessionByID(params.SessionID); ok {
+			return s.joinSession(req, entry, 0)
 		}
 	}
 	obs := &observer{srv: s}
@@ -289,30 +289,6 @@ func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *In
 	entry := s.newEntry(sess, info)
 	slot.store(entry)
 	return s.answerNewSession(req, entry, obs)
-}
-
-// loadAttach answers a load of a session the hub already holds.
-//
-// The client reads the load's own result — the session it named, its
-// opening and its tools — and the connection is attached from sequence
-// zero, the whole opening's replay. A client that wants only what it
-// missed calls session/attach with its cursor instead.
-func (s *server) loadAttach(req protocol.Request, entry *session, params protocol.LoadParams) (any, *protocol.Error) {
-	// The whole opening's replay, registered atomically with the
-	// attachment the way an attach is. The cursor is the buffer's floor:
-	// a cursor of zero would be a reset once the buffer has evicted its
-	// head, and the load has no reset path — the replay starts at the
-	// retained tail, and the load's answer still carries the boundary.
-	if _, rerr := entry.attachAndReplay(s, entry.buffer.oldest()); rerr != nil {
-		return nil, rerr
-	}
-	info := s.sessionInfoOf(entry)
-	s.openSessionView(entry, info)
-	if rerr := s.respondResult(req, info); rerr != nil {
-		return nil, rerr
-	}
-	s.bootHubSession(entry)
-	return responseQueued{}, nil
 }
 
 // newEntry returns the wire's entry for a session the factory built: a
@@ -601,39 +577,15 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
 			"there is no session %q", params.SessionID)
 	}
-	// The attachment registers and the replay sends under the session's
-	// lock, so the client reads the retained events exactly once: an
-	// event the replay holds was announced to a server set that did not
-	// include this connection, and an event recorded after the snapshot
-	// reaches it live, behind the replay in the queue's order. The
-	// replay is the attach's answer: it is queued as event notifications
-	// ahead of the response, so the client reads the events in order and
-	// then learns the replay is done.
-	replayed, rerr := entry.attachAndReplay(s, params.AfterSeq)
-	if rerr != nil {
+	return s.joinSession(req, entry, params.AfterSeq)
+}
+
+// Both attach and a load of a live opening replay before the response,
+// then offer pending asks and live-state hints.
+func (s *server) joinSession(req protocol.Request, entry *session, after int64) (any, *protocol.Error) {
+	if rerr := entry.attachAndReplay(s, req, after); rerr != nil {
 		return nil, rerr
 	}
-	info := protocol.AttachResult{
-		SessionID: entry.id,
-		Opening:   entry.opening,
-		Replayed:  replayed,
-	}
-	if s.liveStateEnabled() {
-		// The boundary is the opening's own: one past the records the
-		// opening recovered, the value a load reports for the same
-		// session, so a client that attaches pages history below a
-		// boundary it already trusts.
-		info.HistoryBeforeSeq = entry.info.HistoryBeforeSeq
-	}
-	if s.viewEnabled() {
-		s.openSessionView(entry, s.sessionInfoOf(entry))
-	}
-	if rerr := s.respondResult(req, info); rerr != nil {
-		return nil, rerr
-	}
-	// A client that attached while an ask was pending receives it here,
-	// after the replay and the response, the boot every joining path
-	// gives its connection.
 	s.bootHubSession(entry)
 	return responseQueued{}, nil
 }

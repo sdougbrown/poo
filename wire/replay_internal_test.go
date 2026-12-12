@@ -2,10 +2,45 @@ package wire
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+func TestReplayFitsTheJoiningConnectionOrResetsWithoutAPrefix(t *testing.T) {
+	owner := newServer(Options{Hub: NewHub()})
+	entry := openingForTest(t, owner)
+	owner.register(entry)
+	entry.record(protocol.Event{Type: "small"})
+	entry.record(protocol.Event{Type: "large", Payload: map[string]any{"text": strings.Repeat("x", 2048)}})
+	for _, tc := range []struct {
+		method string
+		bounds Bounds
+	}{
+		{protocol.MethodSessionAttach, Bounds{QueueMessages: 2}}, // two events, no room for the answer
+		{protocol.MethodSessionAttach, Bounds{QueueBytes: 1024}},
+		{protocol.MethodSessionLoad, Bounds{QueueBytes: 1024}},
+	} {
+		srv := newServer(Options{Hub: owner.hub, Bounds: tc.bounds})
+		req := protocol.Request{ID: json.RawMessage(`1`), Method: tc.method, Params: json.RawMessage(`{"session_id":"s1"}`)}
+		_, err := srv.dispatch(req)
+		if err == nil || err.Data.Code != protocol.DataAttachReset || srv.failedNow() || srv.servesAttachment(entry) {
+			t.Errorf("%s: expected a recoverable reset without attaching, got %v, failed=%t", tc.method, err, srv.failedNow())
+			continue
+		}
+		srv.respondError(req.ID, err)
+		line, _ := srv.out.pop()
+		var response protocol.Response
+		if json.Unmarshal(line, &response) != nil || response.Error == nil || response.Error.Data.Code != protocol.DataAttachReset {
+			t.Fatalf("a partial replay preceded the reset: %s", line)
+		}
+		req.Method, req.Params = protocol.MethodSessionAttach, json.RawMessage(`{"session_id":"s1","after_seq":2}`)
+		if _, err := srv.dispatch(req); err != nil || srv.failedNow() || !srv.servesAttachment(entry) {
+			t.Fatalf("retry at the tail failed: %v", err)
+		}
+	}
+}
 
 // A replay buffer's byte budget evicts on its own: the retained tail
 // fits the byte budget, the floor advances past the dropped events, and
