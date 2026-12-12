@@ -397,9 +397,10 @@ type SessionInfo struct {
 	// Opening identifies this registration of the session on the wire.
 	// Present only for clients that declared the live_state capability.
 	Opening int64 `json:"opening,omitempty"`
-	// HistoryBeforeSeq is one past the last record recovered by
-	// session/load. A live_state client pages session/history below it
-	// so no record from the new opening is paged. Present only on load
+	// HistoryBeforeSeq is one past the last record the opening recovered:
+	// session/load reads the session's records, and a fork opens its copy
+	// the same way. A live_state client pages session/history below it so
+	// no record from the new opening is paged. Present on load and fork
 	// for clients that declared the live_state capability.
 	HistoryBeforeSeq int64 `json:"history_before_seq,omitempty"`
 	// Lineage names the session this one was forked from, and absent on
