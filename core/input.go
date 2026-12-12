@@ -83,6 +83,13 @@ func (e *ErrUnsupportedAttachment) Error() string { return e.Message }
 // starts a run.
 type InputOption func(*inputRequest)
 
+// WithTargetRun restricts Send to the named run. If that run is no longer
+// active at admission, or the ID is empty, the input fails with ErrNotRunning.
+// A prompt starts a new run, so it cannot target an existing one.
+func WithTargetRun(runID string) InputOption {
+	return func(r *inputRequest) { r.targetRunID = &runID }
+}
+
 // WithDelivered says how much of a reply the user had seen.
 //
 // The reference names an assistant message in the session and the count
@@ -113,6 +120,7 @@ func WithAttachments(attachments ...Attachment) InputOption {
 
 // inputRequest is one input on its way into the session.
 type inputRequest struct {
+	targetRunID *string
 	// delivered is the delivery note, when the client sent one.
 	delivered *DeliveryNote
 	// attachments are the files the input carries beside its text.

@@ -30,6 +30,54 @@ func TestThePublishedSchemaMatchesTheTypes(t *testing.T) {
 	}
 }
 
+func TestAttachmentSourcesMatchTheWire(t *testing.T) {
+	generated, err := Generate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema any
+	if err := json.Unmarshal(generated, &schema); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		images string
+		valid  bool
+	}{
+		{`[{"data":"iVBORw0KGgo="}]`, true},
+		{`[{"blob_id":"photo"}]`, true},
+		{`[{"media_type":"image/png","data":"iVBORw0KGgo="},{"media_type":"image/png","blob_id":"photo"}]`, true},
+		{`[{"media_type":"image/png"}]`, false},
+		{`[{"data":"iVBORw0KGgo=","blob_id":"photo"}]`, false},
+		{`[{"blob_id":"photo"},{}]`, false},
+		{`[{"data":[1,2]}]`, false},
+		{`[{"data":null}]`, false},
+		{`[{"blob_id":42}]`, false},
+		{`[{"blob_id":""}]`, false},
+		{`[{"blob_id":" \t\n\u2003"}]`, false},
+		{`[{"blob_id":"\u0085"}]`, false},
+		{`[{"blob_id":"\ufeff"}]`, true},
+		{`[{"blob_id":" photo "}]`, true},
+		{`[{"blob_id":"photo","extra":true}]`, false},
+	} {
+		params := json.RawMessage(`{"session_id":"s1","text":"look","attachments":` + tc.images + `}`)
+		var value any
+		if err := json.Unmarshal(params, &value); err != nil {
+			t.Fatal(err)
+		}
+		for method, dst := range map[string]any{
+			protocol.MethodRunPrompt:  &protocol.PromptParams{},
+			protocol.MethodRunMessage: &protocol.MessageParams{},
+		} {
+			req := map[string]any{"jsonrpc": "2.0", "method": method, "id": "c1", "params": value}
+			schemaErr := Validate(schema, req)
+			wireErr := protocol.DecodeParams(params, dst)
+			if (schemaErr == nil) != tc.valid || (wireErr == nil) != tc.valid {
+				t.Errorf("%s %s: want valid=%t, schema: %v, decoder: %v", method, tc.images, tc.valid, schemaErr, wireErr)
+			}
+		}
+	}
+}
+
 // TestTheSchemaAcceptsEveryLiveStateForm fits a state into its three
 // forms and validates each against the generated schema: the state's
 // definition is the one of the three the wire carries, and a form the

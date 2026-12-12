@@ -2,18 +2,18 @@ package genschema
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
 // The validator: the check that the published schema and the recorded
 // wire traffic agree.
 //
-// It speaks the subset of JSON Schema draft 2020-12 the generator
-// emits — type, const, required, properties, additionalProperties,
-// items, oneOf, $ref, enum, minimum and maximum — and refuses the
-// keywords it does not know, so a keyword the generator starts
-// emitting without the validator following fails loudly rather than
-// passing silently.
+// It supports the subset of JSON Schema draft 2020-12 the generator
+// emits. Unknown keywords and patterns fail validation so new constraints
+// cannot silently pass unchecked.
+
+var nonBlank = regexp.MustCompile(nonBlankPattern)
 
 // Validate reports whether the value matches the schema.
 func Validate(schema any, value any) error {
@@ -33,6 +33,13 @@ func validate(schema any, root any, value any, path string) error {
 		case "$schema", "$id", "$defs", "type", "const", "required", "properties",
 			"additionalProperties", "items", "oneOf", "anyOf", "$ref", "enum",
 			"minimum", "maximum", "format", "description", "title":
+		case "pattern":
+			if node[keyword] != nonBlankPattern {
+				return fmt.Errorf("%s: the schema uses a pattern the validator does not know: %v", path, node[keyword])
+			}
+			if text, ok := value.(string); ok && !nonBlank.MatchString(text) {
+				return fmt.Errorf("%s: want a nonblank string", path)
+			}
 		default:
 			return fmt.Errorf("%s: the schema uses the keyword %q, which the validator does not know", path, keyword)
 		}

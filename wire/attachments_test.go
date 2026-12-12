@@ -27,15 +27,7 @@ var pngHead = append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 1, 2, 
 func visionFactory(t *testing.T, transport func() core.ChatTransport) *testFactory {
 	t.Helper()
 	factory := newTestFactory(t, transport)
-	// The model is the factory's, and the session's options hold it: the
-	// hook is where a test reaches the built session.
-	factory.onCreateSession = func(s *core.Session) {
-		info := s.ChatModel()
-		info.Inputs = []core.Modality{core.ModalityText, core.ModalityImage}
-		if _, err := s.SetModel(info); err != nil {
-			t.Fatalf("giving the model eyes: %v", err)
-		}
-	}
+	factory.inputs = []core.Modality{core.ModalityText, core.ModalityImage}
 	return factory
 }
 
