@@ -97,6 +97,20 @@ func Fork(ctx context.Context, dir, id string, atSeq int64, build core.BuildInfo
 	return MetadataOfRecord(&header), nil
 }
 
+// Discard deletes a session's file from a directory.
+//
+// A caller that made a session and could not open it discards it. No client
+// knows the id, so the records the copy wrote are all that goes.
+func Discard(dir, id string) error {
+	if err := ValidateID(id); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(dir, id+".jsonl")); err != nil {
+		return &Error{Code: CodeStoreError, Message: "removing " + id, Err: err}
+	}
+	return nil
+}
+
 // readForkSource reads a session's records without taking its authority.
 //
 // The lines are the record's own bytes, and the records are what they

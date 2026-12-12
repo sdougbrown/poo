@@ -796,7 +796,14 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 		}
 		return nil, nil, err
 	}
-	return f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: dir}, env)
+	sess, info, err := f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: dir}, env)
+	if err != nil {
+		// The client hears of no fork, so the session it does not know
+		// about is discarded: a later listing shows no fork that failed.
+		_ = session.Discard(dir, forked.SessionID)
+		return nil, nil, err
+	}
+	return sess, info, nil
 }
 
 // refuseEphemeral returns the failure a process in the ephemeral mode

@@ -1216,6 +1216,61 @@ func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 	}
 }
 
+// TestAFailedForkLeavesNoSession covers the fork whose copy is made and
+// cannot be opened: the client hears of no fork, so none is left behind.
+func TestAFailedForkLeavesNoSession(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	// A session of a profile this binary does not offer: the copy is the
+	// store's, and opening it is what fails.
+	store, err := session.NewStore(dir)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	model := core.ModelInfo{Name: "chat-model", ModelID: "chat-model", ContextLimit: 32768}
+	if _, err := store.Create(ctx, &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:       core.FormatVersion,
+			SessionID:    "sess-ghost",
+			Mode:         "logged",
+			WorkingDir:   dir,
+			Profile:      "ghost",
+			Roles:        core.ModelRoles{Chat: &model},
+			Model:        core.SessionModel{ModelID: "chat-model"},
+			ContextLimit: 32768,
+			ToolsMode:    "native",
+		},
+	}); err != nil {
+		t.Fatalf("writing the session: %v", err)
+	}
+	for _, rec := range []core.Record{
+		&core.RunStartedRecord{RecordMeta: core.NewRecordMeta("run.started"), RunID: "r1", ModelID: "chat-model", ToolsMode: "native"},
+		&core.RunSettledRecord{RecordMeta: core.NewRecordMeta("run.settled"), RunID: "r1", Reason: core.ReasonFinished, Turns: 1},
+	} {
+		if err := store.Append(ctx, rec); err != nil {
+			t.Fatalf("writing the session: %v", err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("closing the store: %v", err)
+	}
+
+	srv := newServer(t, servedSettings(t, search.Name, `{"chat": "chat-model"}`))
+	if _, _, err := srv.Fork(ctx, protocol.ForkParams{SessionID: "sess-ghost", SessionDir: dir}, wire.FactoryEnv{}); err == nil {
+		t.Fatal("the fork was served for a profile the binary does not offer")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("reading %s: %v", dir, err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".jsonl") && entry.Name() != "sess-ghost.jsonl" {
+			t.Errorf("the failed fork left %q behind", entry.Name())
+		}
+	}
+}
+
 // TestAServedDurableSqliteSessionIsNotForked covers the fork of a session
 // the sqlite store keeps: the fork copies the JSONL log, so the refusal is
 // the mode's, not a missing session's.
