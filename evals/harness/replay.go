@@ -342,10 +342,11 @@ func replayJobResults(log *Log) []core.JobResult {
 		switch r.Record {
 		case "input.queued":
 			records = append(records, &core.InputQueuedRecord{
-				RecordMeta: core.NewRecordMetaFrom("input.queued", core.Origin(r.Origin)),
-				InputID:    r.InputID,
-				Mode:       core.InputMode(r.Mode),
-				Text:       r.Text,
+				RecordMeta:  core.NewRecordMetaFrom("input.queued", core.Origin(r.Origin)),
+				InputID:     r.InputID,
+				Mode:        core.InputMode(r.Mode),
+				Text:        r.Text,
+				Attachments: r.Attachments,
 			})
 		case "input.delivered":
 			records = append(records, &core.InputDeliveredRecord{InputID: r.InputID})

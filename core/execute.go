@@ -1365,11 +1365,12 @@ func (s *Session) writeResult(owner *callOwner, turn int, handle, tool, callID s
 	s.rememberResult(handle, tool, outcome, result)
 
 	if err := s.write(owner.ctx, &MessageRecord{
-		RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-		RunID:      owner.id,
-		Turn:       turn,
-		Role:       msg.Role,
-		Content:    msg.Content,
+		RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+		RunID:       owner.id,
+		Turn:        turn,
+		Role:        msg.Role,
+		Content:     msg.Content,
+		Attachments: blockMetas(msg.Content),
 	}); err != nil {
 		s.noteStoreError(owner, err)
 	}
