@@ -79,7 +79,10 @@ func (r *Runtime) codexReasoning(model core.ModelInfo) string {
 	if slices.Contains(model.ReasoningLevels, "off") {
 		return ""
 	}
-	return model.ReasoningLevels[0]
+	// The persistent mode is the most time, not the least, so it is
+	// never the fallback: a model that declares it alone falls back to
+	// no reasoning field at all.
+	return core.QuietestLevel(model.ReasoningLevels)
 }
 
 // codexCredentials returns the resolver the Codex transport calls once per

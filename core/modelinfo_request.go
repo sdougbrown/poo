@@ -371,17 +371,26 @@ func (m ModelInfo) offFields() []ReasoningField {
 	if word, ok := m.offWord(); ok {
 		return []ReasoningField{{Path: path, Value: word}}
 	}
-	// The declared list is ordered by how much the model thinks, and the
-	// persistent mode is the most time, not the least. A list whose first
-	// level is persistent is asked for the first level that is not.
-	for _, level := range m.ReasoningLevels {
+	if level := QuietestLevel(m.ReasoningLevels); level != "" {
+		return []ReasoningField{{Path: path, Value: level}}
+	}
+	return []ReasoningField{{Path: path, Value: ReasoningOffWords[1]}}
+}
+
+// QuietestLevel returns the first declared level that is a level of thinking,
+// or the empty string when the list declares none.
+//
+// The declared list is ordered by how much the model thinks, and the persistent
+// mode is the most time, not the least, so it is never the quietest level.
+func QuietestLevel(levels []string) string {
+	for _, level := range levels {
 		name := strings.ToLower(strings.TrimSpace(level))
 		if name == "" || name == ReasoningLevelPersistent {
 			continue
 		}
-		return []ReasoningField{{Path: path, Value: name}}
+		return name
 	}
-	return []ReasoningField{{Path: path, Value: ReasoningOffWords[1]}}
+	return ""
 }
 
 // ReasoningFields returns the request fields that carry the reasoning
