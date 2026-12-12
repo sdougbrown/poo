@@ -35,7 +35,7 @@ func (t *transcript) replay(items []protocol.HistoryItem) {
 					t.user(item.Text)
 				}
 			case "assistant":
-				t.delta(fmt.Sprintf("history:%d", item.Seq), item.Text)
+				t.delta(item.RunID, fmt.Sprintf("history:%d", item.Seq), item.Text)
 			}
 		case "tool_call", "tool_result":
 			t.toolItem(item)

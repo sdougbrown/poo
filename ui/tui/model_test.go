@@ -60,7 +60,7 @@ func TestTheMouseScrollsOnlyWhenCaptured(t *testing.T) {
 	m.mouse = true
 	size(t, m, 80, 24)
 	for i := range 40 {
-		m.transcript.delta(fmt.Sprintf("m%d", i), strings.Repeat("a line of reply ", 4))
+		m.transcript.delta("", fmt.Sprintf("m%d", i), strings.Repeat("a line of reply ", 4))
 	}
 	m.refreshViewport()
 
@@ -177,7 +177,7 @@ func TestTheArrowsScrollPastTheDraftsEdge(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	size(t, m, 80, 24)
 	for i := range 40 {
-		m.transcript.delta(fmt.Sprintf("m%d", i), fmt.Sprintf("reply number %d", i))
+		m.transcript.delta("", fmt.Sprintf("m%d", i), fmt.Sprintf("reply number %d", i))
 	}
 	m.refreshViewport()
 	bottom := m.viewport.YOffset()

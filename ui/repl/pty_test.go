@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/chubin/vt10x"
 	"github.com/reeflective/readline"
+	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -180,7 +181,7 @@ func TestCopySkipsAnEmptyAssistantHistoryItem(t *testing.T) {
 	waitFor(t, term, ansi.SetSystemClipboard("**Last** reply"))
 }
 
-func TestCopyKeepsTheWholeReplyAcrossAnInterruptedStream(t *testing.T) {
+func TestCopyKeepsTheWholeReplyAcrossAToolCall(t *testing.T) {
 	t.Setenv("TMUX", "/tmp/tmux,123,0")
 	term := openTerminal(t)
 	r := newRenderer(term.slave)
@@ -188,13 +189,16 @@ func TestCopyKeepsTheWholeReplyAcrossAnInterruptedStream(t *testing.T) {
 	m.trackRun("first")
 	t.Cleanup(m.disarmFrame)
 	r.streamDelta("m1", "text", "**First**")
-	r.notice("an unrelated line")
+	m.event(protocol.Event{Type: "tool.call", Payload: map[string]any{
+		"run_id": "first", "handle": "call-1", "tool": "lookup", "summary": "finding details",
+	}}, "first", m.state)
 	r.streamDelta("m1", "text", " and last")
 	r.finish()
 	const osc52 = "\x1b]52;"
 	copyAndWait := func(want string, count int) {
 		t.Helper()
-		r.copyLastReply()
+		cmd, arg := commands.Resolve("/copy")
+		m.command("/copy", cmd, arg)
 		waitTimes(t, term, ansi.TmuxPassthrough(ansi.SetSystemClipboard(want)), count)
 	}
 	copyAndWait("**First** and last", 1)
@@ -207,6 +211,8 @@ func TestCopyKeepsTheWholeReplyAcrossAnInterruptedStream(t *testing.T) {
 	r.streamDelta("thinking", "thinking", "working")
 	r.finish()
 	copyAndWait("**First** and last", 2)
+	m.disarmFrame()
+	m.trackRun("third")
 	r.streamDelta("m1", "text", "**New** reply")
 	r.finish()
 	copyAndWait("**New** reply", 1)

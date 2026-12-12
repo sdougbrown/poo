@@ -15,11 +15,11 @@ import (
 func TestTheTranscriptKeepsTheConversationInOrder(t *testing.T) {
 	var transcript transcript
 	transcript.user("what is here?")
-	transcript.delta("m1", "the ")
-	transcript.delta("m1", "answer")
+	transcript.delta("", "m1", "the ")
+	transcript.delta("", "m1", "answer")
 	transcript.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "ls"})
 	transcript.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "a.go\nb.go"})
-	transcript.delta("m2", "and another reply")
+	transcript.delta("", "m2", "and another reply")
 	transcript.notice("the run settled: done")
 
 	lines := laidText(&transcript, 200)

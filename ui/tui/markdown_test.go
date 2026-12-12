@@ -276,7 +276,7 @@ func TestAStreamedReplyCostsTheBlockInProgress(t *testing.T) {
 		return glamour.glamour(source, width)
 	}
 	for i := 0; i < len(reply); i += 8 {
-		streamed.delta("m1", reply[i:min(i+8, len(reply))])
+		streamed.delta("", "m1", reply[i:min(i+8, len(reply))])
 		streamed.lines(80)
 	}
 	// Rendering the whole reply again per delta would cost about half the
@@ -286,7 +286,7 @@ func TestAStreamedReplyCostsTheBlockInProgress(t *testing.T) {
 	}
 
 	var whole transcript
-	whole.delta("m1", reply)
+	whole.delta("", "m1", reply)
 	if got, want := trimRows(laidText(&streamed, 80)), trimRows(laidText(&whole, 80)); got != want {
 		t.Errorf("the streamed reply lays out unlike the whole one:\n%s\n---\n%s", got, want)
 	}

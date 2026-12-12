@@ -969,7 +969,8 @@ func (m *model) event(evt protocol.Event) {
 		}
 		id, _ := evt.Payload["message_id"].(string)
 		text, _ := evt.Payload["text"].(string)
-		m.transcript.delta(id, text)
+		runID, _ := evt.Payload["run_id"].(string)
+		m.transcript.delta(runID, id, text)
 		m.refreshViewport()
 	case "tool.call", "tool.result":
 		m.transcript.toolItem(toolview.FromEvent(evt))

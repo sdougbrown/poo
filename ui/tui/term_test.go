@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
 // fakeTerminal is a terminal that answers the startup queries from a script:
@@ -142,9 +143,9 @@ func TestTmuxPassthroughWrapsTheTitleAndTheClipboard(t *testing.T) {
 func TestCopyingTheLastReplyGoesThroughTmux(t *testing.T) {
 	m, _ := openTestModel(t, &fakeServer{t: t}, nil)
 	m.term = &adapter{tmux: true}
-	m.transcript.delta("m1", "an older reply")
+	m.transcript.delta("", "m1", "an older reply")
 	m.transcript.user("again")
-	m.transcript.delta("m2", "hi")
+	m.transcript.delta("", "m2", "hi")
 
 	press(t, m, "ctrl+p")
 	typeText(t, m, "copy")
@@ -326,20 +327,45 @@ func TestCopySlashCopiesTheLastReplysMarkdown(t *testing.T) {
 	server := &fakeServer{t: t}
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
-	m.transcript.delta("m1", "# Plan\n\nrun `go test` now\n")
+	delta := func(run, kind, text string) {
+		m.event(protocol.Event{Type: "message.delta", Payload: map[string]any{
+			"run_id": run, "message_id": "m1", "kind": kind, "text": text,
+		}})
+	}
+	settle := func(run string) {
+		m.event(protocol.Event{Type: "run.settled", Payload: map[string]any{"run_id": run, "reason": "end_turn"}})
+	}
+	assertCopy := func(want string) {
+		t.Helper()
+		typeText(t, m, "/copy")
+		cmd := press(t, m, "enter")
+		if cmd == nil {
+			t.Fatal("copying wrote nothing")
+		}
+		msg := cmd()
+		raw, ok := msg.(tea.RawMsg)
+		if !ok || raw.Msg != m.term.clipboard(want) {
+			t.Errorf("/copy returned %#v, want clipboard for %q (%q)", msg, want, m.term.clipboard(want))
+		}
+	}
+	delta("first", "text", "# Plan\n\n")
+	m.event(protocol.Event{Type: "tool.call", Payload: map[string]any{
+		"run_id": "first", "handle": "call-1", "tool": "lookup", "summary": "finding details",
+	}})
+	delta("first", "text", "run `go test` now\n")
+	settle("first")
+	assertCopy("# Plan\n\nrun `go test` now")
 
-	typeText(t, m, "/copy")
-	cmd := press(t, m, "enter")
-	if cmd == nil {
-		t.Fatal("copying wrote nothing")
-	}
-	raw, ok := cmd().(tea.RawMsg)
-	if !ok {
-		t.Fatalf("copying returned %T, want the raw sequence", cmd())
-	}
-	if want := m.term.clipboard("# Plan\n\nrun `go test` now"); raw.Msg != want {
-		t.Errorf("copying wrote %q, want %q", raw.Msg, want)
-	}
+	delta("second", "thinking", "working")
+	settle("second")
+	assertCopy("# Plan\n\nrun `go test` now")
+
+	delta("third", "text", "**New** reply")
+	assertCopy("**New** reply")
+
+	delta("fourth", "text", "Reply without a preceding settle")
+	assertCopy("Reply without a preceding settle")
+
 	if prompts := server.promptsSent(); len(prompts) != 0 {
 		t.Errorf("the copy reached the session as %q", prompts)
 	}

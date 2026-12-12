@@ -72,6 +72,12 @@ type transcript struct {
 	// streaming names the assistant message the next delta extends, and is
 	// empty when no message is streaming.
 	streaming string
+	// reply starts at a byte in a drawing block and can span later blocks.
+	// Its block number is one-based; zero means no reply yet.
+	replySource struct {
+		runID, messageID string
+		block, offset    int
+	}
 	// tools are the calls the transcript drew, by run and handle. A resumed
 	// session's history and the events behind it meet at the load's bound,
 	// and an item seen on both sides is drawn once.
@@ -99,7 +105,7 @@ func (t *transcript) steer(text string) {
 // delta extends the reply the deltas belong to, starting it when the message
 // changes: the model's own writes are one block per message, so a call or a
 // notice that interrupted one leaves the next delta below it.
-func (t *transcript) delta(messageID, text string) {
+func (t *transcript) delta(runID, messageID, text string) {
 	if text == "" {
 		return
 	}
@@ -107,7 +113,13 @@ func (t *transcript) delta(messageID, text string) {
 		t.blocks = append(t.blocks, block{kind: blockAssistant})
 		t.streaming = messageID
 	}
-	t.blocks[len(t.blocks)-1].text += text
+	last := &t.blocks[len(t.blocks)-1]
+	reply := &t.replySource
+	if reply.block == 0 || reply.runID != runID || reply.messageID != messageID {
+		reply.runID, reply.messageID = runID, messageID
+		reply.block, reply.offset = len(t.blocks), len(last.text)
+	}
+	last.text += text
 }
 
 // toolItem adds a tool call or result. A call the model made opens a block;
@@ -177,12 +189,18 @@ func settleReason(reason string, provider *protocol.ProviderDetail) string {
 
 // lastReply is the newest reply's text, sanitized, and whether there is one.
 func (t *transcript) lastReply() (string, bool) {
-	for i := len(t.blocks) - 1; i >= 0; i-- {
-		if t.blocks[i].kind == blockAssistant {
-			return sanitize.Text(t.blocks[i].text), true
+	reply := t.replySource
+	if reply.block == 0 {
+		return "", false
+	}
+	var text strings.Builder
+	text.WriteString(t.blocks[reply.block-1].text[reply.offset:])
+	for _, block := range t.blocks[reply.block:] {
+		if block.kind == blockAssistant {
+			text.WriteString(block.text)
 		}
 	}
-	return "", false
+	return sanitize.Text(text.String()), true
 }
 
 // setTheme paints the replies in a theme's colors, and reports whether that
