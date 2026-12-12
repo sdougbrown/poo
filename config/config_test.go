@@ -752,3 +752,21 @@ func TestASummaryRatioOutOfRangeIsRefused(t *testing.T) {
 		t.Fatalf("the failure names %q, want context.summary.ratio", field)
 	}
 }
+
+// TestThePersistentLevelIsASettingsLevel covers the settings vocabulary: the
+// persistent level a Responses model can declare is accepted here, as a roles
+// file already accepts it.
+func TestThePersistentLevelIsASettingsLevel(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, config.SettingsFileName)
+	if err := os.WriteFile(path, []byte(`{"version":1,"reasoning":{"chat":"persistent"}}`), 0o644); err != nil {
+		t.Fatalf("writing the settings: %v", err)
+	}
+	settings, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("loading the settings: %v", err)
+	}
+	if settings.Reasoning.Chat == nil || *settings.Reasoning.Chat != "persistent" {
+		t.Errorf("the reasoning chat is %v, want persistent", settings.Reasoning.Chat)
+	}
+}

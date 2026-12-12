@@ -6230,7 +6230,7 @@ See [Reasoning & Sampling](/configuration/reasoning-and-sampling).
 
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
-| `reasoning.chat` | `string` | `default` | Reasoning level for the chat model: `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or a positive integer token budget (e.g., `"8192"`). `default` omits the reasoning field; `off` asks the model not to think. |
+| `reasoning.chat` | `string` | `default` | Reasoning level for the chat model: `default`, `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `persistent`, or a positive integer token budget (e.g., `"8192"`). `default` omits the reasoning field; `off` asks the model not to think. |
 
 ### `sampling`
 
