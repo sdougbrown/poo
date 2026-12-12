@@ -58,6 +58,9 @@ func TestAPluginReplacesItsSlotsAndJoinsTheView(t *testing.T) {
 	if accent := snapshot.Theme.Tokens["accent"]; accent.RGB != "#5fafff" || accent.Index != nil {
 		t.Errorf("the accent token is %+v, want the plugin's RGB alone", accent)
 	}
+	if model := snapshot.Theme.Tokens["footer_model"]; model != snapshot.Theme.Tokens["accent"] {
+		t.Errorf("footer model did not inherit the plugin accent: %+v", model)
+	}
 	if first := snapshot.Keymap[0]; first.Key != "ctrl+k" || !slices.Equal(first.Do, []string{"plugin.status.click", "run.cancel"}) {
 		t.Errorf("the keymap starts with %+v, want the plugin's binding", first)
 	}

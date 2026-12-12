@@ -546,9 +546,9 @@ func blockPlain(block block) []string {
 func (t *transcript) blockStyle(kind blockKind) lipgloss.Style {
 	switch kind {
 	case blockUser, blockSteer:
-		return tokenStyle(t.md.tokens, "accent")
+		return tokenStyle(t.md.tokens, "transcript_user")
 	case blockNotice:
-		return tokenStyle(t.md.tokens, "muted")
+		return tokenStyle(t.md.tokens, "transcript_notice")
 	}
 	return lipgloss.NewStyle()
 }

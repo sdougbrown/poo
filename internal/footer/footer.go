@@ -37,7 +37,7 @@ func FooterLeft(state client.State) []protocol.Line {
 	if level := state.Model.Reasoning; level != "" {
 		model += " · " + level
 	}
-	return append(lines, footerLine("left", []protocol.Segment{footerSegment(model, "accent", 3)}))
+	return append(lines, footerLine("left", []protocol.Segment{footerSegment(model, "footer_model", 3)}))
 }
 
 // FooterPlace is the place line's segments: the folder, then the branch.
@@ -47,10 +47,10 @@ func FooterLeft(state client.State) []protocol.Line {
 func FooterPlace(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
 	if dir := state.RepoDir(); dir != "" {
-		segs = append(segs, footerSegment("⌂ "+filepath.Base(dir), "muted", 1))
+		segs = append(segs, footerSegment("⌂ "+filepath.Base(dir), "footer_cwd", 1))
 	}
 	if git := state.Git; git != nil && git.Branch != "" {
-		segs = append(segs, footerSegment("⎇ "+git.Branch+gitMarkers(*git), "muted", 0))
+		segs = append(segs, footerSegment("⎇ "+git.Branch+gitMarkers(*git), "footer_branch", 0))
 	}
 	return segs
 }
@@ -89,15 +89,15 @@ func FooterRight(state client.State) []protocol.Line {
 func footerSpend(state client.State) []protocol.Segment {
 	var segs []protocol.Segment
 	if text, warn, ok := client.JobChip(state); ok {
-		tone := "muted"
+		tone := "footer_jobs"
 		if warn {
-			tone = "warn"
+			tone = "footer_jobs_warn"
 		}
 		segs = append(segs, footerSegment(text, tone, 3))
 	}
-	segs = append(segs, footerSegment(fmt.Sprintf("↑%s ↓%s", client.Tokens(state.Usage.Input), client.Tokens(state.Usage.Output)), "muted", 1))
+	segs = append(segs, footerSegment(fmt.Sprintf("↑%s ↓%s", client.Tokens(state.Usage.Input), client.Tokens(state.Usage.Output)), "footer_usage", 1))
 	if last := state.LastRequest; last != nil && last.CacheRead != nil && *last.CacheRead > 0 {
-		cache := footerSegment(fmt.Sprintf("cache %.0f%%", 100*state.CacheHitRate()), "muted", 0)
+		cache := footerSegment(fmt.Sprintf("cache %.0f%%", 100*state.CacheHitRate()), "footer_cache", 0)
 		cache.DropBelow = footerCacheDropBelow
 		segs = append(segs, cache)
 	}
@@ -117,14 +117,14 @@ func contextSegment(state client.State) (protocol.Segment, bool) {
 		return protocol.Segment{}, false
 	}
 	if state.Context.InputTokens == nil {
-		return footerSegment("ctx "+client.Tokens(limit), "muted", 2), true
+		return footerSegment("ctx "+client.Tokens(limit), "footer_context", 2), true
 	}
 	mark := ""
 	if state.Context.Estimated {
 		mark = "~"
 	}
 	text := fmt.Sprintf("ctx %s%s/%s %s%.0f%%", mark, client.Tokens(*state.Context.InputTokens), client.Tokens(limit), mark, state.ContextPercent())
-	segment := footerSegment(text, "muted", 2)
+	segment := footerSegment(text, "footer_context", 2)
 	segment.Italic = state.Context.Estimated
 	return segment, true
 }

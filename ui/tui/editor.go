@@ -65,14 +65,14 @@ func newEditor() *editor {
 
 func (e *editor) setTheme(theme protocol.Theme) {
 	styles := e.area.Styles()
-	styles.Focused.Prompt = tokenStyle(theme.Tokens, "accent")
+	styles.Focused.Prompt = tokenStyle(theme.Tokens, "editor_prompt")
 	e.area.SetStyles(styles)
 	e.mention = ansi.NewStyle().Underline(true)
 	e.reference = ansi.NewStyle()
-	if value, ok := tokenColor(theme.Tokens, "muted"); ok {
+	if value, ok := tokenColor(theme.Tokens, "editor_reference"); ok {
 		e.reference = e.reference.ForegroundColor(lipgloss.Color(value))
 	}
-	if value, ok := tokenColor(theme.Tokens, "accent"); ok {
+	if value, ok := tokenColor(theme.Tokens, "editor_mention"); ok {
 		e.mention = e.mention.ForegroundColor(lipgloss.Color(value))
 	}
 }

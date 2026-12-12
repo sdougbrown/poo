@@ -11,13 +11,6 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// baseTheme is the token set every view starts from, read from the base
-// data client/base holds, so the host's chrome and every client's fallback
-// paint from one table.
-func baseTheme() []base.ThemeToken {
-	return base.Theme()
-}
-
 // staticView is what every view of a connection shares and nothing in a
 // session changes: the theme, the keymap, the intents and the palette.
 type staticView struct {
@@ -37,13 +30,7 @@ func newStaticView(plugins *plugin.Set, forms []string) staticView {
 	if err != nil {
 		panic(fmt.Sprintf("viewhost: %v", err))
 	}
-	theme := protocol.Theme{Tokens: make(map[string]protocol.ThemeToken, len(baseTheme()))}
-	for _, token := range baseTheme() {
-		index := token.Index
-		theme.Tokens[token.Name] = protocol.ThemeToken{Index: &index, RGB: token.RGB}
-	}
-	maps.Copy(theme.Tokens, plugins.Theme())
-	theme.ToolDisplays = plugins.ToolDisplays()
+	theme := protocol.Theme{Tokens: client.ResolveTheme(plugins.Theme()), ToolDisplays: plugins.ToolDisplays()}
 	var keymap struct {
 		Bindings []protocol.KeyBinding `json:"bindings"`
 	}
