@@ -694,6 +694,9 @@ func (s *server) checkAttachmentRefs(sess *core.Session, images []core.Attachmen
 	if !sess.ChatModel().Reads(core.ModalityImage) {
 		return failure(&core.ErrUnsupportedAttachment{Message: "poo: the model does not read image input"})
 	}
+	if len(images) > s.bounds.QueueMessages {
+		return invalidParams("too many attachments")
+	}
 	// Reject a bad inline neighbor or impossible declaration before asking
 	// the binary to read anything. Only reference slots have nil data.
 	for _, image := range images {
@@ -703,6 +706,19 @@ func (s *server) checkAttachmentRefs(sess *core.Session, images []core.Attachmen
 			}
 		} else if image.MediaType != "" && !core.IsMediaType(core.ModalityImage, image.MediaType) {
 			return invalidParams("the attachment does not declare an accepted image type")
+		}
+	}
+	return s.checkAttachmentBytes(images)
+}
+
+// Count each occurrence, even when the resolver reuses a slice: the session
+// snapshots each image separately.
+func (s *server) checkAttachmentBytes(images []core.Attachment) *protocol.Error {
+	remaining := s.bounds.QueueBytes
+	for _, image := range images {
+		remaining -= len(image.Data)
+		if remaining < 0 {
+			return invalidParams("the attachments exceed the byte limit")
 		}
 	}
 	return nil
@@ -722,7 +738,7 @@ func (s *server) resolveAttachments(sess *core.Session, ids []string, images []c
 			images[i].Data, data = data[0], data[1:]
 		}
 	}
-	return nil
+	return s.checkAttachmentBytes(images)
 }
 
 // agentInspect reports a session's state, its events, and the outcome

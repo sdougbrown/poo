@@ -111,10 +111,11 @@ func TestMalformedAttachmentsNeverReachTheResolver(t *testing.T) {
 		t.Error("resolver called for a malformed batch")
 		return nil, nil
 	}
-	h := newHarness(t, factory, wire.Bounds{})
+	h := newHarness(t, factory, wire.Bounds{QueueMessages: 4})
 	h.initialize()
 	id := createSession(t, h)
 	for _, item := range []string{
+		`{"blob_id":"b"},{"blob_id":"b"},{"blob_id":"b"},{"blob_id":"b"}`,
 		`{}`, `{"blob_id":"  "}`, `{"blob_id":"b","data":""}`, `{"blob_id":"","data":"R0lGODlh"}`,
 		`{"blob_id":"b","data":"R0lGODlh"}`, `{"blob_id":"b","blob_id":"c"}`, `{"blob_id":null}`,
 		`{"blob_id":"b","media_type":"application/pdf"}`, `{"data":"YQ=="}`,
@@ -189,6 +190,25 @@ func TestInvalidResolverResultsCannotStartARun(t *testing.T) {
 		if e.Type == "run.started" {
 			t.Error("a rejected batch started a run")
 		}
+	}
+}
+
+func TestAttachmentExpansionCountsRepeatsAndInlineBytes(t *testing.T) {
+	const budget = 64 << 10
+	photo := make([]byte, budget/2)
+	copy(photo, pngHead)
+	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	factory.resolveAttachments = func(context.Context, string, []string) ([][]byte, error) {
+		return [][]byte{photo, photo}, nil
+	}
+	h := newHarness(t, factory, wire.Bounds{QueueBytes: budget})
+	h.initialize()
+	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID: createSession(t, h), Text: "compare",
+		Attachments: []protocol.Attachment{{BlobID: "photo"}, {Data: pngHead}, {BlobID: "photo"}},
+	})
+	if dataCode(rerr) != protocol.DataInvalidParams {
+		t.Fatalf("expanded batch: %v, want invalid_params", rerr)
 	}
 }
 
