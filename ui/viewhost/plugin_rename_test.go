@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/ui/viewhost/plugin"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -39,6 +40,32 @@ func renameDispatches(th *testHost) []protocol.RenameParams {
 	return out
 }
 
+// waitRename waits for the rename worker to dispatch count names, and
+// returns what it dispatched.
+func waitRename(t *testing.T, th *testHost, count int) []protocol.RenameParams {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		calls := renameDispatches(th)
+		if len(calls) >= count {
+			return calls
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the renames did not land: %d dispatched, want %d", len(calls), count)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// onOwner runs fn on the projection's owner, so the test reads the plugin
+// state where it is written.
+func onOwner(t *testing.T, p *projection, fn func()) {
+	t.Helper()
+	if rerr := p.call(fn); rerr != nil {
+		t.Fatalf("the owner is gone: %v", rerr)
+	}
+}
+
 // TestAnIntentNamesTheSession covers the rename seam: the plugin's handler
 // names its own session through the connection's dispatch, and the render
 // reads the plugin's state after it.
@@ -50,8 +77,8 @@ func TestAnIntentNamesTheSession(t *testing.T) {
 	if _, rerr := th.intent("plugin.naming.name", `{"name":"release-scout"}`); rerr != nil {
 		t.Fatalf("view/intent: %v", rerr)
 	}
-	calls := renameDispatches(th)
-	if len(calls) != 1 || calls[0].SessionID != "s1" || calls[0].Name != "release-scout" {
+	calls := waitRename(t, th, 1)
+	if calls[0].SessionID != "s1" || calls[0].Name != "release-scout" {
 		t.Fatalf("the rename calls are %+v, want one naming s1 release-scout", calls)
 	}
 	th.flush()
@@ -82,8 +109,8 @@ func TestASlashBeforeHandlerNamesTheSession(t *testing.T) {
 	if _, rerr := th.intent(entry.Intent, `{"name":"release-scout"}`); rerr != nil {
 		t.Fatalf("view/intent: %v", rerr)
 	}
-	calls := renameDispatches(th)
-	if len(calls) != 1 || calls[0].Name != "release-scout (title)" {
+	calls := waitRename(t, th, 1)
+	if calls[0].Name != "release-scout (title)" {
 		t.Fatalf("the rename calls are %+v, want one naming release-scout (title)", calls)
 	}
 	ran := registry.recorded()
@@ -125,7 +152,9 @@ func TestAFaultingBeforeHandlerStopsTheCommand(t *testing.T) {
 	if calls := renameDispatches(th); len(calls) != 0 {
 		t.Errorf("the faulting handler renamed the session: %+v", calls)
 	}
-	if diagnostics := th.projection().plugins.Diagnostics(); len(diagnostics) != 1 {
+	var diagnostics []protocol.Diagnostic
+	onOwner(t, th.projection(), func() { diagnostics = th.projection().plugins.Diagnostics() })
+	if len(diagnostics) != 1 {
 		t.Errorf("the plugin has %d diagnostics, want one: %+v", len(diagnostics), diagnostics)
 	}
 }
@@ -153,5 +182,69 @@ func TestARefusedSlashCommandDoesNotNameTheSession(t *testing.T) {
 	}
 	if calls := renameDispatches(th); len(calls) != 0 {
 		t.Errorf("the session was renamed although the command was refused: %+v", calls)
+	}
+}
+
+// TestEveryRenameFromOneHandlerLands covers the queue: two names asked for in
+// one handler are both dispatched, in the order they were asked.
+func TestEveryRenameFromOneHandlerLands(t *testing.T) {
+	set := namingSet(t)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	th.open()
+
+	if _, rerr := th.intent("plugin.naming.twice", ""); rerr != nil {
+		t.Fatalf("view/intent: %v", rerr)
+	}
+	calls := waitRename(t, th, 2)
+	if calls[0].Name != "first name" || calls[1].Name != "second name" {
+		t.Errorf("the renames landed as %+v, want first name then second name", calls)
+	}
+}
+
+// TestATimerNamesTheSession covers the timer path: a rename a timer asks for
+// reaches the store too.
+func TestATimerNamesTheSession(t *testing.T) {
+	set := namingSet(t)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	th.open()
+	th.clock.advance(50 * time.Millisecond)
+	th.sync()
+
+	calls := waitRename(t, th, 1)
+	if calls[0].Name != "from a timer" {
+		t.Errorf("the timer renamed to %+v, want from a timer", calls)
+	}
+}
+
+// TestARefusedRenameFaultsThePlugin covers the store's refusal: the name does
+// not land, and the plugin that asked hears why in its diagnostics.
+func TestARefusedRenameFaultsThePlugin(t *testing.T) {
+	set := namingSet(t)
+	th := newTestHost(t, Options{Plugins: set}, idleState())
+	th.conn.answer = func(method string, params any) (json.RawMessage, *protocol.Error) {
+		if method == protocol.MethodSessionRename {
+			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataStoreError, "the store refused")
+		}
+		return json.RawMessage("{}"), nil
+	}
+	th.open()
+
+	if _, rerr := th.intent("plugin.naming.name", `{"name":"release-scout"}`); rerr != nil {
+		t.Fatalf("view/intent: %v", rerr)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var diagnostics []protocol.Diagnostic
+		onOwner(t, th.projection(), func() { diagnostics = th.projection().plugins.Diagnostics() })
+		if len(diagnostics) == 1 {
+			if diagnostics[0].Message != "the store refused" {
+				t.Errorf("the diagnostic is %q, want the store's message", diagnostics[0].Message)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the refusal reached no diagnostic: %+v", diagnostics)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

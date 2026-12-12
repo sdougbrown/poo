@@ -545,8 +545,8 @@ slot("footer.left", left)
 	})
 	session := set.Session()
 	_, diagnostics := session.Render(plugin.View{})
-	if pending, ok := session.TakeRename(); ok {
-		t.Errorf("a render asked for the name %q", pending.Name)
+	if pending := session.TakeRenames(); len(pending) != 0 {
+		t.Errorf("a render asked for the names %+v", pending)
 	}
 	if len(diagnostics) != 1 {
 		t.Fatalf("the render reported %d diagnostics, want one: %+v", len(diagnostics), diagnostics)

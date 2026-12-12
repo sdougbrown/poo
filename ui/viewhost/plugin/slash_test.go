@@ -87,13 +87,14 @@ slash("/ping", "avenor_peers", fixed = {"action": "ping"})
 
 func TestASlashCommandRefusesWhatItCannotMean(t *testing.T) {
 	cases := map[string]string{
-		"no slash":        `slash("rename", "avenor_peers")`,
-		"empty name":      `slash("/", "avenor_peers")`,
-		"a space":         `slash("/re name", "avenor_peers")`,
-		"no command":      `slash("/rename", "")`,
-		"args not object": `slash("/rename", "avenor_peers", arg = "name", fixed = ["rename"])`,
-		"arg twice":       `slash("/rename", "avenor_peers", arg = "name", fixed = {"name": "fixed"})`,
-		"twice":           "slash(\"/rename\", \"avenor_peers\")\nslash(\"/rename\", \"other\")",
+		"no slash":              `slash("rename", "avenor_peers")`,
+		"empty name":            `slash("/", "avenor_peers")`,
+		"a space":               `slash("/re name", "avenor_peers")`,
+		"no command":            `slash("/rename", "")`,
+		"args not object":       `slash("/rename", "avenor_peers", arg = "name", fixed = ["rename"])`,
+		"arg twice":             `slash("/rename", "avenor_peers", arg = "name", fixed = {"name": "fixed"})`,
+		"twice":                 "slash(\"/rename\", \"avenor_peers\")\nslash(\"/rename\", \"other\")",
+		"before not a function": `slash("/rename", "avenor_peers", before = 5)`,
 	}
 	for name, declaration := range cases {
 		t.Run(name, func(t *testing.T) {

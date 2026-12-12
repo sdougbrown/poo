@@ -261,6 +261,6 @@ func renameBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.T
 	if err != nil {
 		return nil, err
 	}
-	c.session.rename = &Rename{Plugin: c.instance.plugin.name, Name: name}
+	c.session.renames = append(c.session.renames, Rename{Plugin: c.instance.plugin.name, Name: name})
 	return starlark.None, nil
 }

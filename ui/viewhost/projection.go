@@ -60,6 +60,9 @@ type projection struct {
 	done       chan struct{}
 	exited     chan struct{}
 	retireOnce sync.Once
+	// renames carries the names the plugins asked for to the worker that
+	// applies them, in request order and off the owner.
+	renames chan plugin.Rename
 
 	// state is the session as the host renders it. read says the live
 	// state has been read at least once.
@@ -217,6 +220,37 @@ func newProjection(h *Host, id string, src liveSource) *projection {
 		done:        make(chan struct{}),
 		exited:      make(chan struct{}),
 		plugins:     h.opts.Plugins.Session(),
+		renames:     make(chan plugin.Rename, renameQueueLen),
+	}
+}
+
+// renameQueueLen bounds the names waiting to be applied. A plugin that asks
+// for more waits for the worker, which is the backpressure a rename storm
+// should meet.
+const renameQueueLen = 64
+
+// queueRename hands a name to the worker that applies it. A projection that
+// ended takes no more.
+func (p *projection) queueRename(pending plugin.Rename) {
+	select {
+	case p.renames <- pending:
+	case <-p.exited:
+	}
+}
+
+// runRenames applies the plugins' renames in the order they asked, off the
+// owner: a store append must not hold the view's rendering, and one worker
+// keeps the order the plugins requested.
+func (p *projection) runRenames() {
+	for {
+		select {
+		case <-p.done:
+			return
+		case pending := <-p.renames:
+			if rerr := p.applyRename(pending); rerr != nil {
+				p.reportRename(pending, rerr)
+			}
+		}
 	}
 }
 
@@ -410,12 +444,8 @@ func (p *projection) step() {
 	}
 	// A timer's rename is applied off the owner: the dispatch is a store
 	// append, and the owner is where the view renders.
-	if pending, ok := p.plugins.TakeRename(); ok {
-		go func() {
-			if rerr := p.applyRename(pending); rerr != nil {
-				p.reportRename(pending, rerr)
-			}
-		}()
+	for _, pending := range p.plugins.TakeRenames() {
+		p.queueRename(pending)
 	}
 	if v.stale && !now.Before(v.lastSend.Add(coalesceWindow)) {
 		p.sendPartial()

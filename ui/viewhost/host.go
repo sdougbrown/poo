@@ -204,6 +204,7 @@ func (h *Host) sessionOpened(sessionID string, src liveSource) {
 		go previous.retire()
 	}
 	go p.run()
+	go p.runRenames()
 }
 
 // Event refreshes the git provider after a turn or a run ends, the moments a

@@ -27,10 +27,11 @@ type Session struct {
 	published map[string]starlark.Value
 	// changed says a call changed what a render reads.
 	changed bool
-	// rename is the name a plugin asked for, and nil when none is pending.
-	// The host takes it after the call and applies it off the owner, so a
-	// handler never waits on the session's store.
-	rename *Rename
+	// renames are the names the plugins asked for, in the order they asked.
+	// The host takes them after the call and applies them off the owner, so
+	// a handler never waits on the session's store, and one plugin's name
+	// never displaces another's.
+	renames []Rename
 }
 
 // Rename is one name a plugin asked the host to apply.
@@ -41,18 +42,18 @@ type Rename struct {
 	Name string
 }
 
-// TakeRename returns the pending name and clears it.
+// TakeRenames returns the pending names and clears them, oldest first.
 //
 // It runs on the session's owner, where every call into the plugins runs:
-// the pending name is the projection's state, and the host takes it before
-// the owner is released.
-func (s *Session) TakeRename() (Rename, bool) {
-	if s.rename == nil {
-		return Rename{}, false
+// the pending names are the projection's state, and the host takes them
+// before the owner is released.
+func (s *Session) TakeRenames() []Rename {
+	if len(s.renames) == 0 {
+		return nil
 	}
-	pending := *s.rename
-	s.rename = nil
-	return pending, true
+	pending := s.renames
+	s.renames = nil
+	return pending
 }
 
 // RefuseRename faults the plugin whose rename the session refused, with the
