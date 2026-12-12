@@ -878,7 +878,7 @@ func (f *testFactory) Load(ctx context.Context, params protocol.LoadParams, env 
 // copy is the session package's, and the new session is opened the way a
 // load opens one.
 func (f *testFactory) Fork(ctx context.Context, params protocol.ForkParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
-	forked, err := session.Fork(ctx, f.dir, params.SessionID, params.AtSeq)
+	forked, err := session.Fork(ctx, f.dir, params.SessionID, params.AtSeq, core.BuildInfo{Name: "poo-test", Version: "test"})
 	if err != nil {
 		return nil, nil, err
 	}

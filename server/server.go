@@ -782,7 +782,7 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 			Message: fmt.Sprintf("this process does not serve the %q mode", meta.Mode),
 		}
 	}
-	forked, err := session.Fork(ctx, dir, params.SessionID, params.AtSeq)
+	forked, err := session.Fork(ctx, dir, params.SessionID, params.AtSeq, f.runtime.Build)
 	if err != nil {
 		if errors.Is(err, session.ErrSessionNotFound) {
 			// The store holds the session, and the fork copies the

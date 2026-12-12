@@ -1280,6 +1280,15 @@ func (s *suite) ephemeral() {
 	if dataCode(failure) != protocol.DataUnsupportedMode {
 		s.t.Errorf("the failure carries %q, want %q", dataCode(failure), protocol.DataUnsupportedMode)
 	}
+
+	// The fork is refused the same way: the process serves no recorded
+	// session, so it cannot copy one either.
+	failure = c.refuse(protocol.MethodSessionFork, map[string]any{
+		"session_id": info.SessionID,
+	})
+	if dataCode(failure) != protocol.DataUnsupportedMode {
+		s.t.Errorf("the fork carries %q, want %q", dataCode(failure), protocol.DataUnsupportedMode)
+	}
 }
 
 // sessionList covers the session listing: the pages walk the store newest

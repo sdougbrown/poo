@@ -26,11 +26,13 @@ import (
 //
 // The new session lives beside the source, in dir, and its id is the
 // returned metadata's. Its header names the source session and the cut in
-// its lineage. Every copied record keeps its sequence number and
-// timestamp, so the fork's history is the source's.
+// its lineage. It also names build, the binary that forks: the fork is that
+// binary's session. A load then does not warn that another one made it.
+// Every copied record keeps its sequence number and timestamp, so the
+// fork's history is the source's.
 //
 // A failure leaves no new session behind.
-func Fork(ctx context.Context, dir, id string, atSeq int64) (Metadata, error) {
+func Fork(ctx context.Context, dir, id string, atSeq int64, build core.BuildInfo) (Metadata, error) {
 	if err := ValidateID(id); err != nil {
 		return Metadata{}, err
 	}
@@ -63,6 +65,7 @@ func Fork(ctx context.Context, dir, id string, atSeq int64) (Metadata, error) {
 	header := *created
 	header.SessionID = NewID()
 	header.CreatedAt = ""
+	header.Build = build
 	header.Lineage = &core.SessionLineage{SessionID: id, Seq: last}
 
 	store, err := NewStore(dir)
@@ -119,15 +122,9 @@ func readForkSource(dir, id string) ([][]byte, []core.Record, error) {
 		return nil, nil, &Error{Code: CodeCorruptLog, Message: "the log holds no session"}
 	}
 	codec := NewCodec()
-	format, err := logFormat(lines[0])
+	lines, err = migratedLines(codec, lines)
 	if err != nil {
 		return nil, nil, err
-	}
-	if format != codec.Version() {
-		lines, err = codec.Migrate(format, lines)
-		if err != nil {
-			return nil, nil, err
-		}
 	}
 	recs := make([]core.Record, 0, len(lines))
 	for _, line := range lines {

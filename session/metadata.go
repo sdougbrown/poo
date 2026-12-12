@@ -38,20 +38,32 @@ func metadataWith(codec Codec, dir, id string) (Metadata, error) {
 	if len(lines) == 0 {
 		return Metadata{}, &Error{Code: CodeCorruptLog, Message: "the log holds no session"}
 	}
-	format, err := logFormat(lines[0])
+	migrated, err := migratedLines(codec, lines)
 	if err != nil {
 		return Metadata{}, err
 	}
-	if format != codec.Version() {
-		// A log in another format is migrated before it is read, and
-		// the migration may not know it.
-		migrated, err := codec.Migrate(format, lines)
-		if err != nil {
-			return Metadata{}, err
-		}
-		lines = migrated
+	return metadataOf(migrated[0])
+}
+
+// migratedLines returns a log's lines in the codec's format.
+//
+// The log's first line names its format, and a log in another format is
+// migrated before it is read. Every read of a log's lines goes through it, so
+// the format's knowledge stays in one place. A new format's migration then
+// reaches a load, a header read and a fork alike.
+func migratedLines(codec Codec, lines [][]byte) ([][]byte, error) {
+	format, err := logFormat(lines[0])
+	if err != nil {
+		return nil, err
 	}
-	return metadataOf(lines[0])
+	if format == codec.Version() {
+		return lines, nil
+	}
+	migrated, err := codec.Migrate(format, lines)
+	if err != nil {
+		return nil, err
+	}
+	return migrated, nil
 }
 
 // ValidateID checks a session id before it is joined to a path.

@@ -12,6 +12,9 @@ import (
 	"github.com/sdougbrown/poo/core"
 )
 
+// testBuild is the binary the fork tests run as.
+var testBuild = core.BuildInfo{Name: "poo-test", Version: "test"}
+
 // appendRecords appends records to a store and returns their sequence
 // numbers, as the store stamped them.
 func appendRecords(t *testing.T, store *FileStore, recs ...core.Record) []int64 {
@@ -77,7 +80,7 @@ func TestAForkCopiesTheSessionUpToTheCut(t *testing.T) {
 	dir, _, settles := recordedSession(t)
 	cut := settles[0]
 
-	forked, err := Fork(context.Background(), dir, "s1", cut)
+	forked, err := Fork(context.Background(), dir, "s1", cut, testBuild)
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -89,6 +92,11 @@ func TestAForkCopiesTheSessionUpToTheCut(t *testing.T) {
 	}
 	if forked.Lineage.SessionID != "s1" || forked.Lineage.Seq != cut {
 		t.Errorf("the lineage is %+v, want the source s1 at the cut %d", *forked.Lineage, cut)
+	}
+	// The fork is this binary's session: its header names the build that
+	// forked it, not the source's.
+	if forked.Build != testBuild {
+		t.Errorf("the fork's build is %+v, want the forking binary's %+v", forked.Build, testBuild)
 	}
 
 	source := logRecords(t, filepath.Join(dir, "s1.jsonl"))
@@ -124,7 +132,7 @@ func TestAForkLeavesTheSourceAlone(t *testing.T) {
 		t.Fatalf("reading the source: %v", err)
 	}
 	// The store holds s1 open, and the fork still reads it.
-	if _, err := Fork(context.Background(), dir, "s1", settles[0]); err != nil {
+	if _, err := Fork(context.Background(), dir, "s1", settles[0], testBuild); err != nil {
 		t.Fatalf("forking a session the store holds open: %v", err)
 	}
 	after, err := os.ReadFile(path)
@@ -141,7 +149,7 @@ func TestAForkLeavesTheSourceAlone(t *testing.T) {
 func TestAForkAndItsSourceAreIndependent(t *testing.T) {
 	dir, store, settles := recordedSession(t)
 	ctx := context.Background()
-	forked, err := Fork(ctx, dir, "s1", settles[1])
+	forked, err := Fork(ctx, dir, "s1", settles[1], testBuild)
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -190,7 +198,7 @@ func TestAForkAndItsSourceAreIndependent(t *testing.T) {
 func TestAForkKeepsItsLineageOnReload(t *testing.T) {
 	dir, _, settles := recordedSession(t)
 	ctx := context.Background()
-	forked, err := Fork(ctx, dir, "s1", settles[0])
+	forked, err := Fork(ctx, dir, "s1", settles[0], testBuild)
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -221,7 +229,7 @@ func TestAForkKeepsItsLineageOnReload(t *testing.T) {
 func TestAForkInsideARunIsRefused(t *testing.T) {
 	dir, _, settles := recordedSession(t)
 	// The second run's start is after the first run settled.
-	_, err := Fork(context.Background(), dir, "s1", settles[0]+2)
+	_, err := Fork(context.Background(), dir, "s1", settles[0]+2, testBuild)
 	code, ok := CodeOf(err)
 	if !ok || code != CodeForkCut {
 		t.Fatalf("the fork returned %v, want the %q code", err, CodeForkCut)
@@ -255,7 +263,7 @@ func TestAForkAtAPendingAskIsRefused(t *testing.T) {
 			Tool:       "bash",
 		},
 	)
-	_, err := Fork(ctx, dir, "s1", seqs[len(seqs)-1])
+	_, err := Fork(ctx, dir, "s1", seqs[len(seqs)-1], testBuild)
 	code, ok := CodeOf(err)
 	if !ok || code != CodeForkCut {
 		t.Fatalf("the fork returned %v, want the %q code", err, CodeForkCut)
@@ -268,7 +276,7 @@ func TestAForkDefaultsToTheLastSettledRun(t *testing.T) {
 	dir, store, settles := recordedSession(t)
 	appendRecords(t, store, runStarted("r3"))
 
-	forked, err := Fork(context.Background(), dir, "s1", 0)
+	forked, err := Fork(context.Background(), dir, "s1", 0, testBuild)
 	if err != nil {
 		t.Fatalf("forking: %v", err)
 	}
@@ -289,7 +297,7 @@ func TestAForkWithNothingSettledIsRefused(t *testing.T) {
 		t.Fatalf("creating the session: %v", err)
 	}
 	appendRecords(t, store, runStarted("r1"))
-	_, err := Fork(ctx, dir, "s1", 0)
+	_, err := Fork(ctx, dir, "s1", 0, testBuild)
 	code, ok := CodeOf(err)
 	if !ok || code != CodeForkCut {
 		t.Fatalf("the fork returned %v, want the %q code", err, CodeForkCut)
@@ -299,7 +307,7 @@ func TestAForkWithNothingSettledIsRefused(t *testing.T) {
 // TestAForkOfASessionThatIsNotThere covers the missing source.
 func TestAForkOfASessionThatIsNotThere(t *testing.T) {
 	dir, _ := newTestStore(t)
-	_, err := Fork(context.Background(), dir, "nope", 0)
+	_, err := Fork(context.Background(), dir, "nope", 0, testBuild)
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("the fork returned %v, want no such session", err)
 	}

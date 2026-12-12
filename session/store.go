@@ -499,16 +499,9 @@ func (s *FileStore) loadLocked(ctx context.Context, id string, owner sessionOwne
 	}
 	// The format is in the log's first line. A log in another format
 	// is migrated before it is read.
-	format, err := logFormat(lines[0])
+	lines, err = migratedLines(s.codec, lines)
 	if err != nil {
 		return nil, err
-	}
-	if format != s.codec.Version() {
-		migrated, err := s.codec.Migrate(format, lines)
-		if err != nil {
-			return nil, err
-		}
-		lines = migrated
 	}
 	recs, err := s.decodeRecords(lines)
 	if err != nil {
