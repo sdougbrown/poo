@@ -16,6 +16,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/provider/openai"
 )
 
 // localSettings returns the settings of a local endpoint that serves
@@ -90,9 +91,9 @@ func TestTheFamilyNotesSayWhatTheModelNeeds(t *testing.T) {
 }
 
 // TestTheSavantFamilyNamesQuirksTheTransportKnows covers the family rule's
-// quirk list: every name it gives is one the transport ships, because a
-// name the transport does not know is skipped with a warning and the
-// repair it carries never runs.
+// quirk list: the rule names leaked_tool_markup, and every name it gives
+// is one the transport ships, because a name the transport does not know
+// is skipped with a warning and the repair it carries never runs.
 func TestTheSavantFamilyNamesQuirksTheTransportKnows(t *testing.T) {
 	settings := localSettings()
 	settings.Models["subq-savant-latest"] = catalog.ModelSettings{
@@ -106,6 +107,11 @@ func TestTheSavantFamilyNamesQuirksTheTransportKnows(t *testing.T) {
 	}
 	if !slices.Contains(info.Quirks, "leaked_tool_markup") {
 		t.Errorf("the quirks are %v, want leaked_tool_markup among them", info.Quirks)
+	}
+	for _, name := range info.Quirks {
+		if !openai.KnowsQuirk(name) {
+			t.Errorf("the family names the quirk %q, which the transport does not ship", name)
+		}
 	}
 }
 

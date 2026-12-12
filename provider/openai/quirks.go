@@ -122,6 +122,16 @@ func quirksFor(names []string, logger *slog.Logger) []quirkProfile {
 	return out
 }
 
+// KnowsQuirk reports whether the transport ships the named quirk.
+//
+// A model info that names a quirk the transport does not know gets a
+// warning and no repair, so a catalog that wants its rule to hold reads
+// the answer here.
+func KnowsQuirk(name string) bool {
+	_, ok := quirks[name]
+	return ok
+}
+
 // responseRepair is the response as it is read.
 //
 // A quirk adds a filter over the model's text: the thinking a model
