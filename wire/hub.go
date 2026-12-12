@@ -256,7 +256,14 @@ func (p *pendingAsk) join(srv *server, entry *session, answers chan *serverAnswe
 	go func() {
 		select {
 		case resp := <-ch:
-			answers <- &serverAnswer{srv: srv, resp: resp}
+			// The winners channel holds the losing answers the ask's
+			// creation sized it for; a late attach's forwarder sends
+			// past that capacity, so the send yields to the ask's
+			// resolution instead of blocking on it forever.
+			select {
+			case answers <- &serverAnswer{srv: srv, resp: resp}:
+			case <-p.done:
+			}
 		case <-ctx.Done():
 		case <-p.done:
 			// The ask resolved while this connection held it: its

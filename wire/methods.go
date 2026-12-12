@@ -162,7 +162,7 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 		// closes it and releases its store.
 		return nil, rerr
 	}
-	s.startLivePump(entry)
+	s.bootHubSession(entry)
 	obs.attach(entry)
 	return responseQueued{}, nil
 }
@@ -311,8 +311,7 @@ func (s *server) loadAttach(req protocol.Request, entry *session, params protoco
 	if rerr := s.respondResult(req, info); rerr != nil {
 		return nil, rerr
 	}
-	s.startLivePump(entry)
-	entry.ask.deliverPending(s, entry)
+	s.bootHubSession(entry)
 	return responseQueued{}, nil
 }
 
@@ -633,14 +632,26 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 	if s.viewEnabled() {
 		s.host.SessionOpened(entry.id, entry.sess, s.sessionInfoOf(entry))
 	}
-	s.startLivePump(entry)
-	// A client that attached while an ask was pending receives it here,
-	// after the replay: its prompt shows above the events that led to it.
-	entry.ask.deliverPending(s, entry)
 	if rerr := s.respondResult(req, info); rerr != nil {
 		return nil, rerr
 	}
+	// A client that attached while an ask was pending receives it here,
+	// after the replay and the response, the boot every joining path
+	// gives its connection.
+	s.bootHubSession(entry)
 	return responseQueued{}, nil
+}
+
+// bootHubSession starts the opening's live pump and delivers the asks
+// the opening still holds — the boot a newly attached connection gets,
+// after the response names the session. Every path that joins a hub
+// session boots it here, so the ordering of the response, the pump,
+// and the pending asks is one helper's to keep.
+func (s *server) bootHubSession(entry *session) {
+	s.startLivePump(entry)
+	if entry.ask != nil {
+		entry.ask.deliverPending(s, entry)
+	}
 }
 
 // sessionDetach ends the calling connection's attachment to a session.
