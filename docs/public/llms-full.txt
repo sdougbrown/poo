@@ -5532,6 +5532,11 @@ only its attachment, and another can pick the session up with
 does; a client that reads no `attach` key serves a server whose sessions
 close when the connection does, exactly as `poo serve` always has.
 
+The hub performs no per-connection authorization: every connection is
+granted full read access to, and partial control over, every session the
+hub holds. Spawn connections only at the trust level of a session's
+opener.
+
 `session/attach {session_id, after_seq}` replays the opening's retained
 events after `after_seq` as `event` notifications, in sequence order,
 then answers with `{session_id, opening, replayed}` and streams live

@@ -948,6 +948,62 @@ func TestAnExtensionEventReachesTheHubSAttachments(t *testing.T) {
 	}
 }
 
+// A connection that did not negotiate permission_answers is never
+// asked: the ask goes to the capable attachments alone, and a session
+// whose attachments all lack the capability defers at once.
+func TestAnAttachWithoutTheCapabilityIsNeverAsked(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		)
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
+	h2.initializeWithCaps(protocol.ClientCapabilities{})
+
+	sessionID := createSession(t, h1)
+	attach(t, h2, sessionID, 0)
+
+	// A pending ask reaches the capable attachment alone; the run
+	// settles, and the connection that declared nothing never saw it.
+	startRun(t, h1, sessionID)
+	ask := theAsk(t, h1)
+	h1.answerWith(ask2Request(ask), map[string]any{"decision": "allow"})
+	h1.event("run.settled")
+	h2.mu.Lock()
+	got := len(h2.asks)
+	h2.mu.Unlock()
+	if got != 0 {
+		t.Errorf("the connection without the capability was asked %d times, want none", got)
+	}
+
+	// A session whose attachments all lack the capability defers at
+	// once: no ask is delivered, and the fallback denies the call.
+	sessionID2 := createSession(t, h2)
+	runID := startRun(t, h2, sessionID2)
+	settled := h2.awaitSettled(runID)
+	if settled.Reason != "end_turn" {
+		t.Errorf("the run settled %q, want end_turn", settled.Reason)
+	}
+	h2.mu.Lock()
+	denied := false
+	for _, evt := range h2.all {
+		if evt.SessionID == sessionID2 && evt.Type == "tool.result" && evt.Fields["outcome"] == "denied" {
+			denied = true
+		}
+	}
+	got = len(h2.asks)
+	h2.mu.Unlock()
+	if !denied {
+		t.Error("the fallback never denied the call")
+	}
+	if got != 0 {
+		t.Errorf("the connection without the capability was asked %d times, want none", got)
+	}
+}
+
 // startRun starts a run and returns its id.
 func startRun(t *testing.T, h *harness, sessionID string) string {
 	t.Helper()
