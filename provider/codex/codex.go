@@ -76,9 +76,9 @@ type Options struct {
 	Model string
 	// Credentials resolves the credential a request goes out with.
 	//
-	// Each attempt calls it unless RefreshRejected supplies the credential
-	// after an explicit rejection. The transport never
-	// reads a credential file or an environment variable itself. The
+	// Each attempt calls it until RefreshRejected supplies a credential
+	// for the rest of the request. The transport never reads a credential
+	// file or an environment variable itself. The
 	// consumer that links this package resolves the token and the account,
 	// and a test resolves a fixed one.
 	//
@@ -345,7 +345,8 @@ func (t *Transport) open(ctx context.Context, body []byte, session string, recov
 	if sent.Token == "" || !errors.As(err, &failure) {
 		return reader, err
 	}
-	if recovery.refreshed && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden) {
+	if recovery.replacement.Token != "" && (failure.Status == http.StatusUnauthorized || failure.Status == http.StatusForbidden) {
+		failure.Kind = core.ProviderKindAuthFailed
 		failure.Message = "Codex rejected the replacement credential" + signInAdvice
 		if failure.Code != "token_expired" {
 			failure.Code = ""
@@ -353,7 +354,11 @@ func (t *Transport) open(ctx context.Context, body []byte, session string, recov
 		return nil, failure
 	}
 	if failure.Status != http.StatusUnauthorized || failure.Code != "token_expired" {
-		return nil, err
+		failure.Message = strings.ReplaceAll(failure.Message, sent.Token, "[redacted]")
+		if strings.Contains(failure.Code, sent.Token) {
+			failure.Code = ""
+		}
+		return nil, failure
 	}
 	expired := expiredCredential("Codex reported an expired access token")
 	if t.cfg.RefreshRejected == nil {
@@ -366,34 +371,31 @@ func (t *Transport) open(ctx context.Context, body []byte, session string, recov
 // credentialRecovery belongs to one logical request, including any attempts
 // reopened by the stream reader before its first delta.
 type credentialRecovery struct {
-	rejected  Credential
-	refreshed bool
+	rejected    Credential
+	replacement Credential
 }
 
 func (r *credentialRecovery) resolve(t *Transport, parent, ctx context.Context) (Credential, error) {
+	// Ordinary resolution could rotate a short-lived replacement again
+	// on a transient retry, or pick up another account's credentials.
+	if r.replacement.Token != "" {
+		return r.replacement, nil
+	}
 	if r.rejected.Token == "" {
 		return t.credential(parent, ctx)
 	}
-	var credential Credential
-	var err error
-	if !r.refreshed {
-		r.refreshed = true
-		credential, err = t.cfg.RefreshRejected(ctx, r.rejected)
-		if parent.Err() != nil {
-			return Credential{}, parent.Err()
-		}
-		if err != nil || ctx.Err() != nil {
-			return Credential{}, expiredCredential("could not refresh the expired Codex credential")
-		}
-	} else {
-		credential, err = t.credential(parent, ctx)
-		if err != nil {
-			return Credential{}, err
-		}
+	credential, err := t.cfg.RefreshRejected(ctx, r.rejected)
+	if parent.Err() != nil {
+		return Credential{}, parent.Err()
+	}
+	if err != nil || ctx.Err() != nil {
+		return Credential{}, expiredCredential("could not refresh the expired Codex credential")
 	}
 	if credential.AccountID != r.rejected.AccountID || credential.Token == "" || credential.Token == r.rejected.Token {
 		return Credential{}, expiredCredential("no replacement Codex credential for the same account")
 	}
+	r.replacement = credential
+	r.rejected = Credential{}
 	return credential, nil
 }
 

@@ -123,6 +123,44 @@ func checkCodexRejection(t *testing.T, err error) {
 	}
 }
 
+func TestCodexTransientFailureAfterRefreshDoesNotRotateAgain(t *testing.T) {
+	path := writeCodexAuthFile(t, liveCodexAuth)
+	var requests, trades int
+	transport := rejectingCodex(t, path, false, func(req *http.Request) (*http.Response, error) {
+		if req.URL.String() == auth.DefaultTokenURL {
+			trades++
+			return codexAnswer(200, rotatedGrant)
+		}
+		requests++
+		if requests == 1 {
+			return codexAnswer(401, expiredRejection)
+		}
+		if req.Header.Get("Authorization") != "Bearer replacement" {
+			t.Error("expected the same replacement on both attempts")
+		}
+		if requests == 2 {
+			return codexAnswer(503, `{"error":{"code":"replacement","message":"Bearer replacement"}}`)
+		}
+		return codexAnswer(200, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\n")
+	})
+	reader, _, err := transport.Stream(t.Context(), core.ChatRequest{
+		Messages: []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		OnAttempt: func(a core.Attempt) {
+			var failure *core.ProviderError
+			if errors.As(a.Err, &failure) && (strings.Contains(failure.Message, "Bearer replacement") || failure.Code == "replacement") {
+				t.Error("attempt report contains the replacement token")
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if requests != 3 || trades != 1 {
+		t.Errorf("got %d requests and %d trades, want 3 and 1", requests, trades)
+	}
+}
+
 func TestCodexForbiddenReadOnlyReplacementKeepsTheStatus(t *testing.T) {
 	path := writeCodexAuthFile(t, liveCodexAuth)
 	var requests int
@@ -141,7 +179,7 @@ func TestCodexForbiddenReadOnlyReplacementKeepsTheStatus(t *testing.T) {
 		if req.Header.Get("Authorization") != "Bearer other-token" {
 			t.Error("did not reuse the owner's new credential")
 		}
-		return codexAnswer(403, `{"error":{"code":"secret-code","message":"secret-body"}}`)
+		return codexAnswer(403, `{"error":{"code":"secret-code","message":"secret-body rate limit"}}`)
 	})
 	_, _, err := transport.Stream(t.Context(), core.ChatRequest{Messages: []core.Message{core.NewTextMessage(core.RoleUser, "hi")}})
 	var failure *core.ProviderError

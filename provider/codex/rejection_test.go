@@ -46,6 +46,9 @@ func TestOnlyAnExplicitPreStream401CanRefreshCodex(t *testing.T) {
 				}
 			})
 			reader, _, err := tr.Stream(t.Context(), core.ChatRequest{Messages: []core.Message{core.NewTextMessage(core.RoleUser, "hi")}})
+			if tc.name == "after output" && err != nil {
+				t.Fatalf("stream failed before delivering the partial answer: %v", err)
+			}
 			if err == nil {
 				defer reader.Close()
 				var events []core.StreamItem
@@ -102,10 +105,11 @@ func TestCodexDoesNotSendAnUnusableReplacement(t *testing.T) {
 func TestCodexRefreshIsSingleShotAcrossTransientRetries(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if requests.Add(1) == 2 {
-			if r.Header.Get("Authorization") != "Bearer replacement" {
-				t.Error("did not send the replacement")
-			}
+		n := requests.Add(1)
+		if n > 1 && (r.Header.Get("Authorization") != "Bearer replacement" || r.Header.Get("chatgpt-account-id") != "acct-1") {
+			t.Error("retry changed credentials after recovery")
+		}
+		if n == 2 {
 			w.WriteHeader(503)
 			return
 		}
@@ -125,8 +129,8 @@ func TestCodexRefreshIsSingleShotAcrossTransientRetries(t *testing.T) {
 			if rejected.Token != "test-token" || rejected.AccountID != "acct-1" {
 				t.Error("the callback did not receive the sent credential")
 			}
-			current.Token = "replacement"
-			return current, nil
+			current = codex.Credential{Token: "other-token", AccountID: "other-account"}
+			return codex.Credential{Token: "replacement", AccountID: rejected.AccountID}, nil
 		}
 	})
 	_, _, err := tr.Stream(t.Context(), core.ChatRequest{Messages: []core.Message{core.NewTextMessage(core.RoleUser, "hi")}})
