@@ -100,6 +100,53 @@ func TestTheOpaqueReasoningIsDropped(t *testing.T) {
 	}
 }
 
+// TestTheLeakedToolMarkupIsNoted covers a call the model serialized in
+// its own wire markup and that the endpoint passed through as content:
+// the markup leaves the prose, and the one recoverable error tells the
+// model the call never arrived. The recorded stream is the shape the
+// transcript showed: the call's tail, from its description on.
+func TestTheLeakedToolMarkupIsNoted(t *testing.T) {
+	srv := newSSEServer(t, fixture(t, "subq-leaked-tool-call.sse"))
+	tr := openai.New(openai.Options{
+		Endpoint: srv.URL,
+		Model:    "subq-savant-1.4",
+		ModelInfo: core.ModelInfo{
+			Name:   "subq-savant-1.4",
+			Quirks: []string{openai.QuirkOpaqueReasoning, openai.QuirkLeakedToolMarkup},
+		},
+	})
+
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "subq-savant-1.4", MaxTokens: 200})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	// The whole tail the fixture carries sits inside the call's
+	// parameters, so nothing is left for the prose: the description the
+	// serializer wrapped was the call's argument, not the model's
+	// answer.
+	if got := strings.TrimSpace(textOf(events)); got != "" {
+		t.Errorf("the text is %q, want no prose", got)
+	}
+	var errs []core.StreamError
+	for _, ev := range events {
+		if ev.Kind == "error" && ev.Error != nil {
+			errs = append(errs, *ev.Error)
+		}
+	}
+	if len(errs) != 1 {
+		t.Fatalf("the stream carries %d errors, want the one note", len(errs))
+	}
+	if !errs[0].Recoverable {
+		t.Errorf("the error is not recoverable: %+v", errs[0])
+	}
+	if !strings.Contains(errs[0].Message, "tool call") {
+		t.Errorf("the message %q does not name the tool call", errs[0].Message)
+	}
+}
+
 // TestTheChatTemplateThinkingIsAskedFor covers the request shaping: the
 // model is asked to think through its chat template.
 func TestTheChatTemplateThinkingIsAskedFor(t *testing.T) {

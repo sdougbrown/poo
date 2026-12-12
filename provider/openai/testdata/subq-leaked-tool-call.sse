@@ -1,0 +1,11 @@
+data: {"id":"chatcmpl-leak","object":"chat.completion.chunk","created":1797331200,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-leak","object":"chat.completion.chunk","created":1797331200,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"content":"</|SQML| parameter> <|SQML| parameter name=\"description\" string=\"true\">Vet the unbreak worktree</|SQML| parameter>"},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-leak","object":"chat.completion.chunk","created":1797331200,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{"content":" <|SQML| parameter name=\"timeout\" string=\"false\">300000</|SQML| parameter> </|SQML| invoke> </|SQML| calls>"},"finish_reason":null,"logprobs":null}]}
+
+data: {"id":"chatcmpl-leak","object":"chat.completion.chunk","created":1797331200,"model":"subq-savant-1.4","choices":[{"index":0,"delta":{},"finish_reason":"stop","logprobs":null}]}
+
+data: {"id":"chatcmpl-leak","object":"chat.completion.chunk","created":1797331200,"model":"subq-savant-1.4","choices":[],"usage":{"prompt_tokens":900,"completion_tokens":40,"total_tokens":940}}
+
+data: [DONE]

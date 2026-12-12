@@ -209,3 +209,153 @@ func (f *degenerateFilter) Feed(text string) []core.StreamItem {
 func (f *degenerateFilter) Flush() []core.StreamItem {
 	return nil
 }
+
+// The markup a model's tool-call serializer writes when its output
+// reaches the endpoint as content instead of its tool-call channel.
+//
+// The serializer tags its pieces with a wire tag of its own, and the tag
+// rides inside brackets the endpoint never strips. The plain marker is
+// what the prose carries, whatever the piece around it is.
+const (
+	// sqmlMarker is the wire tag the serializer names itself by.
+	sqmlMarker = "|SQML|"
+	// sqmlOpen is the opening form the marker rides in, the one a
+	// split delta can start before the rest arrives.
+	sqmlOpen = "<|SQML|"
+)
+
+// leakedToolMarkupNote is what the model reads after its call arrived as
+// markup instead of a tool call.
+const leakedToolMarkupNote = "Your last turn carried your tool call as text markup instead of a tool call, so the call never arrived. Send it again as a tool call."
+
+// leakedMarkupFilter strips the tool-call markup a model leaked into its
+// prose and notes the loss.
+//
+// A model that serializes its calls in its own wire markup reaches a
+// server that answers over tool_calls properly with the markup in the
+// content: the server passes what it got through, and a call that failed
+// to serialize arrives as prose. The filter removes the serializer's
+// tokens, and what an open token holds is the call's payload rather than
+// the model's prose, so it goes too. It emits one recoverable error, so
+// the model is told the call never arrived and can send it again.
+type leakedMarkupFilter struct {
+	// buf holds the text seen so far that has not been emitted or
+	// dropped.
+	buf string
+	// depth is the number of open tokens the filter is inside. Text
+	// under an open token is the call's payload.
+	depth int
+	// noted reports that the note was made.
+	noted bool
+}
+
+// NewLeakedMarkupFilter returns a filter that strips the leaked
+// tool-call markup.
+func NewLeakedMarkupFilter() TextFilter {
+	return &leakedMarkupFilter{}
+}
+
+// Feed takes a text delta and returns the events it produced.
+//
+// The filter holds text back only while it may be the start of a marker
+// or the middle of one; the rest of the prose goes on as it arrives.
+func (f *leakedMarkupFilter) Feed(text string) []core.StreamItem {
+	f.buf += text
+	return f.drain(false)
+}
+
+// Flush returns the events the filter holds at the end of a stream.
+func (f *leakedMarkupFilter) Flush() []core.StreamItem {
+	return f.drain(true)
+}
+
+// drain walks the buffer, emitting the prose with the serializer's
+// tokens and payload gone.
+//
+// A token runs from the angle bracket before its marker to the one after
+// it. A token that opens raises the depth, and a token that closes lower
+// it: the text under an open token is the call's payload and is dropped.
+// At a stream's end everything held is let go.
+func (f *leakedMarkupFilter) drain(flush bool) []core.StreamItem {
+	var out []core.StreamItem
+	for {
+		i := strings.Index(f.buf, sqmlMarker)
+		if i < 0 {
+			break
+		}
+		start := strings.LastIndex(f.buf[:i], "<")
+		if start < 0 {
+			start = i
+		}
+		end := strings.Index(f.buf[i:], ">")
+		if end < 0 {
+			// The token's close has not arrived, so the token
+			// and everything after it are markup all the same.
+			f.note(&out)
+			f.buf = ""
+			return out
+		}
+		end += i
+		if f.depth == 0 {
+			// The prose before the serializer's first open
+			// token, or before a stray close, is the model's
+			// own.
+			if prose := f.buf[:start]; strings.TrimSpace(prose) != "" {
+				out = append(out, textEvent(prose))
+			}
+		}
+		f.note(&out)
+		if strings.HasPrefix(f.buf[start:], "</") {
+			if f.depth > 0 {
+				f.depth--
+			}
+		} else {
+			f.depth++
+		}
+		f.buf = f.buf[end+1:]
+	}
+	// Whatever is left may be the start of a token that has not arrived
+	// whole, so only a safe prefix is consumed.
+	keep := 0
+	if !flush {
+		keep = markerTail(f.buf)
+	}
+	if keep < len(f.buf) {
+		text := f.buf[:len(f.buf)-keep]
+		f.buf = f.buf[len(f.buf)-keep:]
+		if f.depth == 0 && strings.TrimSpace(text) != "" {
+			out = append(out, textEvent(text))
+		}
+	}
+	return out
+}
+
+// note sends the one recoverable error a stream may carry.
+func (f *leakedMarkupFilter) note(out *[]core.StreamItem) {
+	if f.noted {
+		return
+	}
+	f.noted = true
+	*out = append(*out, core.StreamItem{
+		Kind: "error",
+		Error: &core.StreamError{
+			Message:     leakedToolMarkupNote,
+			Recoverable: true,
+		},
+	})
+}
+
+// markerTail returns how many characters of the buffer's tail are a
+// prefix of an opening marker, so a marker split over deltas waits
+// whole. Both the call's opening and its closing tokens start with the
+// bracket and the marker, and either may arrive split.
+func markerTail(buf string) int {
+	for _, open := range []string{sqmlOpen, "</" + sqmlOpen} {
+		for n := len(open) - 1; n > 0; n-- {
+			if len(buf) >= n && buf[len(buf)-n:] == open[:n] {
+				return n
+			}
+		}
+	}
+	return 0
+}

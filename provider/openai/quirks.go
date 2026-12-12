@@ -45,6 +45,10 @@ const (
 	// blob is not the model's thinking; the wire has no field to send it
 	// back, so the reader leaves it out.
 	QuirkOpaqueReasoning = "opaque_reasoning"
+	// QuirkLeakedToolMarkup strips the tool-call markup a model leaks
+	// into its prose when its serializer reaches the endpoint as
+	// content, and notes the lost call so the model can send it again.
+	QuirkLeakedToolMarkup = "leaked_tool_markup"
 )
 
 // quirkProfile is one named quirk.
@@ -181,6 +185,12 @@ func init() {
 		name: QuirkOpaqueReasoning,
 		repairResponse: func(r *responseRepair) {
 			r.dropReasoning = true
+		},
+	})
+	registerQuirk(quirkProfile{
+		name: QuirkLeakedToolMarkup,
+		repairResponse: func(r *responseRepair) {
+			r.addFilter(chat.NewLeakedMarkupFilter())
 		},
 	})
 	registerQuirk(quirkProfile{
