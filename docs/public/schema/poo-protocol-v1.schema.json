@@ -350,6 +350,9 @@
             "null"
           ]
         },
+        "name": {
+          "type": "string"
+        },
         "profile": {
           "type": "string"
         },
@@ -735,6 +738,9 @@
             "array",
             "null"
           ]
+        },
+        "name": {
+          "type": "string"
         },
         "pending_run": {
           "$ref": "#/$defs/PendingRunInfo",
@@ -1395,6 +1401,9 @@
           "type": "string"
         },
         "mode": {
+          "type": "string"
+        },
+        "name": {
           "type": "string"
         },
         "records_dir": {
@@ -2105,6 +2114,22 @@
       ],
       "type": "object"
     },
+    "RenameParams": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "session_id"
+      ],
+      "type": "object"
+    },
     "RepeatCount": {
       "additionalProperties": false,
       "properties": {
@@ -2226,6 +2251,9 @@
         },
         "models": {
           "$ref": "#/$defs/ModelRoles"
+        },
+        "name": {
+          "type": "string"
         },
         "opening": {
           "type": "integer"
@@ -4112,6 +4140,15 @@
           "$ref": "#/$defs/SessionInfo"
         }
       },
+      "session/rename": {
+        "params": {
+          "$ref": "#/$defs/RenameParams"
+        },
+        "result": {
+          "additionalProperties": false,
+          "type": "object"
+        }
+      },
       "session/resume_run": {
         "params": {
           "$ref": "#/$defs/ResumeRunParams"
@@ -4652,6 +4689,27 @@
         },
         "params": {
           "$ref": "#/$defs/LoadParams"
+        }
+      },
+      "required": [
+        "id",
+        "jsonrpc",
+        "method"
+      ],
+      "type": "object"
+    },
+    {
+      "additionalProperties": false,
+      "properties": {
+        "id": {},
+        "jsonrpc": {
+          "const": "2.0"
+        },
+        "method": {
+          "const": "session/rename"
+        },
+        "params": {
+          "$ref": "#/$defs/RenameParams"
         }
       },
       "required": [
