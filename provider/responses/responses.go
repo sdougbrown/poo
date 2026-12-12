@@ -192,9 +192,15 @@ func (t *Transport) Fork(ctx context.Context, prev core.Rendered, appended []cor
 // Stream and Fork both go through it, so the timeout, the headers and the
 // error classification mean the same thing for both.
 func (t *Transport) open(ctx context.Context, body []byte, session string) (*responses.Reader, error) {
+	// One parse serves both bounds, and open runs once per attempt.
+	bound := responses.SilenceBound(body)
 	return support.OpenStream(ctx, support.OpenOptions[*responses.Reader]{
 		Client:  t.http,
 		Timeout: t.cfg.Timeout,
+		// A persistent turn can stay silent for the whole deadline, so
+		// its bound is the deadline rather than the default.
+		ProgressTimeout: bound,
+		IdleTimeout:     bound,
 		Request: func(ctx context.Context) (*http.Request, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, ResponsesURL(t.cfg.Endpoint), bytes.NewReader(body))
 			if err != nil {

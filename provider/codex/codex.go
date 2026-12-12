@@ -289,9 +289,15 @@ func (e *redirectError) Error() string {
 // the run is alive is a resolution that did not finish in time, not the
 // run stopping. That is why the parent is kept apart from it.
 func (t *Transport) open(ctx context.Context, body []byte, session string) (*responses.Reader, error) {
+	// One parse serves both bounds, and open runs once per attempt.
+	bound := responses.SilenceBound(body)
 	return support.OpenStream(ctx, support.OpenOptions[*responses.Reader]{
 		Client:  t.http,
 		Timeout: t.cfg.Timeout,
+		// A persistent turn can stay silent for the whole deadline, so
+		// its bound is the deadline rather than the default.
+		ProgressTimeout: bound,
+		IdleTimeout:     bound,
 		Classify: func(parent, request context.Context, resp *http.Response, err error) error {
 			// A redirect is refused with a message that says why: the
 			// request carries the conversation and the account, so it goes

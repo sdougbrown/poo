@@ -119,6 +119,35 @@ When `reasoning_levels` is set:
 
 When switching models mid-session in the REPL, if the current reasoning level is not accepted by the new model, poo resets it to `off`.
 
+## Persistent Reasoning
+
+Persistent reasoning is a mode, not another effort level. The model manages its time across repeated attempts against a deadline, instead of spending a fixed amount of reasoning per answer. It questions its assumptions, and uses what each attempt taught it on the next. The API refuses a request that sets both persistent reasoning and an effort, so a request carries one or the other.
+
+poo names the mode as a declared reasoning level, `persistent`, on a model that speaks the Responses API:
+
+```yaml
+# models.yaml
+endpoints:
+  openai-codex:
+    models:
+      gpt-6.3-astra:
+        reasoning:
+          mode: effort
+          param: reasoning_effort
+        reasoning_levels: [low, medium, high, xhigh, max, persistent]
+```
+
+Selecting the level makes the request carry `reasoning.experimental.persistent.deadline: "24h"`, the only deadline the API takes, and no effort. The request also includes the hosted `clock` tool, which the endpoint runs: poo sends no tool result for it. `24h` is the only deadline value, so the level is the whole setting. On any other wire the level is a configuration error, because only the Responses API carries persistent reasoning.
+
+The stream's progress and idle bounds follow the deadline for a persistent request, so a turn that reasons for hours is not ended as a hung stream.
+
+The response carries timing items beside the answer: `reasoning_deadline` (the absolute cutoff), `current_time_reminder`, and the `clock_call`/`clock_call_output` pair. poo keeps them as provider blocks, the same opaque mechanism that carries encrypted reasoning (see [Wire API Mapping](/reference/wire-api-mapping)), so a stateless request gives them back with the history.
+
+What poo does not do yet:
+
+- **Renew the deadline.** A `configuration_update` input item renews it for 24 hours mid-turn.
+- **A settle reason for the expiry.** A response that runs out reports `incomplete_details.reason: reasoning_deadline_exceeded` as a named provider error, not a settle reason of its own.
+
 ## Per-Model Sampling
 
 poo supports four sampling parameters: `temperature`, `top_p`, `top_k`, and `min_p`. Unset parameters are omitted from requests so the endpoint uses its own defaults.

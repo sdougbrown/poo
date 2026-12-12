@@ -1135,3 +1135,31 @@ roles:
 		t.Errorf("the failure names %q, want the model's api field", failure.Field)
 	}
 }
+
+// TestCodexReasoningNeverFallsBackToPersistent covers the transport's
+// fallback level. It is the quietest real level, because the persistent mode
+// spends the most time rather than the least.
+func TestCodexReasoningNeverFallsBackToPersistent(t *testing.T) {
+	r := &config.Runtime{Settings: &config.Settings{}}
+	cases := []struct {
+		name   string
+		levels []string
+		want   string
+	}{
+		{"persistent first", []string{"persistent", "low", "high"}, "low"},
+		{"persistent alone", []string{"persistent"}, ""},
+		{"an off word wins", []string{"off", "low"}, ""},
+		{"the usual list", []string{"low", "medium", "high"}, "low"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			model := core.ModelInfo{
+				Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort},
+				ReasoningLevels: c.levels,
+			}
+			if got := r.CodexReasoning(model); got != c.want {
+				t.Errorf("the fallback is %q, want %q", got, c.want)
+			}
+		})
+	}
+}

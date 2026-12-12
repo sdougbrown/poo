@@ -3,6 +3,8 @@ package config
 import (
 	"slices"
 
+	"github.com/sdougbrown/poo/core"
+
 	lspmanifest "github.com/sdougbrown/poo/ext/lsp/manifest"
 	"github.com/sdougbrown/poo/safety/exec"
 )
@@ -30,6 +32,12 @@ func (r *Runtime) LSPServerNames() []string {
 // check inheritance and opt-out.
 func (r *Runtime) ProfileHooks(name string) []string {
 	return slices.Clone(r.resolvedProfiles[name].hooks)
+}
+
+// CodexReasoning is the reasoning level a Codex request falls back to, for
+// the tests that check it never lands on a mode.
+func (r *Runtime) CodexReasoning(model core.ModelInfo) string {
+	return r.codexReasoning(model)
 }
 
 // ModelAPIKey is the key the runtime sends for a model, for the tests that check

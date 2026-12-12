@@ -617,3 +617,32 @@ func TestACompactionThatNeverReachedTheEndpointIsNotBilled(t *testing.T) {
 		t.Errorf("the compaction reported the usage %+v, want none", res.Usage)
 	}
 }
+
+// TestACompactionIsNeverAPersistentTurn covers the reasoning a compaction drops.
+// A session can run at the persistent level, but a compaction reads the view
+// once: its request carries no persistent deadline, and no hosted clock, so
+// the window it installs holds no timing items.
+func TestACompactionIsNeverAPersistentTurn(t *testing.T) {
+	srv := newServer(t, compactionStream(compactionItem))
+	tr := newTransport(srv.URL, func(o *codex.Options) { o.Reasoning = "persistent" })
+
+	_, err := tr.Compact(context.Background(), core.NativeCompaction{
+		Model: core.ModelInfo{
+			ModelID:         "gpt-6.3-astra",
+			API:             core.APIResponses,
+			Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort},
+			ReasoningLevels: []string{"low", "persistent"},
+		},
+		View: compactView(),
+	})
+	if err != nil {
+		t.Fatalf("compacting the view: %v", err)
+	}
+	req := srv.request(t, 0)
+	if raw, ok := req.fields["reasoning"]; ok {
+		t.Errorf("the compaction request carries reasoning: %s", raw)
+	}
+	if raw := string(req.fields["tools"]); strings.Contains(raw, `"clock"`) {
+		t.Errorf("the compaction request carries the clock: %s", raw)
+	}
+}

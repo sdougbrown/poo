@@ -1386,3 +1386,75 @@ func TestAnAudioAttachmentReachesTheRequest(t *testing.T) {
 		})
 	}
 }
+
+// TestPersistentReasoningReplacesEffortAndIncludesTheClock covers the persistent
+// level: it is not an effort, so the request carries the deadline instead of
+// an effort, and the hosted clock travels with it.
+func TestPersistentReasoningReplacesEffortAndIncludesTheClock(t *testing.T) {
+	srv := newServer(t, completedStream)
+	tr := newTransport(srv.URL, func(o *codex.Options) {
+		o.ModelInfo = core.ModelInfo{
+			ModelID:         "gpt-6.3-astra",
+			API:             core.APIResponses,
+			Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort},
+			ReasoningLevels: []string{"low", "medium", "high", "xhigh", "max", "persistent"},
+		}
+	})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		Model:     "gpt-6.3-astra",
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		MaxTokens: 64,
+		Reasoning: "persistent",
+	})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+	read(t, reader)
+
+	req := srv.request(t, 0)
+	expectJSON(t, json.RawMessage(req.fields["reasoning"]), `{"experimental":{"persistent":{"deadline":"24h"}}}`)
+	var tools []map[string]any
+	if err := json.Unmarshal(req.fields["tools"], &tools); err != nil {
+		t.Fatalf("the request's tools do not decode: %v", err)
+	}
+	found := false
+	for _, tool := range tools {
+		if tool["type"] == "clock" {
+			found = true
+			if len(tool) != 1 {
+				t.Errorf("the clock tool carries more than its type: %v", tool)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the request carries no clock tool: %s", req.fields["tools"])
+	}
+}
+
+// TestAnEffortRequestCarriesNoClock covers the other side: the clock belongs to
+// the persistent request alone.
+func TestAnEffortRequestCarriesNoClock(t *testing.T) {
+	srv := newServer(t, completedStream)
+	tr := newTransport(srv.URL, func(o *codex.Options) {
+		o.ModelInfo = core.ModelInfo{
+			ModelID:   "gpt-6.3-astra",
+			Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort},
+		}
+	})
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		Model:     "gpt-6.3-astra",
+		Messages:  []core.Message{core.NewTextMessage(core.RoleUser, "hi")},
+		MaxTokens: 64,
+		Reasoning: "high",
+	})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+	read(t, reader)
+
+	if tools := string(srv.request(t, 0).fields["tools"]); strings.Contains(tools, `"clock"`) {
+		t.Errorf("an effort request carries the clock: %s", tools)
+	}
+}

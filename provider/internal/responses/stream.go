@@ -123,6 +123,11 @@ type Reader struct {
 	// reasoning holds the reasoning items the response produced, in
 	// order, so the core records them with the response's message.
 	reasoning []core.ProviderBlock
+	// timing holds the persistent request's timing items, in order. They
+	// are kept apart from the reasoning items: the core pairs the first
+	// reasoning block with the response's thinking block, and a deadline
+	// is not that block's companion.
+	timing []core.ProviderBlock
 	// captureOutput reports that the reader keeps the response's output
 	// items whole. A compaction reads them back; a turn's reader does not
 	// hold a second copy of its answer.
@@ -300,14 +305,22 @@ func (r *Reader) ReportedUsage() *core.UsageReport {
 }
 
 // ReportProviderBlocks returns the reasoning items the response
-// produced, in order.
+// produced, in order, then the timing items.
 //
 // The endpoint returns the reasoning it thought with as an item that is
 // opaque to the harness. The item's summary is what the model wrote, and its
 // encrypted payload has to travel back with the next request. The core records
 // them with the response's message, so the next request gives them back.
+//
+// A persistent request's timing items follow: the deadline, the time
+// reminders and the clock calls. They are opaque too, and the API asks for
+// them back with the next request. They come after the reasoning because the
+// core gives the first block to the thinking block, and the reasoning item is
+// the one that belongs there.
 func (r *Reader) ReportProviderBlocks() []core.ProviderBlock {
-	return r.reasoning
+	out := make([]core.ProviderBlock, 0, len(r.reasoning)+len(r.timing))
+	out = append(out, r.reasoning...)
+	return append(out, r.timing...)
 }
 
 // capture records an output item when the reader was asked to keep the
@@ -470,6 +483,14 @@ func (r *Reader) itemDone(ev event) []core.StreamItem {
 	if !ok {
 		return nil
 	}
+	if isTimingItem(it.Type) {
+		// The timing items are the endpoint's own: the deadline the
+		// persistent request runs under, the time reminders, and the clock
+		// calls. They are opaque to the harness and have to travel back
+		// with the next request, the way reasoning does.
+		r.timing = append(r.timing, timingBlock(ev.Item, it))
+		return nil
+	}
 	switch it.Type {
 	case "reasoning":
 		if block, ok := reasoningBlock(ev.Item, it); ok {
@@ -599,6 +620,9 @@ func (r *Reader) terminal(ev event) ([]core.StreamItem, error) {
 	if blocks, ok := terminalReasoning(resp.Output); ok {
 		r.reasoning = blocks
 	}
+	if blocks, ok := terminalTiming(resp.Output); ok {
+		r.timing = blocks
+	}
 
 	switch resp.Status {
 	case "incomplete":
@@ -611,6 +635,15 @@ func (r *Reader) terminal(ev event) ([]core.StreamItem, error) {
 			r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: core.FinishLength})
 		case "content_filter":
 			r.pending = append(r.pending, core.StreamItem{Kind: "finish", FinishReason: core.FinishRefusal})
+		case "reasoning_deadline_exceeded":
+			// The persistent deadline is a limit the request set, not a
+			// fault of the endpoint, and it is not the output limit: the
+			// stop is named for what ran out.
+			return nil, &core.ProviderError{
+				Kind:    core.ProviderKindDeadlineExceeded,
+				Code:    reason,
+				Message: "the persistent reasoning deadline ran out before the model finished",
+			}
 		default:
 			return nil, &core.ProviderError{
 				Kind:    core.ProviderKindServer,
@@ -750,6 +783,37 @@ func terminalReasoning(output []json.RawMessage) ([]core.ProviderBlock, bool) {
 	return blocks, len(blocks) > 0
 }
 
+// terminalTiming returns the timing items the terminal response carries,
+// and reports whether it carried any.
+//
+// The endpoint may report the timing items only in the terminal response's
+// output, as it does the encrypted reasoning. The terminal items are the
+// response's items whole, so they replace what the stream holds when there
+// are any. A response that reports none keeps the items its events carried.
+func terminalTiming(output []json.RawMessage) ([]core.ProviderBlock, bool) {
+	var blocks []core.ProviderBlock
+	for _, raw := range output {
+		it, ok := decodeItem(raw)
+		if !ok || !isTimingItem(it.Type) {
+			continue
+		}
+		blocks = append(blocks, timingBlock(raw, it))
+	}
+	return blocks, len(blocks) > 0
+}
+
+// timingBlock returns the provider block a timing item rides as.
+//
+// The item is the endpoint's own, and the API asks for it back with the next
+// request, so it is kept verbatim.
+func timingBlock(raw json.RawMessage, it item) core.ProviderBlock {
+	return core.ProviderBlock{
+		API:  core.APIResponses,
+		Type: it.Type,
+		Data: append(json.RawMessage(nil), raw...),
+	}
+}
+
 // reasoningBlock returns the provider block a reasoning item rides as,
 // and whether the endpoint could take the item back.
 //
@@ -767,6 +831,19 @@ func reasoningBlock(raw json.RawMessage, it item) (core.ProviderBlock, bool) {
 		Type: "reasoning",
 		Data: append(json.RawMessage(nil), raw...),
 	}, true
+}
+
+// isTimingItem reports whether an item type is one of the timing items.
+//
+// The API returns the absolute deadline, the current time, and the clock
+// calls that read it. None of them is an answer or a tool call the harness
+// runs.
+func isTimingItem(t string) bool {
+	switch t {
+	case "reasoning_deadline", "current_time_reminder", "clock_call", "clock_call_output":
+		return true
+	}
+	return false
 }
 
 // decodeItem decodes the item an event carries.
