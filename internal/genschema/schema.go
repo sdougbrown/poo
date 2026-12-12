@@ -197,43 +197,22 @@ func (g *generator) registerStruct(name string, t reflect.Type) error {
 
 // liveStateDefs registers the live state's three forms: the full state
 // the struct walks into, and the summary and minimal forms Fit fits the
-// state into, named for the unexported types that encode them. The
-// state's definition is the one of the three the wire carries.
+// state into. Each form is a type of its own in the contract, so the
+// walker reads the shapes the wire encodes from the types themselves.
+// The state's definition is the one of the three the wire carries.
 func (g *generator) liveStateDefs() error {
 	if _, ok := g.defs["LiveState"]; ok {
 		return nil
 	}
-	if err := g.registerStruct("LiveStateFull", reflect.TypeOf(protocol.LiveState{})); err != nil {
-		return err
+	for name, sample := range map[string]any{
+		"LiveStateFull":    protocol.LiveState{},
+		"LiveStateSummary": protocol.LiveStateSummary{},
+		"LiveStateMinimal": protocol.LiveStateMinimal{},
+	} {
+		if err := g.registerStruct(name, reflect.TypeOf(sample)); err != nil {
+			return err
+		}
 	}
-	g.defs["LiveStateSummaryModel"] = object(map[string]any{
-		"chat":           map[string]any{"type": "string"},
-		"reasoning":      map[string]any{"type": "string"},
-		"reasoning_mode": map[string]any{"type": "string"},
-		"context_limit":  map[string]any{"type": "integer"},
-		"input_limit":    map[string]any{"type": "integer"},
-		"max_output":     map[string]any{"type": "integer"},
-	}, []string{"chat", "context_limit"})
-	g.defs["LiveStateSummary"] = object(map[string]any{
-		"session":   map[string]any{"$ref": "#/$defs/LiveSession"},
-		"admission": map[string]any{"type": "string"},
-		"run":       map[string]any{"$ref": "#/$defs/LiveRun", "type": []string{"object", "null"}},
-		"model":     map[string]any{"$ref": "#/$defs/LiveStateSummaryModel"},
-		"context":   map[string]any{"$ref": "#/$defs/LiveContext"},
-		"rev":       map[string]any{"type": "integer"},
-		"counts":    map[string]any{"type": []string{"object", "null"}, "additionalProperties": map[string]any{"type": "integer"}},
-		"truncated": map[string]any{"type": "boolean"},
-	}, []string{"admission", "context", "model", "rev", "session", "truncated"})
-	g.defs["LiveStateMinimalSession"] = object(map[string]any{
-		"id": map[string]any{"type": "string"},
-	}, []string{"id"})
-	g.defs["LiveStateMinimal"] = object(map[string]any{
-		"session":   map[string]any{"$ref": "#/$defs/LiveStateMinimalSession"},
-		"admission": map[string]any{"type": "string"},
-		"run":       map[string]any{"$ref": "#/$defs/LiveRun", "type": []string{"object", "null"}},
-		"rev":       map[string]any{"type": "integer"},
-		"truncated": map[string]any{"type": "boolean"},
-	}, []string{"admission", "rev", "session", "truncated"})
 	g.defs["LiveState"] = map[string]any{"oneOf": []any{
 		map[string]any{"$ref": "#/$defs/LiveStateFull"},
 		map[string]any{"$ref": "#/$defs/LiveStateSummary"},

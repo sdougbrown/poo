@@ -17,7 +17,10 @@ import (
 // order the run produced them, so a client in another language can
 // test its decoding against lines a real run produced. Recording is a
 // developer's step — CI validates the checked-in file instead — so a
-// run without the variable records nothing.
+// run without the variable records nothing, and a file that exists is
+// refused rather than truncated: a recording that quietly replaced the
+// checked-in coverage with the last suite's lines would lose what the
+// file held. Remove the file first to record over it.
 //
 // A line that is not JSON is not recorded: it carries nothing a
 // decoder can be tested with.
@@ -58,9 +61,9 @@ func startFixtureRecording(t *testing.T) {
 	if path == "" {
 		return
 	}
-	file, err := os.Create(path)
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
-		t.Fatalf("opening the fixture file %s: %v", path, err)
+		t.Fatalf("opening the fixture file %s: %v — remove the file first, so a recording never quietly replaces one", path, err)
 	}
 	var mu sync.Mutex
 	var closed atomic.Bool

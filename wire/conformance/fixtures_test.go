@@ -142,6 +142,7 @@ func TestEveryCoreEventNameHasAPayload(t *testing.T) {
 		core.EventCompactionEnded,
 		core.EventModelOutputLimit,
 		core.EventModelsChanged,
+		core.EventSessionRenamed,
 	}
 	for _, name := range names {
 		if _, ok := protocol.EventPayloads[string(name)]; !ok {

@@ -530,6 +530,9 @@
           "$ref": "#/$defs/events/session.models_changed"
         },
         {
+          "$ref": "#/$defs/events/session.renamed"
+        },
+        {
           "$ref": "#/$defs/events/tool.call"
         },
         {
@@ -3659,6 +3662,33 @@
         ],
         "type": "object"
       },
+      "session.renamed": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "type": {
+            "const": "session.renamed"
+          }
+        },
+        "required": [
+          "name",
+          "seq",
+          "session_id",
+          "type"
+        ],
+        "type": "object"
+      },
       "tool.call": {
         "additionalProperties": false,
         "properties": {
@@ -3974,6 +4004,9 @@
             },
             {
               "$ref": "#/$defs/events/session.models_changed"
+            },
+            {
+              "$ref": "#/$defs/events/session.renamed"
             },
             {
               "$ref": "#/$defs/events/tool.call"
@@ -4292,6 +4325,9 @@
             },
             {
               "$ref": "#/$defs/events/session.models_changed"
+            },
+            {
+              "$ref": "#/$defs/events/session.renamed"
             },
             {
               "$ref": "#/$defs/events/tool.call"

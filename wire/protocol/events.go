@@ -395,6 +395,13 @@ type ModelsChanged struct {
 	Warnings []string `json:"warnings"`
 }
 
+// SessionRenamed is the payload of the session.renamed event.
+type SessionRenamed struct {
+	// Name is the session's name, and empty when the rename cleared
+	// one.
+	Name string `json:"name"`
+}
+
 // EventPayloads maps an event type to the zero value of the struct
 // that owns its payload fields.
 //
@@ -431,4 +438,5 @@ var EventPayloads = map[string]any{
 	"compaction.ended":       CompactionEnded{},
 	"model.output_limit":     ModelOutputLimit{},
 	"session.models_changed": ModelsChanged{},
+	"session.renamed":        SessionRenamed{},
 }

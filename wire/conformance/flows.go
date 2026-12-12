@@ -904,6 +904,24 @@ func (s *suite) outputLimit() {
 	}
 }
 
+// rename covers the flow of a client that names a session: the rename
+// answers, and the session.renamed event names what the session is
+// called now.
+func (s *suite) rename() {
+	s.t.Helper()
+	c, sessionID := s.open(s.turns, nil)
+	c.call(protocol.MethodSessionRename, map[string]any{
+		"session_id": sessionID,
+		"name":       "the suite's session",
+	}, &struct{}{})
+	renamed := c.waitEvent("the rename", func(e event) bool {
+		return e.Type == "session.renamed"
+	})
+	if name, _ := renamed.Payload["name"].(string); name != "the suite's session" {
+		s.t.Errorf("the rename named the session %q, want the new name", renamed.Payload["name"])
+	}
+}
+
 // heardAndSaid covers the flow of a client that shows the answer as it
 // arrives: the note says what the user had seen, and the answer the
 // model gave is unchanged.
