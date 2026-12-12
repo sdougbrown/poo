@@ -29,6 +29,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionResumeRun(req.Params)
 	case protocol.MethodSessionGet:
 		return s.sessionGet(req.Params)
+	case protocol.MethodSessionRename:
+		return s.sessionRename(req.Params)
 	case protocol.MethodSessionConfigure:
 		return s.sessionConfigure(req.Params)
 	case protocol.MethodSessionFocus:
@@ -213,6 +215,7 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 func (s *server) sessionInfoOf(entry *session) protocol.SessionInfo {
 	info := protocol.SessionInfo{
 		SessionID: entry.id,
+		Name:      entry.info.Name,
 		Mode:      entry.info.Mode,
 		Tools:     entry.info.Tools,
 		Skills:    entry.info.Skills,
@@ -282,6 +285,7 @@ func (s *server) sessionGet(raw json.RawMessage) (any, *protocol.Error) {
 	}
 	result := protocol.GetResult{
 		State:     string(entry.sess.State()),
+		Name:      entry.sess.Name(),
 		Jobs:      jobsOf(entry.sess),
 		Prompt:    promptOf(entry.sess),
 		Reasoning: entry.sess.ReasoningLevel(),
@@ -297,6 +301,27 @@ func (s *server) sessionGet(raw json.RawMessage) (any, *protocol.Error) {
 		result.Awaiting = awaiting
 	}
 	return s.getResult(result), nil
+}
+
+// sessionRename sets or clears a session's name.
+//
+// The rename is not gated on the session's run: the name is not part of
+// the model's context, so a running session takes one. The name is a
+// record, so the write is what decides, and a store that refuses it leaves
+// the session's name as it was.
+func (s *server) sessionRename(raw json.RawMessage) (any, *protocol.Error) {
+	var params protocol.RenameParams
+	if err := protocol.DecodeParams(raw, &params); err != nil {
+		return nil, paramsFailure(err)
+	}
+	entry, rerr := s.lookup(params.SessionID)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if err := entry.sess.SetName(context.Background(), params.Name); err != nil {
+		return nil, failure(err)
+	}
+	return map[string]any{}, nil
 }
 
 // sessionConfigure changes a session between its runs.

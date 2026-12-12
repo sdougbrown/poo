@@ -854,6 +854,7 @@ func (s *FileStore) summarize(id string) (Listing, error) {
 	sum.WorkingDir = scan.workingDir
 	sum.Profile = scan.profile
 	sum.Build = scan.build
+	sum.Name = scan.name
 	sum.Runs = scan.runs
 	sum.LastReason = scan.lastReason
 	sum.LastActivity = scan.lastActivity

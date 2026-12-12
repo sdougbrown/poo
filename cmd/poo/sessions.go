@@ -63,10 +63,11 @@ func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) ex
 		return exit{}
 	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tCREATED\tPROFILE\tRUNS\tREASON\tSIZE\tLOCKED")
+	fmt.Fprintln(w, "ID\tNAME\tCREATED\tPROFILE\tRUNS\tREASON\tSIZE\tLOCKED")
 	for _, summary := range summaries {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%d\t%t\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%d\t%t\n",
 			summary.ID,
+			summary.Name,
 			summary.CreatedAt.Format(time.RFC3339),
 			summary.Profile,
 			summary.Runs,

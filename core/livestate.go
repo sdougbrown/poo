@@ -221,6 +221,8 @@ const (
 type LiveSession struct {
 	// ID is the session's id.
 	ID string `json:"id"`
+	// Name is the session's name, and absent when it has none.
+	Name string `json:"name,omitempty"`
 	// Mode is how the session was opened.
 	Mode string `json:"mode"`
 	// WorkingDir is the directory the tools work in.
@@ -1618,6 +1620,7 @@ func (s *Session) publishBaseline(info baselineInfo) {
 	tx := s.liveTxLocked()
 	identity := LiveSession{
 		ID:         s.opts.SessionID,
+		Name:       s.name,
 		Mode:       s.opts.openingMode,
 		WorkingDir: s.opts.WorkingDir,
 		// The records a session keeps live in the session directory it

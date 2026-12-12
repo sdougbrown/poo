@@ -95,7 +95,7 @@ poo sessions list
 poo sessions list --json
 ```
 
-Table columns: `ID`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`.
+Table columns: `ID`, `NAME`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. The name is the one the latest `session.named` record set, and it is empty for a session that was never named.
 
 ### Pruning and Retention
 

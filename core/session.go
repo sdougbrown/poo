@@ -144,6 +144,14 @@ type Session struct {
 	// channel counts as durably blocked under testing/synctest. Lock order:
 	// configureMu -> mu -> events.mu.
 	configureMu chan struct{}
+	// nameMu serializes renames across their record write and live-state
+	// publish, so the name in memory is the one the last record holds. It is
+	// a one-slot channel for the reason configureMu is. Lock order:
+	// nameMu -> mu -> events.mu.
+	nameMu chan struct{}
+	// name is the session's name, and empty when it has none. The latest
+	// session.named record is its source.
+	name string
 	// fenced reports that the close has begun: a record write that has
 	// not registered yet is refused, and the close waits for the ones
 	// that have before it flushes.
@@ -960,6 +968,7 @@ func constructSession(opts Options) (*Session, error) {
 		jobQueued:           make(chan struct{}, 1),
 		jobCompletionsDone:  make(chan struct{}, 1),
 		configureMu:         make(chan struct{}, 1),
+		nameMu:              make(chan struct{}, 1),
 		gatesDone:           make(chan struct{}, 1),
 		deciderModel:        opts.DeciderModel,
 	}

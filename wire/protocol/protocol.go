@@ -33,6 +33,9 @@ const (
 	MethodSessionResumeRun = "session/resume_run"
 	// MethodSessionGet reports a session's state.
 	MethodSessionGet = "session/get"
+	// MethodSessionRename sets or clears a session's name. The name is a
+	// session-log fact, so a rename is allowed while a run is active.
+	MethodSessionRename = "session/rename"
 	// MethodSessionConfigure changes a session between its runs.
 	MethodSessionConfigure = "session/configure"
 	// MethodSessionFocus sets the repository the session is working in.

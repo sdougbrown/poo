@@ -245,6 +245,19 @@ type CreateParams struct {
 	// SessionDir is where the session's records live, for a logged
 	// session and for a durable one whose store names a directory.
 	SessionDir string `json:"session_dir,omitempty"`
+	// Name is the session's name. It is recorded as the session's first
+	// session.named record, and it is absent when the session starts
+	// unnamed.
+	Name string `json:"name,omitempty"`
+}
+
+// RenameParams are the params of session/rename.
+type RenameParams struct {
+	// SessionID identifies the session.
+	SessionID string `json:"session_id"`
+	// Name is the new name. It is bounded and holds no control
+	// character, and an empty name clears the session's name.
+	Name string `json:"name"`
 }
 
 // LoadParams are the params of session/load.
@@ -274,6 +287,8 @@ type ResumeRunResult struct {
 type SessionInfo struct {
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
+	// Name is the session's name, and absent when it has none.
+	Name string `json:"name,omitempty"`
 	// Mode is the session's persistence mode.
 	Mode string `json:"mode"`
 	// SessionDir is the session's directory. It is present when the
@@ -383,6 +398,8 @@ type AwaitingStatus struct {
 type GetResult struct {
 	// State is where the session is in the loop.
 	State string `json:"state"`
+	// Name is the session's name, and absent when it has none.
+	Name string `json:"name,omitempty"`
 	// RunID identifies the active run, when there is one.
 	RunID string `json:"run_id,omitempty"`
 	// Jobs are the session's jobs.
@@ -642,6 +659,8 @@ type LiveState struct {
 type LiveSession struct {
 	// ID is the session's id.
 	ID string `json:"id"`
+	// Name is the session's name, and absent when it has none.
+	Name string `json:"name,omitempty"`
 	// Mode is how the session was opened.
 	Mode string `json:"mode"`
 	// WorkingDir is the directory the tools work in.

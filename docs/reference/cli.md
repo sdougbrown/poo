@@ -329,7 +329,7 @@ poo auth import pi --from ~/.pi/agent/auth.json --force
 
 ### `poo sessions list`
 
-List sessions in the session store with columns `ID`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
+List sessions in the session store with columns `ID`, `NAME`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
