@@ -2,6 +2,7 @@ package wire_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -9,7 +10,9 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
@@ -203,11 +206,16 @@ func TestAnOversizedAttachmentIsRefused(t *testing.T) {
 	}
 }
 
-// A message's attachment is accepted like a prompt's, and the queued input
-// record carries it.
+// A message's attachment is accepted like a prompt's: it rides the queued
+// record, the delivered message event and the provider request.
 func TestAMessageAttachmentIsAccepted(t *testing.T) {
-	transport := newBlockingTransport()
-	factory := visionFactory(t, func() core.ChatTransport { return transport })
+	// The first request is held, so the steer lands while the run is still
+	// running, and it is released to succeed, so the steer is delivered.
+	tr := &gatedWireTransport{Transport: pootest.NewTransport(
+		pootest.Turn{Text: "first", Finish: "stop"},
+		pootest.Turn{Text: "second", Finish: "stop"},
+	), entered: make(chan struct{}), release: make(chan struct{})}
+	factory := visionFactory(t, func() core.ChatTransport { return tr })
 	h := newHarness(t, factory, wire.Bounds{})
 	h.initialize()
 
@@ -215,9 +223,11 @@ func TestAMessageAttachmentIsAccepted(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "start"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	// The run holds its first request open, so the message lands while it is
-	// still running.
-	transport.waitStarted(t)
+	select {
+	case <-tr.entered:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the first request never reached the transport")
+	}
 	if _, rerr := h.call(protocol.MethodRunMessage, protocol.MessageParams{
 		SessionID:   sessionID,
 		Text:        "look",
@@ -225,8 +235,43 @@ func TestAMessageAttachmentIsAccepted(t *testing.T) {
 	}); rerr != nil {
 		t.Fatalf("the message was refused: %v", rerr)
 	}
-	transport.release()
+	close(tr.release)
 	h.event("run.settled")
+
+	// The delivered event names the attachment without its bytes.
+	delivered := h.event("input.delivered")
+	rawDelivered, err := json.Marshal(delivered.Fields["attachments"])
+	if err != nil {
+		t.Fatalf("marshaling the delivered attachments: %v", err)
+	}
+	var deliveredMetas []protocol.AttachmentMeta
+	if err := json.Unmarshal(rawDelivered, &deliveredMetas); err != nil {
+		t.Fatalf("decoding the delivered attachments: %v", err)
+	}
+	if len(deliveredMetas) != 1 || deliveredMetas[0].MediaType != "image/png" || deliveredMetas[0].Size != len(pngHead) {
+		t.Errorf("the delivered event's attachments = %+v, want the png's metadata", deliveredMetas)
+	}
+	if bytes.Contains(rawDelivered, []byte(base64.StdEncoding.EncodeToString(pngHead))) {
+		t.Error("the delivered event carries the image's bytes")
+	}
+
+	// The provider saw the picture as image content in the user message.
+	found := false
+	for _, request := range tr.Requests() {
+		for _, msg := range request.Messages {
+			if msg.Role != core.RoleUser {
+				continue
+			}
+			for _, block := range msg.Content {
+				if block.Kind == core.ContentImage && bytes.Equal(block.Data, pngHead) {
+					found = true
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("no provider request carries the message's image")
+	}
 
 	// The queued event names the attachment without its bytes.
 	evt := h.event("input.queued")
@@ -245,4 +290,28 @@ func TestAMessageAttachmentIsAccepted(t *testing.T) {
 	if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(pngHead))) {
 		t.Error("the event carries the image's bytes")
 	}
+}
+
+// gatedWireTransport holds its first request until the test releases it, so a
+// steer lands while the run it steers is still running. It differs from the
+// core helper in returning a scripted turn, so the run continues.
+type gatedWireTransport struct {
+	*pootest.Transport
+	// entered closes when the first request is inside the transport.
+	entered chan struct{}
+	// release lets that request through.
+	release chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedWireTransport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
+	first := false
+	g.once.Do(func() {
+		first = true
+		close(g.entered)
+	})
+	if first {
+		<-g.release
+	}
+	return g.Transport.Stream(ctx, req)
 }
