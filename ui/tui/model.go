@@ -133,9 +133,12 @@ type model struct {
 	// mouse says the interface captures the mouse, so the wheel scrolls and
 	// a click expands a tool call: the terminal adapter's startup choice
 	// until the person toggles it.
-	mouse     bool
-	drag      dragRouter
-	selection *selection
+	mouse bool
+	// copyScreen says a drag copies the screen's rows as they read, not the
+	// source they were laid out from.
+	copyScreen bool
+	drag       dragRouter
+	selection  *selection
 }
 
 // newModel returns the interface over a session.
@@ -607,6 +610,14 @@ func (m *model) local(action string) tea.Cmd {
 		if !m.drag.enabled {
 			return m.replayDrag(m.drag.take())
 		}
+	case "local.toggle_copy":
+		m.copyScreen = !m.copyScreen
+		state := "the source"
+		if m.copyScreen {
+			state = "the screen, wrapped rows as they read"
+		}
+		m.transcript.notice("drag copies %s", state)
+		m.refreshViewport()
 	case "local.toggle_mouse":
 		m.mouse = !m.mouse
 		if m.mouse {
@@ -1026,6 +1037,12 @@ func (m *model) fitViewport() {
 	if m.follow {
 		m.viewport.GotoBottom()
 	}
+}
+
+// bodyTop is the frame row the body's first row draws on: the header's rows
+// come before it.
+func (m *model) bodyTop() int {
+	return len(m.headerLines())
 }
 
 // bodyHeight is the rows the transcript or the panel gets: what the chrome, the

@@ -78,6 +78,7 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 		WorkingDir: session.workingDir,
 		ResumeID:   session.resumeID,
 		Mouse:      mouseCapture(inv),
+		CopyScreen: session.copyScreen,
 	})}
 }
 

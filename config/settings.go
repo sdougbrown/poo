@@ -122,6 +122,10 @@ type Settings struct {
 	// binary launches. The name is one the binary links; a binary
 	// without the named interface shows its usage.
 	UI string `json:"ui,omitempty"`
+	// UICopy is what a drag in the fullscreen interface copies: "source"
+	// (the default) rejoins the rows the width wrapped, and "screen" takes
+	// them as they read. It is the tui's, and the repl ignores it.
+	UICopy string `json:"ui_copy,omitempty"`
 	// ModelsFile names a models file — the endpoints that can be reached, each
 	// with the models it serves — that the catalog reads as a layer below these
 	// settings. A field the file sets is overridden field by field by the

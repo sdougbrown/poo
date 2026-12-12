@@ -37,6 +37,7 @@ var localCommands = []protocol.PaletteEntry{
 	{ID: "local.open_jobs", Title: "Show the jobs and feeds", Intent: "local.open_jobs"},
 	{ID: "local.copy_reply", Title: "Copy the last reply", Intent: "local.copy_reply"},
 	{ID: "local.toggle_mouse", Title: "Toggle mouse capture", Intent: "local.toggle_mouse"},
+	{ID: "local.toggle_copy", Title: "Toggle copying the screen instead of the source", Intent: "local.toggle_copy"},
 	{ID: "local.toggle_receive", Title: "Toggle experimental drag receive", Intent: "local.toggle_receive"},
 }
 

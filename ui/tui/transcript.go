@@ -54,6 +54,14 @@ type layout struct {
 	// heads are a tool block's head rows, by row, with the call each
 	// toggles.
 	heads map[int]*toolview.Call
+	// source is the block's text laid out unwrapped: what a copy maps a
+	// selection of rows back onto. A tool block's rows carry their own
+	// logical lines, so it has none.
+	source []string
+	// logical is a tool block's drawn rows' logical lines, by row, and
+	// continues says which of them go on with the row above.
+	logical   []string
+	continues []bool
 	// done is how much of a reply's source is committed: the paragraphs it
 	// finished, rendered once into committed. Only the block after them
 	// renders again as deltas land.
@@ -206,7 +214,21 @@ func (t *transcript) setTheme(theme protocol.Theme) bool {
 // its rows until its text or the width changes: a resize lays every block out
 // again, and a delta lays out only the reply it extends.
 func (t *transcript) lines(width int) []string {
+	lines, _ := t.rows(width)
+	return lines
+}
+
+// blockRowsAt is where a block's rows land in the transcript: the first row,
+// and how many rows it drew.
+type blockRowsAt struct {
+	row, rows int
+}
+
+// rows lays the transcript out at a width and maps each block to where its
+// rows land. A block that draws nothing is absent from the map.
+func (t *transcript) rows(width int) ([]string, map[int]blockRowsAt) {
 	var lines []string
+	at := make(map[int]blockRowsAt)
 	clear(t.toolHeads)
 	for i := range t.blocks {
 		block := &t.blocks[i]
@@ -220,10 +242,88 @@ func (t *transcript) lines(width int) []string {
 			}
 			t.toolHeads[len(lines)+index] = head
 		}
+		at[i] = blockRowsAt{row: len(lines), rows: len(rows)}
 		lines = append(lines, rows...)
 		lines = append(lines, "")
 	}
-	return trimTrailingBlank(lines)
+	return trimTrailingBlank(lines), at
+}
+
+// copyOf returns the text a selection of the transcript's rows stands for,
+// each block's part read back as its source holds it: a wrapped paragraph
+// comes back one row, and only the lines the selection covers are taken.
+//
+// span is the selection in transcript rows, from the top of the transcript.
+// The second return is false when no block's part could be read back, so the
+// caller keeps the rows as they were.
+func (t *transcript) copyOf(width int, span markdown.Span) (string, bool) {
+	lines, at := t.rows(width)
+	if len(lines) == 0 {
+		return "", false
+	}
+	span.StartY, span.EndY = max(0, span.StartY), min(len(lines)-1, span.EndY)
+	var parts []string
+	read := false
+	for i := range t.blocks {
+		where, ok := at[i]
+		if !ok {
+			continue
+		}
+		first, last := max(span.StartY, where.row), min(span.EndY, where.row+where.rows-1)
+		if first > last {
+			continue
+		}
+		local := markdown.Span{StartY: first - where.row, EndY: last - where.row, EndX: -1}
+		if first == span.StartY {
+			local.StartX = span.StartX
+		}
+		if last == span.EndY {
+			local.EndX = span.EndX
+		}
+		text, ok := blockCopy(&t.blocks[i], local)
+		if !ok || text == "" {
+			continue
+		}
+		read = true
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "\n"), read
+}
+
+// blockCopy reads a selection of a block's rows back as the block's source
+// holds it, and reports whether it could.
+//
+// A reply maps onto its markdown and a plain block onto its lines, exactly or
+// not at all: every character of the source must be accounted for.
+//
+// A tool block takes the logical lines its selected rows came from, once
+// each, when the selection covers those rows whole. A selection that stops
+// inside a row takes the row's cells as they are: the logical line is longer
+// than what the drag covered, and reading it back would widen the copy.
+func blockCopy(block *block, span markdown.Span) (string, bool) {
+	if block.call == nil && len(block.laid.source) > 0 {
+		return markdown.Unbreak(block.laid.rows, span, strings.Join(block.laid.source, "\n"))
+	}
+	whole := true
+	for y := span.StartY; y <= span.EndY && y < len(block.laid.rows); y++ {
+		row := block.laid.rows[y]
+		if y == span.StartY && span.StartX > 0 {
+			whole = false
+		}
+		if y == span.EndY && span.EndX >= 0 && span.EndX < width(row)-1 {
+			whole = false
+		}
+	}
+	if !whole {
+		return "", false
+	}
+	var logical []string
+	for y := span.StartY; y <= span.EndY && y < len(block.laid.logical); y++ {
+		if y == 0 || !block.laid.continues[y] {
+			logical = append(logical, block.laid.logical[y])
+		}
+	}
+	return strings.Join(logical, "\n"), len(logical) > 0
 }
 
 // blockRows is a block's rows at a width, laid out again only when the
@@ -243,10 +343,13 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	case blockTool:
 		block.laid.heads = make(map[int]*toolview.Call)
 		style := t.blockStyle(blockTool)
+		block.laid.logical, block.laid.continues = block.laid.logical[:0], block.laid.continues[:0]
 		for i, row := range block.call.Rows(width, "⏺ ") {
 			if row.Head != nil {
 				block.laid.heads[i] = row.Head
 			}
+			block.laid.logical = append(block.laid.logical, row.Logical)
+			block.laid.continues = append(block.laid.continues, row.Continues)
 			rows = append(rows, style.Render(row.Text))
 		}
 	default:
@@ -258,7 +361,24 @@ func (t *transcript) blockRows(block *block, width int) []string {
 		}
 	}
 	block.laid.width, block.laid.size, block.laid.rows = width, size, rows
+	block.laid.source = sourceRows(block)
 	return rows
+}
+
+// sourceRows is the text a block's rows were laid out from, one row per
+// logical line, and which rows go on with the row above.
+//
+// A reply's is its markdown source, and a plain block's is its lines before
+// the width broke them. A tool block draws through toolview, whose rows carry
+// the logical line each is a piece of.
+func sourceRows(block *block) []string {
+	if block.call != nil {
+		return nil
+	}
+	if block.kind == blockAssistant {
+		return strings.Split(sanitize.Markdown(block.text), "\n")
+	}
+	return blockPlain(*block)
 }
 
 // reply lays a reply out as rendered markdown.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -82,4 +83,61 @@ func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 // laidText is the transcript laid out at a width, its styles stripped.
 func laidText(t *transcript, width int) string {
 	return ansi.Strip(strings.Join(t.lines(width), "\n"))
+}
+
+// TestACopyAcrossAWrappedBlockRejoins covers the transcript's side of the
+// un-break: a reply wrapped over rows copies back as the markdown holds it,
+// and a selection that stops inside the block takes only the rows it covers.
+func TestACopyAcrossAWrappedBlockRejoins(t *testing.T) {
+	var transcript transcript
+	const url = "https://example.com/a/very/long/url/that/the/wrap/splits"
+	transcript.delta("m1", "read "+url+" now")
+	transcript.user("next")
+
+	lines := transcript.lines(20)
+	if len(lines) < 4 {
+		t.Fatalf("the reply did not wrap at 20 columns: %q", lines)
+	}
+	// The reply's rows, whole.
+	span := markdown.Span{StartY: 0, EndY: len(lines) - 3, EndX: 20}
+	got, ok := transcript.copyOf(20, span)
+	if !ok {
+		t.Fatal("the reply's rows did not read back")
+	}
+	if want := "read " + url + " now"; got != want {
+		t.Errorf("copied %q, want %q", got, want)
+	}
+}
+
+// TestACopyOfAWrappedToolRowTakesItsLogicalLine covers the tool block's side:
+// a result the width wrapped over rows copies back as the line it was, once,
+// not as the fragments the rows read.
+func TestACopyOfAWrappedToolRowTakesItsLogicalLine(t *testing.T) {
+	var transcript transcript
+	const line = "a tool output line that is long enough to wrap at twenty columns"
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "run"})
+	transcript.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: line})
+	transcript.latestTool.Toggle()
+
+	lines := transcript.lines(20)
+	first, last := -1, -1
+	for y, row := range lines {
+		plain := ansi.Strip(row)
+		if strings.Contains(plain, "a tool output") {
+			first = y
+		}
+		if strings.Contains(plain, "columns") {
+			last = y
+		}
+	}
+	if first < 0 || last <= first {
+		t.Fatalf("the result did not wrap over rows:\n%s", strings.Join(lines, "\n"))
+	}
+	got, ok := transcript.copyOf(20, markdown.Span{StartY: first, EndY: last, StartX: 0, EndX: 19})
+	if !ok {
+		t.Fatal("the result's rows did not read back")
+	}
+	if want := "  " + line; got != want {
+		t.Errorf("copied %q, want %q", got, want)
+	}
 }

@@ -8,6 +8,9 @@
     "ui": {
       "isEmpty": "string"
     },
+    "ui_copy": {
+      "isEmpty": "string"
+    },
     "models_file": {
       "isEmpty": "string"
     },
@@ -503,6 +506,13 @@
       "op": "matches",
       "pattern": "^(allow|ask|deny)$",
       "reason": "permission.doom_loop.action must be allow, ask or deny"
+    },
+    {
+      "type": "check",
+      "field": "ui_copy",
+      "op": "matches",
+      "pattern": "^(source|screen)$",
+      "reason": "ui_copy must be source or screen"
     },
     {
       "type": "check",

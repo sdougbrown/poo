@@ -167,7 +167,11 @@ Every terminal receives a request for the keyboard protocol's basic disambiguati
 
 The interface captures the mouse. The wheel scrolls the transcript, or the jobs panel when it is open, and a click expands a tool call. While you read above the newest line, new output does not move the view. Scroll back to the bottom, and the transcript follows new output again.
 
-Drag across visible text, including the draft, to highlight it. Release to copy it to the clipboard. The screen holds still during the drag, and wrapped lines copy with line breaks.
+Drag across visible text, including the draft, to highlight it. Release to copy it to the clipboard. The screen holds still during the drag.
+
+What a drag copies is the text before the width wrapped it: a paragraph the terminal broke over four rows copies as one line, and a long url or command split at a row's end copies whole. The source's own line breaks stay, so two paragraphs selected together stay two. The copy is exact: a block is only re-read when every character of it is accounted for, so a selection the source cannot explain, as across an overlay, keeps those rows as they read.
+
+The `ui_copy` setting picks the mode: `source` (the default) reads the rows back from their source, and `screen` copies them exactly as they read, wrapped breaks included. The palette's **Toggle copying the screen instead of the source** entry switches the two while the interface runs.
 
 Copying requires a terminal that accepts clipboard writes via Operating System Command 52 (OSC 52). Inside tmux, enable `allow-passthrough` too.
 

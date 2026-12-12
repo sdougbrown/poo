@@ -123,6 +123,7 @@ type SettingsFields struct {
 	ToolsWriteRestrictToWorkingDir  *bool          "json:\"tools.write.restrict_to_working_dir,omitempty\""
 	TuiProfile                      *string        "json:\"tui_profile,omitempty\""
 	Ui                              *string        "json:\"ui,omitempty\""
+	UiCopy                          *string        "json:\"ui_copy,omitempty\""
 	Version                         *float64       "json:\"version,omitempty\""
 }
 
@@ -248,6 +249,7 @@ type SettingsAvailability struct {
 	ToolsWriteRestrictToWorkingDir  FieldStatus
 	TuiProfile                      FieldStatus
 	Ui                              FieldStatus
+	UiCopy                          FieldStatus
 	Version                         FieldStatus
 }
 
@@ -519,6 +521,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	TuiProfileSatisfied := func() bool { v := f.TuiProfile; return v != nil && *v != "" }()
 	UiEnabled := true
 	UiSatisfied := func() bool { v := f.Ui; return v != nil && *v != "" }()
+	UiCopyEnabled := true
+	UiCopySatisfied := func() bool { v := f.UiCopy; return v != nil && *v != "" }()
 	VersionEnabled := true
 	VersionSatisfied := f.Version != nil
 
@@ -3333,6 +3337,34 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Valid: nil,
 			Error: "",
 		},
+		UiCopy: FieldStatus{
+			Required:  UiCopyEnabled && false,
+			Enabled:   UiCopyEnabled,
+			Satisfied: UiCopySatisfied,
+			Fair:      f.UiCopy != nil && isValidRegexMatch(*f.UiCopy, "^(source|screen)$"),
+			Reason: func() *string {
+				var reasons []string
+				if !(f.UiCopy != nil && isValidRegexMatch(*f.UiCopy, "^(source|screen)$")) && "ui_copy must be source or screen" != "" {
+					reasons = append(reasons, "ui_copy must be source or screen")
+				}
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if !(f.UiCopy != nil && isValidRegexMatch(*f.UiCopy, "^(source|screen)$")) && "ui_copy must be source or screen" != "" {
+					reasons = append(reasons, "ui_copy must be source or screen")
+				}
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
 		Version: FieldStatus{
 			Required:  VersionEnabled && true,
 			Enabled:   VersionEnabled,
@@ -3624,6 +3656,9 @@ func depSatisfied(f SettingsFields, name string) bool {
 	case "Ui":
 		v := f.Ui
 		return v != nil && *v != ""
+	case "UiCopy":
+		v := f.UiCopy
+		return v != nil && *v != ""
 	case "Version":
 		return f.Version != nil
 	default:
@@ -3793,6 +3828,7 @@ var ruleMeta = []RuleMetaEntry{
 	{Field: "SystemPromptReplace", RuleType: "disables", Expr: "f.SystemPromptBaseFile != nil", Reason: "system_prompt.base_file and system_prompt.replace are mutually exclusive"},
 	{Field: "ToolsBashExecutor", RuleType: "check", Expr: "f.ToolsBashExecutor != nil && isValidRegexMatch(*f.ToolsBashExecutor, \"^[a-z][a-z0-9_-]*$\")", Reason: "tools.bash.executor must be the name of a linked executor"},
 	{Field: "ToolsCodemodeEngine", RuleType: "check", Expr: "f.ToolsCodemodeEngine != nil && isValidRegexMatch(*f.ToolsCodemodeEngine, \"^(starlark|quickjs)$\")", Reason: "tools.codemode.engine must be starlark or quickjs"},
+	{Field: "UiCopy", RuleType: "check", Expr: "f.UiCopy != nil && isValidRegexMatch(*f.UiCopy, \"^(source|screen)$\")", Reason: "ui_copy must be source or screen"},
 	{Field: "Version", RuleType: "check", Expr: "f.Version != nil && *f.Version >= 1 && *f.Version <= 1", Reason: "the settings version must be 1"},
 }
 
@@ -4541,6 +4577,13 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}
+	case "UiCopy", "ui_copy":
+		found = true
+		status = avail.UiCopy
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+		explanations = append(explanations, "* check: ui_copy must be source or screen")
 	case "Version", "version":
 		found = true
 		status = avail.Version

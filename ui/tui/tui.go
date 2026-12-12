@@ -56,6 +56,11 @@ type Options struct {
 	// the transcript. Off (--mouse=false), the terminal keeps the mouse for
 	// its own selection. Alt-M or the palette toggles it while it runs.
 	Mouse bool
+	// CopyScreen starts a drag copying the screen's rows as they read,
+	// wrapped line breaks included. Off (--copy=screen), a drag copies what
+	// the text was before the width wrapped it: a paragraph on one row, and
+	// a url the wrap split whole. The palette toggles it while it runs.
+	CopyScreen bool
 	// StartServer starts the poo server. It returns the server's input, its
 	// output, and the wait for its exit. The default runs this binary with the
 	// ServerArgs; tests put their own server here.
@@ -89,6 +94,7 @@ func Run(opts Options) int {
 	defer sess.close()
 
 	m := newModel(ctx, sess, term)
+	m.copyScreen = opts.CopyScreen
 	program := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out), tea.WithContext(ctx))
 	sess.diags.setProgram(program)
 	_, err = program.Run()

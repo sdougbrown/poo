@@ -140,10 +140,14 @@ func (c *Call) Head(width int, marker string) string {
 }
 
 // Row is one drawn row. Head is the call a head row toggles, nil on a
-// row of output.
+// row of output. Logical is the unwrapped line the row is a piece of, and
+// Continues says the row goes on with the previous row's Logical: a copy
+// reads each logical line once.
 type Row struct {
-	Text string
-	Head *Call
+	Text      string
+	Head      *Call
+	Logical   string
+	Continues bool
 }
 
 // Rows draws the call as it stands: its head, and its details when it
@@ -159,7 +163,8 @@ func (c *Call) Details(width int, marker string) []Row {
 }
 
 func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool) []Row {
-	rows = append(rows, Row{Text: c.Head(width, indent+marker), Head: c})
+	head := c.Head(width, indent+marker)
+	rows = append(rows, Row{Text: head, Head: c, Logical: head})
 	if !expanded {
 		return rows
 	}
@@ -169,11 +174,13 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool)
 			return
 		}
 		if label != "" {
-			rows = append(rows, Row{Text: ansi.Truncate(padding+label, width, "…")})
+			row := ansi.Truncate(padding+label, width, "…")
+			rows = append(rows, Row{Text: row, Logical: row})
 		}
 		for _, line := range strings.Split(text, "\n") {
-			for _, wrapped := range markdown.Wrap(padding+line, width, len(padding)) {
-				rows = append(rows, Row{Text: wrapped})
+			logical := padding + line
+			for i, wrapped := range markdown.Wrap(logical, width, len(padding)) {
+				rows = append(rows, Row{Text: wrapped, Logical: logical, Continues: i > 0})
 			}
 		}
 	}

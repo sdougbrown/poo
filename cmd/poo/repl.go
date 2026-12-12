@@ -83,6 +83,9 @@ type doorSession struct {
 	workingDir string
 	// resumeID is the session the interface reopens, empty for a new one.
 	resumeID string
+	// copyScreen says what the fullscreen interface's drag copies: the
+	// screen's rows rather than the source behind them, from ui_copy.
+	copyScreen bool
 }
 
 // resolve reads a front door's line: the flags, the settings, the working
@@ -133,7 +136,10 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 		fmt.Fprintf(stderr, "%s: no session to continue in %s\n", name, workingDir)
 		return doorSession{}, exit{usageExitCode}, false
 	}
-	return doorSession{serverArgs: serverArgs, workingDir: workingDir, resumeID: resumeID}, exit{}, true
+	return doorSession{
+		serverArgs: serverArgs, workingDir: workingDir, resumeID: resumeID,
+		copyScreen: settings.UICopy == "screen",
+	}, exit{}, true
 }
 
 // errContinueResume is the refusal both doors share: each checks it
