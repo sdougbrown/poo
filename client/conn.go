@@ -489,7 +489,7 @@ func (c *Conn) declare(raw json.RawMessage) (json.RawMessage, error) {
 	return json.Marshal(params)
 }
 
-// opened learns the opening a create or a load registered.
+// opened learns the opening a create, a load or a fork registered.
 //
 // The hint and the snapshot both name the opening, and the connection holds one
 // of them per session: only the current opening's revisions are comparable with
@@ -498,7 +498,7 @@ func (c *Conn) declare(raw json.RawMessage) (json.RawMessage, error) {
 // opening's first hint right behind the answer, and a hint judged against an
 // opening nobody had recorded yet would be dropped.
 func (c *Conn) opened(method string, raw json.RawMessage) {
-	if c.live == nil || (method != protocol.MethodSessionCreate && method != protocol.MethodSessionLoad) {
+	if c.live == nil || !opensSession(method) {
 		return
 	}
 	var info protocol.SessionInfo
@@ -506,6 +506,16 @@ func (c *Conn) opened(method string, raw json.RawMessage) {
 		return
 	}
 	c.live.opened(info.SessionID, info.Opening)
+}
+
+// opensSession reports that the method's answer opens a session on the wire,
+// so the connection records the opening it carries.
+func opensSession(method string) bool {
+	switch method {
+	case protocol.MethodSessionCreate, protocol.MethodSessionLoad, protocol.MethodSessionFork:
+		return true
+	}
+	return false
 }
 
 // LiveState pulls a session's live state.

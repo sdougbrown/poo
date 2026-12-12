@@ -269,6 +269,31 @@ func TestTheLiveWakeClosesWithTheConnection(t *testing.T) {
 	}
 }
 
+// TestAForkAnswerRecordsTheOpening covers the opening a fork registers: its
+// first hint wakes the puller, as the create's does.
+func TestAForkAnswerRecordsTheOpening(t *testing.T) {
+	h := newWireHarness(t)
+	conn := Start(h.stdout, h.stdin, WithLiveState())
+
+	go func() {
+		h.taken()
+		h.feed(`{"jsonrpc":"2.0","id":1,"result":{"session_id":"forked","opening":3}}`)
+		liveHint(h, "forked", 3, 1)
+	}()
+	if err := conn.Call(protocol.MethodSessionFork, protocol.ForkParams{SessionID: "source"}, nil); err != nil {
+		t.Fatalf("the fork failed: %v", err)
+	}
+
+	select {
+	case id := <-conn.LiveReady():
+		if id != "forked" {
+			t.Errorf("the wake carried %q, want forked", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the hint behind the fork answer woke nothing")
+	}
+}
+
 // TestAHintBehindTheCreateAnswerStillWakes covers the order the server sends
 // in: the opening's first hint is queued right behind the answer that named the
 // opening, so a connection that learned the opening after the hint was read
