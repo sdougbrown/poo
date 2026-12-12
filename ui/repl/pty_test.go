@@ -15,6 +15,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/chubin/vt10x"
 	"github.com/reeflective/readline"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -151,6 +152,64 @@ func (term *terminal) String() string {
 	term.mu.Lock()
 	defer term.mu.Unlock()
 	return term.drawn.String()
+}
+
+func TestCopyPutsTheLastReplysMarkdownOnTheClipboard(t *testing.T) {
+	t.Setenv("TMUX", "")
+	term, done := startTerminalRepl(t, &fakeServer{t: t})
+	waitFor(t, term, "❯")
+	term.press("say hello\r")
+	waitFor(t, term, "allow bash?")
+	term.press("y\r")
+	waitFor(t, term, "end_turn")
+	term.press("/copy\r")
+	waitFor(t, term, ansi.SetSystemClipboard("Hello, world."))
+	term.press("/quit\r")
+	if got := <-done; got != 0 {
+		t.Fatalf("the repl exited %d, want 0", got)
+	}
+}
+
+func TestCopySkipsAnEmptyAssistantHistoryItem(t *testing.T) {
+	t.Setenv("TMUX", "")
+	term := openTerminal(t)
+	m := &machine{r: newRenderer(term.slave)}
+	m.replayItem(protocol.HistoryItem{Type: "message", Role: "assistant", Text: "**Last** reply"})
+	m.replayItem(protocol.HistoryItem{Type: "message", Role: "assistant"})
+	m.r.copyLastReply()
+	waitFor(t, term, ansi.SetSystemClipboard("**Last** reply"))
+}
+
+func TestCopyKeepsTheWholeReplyAcrossAnInterruptedStream(t *testing.T) {
+	t.Setenv("TMUX", "/tmp/tmux,123,0")
+	term := openTerminal(t)
+	r := newRenderer(term.slave)
+	m := &machine{r: r}
+	m.trackRun("first")
+	t.Cleanup(m.disarmFrame)
+	r.streamDelta("m1", "text", "**First**")
+	r.notice("an unrelated line")
+	r.streamDelta("m1", "text", " and last")
+	r.finish()
+	const osc52 = "\x1b]52;"
+	copyAndWait := func(want string, count int) {
+		t.Helper()
+		r.copyLastReply()
+		waitTimes(t, term, ansi.TmuxPassthrough(ansi.SetSystemClipboard(want)), count)
+	}
+	copyAndWait("**First** and last", 1)
+	if strings.Contains(r.transcriptText(), osc52) {
+		t.Fatal("clipboard write leaked into the pager transcript")
+	}
+
+	m.disarmFrame()
+	m.trackRun("second")
+	r.streamDelta("thinking", "thinking", "working")
+	r.finish()
+	copyAndWait("**First** and last", 2)
+	r.streamDelta("m1", "text", "**New** reply")
+	r.finish()
+	copyAndWait("**New** reply", 1)
 }
 
 // screen is what the terminal shows: the rows, trimmed.

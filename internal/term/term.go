@@ -67,6 +67,11 @@ func ReadPassword(f any) (string, error) {
 	return string(hidden), nil
 }
 
+// InTmux reports whether the terminal runs inside tmux.
+func InTmux(getenv func(string) string) bool {
+	return getenv("TMUX") != ""
+}
+
 // Clipboard is the sequence that puts text on the system clipboard: OSC 52,
 // the one clipboard write both front doors send.
 //

@@ -46,7 +46,7 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 	typeText(t, m, "/")
 	row := editorRow(t, m, "/")
 	frame := screenText(m)
-	for _, want := range []string{"/quit", "leave the session", "/model [model]", "/copy"} {
+	for _, want := range []string{"/quit", "leave the session", "/model [model]", "/copy", "/release-checklist"} {
 		if !strings.Contains(frame, want) {
 			t.Errorf("the popup does not list %q:\n%s", want, frame)
 		}
@@ -55,10 +55,10 @@ func TestTheSlashPopupListsAndFiltersTheCommandsAndSkills(t *testing.T) {
 		t.Errorf("the popup lists a REPL-only command:\n%s", frame)
 	}
 	rows := screen(m)
-	if strings.TrimSpace(ansi.Strip(rows[row-1])) != "" || !strings.Contains(ansi.Strip(rows[row-2]), "/help") {
+	if strings.TrimSpace(ansi.Strip(rows[row-1])) != "" || !strings.Contains(ansi.Strip(rows[row-2]), "/release-checklist") {
 		t.Errorf("the popup does not end on the body's last row above the blank row:\n%s", frame)
 	}
-	if strings.Contains(frame, "/release-checklist") {
+	if strings.Contains(frame, "/force-tags") {
 		t.Errorf("the popup drew more than its window of rows:\n%s", frame)
 	}
 	press(t, m, "up")
