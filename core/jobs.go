@@ -1363,9 +1363,10 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 		return err
 	}
 	s.events.emit(EventInputQueued, map[string]any{
-		"input_id": claim.inputID,
-		"mode":     string(InputModeFeed),
-		"origin":   string(origin),
+		"input_id":    claim.inputID,
+		"mode":        string(InputModeFeed),
+		"origin":      string(origin),
+		"attachments": attachmentMetas(in.attachments),
 	})
 	s.queueJobResult(jobResult{
 		id:          claim.inputID,
