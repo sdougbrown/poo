@@ -361,6 +361,8 @@ type server struct {
 	// held beside sessions so a detach and a dropped connection end
 	// only the attachment.
 	attachments map[string]*attachment
+	// detaching seals a hub connection before teardown snapshots its attachments.
+	detaching bool
 	// nextOpening assigns each session registration its own opening number.
 	nextOpening int64
 	// pending are the outstanding permission asks, by ask id.
@@ -690,16 +692,27 @@ func (s *server) respond(req protocol.Request, result any, rerr *protocol.Error)
 // the response is in the ordered writer before the session's first
 // notification can be.
 func (s *server) respondResult(req protocol.Request, result any) *protocol.Error {
+	line, rerr := s.resultLine(req, result)
+	if line != nil {
+		_ = s.sendLine(line)
+	}
+	return rerr
+}
+
+// resultLine includes the JSON-RPC envelope and newline in the queue cost.
+func (s *server) resultLine(req protocol.Request, result any) ([]byte, *protocol.Error) {
 	if len(req.ID) == 0 {
-		return nil
+		return nil, nil
 	}
 	encoded, err := json.Marshal(s.extendResult(req.Method, result))
+	if err == nil {
+		encoded, err = json.Marshal(protocol.Response{JSONRPC: "2.0", ID: req.ID, Result: encoded})
+	}
 	if err != nil {
-		return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
+		return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 			"the result could not be encoded: %v", err)
 	}
-	_ = s.send(protocol.Response{JSONRPC: "2.0", ID: req.ID, Result: encoded})
-	return nil
+	return append(encoded, '\n'), nil
 }
 
 // respondError writes a failure to a request.

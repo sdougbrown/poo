@@ -79,7 +79,7 @@ func (s *server) startLivePump(entry *session) {
 	}
 	s.mu.Lock()
 	att := s.attachments[entry.id]
-	if att == nil || att.entry != entry {
+	if s.detaching || att == nil || att.entry != entry {
 		s.mu.Unlock()
 		return
 	}

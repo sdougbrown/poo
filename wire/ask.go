@@ -445,7 +445,7 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) error {
 	var att *attachment
 	if entry != nil {
 		att = s.attachments[entry.id]
-		if att == nil || att.entry != entry || !s.clientInfo.Capabilities.PermissionAnswers {
+		if s.detaching || att == nil || att.entry != entry || !s.clientInfo.Capabilities.PermissionAnswers {
 			s.mu.Unlock()
 			return errors.New("wire: no eligible attachment")
 		}

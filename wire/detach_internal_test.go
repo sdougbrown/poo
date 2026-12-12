@@ -1,21 +1,16 @@
 package wire
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// The teardown marks every pump retired unconditionally: an attach
-// still running when the connection ends can pass a retirement that
-// waited for started and start a pump of its own after, so the mark
-// does not depend on the pump having started.
-func TestDetachAllRetiresUnstartedPumps(t *testing.T) {
-	hub := NewHub()
-	srv := newServer(Options{Hub: hub})
-	srv.liveState = true
-
+func openingForTest(t *testing.T, srv *server) *session {
+	t.Helper()
 	sess, err := core.New(core.Options{
 		Transport:  &holdingTransport{},
 		SessionID:  "s1",
@@ -23,9 +18,87 @@ func TestDetachAllRetiresUnstartedPumps(t *testing.T) {
 		WorkingDir: t.TempDir(),
 	})
 	if err != nil {
-		t.Fatalf("building the session: %v", err)
+		t.Fatal(err)
 	}
-	entry := newHubSession(sess, nil, hub, replayBudget{}, time.Minute)
+	t.Cleanup(srv.hub.Close)
+	return srv.newEntry(sess, &Info{})
+}
+
+func TestLoadCannotReattachAnOpeningClosedAfterLookup(t *testing.T) {
+	owner := newServer(Options{Hub: NewHub()})
+	other := newServer(Options{Hub: owner.hub})
+	entry := openingForTest(t, owner)
+	owner.register(entry)
+	if err := owner.closeSession(entry, sourceCancelClose); err != nil {
+		t.Fatal(err)
+	}
+	req := protocol.Request{Method: protocol.MethodSessionLoad, ID: json.RawMessage(`1`)}
+	if _, err := other.loadAttach(req, entry, protocol.LoadParams{SessionID: entry.id}); err == nil || err.Data.Code != protocol.DataSessionClosed {
+		t.Fatalf("load of the retired opening: %v", err)
+	}
+	if _, err := other.lookup(entry.id); err == nil || err.Data.Code != protocol.DataSessionNotFound {
+		t.Fatal("the retired opening still shadows a reload")
+	}
+}
+
+func TestHubConnectionRejectsJoinsAfterEOF(t *testing.T) {
+	owner := newServer(Options{Hub: NewHub()})
+	other := newServer(Options{Hub: owner.hub})
+	entry := openingForTest(t, owner)
+	owner.register(entry)
+	other.detachAll(sourceCancelClose)
+	req := protocol.Request{Method: protocol.MethodSessionAttach, Params: json.RawMessage(`{"session_id":"s1"}`)}
+	if _, err := other.sessionAttach(req); err == nil || other.servesAttachment(entry) {
+		t.Error("an attach dispatched before EOF reopened the connection")
+	}
+	late := openingForTest(t, other)
+	released := false
+	late.info.Release = func() error { released = true; return nil }
+	if _, err := other.answerNewSession(protocol.Request{}, late, &observer{srv: other}); err == nil || !released {
+		t.Error("a factory returning after EOF left a registered opening")
+	}
+	if got, _ := owner.hub.sessionByID(entry.id); got != entry {
+		t.Error("the late opening displaced another connection's session")
+	}
+}
+
+type conflictingResult struct{ Extension }
+
+func (conflictingResult) ResultFields(string) map[string]any {
+	return map[string]any{"session_id": "collision"}
+}
+
+func TestFailedOpeningResultStillRecordsEventsForReconnect(t *testing.T) {
+	srv := newServer(Options{Hub: NewHub()})
+	srv.extension = conflictingResult{}
+	entry := openingForTest(t, srv)
+	obs := &observer{srv: srv}
+	req := protocol.Request{Method: protocol.MethodSessionCreate, ID: json.RawMessage(`1`)}
+	if _, err := srv.answerNewSession(req, entry, obs); err == nil || err.Data.Code != protocol.DataInternalError {
+		t.Fatalf("opening response: %v", err)
+	}
+	if err := obs.Observe(core.Event{Name: core.EventFeedStarted, Seq: 1}); err != nil {
+		t.Fatal(err)
+	}
+	other := newServer(Options{Hub: srv.hub})
+	req = protocol.Request{Method: protocol.MethodSessionAttach, ID: json.RawMessage(`2`), Params: json.RawMessage(`{"session_id":"s1"}`)}
+	if _, err := other.sessionAttach(req); err != nil {
+		t.Fatal(err)
+	}
+	line, _ := other.out.pop()
+	var note protocol.Notification
+	if json.Unmarshal(line, &note) != nil || note.Method != protocol.MethodEvent {
+		t.Fatalf("reconnect missed the opening's event: %s", line)
+	}
+}
+
+// Teardown also retires an attachment whose pump has not started.
+func TestDetachAllRetiresUnstartedPumps(t *testing.T) {
+	hub := NewHub()
+	srv := newServer(Options{Hub: hub})
+	srv.liveState = true
+
+	entry := openingForTest(t, srv)
 	srv.register(entry)
 	att := srv.attachmentOf(entry)
 	if att == nil {
@@ -49,16 +122,7 @@ func TestDetachAllRetiresTheLivePumps(t *testing.T) {
 	srv := newServer(Options{Hub: hub})
 	srv.liveState = true
 
-	sess, err := core.New(core.Options{
-		Transport:  &holdingTransport{},
-		SessionID:  "s1",
-		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
-		WorkingDir: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("building the session: %v", err)
-	}
-	entry := newHubSession(sess, nil, hub, replayBudget{}, time.Minute)
+	entry := openingForTest(t, srv)
 	srv.register(entry)
 	srv.startLivePump(entry)
 	att := srv.attachmentOf(entry)

@@ -144,23 +144,25 @@ func (s *server) answerNewSession(req protocol.Request, entry *session, obs *obs
 	// are dispatched concurrently, so a client that names the session the
 	// moment it reads the response must find it.
 	if !s.register(entry) {
-		// The hub closed while the factory built the session. Nothing was
-		// registered, so the opening is released at once and the client
-		// hears that the session is gone.
+		// The factory finished after teardown sealed admission.
 		_ = entry.hubClose(s.hub.sourceOfClose())
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
-			"the hub has closed: the process is ending")
+			"the hub or connection has closed")
 	}
 	info := s.sessionInfoOf(entry)
-	// The host hears of the session before the client does, so a view/open
-	// sent the moment the client reads the answer finds it.
-	if s.viewEnabled() {
-		s.host.SessionOpened(entry.id, entry.sess, info)
-	}
-	if rerr := s.respondResult(req, info); rerr != nil {
-		// The session stays registered, so closing the server still
-		// closes it and releases its store.
+	line, rerr := s.resultLine(req, info)
+	if rerr != nil {
+		// The hub already published the opening. Other clients still
+		// need its events even though the opener got no session ID.
+		if s.hub != nil {
+			s.hub.detachSession(s, entry)
+			obs.attach(entry)
+		}
 		return nil, rerr
+	}
+	s.openSessionView(entry, info)
+	if line != nil {
+		_ = s.sendLine(line)
 	}
 	s.bootHubSession(entry)
 	obs.attach(entry)
@@ -305,9 +307,7 @@ func (s *server) loadAttach(req protocol.Request, entry *session, params protoco
 		return nil, rerr
 	}
 	info := s.sessionInfoOf(entry)
-	if s.viewEnabled() {
-		s.host.SessionOpened(entry.id, entry.sess, info)
-	}
+	s.openSessionView(entry, info)
 	if rerr := s.respondResult(req, info); rerr != nil {
 		return nil, rerr
 	}
@@ -601,10 +601,6 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
 			"there is no session %q", params.SessionID)
 	}
-	if entry.isClosed() {
-		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed,
-			"the session %q is closing", params.SessionID)
-	}
 	// The attachment registers and the replay sends under the session's
 	// lock, so the client reads the retained events exactly once: an
 	// event the replay holds was announced to a server set that did not
@@ -630,7 +626,7 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 		info.HistoryBeforeSeq = entry.info.HistoryBeforeSeq
 	}
 	if s.viewEnabled() {
-		s.host.SessionOpened(entry.id, entry.sess, s.sessionInfoOf(entry))
+		s.openSessionView(entry, s.sessionInfoOf(entry))
 	}
 	if rerr := s.respondResult(req, info); rerr != nil {
 		return nil, rerr

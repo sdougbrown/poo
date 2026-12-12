@@ -116,7 +116,7 @@ func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget
 // teardown runs the work for a session several connections opened.
 func (entry *session) hubClose(source string) error {
 	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, entry.settleWait, entry.hub.serversForClose(entry))
+		entry.closeErr = entry.closeWork(source, entry.settleWait, nil)
 	})
 	return entry.closeErr
 }
@@ -207,11 +207,17 @@ func (s *session) signal() {
 func (s *session) attachAndReplay(srv *server, after int64) (int, *protocol.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing || s.closed || s.hub.isClosed() {
+		return 0, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed,
+			"the session %q is closing", s.id)
+	}
 	// A refused attach leaves the connection as it was: an attachment
 	// the connection did not hold is rolled back, so a client the reset
 	// told no is not left streaming a session it never joined.
 	fresh := srv.attachmentOf(s) == nil
-	srv.attach(s)
+	if srv.attach(s) == nil {
+		return 0, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed, "the connection has ended")
+	}
 	if s.buffer == nil {
 		return 0, nil
 	}
@@ -272,20 +278,21 @@ func sizeOfEvent(evt protocol.Event) int {
 	return len(encoded)
 }
 
-// markClosing marks the session closing.
-//
-// New requests fail with session_closed from here on, and the waiters
-// are woken when the close ends. The opening's invalidation pump ends with
-// it, and the hint it still had queued is withdrawn, on every server
-// that serves the session.
-func markClosing(entry *session, servers []*server) {
+// Closing and taking the recipient snapshot share the lock that admits
+// attachments. No join can succeed without appearing in the snapshot.
+func (entry *session) markClosing(owner *server) []*server {
 	entry.mu.Lock()
 	entry.closing = true
+	servers := []*server{owner}
+	if entry.hub != nil {
+		servers = entry.hub.serversForClose(entry)
+	}
 	entry.mu.Unlock()
 	entry.signal()
 	for _, s := range servers {
 		s.retireLivePump(entry)
 	}
+	return servers
 }
 
 // markClosed marks the session closed and wakes the waiters.
@@ -559,7 +566,7 @@ func detailOf(detail core.SettleDetail) protocol.SettleDetail {
 //
 // A hub server registers the session with the hub, which owns it; the
 // server's own map holds it for the requests this connection names. It
-// reports false when the hub closed while the factory built the
+// reports false when the hub or connection closed while the factory built the
 // session: nothing was registered, and the caller releases the opening.
 func (s *server) register(entry *session) bool {
 	s.mu.Lock()
@@ -567,7 +574,7 @@ func (s *server) register(entry *session) bool {
 	if s.hub != nil {
 		// The hub's numbering is the opening a client reads: one opening
 		// for the session, whichever connection the client attaches from.
-		if !s.hub.registerSession(entry) {
+		if s.detaching || !s.hub.registerSession(entry) {
 			return false
 		}
 	} else {
@@ -615,6 +622,9 @@ func (s *server) removeSession(entry *session) {
 func (s *server) attach(entry *session) *attachment {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.detaching {
+		return nil
+	}
 	att, ok := s.attachments[entry.id]
 	if !ok {
 		att = newAttachment(entry)
@@ -690,16 +700,13 @@ func (s *server) closeAll(source string) {
 // the host itself.
 func (s *server) detachAll(source string) {
 	s.mu.Lock()
+	s.detaching = true
 	clear(s.pending)
 	entries := make([]*session, 0, len(s.sessions))
 	for _, entry := range s.sessions {
 		entries = append(entries, entry)
 	}
-	// Every pump is marked retired before the maps clear, and
-	// unconditionally: an attach still running in a dispatch goroutine
-	// can pass a retirement that waited for started and start a pump of
-	// its own after, so the mark cannot depend on the pump having
-	// started.
+	// Mark even unstarted pumps retired before releasing the snapshot.
 	for _, att := range s.attachments {
 		att.live.retireOnce.Do(func() { close(att.live.retiring) })
 	}
@@ -721,11 +728,7 @@ func (s *server) detachAll(source string) {
 // the store and the lock the first run already released.
 func (s *server) closeSession(entry *session, source string) error {
 	entry.closeOnce.Do(func() {
-		servers := []*server{s}
-		if s.hub != nil {
-			servers = s.hub.serversForClose(entry)
-		}
-		entry.closeErr = entry.closeWork(source, s.bounds.SettleWait, servers)
+		entry.closeErr = entry.closeWork(source, s.bounds.SettleWait, s)
 	})
 	return entry.closeErr
 }
@@ -742,11 +745,11 @@ func (s *server) closeSession(entry *session, source string) error {
 // connections that opened them. The settle wait is the caller's bound,
 // and the servers a hub still holds are told the session is closed, so
 // every attachment retires it.
-func (entry *session) closeWork(source string, settleWait time.Duration, servers []*server) error {
+func (entry *session) closeWork(source string, settleWait time.Duration, owner *server) error {
 	// Step 1: the session is closing, so new requests fail with
 	// session_closed and no job starts or wakes. The opening's
 	// invalidation pump stops here, and its queued hint goes with it.
-	markClosing(entry, servers)
+	servers := entry.markClosing(owner)
 	// The run the session was in: the waiters for it get its outcome.
 	runID := entry.sess.ActiveRunID()
 	// Step 2: the run is finalized and waited for. A transport that

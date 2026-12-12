@@ -142,6 +142,18 @@ func (s *server) viewEnabled() bool {
 	return s.view
 }
 
+// SessionOpened cannot call back into the server. Fence it against both
+// session close and connection teardown before publishing the response.
+func (s *server) openSessionView(entry *session, info protocol.SessionInfo) {
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.view && !s.detaching && !entry.closing && s.sessions[entry.id] == entry {
+		s.host.SessionOpened(entry.id, entry.sess, info)
+	}
+}
+
 // isViewMethod reports that a method belongs to the view surface. The
 // table is the one catalog of the surface, so a view method the table
 // names is routed to the host and gated on the negotiation, and one
