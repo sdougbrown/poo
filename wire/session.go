@@ -437,12 +437,21 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	// from its replay or from this fan-out, never both.
 	evt.SessionID = entry.id
 	servers, evt := entry.record(evt)
+	return announceEvent(o.srv, servers, entry, evt)
+}
+
+// announceEvent sends a recorded event to the servers the record
+// captured, or to the recording connection alone when the record
+// captured none — the private path's opening, whose connection owns
+// its events. One connection's full queue fails that connection alone:
+// the fan-out goes on, so no other attachment misses the event. It is
+// the one fan-out the session's own events and the extension's share,
+// so the two cannot drift apart.
+func announceEvent(srv *server, servers []*server, entry *session, evt protocol.Event) error {
 	if servers == nil {
-		return o.srv.notifyEvent(entry, evt)
+		return srv.notifyEvent(entry, evt)
 	}
 	for _, s := range servers {
-		// One connection's full queue fails that connection alone: the
-		// fan-out goes on, so no other attachment misses the event.
 		_ = s.notifyEvent(entry, evt)
 	}
 	return nil

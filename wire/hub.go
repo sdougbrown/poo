@@ -89,22 +89,12 @@ func (h *Hub) removeConn(s *server) {
 //
 // The hub's lock is held by the caller of this method only for the map
 // read; the entry the method returns is safe on its own.
+// snapshotSessions returns the hub's live sessions as a stable slice.
 func (h *Hub) sessionByID(id string) (*session, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	entry, ok := h.sessions[id]
 	return entry, ok
-}
-
-// snapshotSessions returns the hub's live sessions as a stable slice.
-func (h *Hub) snapshotSessions() []*session {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	out := make([]*session, 0, len(h.sessions))
-	for _, entry := range h.sessions {
-		out = append(out, entry)
-	}
-	return out
 }
 
 // removeSession takes a closed session out of the hub.
@@ -289,14 +279,25 @@ func (p *pendingAsk) join(srv *server, entry *session, answers chan *serverAnswe
 // ask. The waiters the ask's own delivery registered are joined by the
 // ones this delivery adds, so a late attachment's answer wins the ask
 // the same way an early one's does.
+// deliverPending sends the asks the opening is still waiting on to a
+// connection that just attached, so a client that arrives while an ask
+// is pending receives it.
+//
+// The asks go as the requests they are: the client answers by the ask's
+// id, and the first answer wins across the connections that hold the
+// ask. The waiters the ask's own delivery registered are joined by the
+// ones this delivery adds, so a late attachment's answer wins the ask
+// the same way an early one's does.
+//
+// The deliveries hold the fanout's lock, the resolution's lock: an ask
+// is delivered and resolved under the same lock, so an attach that
+// races a resolution either delivers before the resolution — and hears
+// it — or never sees the ask. The sends are queue pushes that fail
+// rather than wait, so the lock is held for microstatements.
 func (f *askFanout) deliverPending(s *server, entry *session) {
 	f.mu.Lock()
-	asks := make([]*pendingAsk, 0, len(f.asks))
+	defer f.mu.Unlock()
 	for _, ask := range f.asks {
-		asks = append(asks, ask)
-	}
-	f.mu.Unlock()
-	for _, ask := range asks {
 		ask.join(s, entry, ask.winners, context.Background())
 	}
 }

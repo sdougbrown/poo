@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/sdougbrown/poo/safety/perm"
@@ -59,6 +60,38 @@ func (c *wireClient) askerFor(sessionID string) perm.Client {
 	return c
 }
 
+// sessionSlot is the session one sessionClient serves. The wire fills
+// it once the opening is registered; before then, the only attachment
+// the session could hold is the opening connection's own, and the
+// probe the session's start makes falls back to that connection's own
+// capability.
+type sessionSlot struct {
+	mu    sync.Mutex
+	entry *session
+}
+
+// load returns the session the slot holds, nil before the opening is
+// registered. A nil slot has none, the way a private opening has none.
+func (s *sessionSlot) load() *session {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.entry
+}
+
+// store fills the slot with the opening it serves. A nil slot has
+// nothing to fill, the way a private opening holds no slot.
+func (s *sessionSlot) store(entry *session) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.entry = entry
+	s.mu.Unlock()
+}
+
 // sessionClient is the perm.Client a hub server hands the factory: it
 // routes an ask to the fanout of the session the ask names, so the
 // chain's one client per session reaches every attachment.
@@ -69,28 +102,29 @@ func (c *wireClient) askerFor(sessionID string) perm.Client {
 type sessionClient struct {
 	// srv is the server the factory builds sessions for.
 	srv *server
+	// slot is the session the client serves. It is the session the
+	// probe answers for, the session the fanout re-checks, and the
+	// session the warning describes: one question, asked three ways,
+	// answered once.
+	slot *sessionSlot
 }
 
 // Connected reports that a client is connected.
 func (c *sessionClient) Connected() bool { return true }
 
-// PermissionAnswers reports that a client that can answer exists: the
-// opening connection declared the capability, or one of the session's
-// attachments did. A session with no answerable attachment must not
-// stall its asks, so the probe falls back the way a client that
-// declared nothing does.
+// PermissionAnswers reports that a client that can answer the asks of
+// the session this client serves exists: the opening connection
+// declared the capability, or one of the session's attachments did. A
+// session with no answerable attachment must not stall its asks, so
+// the probe falls back the way a client that declared nothing does.
 func (c *sessionClient) PermissionAnswers() bool {
-	if (&wireClient{srv: c.srv}).PermissionAnswers() {
-		return true
+	if entry := c.slot.load(); entry != nil && entry.ask != nil {
+		return len(entry.ask.answerable(entry)) > 0
 	}
-	// The hub's sessions are the ones this server can have opened or
-	// attached to; each is probed on its own attachments.
-	for _, entry := range c.srv.hub.snapshotSessions() {
-		if entry.ask != nil && len(entry.ask.answerable(entry)) > 0 {
-			return true
-		}
-	}
-	return false
+	// The opening is not registered yet — the probe the session's start
+	// makes — and the session's only possible attachment is the opening
+	// connection's own.
+	return (&wireClient{srv: c.srv}).PermissionAnswers()
 }
 
 // Ask routes the ask by its session and waits for the answer.
@@ -231,13 +265,18 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 // resolve ends the ask for every attachment that holds it: the ones
 // that did not answer retire their prompt, and the one that did reads
 // the decision it already gave.
+//
+// The resolution holds the fanout's lock, the deliveries' lock: an
+// attach that delivers a pending ask under it either delivers before
+// this resolution runs — and hears the resolution — or never sees the
+// ask. No prompt is left on a connection that was never told.
 func (c *fanoutClient) resolve(askID string, winner *server, decision string) {
 	f := c.entry.ask
 	f.mu.Lock()
 	pending, ok := f.asks[askID]
 	delete(f.asks, askID)
-	f.mu.Unlock()
 	if !ok {
+		f.mu.Unlock()
 		return
 	}
 	// The waiters the ask still holds — a late attach's among them —
@@ -262,6 +301,7 @@ func (c *fanoutClient) resolve(askID string, winner *server, decision string) {
 		}
 		srv.notifyResolved(resolved, pending, askID)
 	}
+	f.mu.Unlock()
 }
 
 // buildAskParams renders the params the wire carries for an ask: one
@@ -519,16 +559,17 @@ func (s *server) permissionAnswersEnabled() bool {
 }
 
 // factoryClient returns the perm.Client the factory builds a session's
-// policy with: the routing client on a hub server, the connection's own
-// client otherwise.
+// policy with, and the slot the opening fills once it is registered: the
+// routing client on a hub server, the connection's own client otherwise.
 //
 // The policy holds one client, and the chain asks through it, so the
 // hub's client routes the ask to the fanout of the session the ask
 // names — the sessions a hub serves have attachments on several
 // connections, and the ask must reach them all.
-func (s *server) factoryClient() perm.Client {
+func (s *server) factoryClient() (perm.Client, *sessionSlot) {
 	if s.hub == nil {
-		return s.client
+		return s.client, nil
 	}
-	return &sessionClient{srv: s}
+	slot := &sessionSlot{}
+	return &sessionClient{srv: s, slot: slot}, slot
 }

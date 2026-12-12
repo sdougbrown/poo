@@ -130,15 +130,7 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	// and the number the wire assigned, beside the servers the
 	// notification reaches.
 	servers, evt := entry.recordExtension(evt)
-	if servers == nil {
-		return s.notifyEvent(entry, evt)
-	}
-	for _, s := range servers {
-		// One connection's full queue fails that connection alone: the
-		// fan-out goes on, so no other attachment misses the event.
-		_ = s.notifyEvent(entry, evt)
-	}
-	return nil
+	return announceEvent(s, servers, entry, evt)
 }
 
 // extensionMethodsOf returns the methods an extension serves, or nil when

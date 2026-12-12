@@ -193,7 +193,8 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 			"the hub has closed: the process is ending")
 	}
 	obs := &observer{srv: s}
-	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: s.factoryClient(), LiveState: s.liveStateEnabled()})
+	client, slot := s.factoryClient()
+	sess, info, err := s.factory.Create(context.Background(), params, FactoryEnv{Observer: obs, Client: client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -202,6 +203,7 @@ func (s *server) sessionCreate(req protocol.Request) (any, *protocol.Error) {
 			"the factory built no session")
 	}
 	entry := s.newEntry(sess, info)
+	slot.store(entry)
 	out, rerr := s.answerNewSession(req, entry, obs)
 	return out, rerr
 }
@@ -235,7 +237,8 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 		}
 	}
 	obs := &observer{srv: s}
-	sess, info, err := s.factory.Load(context.Background(), params, FactoryEnv{Observer: obs, Client: s.factoryClient(), LiveState: s.liveStateEnabled()})
+	client, slot := s.factoryClient()
+	sess, info, err := s.factory.Load(context.Background(), params, FactoryEnv{Observer: obs, Client: client, LiveState: s.liveStateEnabled()})
 	if err != nil {
 		return nil, failure(err)
 	}
@@ -281,6 +284,7 @@ func (s *server) answerOpened(req protocol.Request, sess *core.Session, info *In
 			"the factory %s no session", what)
 	}
 	entry := s.newEntry(sess, info)
+	slot.store(entry)
 	return s.answerNewSession(req, entry, obs)
 }
 
