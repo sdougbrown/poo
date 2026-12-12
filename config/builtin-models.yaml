@@ -167,7 +167,7 @@ endpoints:
         reasoning:
           mode: effort
           param: reasoning_effort
-        reasoning_levels: [low, medium, high, xhigh, max]
+        reasoning_levels: [low, medium, high, xhigh, max, persistent]
       gpt-6.2-sol:
         inputs: [text, image]
         context_limit: 1050000
