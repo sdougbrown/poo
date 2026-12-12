@@ -59,6 +59,9 @@ const (
 	// history. It shares the core's page budget, so the knob has one
 	// definition.
 	DefaultHistoryPageBytes = core.PageByteBudget
+	// DefaultAttachmentLookups is the per-connection limit on concurrent
+	// attachment resolver calls.
+	DefaultAttachmentLookups = 3
 )
 
 // Bounds are the limits the transport enforces.
@@ -91,6 +94,9 @@ type Bounds struct {
 	// AskBudget is how long a client may take to answer a permission
 	// ask. Zero takes the asker chain's default.
 	AskBudget time.Duration
+	// LookupSlots is the maximum number of concurrent attachment resolver
+	// calls per connection. Nonpositive values take the default.
+	LookupSlots int
 }
 
 // withDefaults returns the bounds with the defaults filled in.
@@ -118,6 +124,9 @@ func (b Bounds) withDefaults() Bounds {
 	}
 	if b.AskBudget <= 0 {
 		b.AskBudget = perm.DefaultWireBudget
+	}
+	if b.LookupSlots <= 0 {
+		b.LookupSlots = DefaultAttachmentLookups
 	}
 	return b
 }
@@ -367,8 +376,7 @@ func newServer(opts Options) *server {
 	s.client = &wireClient{srv: s}
 	s.lookupCtx, s.cancelLookups = context.WithCancel(context.Background())
 	if opts.ResolveAttachments != nil {
-		const maxAttachmentLookups = 3
-		s.lookupSlots = make(chan struct{}, maxAttachmentLookups)
+		s.lookupSlots = make(chan struct{}, bounds.LookupSlots)
 	}
 	if opts.View != nil {
 		s.host = opts.View(viewConn{srv: s})

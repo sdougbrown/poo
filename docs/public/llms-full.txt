@@ -5504,7 +5504,7 @@ The output queue does not limit input admission. Size the queue for notification
 
 Set `wire.Options.ResolveAttachments` to enable references. The resolver receives the session ID and all `blob_id` values in order, including repeats, once per input with references. Authorize every ID for that session, bound the batch and return one immutable byte slice per ID or fail the batch. The client never sees resolver errors.
 
-Each connection allows three concurrent resolver calls. Further requests with references get `busy` instead of waiting.
+Set `wire.Bounds.LookupSlots` to limit concurrent resolver calls per connection across all its sessions. Zero or a negative value selects `wire.DefaultAttachmentLookups` (three). Each batch uses one slot, regardless of the number of images. When all slots are in use, further requests with references get `busy` instead of waiting.
 
 Honor context cancellation and set your own shorter I/O deadlines. The server cancels lookups when the connection ends and discards late results.
 

@@ -286,30 +286,46 @@ func TestAttachmentExpansionCountsRepeatsAndInlineBytes(t *testing.T) {
 }
 
 func TestAttachmentLookupsShareTheConnectionLimit(t *testing.T) {
-	factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
-	started := make(chan struct{})
-	factory.resolveAttachments = func(ctx context.Context, _ string, ids []string) ([][]byte, error) {
-		if ids[0] == "held" {
-			started <- struct{}{}
-			<-ctx.Done()
-			return nil, ctx.Err()
-		}
-		t.Error("another session reached the resolver while the connection was full")
-		return nil, nil
-	}
-	h := newHarness(t, factory, wire.Bounds{})
-	h.initialize()
-	for range 3 {
-		h.send(protocol.MethodRunPrompt, protocol.PromptParams{
-			SessionID: createSession(t, h), Text: "look", Attachments: []protocol.Attachment{{BlobID: "held"}},
+	for _, tc := range []struct {
+		name  string
+		slots int
+		held  int
+	}{
+		{name: "default", slots: 0, held: 3},
+		{name: "negative", slots: -1, held: 3},
+		{name: "one", slots: 1, held: 1},
+		{name: "increased", slots: 4, held: 4},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			factory := visionFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+			started := make(chan struct{})
+			factory.resolveAttachments = func(ctx context.Context, _ string, ids []string) ([][]byte, error) {
+				if ids[0] == "held" {
+					select {
+					case started <- struct{}{}:
+						<-ctx.Done()
+					case <-ctx.Done():
+					}
+					return nil, ctx.Err()
+				}
+				t.Error("another session reached the resolver while the connection was full")
+				return nil, nil
+			}
+			h := newHarness(t, factory, wire.Bounds{LookupSlots: tc.slots})
+			h.initialize()
+			for range tc.held {
+				h.send(protocol.MethodRunPrompt, protocol.PromptParams{
+					SessionID: createSession(t, h), Text: "look", Attachments: []protocol.Attachment{{BlobID: "held"}},
+				})
+				awaitSignal(t, started, "the pending lookup")
+			}
+			_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+				SessionID: createSession(t, h), Text: "second", Attachments: []protocol.Attachment{{BlobID: "next"}},
+			})
+			if dataCode(rerr) != protocol.DataBusy {
+				t.Fatalf("excess lookup: %v, want busy", rerr)
+			}
 		})
-		awaitSignal(t, started, "the pending lookup")
-	}
-	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
-		SessionID: createSession(t, h), Text: "second", Attachments: []protocol.Attachment{{BlobID: "next"}},
-	})
-	if dataCode(rerr) != protocol.DataBusy {
-		t.Fatalf("excess lookup: %v, want busy", rerr)
 	}
 }
 
