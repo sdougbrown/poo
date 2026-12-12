@@ -111,15 +111,11 @@ func TestTheFixtureLinesSpeakTheProtocol(t *testing.T) {
 }
 
 // TestEveryCoreEventNameHasAPayload holds the event registry against
-// the core's event names. The core's set is closed, and a name it
-// emits that the registry does not own would silently lose its schema
-// and its typed decode. The one exception is the record-only
-// diagnostic, which never reaches the wire as an event.
+// the core's closed event list. A name the core emits that the
+// registry does not own would silently lose its schema and its typed
+// decode.
 func TestEveryCoreEventNameHasAPayload(t *testing.T) {
 	for _, name := range core.EventNames {
-		if name == core.EventObserverDropped {
-			continue
-		}
 		if _, ok := protocol.EventPayloads[string(name)]; !ok {
 			t.Errorf("the core emits the event %q, which the registry does not own", name)
 		}

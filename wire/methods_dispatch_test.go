@@ -1,7 +1,6 @@
 package wire_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -29,7 +28,7 @@ func TestEveryServedMethodIsDispatched(t *testing.T) {
 	h.initialize()
 
 	for method, shape := range protocol.Methods {
-		if shape.Notification || shape.ServerAsk || strings.HasPrefix(method, "view/") ||
+		if shape.Notification || shape.ServerAsk || shape.View ||
 			method == protocol.MethodInitialize || method == protocol.MethodSessionLiveState {
 			continue
 		}

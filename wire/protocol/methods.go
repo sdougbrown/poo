@@ -28,6 +28,9 @@ type MethodShape struct {
 	// from the server to the client, and the client's answer is the
 	// result.
 	ServerAsk bool
+	// View marks a method of the view surface, which the server gates
+	// on the negotiated view before it serves it.
+	View bool
 }
 
 // Methods is the method table, by the method's name.
@@ -57,12 +60,12 @@ var Methods = map[string]MethodShape{
 	MethodJobCancel:               {Params: JobCancelParams{}},
 	MethodSettingsGet:             {Params: SettingsParams{}, Result: map[string]any{}},
 	MethodPermissionAsk:           {Params: AskParams{}, Result: AskResult{}, ServerAsk: true},
-	MethodViewOpen:                {Params: ViewOpenParams{}, Result: ViewSnapshot{}},
-	MethodViewResize:              {Params: ViewResizeParams{}, Result: ViewResizeResult{}},
-	MethodViewIntent:              {Params: ViewIntentParams{}, Result: json.RawMessage{}},
-	MethodViewForm:                {Params: FormParams{}, Result: FormSnapshot{}},
-	MethodViewFormSubmit:          {Params: FormSubmitParams{}, Result: json.RawMessage{}},
-	MethodViewClose:               {Params: ViewCloseParams{}},
-	MethodViewUpdate:              {Params: ViewUpdate{}, Notification: true},
+	MethodViewOpen:                {Params: ViewOpenParams{}, Result: ViewSnapshot{}, View: true},
+	MethodViewResize:              {Params: ViewResizeParams{}, Result: ViewResizeResult{}, View: true},
+	MethodViewIntent:              {Params: ViewIntentParams{}, Result: json.RawMessage{}, View: true},
+	MethodViewForm:                {Params: FormParams{}, Result: FormSnapshot{}, View: true},
+	MethodViewFormSubmit:          {Params: FormSubmitParams{}, Result: json.RawMessage{}, View: true},
+	MethodViewClose:               {Params: ViewCloseParams{}, View: true},
+	MethodViewUpdate:              {Params: ViewUpdate{}, Notification: true, View: true},
 	MethodEvent:                   {Params: Event{}, Notification: true},
 }

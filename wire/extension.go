@@ -185,7 +185,7 @@ func validateExtension(ext Extension) error {
 //   - view/update: ViewConn.SendView (wire/view.go)
 //   - poo/initialize: the handshake answer (wire/methods.go)
 func reservedMethod(method string) bool {
-	if builtinMethod(method) || isViewMethod(method) {
+	if builtinMethod(method) {
 		return true
 	}
 	switch method {
