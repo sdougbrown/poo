@@ -432,6 +432,14 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 			Reason:      string(item.Reason),
 			At:          item.At,
 		}
+		for _, attachment := range item.Attachments {
+			entryItem.Attachments = append(entryItem.Attachments, protocol.AttachmentMeta{
+				Modality:  string(attachment.Modality),
+				MediaType: attachment.MediaType,
+				Size:      attachment.Size,
+				SHA256:    attachment.SHA256,
+			})
+		}
 		if negotiated {
 			entryItem.AskID = item.AskID
 		}
@@ -517,9 +525,13 @@ func (s *server) agentPrompt(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Text == "" {
 		return nil, invalidParams("the prompt text is required")
 	}
+	attachments := inputAttachments(params.Attachments)
 	opts, rerr := inputOptions(params.Delivered)
 	if rerr != nil {
 		return nil, rerr
+	}
+	if len(attachments) > 0 {
+		opts = append(opts, core.WithAttachments(attachments...))
 	}
 	runID, err := entry.sess.Prompt(context.Background(), params.Text, opts...)
 	if err != nil {
@@ -545,9 +557,13 @@ func (s *server) agentMessage(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
+	attachments := inputAttachments(params.Attachments)
 	opts, rerr := inputOptions(params.Delivered)
 	if rerr != nil {
 		return nil, rerr
+	}
+	if len(attachments) > 0 {
+		opts = append(opts, core.WithAttachments(attachments...))
 	}
 	inputID, err := entry.sess.Send(params.Text, mode, opts...)
 	if err != nil {
@@ -567,6 +583,26 @@ func inputMode(name string) (core.InputMode, *protocol.Error) {
 		return core.FollowUp, nil
 	}
 	return "", invalidParams("the mode must be steer, interrupt or follow_up, not %q", name)
+}
+
+// inputAttachments decodes the wire's attachments into the core's.
+//
+// The checks are the session's, not the decoder's: an attachment is accepted
+// or refused when the input is, so the prompt and the message answer with the
+// same codes whether the fault is the bytes or the model.
+func inputAttachments(attachments []protocol.Attachment) []core.Attachment {
+	if len(attachments) == 0 {
+		return nil
+	}
+	out := make([]core.Attachment, 0, len(attachments))
+	for _, attachment := range attachments {
+		out = append(out, core.Attachment{
+			Modality:  core.ModalityImage,
+			MediaType: attachment.MediaType,
+			Data:      attachment.Data,
+		})
+	}
+	return out
 }
 
 // inputOptions returns the options a message carries.

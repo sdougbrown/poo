@@ -1,0 +1,214 @@
+package wire_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"testing"
+
+	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/pootest"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/protocol"
+)
+
+// pngHead is the head that names a PNG, with a few bytes after it.
+var pngHead = append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 1, 2, 3, 4)
+
+// visionFactory builds a factory whose model reads images.
+func visionFactory(t *testing.T, transport func() core.ChatTransport) *testFactory {
+	t.Helper()
+	factory := newTestFactory(t, transport)
+	// The model is the factory's, and the session's options hold it: the
+	// hook is where a test reaches the built session.
+	factory.onCreateSession = func(s *core.Session) {
+		info := s.ChatModel()
+		info.Inputs = []core.Modality{core.ModalityText, core.ModalityImage}
+		if _, err := s.SetModel(info); err != nil {
+			t.Fatalf("giving the model eyes: %v", err)
+		}
+	}
+	return factory
+}
+
+// The prompt's attachment reaches the provider as image content, and the
+// run's history shows its metadata.
+func TestAPromptAttachmentReachesTheProvider(t *testing.T) {
+	tr := pootest.NewTransport(pootest.Turn{Text: "the answer", Finish: "stop"})
+	factory := visionFactory(t, func() core.ChatTransport { return tr })
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+
+	sessionID := createSession(t, h)
+	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID:   sessionID,
+		Text:        "the look",
+		Attachments: []protocol.Attachment{{MediaType: "image/png", Data: pngHead}},
+	}); rerr != nil {
+		t.Fatalf("the prompt was refused: %v", rerr)
+	}
+	h.event("run.settled")
+
+	// The provider saw the picture as image content beside the text.
+	requests := tr.Requests()
+	if len(requests) == 0 {
+		t.Fatal("the transport got no request")
+	}
+	found := false
+	for _, msg := range requests[0].Messages {
+		for _, block := range msg.Content {
+			if block.Kind == core.ContentImage {
+				found = true
+				if block.MediaType != "image/png" || !bytes.Equal(block.Data, pngHead) {
+					t.Errorf("the image block is %+v, want the png", block)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Error("the provider request carries no image")
+	}
+
+	// The history shows the attachment's metadata, not its bytes.
+	result, rerr := h.call(protocol.MethodSessionHistory, protocol.HistoryParams{SessionID: sessionID})
+	if rerr != nil {
+		t.Fatalf("the history was refused: %v", rerr)
+	}
+	var page protocol.HistoryResult
+	if err := json.Unmarshal(result, &page); err != nil {
+		t.Fatalf("decoding the history: %v", err)
+	}
+	for _, item := range page.Items {
+		if len(item.Attachments) == 0 {
+			continue
+		}
+		meta := item.Attachments[0]
+		if meta.Modality != "image" || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.SHA256 == "" {
+			t.Errorf("the metadata is %+v, want the png's type, size and digest", meta)
+		}
+		if bytes.Contains([]byte(item.Text), pngHead) {
+			t.Error("the history item carries the image's bytes")
+		}
+		return
+	}
+	t.Fatal("the history holds no attachment metadata")
+}
+
+// A model that reads no images refuses the prompt's attachment with its own
+// data code, before the run starts.
+func TestAnAttachmentAModelCannotReadIsRefusedWithItsCode(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
+	})
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+
+	sessionID := createSession(t, h)
+	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID:   sessionID,
+		Text:        "the look",
+		Attachments: []protocol.Attachment{{MediaType: "image/png", Data: pngHead}},
+	})
+	if rerr == nil {
+		t.Fatal("the prompt was accepted by a model that reads no images")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataUnsupportedAttachment {
+		t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataUnsupportedAttachment)
+	}
+}
+
+// A declared media type the bytes do not confirm is refused, and a message's
+// attachment is checked the same way as a prompt's.
+func TestAnAttachmentWhoseTypeDoesNotMatchIsRefused(t *testing.T) {
+	factory := visionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
+	})
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+
+	sessionID := createSession(t, h)
+	for _, tc := range []struct {
+		name  string
+		badge protocol.Attachment
+	}{
+		{"a wrong declared type", protocol.Attachment{MediaType: "image/jpeg", Data: pngHead}},
+		{"bytes that are not an image", protocol.Attachment{MediaType: "image/png", Data: []byte("not a picture")}},
+		{"no bytes", protocol.Attachment{MediaType: "image/png"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+				SessionID: sessionID, Text: "the look", Attachments: []protocol.Attachment{tc.badge},
+			})
+			if rerr == nil {
+				t.Fatal("the prompt was accepted")
+			}
+			if rerr.Data == nil || rerr.Data.Code != protocol.DataInvalidParams {
+				t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataInvalidParams)
+			}
+		})
+	}
+}
+
+// An oversized attachment is refused before the run starts.
+func TestAnOversizedAttachmentIsRefused(t *testing.T) {
+	factory := visionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(pootest.Turn{Text: "hello", Finish: "stop"})
+	})
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+
+	sessionID := createSession(t, h)
+	big := append(append([]byte{}, pngHead...), make([]byte, core.MaxImageBytes)...)
+	_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID: sessionID, Text: "the look",
+		Attachments: []protocol.Attachment{{MediaType: "image/png", Data: big}},
+	})
+	if rerr == nil {
+		t.Fatal("the prompt was accepted")
+	}
+	if rerr.Data == nil || rerr.Data.Code != protocol.DataInvalidParams {
+		t.Errorf("the data code = %+v, want %q", rerr.Data, protocol.DataInvalidParams)
+	}
+}
+
+// A message's attachment is accepted like a prompt's, and the queued input
+// record carries it.
+func TestAMessageAttachmentIsAccepted(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := visionFactory(t, func() core.ChatTransport { return transport })
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+
+	sessionID := createSession(t, h)
+	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "start"}); rerr != nil {
+		t.Fatalf("the prompt was refused: %v", rerr)
+	}
+	// The run holds its first request open, so the message lands while it is
+	// still running.
+	transport.waitStarted(t)
+	if _, rerr := h.call(protocol.MethodRunMessage, protocol.MessageParams{
+		SessionID:   sessionID,
+		Text:        "look",
+		Attachments: []protocol.Attachment{{MediaType: "image/png", Data: pngHead}},
+	}); rerr != nil {
+		t.Fatalf("the message was refused: %v", rerr)
+	}
+	transport.release()
+	h.event("run.settled")
+
+	// The queued event names the attachment without its bytes.
+	evt := h.event("input.queued")
+	raw, err := json.Marshal(evt.Fields["attachments"])
+	if err != nil {
+		t.Fatalf("marshaling the attachments: %v", err)
+	}
+	var metas []protocol.AttachmentMeta
+	if err := json.Unmarshal(raw, &metas); err != nil {
+		t.Fatalf("decoding the attachments: %v", err)
+	}
+	if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngHead) || metas[0].SHA256 == "" {
+		t.Errorf("the event's attachments = %+v, want the png's metadata", metas)
+	}
+	if bytes.Contains(raw, pngHead) {
+		t.Error("the event carries the image's bytes")
+	}
+}

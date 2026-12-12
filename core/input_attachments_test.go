@@ -1,0 +1,198 @@
+package core_test
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/sdougbrown/poo/core"
+)
+
+// pngHead is the head that names a PNG, with a few bytes after it.
+var pngHead = append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 1, 2, 3, 4)
+
+// attachedOptions is the vision session's options: the model reads images.
+func attachedOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) core.Options {
+	t.Helper()
+	return visionOptions(t, tr, sink)
+}
+
+// deliveredImage returns the image block of any delivered user message, and
+// whether the delivery happened.
+func deliveredImage(sink *recordingSink) (core.ContentBlock, bool) {
+	for _, m := range sink.messages() {
+		if m.Role != core.RoleUser {
+			continue
+		}
+		for _, block := range m.Content {
+			if block.Kind == core.ContentImage {
+				return block, true
+			}
+		}
+	}
+	return core.ContentBlock{}, false
+}
+
+// TestAPromptImageReachesTheModel covers the prompt's attachment: the
+// acceptance record carries the picture, and the delivered message carries
+// it beside the text.
+func TestAPromptImageReachesTheModel(t *testing.T) {
+	sink := &recordingSink{}
+	s := newTestSession(t, attachedOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
+	if _, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
+	})); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+
+	block, ok := deliveredImage(sink)
+	if !ok {
+		t.Fatal("the prompt's image did not reach the model's view")
+	}
+	if block.MediaType != "image/png" || !bytes.Equal(block.Data, pngHead) {
+		t.Errorf("the image block is %+v, want the png", block)
+	}
+	// The prompt's message is recorded with the picture, so a replay
+	// delivers what the run delivered.
+	found := false
+	for _, rec := range sink.allRecords() {
+		msg, ok := rec.(*core.MessageRecord)
+		if !ok || msg.Role != core.RoleUser {
+			continue
+		}
+		for _, c := range msg.Content {
+			if c.Kind == core.ContentImage {
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Error("the message record carries no image")
+	}
+}
+
+// TestAMessageImageReachesTheModel covers the message's attachment: a steer
+// carries its picture with the acceptance record and the delivery.
+func TestAMessageImageReachesTheModel(t *testing.T) {
+	sink := &recordingSink{}
+	s := newTestSession(t, attachedOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	if _, err := s.Send("look", core.Steer, core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
+	})); err != nil {
+		t.Fatalf("sending the message: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+
+	// The acceptance record carries the bytes, so a held input is still
+	// one after a restart.
+	queued := 0
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*core.InputQueuedRecord); ok && len(r.Attachments) == 1 {
+			queued++
+			if r.Attachments[0].MediaType != "image/png" || !bytes.Equal(r.Attachments[0].Data, pngHead) {
+				t.Errorf("the acceptance holds %+v, want the png", r.Attachments)
+			}
+		}
+	}
+	if queued != 1 {
+		t.Fatalf("the log holds %d acceptance records with the image, want 1", queued)
+	}
+	block, ok := deliveredImage(sink)
+	if !ok {
+		t.Fatal("the message's image did not reach the model's view")
+	}
+	if block.MediaType != "image/png" || !bytes.Equal(block.Data, pngHead) {
+		t.Errorf("the image block is %+v, want the png", block)
+	}
+}
+
+// TestTheHistoryNamesTheAttachmentWithoutItsBytes covers the history
+// projection: the item carries the attachment's metadata, not its bytes.
+func TestTheHistoryNamesTheAttachmentWithoutItsBytes(t *testing.T) {
+	sink := &recordingSink{}
+	s := newTestSession(t, attachedOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
+	if _, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
+	})); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+
+	page := core.ProjectHistory(sink.allRecords(), 0, core.MaxHistoryLimit)
+	for _, item := range page.Items {
+		if item.Type != core.HistoryMessage || item.Role != core.RoleUser {
+			continue
+		}
+		if len(item.Attachments) != 1 {
+			t.Fatalf("the item carries %+v, want one attachment", item.Attachments)
+		}
+		meta := item.Attachments[0]
+		if meta.Modality != core.ModalityImage || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.SHA256 == "" {
+			t.Errorf("the metadata is %+v, want the png's type, size and digest", meta)
+		}
+		return
+	}
+	t.Fatal("the history holds no user message item")
+}
+
+// TestAnImageTheModelCannotReadIsRefused covers the model's own admission:
+// a session whose model reads no images refuses the attachment, and the
+// refusal names the model's eyes.
+func TestAnImageTheModelCannotReadIsRefused(t *testing.T) {
+	s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, &recordingSink{}))
+	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
+	}))
+	if err == nil {
+		t.Fatal("the session accepted an image the model cannot read")
+	}
+	if !strings.Contains(err.Error(), "does not read") {
+		t.Errorf("the refusal is %q, want it to name the model's eyes", err)
+	}
+	var unsupported *core.ErrUnsupportedAttachment
+	if !errors.As(err, &unsupported) {
+		t.Errorf("the refusal is %T, want an ErrUnsupportedAttachment", err)
+	}
+}
+
+// TestAnAttachmentPastTheCapIsRefused covers the size cap.
+func TestAnAttachmentPastTheCapIsRefused(t *testing.T) {
+	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
+	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png",
+		Data: append(append([]byte{}, pngHead...), make([]byte, core.MaxImageBytes)...),
+	}))
+	if err == nil {
+		t.Fatal("the session accepted an image past the cap")
+	}
+	if !strings.Contains(err.Error(), "larger than") {
+		t.Errorf("the refusal is %q, want it to name the cap", err)
+	}
+}
+
+// TestAnUnacceptedMediaTypeIsRefused covers the media type: the core's own
+// list is the one that decides.
+func TestAnUnacceptedMediaTypeIsRefused(t *testing.T) {
+	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
+	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/tiff", Data: pngHead,
+	}))
+	if err == nil {
+		t.Fatal("the session accepted a media type no provider takes")
+	}
+	if !strings.Contains(err.Error(), "image/tiff") {
+		t.Errorf("the refusal is %q, want it to name the type", err)
+	}
+}

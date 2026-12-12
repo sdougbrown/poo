@@ -1661,7 +1661,7 @@ func (s *Session) handleIdleJobResults() {
 	// the first request goes through the gate. A Close or a break that
 	// lands between the check above and start's own keeps the results
 	// on the queue, where the close's held-record pass covers them.
-	if _, err := s.start(context.Background(), runID, "", triggerFor(results), nil, results...); err != nil {
+	if _, err := s.start(context.Background(), runID, "", nil, triggerFor(results), nil, results...); err != nil {
 		s.mu.Lock()
 		// The run never took the batch, so it goes back on the queue for the
 		// run something else starts.

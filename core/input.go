@@ -65,6 +65,18 @@ type ErrInvalidInput struct {
 
 func (e *ErrInvalidInput) Error() string { return e.Message }
 
+// ErrUnsupportedAttachment means the session's model does not read an
+// attachment's modality.
+//
+// It is a typed error, so the wire can answer with a code of its own rather
+// than the one a malformed params object gets.
+type ErrUnsupportedAttachment struct {
+	// Message says what the model does not read.
+	Message string
+}
+
+func (e *ErrUnsupportedAttachment) Error() string { return e.Message }
+
 // InputOption changes one input.
 //
 // An option applies to the message a client sends and to the prompt that
@@ -86,10 +98,24 @@ func WithDelivered(messageID string, uptoChars int) InputOption {
 	}
 }
 
+// WithAttachments adds files to the message beside its text.
+//
+// The attachments answer to the same checks a feed's image does: the size
+// cap, the media types providers accept, and the session's model reading
+// the modality. A refused attachment is an ErrInvalidInput, and the message
+// is not accepted.
+func WithAttachments(attachments ...Attachment) InputOption {
+	return func(r *inputRequest) {
+		r.attachments = append(r.attachments, attachments...)
+	}
+}
+
 // inputRequest is one input on its way into the session.
 type inputRequest struct {
 	// delivered is the delivery note, when the client sent one.
 	delivered *DeliveryNote
+	// attachments are the files the input carries beside its text.
+	attachments []Attachment
 }
 
 // InputQueuedRecord records an input the session accepted.
@@ -187,6 +213,8 @@ type queuedInput struct {
 	mode InputMode
 	// text is the message text.
 	text string
+	// attachments are the files the input carries beside its text.
+	attachments []Attachment
 	// note is the delivery note the input was accepted with, when it
 	// carries one. Its text is rendered again at delivery.
 	note *DeliveryNote

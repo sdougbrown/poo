@@ -494,6 +494,19 @@ type HistoryParams struct {
 	Limit int `json:"limit,omitempty"`
 }
 
+// AttachmentMeta is what an item says about an attachment it carries: its
+// kind, media type, size and digest, never its bytes.
+type AttachmentMeta struct {
+	// Modality is the kind of input the attachment is, e.g. "image".
+	Modality string `json:"modality"`
+	// MediaType is the attachment's media type, e.g. "image/png".
+	MediaType string `json:"media_type"`
+	// Size is the attachment's size in bytes.
+	Size int `json:"size"`
+	// SHA256 is the hex digest of the attachment's bytes.
+	SHA256 string `json:"sha256"`
+}
+
 // HistoryItem is one entry in a session's history.
 //
 // The item is a projection: it says what happened and where, and it
@@ -535,6 +548,9 @@ type HistoryItem struct {
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome string `json:"outcome,omitempty"`
+	// Attachments are the files the item carries, described by their media
+	// type, size and digest rather than their bytes.
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 	// Decision is the permission answer's decision.
 	Decision string `json:"decision,omitempty"`
 	// AskID identifies the permission ask, for a permission item.
@@ -815,12 +831,27 @@ type Delivered struct {
 	UpToChars int `json:"upto_chars"`
 }
 
+// Attachment is a file a client sends beside its text.
+//
+// The bytes ride inline, base64 in JSON. MediaType is optional: the head of
+// the bytes names the type, and a declared type the head does not confirm is
+// refused.
+type Attachment struct {
+	// MediaType is the attachment's declared media type, e.g.
+	// "image/png". Empty lets the bytes name it.
+	MediaType string `json:"media_type,omitempty"`
+	// Data is the attachment's bytes.
+	Data []byte `json:"data"`
+}
+
 // PromptParams are the params of run/prompt.
 type PromptParams struct {
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
 	// Text is the prompt.
 	Text string `json:"text"`
+	// Attachments are the files the prompt carries beside its text.
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Delivered says how much of the last reply the user had seen.
 	Delivered *Delivered `json:"delivered,omitempty"`
 }
@@ -837,6 +868,8 @@ type MessageParams struct {
 	SessionID string `json:"session_id"`
 	// Text is the message.
 	Text string `json:"text"`
+	// Attachments are the files the message carries beside its text.
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Mode says when the message reaches the model: "steer",
 	// "interrupt" or "follow_up". It defaults to "steer".
 	Mode string `json:"mode,omitempty"`

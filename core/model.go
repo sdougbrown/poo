@@ -2,7 +2,10 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -421,6 +424,87 @@ func ImageMediaType(head []byte) (string, bool) {
 		return "image/webp", true
 	}
 	return "", false
+}
+
+// CheckAttachment checks an attachment against the modalities, media types
+// and size cap a request takes, and returns the one it makes.
+//
+// An image's head names its media type, so an image with no declared type is
+// given the head's, and a declared type the head does not confirm is refused:
+// a client that mislabels its images is heard from rather than sending a
+// picture no provider reads. Whether the session's model reads the modality is
+// the caller's admission, checked with the session's own state.
+func CheckAttachment(attachment Attachment) (Attachment, error) {
+	rule, ok := attachmentKinds[attachment.Modality]
+	if !ok {
+		return Attachment{}, fmt.Errorf("poo: %q is not an input modality", attachment.Modality)
+	}
+	if len(attachment.Data) > MaxImageBytes {
+		return Attachment{}, fmt.Errorf("poo: the attachment is %d bytes, larger than the %d a model takes", len(attachment.Data), MaxImageBytes)
+	}
+	if attachment.Modality == ModalityImage {
+		media, ok := ImageMediaType(attachment.Data)
+		if !ok {
+			return Attachment{}, fmt.Errorf("poo: the bytes are not an image the session reads")
+		}
+		if attachment.MediaType != "" && attachment.MediaType != media {
+			return Attachment{}, fmt.Errorf("poo: the image is declared %q, and its bytes are %q", attachment.MediaType, media)
+		}
+		attachment.MediaType = media
+	}
+	// The sniffed type is the one the request carries, so a type the core
+	// does not accept is a failure here rather than a picture the delivery
+	// silently drops.
+	if !rule.mediaTypes[attachment.MediaType] {
+		return Attachment{}, fmt.Errorf("poo: the bytes are %q, which no provider takes", attachment.MediaType)
+	}
+	return attachment, nil
+}
+
+// AttachmentMeta is what a record says about an attachment without carrying
+// its bytes.
+type AttachmentMeta struct {
+	// Modality is the kind of input the attachment is.
+	Modality Modality `json:"modality"`
+	// MediaType is the attachment's media type, e.g. "image/png".
+	MediaType string `json:"media_type"`
+	// Size is the attachment's size in bytes.
+	Size int `json:"size"`
+	// SHA256 is the hex digest of the attachment's bytes.
+	SHA256 string `json:"sha256"`
+}
+
+// Meta returns what a record says about the attachment.
+func (a Attachment) Meta() AttachmentMeta {
+	sum := sha256.Sum256(a.Data)
+	return AttachmentMeta{Modality: a.Modality, MediaType: a.MediaType, Size: len(a.Data), SHA256: hex.EncodeToString(sum[:])}
+}
+
+// attachmentMetas returns what an event says about attachments, without
+// their bytes.
+func attachmentMetas(attachments []Attachment) []AttachmentMeta {
+	if len(attachments) == 0 {
+		return nil
+	}
+	out := make([]AttachmentMeta, 0, len(attachments))
+	for _, attachment := range attachments {
+		out = append(out, attachment.Meta())
+	}
+	return out
+}
+
+// blockMetas returns what an event says about the attachment blocks of a
+// message, without their bytes.
+func blockMetas(content []ContentBlock) []AttachmentMeta {
+	var out []AttachmentMeta
+	for _, c := range content {
+		modality, ok := modalityOf(c.Kind)
+		if !ok {
+			continue
+		}
+		out = append(out, Attachment{Modality: modality, MediaType: c.MediaType, Data: c.Data}.Meta())
+	}
+	return out
 }
 
 // modalityOf returns the input modality a block's kind carries, and whether the
