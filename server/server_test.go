@@ -1216,6 +1216,48 @@ func TestAServedDurableSqliteSessionLoads(t *testing.T) {
 	}
 }
 
+// TestAServedDurableSqliteSessionIsNotForked covers the fork of a session
+// the sqlite store keeps: the fork copies the JSONL log, so the refusal is
+// the mode's, not a missing session's.
+func TestAServedDurableSqliteSessionIsNotForked(t *testing.T) {
+	const storeName = "server_test_sqlite_fork"
+	if err := config.RegisterStoreBackend(storeName, func(dir string, settings config.DurableSettings, build core.BuildInfo) (session.Store, error) {
+		lease := sqlite.LeaseOptions{TTL: settings.LeaseTTL}
+		durable := session.DurableOptions{MaxResumptions: settings.MaxResumptions}
+		return sqlite.New(filepath.Join(dir, "sessions.db"), sqlite.WithBuild(build), sqlite.WithLeaseOptions(lease), sqlite.WithDurableOptions(durable))
+	}); err != nil {
+		t.Fatalf("registering the sqlite backend: %v", err)
+	}
+	settings := durableServedSettings(t, search.Name, "sqlite")
+	*settings.Session.Durable.Store = storeName
+	srv := newServer(t, settings)
+	ctx := context.Background()
+	dir := t.TempDir()
+
+	sess, info, err := srv.Create(ctx, protocol.CreateParams{Mode: "durable", SessionDir: dir}, wire.FactoryEnv{})
+	if err != nil {
+		t.Fatalf("creating the session: %v", err)
+	}
+	id := sess.ID()
+	if err := sess.Close(); err != nil {
+		t.Fatalf("closing the session: %v", err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatalf("releasing the store: %v", err)
+	}
+
+	// The session exists, so the answer is not that it does not: the
+	// fork reads a log this store does not keep.
+	_, _, err = srv.Fork(ctx, protocol.ForkParams{SessionID: id, SessionDir: dir}, wire.FactoryEnv{})
+	if err == nil {
+		t.Fatal("the sqlite session was forked")
+	}
+	var coded interface{ ErrorCode() string }
+	if !errors.As(err, &coded) || coded.ErrorCode() != config.CodeUnsupported {
+		t.Fatalf("the fork returned %v, want the unsupported code", err)
+	}
+}
+
 // TestAServedSessionPublishesItsPersistenceMode checks that live state names
 // the mode the session was opened in: a created session and a loaded one
 // read the mode their records name, not an empty identity.

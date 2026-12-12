@@ -74,14 +74,21 @@ func Fork(ctx context.Context, dir, id string, atSeq int64) (Metadata, error) {
 		_ = store.Close()
 		return Metadata{}, err
 	}
-	for i := 1; i < cut; i++ {
-		if err := store.appendLine(ctx, lines[i], recs[i].Meta().Seq); err != nil {
-			_ = store.Close()
-			_ = os.Remove(store.path(target))
-			return Metadata{}, err
+	// The new session is either written whole or not there at all. The
+	// close is a step that writes, so its failure removes the file too.
+	write := func() error {
+		for i := 1; i < cut; i++ {
+			if err := store.appendLine(ctx, lines[i], recs[i].Meta().Seq); err != nil {
+				return err
+			}
 		}
+		return store.Close()
 	}
-	if err := store.Close(); err != nil {
+	if err := write(); err != nil {
+		// A close that failed left the store shut, so this one only
+		// makes sure of it.
+		_ = store.Close()
+		_ = os.Remove(store.path(target))
 		return Metadata{}, err
 	}
 	return MetadataOfRecord(&header), nil

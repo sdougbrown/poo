@@ -751,13 +751,29 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	if dir == "" {
 		dir = f.runtime.SessionDir
 	}
-	// The source's header is read without its authority. The process must
-	// be able to serve the session's mode before a fork writes one: the
-	// load that opens the fork refuses a mode this process does not serve,
-	// and a refusal after the write would leave a session behind.
-	meta, err := session.MetadataOf(dir, params.SessionID)
+	// A fork names an existing session's directory. One that is not there
+	// holds no session, and opening a store would create it.
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, session.ErrSessionNotFound
+		}
+		return nil, nil, &session.Error{Code: session.CodeStoreError, Message: "stating " + dir, Err: err}
+	}
+	// The source's header is read through the store, the way a load reads
+	// it: a session another backend keeps is still a session, and the fork
+	// must refuse it as unsupported rather than answer that it is not
+	// there. The read takes no authority on the session.
+	store, err := f.runtime.OpenStore(f.runtime.SessionMode, dir)
 	if err != nil {
 		return nil, nil, err
+	}
+	meta, metaErr := store.Metadata(ctx, params.SessionID)
+	closeErr := store.Close()
+	if metaErr != nil {
+		return nil, nil, metaErr
+	}
+	if closeErr != nil {
+		return nil, nil, closeErr
 	}
 	if !contains(f.Capabilities().Persistence, string(meta.Mode)) {
 		return nil, nil, &config.Error{
@@ -768,6 +784,16 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	}
 	forked, err := session.Fork(ctx, dir, params.SessionID, params.AtSeq)
 	if err != nil {
+		if errors.Is(err, session.ErrSessionNotFound) {
+			// The store holds the session, and the fork copies the
+			// session's JSONL log: these records are kept another way,
+			// and the fork is not served for them.
+			return nil, nil, &config.Error{
+				Code:    config.CodeUnsupported,
+				Field:   "session.durable.store",
+				Message: "the fork reads the session's JSONL log, and this session's store keeps none",
+			}
+		}
 		return nil, nil, err
 	}
 	return f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: dir}, env)
