@@ -243,16 +243,16 @@ func (g *generator) liveStateDefs() error {
 }
 
 // eventSchema returns the flat schema of one event: the envelope
-// fields, the type as the discriminator, and the payload struct's
-// fields beside them.
+// fields from the Event struct itself, the type as the discriminator,
+// and the payload struct's fields beside them. The struct is the one
+// owner of the envelope shape, so an envelope field the contract adds
+// reaches the schema without a second hand-copied list.
 func (g *generator) eventSchema(name string, payload any) (map[string]any, error) {
-	props := map[string]any{
-		"session_id": map[string]any{"type": "string"},
-		"seq":        map[string]any{"type": "integer"},
-		"type":       map[string]any{"const": name},
-		"at":         map[string]any{"type": "string"},
+	props, required, err := g.structFields(reflect.TypeOf(protocol.Event{}))
+	if err != nil {
+		return nil, err
 	}
-	required := []string{"session_id", "seq", "type"}
+	props["type"] = map[string]any{"const": name}
 	fields, fieldRequired, err := g.structFields(reflect.TypeOf(payload))
 	if err != nil {
 		return nil, err
