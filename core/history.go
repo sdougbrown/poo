@@ -87,6 +87,9 @@ type HistoryItem struct {
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome Outcome `json:"outcome,omitempty"`
+	// Attachments are the files the item carries, described by their
+	// media type, size and digest rather than their bytes.
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 	// Decision is the permission answer's decision.
 	Decision string `json:"decision,omitempty"`
 	// AskID identifies the permission ask, for a permission item.
@@ -203,6 +206,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Turn = r.Turn
 			item.Role = r.Role
 			item.Text = messageText(r.Content)
+			item.Attachments = r.Attachments
 		case *ToolCallRecord:
 			item.Type = HistoryToolCall
 			item.RunID = r.RunID

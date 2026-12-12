@@ -1363,9 +1363,10 @@ func (s *Session) queueFeedInputWrite(in feedInput, claim *feedInputClaim) error
 		return err
 	}
 	s.events.emit(EventInputQueued, map[string]any{
-		"input_id": claim.inputID,
-		"mode":     string(InputModeFeed),
-		"origin":   string(origin),
+		"input_id":    claim.inputID,
+		"mode":        string(InputModeFeed),
+		"origin":      string(origin),
+		"attachments": attachmentMetas(in.attachments),
 	})
 	s.queueJobResult(jobResult{
 		id:          claim.inputID,
@@ -1661,7 +1662,7 @@ func (s *Session) handleIdleJobResults() {
 	// the first request goes through the gate. A Close or a break that
 	// lands between the check above and start's own keeps the results
 	// on the queue, where the close's held-record pass covers them.
-	if _, err := s.start(context.Background(), runID, "", triggerFor(results), nil, results...); err != nil {
+	if _, err := s.start(context.Background(), runID, "", nil, triggerFor(results), nil, results...); err != nil {
 		s.mu.Lock()
 		// The run never took the batch, so it goes back on the queue for the
 		// run something else starts.
@@ -1878,8 +1879,8 @@ func (s *Session) deliverTrackedJobResult(run *runState, item jobQueueItem) bool
 	}
 	if !s.deliverMessageRecords(run, msg, result.id, mode, nil, func(err error) {
 		s.failJobDelivery(run, item, err)
-	}, func(msg Message) {
-		s.finishJobDelivery(run, item, msg, mode)
+	}, func(msg Message, metas []AttachmentMeta) {
+		s.finishJobDelivery(run, item, msg, mode, metas)
 	}) {
 		return false
 	}
@@ -1921,7 +1922,7 @@ func (s *Session) failJobDelivery(run *runState, item jobQueueItem, err error) {
 // published before it seals the run, or the message lands after the run
 // settled. A message that lands after the settlement is in the log, so a
 // load reads it, but the settled run's view and events are not mutated.
-func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Message, mode InputMode) {
+func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Message, mode InputMode, metas []AttachmentMeta) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if runSettledLocked(run) {
@@ -1936,7 +1937,7 @@ func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Messag
 		return
 	}
 	s.appendMessagesLocked(msg)
-	s.emitDeliveredLocked(run, msg, item.result.id, mode)
+	s.emitDeliveredLocked(run, msg, item.result.id, mode, metas)
 	s.publishResultLocked(item.result, liveResultDelivered)
 	s.signalWorkLocked(&run.callOwner)
 }

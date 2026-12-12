@@ -176,9 +176,10 @@ func (s *Session) runSessionStart() ([]Record, error) {
 		msg := hookMessage(added.message, added.name)
 		s.appendMessages(msg)
 		buffered = append(buffered, &MessageRecord{
-			RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-			Role:       msg.Role,
-			Content:    msg.Content,
+			RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+			Role:        msg.Role,
+			Content:     msg.Content,
+			Attachments: blockMetas(msg.Content),
 		})
 	}
 	return buffered, nil
@@ -230,10 +231,11 @@ func (s *Session) appendStartMessages(run *runState, decisions startDecisions) {
 		}
 		msg := hookMessage(added.message, added.name)
 		if err := s.writeRun(run, &MessageRecord{
-			RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-			RunID:      run.id,
-			Role:       msg.Role,
-			Content:    msg.Content,
+			RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+			RunID:       run.id,
+			Role:        msg.Role,
+			Content:     msg.Content,
+			Attachments: blockMetas(msg.Content),
 		}); err != nil {
 			continue
 		}
@@ -303,11 +305,12 @@ func (s *Session) runAfterTurnFrom(run *runState, turn int, interrupted bool, fr
 			for _, msg := range decision.Append {
 				msg = hookMessage(msg, hookName(h))
 				if err := s.writeRun(run, &MessageRecord{
-					RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-					RunID:      run.id,
-					Turn:       turn,
-					Role:       msg.Role,
-					Content:    msg.Content,
+					RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+					RunID:       run.id,
+					Turn:        turn,
+					Role:        msg.Role,
+					Content:     msg.Content,
+					Attachments: blockMetas(msg.Content),
 				}); err != nil {
 					continue
 				}
@@ -407,11 +410,12 @@ func (s *Session) runBeforeSettleFrom(run *runState, turn int, settle Reason, fr
 	for _, added := range continues {
 		msg := hookMessage(added.message, added.name)
 		if err := s.writeRun(run, &MessageRecord{
-			RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-			RunID:      run.id,
-			Turn:       turn,
-			Role:       msg.Role,
-			Content:    msg.Content,
+			RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+			RunID:       run.id,
+			Turn:        turn,
+			Role:        msg.Role,
+			Content:     msg.Content,
+			Attachments: blockMetas(msg.Content),
 		}); err != nil {
 			continue
 		}

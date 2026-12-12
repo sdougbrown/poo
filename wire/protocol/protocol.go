@@ -200,6 +200,9 @@ const (
 	// DataInternalError means the server failed in a way the client
 	// cannot act on.
 	DataInternalError = "internal_error"
+	// DataUnsupportedAttachment means the session's model does not read an
+	// attachment's modality.
+	DataUnsupportedAttachment = "unsupported_attachment"
 	// DataViewNotNegotiated means the client called a view method without
 	// the view surface negotiated: it declared no view, or declared it
 	// without live_state.

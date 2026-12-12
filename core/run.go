@@ -27,9 +27,9 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 		s.mu.Unlock()
 		return "", err
 	}
-	// The delivery note is validated against the session's message-id
-	// registry even for a prompt.
-	note, err := s.prepareDeliveryNoteLocked(opts)
+	// The delivery note and the attachments are validated against the
+	// session even for a prompt.
+	attachments, note, err := s.prepareInputLocked(opts)
 	if err != nil {
 		s.mu.Unlock()
 		return "", err
@@ -45,7 +45,7 @@ func (s *Session) Prompt(ctx context.Context, text string, opts ...InputOption) 
 	s.reserveLocked(runID)
 	s.mu.Unlock()
 
-	runID, err = s.start(ctx, runID, text, TriggerPrompt, note)
+	runID, err = s.start(ctx, runID, text, attachments, TriggerPrompt, note)
 	// The seam the prompt-release race is tested at: the run has
 	// returned, and the admission reservation still stands. A result
 	// that queues here is skipped by the idle pump's busy guard, and
@@ -104,7 +104,7 @@ func (s *Session) disposeStartupBatch(batches ...[]jobResult) {
 // The caller has checked the session's state. A run that was woken by job
 // results carries them, and the results are appended before the run's
 // first request.
-func (s *Session) start(ctx context.Context, runID, text string, trigger TriggerKind, note *DeliveryNote, jobs ...jobResult) (string, error) {
+func (s *Session) start(ctx context.Context, runID, text string, attachments []Attachment, trigger TriggerKind, note *DeliveryNote, jobs ...jobResult) (string, error) {
 	// The admission is the last step of the reservation, and the
 	// session's lock decides it together with Close: a close that got
 	// the lock first refuses the run, and a run that got it first is
@@ -286,10 +286,11 @@ func (s *Session) start(ctx context.Context, runID, text string, trigger Trigger
 		// its request carries.
 		if !s.hasSystemMessage() {
 			if err := s.writeRun(run, &MessageRecord{
-				RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-				RunID:      runID,
-				Role:       msg.Role,
-				Content:    msg.Content,
+				RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+				RunID:       runID,
+				Role:        msg.Role,
+				Content:     msg.Content,
+				Attachments: blockMetas(msg.Content),
 			}); err != nil {
 				if s.runWindingDown(&run.callOwner) {
 					return runID, nil
@@ -315,6 +316,7 @@ func (s *Session) start(ctx context.Context, runID, text string, trigger Trigger
 	}
 
 	user := NewTextMessage(RoleUser, withDeliveryNote(text, note))
+	user.Content = append(user.Content, attachmentBlocks(attachments)...)
 	user.Origin = OriginUser
 	user.DeliveryNote = note
 	if err := s.writeRun(run, &MessageRecord{
@@ -323,6 +325,7 @@ func (s *Session) start(ctx context.Context, runID, text string, trigger Trigger
 		Turn:         0,
 		Role:         user.Role,
 		Content:      user.Content,
+		Attachments:  blockMetas(user.Content),
 		DeliveryNote: note,
 	}); err != nil {
 		if s.runWindingDown(&run.callOwner) {
@@ -1202,12 +1205,14 @@ func (s *Session) drainInputs(run *runState, includeFollowUp bool) bool {
 //
 // A feed's message is the only one whose delivery carries an origin: the
 // delivery record and the event then say where the input came from.
-func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID string, mode InputMode, note *DeliveryNote, fail func(error), finish func(Message)) bool {
+func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID string, mode InputMode, note *DeliveryNote, fail func(error), finish func(Message, []AttachmentMeta)) bool {
+	metas := blockMetas(msg.Content)
 	if err := s.writeDeliveryInFlight(run.ctx, run, &MessageRecord{
 		RecordMeta:   NewRecordMetaFrom("message", msg.Origin),
 		RunID:        run.id,
 		Role:         msg.Role,
 		Content:      msg.Content,
+		Attachments:  metas,
 		Data:         cloneRaw(msg.Data),
 		InputID:      inputID,
 		DeliveryNote: note,
@@ -1232,7 +1237,7 @@ func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID stri
 		// before the claim is released, so the finalization sees it.
 		s.noteStoreError(&run.callOwner, err)
 	}
-	finish(msg)
+	finish(msg, metas)
 	// The seam the published order is tested at: the message is in the view
 	// and the event is published, and the delivery has not returned. A
 	// session that installed one holds the deliverer here.
@@ -1248,11 +1253,12 @@ func (s *Session) deliverMessageRecords(run *runState, msg Message, inputID stri
 // cannot see the release before the event has its sequence number, so it
 // publishes run.settled after it: the delivery is numbered before its own
 // run's settle, and a close that follows that settle still holds it.
-func (s *Session) emitDeliveredLocked(run *runState, msg Message, inputID string, mode InputMode) {
+func (s *Session) emitDeliveredLocked(run *runState, msg Message, inputID string, mode InputMode, metas []AttachmentMeta) {
 	payload := map[string]any{
-		"run_id":   run.id,
-		"input_id": inputID,
-		"mode":     string(mode),
+		"run_id":      run.id,
+		"input_id":    inputID,
+		"mode":        string(mode),
+		"attachments": metas,
 	}
 	if IsFeedOrigin(msg.Origin) {
 		payload["origin"] = string(msg.Origin)
@@ -1277,6 +1283,7 @@ func (s *Session) deliverInput(run *runState, input queuedInput) bool {
 
 	note := s.renderForDelivery(input.note)
 	msg := NewTextMessage(RoleUser, withDeliveryNote(input.text, note))
+	msg.Content = append(msg.Content, attachmentBlocks(input.attachments)...)
 	msg.Origin = originForMode(input.mode)
 	msg.DeliveryNote = note
 	// The message never reached the model, so the input is dropped and
@@ -1287,8 +1294,8 @@ func (s *Session) deliverInput(run *runState, input queuedInput) bool {
 			s.noteStoreError(&run.callOwner, err)
 		}
 	}
-	return s.deliverMessageRecords(run, msg, input.id, input.mode, note, fail, func(msg Message) {
-		s.finishDelivery(run, input, msg)
+	return s.deliverMessageRecords(run, msg, input.id, input.mode, note, fail, func(msg Message, metas []AttachmentMeta) {
+		s.finishDelivery(run, input, msg, metas)
 	})
 }
 
@@ -1423,7 +1430,7 @@ func runSettledLocked(run *runState) bool {
 // the finalization either sees the message in the view and the event
 // published before it takes the claim, or takes the claim and leaves the
 // settled run's view alone.
-func (s *Session) finishDelivery(run *runState, input queuedInput, msg Message) {
+func (s *Session) finishDelivery(run *runState, input queuedInput, msg Message, metas []AttachmentMeta) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := range run.delivering {
@@ -1438,7 +1445,7 @@ func (s *Session) finishDelivery(run *runState, input queuedInput, msg Message) 
 			return
 		}
 		s.appendMessagesLocked(msg)
-		s.emitDeliveredLocked(run, msg, input.id, input.mode)
+		s.emitDeliveredLocked(run, msg, input.id, input.mode, metas)
 		run.delivering = append(run.delivering[:i], run.delivering[i+1:]...)
 		s.signalWorkLocked(&run.callOwner)
 		return

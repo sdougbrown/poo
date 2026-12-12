@@ -1,7 +1,10 @@
 package protocol
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 )
 
@@ -562,6 +565,19 @@ type HistoryParams struct {
 	Limit int `json:"limit,omitempty"`
 }
 
+// AttachmentMeta is what an item says about an attachment it carries: its
+// kind, media type, size and digest, never its bytes.
+type AttachmentMeta struct {
+	// Modality is the kind of input the attachment is, e.g. "image".
+	Modality string `json:"modality"`
+	// MediaType is the attachment's media type, e.g. "image/png".
+	MediaType string `json:"media_type"`
+	// Size is the attachment's size in bytes.
+	Size int `json:"size"`
+	// Hash is the hex SHA-256 of the attachment's bytes.
+	Hash string `json:"hash"`
+}
+
 // HistoryItem is one entry in a session's history.
 //
 // The item is a projection: it says what happened and where, and it
@@ -603,6 +619,9 @@ type HistoryItem struct {
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome string `json:"outcome,omitempty"`
+	// Attachments are the files the item carries, described by their media
+	// type, size and digest rather than their bytes.
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 	// Decision is the permission answer's decision.
 	Decision string `json:"decision,omitempty"`
 	// AskID identifies the permission ask, for a permission item.
@@ -885,12 +904,53 @@ type Delivered struct {
 	UpToChars int `json:"upto_chars"`
 }
 
+// Attachment is a file a client sends beside its text.
+//
+// The bytes ride inline, base64 in JSON. MediaType is optional: the head of
+// the bytes names the type, and a declared type the head does not confirm is
+// refused.
+type Attachment struct {
+	// MediaType is the attachment's declared media type, e.g.
+	// "image/png". Empty lets the bytes name it.
+	MediaType string `json:"media_type,omitempty"`
+	// Data is the attachment's bytes, base64 in JSON.
+	Data Base64 `json:"data"`
+}
+
+// Base64 is bytes that the wire carries as one base64 string.
+//
+// It decodes like []byte, and refuses a JSON array of numbers: the field is a
+// string in the contract, and a client that sends an array is told so rather
+// than having it read as bytes.
+type Base64 []byte
+
+// UnmarshalJSON reads the one base64 string form.
+func (b *Base64) UnmarshalJSON(raw []byte) error {
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return errors.New("the bytes must be one base64 string")
+	}
+	data, err := base64.StdEncoding.DecodeString(text)
+	if err != nil {
+		return fmt.Errorf("the bytes are not base64: %w", err)
+	}
+	*b = data
+	return nil
+}
+
+// MarshalJSON writes the one base64 string form.
+func (b Base64) MarshalJSON() ([]byte, error) {
+	return json.Marshal(base64.StdEncoding.EncodeToString(b))
+}
+
 // PromptParams are the params of run/prompt.
 type PromptParams struct {
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
 	// Text is the prompt.
 	Text string `json:"text"`
+	// Attachments are the files the prompt carries beside its text.
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Delivered says how much of the last reply the user had seen.
 	Delivered *Delivered `json:"delivered,omitempty"`
 }
@@ -907,6 +967,8 @@ type MessageParams struct {
 	SessionID string `json:"session_id"`
 	// Text is the message.
 	Text string `json:"text"`
+	// Attachments are the files the message carries beside its text.
+	Attachments []Attachment `json:"attachments,omitempty"`
 	// Mode says when the message reaches the model: "steer",
 	// "interrupt" or "follow_up". It defaults to "steer".
 	Mode string `json:"mode,omitempty"`

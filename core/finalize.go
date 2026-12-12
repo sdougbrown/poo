@@ -913,13 +913,13 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 		s.mu.Unlock()
 		return "", ErrNotRunning
 	}
-	note, err := s.prepareDeliveryNoteLocked(opts)
+	attachments, note, err := s.prepareInputLocked(opts)
 	if err != nil {
 		s.mu.Unlock()
 		return "", err
 	}
 	id := NewULID()
-	input := queuedInput{id: id, mode: mode, text: text, note: note}
+	input := queuedInput{id: id, mode: mode, text: text, attachments: attachments, note: note}
 
 	// The acceptance's write is registered here, in the critical section
 	// that decides the input, so a close that sees the input takes its
@@ -953,12 +953,16 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 	// input is never lost. The write runs outside the lock, so a drain
 	// never hangs on the store.
 	if err := s.writeClaimed(context.Background(), &InputQueuedRecord{
-		RecordMeta:   NewRecordMeta("input.queued"),
-		SessionID:    s.opts.SessionID,
-		RunID:        run.id,
-		InputID:      id,
-		Mode:         mode,
-		Text:         text,
+		RecordMeta: NewRecordMeta("input.queued"),
+		SessionID:  s.opts.SessionID,
+		RunID:      run.id,
+		InputID:    id,
+		Mode:       mode,
+		Text:       text,
+		// The record references the session-owned copy prepareInputLocked
+		// made: both are read-only after this, so one deep copy is the
+		// ownership boundary, not two.
+		Attachments:  attachments,
 		DeliveryNote: note,
 		QueuedAt:     nowRFC3339(),
 	}, gate); err != nil {
@@ -973,9 +977,10 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 		return "", err
 	}
 	s.events.emit(EventInputQueued, map[string]any{
-		"run_id":   run.id,
-		"input_id": id,
-		"mode":     string(mode),
+		"run_id":      run.id,
+		"input_id":    id,
+		"mode":        string(mode),
+		"attachments": attachmentMetas(attachments),
 	})
 
 	s.mu.Lock()
@@ -1118,33 +1123,66 @@ func (s *Session) removeQueuedInputLocked(input queuedInput) {
 	s.removeQueuedInputLockedBool(input)
 }
 
-// prepareDeliveryNoteLocked validates a delivery note against the
-// session's message-id registry.
+// prepareInputLocked validates an input's delivery note and attachments.
 //
-// The caller holds the session's lock.
-func (s *Session) prepareDeliveryNoteLocked(opts []InputOption) (*DeliveryNote, error) {
+// The note is checked against the session's message-id registry. An
+// attachment answers to the checks a feed's image does: the size cap, the
+// media types providers accept, and the session's model reading the
+// modality. The caller holds the session's lock.
+func (s *Session) prepareInputLocked(opts []InputOption) ([]Attachment, *DeliveryNote, error) {
 	req := &inputRequest{}
 	for _, o := range opts {
 		o(req)
 	}
+	attachments := make([]Attachment, 0, len(req.attachments))
+	for _, attachment := range req.attachments {
+		if !s.opts.Model.Reads(attachment.Modality) {
+			return nil, nil, &ErrUnsupportedAttachment{Message: fmt.Sprintf("poo: the model does not read %s input", attachment.Modality)}
+		}
+		checked, err := CheckAttachment(attachment)
+		if err != nil {
+			return nil, nil, &ErrInvalidInput{Message: err.Error()}
+		}
+		attachments = append(attachments, checked)
+	}
+	// One input's total is bounded where each attachment is. The bound is
+	// the largest per-attachment cap of the modalities present: an image
+	// and an audio recording together answer to the audio cap, and a
+	// refusal never names a cap the per-attachment check would have
+	// admitted.
+	var total, bound int
+	for _, attachment := range attachments {
+		total += len(attachment.Data)
+		if cap := capOf(attachment.Modality); cap > bound {
+			bound = cap
+		}
+	}
+	if total > bound {
+		return nil, nil, &ErrInvalidInput{Message: fmt.Sprintf("poo: the attachments are %d bytes in total, larger than the %d a model takes", total, bound)}
+	}
+	// The session keeps the bytes past this call, and the caller owns the
+	// slices it passed: a caller that reuses or changes them would change
+	// the delivery while the accepted record keeps what was sent.
+	attachments = cloneAttachments(attachments)
+
 	if req.delivered == nil {
-		return nil, nil
+		return attachments, nil, nil
 	}
 	note := req.delivered
 	if note.MessageID == "" {
-		return nil, &ErrInvalidInput{Message: "poo: the delivery note names no message"}
+		return nil, nil, &ErrInvalidInput{Message: "poo: the delivery note names no message"}
 	}
 	if note.UpToChars < 0 {
-		return nil, &ErrInvalidInput{Message: "poo: the delivery note's character count is negative"}
+		return nil, nil, &ErrInvalidInput{Message: "poo: the delivery note's character count is negative"}
 	}
 	if !s.messageIDs.Knows(note.MessageID) {
-		return nil, &ErrInvalidInput{Message: fmt.Sprintf("poo: the message %s is not in this session", note.MessageID)}
+		return nil, nil, &ErrInvalidInput{Message: fmt.Sprintf("poo: the message %s is not in this session", note.MessageID)}
 	}
 	// The note is rendered now when the reply is already recorded, so the
 	// accepted input shows it. A reply that is still streaming is
 	// rendered again at delivery.
 	note.Text = s.renderDeliveryNoteLocked(note)
-	return note, nil
+	return attachments, note, nil
 }
 
 // renderDeliveryNoteLocked renders the note that says how much of a

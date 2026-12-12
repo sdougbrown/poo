@@ -2,7 +2,10 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -353,13 +356,17 @@ func ToolResultMessage(id, name, text string, isError bool, attachments []Attach
 }
 
 // attachmentKind is what a modality brings with it: the block kind an
-// attachment rides as, and the media types providers accept for it.
+// attachment rides as, the largest one a request carries, and the media types
+// providers accept for it.
 //
 // A modality is added in one place, its entry here. What one costs is the
 // estimator's rule, beside the other cost rules in the session.
 type attachmentKind struct {
 	// kind is the block kind the modality rides as.
 	kind ContentKind
+	// maxBytes is the largest attachment of the modality a request
+	// carries. Zero leaves the cap to whatever produced it.
+	maxBytes int
 	// mediaTypes are the media types a block of that kind may carry.
 	mediaTypes map[string]bool
 }
@@ -367,7 +374,8 @@ type attachmentKind struct {
 // attachmentKinds are the modalities an attachment may have.
 var attachmentKinds = map[Modality]attachmentKind{
 	ModalityImage: {
-		kind: ContentImage,
+		kind:     ContentImage,
+		maxBytes: MaxImageBytes,
 		// The four providers accept, which are the four the read tool
 		// recognises.
 		mediaTypes: map[string]bool{
@@ -380,7 +388,8 @@ var attachmentKinds = map[Modality]attachmentKind{
 	// The two the Chat Completions audio part carries. A provider that takes
 	// another format would need a conversion the harness does not ship.
 	ModalityAudio: {
-		kind: ContentAudio,
+		kind:     ContentAudio,
+		maxBytes: MaxAudioBytes,
 		mediaTypes: map[string]bool{
 			"audio/wav":  true,
 			"audio/mpeg": true,
@@ -402,6 +411,11 @@ func IsMediaType(modality Modality, mediaType string) bool {
 // larger image is refused before it is asked for.
 const MaxImageBytes = 5 << 20
 
+// MaxAudioBytes is the largest recording a request carries. The Chat
+// Completions audio part takes 25 MB, so a larger recording is refused
+// before it is asked for.
+const MaxAudioBytes = 25 << 20
+
 // ImageMediaType reports the media type of the image the head of a file
 // starts with, and whether it is one.
 //
@@ -421,6 +435,96 @@ func ImageMediaType(head []byte) (string, bool) {
 		return "image/webp", true
 	}
 	return "", false
+}
+
+// capOf returns the largest attachment of a modality a request carries,
+// and zero for a modality with no cap.
+func capOf(modality Modality) int {
+	return attachmentKinds[modality].maxBytes
+}
+
+// CheckAttachment checks an attachment against the modalities, media types
+// and size cap a request takes, and returns the one it makes.
+//
+// An image's head names its media type, so an image with no declared type is
+// given the head's, and a declared type the head does not confirm is refused:
+// a client that mislabels its images is heard from rather than sending a
+// picture no provider reads. Whether the session's model reads the modality is
+// the caller's admission, checked with the session's own state.
+//
+// The error names the fault alone, without a prefix: the caller adds the
+// context it knows.
+func CheckAttachment(attachment Attachment) (Attachment, error) {
+	rule, ok := attachmentKinds[attachment.Modality]
+	if !ok {
+		return Attachment{}, fmt.Errorf("%q is not an input modality", attachment.Modality)
+	}
+	if rule.maxBytes > 0 && len(attachment.Data) > rule.maxBytes {
+		return Attachment{}, fmt.Errorf("the attachment is %d bytes, larger than the %d a model takes", len(attachment.Data), rule.maxBytes)
+	}
+	if attachment.Modality == ModalityImage {
+		media, ok := ImageMediaType(attachment.Data)
+		if !ok {
+			return Attachment{}, fmt.Errorf("the bytes are not an image the session reads")
+		}
+		if attachment.MediaType != "" && attachment.MediaType != media {
+			return Attachment{}, fmt.Errorf("the image is declared %q, and its bytes are %q", attachment.MediaType, media)
+		}
+		attachment.MediaType = media
+	}
+	// The sniffed type is the one the request carries, so a type the core
+	// does not accept is a failure here rather than a picture the delivery
+	// silently drops.
+	if !rule.mediaTypes[attachment.MediaType] {
+		return Attachment{}, fmt.Errorf("the bytes are %q, which no provider takes", attachment.MediaType)
+	}
+	return attachment, nil
+}
+
+// AttachmentMeta is what a record says about an attachment without carrying
+// its bytes.
+type AttachmentMeta struct {
+	// Modality is the kind of input the attachment is.
+	Modality Modality `json:"modality"`
+	// MediaType is the attachment's media type, e.g. "image/png".
+	MediaType string `json:"media_type"`
+	// Size is the attachment's size in bytes.
+	Size int `json:"size"`
+	// Hash is the hex SHA-256 of the attachment's bytes.
+	Hash string `json:"hash"`
+}
+
+// Meta returns what a record says about the attachment.
+func (a Attachment) Meta() AttachmentMeta {
+	sum := sha256.Sum256(a.Data)
+	return AttachmentMeta{Modality: a.Modality, MediaType: a.MediaType, Size: len(a.Data), Hash: hex.EncodeToString(sum[:])}
+}
+
+// attachmentMetas returns what an event says about attachments, without
+// their bytes.
+func attachmentMetas(attachments []Attachment) []AttachmentMeta {
+	if len(attachments) == 0 {
+		return nil
+	}
+	out := make([]AttachmentMeta, 0, len(attachments))
+	for _, attachment := range attachments {
+		out = append(out, attachment.Meta())
+	}
+	return out
+}
+
+// blockMetas returns what an event says about the attachment blocks of a
+// message, without their bytes.
+func blockMetas(content []ContentBlock) []AttachmentMeta {
+	var out []AttachmentMeta
+	for _, c := range content {
+		modality, ok := modalityOf(c.Kind)
+		if !ok {
+			continue
+		}
+		out = append(out, Attachment{Modality: modality, MediaType: c.MediaType, Data: c.Data}.Meta())
+	}
+	return out
 }
 
 // modalityOf returns the input modality a block's kind carries, and whether the

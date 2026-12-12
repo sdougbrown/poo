@@ -205,6 +205,11 @@ type MessageRecord struct {
 	Role Role `json:"role"`
 	// Content is the message's content blocks.
 	Content []ContentBlock `json:"content"`
+	// Attachments are the files the message carries, described once when
+	// the record is written: modality, media type, size and hash. The
+	// bytes stay in the content blocks; the projection and the events read
+	// this instead of hashing them again.
+	Attachments []AttachmentMeta `json:"attachments,omitempty"`
 	// Data is the object a feed delivered beside the message's
 	// text. Absent when the message has none.
 	Data json.RawMessage `json:"data,omitempty"`

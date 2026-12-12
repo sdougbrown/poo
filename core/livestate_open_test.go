@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"log/slog"
@@ -470,7 +471,9 @@ func TestARefusedResumeStartsNoContinuationEffects(t *testing.T) {
 				{Feed: "alerts"},
 			},
 			PendingInputs: []core.PlannedInput{
-				{InputID: "in-1", Mode: core.Steer, Text: "keep going"},
+				{InputID: "in-1", Mode: core.Steer, Text: "keep going", Attachments: []core.Attachment{
+					{Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead},
+				}},
 			},
 		}
 	}
@@ -602,6 +605,11 @@ func TestARefusedResumeStartsNoContinuationEffects(t *testing.T) {
 		}
 		if sink.count("input.delivered") == 0 {
 			t.Errorf("expected in-1 to be delivered when run.resumed succeeded")
+		}
+		// The input's attachment rides the restored delivery too.
+		block, ok := deliveredImage(sink)
+		if !ok || !bytes.Equal(block.Data, pngHead) || block.MediaType != "image/png" {
+			t.Errorf("the restored delivery's image is %+v, want the png", block)
 		}
 	})
 }

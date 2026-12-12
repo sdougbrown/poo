@@ -74,6 +74,11 @@ func codeOf(err error) string {
 	if errors.As(err, &invalid) {
 		return protocol.DataInvalidParams
 	}
+	// An attachment the session's model does not read.
+	var unsupported *core.ErrUnsupportedAttachment
+	if errors.As(err, &unsupported) {
+		return protocol.DataUnsupportedAttachment
+	}
 	// A provider error that says the session does not fit this build.
 	var perr *core.ProviderError
 	if errors.As(err, &perr) && perr.Kind == core.ProviderKindSessionIncompatible {
@@ -94,7 +99,7 @@ func rpcCode(dataCode string) int {
 		return protocol.CodeInvalidRequest
 	case protocol.DataMethodNotFound:
 		return protocol.CodeMethodNotFound
-	case protocol.DataInvalidParams, protocol.DataUnknownField:
+	case protocol.DataInvalidParams, protocol.DataUnknownField, protocol.DataUnsupportedAttachment:
 		return protocol.CodeInvalidParams
 	case protocol.DataNotInitialized:
 		return protocol.CodeNotInitialized

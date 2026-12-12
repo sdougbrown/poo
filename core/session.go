@@ -1514,11 +1514,12 @@ func (s *Session) requeueInputs(inputs []PlannedInput) {
 	}
 	for _, input := range inputs {
 		queued := queuedInput{
-			id:       input.InputID,
-			mode:     input.Mode,
-			text:     input.Text,
-			note:     input.DeliveryNote,
-			accepted: true,
+			id:          input.InputID,
+			mode:        input.Mode,
+			text:        input.Text,
+			attachments: input.Attachments,
+			note:        input.DeliveryNote,
+			accepted:    true,
 		}
 		switch input.Mode {
 		case FollowUp:

@@ -217,6 +217,7 @@ list the model sees: nothing is trimmed, rewritten or summarised.
 | `origin` | string | Who produced the message: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. |
 | `role` | string | The message's role: `"system"`, `"user"`, `"assistant"` or `"tool"`. |
 | `content` | array of objects | The message's content blocks. |
+| `attachments` | array of objects | The files the message carries, each holding `modality`, `media_type`, `size` and `hash`, so a reader of the log never hashes the bytes again. Absent when the message carries none. |
 | `message_id` | string | The message's session-monotonic id, e.g. `"m7"`. Absent when the message has none. |
 | `input_id` | string | The input delivered by this message. Absent on other messages and older logs. |
 | `partial` | boolean | `true` when the message was cut short. Absent when it was not. |
@@ -387,7 +388,7 @@ fate is in the records.
 | `input_id` | string | The input's identifier: a ULID. |
 | `mode` | string | How the input is delivered: `"steer"`, `"interrupt"`, `"follow_up"` or `"feed"`. |
 | `text` | string | The message text. |
-| `attachments` | array of objects | The files the input carries, each holding `modality`, `media_type` and `data` (base64), so a held input survives a restart with what it carried. Absent when the input carries none. A feed's input carries its image this way. |
+| `attachments` | array of objects | The files the input carries, each holding `modality`, `media_type` and `data` (base64), so a held input survives a restart with what it carried. Absent when the input carries none. A feed's input and a client message that carries an image both write it this way. |
 | `delivery_note` | object | How much of the previous reply the user had seen. Absent when the input carries none. Its `text` is empty when the reply was still streaming at acceptance; the delivered message carries the note rendered at delivery. |
 | `data` | object | The optional object a feed delivered beside the text. The log keeps it so a held input retains its structure after a restart. |
 | `queued_at` | string | RFC 3339, UTC. |

@@ -1017,7 +1017,7 @@ func (s *Session) feedImageAttachments(feed string, image *FeedImage) ([]Attachm
 	readsImages := s.opts.Model.Reads(ModalityImage)
 	s.mu.Unlock()
 	if !readsImages {
-		return nil, fmt.Errorf("poo: the feed %q emitted an image, and the model does not read images", feed)
+		return nil, fmt.Errorf("poo: the feed %q emitted an image, and %w", feed, &ErrUnsupportedAttachment{Message: "the model does not read images"})
 	}
 	attachment, err := s.readFeedImage(feed, image)
 	if err != nil {
@@ -1049,20 +1049,11 @@ func (s *Session) readFeedImage(feed string, image *FeedImage) (Attachment, erro
 	if len(data) > MaxImageBytes {
 		return Attachment{}, fmt.Errorf("poo: the feed %q names the image %q, and it is larger than the %d bytes a model takes", feed, image.Path, MaxImageBytes)
 	}
-	media, ok := ImageMediaType(data)
-	if !ok {
-		return Attachment{}, fmt.Errorf("poo: the feed %q names the image %q, and its bytes are not an image the session reads", feed, image.Path)
+	attachment, err := CheckAttachment(Attachment{Modality: ModalityImage, MediaType: image.MediaType, Data: data})
+	if err != nil {
+		return Attachment{}, fmt.Errorf("poo: the feed %q names the image %q, and %w", feed, image.Path, err)
 	}
-	// The sniffed type is the one the request carries, so a type the
-	// core does not accept is a failure here rather than a picture the
-	// delivery silently drops.
-	if !IsMediaType(ModalityImage, media) {
-		return Attachment{}, fmt.Errorf("poo: the feed %q names the image %q, and its bytes are %q, which no provider takes", feed, image.Path, media)
-	}
-	if image.MediaType != "" && image.MediaType != media {
-		return Attachment{}, fmt.Errorf("poo: the feed %q names the image %q as %q, and its bytes are %q", feed, image.Path, image.MediaType, media)
-	}
-	return Attachment{Modality: ModalityImage, MediaType: media, Data: data}, nil
+	return attachment, nil
 }
 
 // feedOutcome says how an attempt ended.

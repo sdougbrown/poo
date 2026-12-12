@@ -8,7 +8,10 @@ package core_test
 // cannot read are each the input's failure.
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,10 +37,10 @@ func visionOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) co
 
 // imageFeedSession returns a session that runs one feed whose single
 // emit carries an image, and the channel that releases it.
-func imageFeedSession(t *testing.T, opts core.Options, path, media, from, text string) (*core.Session, chan struct{}) {
+func imageFeedSession(t *testing.T, opts core.Options, path, media, from, text string, fns ...core.Option) (*core.Session, chan struct{}) {
 	t.Helper()
 	emit := make(chan struct{})
-	s := newTestSession(t, opts, core.WithFeeds(core.FeedSpec{
+	s := newTestSession(t, opts, append([]core.Option{core.WithFeeds(core.FeedSpec{
 		Name:   "inbox",
 		OnIdle: core.OnIdleWake,
 		Run: func(ctx context.Context, io core.FeedIO) error {
@@ -48,7 +51,7 @@ func imageFeedSession(t *testing.T, opts core.Options, path, media, from, text s
 			<-ctx.Done()
 			return ctx.Err()
 		},
-	}))
+	})}, fns...)...)
 	t.Cleanup(func() { s.Close() })
 	return s, emit
 }
@@ -328,4 +331,55 @@ func jpegFixture(t *testing.T) string {
 		t.Fatalf("writing the image: %v", err)
 	}
 	return path
+}
+
+// TestAFeedQueuedEventNamesTheImage covers the queued event: the feed's
+// input event reports the attachment the way a client message's does.
+func TestAFeedQueuedEventNamesTheImage(t *testing.T) {
+	tr := scripted([]fakeResponse{{text: "the answer"}})
+	sink := &recordingSink{}
+	observer := &openObserver{}
+	opts := visionOptions(t, tr, sink)
+	if err := os.WriteFile(filepath.Join(opts.WorkingDir, "shot.png"), pngBytes, 0o600); err != nil {
+		t.Fatalf("writing the image: %v", err)
+	}
+	_, emit := imageFeedSession(t, opts, "shot.png", "image/png", "alice", "the look", core.WithObserver(observer))
+	close(emit)
+	waitForSink(t, sink, "the woken run to settle", func() bool { return sink.Settled() != nil })
+	// The bus delivers asynchronously, so the queued event may still be in
+	// flight when the run settles: wait for the observer to see it before
+	// closing, or the close can drop it.
+	waitFor(t, "the queued event to reach the observer", func() bool {
+		for _, evt := range observer.snapshot() {
+			if evt.Name == core.EventInputQueued {
+				return true
+			}
+		}
+		return false
+	})
+
+	queued := 0
+	for _, evt := range observer.snapshot() {
+		if evt.Name != core.EventInputQueued {
+			continue
+		}
+		queued++
+		raw, err := json.Marshal(evt.Payload["attachments"])
+		if err != nil {
+			t.Fatalf("marshaling the attachments: %v", err)
+		}
+		var metas []core.AttachmentMeta
+		if err := json.Unmarshal(raw, &metas); err != nil {
+			t.Fatalf("decoding the attachments: %v", err)
+		}
+		if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngBytes) {
+			t.Errorf("the event's attachments = %+v, want the png's metadata", metas)
+		}
+		if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(pngBytes))) {
+			t.Error("the event carries the image's bytes")
+		}
+	}
+	if queued != 1 {
+		t.Fatalf("the session queued %d feed inputs, want 1", queued)
+	}
 }
