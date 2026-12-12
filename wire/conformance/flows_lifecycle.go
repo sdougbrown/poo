@@ -868,6 +868,7 @@ func (s *suite) failures() {
 	s.failureMalformedLine()
 	s.failureUnknownField()
 	s.failureExplicitNull()
+	s.failureWithoutAttachmentResolver()
 	s.failureBeforeTheHandshake()
 	s.failureUnsupportedVersion()
 	s.failureBusy()
@@ -969,6 +970,27 @@ func (s *suite) failureExplicitNull() {
 	data, _ := failure["data"].(map[string]any)
 	if data["code"] != protocol.DataInvalidParams {
 		s.t.Errorf("the failure carries %v, want invalid_params", data["code"])
+	}
+}
+
+// A binary with no resolver must refuse the entire batch, not drop the
+// reference and submit the text and inline image alone.
+func (s *suite) failureWithoutAttachmentResolver() {
+	s.t.Helper()
+	c, sessionID := s.open(s.turns, nil)
+	if s.handshakeResult.Capabilities.AttachmentRefs {
+		return
+	}
+	failure := c.refuse(protocol.MethodRunPrompt, protocol.PromptParams{
+		SessionID: sessionID,
+		Text:      "compare the images",
+		Attachments: []protocol.Attachment{
+			{MediaType: "image/png", Data: protocol.Base64("\x89PNG\r\n\x1a\n")},
+			{BlobID: "photo"},
+		},
+	})
+	if dataCode(failure) != protocol.DataUnsupportedAttachment {
+		s.t.Errorf("the failure carries %q, want %q", dataCode(failure), protocol.DataUnsupportedAttachment)
 	}
 }
 
