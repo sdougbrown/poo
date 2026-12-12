@@ -3,8 +3,6 @@ package wire
 import (
 	"context"
 	"encoding/json"
-	"slices"
-	"sort"
 	"sync"
 	"time"
 
@@ -274,14 +272,16 @@ func (s *session) eventsAfter(after int64, budget int) ([]protocol.Event, int64,
 	return pageEventsAfter(events, tail, budget)
 }
 
-// Both logs record strictly increasing sequences. Copy only the unread
-// suffix and take its tail under the same lock, even for an empty page.
-func snapshotEventsAfter(log []protocol.Event, after int64) ([]protocol.Event, int64) {
-	if len(log) == 0 {
-		return nil, 0
+// Take the high-water mark with the unread events, including when the
+// cursor is past the end. An extension can supply its own sequence.
+func snapshotEventsAfter(log []protocol.Event, after int64) (events []protocol.Event, tail int64) {
+	for _, evt := range log {
+		tail = max(tail, evt.Seq)
+		if evt.Seq > after {
+			events = append(events, evt)
+		}
 	}
-	first := sort.Search(len(log), func(i int) bool { return log[i].Seq > after })
-	return slices.Clone(log[first:]), log[len(log)-1].Seq
+	return events, tail
 }
 
 // Size events outside the log lock. Even an oversized first event makes
