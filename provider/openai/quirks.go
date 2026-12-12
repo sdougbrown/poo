@@ -45,6 +45,10 @@ const (
 	// blob is not the model's thinking; the wire has no field to send it
 	// back, so the reader leaves it out.
 	QuirkOpaqueReasoning = "opaque_reasoning"
+	// QuirkLeakedToolMarkup strips the tool-call markup a model leaks
+	// into its prose when its serializer reaches the endpoint as
+	// content, and notes the lost call so the model can send it again.
+	QuirkLeakedToolMarkup = "leaked_tool_markup"
 )
 
 // quirkProfile is one named quirk.
@@ -118,6 +122,16 @@ func quirksFor(names []string, logger *slog.Logger) []quirkProfile {
 	return out
 }
 
+// KnowsQuirk reports whether the transport ships the named quirk.
+//
+// A model info that names a quirk the transport does not know gets a
+// warning and no repair, so a catalog that wants its rule to hold reads
+// the answer here.
+func KnowsQuirk(name string) bool {
+	_, ok := quirks[name]
+	return ok
+}
+
 // responseRepair is the response as it is read.
 //
 // A quirk adds a filter over the model's text: the thinking a model
@@ -181,6 +195,12 @@ func init() {
 		name: QuirkOpaqueReasoning,
 		repairResponse: func(r *responseRepair) {
 			r.dropReasoning = true
+		},
+	})
+	registerQuirk(quirkProfile{
+		name: QuirkLeakedToolMarkup,
+		repairResponse: func(r *responseRepair) {
+			r.addFilter(chat.NewLeakedMarkupFilter())
 		},
 	})
 	registerQuirk(quirkProfile{

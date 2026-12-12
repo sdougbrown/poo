@@ -97,7 +97,7 @@ var families = []family{
 			info.ReasoningLevels = []string{"low", "high", "max"}
 			info.Temperature = core.TempFixed
 			info.PromptCache = core.CacheAuto
-			info.Quirks = []string{"opaque_reasoning"}
+			info.Quirks = []string{"opaque_reasoning", "leaked_tool_markup"}
 		},
 		note: "savant streams its reasoning encrypted rather than as text, so the " +
 			"transport drops the blob instead of showing it as the model's thinking. " +

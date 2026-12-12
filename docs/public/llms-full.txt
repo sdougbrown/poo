@@ -1079,6 +1079,7 @@ Shipped quirks:
 | `text_tool_calls` | Response | Enables the text tool-call parser even when `tools_mode` is not `text` or `auto` |
 | `audio_url` | Request | Rewrites `input_audio` content parts to `audio_url` data URLs (needed by servers such as SGLang that mirror `image_url`) |
 | `opaque_reasoning` | Response | Drops reasoning a server streams as an encrypted blob rather than text (SubQ Savant), because a blob is not the model's thinking |
+| `leaked_tool_markup` | Response | Strips the tool-call markup a model leaks into its prose when its serializer reaches the endpoint as content, and notes the lost call so the model can send it again (SubQ Savant) |
 
 Rules:
 - Quirks run in the order listed.
@@ -1406,6 +1407,8 @@ roles:
 Savant reasons before it answers. The model's reasoning setting maps to `reasoning_effort`, whose levels are `low`, `high`, and `max`; asking for `off` sends `low`, the quietest the API allows. The API fixes the temperature at `1`, so `poo` never sends one.
 
 SubQ streams Savant's reasoning as an encrypted blob rather than text. On Chat Completions the `opaque_reasoning` quirk drops it: a blob is not the model's thinking, and the wire has no field to send it back. On Responses the reader keeps the encrypted reasoning item as a provider block and replays it.
+
+Savant serializes its tool calls in wire markup of its own. When a call fails to serialize and reaches the `subq` endpoint as content, the `leaked_tool_markup` quirk strips the markup from the answer and gives the model a note naming the lost call, so the next turn sends it again; the run then settles on the call, not on an answer that never acted. The catalog's `subq-savant` family rule applies the quirk, so a custom Savant model declared in `models.yaml` inherits it. The quirk runs on the Chat Completions wire, which serves `subq-savant-latest`; the Responses wire has no text pipeline, so markup that leaks there reaches the transcript as it arrived.
 
 Both endpoints declare `skip_probe: true`. The model list cannot say which models decide and which chat, so the record lists what SubQ serves and declares Snap's `systemone` op and window. Savant's fixed temperature and prompt cache have no models-file key, so the catalog's `subq-savant` family rule supplies them. To reach a model SubQ ships after this release, declare it under `models` on the `subq` endpoint with its `ops` and `context_limit`. Savant reads images on Chat Completions only, because the Responses API ignores image parts.
 
