@@ -546,8 +546,8 @@ func TestAnAttachBelowTheEvictedTailResets(t *testing.T) {
 	}
 	floor-- // the message names one past the floor
 	result := attach(t, h2, sessionID, floor)
-	if result.Replayed == 0 || result.Replayed > 2 {
-		t.Errorf("the attach at the floor replayed %d events, want the 1 or 2 the buffer retains", result.Replayed)
+	if result.Replayed != 2 {
+		t.Errorf("the attach at the floor replayed %d events, want the 2 the buffer retains", result.Replayed)
 	}
 	for _, seq := range h2.eventsInOrder(sessionID) {
 		if seq <= floor {
@@ -611,6 +611,92 @@ func TestAFanoutAskTimeoutResolvesEveryAttachment(t *testing.T) {
 	}
 	h2.awaitSettled(runID)
 	h2.event("tool.result")
+}
+
+// A session no connection is attached to streams to no one: its events
+// reach only its attachments, never the hub's other connections.
+func TestASessionWithNoAttachmentsStreamsToNoOne(t *testing.T) {
+	transport := newBlockingTransport()
+	factory := permissionFactory(t, func() core.ChatTransport { return transport })
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	// The opening's attachment ends; the session lives on unattached.
+	if _, rerr := h1.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the detach was refused: %v", rerr)
+	}
+
+	// The run settles for the connection that named the session; the
+	// connection that never attached reads nothing of it.
+	runID := startRun(t, h1, sessionID)
+	transport.waitStarted(t)
+	transport.release()
+	awaitSettledDetached(t, h1, sessionID, runID)
+	if got := len(h2.eventsInOrder(sessionID)); got != 0 {
+		t.Errorf("the unattached connection read %d events of the session, want none", got)
+	}
+}
+
+// An ask for a session no one is attached to defers at once: the run
+// carries on to the fallback outcome, and no connection that never
+// attached is asked.
+func TestAnAskWithNoAttachmentsDefers(t *testing.T) {
+	factory := permissionFactory(t, func() core.ChatTransport {
+		return pootest.NewTransport(
+			pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(`{}`)}}},
+			pootest.Turn{Text: "done", Finish: "stop"},
+		)
+	})
+	hub := wire.NewHub()
+	h1 := newHubHarness(t, factory, hub)
+	h2 := newHubHarness(t, factory, hub)
+
+	sessionID := createSession(t, h1)
+	if _, rerr := h1.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID}); rerr != nil {
+		t.Fatalf("the detach was refused: %v", rerr)
+	}
+
+	runID := startRun(t, h1, sessionID)
+	awaitSettledDetached(t, h1, sessionID, runID)
+
+	// The run's events went to no one live: the connection that never
+	// attached was asked nothing. The events the run did record are the
+	// buffer's, so a connection attaching now replays the fallback's
+	// outcome.
+	h2.mu.Lock()
+	got := len(h2.asks)
+	h2.mu.Unlock()
+	if got != 0 {
+		t.Errorf("the unattached connection was asked %d times, want none", got)
+	}
+	attach(t, h2, sessionID, 0)
+	outcome := h2.event("tool.result")
+	if outcome.Fields["outcome"] != "denied" {
+		t.Errorf("the tool's outcome = %v, want denied", outcome.Fields["outcome"])
+	}
+}
+
+// awaitSettledDetached waits for a run to settle through run/inspect:
+// the settle a detached connection cannot hear, since the session's
+// events reach its attachments only.
+func awaitSettledDetached(t *testing.T, h *harness, sessionID, runID string) {
+	t.Helper()
+	raw, rerr := h.call(protocol.MethodRunInspect, protocol.InspectParams{
+		SessionID: sessionID,
+		Wait:      &protocol.InspectWait{Until: "settled", RunID: runID, TimeoutMS: 30000},
+	})
+	if rerr != nil {
+		t.Fatalf("the inspect was refused: %v", rerr)
+	}
+	var result protocol.InspectResult
+	if err := json.Unmarshal(raw, &result); err != nil {
+		t.Fatalf("decoding the inspect result: %v", err)
+	}
+	if result.TimedOut || result.Settled == nil {
+		t.Fatalf("the run %s never settled: timed_out=%v", runID, result.TimedOut)
+	}
 }
 
 // startRun starts a run and returns its id.

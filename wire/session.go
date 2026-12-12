@@ -111,7 +111,7 @@ func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget
 // teardown runs the work for a session several connections opened.
 func (entry *session) hubClose(source string) error {
 	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, DefaultSettleWait, entry.hub.serversFor(entry))
+		entry.closeErr = entry.closeWork(source, DefaultSettleWait, entry.hub.serversForClose(entry))
 	})
 	return entry.closeErr
 }
@@ -202,12 +202,19 @@ func (s *session) signal() {
 func (s *session) attachAndReplay(srv *server, after int64) (int, *protocol.Error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A refused attach leaves the connection as it was: an attachment
+	// the connection did not hold is rolled back, so a client the reset
+	// told no is not left streaming a session it never joined.
+	fresh := srv.attachmentOf(s) == nil
 	srv.attach(s)
 	if s.buffer == nil {
 		return 0, nil
 	}
 	events, _, reset := s.buffer.after(after)
 	if reset {
+		if fresh {
+			srv.removeSession(s)
+		}
 		return 0, resetError(s.id, s.buffer.oldest())
 	}
 	for _, evt := range events {
@@ -679,7 +686,7 @@ func (s *server) closeSession(entry *session, source string) error {
 	entry.closeOnce.Do(func() {
 		servers := []*server{s}
 		if s.hub != nil {
-			servers = s.hub.serversFor(entry)
+			servers = s.hub.serversForClose(entry)
 		}
 		entry.closeErr = entry.closeWork(source, s.bounds.SettleWait, servers)
 	})

@@ -168,21 +168,7 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	if len(conns) == 0 {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
-	params := protocol.AskParams{
-		SessionID: ask.SessionID,
-		RunID:     ask.RunID,
-		AskID:     ask.AskID,
-		Tool:      ask.Tool,
-		Summary:   ask.Summary,
-		Class:     string(ask.Class),
-		Reason:    string(ask.Reason),
-	}
-	if ask.RepeatCount != nil {
-		params.RepeatCount = &protocol.RepeatCount{
-			Exact: ask.RepeatCount.Exact,
-			Near:  ask.RepeatCount.Near,
-		}
-	}
+	params := buildAskParams(ask)
 	pending := &pendingAsk{params: params}
 	f := c.entry.ask
 	f.mu.Lock()
@@ -218,7 +204,7 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	}
 	// The ask is done. The losing attachments are told, and the ask's
 	// own answer goes to the chain.
-	decision, message, rerr := winner.decision()
+	decision, message, rerr := decodeAnswer(winner.resp)
 	if rerr != nil {
 		c.resolve(ask.AskID, nil, protocol.DecisionDefer)
 		return perm.Answer{Decision: perm.DecisionDefer}, rerr
@@ -263,28 +249,34 @@ func (c *fanoutClient) resolve(askID string, winner *server, decision string) {
 	}
 }
 
+// buildAskParams renders the params the wire carries for an ask: one
+// form for the single-connection path and the fanout, so the two
+// cannot drift apart on the wire.
+func buildAskParams(ask perm.Ask) protocol.AskParams {
+	params := protocol.AskParams{
+		SessionID: ask.SessionID,
+		RunID:     ask.RunID,
+		AskID:     ask.AskID,
+		Tool:      ask.Tool,
+		Summary:   ask.Summary,
+		Class:     string(ask.Class),
+		Reason:    string(ask.Reason),
+	}
+	if ask.RepeatCount != nil {
+		params.RepeatCount = &protocol.RepeatCount{
+			Exact: ask.RepeatCount.Exact,
+			Near:  ask.RepeatCount.Near,
+		}
+	}
+	return params
+}
+
 // serverAnswer is one connection's answer to an ask the fanout sent.
 type serverAnswer struct {
 	// srv is the connection that answered.
 	srv *server
 	// resp is the answer's response.
 	resp *protocol.Response
-}
-
-// decision reads the answer out of a connection's response.
-func (a *serverAnswer) decision() (string, string, error) {
-	if a.resp.Error != nil {
-		return "", "", errors.New(a.resp.Error.Message)
-	}
-	var result protocol.AskResult
-	if err := json.Unmarshal(a.resp.Result, &result); err != nil {
-		return "", "", fmt.Errorf("wire: decoding the answer: %w", err)
-	}
-	switch result.Decision {
-	case protocol.DecisionAllow, protocol.DecisionDeny:
-		return result.Decision, result.Message, nil
-	}
-	return "", "", nil
 }
 
 // permDecisionOf converts the wire's decision to the perm package's.
@@ -332,21 +324,7 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	if !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
-	params := protocol.AskParams{
-		SessionID: ask.SessionID,
-		RunID:     ask.RunID,
-		AskID:     ask.AskID,
-		Tool:      ask.Tool,
-		Summary:   ask.Summary,
-		Class:     string(ask.Class),
-		Reason:    string(ask.Reason),
-	}
-	if ask.RepeatCount != nil {
-		params.RepeatCount = &protocol.RepeatCount{
-			Exact: ask.RepeatCount.Exact,
-			Near:  ask.RepeatCount.Near,
-		}
-	}
+	params := buildAskParams(ask)
 	encoded, err := json.Marshal(params)
 	if err != nil {
 		return perm.Answer{Decision: perm.DecisionDefer}, fmt.Errorf("wire: encoding the ask: %w", err)
@@ -386,27 +364,40 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	}
 }
 
-// decisionOf reads the answer out of a client's answer.
+// decodeAnswer reads one connection's answer: the wire decision and
+// the message, with the empty decision that says the response was no
+// decision at all. One form for the single-connection path and the
+// fanout, so the two cannot drift apart on the wire.
+func decodeAnswer(resp *protocol.Response) (string, string, error) {
+	if resp == nil {
+		return "", "", errors.New("wire: the client sent no answer")
+	}
+	if resp.Error != nil {
+		return "", "", errors.New(resp.Error.Message)
+	}
+	var result protocol.AskResult
+	if err := json.Unmarshal(resp.Result, &result); err != nil {
+		return "", "", fmt.Errorf("wire: decoding the answer: %w", err)
+	}
+	switch result.Decision {
+	case protocol.DecisionAllow, protocol.DecisionDeny:
+		return result.Decision, result.Message, nil
+	}
+	return "", "", nil
+}
+
+// decisionOf reads the answer out of a client's response.
 //
 // An error answer and an answer that is not a decision are deferrals.
 func decisionOf(answer *protocol.Response) (perm.Answer, error) {
-	if answer == nil {
-		return perm.Answer{Decision: perm.DecisionDefer}, errors.New("wire: the client sent no answer")
+	decision, message, err := decodeAnswer(answer)
+	if err != nil {
+		return perm.Answer{Decision: perm.DecisionDefer}, err
 	}
-	if answer.Error != nil {
-		return perm.Answer{Decision: perm.DecisionDefer}, errors.New(answer.Error.Message)
+	if decision == "" {
+		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
-	var result protocol.AskResult
-	if err := json.Unmarshal(answer.Result, &result); err != nil {
-		return perm.Answer{Decision: perm.DecisionDefer}, fmt.Errorf("wire: decoding the answer: %w", err)
-	}
-	switch result.Decision {
-	case protocol.DecisionAllow:
-		return perm.Answer{Decision: perm.DecisionAllow, Message: boundMessage(result.Message)}, nil
-	case protocol.DecisionDeny:
-		return perm.Answer{Decision: perm.DecisionDeny, Message: boundMessage(result.Message)}, nil
-	}
-	return perm.Answer{Decision: perm.DecisionDefer}, nil
+	return perm.Answer{Decision: permDecisionOf(decision), Message: boundMessage(message)}, nil
 }
 
 // boundMessage cuts a message longer than the bound at a rune

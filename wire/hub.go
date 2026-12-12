@@ -116,20 +116,28 @@ func (h *Hub) removeSession(entry *session) {
 	}
 }
 
-// serversFor returns the servers whose connection holds an attachment to
-// the session, so a close retires the session from every one of them. The
-// hub's whole list is the fallback for a session no server is attached to:
-// the connections that opened it may all be gone, and a close that finds
-// no server still names one, for the settle wait's bound.
+// serversFor returns the servers whose connection holds an attachment
+// to the session, and no others: an event, an ask, or a resolution
+// reaches the session's attachments and no other client, even when no
+// one is attached any more.
 func (h *Hub) serversFor(entry *session) []*server {
-	servers := make([]*server, 0, len(h.conns)+1)
+	servers := make([]*server, 0, len(h.conns))
 	for _, s := range h.collectConns() {
 		if s.servesAttachment(entry) {
 			servers = append(servers, s)
 		}
 	}
+	return servers
+}
+
+// serversForClose returns the servers a close of the session reaches:
+// the attachments, or every connection when none holds one. The
+// connections that opened the session may all be gone, and a close
+// that finds no server still names one, for the settle wait's bound.
+func (h *Hub) serversForClose(entry *session) []*server {
+	servers := h.serversFor(entry)
 	if len(servers) == 0 {
-		servers = h.collectConns()
+		return h.collectConns()
 	}
 	return servers
 }

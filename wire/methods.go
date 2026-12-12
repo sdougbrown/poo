@@ -225,12 +225,6 @@ func (s *server) sessionLoad(req protocol.Request) (any, *protocol.Error) {
 	// — the recovered tail, the warnings, the history boundary —
 	// describes the opening the client is attaching to, so the
 	// answer the attach returns carries the fields the load would.
-	// A load of a session the hub already holds is an attach: the
-	// session is built once per opening, its store lease is held by the
-	// opening, and a second build could not take it. The load's contract
-	// — the recovered tail, the warnings, the history boundary —
-	// describes the opening the client is attaching to, so the
-	// answer the attach returns carries the fields the load would.
 	if s.hub != nil {
 		if s.hub.isClosed() {
 			return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataSessionNotFound,
