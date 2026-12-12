@@ -206,7 +206,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Turn = r.Turn
 			item.Role = r.Role
 			item.Text = messageText(r.Content)
-			item.Attachments = blockMetas(r.Content)
+			item.Attachments = r.Attachments
 		case *ToolCallRecord:
 			item.Type = HistoryToolCall
 			item.RunID = r.RunID

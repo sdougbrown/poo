@@ -7360,6 +7360,7 @@ list the model sees: nothing is trimmed, rewritten or summarised.
 | `origin` | string | Who produced the message: `"user"`, `"model"`, `"tool"`, `"system"`, `"job"`, `"steer"`, `"interrupt"`, `"follow_up"`, `"compaction"`, `"feed:<name>"`, `"feed:<name>[<field>=<value>]"` or `"hook:<name>"`. |
 | `role` | string | The message's role: `"system"`, `"user"`, `"assistant"` or `"tool"`. |
 | `content` | array of objects | The message's content blocks. |
+| `attachments` | array of objects | The files the message carries, each holding `modality`, `media_type`, `size` and `hash`, so a reader of the log never hashes the bytes again. Absent when the message carries none. |
 | `message_id` | string | The message's session-monotonic id, e.g. `"m7"`. Absent when the message has none. |
 | `input_id` | string | The input delivered by this message. Absent on other messages and older logs. |
 | `partial` | boolean | `true` when the message was cut short. Absent when it was not. |

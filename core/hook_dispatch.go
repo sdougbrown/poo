@@ -230,10 +230,11 @@ func (s *Session) appendStartMessages(run *runState, decisions startDecisions) {
 		}
 		msg := hookMessage(added.message, added.name)
 		if err := s.writeRun(run, &MessageRecord{
-			RecordMeta: NewRecordMetaFrom("message", msg.Origin),
-			RunID:      run.id,
-			Role:       msg.Role,
-			Content:    msg.Content,
+			RecordMeta:  NewRecordMetaFrom("message", msg.Origin),
+			RunID:       run.id,
+			Role:        msg.Role,
+			Content:     msg.Content,
+			Attachments: blockMetas(msg.Content),
 		}); err != nil {
 			continue
 		}

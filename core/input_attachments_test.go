@@ -13,12 +13,6 @@ import (
 // pngHead is the head that names a PNG, with a few bytes after it.
 var pngHead = append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, 1, 2, 3, 4)
 
-// attachedOptions is the vision session's options: the model reads images.
-func attachedOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) core.Options {
-	t.Helper()
-	return visionOptions(t, tr, sink)
-}
-
 // deliveredImage returns the image block of any delivered user message, and
 // whether the delivery happened.
 func deliveredImage(sink *recordingSink) (core.ContentBlock, bool) {
@@ -40,7 +34,7 @@ func deliveredImage(sink *recordingSink) (core.ContentBlock, bool) {
 // it beside the text.
 func TestAPromptImageReachesTheModel(t *testing.T) {
 	sink := &recordingSink{}
-	s := newTestSession(t, attachedOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
+	s := newTestSession(t, visionOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
 	if _, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
 	})); err != nil {
@@ -83,7 +77,7 @@ func TestAMessageImageReachesTheModel(t *testing.T) {
 	// The first request is held, so the steer lands while the run is still
 	// running.
 	tr := newGatedTransport(t, fakeResponse{text: "the answer"}.turn())
-	s := newTestSession(t, attachedOptions(t, tr, sink))
+	s := newTestSession(t, visionOptions(t, tr, sink))
 	if _, err := s.Prompt(context.Background(), "start"); err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
@@ -125,7 +119,7 @@ func TestAMessageImageReachesTheModel(t *testing.T) {
 // projection: the item carries the attachment's metadata, not its bytes.
 func TestTheHistoryNamesTheAttachmentWithoutItsBytes(t *testing.T) {
 	sink := &recordingSink{}
-	s := newTestSession(t, attachedOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
+	s := newTestSession(t, visionOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
 	if _, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
 	})); err != nil {
@@ -178,7 +172,7 @@ func TestAnImageTheModelCannotReadIsRefused(t *testing.T) {
 func TestTheAcceptedBytesAreTheSessions(t *testing.T) {
 	sink := &recordingSink{}
 	tr := newGatedTransport(t, fakeResponse{text: "the answer"}.turn())
-	s := newTestSession(t, attachedOptions(t, tr, sink))
+	s := newTestSession(t, visionOptions(t, tr, sink))
 	if _, err := s.Prompt(context.Background(), "start"); err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
@@ -209,7 +203,7 @@ func TestTheAcceptedBytesAreTheSessions(t *testing.T) {
 // TestAnEmptyAttachmentIsRefused covers the empty data: a declared image with
 // nothing in it is not an image.
 func TestAnEmptyAttachmentIsRefused(t *testing.T) {
-	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
+	s := newTestSession(t, visionOptions(t, scripted(nil), &recordingSink{}))
 	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/png",
 	}))
@@ -220,7 +214,7 @@ func TestAnEmptyAttachmentIsRefused(t *testing.T) {
 
 // TestAnAttachmentPastTheCapIsRefused covers the size cap.
 func TestAnAttachmentPastTheCapIsRefused(t *testing.T) {
-	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
+	s := newTestSession(t, visionOptions(t, scripted(nil), &recordingSink{}))
 	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/png",
 		Data: append(append([]byte{}, pngHead...), make([]byte, core.MaxImageBytes)...),
@@ -236,7 +230,7 @@ func TestAnAttachmentPastTheCapIsRefused(t *testing.T) {
 // TestAMisdeclaredMediaTypeIsRefused covers the declaration: a type the head does
 // not confirm is refused, and the refusal names both.
 func TestAMisdeclaredMediaTypeIsRefused(t *testing.T) {
-	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
+	s := newTestSession(t, visionOptions(t, scripted(nil), &recordingSink{}))
 	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/tiff", Data: pngHead,
 	}))

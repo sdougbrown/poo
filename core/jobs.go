@@ -1879,8 +1879,8 @@ func (s *Session) deliverTrackedJobResult(run *runState, item jobQueueItem) bool
 	}
 	if !s.deliverMessageRecords(run, msg, result.id, mode, nil, func(err error) {
 		s.failJobDelivery(run, item, err)
-	}, func(msg Message) {
-		s.finishJobDelivery(run, item, msg, mode)
+	}, func(msg Message, metas []AttachmentMeta) {
+		s.finishJobDelivery(run, item, msg, mode, metas)
 	}) {
 		return false
 	}
@@ -1922,7 +1922,7 @@ func (s *Session) failJobDelivery(run *runState, item jobQueueItem, err error) {
 // published before it seals the run, or the message lands after the run
 // settled. A message that lands after the settlement is in the log, so a
 // load reads it, but the settled run's view and events are not mutated.
-func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Message, mode InputMode) {
+func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Message, mode InputMode, metas []AttachmentMeta) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if runSettledLocked(run) {
@@ -1937,7 +1937,7 @@ func (s *Session) finishJobDelivery(run *runState, item jobQueueItem, msg Messag
 		return
 	}
 	s.appendMessagesLocked(msg)
-	s.emitDeliveredLocked(run, msg, item.result.id, mode)
+	s.emitDeliveredLocked(run, msg, item.result.id, mode, metas)
 	s.publishResultLocked(item.result, liveResultDelivered)
 	s.signalWorkLocked(&run.callOwner)
 }

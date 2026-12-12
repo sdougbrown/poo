@@ -102,8 +102,9 @@ func WithDelivered(messageID string, uptoChars int) InputOption {
 //
 // The attachments answer to the same checks a feed's image does: the size
 // cap, the media types providers accept, and the session's model reading
-// the modality. A refused attachment is an ErrInvalidInput, and the message
-// is not accepted.
+// the modality. A refused attachment is an ErrInvalidInput, or an
+// ErrUnsupportedAttachment when the session's model does not read the
+// modality, and the message is not accepted.
 func WithAttachments(attachments ...Attachment) InputOption {
 	return func(r *inputRequest) {
 		r.attachments = append(r.attachments, attachments...)
