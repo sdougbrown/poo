@@ -10,7 +10,7 @@ import (
 //
 // It speaks the subset of JSON Schema draft 2020-12 the generator
 // emits — type, const, required, properties, additionalProperties,
-// items, oneOf, $ref, enum, minimum and maximum — and refuses the
+// items, oneOf, $ref, enum, the nonblank pattern, minimum and maximum — and refuses the
 // keywords it does not know, so a keyword the generator starts
 // emitting without the validator following fails loudly rather than
 // passing silently.
@@ -33,6 +33,15 @@ func validate(schema any, root any, value any, path string) error {
 		case "$schema", "$id", "$defs", "type", "const", "required", "properties",
 			"additionalProperties", "items", "oneOf", "anyOf", "$ref", "enum",
 			"minimum", "maximum", "format", "description", "title":
+		case "pattern":
+			// Only interpret the pattern we emit. Go's regexp \S treats
+			// Unicode whitespace differently from the wire decoder.
+			if node[keyword] != nonBlankPattern {
+				return fmt.Errorf("%s: the schema uses a pattern the validator does not know: %v", path, node[keyword])
+			}
+			if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
+				return fmt.Errorf("%s: want a nonblank string", path)
+			}
 		default:
 			return fmt.Errorf("%s: the schema uses the keyword %q, which the validator does not know", path, keyword)
 		}

@@ -74,6 +74,7 @@
       ],
       "properties": {
         "blob_id": {
+          "pattern": "\\S",
           "type": "string"
         },
         "data": {

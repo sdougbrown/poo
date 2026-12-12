@@ -52,6 +52,9 @@ func TestAttachmentSourcesMatchTheWire(t *testing.T) {
 		{`[{"data":[1,2]}]`, false},
 		{`[{"data":null}]`, false},
 		{`[{"blob_id":42}]`, false},
+		{`[{"blob_id":""}]`, false},
+		{`[{"blob_id":" \t\n\u2003"}]`, false},
+		{`[{"blob_id":" photo "}]`, true},
 		{`[{"blob_id":"photo","extra":true}]`, false},
 	} {
 		params := json.RawMessage(`{"session_id":"s1","text":"look","attachments":` + tc.images + `}`)

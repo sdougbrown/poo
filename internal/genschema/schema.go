@@ -184,6 +184,8 @@ func (g *generator) eventSchemas() (map[string]any, []any, error) {
 	return events, refs, nil
 }
 
+const nonBlankPattern = `\S`
+
 // registerStruct walks a struct type into a definition the name holds,
 // and returns nothing: the caller reads the definition it registered.
 func (g *generator) registerStruct(name string, t reflect.Type) error {
@@ -196,6 +198,7 @@ func (g *generator) registerStruct(name string, t reflect.Type) error {
 		// Attachment.UnmarshalJSON requires exactly one source. The media
 		// type describes the content, not how the client supplied it.
 		fields["data"] = map[string]any{"type": "string", "description": "Base64-encoded bytes."}
+		fields["blob_id"] = map[string]any{"type": "string", "pattern": nonBlankPattern}
 		schema["oneOf"] = []any{
 			map[string]any{"required": []string{"data"}},
 			map[string]any{"required": []string{"blob_id"}},
