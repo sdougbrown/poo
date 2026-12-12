@@ -2,6 +2,7 @@ package wire_test
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -106,7 +107,7 @@ func TestForkCopiesASessionAtASettledTurn(t *testing.T) {
 		t.Fatalf("the fork's history holds %d items, want the source's %d", len(forkPage.Items), len(sourcePage.Items))
 	}
 	for i := range forkPage.Items {
-		if forkPage.Items[i] != sourcePage.Items[i] {
+		if !reflect.DeepEqual(forkPage.Items[i], sourcePage.Items[i]) {
 			t.Errorf("the fork's item %d is %+v, want the source's %+v", i, forkPage.Items[i], sourcePage.Items[i])
 		}
 	}

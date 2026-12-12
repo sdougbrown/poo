@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -1440,7 +1441,7 @@ func (s *suite) fork() {
 		s.t.Fatalf("the fork's history holds %d items, want the source's %d", len(forkedPage.Items), len(source.Items))
 	}
 	for i := range source.Items {
-		if forkedPage.Items[i] != source.Items[i] {
+		if !reflect.DeepEqual(forkedPage.Items[i], source.Items[i]) {
 			s.t.Errorf("the fork's item %d is %+v, want the source's %+v", i, forkedPage.Items[i], source.Items[i])
 		}
 	}
