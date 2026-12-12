@@ -549,13 +549,18 @@ func (m ModelInfo) CheckReasoning(level string) error {
 	// at all.
 	if levels := m.ReasoningLevels; len(levels) > 0 && !strings.EqualFold(normalized, "off") {
 		if _, ok := m.declaredLevel(normalized); !ok {
-			if _, err := ParseReasoning(normalized); err != nil {
-				// The word is not a level or a budget at all: the refusal
-				// names the vocabulary, not the model's own list.
-				return &ConfigError{
-					Field: "reasoning.chat",
-					Message: fmt.Sprintf("%q is not a reasoning setting: use %s or a token budget",
-						level, strings.Join(ReasoningLevelNames, ", ")),
+			// The persistent mode is outside ReasoningLevelNames, and a
+			// model offers it only by declaring it: the refusal is the
+			// model's own list, not the vocabulary.
+			if normalized != ReasoningLevelPersistent {
+				if _, err := ParseReasoning(normalized); err != nil {
+					// The word is not a level or a budget at all: the refusal
+					// names the vocabulary, not the model's own list.
+					return &ConfigError{
+						Field: "reasoning.chat",
+						Message: fmt.Sprintf("%q is not a reasoning setting: use %s or a token budget",
+							level, strings.Join(ReasoningLevelNames, ", ")),
+					}
 				}
 			}
 			return &ConfigError{

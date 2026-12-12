@@ -65,6 +65,14 @@ func TestTheSettingsSchemaTakesTheCoreLevels(t *testing.T) {
 			t.Errorf("the schema's pattern refuses the wire level %q", level)
 		}
 	}
+	// The persistent mode is the one level a model declares for itself:
+	// the schema takes it while ReasoningLevelNames does not list it.
+	if slices.Contains(ReasoningLevelNames, ReasoningLevelPersistent) {
+		t.Errorf("the persistent level is in ReasoningLevelNames, want it declared per model")
+	}
+	if !re.MatchString(ReasoningLevelPersistent) {
+		t.Errorf("the schema's pattern refuses the persistent level")
+	}
 	// The pattern has to refuse what the core refuses, not just accept
 	// what it accepts: a word that is neither a level nor a budget.
 	if re.MatchString("bogus") {

@@ -386,6 +386,17 @@ func TestCheckReasoningRefusesWhatTheModelCannotTake(t *testing.T) {
 	if err := levels.CheckReasoning("gibberish"); err == nil {
 		t.Error("a gibberish setting was accepted")
 	}
+	// The persistent mode is refused by the model's own list when it
+	// does not declare it, not by the vocabulary.
+	if err := levels.CheckReasoning(core.ReasoningLevelPersistent); err == nil {
+		t.Error("a model took the persistent level without declaring it")
+	} else if !strings.Contains(err.Error(), "off, low") {
+		t.Errorf("the refusal is %q, want it to name the model's levels", err)
+	}
+	persistent := core.ModelInfo{Name: "astra", API: core.APIResponses, Reasoning: core.ReasoningControl{Mode: core.ReasoningEffort}, ReasoningLevels: []string{"low", core.ReasoningLevelPersistent}}
+	if err := persistent.CheckReasoning(core.ReasoningLevelPersistent); err != nil {
+		t.Errorf("a declaring model refused the persistent level: %v", err)
+	}
 	plain := core.ModelInfo{Name: "plain"}
 	if err := plain.CheckReasoning("gibberish"); err == nil {
 		t.Error("a model without reasoning took a level")
