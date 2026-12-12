@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -115,49 +116,16 @@ func TestTheFixtureLinesSpeakTheProtocol(t *testing.T) {
 // and its typed decode. The one exception is the record-only
 // diagnostic, which never reaches the wire as an event.
 func TestEveryCoreEventNameHasAPayload(t *testing.T) {
-	names := []core.EventName{
-		core.EventRunStarted,
-		core.EventRunSettling,
-		core.EventRunSettled,
-		core.EventInputQueued,
-		core.EventInputDelivered,
-		core.EventInputDropped,
-		core.EventInputHeld,
-		core.EventTurnInterrupted,
-		core.EventTurnStarted,
-		core.EventTurnEnded,
-		core.EventJobStarted,
-		core.EventJobEnded,
-		core.EventFeedStarted,
-		core.EventFeedEnded,
-		core.EventMessageDelta,
-		core.EventProviderRetry,
-		core.EventToolCall,
-		core.EventToolResult,
-		core.EventPermissionAsked,
-		core.EventPermissionAnswered,
-		core.EventDecision,
-		core.EventUsage,
-		core.EventCompactionStarted,
-		core.EventCompactionEnded,
-		core.EventModelOutputLimit,
-		core.EventModelsChanged,
-		core.EventSessionRenamed,
-	}
-	for _, name := range names {
+	for _, name := range core.EventNames {
+		if name == core.EventObserverDropped {
+			continue
+		}
 		if _, ok := protocol.EventPayloads[string(name)]; !ok {
 			t.Errorf("the core emits the event %q, which the registry does not own", name)
 		}
 	}
 	for name := range protocol.EventPayloads {
-		known := false
-		for _, event := range names {
-			if string(event) == name {
-				known = true
-				break
-			}
-		}
-		if !known {
+		if !slices.Contains(core.EventNames, core.EventName(name)) {
 			t.Errorf("the registry owns the event %q, which the core does not emit", name)
 		}
 	}

@@ -199,32 +199,95 @@ const holdWindow = 250 * time.Millisecond
 
 // feedDropsItsOldestInput covers the flow of a feed that outruns its
 // backlog: the cap makes room by dropping the feed's oldest undelivered
-// input, and the input.dropped event names it.
+// input, and the input.dropped event names it. The lines are
+// distinguishable, so the flow pins which text the drop removed: the
+// earliest messages never reach a run, and the later ones do.
 func (s *suite) feedDropsItsOldestInput() {
 	s.t.Helper()
-	line, err := json.Marshal(map[string]string{"text": feedText, "from": feedSender})
-	if err != nil {
-		s.t.Fatalf("encoding the feed's message: %v", err)
+	texts := []string{
+		"the feed's first message",
+		"the feed's second message",
+		"the feed's third message",
+		"the feed's fourth message",
+	}
+	lines := make([]string, 0, len(texts))
+	for _, text := range texts {
+		line, err := json.Marshal(map[string]string{"text": text, "from": feedSender})
+		if err != nil {
+			s.t.Fatalf("encoding the feed's message: %v", err)
+		}
+		lines = append(lines, string(line))
 	}
 	manifest := s.feedManifest(feedDropName, map[string]any{
 		"description": "the messages the conformance suite prints",
-		"command":     s.feedCommandLines([]string{string(line), string(line), string(line), string(line)}),
+		"command":     s.feedCommandLines(lines),
 		"on_idle":     "hold",
 		"max_pending": 2,
 	})
-	c, _ := s.open(s.turns, s.feedSettings(manifest))
+	c, sessionID := s.open(s.turns, s.feedSettings(manifest))
 
-	dropped := c.waitEvent("the dropped feed input", func(e event) bool {
-		return e.Type == "input.dropped"
-	})
-	if mode, _ := dropped.Payload["mode"].(string); mode != "feed" {
-		s.t.Errorf("the dropped input's mode is %q, want feed", dropped.Payload["mode"])
+	// Every line is claimed before the prompt runs, so the run cannot
+	// race a claim: four inputs were queued for the feed, and the two
+	// the cap made room for are the two oldest.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		queued := 0
+		for _, e := range c.eventList() {
+			if e.Type == "input.queued" && e.Payload["origin"] == feedOrigin(feedDropName) {
+				queued++
+			}
+		}
+		if queued >= len(texts) {
+			break
+		}
+		if time.Now().After(deadline) {
+			s.t.Fatalf("the feed queued %d inputs, want %d", queued, len(texts))
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if reason, _ := dropped.Payload["reason"].(string); reason != "backlog" {
-		s.t.Errorf("the dropped input's reason is %q, want backlog", dropped.Payload["reason"])
+
+	// A prompt's run takes the held inputs, so the requests hold the
+	// survivors and never the dropped ones.
+	runID := s.prompt(c, sessionID, "say hello")
+	s.settled(c, sessionID, runID)
+
+	drops := 0
+	for _, e := range c.eventList() {
+		if e.Type != "input.dropped" {
+			continue
+		}
+		drops++
+		if mode, _ := e.Payload["mode"].(string); mode != "feed" {
+			s.t.Errorf("the dropped input's mode is %q, want feed", e.Payload["mode"])
+		}
+		if reason, _ := e.Payload["reason"].(string); reason != "backlog" {
+			s.t.Errorf("the dropped input's reason is %q, want backlog", e.Payload["reason"])
+		}
+		if id, _ := e.Payload["input_id"].(string); id == "" {
+			s.t.Errorf("the dropped input names no id: %v", e.Payload)
+		}
 	}
-	if id, _ := dropped.Payload["input_id"].(string); id == "" {
-		s.t.Errorf("the dropped input names no id: %v", dropped.Payload)
+	if drops != 2 {
+		s.t.Errorf("the feed dropped %d inputs, want the two the cap made room for", drops)
+	}
+	var survivors, droppedTexts bool
+	for _, request := range c.requests() {
+		for _, text := range texts[2:] {
+			if requestHolds(request, text) {
+				survivors = true
+			}
+		}
+		for _, text := range texts[:2] {
+			if requestHolds(request, text) {
+				droppedTexts = true
+			}
+		}
+	}
+	if !survivors {
+		s.t.Errorf("no request carries the surviving feed inputs %v", texts[2:])
+	}
+	if droppedTexts {
+		s.t.Errorf("a request carries a dropped feed input %v: the cap removed the wrong end", texts[:2])
 	}
 }
 
