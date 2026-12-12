@@ -1142,6 +1142,11 @@ func (s *Session) prepareInputLocked(opts []InputOption) ([]Attachment, *Deliver
 		}
 		attachments = append(attachments, checked)
 	}
+	// The session keeps the bytes past this call, and the caller owns the
+	// slices it passed: a caller that reuses or changes them would change
+	// the delivery while the accepted record keeps what was sent.
+	attachments = cloneAttachments(attachments)
+
 	if req.delivered == nil {
 		return attachments, nil, nil
 	}

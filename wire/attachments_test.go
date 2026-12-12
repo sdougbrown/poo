@@ -2,6 +2,9 @@ package wire_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 
@@ -82,10 +85,16 @@ func TestAPromptAttachmentReachesTheProvider(t *testing.T) {
 			continue
 		}
 		meta := item.Attachments[0]
-		if meta.Modality != "image" || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.Hash == "" {
+		sum := sha256.Sum256(pngHead)
+		if meta.Modality != "image" || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.Hash != hex.EncodeToString(sum[:]) {
 			t.Errorf("the metadata is %+v, want the png's type, size and digest", meta)
 		}
-		if bytes.Contains([]byte(item.Text), pngHead) {
+		// The item is read as JSON, so its bytes would be base64 there.
+		encoded, err := json.Marshal(item)
+		if err != nil {
+			t.Fatalf("marshaling the item: %v", err)
+		}
+		if bytes.Contains(encoded, []byte(base64.StdEncoding.EncodeToString(pngHead))) {
 			t.Error("the history item carries the image's bytes")
 		}
 		return
@@ -133,6 +142,9 @@ func TestAnAttachmentWhoseTypeDoesNotMatchIsRefused(t *testing.T) {
 		{"a wrong declared type", protocol.Attachment{MediaType: "image/jpeg", Data: pngHead}},
 		{"bytes that are not an image", protocol.Attachment{MediaType: "image/png", Data: []byte("not a picture")}},
 		{"no bytes", protocol.Attachment{MediaType: "image/png"}},
+		// The data is one base64 string in the contract, and the DTO
+		// refuses the integer array Go's []byte would read.
+		{"an integer array", protocol.Attachment{Data: protocol.Base64{1, 2, 3}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{
@@ -205,10 +217,11 @@ func TestAMessageAttachmentIsAccepted(t *testing.T) {
 	if err := json.Unmarshal(raw, &metas); err != nil {
 		t.Fatalf("decoding the attachments: %v", err)
 	}
-	if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngHead) || metas[0].Hash == "" {
+	sum := sha256.Sum256(pngHead)
+	if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngHead) || metas[0].Hash != hex.EncodeToString(sum[:]) {
 		t.Errorf("the event's attachments = %+v, want the png's metadata", metas)
 	}
-	if bytes.Contains(raw, pngHead) {
+	if bytes.Contains(raw, []byte(base64.StdEncoding.EncodeToString(pngHead))) {
 		t.Error("the event carries the image's bytes")
 	}
 }

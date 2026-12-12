@@ -80,15 +80,20 @@ func TestAPromptImageReachesTheModel(t *testing.T) {
 // carries its picture with the acceptance record and the delivery.
 func TestAMessageImageReachesTheModel(t *testing.T) {
 	sink := &recordingSink{}
-	s := newTestSession(t, attachedOptions(t, scripted([]fakeResponse{{text: "the answer"}}), sink))
+	// The first request is held, so the steer lands while the run is still
+	// running.
+	tr := newGatedTransport(t, fakeResponse{text: "the answer"}.turn())
+	s := newTestSession(t, attachedOptions(t, tr, sink))
 	if _, err := s.Prompt(context.Background(), "start"); err != nil {
 		t.Fatalf("starting the run: %v", err)
 	}
+	awaitSignal(t, tr.entered, "the first request")
 	if _, err := s.Send("look", core.Steer, core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/png", Data: pngHead,
 	})); err != nil {
 		t.Fatalf("sending the message: %v", err)
 	}
+	close(tr.release)
 	if _, err := s.Wait(context.Background()); err != nil {
 		t.Fatalf("waiting for the run: %v", err)
 	}
@@ -164,6 +169,52 @@ func TestAnImageTheModelCannotReadIsRefused(t *testing.T) {
 	var unsupported *core.ErrUnsupportedAttachment
 	if !errors.As(err, &unsupported) {
 		t.Errorf("the refusal is %T, want an ErrUnsupportedAttachment", err)
+	}
+}
+
+// TestTheAcceptedBytesAreTheSessions covers the ownership: the caller's
+// slice is the session's only after it is copied, so a caller that reuses its
+// buffer does not change what is delivered.
+func TestTheAcceptedBytesAreTheSessions(t *testing.T) {
+	sink := &recordingSink{}
+	tr := newGatedTransport(t, fakeResponse{text: "the answer"}.turn())
+	s := newTestSession(t, attachedOptions(t, tr, sink))
+	if _, err := s.Prompt(context.Background(), "start"); err != nil {
+		t.Fatalf("starting the run: %v", err)
+	}
+	awaitSignal(t, tr.entered, "the first request")
+	data := append([]byte{}, pngHead...)
+	if _, err := s.Send("look", core.Steer, core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png", Data: data,
+	})); err != nil {
+		t.Fatalf("sending the message: %v", err)
+	}
+	// The caller reuses its buffer after the call returned.
+	for i := range data {
+		data[i] = 0
+	}
+	close(tr.release)
+	if _, err := s.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the run: %v", err)
+	}
+	block, ok := deliveredImage(sink)
+	if !ok {
+		t.Fatal("the message's image did not reach the model's view")
+	}
+	if !bytes.Equal(block.Data, pngHead) {
+		t.Errorf("the delivered bytes are %x, want the png: the caller's buffer was not copied", block.Data)
+	}
+}
+
+// TestAnEmptyAttachmentIsRefused covers the empty data: a declared image with
+// nothing in it is not an image.
+func TestAnEmptyAttachmentIsRefused(t *testing.T) {
+	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
+	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
+		Modality: core.ModalityImage, MediaType: "image/png",
+	}))
+	if err == nil {
+		t.Fatal("the session accepted an empty attachment")
 	}
 }
 

@@ -1,7 +1,10 @@
 package protocol
 
 import (
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"time"
 )
 
@@ -840,8 +843,34 @@ type Attachment struct {
 	// MediaType is the attachment's declared media type, e.g.
 	// "image/png". Empty lets the bytes name it.
 	MediaType string `json:"media_type,omitempty"`
-	// Data is the attachment's bytes.
-	Data []byte `json:"data"`
+	// Data is the attachment's bytes, base64 in JSON.
+	Data Base64 `json:"data"`
+}
+
+// Base64 is bytes that the wire carries as one base64 string.
+//
+// It decodes like []byte, and refuses a JSON array of numbers: the field is a
+// string in the contract, and a client that sends an array is told so rather
+// than having it read as bytes.
+type Base64 []byte
+
+// UnmarshalJSON reads the one base64 string form.
+func (b *Base64) UnmarshalJSON(raw []byte) error {
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		return errors.New("the bytes must be one base64 string")
+	}
+	data, err := base64.StdEncoding.DecodeString(text)
+	if err != nil {
+		return fmt.Errorf("the bytes are not base64: %w", err)
+	}
+	*b = data
+	return nil
+}
+
+// MarshalJSON writes the one base64 string form.
+func (b Base64) MarshalJSON() ([]byte, error) {
+	return json.Marshal(base64.StdEncoding.EncodeToString(b))
 }
 
 // PromptParams are the params of run/prompt.
