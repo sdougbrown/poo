@@ -91,7 +91,7 @@ func laidText(t *transcript, width int) string {
 func TestACopyAcrossAWrappedBlockRejoins(t *testing.T) {
 	var transcript transcript
 	const url = "https://example.com/a/very/long/url/that/the/wrap/splits"
-	transcript.delta("m1", "read "+url+" now")
+	transcript.delta("", "m1", "read "+url+" now")
 	transcript.user("next")
 
 	lines := transcript.lines(20)
