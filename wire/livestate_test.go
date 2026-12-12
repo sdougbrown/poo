@@ -85,11 +85,15 @@ func newControlledHarnessWithView(t *testing.T, factory *testFactory, bounds wir
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
 	cw := newControlledWriter(toClientWriter)
+	// The gate is the harness's uniform Out; the controlled writer
+	// below it does the fill and drain work.
+	gate := newGateWriter(cw)
 	h := &harness{
 		t:        t,
 		factory:  factory,
 		writer:   toServerWriter,
 		reader:   bufio.NewReader(toClientReader),
+		gate:     gate,
 		events:   make(chan event, 1024),
 		hints:    make(chan protocol.LiveStateChangedParams, 1024),
 		views:    make(chan protocol.ViewUpdate, 1024),
@@ -98,12 +102,11 @@ func newControlledHarnessWithView(t *testing.T, factory *testFactory, bounds wir
 		pending:  map[string]chan *protocol.Response{},
 		stray:    make(chan []byte, 16),
 	}
-	h.readCond = sync.NewCond(&h.readMu)
 	go h.read(toClientReader)
 	go func() {
 		opts := wire.Options{
 			In:      toServerReader,
-			Out:     cw,
+			Out:     gate,
 			Factory: factory,
 			Build: protocol.Build{
 				Name:       "poo-test",

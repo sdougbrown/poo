@@ -1070,7 +1070,9 @@ func TestEOFTeardownWithAPendingAsk(t *testing.T) {
 func TestQueueOverflowFailsTheTransport(t *testing.T) {
 	transport := newBlockingTransport()
 	factory := newTestFactory(t, func() core.ChatTransport { return transport })
-	h := newHarness(t, factory, wire.Bounds{QueueMessages: 1, QueueBytes: 1 << 20})
+	// The stall watchdog sits past the wait budget, so only the
+	// overflow can fail the transport.
+	h := newHarness(t, factory, wire.Bounds{QueueMessages: 1, QueueBytes: 1 << 20, WriteStall: time.Minute})
 
 	h.initialize()
 	sessionID := createSession(t, h)

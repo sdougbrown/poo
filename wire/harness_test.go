@@ -51,12 +51,9 @@ type harness struct {
 	ids int
 	// stopped reports that the harness was stopped.
 	stopped bool
-	// readMu guards paused.
-	readMu sync.Mutex
-	// readCond wakes the reader when the gate changes.
-	readCond *sync.Cond
-	// paused reports that the client stopped reading.
-	paused bool
+	// gate holds the server's writes while the client is not
+	// reading.
+	gate *gateWriter
 	// stray holds the messages that answered no request.
 	stray chan []byte
 	// all holds every event the server sent, in order.
@@ -64,6 +61,43 @@ type harness struct {
 	// arrivals are the messages the server sent, in the order the
 	// client read them: responses and notifications alike.
 	arrivals []arrival
+}
+
+// gateWriter is a writer the test can hold closed. A write to a
+// closed gate blocks until the gate opens. The gate holds its lock
+// across the underlying write, so setClosed waits for an in-flight
+// write to finish.
+type gateWriter struct {
+	w io.Writer
+	// mu guards closed and parks the writes the closed gate holds.
+	mu sync.Mutex
+	// cond wakes the writes the closed gate held.
+	cond *sync.Cond
+	// closed reports that the client stopped reading.
+	closed bool
+}
+
+func newGateWriter(w io.Writer) *gateWriter {
+	g := &gateWriter{w: w}
+	g.cond = sync.NewCond(&g.mu)
+	return g
+}
+
+func (g *gateWriter) Write(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for g.closed {
+		g.cond.Wait()
+	}
+	return g.w.Write(p)
+}
+
+// setClosed holds or releases the server's writes.
+func (g *gateWriter) setClosed(closed bool) {
+	g.mu.Lock()
+	g.closed = closed
+	g.mu.Unlock()
+	g.cond.Broadcast()
 }
 
 // arrival is one message the server sent, as the client read it.
@@ -106,11 +140,13 @@ func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bou
 	t.Helper()
 	toServerReader, toServerWriter := io.Pipe()
 	toClientReader, toClientWriter := io.Pipe()
+	gate := newGateWriter(toClientWriter)
 	h := &harness{
 		t:        t,
 		factory:  factory,
 		writer:   toServerWriter,
 		reader:   bufio.NewReader(toClientReader),
+		gate:     gate,
 		events:   make(chan event, 1024),
 		hints:    make(chan protocol.LiveStateChangedParams, 1024),
 		views:    make(chan protocol.ViewUpdate, 1024),
@@ -119,12 +155,11 @@ func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bou
 		pending:  map[string]chan *protocol.Response{},
 		stray:    make(chan []byte, 16),
 	}
-	h.readCond = sync.NewCond(&h.readMu)
 	go h.read(toClientReader)
 	go func() {
 		err := wire.Serve(wire.Options{
 			In:        toServerReader,
-			Out:       toClientWriter,
+			Out:       gate,
 			Factory:   factory,
 			Extension: ext,
 			Build: protocol.Build{
@@ -147,11 +182,6 @@ func newHarnessWithExtension(t *testing.T, factory *testFactory, bounds wire.Bou
 // read reads the server's messages until the stream ends.
 func (h *harness) read(r io.Reader) {
 	for {
-		h.readMu.Lock()
-		for h.paused {
-			h.readCond.Wait()
-		}
-		h.readMu.Unlock()
 		line, err := h.reader.ReadBytes('\n')
 		if len(bytes.TrimSpace(line)) > 0 {
 			h.dispatch(bytes.TrimSpace(line))
@@ -162,19 +192,14 @@ func (h *harness) read(r io.Reader) {
 	}
 }
 
-// pause stops the client from reading.
+// pause holds the server's writes, which is what a stalled client
+// looks like to the server.
 //
-// The server's writes block while the client is not reading, which is
-// what a slow client looks like.
+// On return no write is in flight, and any write the server makes
+// from here on blocks until the harness stops.
 func (h *harness) pause() {
 	h.t.Helper()
-	h.readMu.Lock()
-	h.paused = true
-	h.readMu.Unlock()
-	h.readCond.Broadcast()
-	// The reader may be inside a read already: the pause takes effect
-	// on its next turn, and the test needs it to have taken effect.
-	time.Sleep(50 * time.Millisecond)
+	h.gate.setClosed(true)
 }
 
 // dispatch hands one message to the client.
@@ -540,12 +565,9 @@ func (h *harness) stop() {
 	}
 	h.stopped = true
 	h.mu.Unlock()
-	// The reader starts again, so a write the server is holding ends
-	// and no goroutine is left behind.
-	h.readMu.Lock()
-	h.paused = false
-	h.readMu.Unlock()
-	h.readCond.Broadcast()
+	// The gate opens, so a write the server is holding ends and no
+	// goroutine is left behind.
+	h.gate.setClosed(false)
 	_ = h.writer.Close()
 	select {
 	case <-h.finished:
