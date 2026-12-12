@@ -19,7 +19,7 @@ func TestNestedInputRetriesWithoutLosingPreview(t *testing.T) {
 	full := `{"prompt":"` + strings.Repeat("界", core.SummaryCapChars) + `"}`
 	preview := core.CapSummary(full)
 	child, _ := calls.Add(toolview.FromEvent(protocol.Event{Type: "tool.call", Payload: map[string]any{
-		"tool": "delegate", "run_id": "run", "parent": "outer", "handle": "inner", "arguments": preview,
+		"tool": "delegate", "run_id": "run", "parent": "outer", "handle": "inner", "arguments": preview, "elided_chars": float64(13),
 	}}))
 	params, ok := child.BeginInput("session")
 	if !ok || params.SessionID != "session" || params.RunID != "run" || params.Handle != "inner" {

@@ -15,7 +15,7 @@ import (
 func TestInspectionLoadsFullInputOnDemandLiveAndReplay(t *testing.T) {
 	for _, replay := range []bool{false, true} {
 		t.Run(fmt.Sprintf("replay=%t", replay), func(t *testing.T) {
-			item := protocol.HistoryItem{Type: "tool_call", RunID: "old-run", Handle: "h1", Tool: "custom", Summary: "delegate", Text: "{\"prompt\":\"preview… 200 more characters"}
+			item := protocol.HistoryItem{Type: "tool_call", RunID: "old-run", Handle: "h1", Tool: "custom", Summary: "delegate", ElidedChars: 200, Text: "{\"prompt\":\"preview… 200 more characters"}
 			server := &fakeServer{t: t, toolInput: `{"prompt":"complete delegation input"}`, history: []protocol.HistoryItem{item}}
 			stdin, stdout := pipeUp(t, server)
 			conn := client.Start(stdout, stdin)

@@ -1,20 +1,15 @@
 package toolview
 
-import (
-	"strings"
-
-	"github.com/sdougbrown/poo/wire/protocol"
-)
+import "github.com/sdougbrown/poo/wire/protocol"
 
 type inputState struct {
-	id              key
-	loading, failed bool
+	id                      key
+	capped, loading, failed bool
 }
 
-// BeginInput claims a capped preview for one asynchronous lookup. The
-// elision note follows the JSON, so a string inside it cannot match.
+// BeginInput claims a capped preview for one asynchronous lookup.
 func (c *Call) BeginInput(sessionID string) (protocol.ToolInputParams, bool) {
-	if c.loading || sessionID == "" || c.id.run == "" || c.id.handle == "" || !strings.HasSuffix(c.Arguments, " more characters") {
+	if c.loading || sessionID == "" || c.id.run == "" || c.id.handle == "" || !c.capped {
 		return protocol.ToolInputParams{}, false
 	}
 	c.loading, c.failed = true, false
@@ -27,7 +22,7 @@ func (c *Call) BeginInput(sessionID string) (protocol.ToolInputParams, bool) {
 func (c *Call) FinishInput(arguments string, err error) {
 	c.loading, c.failed = false, err != nil
 	if err == nil {
-		c.Arguments = arguments
+		c.Arguments, c.capped = arguments, false
 	}
 	c.changed()
 }

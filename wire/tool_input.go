@@ -45,7 +45,7 @@ func (s *server) sessionToolInput(req protocol.Request) (any, *protocol.Error) {
 			if err != nil {
 				return nil, failure(err)
 			}
-			if len(line)+1 > s.bounds.withDefaults().QueueBytes {
+			if len(line)+1 > halfQueueBudget(s.bounds.withDefaults().QueueBytes) {
 				return nil, protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 					"the full tool input does not fit one response line")
 			}

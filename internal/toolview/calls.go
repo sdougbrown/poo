@@ -70,6 +70,7 @@ func (calls *Calls) Add(item protocol.HistoryItem) (node *Call, added bool) {
 		}
 		node.called = true
 		node.Summary, node.Arguments = item.Summary, item.Text
+		node.capped = item.ElidedChars > 0
 	} else {
 		if node.finished {
 			return nil, false

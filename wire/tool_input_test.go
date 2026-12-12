@@ -30,7 +30,8 @@ func TestSessionToolInputOverWireAndAfterReload(t *testing.T) {
 	h.event("run.settled")
 	h.awaitState(t, sessionID, "settled")
 	evt := h.event("tool.call")
-	if evt.Fields["arguments"] != core.CapSummary(full) {
+	omitted := len([]rune(full)) - core.SummaryCapChars
+	if evt.Fields["arguments"] != core.CapSummary(full) || evt.Fields["elided_chars"] != float64(omitted) {
 		t.Fatal("live preview changed")
 	}
 	handle, _ := evt.Fields["handle"].(string)
@@ -60,7 +61,7 @@ func TestSessionToolInputOverWireAndAfterReload(t *testing.T) {
 		for _, item := range history.Items {
 			if item.Type == "tool_call" && item.RunID == params.RunID && item.Handle == params.Handle {
 				found = true
-				if item.Text != core.CapSummary(full) {
+				if item.Text != core.CapSummary(full) || item.ElidedChars != omitted {
 					t.Fatal("history preview changed")
 				}
 			}
@@ -80,7 +81,7 @@ func TestSessionToolInputOverWireAndAfterReload(t *testing.T) {
 }
 
 func TestSessionToolInputOversizeDoesNotCloseConnection(t *testing.T) {
-	full := "{" + strings.Repeat(" ", 12000) + "}"
+	full := "{" + strings.Repeat(" ", 6000) + "}"
 	factory := newTestFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Calls: []pootest.Call{{Name: "test", Arguments: json.RawMessage(full)}}}, pootest.Turn{Text: "done", Finish: "stop"})
 	})

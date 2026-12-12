@@ -82,8 +82,7 @@ type HistoryItem struct {
 	Summary string `json:"summary,omitempty"`
 	// Parent is the handle of the call that made this nested call.
 	Parent string `json:"parent,omitempty"`
-	// ElidedChars is how many characters a nested call's result text
-	// left out.
+	// ElidedChars counts characters omitted from arguments or nested results.
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome Outcome `json:"outcome,omitempty"`
@@ -215,7 +214,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.Tool = r.Tool
 			item.Summary = r.Summary
 			item.Parent = r.Parent
-			item.Text = CapSummary(string(r.Arguments))
+			item.Text, item.ElidedChars = capSummary(string(r.Arguments))
 		case *ToolResultRecord:
 			item.Type = HistoryToolResult
 			item.RunID = r.RunID

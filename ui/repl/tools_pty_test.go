@@ -19,7 +19,7 @@ func TestCtrlOLoadsFullInputAndPageDownKeepsTheDraft(t *testing.T) {
 	full, _ := json.Marshal(map[string]string{"prompt": prompt.String() + "last input line"})
 	server := &fakeServer{t: t, toolInput: string(full)}
 	server.script = func(s *fakeServer) {
-		s.event("tool.call", map[string]any{"run_id": "r1", "handle": "h1", "tool": "custom", "summary": "delegate", "arguments": "{\"prompt\":\"preview… 500 more characters"})
+		s.event("tool.call", map[string]any{"run_id": "r1", "handle": "h1", "tool": "custom", "summary": "delegate", "elided_chars": 500, "arguments": "{\"prompt\":\"preview… 500 more characters"})
 		s.event("tool.result", map[string]any{"run_id": "r1", "handle": "h1", "tool": "custom", "outcome": "ok"})
 		s.event("run.settled", map[string]any{"run_id": "r1", "reason": "end_turn"})
 	}

@@ -36,7 +36,7 @@ func TestExpandFetchesFullToolInput(t *testing.T) {
 				server := &fakeServer{t: t, toolInput: `{"command":"echo recovered-input"}`}
 				m, _ := openTestModel(t, server, nil)
 				size(t, m, 100, 40)
-				items := []protocol.HistoryItem{{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Text: "{\n… 100 more characters"}}
+				items := []protocol.HistoryItem{{Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", ElidedChars: 100, Text: "{\n… 100 more characters"}}
 				if nested {
 					items[0].Parent = "parent"
 					items = append([]protocol.HistoryItem{{Type: "tool_call", RunID: "r1", Handle: "parent", Tool: "codemode"}}, items...)
@@ -45,7 +45,7 @@ func TestExpandFetchesFullToolInput(t *testing.T) {
 					m.transcript.replay(items)
 				} else {
 					for _, item := range items {
-						toolEvent(m, "tool.call", map[string]any{"handle": item.Handle, "parent": item.Parent, "tool": item.Tool, "arguments": item.Text})
+						toolEvent(m, "tool.call", map[string]any{"handle": item.Handle, "parent": item.Parent, "tool": item.Tool, "arguments": item.Text, "elided_chars": float64(item.ElidedChars)})
 					}
 				}
 				call := m.transcript.latestTool
@@ -87,7 +87,7 @@ func TestToolInputFailureRetriesOnReopen(t *testing.T) {
 	server := &fakeServer{t: t, toolInputFails: true, toolInput: `{"command":"echo retry-worked"}`}
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 100, 30)
-	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "bash", "arguments": "{\n… 99 more characters"})
+	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "bash", "elided_chars": float64(99), "arguments": "{\n… 99 more characters"})
 	cmd := m.local("local.toggle_tool")
 	if cmd == nil {
 		t.Fatal("keyboard expand returned no fetch")

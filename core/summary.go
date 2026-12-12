@@ -42,9 +42,14 @@ func cutRuneHead(text string, limit int) (string, int) {
 // on a character boundary and ends with SummaryElisionNote. A reader
 // of the text alone sees that it is not whole.
 func CapSummary(text string) string {
+	preview, _ := capSummary(text)
+	return preview
+}
+
+func capSummary(text string) (string, int) {
 	head, elided := cutRuneHead(text, SummaryCapChars)
 	if elided == 0 {
-		return head
+		return head, 0
 	}
-	return head + fmt.Sprintf(SummaryElisionNote, elided)
+	return head + fmt.Sprintf(SummaryElisionNote, elided), elided
 }

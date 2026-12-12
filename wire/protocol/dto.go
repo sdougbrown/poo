@@ -626,8 +626,7 @@ type HistoryItem struct {
 	Summary string `json:"summary,omitempty"`
 	// Parent is the handle of the call that made this nested call.
 	Parent string `json:"parent,omitempty"`
-	// ElidedChars is how many characters a nested call's result text
-	// left out.
+	// ElidedChars counts characters omitted from arguments or nested results.
 	ElidedChars int `json:"elided_chars,omitempty"`
 	// Outcome is the tool result's outcome.
 	Outcome string `json:"outcome,omitempty"`
