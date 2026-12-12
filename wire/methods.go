@@ -437,7 +437,7 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 				Modality:  string(attachment.Modality),
 				MediaType: attachment.MediaType,
 				Size:      attachment.Size,
-				SHA256:    attachment.SHA256,
+				Hash:      attachment.Hash,
 			})
 		}
 		if negotiated {

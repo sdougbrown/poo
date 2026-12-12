@@ -503,8 +503,8 @@ type AttachmentMeta struct {
 	MediaType string `json:"media_type"`
 	// Size is the attachment's size in bytes.
 	Size int `json:"size"`
-	// SHA256 is the hex digest of the attachment's bytes.
-	SHA256 string `json:"sha256"`
+	// Hash is the hex SHA-256 of the attachment's bytes.
+	Hash string `json:"hash"`
 }
 
 // HistoryItem is one entry in a session's history.

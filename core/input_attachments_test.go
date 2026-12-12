@@ -139,7 +139,7 @@ func TestTheHistoryNamesTheAttachmentWithoutItsBytes(t *testing.T) {
 			t.Fatalf("the item carries %+v, want one attachment", item.Attachments)
 		}
 		meta := item.Attachments[0]
-		if meta.Modality != core.ModalityImage || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.SHA256 == "" {
+		if meta.Modality != core.ModalityImage || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.Hash == "" {
 			t.Errorf("the metadata is %+v, want the png's type, size and digest", meta)
 		}
 		return
@@ -182,9 +182,9 @@ func TestAnAttachmentPastTheCapIsRefused(t *testing.T) {
 	}
 }
 
-// TestAnUnacceptedMediaTypeIsRefused covers the media type: the core's own
-// list is the one that decides.
-func TestAnUnacceptedMediaTypeIsRefused(t *testing.T) {
+// TestAMisdeclaredMediaTypeIsRefused covers the declaration: a type the head does
+// not confirm is refused, and the refusal names both.
+func TestAMisdeclaredMediaTypeIsRefused(t *testing.T) {
 	s := newTestSession(t, attachedOptions(t, scripted(nil), &recordingSink{}))
 	_, err := s.Prompt(context.Background(), "the look", core.WithAttachments(core.Attachment{
 		Modality: core.ModalityImage, MediaType: "image/tiff", Data: pngHead,

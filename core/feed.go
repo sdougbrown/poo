@@ -1017,7 +1017,7 @@ func (s *Session) feedImageAttachments(feed string, image *FeedImage) ([]Attachm
 	readsImages := s.opts.Model.Reads(ModalityImage)
 	s.mu.Unlock()
 	if !readsImages {
-		return nil, fmt.Errorf("poo: the feed %q emitted an image, and the model does not read images", feed)
+		return nil, fmt.Errorf("poo: the feed %q emitted an image, and %w", feed, &ErrUnsupportedAttachment{Message: "the model does not read images"})
 	}
 	attachment, err := s.readFeedImage(feed, image)
 	if err != nil {

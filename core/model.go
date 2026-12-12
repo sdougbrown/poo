@@ -356,13 +356,17 @@ func ToolResultMessage(id, name, text string, isError bool, attachments []Attach
 }
 
 // attachmentKind is what a modality brings with it: the block kind an
-// attachment rides as, and the media types providers accept for it.
+// attachment rides as, the largest one a request carries, and the media types
+// providers accept for it.
 //
 // A modality is added in one place, its entry here. What one costs is the
 // estimator's rule, beside the other cost rules in the session.
 type attachmentKind struct {
 	// kind is the block kind the modality rides as.
 	kind ContentKind
+	// maxBytes is the largest attachment of the modality a request
+	// carries. Zero leaves the cap to whatever produced it.
+	maxBytes int
 	// mediaTypes are the media types a block of that kind may carry.
 	mediaTypes map[string]bool
 }
@@ -370,7 +374,8 @@ type attachmentKind struct {
 // attachmentKinds are the modalities an attachment may have.
 var attachmentKinds = map[Modality]attachmentKind{
 	ModalityImage: {
-		kind: ContentImage,
+		kind:     ContentImage,
+		maxBytes: MaxImageBytes,
 		// The four providers accept, which are the four the read tool
 		// recognises.
 		mediaTypes: map[string]bool{
@@ -434,21 +439,24 @@ func ImageMediaType(head []byte) (string, bool) {
 // a client that mislabels its images is heard from rather than sending a
 // picture no provider reads. Whether the session's model reads the modality is
 // the caller's admission, checked with the session's own state.
+//
+// The error names the fault alone, without a prefix: the caller adds the
+// context it knows.
 func CheckAttachment(attachment Attachment) (Attachment, error) {
 	rule, ok := attachmentKinds[attachment.Modality]
 	if !ok {
-		return Attachment{}, fmt.Errorf("poo: %q is not an input modality", attachment.Modality)
+		return Attachment{}, fmt.Errorf("%q is not an input modality", attachment.Modality)
 	}
-	if len(attachment.Data) > MaxImageBytes {
-		return Attachment{}, fmt.Errorf("poo: the attachment is %d bytes, larger than the %d a model takes", len(attachment.Data), MaxImageBytes)
+	if rule.maxBytes > 0 && len(attachment.Data) > rule.maxBytes {
+		return Attachment{}, fmt.Errorf("the attachment is %d bytes, larger than the %d a model takes", len(attachment.Data), rule.maxBytes)
 	}
 	if attachment.Modality == ModalityImage {
 		media, ok := ImageMediaType(attachment.Data)
 		if !ok {
-			return Attachment{}, fmt.Errorf("poo: the bytes are not an image the session reads")
+			return Attachment{}, fmt.Errorf("the bytes are not an image the session reads")
 		}
 		if attachment.MediaType != "" && attachment.MediaType != media {
-			return Attachment{}, fmt.Errorf("poo: the image is declared %q, and its bytes are %q", attachment.MediaType, media)
+			return Attachment{}, fmt.Errorf("the image is declared %q, and its bytes are %q", attachment.MediaType, media)
 		}
 		attachment.MediaType = media
 	}
@@ -456,7 +464,7 @@ func CheckAttachment(attachment Attachment) (Attachment, error) {
 	// does not accept is a failure here rather than a picture the delivery
 	// silently drops.
 	if !rule.mediaTypes[attachment.MediaType] {
-		return Attachment{}, fmt.Errorf("poo: the bytes are %q, which no provider takes", attachment.MediaType)
+		return Attachment{}, fmt.Errorf("the bytes are %q, which no provider takes", attachment.MediaType)
 	}
 	return attachment, nil
 }
@@ -470,14 +478,14 @@ type AttachmentMeta struct {
 	MediaType string `json:"media_type"`
 	// Size is the attachment's size in bytes.
 	Size int `json:"size"`
-	// SHA256 is the hex digest of the attachment's bytes.
-	SHA256 string `json:"sha256"`
+	// Hash is the hex SHA-256 of the attachment's bytes.
+	Hash string `json:"hash"`
 }
 
 // Meta returns what a record says about the attachment.
 func (a Attachment) Meta() AttachmentMeta {
 	sum := sha256.Sum256(a.Data)
-	return AttachmentMeta{Modality: a.Modality, MediaType: a.MediaType, Size: len(a.Data), SHA256: hex.EncodeToString(sum[:])}
+	return AttachmentMeta{Modality: a.Modality, MediaType: a.MediaType, Size: len(a.Data), Hash: hex.EncodeToString(sum[:])}
 }
 
 // attachmentMetas returns what an event says about attachments, without

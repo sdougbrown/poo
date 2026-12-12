@@ -82,7 +82,7 @@ func TestAPromptAttachmentReachesTheProvider(t *testing.T) {
 			continue
 		}
 		meta := item.Attachments[0]
-		if meta.Modality != "image" || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.SHA256 == "" {
+		if meta.Modality != "image" || meta.MediaType != "image/png" || meta.Size != len(pngHead) || meta.Hash == "" {
 			t.Errorf("the metadata is %+v, want the png's type, size and digest", meta)
 		}
 		if bytes.Contains([]byte(item.Text), pngHead) {
@@ -205,7 +205,7 @@ func TestAMessageAttachmentIsAccepted(t *testing.T) {
 	if err := json.Unmarshal(raw, &metas); err != nil {
 		t.Fatalf("decoding the attachments: %v", err)
 	}
-	if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngHead) || metas[0].SHA256 == "" {
+	if len(metas) != 1 || metas[0].MediaType != "image/png" || metas[0].Size != len(pngHead) || metas[0].Hash == "" {
 		t.Errorf("the event's attachments = %+v, want the png's metadata", metas)
 	}
 	if bytes.Contains(raw, pngHead) {
