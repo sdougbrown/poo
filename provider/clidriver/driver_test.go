@@ -131,3 +131,39 @@ func TestAMissingExecutableFailsToStart(t *testing.T) {
 		t.Error("a missing executable started, want an error")
 	}
 }
+
+func TestEveryWaiterGetsTheSameExitStatus(t *testing.T) {
+	proc, err := clidriver.Start(context.Background(), fakeSpec(t, buildFake(t),
+		"FAKE_CLAUDE_REPLY=done"))
+	if err != nil {
+		t.Fatalf("starting the CLI: %v", err)
+	}
+	if err := proc.Send(map[string]any{
+		"type":    "user",
+		"message": map[string]any{"role": "user", "content": []map[string]string{{"type": "text", "text": "hi"}}},
+	}); err != nil {
+		t.Fatalf("sending the turn: %v", err)
+	}
+	if err := proc.CloseStdin(); err != nil {
+		t.Fatalf("closing stdin: %v", err)
+	}
+	readLines(t, proc, 3)
+
+	// The adapter's reader and its Close both wait for the exit; the
+	// status has to reach both, whichever order they call in.
+	const waiters = 4
+	errs := make(chan error, waiters)
+	for i := 0; i < waiters; i++ {
+		go func() { errs <- proc.Wait() }()
+	}
+	for i := 0; i < waiters; i++ {
+		select {
+		case err := <-errs:
+			if err != nil {
+				t.Errorf("a waiter saw %v, want the clean exit", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a waiter never returned: the exit status is not reentrant")
+		}
+	}
+}

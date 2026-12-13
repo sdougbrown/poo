@@ -260,6 +260,41 @@ func TestAForkIsRefused(t *testing.T) {
 	}
 }
 
+func TestTheSystemPromptRidesTheAppendFlag(t *testing.T) {
+	tr, state := newTransport(t)
+	r, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		SessionID: "s1",
+		Messages: []core.Message{
+			{Role: "system", Content: []core.ContentBlock{{Kind: core.ContentText, Text: "the system prompt"}}},
+			{Role: "user", Content: []core.ContentBlock{{Kind: core.ContentText, Text: "hello"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	drain(t, r)
+	launch := lastLaunch(t, state)
+	if launch["append_system_prompt"] != "the system prompt" {
+		t.Errorf("the launch's system prompt is %q, want the request's system message", launch["append_system_prompt"])
+	}
+}
+
+func TestABlockTheTextTurnCannotCarryIsAnError(t *testing.T) {
+	tr, _ := newTransport(t)
+	_, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		SessionID: "s1",
+		Messages: []core.Message{
+			{Role: "user", Content: []core.ContentBlock{{Kind: core.ContentImage, MediaType: "image/png", Data: []byte{1}}}},
+		},
+	})
+	if err == nil {
+		t.Fatal("an image-only turn streamed, want an error")
+	}
+	if !strings.Contains(err.Error(), "image") {
+		t.Errorf("the error %q does not name the block it refused", err)
+	}
+}
+
 // sink is the smallest record sink the session test can run with.
 type sink struct {
 	mu      sync.Mutex

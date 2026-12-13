@@ -17,13 +17,14 @@ package docs.
   CLI events to poo's stream items. `testdata/fakeclaude` is a scripted
   CLI double (session files, launch records, hang and error modes).
 - **`core/model.go`** — `APICLIAgent` ("cli_agent") joins the wire APIs.
-  The API name is the generic seam; the backend is the endpoint's name
-  (the claude adapter is the one that ships).
+  The API name is the generic seam; the claude adapter is the only
+  backend that ships and serves every cli_agent model, and a second
+  backend is a new case in the dispatch.
 - **`config/build.go`** — the `Runtime.Transport` dispatch case. The
   endpoint's URL field carries the **executable's path** — point it at a
-  test binary and the seam runs without a real CLI — with `POO_CLAUDE_PATH`
-  as the global override and `claude` on PATH as the fallback. A second
-  backend is another case, the way the codex provider is one.
+  test binary and the seam runs without a real CLI — with
+  `POO_CLAUDE_PATH` as the claude backend's environment override and
+  `claude` on PATH as the fallback.
 - **`internal/depcheck/depcheck.go`** — the server closure allowlist grows
   the two new packages.
 
@@ -60,6 +61,12 @@ package docs.
    through the CLI's own MCP config (`--mcp-config`; the cli-registry
    stdio MCP server is the intended filler) — poo's sandbox and permission
    rules do not gate them.
+4. **Turn delivery is at-least-once, on a result.** The sent-message
+   count advances only when the CLI's result event arrives, so a CLI that
+   consumes a turn and dies before its result sees the turn again on the
+   next request. Which semantics a real version owes — at-most-once, with
+   a lost-turn risk, or at-least-once, with a duplicate risk — is an open
+   question the spike does not settle.
 
 ## Try it against the real CLI
 

@@ -79,11 +79,12 @@ func main() {
 	state := os.Getenv("FAKE_CLAUDE_STATE")
 	if state != "" {
 		launches, err := json.Marshal(map[string]string{
-			"args":            strings.Join(os.Args[1:], " "),
-			"session_id":      *sessionID,
-			"resume":          *resume,
-			"setting_sources": *settingSources,
-			"input_format":    *inputFormat,
+			"args":                 strings.Join(os.Args[1:], " "),
+			"session_id":           *sessionID,
+			"resume":               *resume,
+			"append_system_prompt": *appendSystem,
+			"setting_sources":      *settingSources,
+			"input_format":         *inputFormat,
 		})
 		if err == nil {
 			_ = os.WriteFile(filepath.Join(state, "last_launch.json"), launches, 0o644)

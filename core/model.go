@@ -183,12 +183,14 @@ const (
 	//
 	// A cli_agent request is a delegated turn: the backend CLI owns the
 	// model call, the credential, the tools and the agent loop, and the
-	// transport resumes the CLI's own session between requests. The
-	// endpoint's name selects the backend (the claude adapter is the
-	// one that ships), and the endpoint's URL field carries the
-	// executable's path — an empty one finds the CLI on PATH. The
-	// transport cannot serve a compaction fork, so compaction
-	// strategies cannot take part in a cli_agent session.
+	// transport resumes the CLI's own session between requests — the
+	// keying lives in the transport's process, so a restart starts a
+	// fresh CLI conversation over the whole history. The endpoint's URL
+	// field carries the executable's path, and an empty one finds the
+	// CLI on PATH; the claude adapter is the only backend that ships,
+	// and it serves every cli_agent model. The transport cannot serve a
+	// compaction fork, so compaction strategies cannot take part in a
+	// cli_agent session.
 	APICLIAgent API = "cli_agent"
 )
 

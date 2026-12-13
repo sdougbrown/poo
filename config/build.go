@@ -5001,13 +5001,16 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 	case poo.APICLIAgent:
 		// A CLI backend owns its credential, so there is no endpoint key
 		// and no session header. The endpoint's URL field carries the
-		// executable's path — a test binary names itself here — and the
-		// environment offers the global override; an empty one finds
-		// the backend's CLI on PATH. The endpoint's name selects the
-		// backend, and the claude adapter is the one that ships; a
-		// second backend is a case here, the way the codex provider is.
+		// executable's path — a test binary names itself here — and an
+		// empty one finds the backend's CLI on PATH. The claude adapter
+		// is the only backend, so every cli_agent model gets it; when a
+		// second backend ships, this case switches on the endpoint's
+		// name (model.Provider), the way the codex provider switches
+		// above.
 		executable := model.Endpoint
 		if env := os.Getenv("POO_CLAUDE_PATH"); env != "" {
+			// The claude backend's own override, named for it: an
+			// operator retargets every cli_agent model at once.
 			executable = env
 		}
 		if executable == "" {

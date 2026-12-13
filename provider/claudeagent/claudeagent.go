@@ -35,13 +35,20 @@
 // replay its history cannot serve a compaction fork. poo's compaction
 // strategies cannot take part in a claude-agent session.
 //
-// Isolation. The CLI's own CLAUDE.md loading and auto memory are
-// disabled, so the CLI brings no instructions of its own; everything
-// else — skills, hooks, settings — is left to the CLI's defaults. The
+// Isolation. The CLI's own CLAUDE.md loading, auto memory and settings
+// sources are disabled, so the CLI brings no instructions of its own:
+// the system prompt rides the request (--append-system-prompt), and
+// everything else — skills, hooks — is left to the CLI's defaults. The
 // entrypoint label names poo, matching what OpenCode does for the same
 // reason: the SDK's default sdk-* label is metered against a
 // subscription's 5-hour window noticeably faster than named surfaces
 // (anthropics/claude-code#97074).
+//
+// Process lifetime. The session keying and the sent-message counts live
+// in the transport's memory. After a process restart the next request
+// starts a fresh CLI conversation and re-renders the whole history as
+// one turn; the CLI-side transcript the restart orphaned stays in the
+// CLI's own store.
 package claudeagent
 
 import (
@@ -71,9 +78,6 @@ type Options struct {
 	// Dir is the working directory the CLI runs in. Empty inherits the
 	// caller's.
 	Dir string
-	// SystemPrompt is appended to the CLI's own system prompt. Empty
-	// appends nothing.
-	SystemPrompt string
 	// MCPConfig is the path of an MCP servers JSON file the CLI is
 	// handed with --mcp-config. Empty hands over none.
 	MCPConfig string
@@ -134,19 +138,36 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 		return nil, core.Rendered{}, fmt.Errorf("claudeagent: a %s request cannot be served by the claude-agent transport", req.ModelInfo.API)
 	}
 
-	// The user turn: every message the session has gained since the
-	// last request, rendered as text. With a resumed CLI conversation
-	// this is normally just the newest prompt.
+	// The turn: every message the session has gained since the last
+	// request, rendered as text. With a resumed CLI conversation this
+	// is normally just the newest prompt.
+	//
+	// The system message does not ride here: core prepends one to every
+	// request, and it travels as --append-system-prompt instead.
+	//
+	// A history shorter than the one the bookkeeping remembers cannot
+	// be sliced, and the counts would be wrong afterwards anyway, so
+	// the session resets: the next launch starts a fresh CLI
+	// conversation over the whole history.
 	t.mu.Lock()
 	sent := t.sent[req.SessionID]
+	if sent > len(req.Messages) {
+		delete(t.sessions, req.SessionID)
+		delete(t.sent, req.SessionID)
+		sent = 0
+	}
 	newMessages := req.Messages[sent:]
 	t.mu.Unlock()
-	turn := renderTurn(newMessages)
+	turn, err := renderTurn(newMessages)
+	if err != nil {
+		return nil, core.Rendered{}, err
+	}
 	if turn == "" {
 		return nil, core.Rendered{}, fmt.Errorf("claudeagent: the request carries no new messages to send")
 	}
+	systemPrompt := systemText(req.Messages)
 
-	args, err := t.args(req.SessionID)
+	args, err := t.args(req.SessionID, systemPrompt)
 	if err != nil {
 		return nil, core.Rendered{}, err
 	}
@@ -165,11 +186,11 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 	payload := userTurn{Type: "user", Message: userMessage{Role: "user", Content: []contentBlock{{Type: "text", Text: turn}}}}
 	if err := proc.Send(payload); err != nil {
 		proc.Cancel()
-		return nil, core.Rendered{}, err
+		return nil, core.Rendered{}, failWithStderr(proc, err)
 	}
 	if err := proc.CloseStdin(); err != nil {
 		proc.Cancel()
-		return nil, core.Rendered{}, err
+		return nil, core.Rendered{}, failWithStderr(proc, err)
 	}
 
 	rendered := core.Rendered{
@@ -183,11 +204,12 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 	}
 
 	reader := &reader{
-		proc:    proc,
-		tr:      t,
-		session: req.SessionID,
-		request: len(req.Messages),
-		log:     t.log,
+		proc:     proc,
+		tr:       t,
+		session:  req.SessionID,
+		request:  len(req.Messages),
+		log:      t.log,
+		shutdown: make(chan struct{}),
 	}
 	return reader, rendered, nil
 }
@@ -209,9 +231,11 @@ func (t *Transport) markSent(pooSession string, n int) {
 	}
 }
 
-// Fork is refused. The CLI owns the history and cannot serve a byte
-// -identical fork of a request poo never serialized, so no compaction
-// strategy can take part in a claude-agent session.
+// Fork is refused. A fork's body must be byte-identical to the snapshot
+// apart from the appended messages, but the snapshot here is the
+// serialized rendered turn, not a request messages could be appended to,
+// so the contract cannot be met. No compaction strategy can take part
+// in a cli_agent session.
 func (t *Transport) Fork(context.Context, core.Rendered, []core.Message, int, core.ForkOptions) (core.StreamReader, error) {
 	return nil, &core.ProviderError{
 		Kind:    core.ProviderKindInvalidRequest,
@@ -219,8 +243,10 @@ func (t *Transport) Fork(context.Context, core.Rendered, []core.Message, int, co
 	}
 }
 
-// args builds the CLI's invocation for a session.
-func (t *Transport) args(sessionID string) ([]string, error) {
+// args builds the CLI's invocation for a session. The system prompt
+// rides --append-system-prompt: core prepends a system message to every
+// request, and this is the one field the CLI takes for it.
+func (t *Transport) args(sessionID, systemPrompt string) ([]string, error) {
 	t.mu.Lock()
 	claudeSession, resumed := t.sessions[sessionID]
 	t.mu.Unlock()
@@ -230,6 +256,8 @@ func (t *Transport) args(sessionID string) ([]string, error) {
 		"--output-format", "stream-json",
 		"--verbose",
 		"--input-format", "stream-json",
+		// No settings load from disk: the harness supplies every
+		// instruction the CLI sees.
 		"--setting-sources", "",
 	}
 	if t.opts.Model != "" {
@@ -238,8 +266,8 @@ func (t *Transport) args(sessionID string) ([]string, error) {
 	if t.opts.Effort != "" {
 		args = append(args, "--effort", t.opts.Effort)
 	}
-	if t.opts.SystemPrompt != "" {
-		args = append(args, "--append-system-prompt", t.opts.SystemPrompt)
+	if systemPrompt != "" {
+		args = append(args, "--append-system-prompt", systemPrompt)
 	}
 	if t.opts.MCPConfig != "" {
 		args = append(args, "--mcp-config", t.opts.MCPConfig)
@@ -286,12 +314,17 @@ func (t *Transport) env() []string {
 
 // renderTurn renders the request's new messages as one user turn's text.
 //
+// System messages do not ride here: core prepends one to every request,
+// and systemText hands it to the CLI as its system prompt instead.
+//
 // User text rides verbatim. A tool result — a call poo's own tools
 // answered, which the CLI conversation cannot receive as structured
 // input — rides as text beside it. Prior assistant text rides as a
 // quotation, since a resumed CLI conversation already holds its own
-// answers and this text belongs to turns the CLI never saw.
-func renderTurn(messages []core.Message) string {
+// answers and this text belongs to turns the CLI never saw. A block the
+// text turn cannot represent — an image, audio, an opaque provider
+// block — is an error, not a silent drop.
+func renderTurn(messages []core.Message) (string, error) {
 	var parts []string
 	for _, m := range messages {
 		switch m.Role {
@@ -302,6 +335,14 @@ func renderTurn(messages []core.Message) string {
 					parts = append(parts, b.Text)
 				case core.ContentToolResult:
 					parts = append(parts, fmt.Sprintf("[tool %s result]\n%s", b.ToolCallID, b.Text))
+				default:
+					return "", &core.ProviderError{
+						Kind: core.ProviderKindInvalidRequest,
+						Message: fmt.Sprintf(
+							"a %s block cannot ride a cli_agent turn, which is text only",
+							b.Kind,
+						),
+					}
 				}
 			}
 		case "assistant":
@@ -316,7 +357,36 @@ func renderTurn(messages []core.Message) string {
 			}
 		}
 	}
+	return strings.Join(parts, "\n\n"), nil
+}
+
+// systemText joins the request's system messages into the prompt the
+// CLI takes with --append-system-prompt. The text turn's doc comment
+// says why they do not ride beside the user text.
+func systemText(messages []core.Message) string {
+	var parts []string
+	for _, m := range messages {
+		if m.Role != "system" {
+			continue
+		}
+		for _, b := range m.Content {
+			if b.Kind == core.ContentText && b.Text != "" {
+				parts = append(parts, b.Text)
+			}
+		}
+	}
 	return strings.Join(parts, "\n\n")
+}
+
+// failWithStderr reaps a process the transport is abandoning and folds
+// whatever the CLI had said into the failure the caller sees.
+func failWithStderr(proc *clidriver.Process, err error) error {
+	_ = proc.Wait()
+	message := strings.TrimSpace(proc.Stderr())
+	if message == "" {
+		return err
+	}
+	return fmt.Errorf("%w: the CLI said: %s", err, message)
 }
 
 func newUUID() (string, error) {
@@ -365,9 +435,11 @@ type reader struct {
 	request int    // the message count the request carried
 	log     *slog.Logger
 
-	items chan core.StreamItem
-	done  chan struct{}
-	once  sync.Once
+	items    chan core.StreamItem
+	done     chan struct{}
+	shutdown chan struct{}
+	once     sync.Once
+	shutOnce sync.Once
 }
 
 // Next returns the next stream item, translating the CLI's lines as they
@@ -386,16 +458,30 @@ func (r *reader) Next() (core.StreamItem, error) {
 }
 
 // Close stops a reader the caller abandoned before its result event: the
-// CLI is killed rather than left running. A reader that ran to its
-// result closes with the CLI's own exit status.
+// CLI is killed rather than left running, and the close reports the
+// kill. A reader that ran to its result returns nil — the pump already
+// waited for the exit and logged any failure.
 func (r *reader) Close() error {
 	select {
 	case <-r.done:
 		return nil
 	default:
 	}
+	r.shutOnce.Do(func() { close(r.shutdown) })
 	r.proc.Cancel()
 	return r.proc.Wait()
+}
+
+// send offers one item to the reader's consumer. It reports whether the
+// pump may go on: a consumer that closed the reader stops the pump, so
+// an abandoned stream cannot park the pump on a full channel forever.
+func (r *reader) send(item core.StreamItem) bool {
+	select {
+	case r.items <- item:
+		return true
+	case <-r.shutdown:
+		return false
+	}
 }
 
 func (r *reader) pump() {
@@ -442,16 +528,20 @@ func (r *reader) pump() {
 				switch block.Type {
 				case "text":
 					if block.Text != "" {
-						r.items <- core.StreamItem{
-							Kind: "delta",
+						if !r.send(core.StreamItem{
+							Kind:  "delta",
 							Delta: &core.Delta{Kind: "text", Text: block.Text},
+						}) {
+							return
 						}
 					}
 				case "thinking":
 					if block.Thinking != "" {
-						r.items <- core.StreamItem{
-							Kind: "delta",
+						if !r.send(core.StreamItem{
+							Kind:  "delta",
 							Delta: &core.Delta{Kind: "thinking", Text: block.Thinking},
+						}) {
+							return
 						}
 					}
 				case "tool_use":
@@ -459,12 +549,14 @@ func (r *reader) pump() {
 					// call surfaces as a visible annotation so the
 					// delegation stays in the transcript.
 					input := strings.TrimSpace(string(block.Input))
-					r.items <- core.StreamItem{
+					if !r.send(core.StreamItem{
 						Kind: "delta",
 						Delta: &core.Delta{
 							Kind: "thinking",
 							Text: fmt.Sprintf("[the Claude CLI is calling its tool %s(%s)]", block.Name, input),
 						},
+					}) {
+						return
 					}
 				}
 			}
@@ -478,19 +570,36 @@ func (r *reader) pump() {
 					usage.CacheReadTokens = &read
 				}
 			}
-			r.items <- core.StreamItem{Kind: "usage", Usage: usage}
+			if !r.send(core.StreamItem{Kind: "usage", Usage: usage}) {
+				return
+			}
 			reason := core.FinishStop
 			switch {
 			case strings.Contains(event.Subtype, "max_turns"):
+				// A turn cap is a truncation, not a refusal — but an
+				// is_error still means the run did no work, so the
+				// failure rides beside the finish.
 				reason = core.FinishLength
+				if event.IsError {
+					if !r.send(core.StreamItem{
+						Kind:  "error",
+						Error: &core.StreamError{Message: event.Result},
+					}) {
+						return
+					}
+				}
 			case event.IsError || strings.HasPrefix(event.Subtype, "error"):
 				reason = core.FinishRefusal
-				r.items <- core.StreamItem{
+				if !r.send(core.StreamItem{
 					Kind:  "error",
 					Error: &core.StreamError{Message: event.Result},
+				}) {
+					return
 				}
 			}
-			r.items <- core.StreamItem{Kind: "finish", FinishReason: reason}
+			if !r.send(core.StreamItem{Kind: "finish", FinishReason: reason}) {
+				return
+			}
 			r.tr.markSent(r.session, r.request)
 			r.exitQuietly()
 			return

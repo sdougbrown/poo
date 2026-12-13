@@ -50,17 +50,40 @@ type Spec struct {
 // Process is one running CLI.
 //
 // The methods are safe for concurrent use: a writer feeds stdin while a
-// reader consumes stdout, and a third goroutine waits for the exit.
+// reader consumes stdout, and any number of goroutines wait for the
+// exit. A consumer must either read Lines to its close or cancel the
+// context — a stdout nobody reads parks the reader on a full pipe, and
+// the waiter behind it never runs.
 type Process struct {
 	cmd     *exec.Cmd
 	stdin   io.WriteCloser
 	stdinMu sync.Mutex
 	lines   chan Line
-	stderr  *bytes.Buffer
+	stderr  *lockedBuffer
 
-	waitOnce sync.Once
-	wait     chan error
-	cancel   context.CancelFunc
+	done   chan struct{}
+	errMu  sync.Mutex
+	err    error
+	cancel context.CancelFunc
+}
+
+// lockedBuffer is a buffer one goroutine writes (the exec package's
+// stderr copy) and many read.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // Start runs the spec's command and begins reading its stdout.
@@ -80,7 +103,7 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 		cmd.Env = os.Environ()
 	}
 	cmd.Dir = spec.Dir
-	stderr := &bytes.Buffer{}
+	stderr := &lockedBuffer{}
 	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -103,7 +126,7 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 		stdin:  stdin,
 		lines:  make(chan Line, 64),
 		stderr: stderr,
-		wait:   make(chan error, 1),
+		done:   make(chan struct{}),
 		cancel: cancel,
 	}
 
@@ -129,11 +152,14 @@ func Start(ctx context.Context, spec Spec) (*Process, error) {
 		}
 	}()
 
-	// Waiter: the exit status, delivered once.
+	// Waiter: the exit status, stored once and read by every Wait.
 	go func() {
 		<-scannerDone
 		err := cmd.Wait()
-		p.waitOnce.Do(func() { p.wait <- err })
+		p.errMu.Lock()
+		p.err = err
+		p.errMu.Unlock()
+		close(p.done)
 	}()
 	return p, nil
 }
@@ -172,10 +198,13 @@ func (p *Process) Stderr() string {
 	return p.stderr.String()
 }
 
-// Wait blocks until the process exits and returns its error. A process
-// the caller cancelled reports the cancellation.
+// Wait blocks until the process exits and returns its error, the same
+// one to every caller. A process the caller cancelled reports the kill.
 func (p *Process) Wait() error {
-	return <-p.wait
+	<-p.done
+	p.errMu.Lock()
+	defer p.errMu.Unlock()
+	return p.err
 }
 
 // Cancel kills the process. Wait reports the kill afterwards.
