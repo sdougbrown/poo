@@ -22,6 +22,17 @@ func TestTheProtocolLevelNamesMatchTheCore(t *testing.T) {
 	}
 }
 
+// TestTheProtocolOffWordsMatchTheCore pins the off words to the same
+// rule: the client's cycle reads the protocol's copy, and the wire's
+// off paths read the core's, so a spelling added to one copy only
+// leaves the other side treating it as a level of thinking.
+func TestTheProtocolOffWordsMatchTheCore(t *testing.T) {
+	if !slices.Equal(ReasoningOffWords, protocol.ReasoningOffWords) {
+		t.Errorf("the core's off words are %v, the protocol's are %v",
+			ReasoningOffWords, protocol.ReasoningOffWords)
+	}
+}
+
 // TestTheSettingsSchemaTakesTheCoreLevels pins the settings schema's
 // reasoning pattern to the core's list: every level the core knows the
 // schema accepts, and every name the schema accepts is a level the
