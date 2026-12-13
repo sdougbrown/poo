@@ -692,6 +692,22 @@ type AttachmentMeta struct {
 	Hash string `json:"hash"`
 }
 
+// EventAttachmentsParams are the params of session/event_attachments.
+type EventAttachmentsParams struct {
+	SessionID string `json:"session_id"`
+	Seq       int64  `json:"seq"`
+	InputID   string `json:"input_id"`
+	// Offset is the zero-based index of the first attachment in the page.
+	Offset int `json:"offset,omitempty"`
+}
+
+// EventAttachmentsResult holds an ordered page of metadata, never file bytes.
+type EventAttachmentsResult struct {
+	Attachments []AttachmentMeta `json:"attachments"`
+	// NextOffset is absent on the last page.
+	NextOffset int `json:"next_offset,omitempty"`
+}
+
 // ToolInputParams are the params of session/tool_input.
 type ToolInputParams struct {
 	SessionID string `json:"session_id"`

@@ -230,7 +230,7 @@ func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64
 	}
 	lines := make([][]byte, 0, len(events)+1)
 	for _, evt := range events {
-		line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+		line, err := encodeEventLine(evt, srv.bounds.QueueBytes)
 		if err != nil {
 			return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 				"the replay could not be encoded: %v", err)
@@ -473,12 +473,8 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	if o.deliver != nil {
 		return o.deliver(entry, evt)
 	}
-	// The notification carries the event as the log holds it: the session
-	// it belongs to, and the sequence number the wire assigned. The client
-	// and the log therefore read the same number, so paging never misses
-	// an event. The set it announces to was captured under the session's
-	// lock, so a connection that attaches concurrently reads the event
-	// from its replay or from this fan-out, never both.
+	// The notification keeps the logged session ID and sequence number,
+	// even when the wire replaces an oversized attachments list with its count.
 	evt.SessionID = entry.id
 	targets, evt := entry.record(evt)
 	return announceEvent(o.srv, targets, entry, evt)
@@ -494,16 +490,23 @@ func announceEvent(srv *server, targets []*attachment, entry *session, evt proto
 		return nil
 	}
 	line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+	hasMetadata := err == nil && len(eventAttachmentMetadata(evt)) != 0
+	compact := sync.OnceValues(func() ([]byte, error) {
+		return encodeNotificationLine(protocol.MethodEvent, compactInputEvent(evt))
+	})
 	for _, att := range targets {
 		s := att.srv
+		sendLine, sendErr := line, err
+		if hasMetadata && len(line) > s.bounds.QueueBytes {
+			sendLine, sendErr = compact()
+		}
 		s.mu.Lock()
 		if s.detaching || s.attachments[entry.id] != att {
 			s.mu.Unlock()
 			continue
 		}
-		sendErr := err
 		if sendErr == nil {
-			sendErr = s.out.push(line)
+			sendErr = s.out.push(sendLine)
 		}
 		s.mu.Unlock()
 		if sendErr != nil {
@@ -545,7 +548,11 @@ func (o *observer) attach(entry *session) {
 // The event is a notification: it carries the session, the sequence
 // number, the type and whatever the event holds.
 func (s *server) notifyEvent(entry *session, evt protocol.Event) error {
-	if err := s.sendNotification(protocol.MethodEvent, evt); err != nil {
+	line, err := encodeEventLine(evt, s.bounds.QueueBytes)
+	if err != nil {
+		return err
+	}
+	if err := s.sendLine(line); err != nil {
 		return err
 	}
 	if s.viewEnabled() {
