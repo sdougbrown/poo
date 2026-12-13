@@ -4,7 +4,9 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -34,16 +36,19 @@ type welcome struct {
 
 // welcomeOf reads the welcome's facts from what the session holds: the
 // handshake's build, and the profile open() resolved — the client's own
-// option, or the handshake's default when it named none.
+// option, or the handshake's default when it named none. The strings go
+// through the one filter untrusted text draws with, and lose any line
+// breaks a name carried: the welcome draws fixed rows, and its height is
+// part of the frame's arithmetic.
 func welcomeOf(sess *session) welcome {
-	name := sess.init.Build.Name
+	name := sanitize.Line(sess.init.Build.Name)
 	if name == "" {
 		name = "poo"
 	}
-	if version := sess.init.Build.Version; version != "" {
+	if version := sanitize.Line(sess.init.Build.Version); version != "" {
 		name += " v" + version
 	}
-	return welcome{build: name, profile: sess.openedProfile}
+	return welcome{build: name, profile: sanitize.Line(sess.openedProfile)}
 }
 
 // setTheme restyles the welcome from the theme's tokens.
@@ -53,13 +58,13 @@ func (w *welcome) setTheme(theme protocol.Theme) {
 }
 
 // lines renders the welcome: the brand beside the build, the facts under
-// it, and one line of keys. The facts row always draws, so the welcome's
-// height does not move with what the session knows; a fact the session
-// does not know is left out of it.
+// it, and one line of keys. The rows are cut to the width, so a long build
+// or profile name cannot push the frame past the terminal's columns.
 func (w welcome) lines(width int) []string {
 	if width <= 0 {
 		return nil
 	}
+	cut := func(s string) string { return ansi.Truncate(s, width, "…") }
 	brand := w.mark.Render("◆ poo")
 	if w.build != "" {
 		brand += "  " + w.ink.Render(w.build)
@@ -69,9 +74,9 @@ func (w welcome) lines(width int) []string {
 		facts = append(facts, "profile "+w.profile)
 	}
 	return []string{
-		brand,
-		w.ink.Render(strings.Join(facts, " · ")),
+		cut(brand),
+		cut(w.ink.Render(strings.Join(facts, " · "))),
 		"",
-		w.ink.Render("Type a prompt and press enter; / for commands."),
+		cut(w.ink.Render("Type a prompt and press enter; / for commands.")),
 	}
 }

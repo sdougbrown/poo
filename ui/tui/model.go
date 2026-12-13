@@ -1099,18 +1099,18 @@ func (m *model) firstTurn() bool {
 	return len(m.transcript.blocks) == 0
 }
 
-// fitDraftRoom bounds the draft to the room the frame gives it. A first
-// prompt may take every body row but the draftRoom the transcript keeps,
-// so a long initial prompt stays on screen; the overlays, the jobs panel
-// and the spinner all need the rest of the body to draw in, so the grown
-// room applies only while the frame holds the editor alone. The draft's
-// own height stays out of the arithmetic, so a draft that grows never
-// shrinks the room it grows into.
+// fitDraftRoom bounds the draft to the room the frame gives it. The room
+// is everything the frame takes but the draft itself, less the one row
+// the transcript keeps beside it. A first prompt may take that room, so a
+// long initial prompt stays on screen; the overlays, the jobs panel and
+// the spinner need the rest of the body to draw in, so the grown room
+// applies only while the frame holds the editor alone. The draft's own
+// height stays out of the arithmetic, so a draft that grows never shrinks
+// the room it grows into.
 func (m *model) fitDraftRoom() {
 	grown := m.firstTurn() && m.base() == scopeEditor && m.focus() == scopeEditor &&
 		!client.RunActive(m.state)
-	room := m.height - (m.frameRows() - m.editorHeight()) - m.footerRows() - draftRoom
-	m.editor.setRoom(room, grown)
+	m.editor.setRoom(m.height-(m.frameRows()-m.editorHeight())-m.footerRows()-draftRoom, grown)
 }
 
 // editorHeight is the rows the editor draws in.

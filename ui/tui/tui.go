@@ -208,7 +208,6 @@ func open(ctx context.Context, opts Options) (*session, error) {
 	if profile == "" {
 		profile = info.DefaultProfile
 	}
-	sess.openedProfile = profile
 	sess.resumed = opts.ResumeID != ""
 	if opts.ResumeID != "" {
 		// The session is on disk, and the server resolves the store the way
@@ -216,6 +215,10 @@ func open(ctx context.Context, opts Options) (*session, error) {
 		// where it works.
 		err = conn.Call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: opts.ResumeID}, &sess.info)
 	} else {
+		// The welcome reads the profile the session was opened under, and
+		// only a create names one: session/load takes no profile, and the
+		// session a restore builds runs the one its records hold.
+		sess.openedProfile = profile
 		err = conn.Call(protocol.MethodSessionCreate, protocol.CreateParams{
 			WorkingDir: opts.WorkingDir,
 			Profile:    profile,
