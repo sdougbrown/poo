@@ -11,6 +11,8 @@ import (
 
 // Authenticator checks a scheme and its JSON credentials. The handler passes
 // a bearer token as a JSON string with scheme "token".
+// Authorization accepts one Bearer credential. The token cannot contain
+// commas or whitespace.
 //
 // Honor cancellation and expect concurrent calls. Admit only clients trusted
 // to use the whole wire API.

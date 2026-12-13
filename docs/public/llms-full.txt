@@ -5526,8 +5526,8 @@ A [custom binary](/extending/custom-binary#serving-websocket-clients) can also s
 ## WebSocket authentication
 
 Use `wss://` outside a trusted local connection. Native clients can send
-`Authorization: Bearer <token>` on the HTTP upgrade request. Rejected credentials return HTTP 401
-with a JSON-RPC error whose `data.code` is `unauthenticated`.
+`Authorization: Bearer <token>` on the HTTP upgrade request. The token cannot contain spaces or commas.
+Rejected credentials return HTTP 401 with a JSON-RPC error whose `data.code` is `unauthenticated`.
 
 If the endpoint permits in-band authentication, a browser can open the socket without that header.
 Its first text message must be a `poo/authenticate` request with an ID:
