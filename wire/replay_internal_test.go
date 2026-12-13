@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -59,6 +60,107 @@ func TestReplayFitsTheJoiningConnectionOrResetsWithoutAPrefix(t *testing.T) {
 	}
 }
 
+func TestAttachResetRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after int64
+		cause protocol.AttachResetCause
+	}{
+		{"legacy", 0, ""},
+		{"expired", 0, protocol.AttachCursorExpired},
+		{"overflow", 1, protocol.AttachReplayOverflow},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := newServer(Options{Hub: NewHub(), Bounds: Bounds{ReplayMessages: 2}})
+			entry := openingForTest(t, owner)
+			records := []core.Record{&core.MessageRecord{RecordMeta: core.RecordMeta{Seq: 20}, Role: core.RoleUser}}
+			entry.info.Records = func() []core.Record { return records }
+			owner.register(entry)
+			for range 3 {
+				entry.record(protocol.Event{Type: "test"})
+			}
+			joiner := newServer(Options{Hub: owner.hub, Bounds: Bounds{QueueMessages: 2}})
+			joiner.liveState = tc.cause != ""
+			req := protocol.Request{ID: json.RawMessage(`1`), Method: protocol.MethodSessionAttach}
+			req.Params, _ = json.Marshal(protocol.AttachParams{SessionID: entry.id, AfterSeq: tc.after})
+			_, rerr := joiner.dispatch(req)
+			if rerr == nil {
+				t.Fatal("expected attach refusal")
+			}
+			joiner.respondError(req.ID, rerr)
+			line, _ := joiner.out.pop()
+			var response protocol.Response
+			if err := json.Unmarshal(line, &response); err != nil || response.Error == nil || response.Error.Data == nil ||
+				response.Error.Code != protocol.CodeServerError || response.Error.Data.Code != protocol.DataAttachReset {
+				t.Fatalf("first response = %s, want attach_reset with no replay prefix", line)
+			}
+			recovery := response.Error.Data.Recovery
+			if tc.cause == "" {
+				if recovery != nil || strings.Contains(string(line), `"recovery"`) {
+					t.Fatalf("legacy reset gained recovery data: %s", line)
+				}
+				return
+			}
+			if recovery == nil || recovery.Opening == 0 || recovery.HistoryBeforeSeq != 21 ||
+				recovery.AfterSeq != 3 || recovery.RetainedAfterSeq != 1 || recovery.Cause != tc.cause {
+				t.Fatalf("wrong recovery boundary: %s", line)
+			}
+			if tc.cause == protocol.AttachCursorExpired {
+				_, err := joiner.agentInspect(req.Params)
+				if err == nil || err.Data == nil || err.Data.Recovery == nil || *err.Data.Recovery != *recovery {
+					t.Fatalf("inspect refusal = %v, want the same recovery boundary as attach", err)
+				}
+			}
+			if _, err := joiner.sessionDetach(json.RawMessage(`{"session_id":"s1"}`)); err == nil || err.Data.Code != protocol.DataNotAttached {
+				t.Fatalf("detach after refusal = %v, want not_attached", err)
+			}
+			records = append(records, &core.MessageRecord{RecordMeta: core.RecordMeta{Seq: 21}, Role: core.RoleAssistant})
+			params, _ := json.Marshal(protocol.HistoryParams{SessionID: entry.id, BeforeSeq: recovery.HistoryBeforeSeq, Limit: 10})
+			history, err := joiner.sessionHistory(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := history.(protocol.HistoryResult).Items
+			if len(items) != 1 || items[0].Seq != 20 {
+				t.Fatalf("history below recovery boundary = %+v, want only record 20", items)
+			}
+			state, err := joiner.sessionLiveState(protocol.Request{ID: req.ID, Params: json.RawMessage(`{"session_id":"s1"}`)})
+			if err != nil || state.(protocol.LiveStateResult).Opening != recovery.Opening {
+				t.Fatalf("live state opening = %v (%v), want %d", state, err, recovery.Opening)
+			}
+			entry.record(protocol.Event{Type: "test"})
+			req.Params, _ = json.Marshal(protocol.AttachParams{SessionID: entry.id, AfterSeq: recovery.AfterSeq})
+			if _, err := joiner.dispatch(req); err != nil {
+				t.Fatalf("attach from recovery cursor: %v", err)
+			}
+			line, _ = joiner.out.pop()
+			var replayed struct {
+				Method string
+				Params protocol.Event
+			}
+			if err := json.Unmarshal(line, &replayed); err != nil || replayed.Method != protocol.MethodEvent || replayed.Params.Seq != 4 {
+				t.Fatalf("retry replay = %s, want event 4", line)
+			}
+			line, _ = joiner.out.pop()
+			var attached struct{ Result *protocol.AttachResult }
+			if err := json.Unmarshal(line, &attached); err != nil || attached.Result == nil ||
+				attached.Result.Opening != recovery.Opening || attached.Result.Replayed != 1 {
+				t.Fatalf("retry response = %s, want same opening and one replay", line)
+			}
+			for range 2 {
+				entry.record(protocol.Event{Type: "test"})
+			}
+			stale := newServer(Options{Hub: owner.hub})
+			stale.liveState = true
+			_, err = stale.dispatch(req)
+			if err == nil || err.Data == nil || err.Data.Recovery == nil ||
+				err.Data.Recovery.Cause != protocol.AttachCursorExpired || err.Data.Recovery.AfterSeq != 6 {
+				t.Fatalf("stale retry = %+v, want a fresh reset at sequence 6", err)
+			}
+		})
+	}
+}
+
 // A replay buffer's byte budget evicts on its own: the retained tail
 // fits the byte budget, the floor advances past the dropped events, and
 // the drop accounting does not leak bytes it dropped.
@@ -81,10 +183,6 @@ func TestReplayBufferByteBudgetEvicts(t *testing.T) {
 	}
 	floor := b.floor
 	b.mu.Unlock()
-	if _, next, _, reset := b.inspect(floor-1, 1); !reset || next != floor {
-		t.Fatalf("inspect below the floor: reset=%t, cursor=%d, want reset at %d", reset, next, floor)
-	}
-
 	if bytes > b.maxBytes {
 		t.Errorf("the buffer holds %d bytes, want it to fit the %d-byte budget", bytes, b.maxBytes)
 	}

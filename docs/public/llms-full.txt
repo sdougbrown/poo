@@ -396,7 +396,9 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Layout
 
-From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+From the top: the header, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+
+A session whose conversation has not begun draws poo's own welcome where the header goes. The welcome names the build the server announced and the profile the session runs under, with one line of keys. A host that renders the [`header` slot](/capabilities/ui-plugins#slots) owns the position and replaces it, and the welcome turns off once the first turn fills the transcript.
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
@@ -430,6 +432,8 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `PgUp` / `PgDn`, `↑` / `↓` | Move through a multiline draft. Past the draft's first or last row, or while the jobs panel is open, scroll the transcript. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
+
+A fresh session's draft grows into the transcript's rows, every one but the footer's, so a long first prompt stays on screen beside the welcome. Once the conversation has begun, the draft holds to six rows.
 
 `Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
 
@@ -3820,6 +3824,8 @@ The host sends declarations through `theme.tool_displays` in the view protocol. 
 
 A slot is a named region of the chrome. The built-in slots are `footer.left` and `footer.right`. The [TUI](/getting-started/tui#layout) draws the last line of `footer.left` beside the first line of `footer.right`. A line before the last in `footer.left` takes the row above, and the built-in chrome puts the folder and branch there. A plugin that renders a slot replaces the built-in chrome for it. This holds when the plugin faulted too: the slot renders empty, so the break is visible instead of hidden by a fallback.
 
+A client also draws its own welcome in the `header` position while the conversation has not begun. A plugin that renders `header` replaces it: the slot is yours to fill. The client's welcome yields to whatever you render there, or leaves the position empty when your render returns none. The built-in chrome itself renders no `header`.
+
 ## What a plugin reads
 
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
@@ -5565,8 +5571,27 @@ below the buffer's floor.
 A replay and its response must fit together in the receiving connection's
 output queue. Otherwise `session/attach` or `session/load` returns
 `attach_reset` without sending a partial replay or adding an attachment.
-To rebuild the view, page `session/history` for the records and pull
-`session/live_state` for the present.
+Clients that negotiated `live_state` receive `error.data.recovery` on either
+refusal. Other clients receive the original `attach_reset` without recovery data.
+
+| Field | Use |
+| --- | --- |
+| `opening` | Match this opening against the live state and attach results. |
+| `history_before_seq` | Start paging `session/history` with this exclusive `before_seq`. |
+| `after_seq` | Pass this wire event cursor to `session/attach` after rebuilding. |
+| `retained_after_seq` | Cursors below this value had expired when replay was refused. |
+| `cause` | `cursor_expired` means the cursor fell behind retention. `replay_overflow` means the replay and response did not fit together. |
+
+Page history below the cutoff, then pull `session/live_state`. Retry attach
+from `after_seq`. Buffer the replay until the attach result confirms the
+opening. If the opening changes or the retry returns another reset, discard
+the incomplete rebuild and start again.
+
+The history and replay cutoffs use separate sequence numbers. The history
+cutoff bounds records; the replay cursor starts after the wire tail observed
+at refusal. These are not an atomic checkpoint. Reconcile any overlapping
+state by its logical identity. A cursor may expire or its replay may outgrow
+the output queue before the client retries.
 
 A permission ask reaches every attachment that negotiated
 `permission_answers`, and the first answer wins. The connection whose

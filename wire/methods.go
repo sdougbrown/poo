@@ -584,7 +584,7 @@ func (s *server) sessionAttach(req protocol.Request) (any, *protocol.Error) {
 // then offer pending asks and live-state hints.
 func (s *server) joinSession(req protocol.Request, entry *session, after int64) (any, *protocol.Error) {
 	if rerr := entry.attachAndReplay(s, req, after); rerr != nil {
-		return nil, rerr
+		return nil, s.completeReplayError(entry, rerr)
 	}
 	s.bootHubSession(entry)
 	return responseQueued{}, nil
@@ -650,10 +650,7 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 	if params.Limit > core.MaxHistoryLimit {
 		params.Limit = core.MaxHistoryLimit
 	}
-	var records []core.Record
-	if entry.info != nil && entry.info.Records != nil {
-		records = entry.info.Records()
-	}
+	records := entry.records()
 	// The ask id is how a client reconciles a re-ask with the ask it already
 	// saw, so it is part of the live-state contract rather than the history
 	// every client reads. Size each item as this client receives it so page
@@ -947,11 +944,11 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	if entry.buffer != nil {
 		// A hub session's log is the bounded buffer: a cursor below its
 		// floor is answered with the reset, never a silent gap.
-		var reset bool
-		events, next, more, reset = entry.buffer.inspect(params.AfterSeq, budget)
-		if reset {
-			return nil, resetError(entry.id, next)
+		replay, window, expired := entry.buffer.after(params.AfterSeq)
+		if expired {
+			return nil, s.completeReplayError(entry, entry.resetError(window, protocol.AttachCursorExpired))
 		}
+		events, next, more = pageEventsAfter(replay, window.tail, budget)
 	} else {
 		events, next, more = entry.eventsAfter(params.AfterSeq, budget)
 	}

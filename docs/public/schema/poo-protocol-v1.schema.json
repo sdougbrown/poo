@@ -73,6 +73,34 @@
       ],
       "type": "object"
     },
+    "AttachRecovery": {
+      "additionalProperties": false,
+      "properties": {
+        "after_seq": {
+          "type": "integer"
+        },
+        "cause": {
+          "type": "string"
+        },
+        "history_before_seq": {
+          "type": "integer"
+        },
+        "opening": {
+          "type": "integer"
+        },
+        "retained_after_seq": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "after_seq",
+        "cause",
+        "history_before_seq",
+        "opening",
+        "retained_after_seq"
+      ],
+      "type": "object"
+    },
     "AttachResult": {
       "additionalProperties": false,
       "properties": {
@@ -694,6 +722,13 @@
         },
         "detail": {
           "type": "string"
+        },
+        "recovery": {
+          "$ref": "#/$defs/AttachRecovery",
+          "type": [
+            "object",
+            "null"
+          ]
         }
       },
       "required": [

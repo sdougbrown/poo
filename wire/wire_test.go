@@ -1789,7 +1789,7 @@ func TestUncodableResultAnswersAnError(t *testing.T) {
 		t.Fatal("the server answered the settings it could not encode with a result")
 	}
 	if rerr.Code != protocol.CodeInternalError || rerr.Data == nil || rerr.Data.Code != protocol.DataInternalError {
-		t.Errorf("the failure is %d/%s, want %d/%s", rerr.Code, rerr.Data, protocol.CodeInternalError, protocol.DataInternalError)
+		t.Errorf("the failure is %d/%+v, want %d/%s", rerr.Code, rerr.Data, protocol.CodeInternalError, protocol.DataInternalError)
 	}
 }
 

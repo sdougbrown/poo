@@ -224,9 +224,9 @@ func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64
 	if load {
 		after = s.buffer.oldest()
 	}
-	events, cursor, reset := s.buffer.after(after)
-	if reset {
-		return resetError(s.id, cursor)
+	events, window, expired := s.buffer.after(after)
+	if expired {
+		return s.resetError(window, protocol.AttachCursorExpired)
 	}
 	lines := make([][]byte, 0, len(events)+1)
 	for _, evt := range events {
@@ -251,8 +251,7 @@ func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64
 		return protocol.Errorf(protocol.CodeServerError, protocol.DataSessionClosed, "the connection has ended")
 	}
 	if err := srv.out.push(lines...); err == errOutputOverflow {
-		return protocol.Errorf(protocol.CodeServerError, protocol.DataAttachReset,
-			"the replay through sequence %d does not fit; page session/history and pull session/live_state", cursor)
+		return s.resetError(window, protocol.AttachReplayOverflow)
 	} else if err != nil {
 		return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the replay could not be sent: %v", err)
 	}
@@ -261,6 +260,13 @@ func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64
 	srv.attachLocked(s)
 	if srv.view {
 		srv.host.SessionOpened(s.id, s.sess, info)
+	}
+	return nil
+}
+
+func (s *session) records() []core.Record {
+	if s.info != nil && s.info.Records != nil {
+		return s.info.Records()
 	}
 	return nil
 }
