@@ -782,11 +782,11 @@ func (s *fakeServer) request(method string, params any) json.RawMessage {
 	payload, _ := json.Marshal(params)
 	s.write(map[string]any{
 		"jsonrpc": "2.0",
-		"id":      "a1",
+		"id":      "srv-1",
 		"method":  method,
 		"params":  json.RawMessage(payload),
 	})
-	return json.RawMessage(`"a1"`)
+	return json.RawMessage(`"srv-1"`)
 }
 
 // event writes one event notification.

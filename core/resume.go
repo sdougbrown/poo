@@ -199,7 +199,7 @@ type PendingRunInfo struct {
 type AwaitingInfo struct {
 	// Kind is what the run waits on. The only kind is AskKindPermission.
 	Kind string `json:"kind"`
-	// AskID names the ask a client answers by.
+	// AskID names the logical ask within the session.
 	AskID string `json:"ask_id,omitempty"`
 	// Deadline is the wall-clock time the wait ends, and the zero time
 	// when it has none.

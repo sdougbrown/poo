@@ -263,7 +263,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.event(msg.event)
 		return m, m.waitCmd()
 	case askMsg:
-		m.asks = append(m.asks, msg.ask)
+		if resolved := msg.ask.Resolved; resolved != nil {
+			m.dropAsk(resolved.SessionID, resolved.AskID, resolved.Decision)
+			m.refreshViewport()
+		} else {
+			m.asks = append(m.asks, msg.ask)
+		}
 		return m, m.waitCmd()
 	case liveWakeMsg:
 		// With a host, the state the frame draws arrives through the
@@ -1022,7 +1027,7 @@ func (m *model) event(evt protocol.Event) {
 		// taking a y that would echo into the void.
 		id, _ := evt.Payload["ask_id"].(string)
 		decision, _ := evt.Payload["decision"].(string)
-		m.dropAsk(id, decision)
+		m.dropAsk(evt.SessionID, id, decision)
 		m.refreshViewport()
 	}
 }

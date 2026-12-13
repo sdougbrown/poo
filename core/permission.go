@@ -23,7 +23,7 @@ const (
 // internal counterpart, which carries the policy-only context this view leaves
 // out.
 type PermissionAsk struct {
-	// AskID names the ask. A client answers by it.
+	// AskID names the logical ask within the session.
 	AskID string
 	// Tool is the name of the tool the model called.
 	Tool string

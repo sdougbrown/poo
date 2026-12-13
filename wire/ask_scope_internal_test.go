@@ -11,14 +11,19 @@ import (
 )
 
 func TestPrivatePermissionAsksFromTwoSessions(t *testing.T) {
-	testPermissionAsksFromTwoSessions(t, false)
+	testPermissionAsksFromTwoSessions(t, false, false)
 }
 
 func TestHubPermissionAsksFromTwoSessions(t *testing.T) {
-	testPermissionAsksFromTwoSessions(t, true)
+	testPermissionAsksFromTwoSessions(t, true, false)
 }
 
-func testPermissionAsksFromTwoSessions(t *testing.T, shared bool) {
+func TestLogicalAskIDCannotAnswerPermissionAsks(t *testing.T) {
+	t.Run("private", func(t *testing.T) { testPermissionAsksFromTwoSessions(t, false, true) })
+	t.Run("hub", func(t *testing.T) { testPermissionAsksFromTwoSessions(t, true, true) })
+}
+
+func testPermissionAsksFromTwoSessions(t *testing.T, shared, sendLogicalID bool) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -75,11 +80,14 @@ func testPermissionAsksFromTwoSessions(t *testing.T, shared bool) {
 			}
 		}
 
-		// Reply on the same connection using each request's actual JSON-RPC ID.
+		if sendLogicalID {
+			one.handleLine([]byte(`{"jsonrpc":"2.0","id":"a1","result":{"decision":"deny"}}`))
+			synctest.Wait()
+		}
 		for _, ask := range asks {
 			select {
 			case got := <-ask.done:
-				t.Fatalf("session %s finished before any answer: %+v", ask.sessionID, got)
+				t.Fatalf("session %s finished without a matching transport ID: %+v", ask.sessionID, got)
 			default:
 			}
 		}

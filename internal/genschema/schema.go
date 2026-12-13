@@ -93,7 +93,7 @@ func (g *generator) generate() error {
 				return fmt.Errorf("genschema: %s: %w", name, err)
 			}
 			entry["result"] = result
-			envelope, suffix = g.request(name, params), "Request"
+			envelope, suffix = g.request(name, params, shape.ServerAsk), "Request"
 		}
 		defName := pascal(name) + suffix
 		if err := addDefinition(named, defName, envelope); err != nil {
@@ -176,10 +176,15 @@ func (g *generator) resultSchema(shape protocol.MethodShape) (any, error) {
 // request returns the schema of one request on the wire: the
 // envelope's constants, the id, and the params the method table names.
 // A request's params may be omitted, so they are not required.
-func (g *generator) request(method string, params any) map[string]any {
+func (g *generator) request(method string, params any, serverInitiated bool) map[string]any {
+	id := map[string]any{}
+	if serverInitiated {
+		id["type"] = "string"
+		id["description"] = "Opaque transport ID unique on this connection. The client echoes it in the response. Logical identity is in params."
+	}
 	return object(map[string]any{
 		"jsonrpc": map[string]any{"const": "2.0"},
-		"id":      map[string]any{},
+		"id":      id,
 		"method":  map[string]any{"const": method},
 		"params":  params,
 	}, []string{"jsonrpc", "id", "method"})

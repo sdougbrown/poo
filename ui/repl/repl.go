@@ -1420,6 +1420,18 @@ func (m *machine) handleEvent(evt protocol.Event, input input) (int, bool) {
 // never split by it, and a settle among them ends the run the usual
 // way.
 func (m *machine) handleAsk(req client.Ask, input input) (int, bool) {
+	if resolved := req.Resolved; resolved != nil {
+		m.askMu.Lock()
+		matched := m.ask != nil && m.ask.Params.SessionID == resolved.SessionID && m.ask.Params.AskID == resolved.AskID
+		if matched {
+			m.ask = nil
+		}
+		m.askMu.Unlock()
+		if matched {
+			input.prompt(m.prompt())
+		}
+		return 0, false
+	}
 	for {
 		select {
 		case session := <-m.conn.LiveReady():

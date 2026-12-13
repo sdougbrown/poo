@@ -1327,11 +1327,7 @@ func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
 	}); rerr != nil {
 		t.Fatalf("run/prompt: %v", rerr)
 	}
-	ask := h1.ask()
-	var askID string
-	if err := json.Unmarshal(ask.ID, &askID); err != nil {
-		t.Fatalf("decoding ask id: %v", err)
-	}
+	ask, params := theAsk(t, h1)
 	h1.answer(ask, protocol.DecisionAllow)
 	h1.event(string(core.EventRunSettled))
 
@@ -1350,8 +1346,8 @@ func TestTheAskIDReachesTheHistoryOfNegotiatedClients(t *testing.T) {
 	for _, item := range hist1.Items {
 		if item.Type == core.HistoryPermission {
 			permCount++
-			if item.AskID != askID {
-				t.Errorf("negotiated permission history item ask_id = %q, want %q", item.AskID, askID)
+			if item.AskID != params.AskID {
+				t.Errorf("negotiated permission history item ask_id = %q, want %q", item.AskID, params.AskID)
 			}
 		}
 	}

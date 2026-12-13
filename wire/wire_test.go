@@ -354,14 +354,14 @@ func TestPermissionAskAllowed(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	ask := theAsk(t, h)
+	req, ask := theAsk(t, h)
 	if ask.Tool != "test" {
 		t.Errorf("the ask names the tool %q, want test", ask.Tool)
 	}
 	if ask.Class != string(core.ClassSideEffecting) {
 		t.Errorf("the ask names the class %q, want side_effecting", ask.Class)
 	}
-	h.answer(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, protocol.DecisionAllow)
+	h.answer(req, protocol.DecisionAllow)
 
 	settled := h.event("run.settled")
 	if settled.Reason != "end_turn" {
@@ -389,8 +389,8 @@ func TestPermissionAskDenied(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	ask := theAsk(t, h)
-	h.answer(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, protocol.DecisionDeny)
+	req, _ := theAsk(t, h)
+	h.answer(req, protocol.DecisionDeny)
 
 	settled := h.event("run.settled")
 	if settled.Reason != "end_turn" {
@@ -520,8 +520,8 @@ func TestPermissionAskDeniedWithAMessage(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	ask := theAsk(t, h)
-	h.answerWith(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, map[string]any{
+	req, _ := theAsk(t, h)
+	h.answerWith(req, map[string]any{
 		"decision": protocol.DecisionDeny,
 		"message":  "not while I am watching",
 	})
@@ -565,10 +565,10 @@ func TestPermissionAskAllowedWithAMessage(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	ask := theAsk(t, h)
+	req, _ := theAsk(t, h)
 	message := "mind the working tree" + strings.Repeat("🌱", 2500)
 	bounded := "mind the working tree" + strings.Repeat("🌱", 1979)
-	h.answerWith(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, map[string]any{
+	h.answerWith(req, map[string]any{
 		"decision": protocol.DecisionAllow,
 		"message":  message,
 	})
@@ -611,8 +611,8 @@ func TestPermissionAskWithoutAMessageKeepsTheRecords(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	ask := theAsk(t, h)
-	h.answer(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, protocol.DecisionDeny)
+	req, _ := theAsk(t, h)
+	h.answer(req, protocol.DecisionDeny)
 
 	h.event("run.settled")
 	answered := h.event("permission.answered")
@@ -641,9 +641,9 @@ func TestPermissionAskMessageIsBounded(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: sessionID, Text: "hi"}); rerr != nil {
 		t.Fatalf("the prompt was refused: %v", rerr)
 	}
-	ask := theAsk(t, h)
+	req, _ := theAsk(t, h)
 	message := strings.Repeat("x", 1999) + strings.Repeat("🎯", 500)
-	h.answerWith(&protocol.Request{ID: json.RawMessage(`"` + ask.AskID + `"`)}, map[string]any{
+	h.answerWith(req, map[string]any{
 		"decision": protocol.DecisionDeny,
 		"message":  message,
 	})
@@ -1380,7 +1380,7 @@ func permissionFactory(t *testing.T, transport func() core.ChatTransport) *testF
 }
 
 // theAsk reads the permission ask the server sent.
-func theAsk(t *testing.T, h *harness) protocol.AskParams {
+func theAsk(t *testing.T, h *harness) (*protocol.Request, protocol.AskParams) {
 	t.Helper()
 	req := h.ask()
 	if req.Method != protocol.MethodPermissionAsk {
@@ -1393,7 +1393,7 @@ func theAsk(t *testing.T, h *harness) protocol.AskParams {
 	if params.AskID == "" {
 		t.Fatal("the ask has no id")
 	}
-	return params
+	return req, params
 }
 
 // blockingTransport holds every request until the test releases it.
@@ -1616,7 +1616,7 @@ func TestADurableSessionSurvivesACrash(t *testing.T) {
 	if _, rerr := h.call(protocol.MethodRunPrompt, protocol.PromptParams{SessionID: id, Text: "call the tool"}); rerr != nil {
 		t.Fatalf("the prompt: %v", rerr)
 	}
-	ask := h.ask()
+	ask, params := theAsk(t, h)
 
 	// The process dies: the store is closed, and the run is
 	// unsettled in the records.
@@ -1670,10 +1670,14 @@ func TestADurableSessionSurvivesACrash(t *testing.T) {
 	if resume.RunID != loaded.PendingRun.RunID {
 		t.Errorf("the resumed run is %q, want %q", resume.RunID, loaded.PendingRun.RunID)
 	}
-	reAsk := h.ask()
-	if string(reAsk.ID) != string(ask.ID) {
-		t.Errorf("the re-ask is %s, want the ask the run was waiting on", reAsk.ID)
+	reAsk, reParams := theAsk(t, h)
+	if reParams.SessionID != params.SessionID || reParams.AskID != params.AskID {
+		t.Errorf("the re-ask is for (%s, %s), want (%s, %s)", reParams.SessionID, reParams.AskID, params.SessionID, params.AskID)
 	}
+	if string(reAsk.ID) == string(ask.ID) {
+		t.Errorf("the re-ask reused the original transport ID %s", reAsk.ID)
+	}
+	h.answer(ask, protocol.DecisionDeny)
 
 	// A resume while the run is active is refused.
 	_, rerr = h.call(protocol.MethodSessionResumeRun, protocol.ResumeRunParams{SessionID: id})

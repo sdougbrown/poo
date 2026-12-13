@@ -781,7 +781,7 @@ waiting, before any asker has answered.
 | Field | Type | Meaning |
 |---|---|---|
 | `run_id` | string | The run that is waiting. |
-| `ask_id` | string | The ask's identifier. A client answers by it. |
+| `ask_id` | string | The ask's logical identifier within the session, not the wire request's ID. |
 | `tool` | string | The name of the tool the model called. |
 | `summary` | string | What the call does, as the permission ask shows it. A bash call shows the command, never the model's `description`. **Absent** when the tool has no summary. |
 | `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |
