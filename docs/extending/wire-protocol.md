@@ -155,6 +155,7 @@ stalls the ask.
 |---|---|---|
 | `run/prompt` | Start a new run | Requires `session_id` and `text` (optional `attachments` and `delivered` metadata). See [image attachments](#image-attachments) for formats and limits. Returns `{"run_id": "..."}` immediately; watch progress via `event` notifications or `run/inspect`. A session accepts a new prompt as soon as the previous run's `run.settled` is emitted. By then the run's outcome is recorded and the session is idle. A store failure breaks the session instead, and the prompt is refused. `busy` means another run is still active. The run's `input.dropped` notifications follow its `run.settled`, before the next run's `run.started`. |
 | `run/message` | Send input to an active run | Requires `session_id` and `text`, with the same optional `attachments` as `run/prompt`. `mode` is `"steer"` (default), `"interrupt"`, or `"follow_up"`. Returns `{"input_id": "..."}`. An input that reaches the model is reported by `input.delivered`, which precedes the run's own `run.settled`. |
+| `session/event_attachments` | Page a retained input event's attachment metadata | Requires `session_id` and the event's `seq`. Start with `offset` omitted or zero. Pass the returned `next_offset` to fetch the next page. |
 | `run/inspect` | Poll events and optionally wait for settle | Accepts `after_seq` and optional `wait: {"until": "settled", "run_id": "...", "timeout_ms": ...}` (default 30s). Returns `events`, `next_seq`, `has_more`, `state`, and `settled` or `timed_out: true`. |
 | `run/cancel` | Cancel an active run | Requires `session_id` and `run_id`. Idempotent for already-settled runs; returns `run_not_found` for unknown IDs. |
 | `run/background` | Move a live tool call to a background job | Requires `session_id`, `run_id`, and `handle`. Returns `{"job": "..."}` or `call_not_backgroundable`. |
@@ -280,6 +281,8 @@ Event types cover the full lifecycle:
 - **Inputs**: `input.queued`, `input.delivered`, `input.dropped`, `input.held`
 - **Tools & permissions**: tool call/result events and permission ask/decision events
 - **Jobs & feeds**: `job.started`, `job.ended`, `feed.started`, `feed.ended`
+
+When an `input.queued` or `input.delivered` attachment list exceeds the wire budget, `attachment_count` replaces `attachments`. The event still carries its `input_id` and `seq`. Call `session/event_attachments` with that sequence to recover the ordered metadata, never the file bytes. The last page omits `next_offset`. Fetch pages while the event is retained. The server returns `event_not_found` if the event is missing or no longer retained.
 
 A `tool.call` event carries the call's `arguments` as the same capped text its `session/history` item holds, so a live client and a replay draw the call alike. A nested call's event names its parent call's handle in `parent`.
 

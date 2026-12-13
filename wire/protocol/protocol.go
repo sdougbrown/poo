@@ -58,6 +58,8 @@ const (
 	MethodSessionDetach = "session/detach"
 	// MethodSessionHistory pages a session's history.
 	MethodSessionHistory = "session/history"
+	// MethodSessionEventAttachments pages one retained event’s attachment metadata.
+	MethodSessionEventAttachments = "session/event_attachments"
 	// MethodSessionToolInput returns one recorded tool call's full arguments.
 	MethodSessionToolInput = "session/tool_input"
 	// MethodSessionLiveState returns a session's live state snapshot.
@@ -199,6 +201,8 @@ const (
 	DataRunNotFound = "run_not_found"
 	// DataToolCallNotFound means the run has no call with that handle.
 	DataToolCallNotFound = "tool_call_not_found"
+	// DataEventNotFound means the session does not retain the requested input event.
+	DataEventNotFound = "event_not_found"
 	// DataUnknownModel means the settings do not name that model.
 	DataUnknownModel = "unknown_model"
 	// DataUnknownProfile means the binary does not offer that profile.

@@ -90,8 +90,10 @@ type InputQueued struct {
 	// input.
 	Origin string `json:"origin,omitempty"`
 	// Attachments are the files the input carries, described by their
-	// media type, size and hash. Absent when the input has none.
+	// media type, size and hash. Absent if empty or replaced by AttachmentCount.
 	Attachments []AttachmentMeta `json:"attachments,omitempty"`
+	// AttachmentCount replaces an oversized list. Use the event sequence to page it.
+	AttachmentCount int `json:"attachment_count,omitempty"`
 }
 
 // InputDelivered is the payload of the input.delivered event.
@@ -107,8 +109,10 @@ type InputDelivered struct {
 	// input.
 	Origin string `json:"origin,omitempty"`
 	// Attachments are the files the input carried, described by their
-	// media type, size and hash. Absent when the input has none.
+	// media type, size and hash. Absent if empty or replaced by AttachmentCount.
 	Attachments []AttachmentMeta `json:"attachments,omitempty"`
+	// AttachmentCount replaces an oversized list. Use the event sequence to page it.
+	AttachmentCount int `json:"attachment_count,omitempty"`
 }
 
 // InputDropped is the payload of the input.dropped event.

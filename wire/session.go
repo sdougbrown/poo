@@ -230,7 +230,7 @@ func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64
 	}
 	lines := make([][]byte, 0, len(events)+1)
 	for _, evt := range events {
-		line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+		line, err := encodeEventLine(evt, srv.bounds.QueueBytes)
 		if err != nil {
 			return protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError,
 				"the replay could not be encoded: %v", err)
@@ -293,7 +293,12 @@ func snapshotEventsAfter(log []protocol.Event, after int64) (events []protocol.E
 // Size events outside the log lock. Even an oversized first event makes
 // progress; a cut page resumes at the last event the client received.
 func pageEventsAfter(events []protocol.Event, tail int64, budget int) ([]protocol.Event, int64, bool) {
-	out, cut := core.PageHeadWithinByteBudget(events, sizeOfEvent, budget)
+	out, cut := core.PageHeadWithinByteBudget(events, func(evt protocol.Event) int {
+		return sizeOfEvent(projectInputEvent(evt, budget))
+	}, budget)
+	for i, evt := range out {
+		out[i] = projectInputEvent(evt, budget)
+	}
 	if cut {
 		tail = out[len(out)-1].Seq
 	}
@@ -494,16 +499,23 @@ func announceEvent(srv *server, targets []*attachment, entry *session, evt proto
 		return nil
 	}
 	line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+	hasMetadata := err == nil && len(eventAttachmentMetadata(evt)) != 0
+	compact := sync.OnceValues(func() ([]byte, error) {
+		return encodeNotificationLine(protocol.MethodEvent, compactInputEvent(evt))
+	})
 	for _, att := range targets {
 		s := att.srv
+		sendLine, sendErr := line, err
+		if hasMetadata && len(line) > halfQueueBudget(s.bounds.QueueBytes) {
+			sendLine, sendErr = compact()
+		}
 		s.mu.Lock()
 		if s.detaching || s.attachments[entry.id] != att {
 			s.mu.Unlock()
 			continue
 		}
-		sendErr := err
 		if sendErr == nil {
-			sendErr = s.out.push(line)
+			sendErr = s.out.push(sendLine)
 		}
 		s.mu.Unlock()
 		if sendErr != nil {
@@ -545,7 +557,11 @@ func (o *observer) attach(entry *session) {
 // The event is a notification: it carries the session, the sequence
 // number, the type and whatever the event holds.
 func (s *server) notifyEvent(entry *session, evt protocol.Event) error {
-	if err := s.sendNotification(protocol.MethodEvent, evt); err != nil {
+	line, err := encodeEventLine(evt, s.bounds.QueueBytes)
+	if err != nil {
+		return err
+	}
+	if err := s.sendLine(line); err != nil {
 		return err
 	}
 	if s.viewEnabled() {
