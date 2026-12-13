@@ -190,6 +190,7 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		s.disposeStartupBatch(held, jobs)
 		s.finalize(run, storeErrorCandidate(err))
 		if submissionID != "" {
+			// A submission needs a recorded start before the wire reports acceptance.
 			return "", err
 		}
 		return runID, nil
