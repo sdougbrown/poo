@@ -17,6 +17,8 @@ package protocol
 
 // RunStarted is the payload of the run.started event.
 type RunStarted struct {
+	// SubmissionID identifies the client submission, if supplied.
+	SubmissionID string `json:"submission_id,omitempty"`
 	// RunID identifies the run that started.
 	RunID string `json:"run_id"`
 	// PromptHash is the hash of the prompt text.
@@ -79,6 +81,8 @@ type TurnInterrupted struct {
 // names the feed it came from and carries no run, because it wakes
 // one.
 type InputQueued struct {
+	// SubmissionID identifies the client submission, if supplied.
+	SubmissionID string `json:"submission_id,omitempty"`
 	// RunID identifies the run the input was queued for, for a prompt's
 	// input.
 	RunID string `json:"run_id,omitempty"`
@@ -98,6 +102,8 @@ type InputQueued struct {
 
 // InputDelivered is the payload of the input.delivered event.
 type InputDelivered struct {
+	// SubmissionID identifies the client submission, if supplied.
+	SubmissionID string `json:"submission_id,omitempty"`
 	// RunID identifies the run the input reached.
 	RunID string `json:"run_id"`
 	// InputID identifies the delivered input.

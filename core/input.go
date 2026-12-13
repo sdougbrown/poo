@@ -83,6 +83,11 @@ func (e *ErrUnsupportedAttachment) Error() string { return e.Message }
 // starts a run.
 type InputOption func(*inputRequest)
 
+// WithSubmissionID correlates this input with a client submission in live events.
+func WithSubmissionID(id string) InputOption {
+	return func(r *inputRequest) { r.submissionID = id }
+}
+
 // WithTargetRun restricts Send to the named run. If that run is no longer
 // active at admission, or the ID is empty, the input fails with ErrNotRunning.
 // A prompt starts a new run, so it cannot target an existing one.
@@ -120,7 +125,8 @@ func WithAttachments(attachments ...Attachment) InputOption {
 
 // inputRequest is one input on its way into the session.
 type inputRequest struct {
-	targetRunID *string
+	submissionID string
+	targetRunID  *string
 	// delivered is the delivery note, when the client sent one.
 	delivered *DeliveryNote
 	// attachments are the files the input carries beside its text.
@@ -216,6 +222,7 @@ type TurnInterruptedRecord struct {
 
 // queuedInput is one accepted input waiting for its delivery.
 type queuedInput struct {
+	submissionID string
 	// id is the input's identifier.
 	id string
 	// mode is how the input is delivered.

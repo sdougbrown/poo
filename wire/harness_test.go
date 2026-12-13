@@ -201,9 +201,10 @@ func newHarnessServed(t *testing.T, served wire.Factory, factory *testFactory, b
 				Version:    "test",
 				PooVersion: "test",
 			},
-			Bounds:             bounds,
-			View:               view,
-			ResolveAttachments: factory.resolveAttachments,
+			Bounds:               bounds,
+			View:                 view,
+			ResolveAttachments:   factory.resolveAttachments,
+			OnSubmissionAccepted: factory.onSubmissionAccepted,
 		})
 		_ = toClientWriter.Close()
 		h.mu.Lock()
@@ -628,9 +629,10 @@ type testFactory struct {
 	// dir is where the session logs live.
 	dir string
 	// transport builds the transport of a session.
-	transport          func() core.ChatTransport
-	inputs             []core.Modality
-	resolveAttachments wire.AttachmentResolver
+	transport            func() core.ChatTransport
+	inputs               []core.Modality
+	resolveAttachments   wire.AttachmentResolver
+	onSubmissionAccepted func(wire.SubmissionAcceptance)
 	// unmatched is the action for a side-effecting call no rule covers.
 	unmatched perm.Action
 	// onCreate fires an event while a session is created, when it is

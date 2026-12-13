@@ -913,13 +913,14 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 		s.mu.Unlock()
 		return "", ErrNotRunning
 	}
-	attachments, note, err := s.prepareInputLocked(opts)
+	req := newInputRequest(opts)
+	attachments, note, err := s.prepareInputLocked(req)
 	if err != nil {
 		s.mu.Unlock()
 		return "", err
 	}
 	id := NewULID()
-	input := queuedInput{id: id, mode: mode, text: text, attachments: attachments, note: note}
+	input := queuedInput{id: id, mode: mode, text: text, attachments: attachments, note: note, submissionID: req.submissionID}
 
 	// The acceptance's write is registered here, in the critical section
 	// that decides the input, so a close that sees the input takes its
@@ -976,12 +977,16 @@ func (s *Session) Send(text string, mode InputMode, opts ...InputOption) (string
 		s.finalize(run, storeErrorCandidate(err))
 		return "", err
 	}
-	s.events.emit(EventInputQueued, map[string]any{
+	payload := map[string]any{
 		"run_id":      run.id,
 		"input_id":    id,
 		"mode":        string(mode),
 		"attachments": attachmentMetas(attachments),
-	})
+	}
+	if req.submissionID != "" {
+		payload["submission_id"] = req.submissionID
+	}
+	s.events.emit(EventInputQueued, payload)
 
 	s.mu.Lock()
 	// The entry becomes drainable only now, after its acceptance
@@ -1123,17 +1128,17 @@ func (s *Session) removeQueuedInputLocked(input queuedInput) {
 	s.removeQueuedInputLockedBool(input)
 }
 
-// prepareInputLocked validates an input's delivery note and attachments.
-//
-// The note is checked against the session's message-id registry. An
-// attachment answers to the checks a feed's image does: the size cap, the
-// media types providers accept, and the session's model reading the
-// modality. The caller holds the session's lock.
-func (s *Session) prepareInputLocked(opts []InputOption) ([]Attachment, *DeliveryNote, error) {
-	req := &inputRequest{}
+func newInputRequest(opts []InputOption) inputRequest {
+	var req inputRequest
 	for _, o := range opts {
-		o(req)
+		o(&req)
 	}
+	return req
+}
+
+// prepareInputLocked validates an input's delivery note and attachments.
+// The caller holds the session's lock.
+func (s *Session) prepareInputLocked(req inputRequest) ([]Attachment, *DeliveryNote, error) {
 	if req.targetRunID != nil && (s.run == nil || s.run.id != *req.targetRunID) {
 		return nil, nil, ErrNotRunning
 	}

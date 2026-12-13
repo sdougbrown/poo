@@ -60,6 +60,8 @@ const (
 	MethodSessionHistory = "session/history"
 	// MethodSessionEventAttachments pages one retained event’s attachment metadata.
 	MethodSessionEventAttachments = "session/event_attachments"
+	// MethodSessionSubmission looks up a submission in the session window.
+	MethodSessionSubmission = "session/submission"
 	// MethodSessionToolInput returns one recorded tool call's full arguments.
 	MethodSessionToolInput = "session/tool_input"
 	// MethodSessionLiveState returns a session's live state snapshot.
@@ -190,6 +192,8 @@ const (
 	DataSessionIncompatible = "session_incompatible"
 	// DataBusy means the session already has a run.
 	DataBusy = "busy"
+	// DataSubmissionConflict means the ID is bound to different input.
+	DataSubmissionConflict = "submission_conflict"
 	// DataNoPendingRun means the session has no run to continue.
 	DataNoPendingRun = "no_pending_run"
 	// DataNotRunning means the session has no run that could take the

@@ -60,6 +60,8 @@ type session struct {
 	// a session the hub closes settles under the same bound a
 	// connection's close would.
 	settleWait time.Duration
+	// submissions reconciles input across the connections serving this opening.
+	submissions submissionWindow
 	// ask is the opening's ask fanout, nil without a hub.
 	ask *askFanout
 

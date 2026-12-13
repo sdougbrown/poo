@@ -46,6 +46,7 @@ var Methods = map[string]MethodShape{
 	MethodSessionFork:             {Params: ForkParams{}, Result: SessionInfo{}},
 	MethodSessionList:             {Params: ListParams{}, Result: ListResult{}},
 	MethodSessionEventAttachments: {Params: EventAttachmentsParams{}, Result: EventAttachmentsResult{}},
+	MethodSessionSubmission:       {Params: SubmissionParams{}, Result: SubmissionResult{}},
 	MethodSessionToolInput:        {Params: ToolInputParams{}, Result: ToolInputResult{}},
 	MethodSessionGet:              {Params: GetParams{}, Result: GetResult{}},
 	MethodSessionRename:           {Params: RenameParams{}},
