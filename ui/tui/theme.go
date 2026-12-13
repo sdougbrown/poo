@@ -14,6 +14,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/configdir"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -55,7 +56,7 @@ func loadTheme(paths ...string) (protocol.Theme, error) {
 				}
 				theme.ToolDisplays = map[string]protocol.ToolDisplay{"": {Marker: sanitize.Line(*marker)}}
 				continue
-			case "tool_header_bg", "tool_input_bg", "tool_output_bg", "tool_error_bg":
+			case toolview.HeaderBackground, toolview.InputBackground, toolview.OutputBackground, toolview.ErrorBackground:
 			default:
 				if _, ok := theme.Tokens[name]; !ok {
 					return protocol.Theme{}, fmt.Errorf("invalid theme %s: unknown token %q", path, name)

@@ -425,8 +425,8 @@ var toolSGR = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 
 func toolPanel(tokens map[string]protocol.ThemeToken, row toolview.Row, width int) string {
 	value, ok := tokenColor(tokens, row.Background)
-	if !ok && row.Background == "tool_error_bg" {
-		value, ok = tokenColor(tokens, "tool_output_bg")
+	if !ok && row.Background == toolview.ErrorBackground {
+		value, ok = tokenColor(tokens, toolview.OutputBackground)
 	}
 	if !ok {
 		return row.Text

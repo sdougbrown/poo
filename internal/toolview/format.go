@@ -35,6 +35,14 @@ func firstStyle(styles []Style) Style {
 	return Style{}
 }
 
+// Backgrounds name the theme tokens a row's background comes from.
+const (
+	HeaderBackground = "tool_header_bg"
+	InputBackground  = "tool_input_bg"
+	OutputBackground = "tool_output_bg"
+	ErrorBackground  = "tool_error_bg"
+)
+
 type inputField struct{ name, label, role, text string }
 
 func valueText(value any) string {
@@ -180,7 +188,7 @@ func (c *Call) Details(width int, marker string, styles ...Style) []Row {
 
 func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool, style Style) []Row {
 	head := ansi.Truncate(indent+c.Head(max(0, width-len(indent)), marker, style), max(0, width), "…")
-	rows = append(rows, Row{Text: head, Head: c, Logical: head, Background: "tool_header_bg"})
+	rows = append(rows, Row{Text: head, Head: c, Logical: head, Background: HeaderBackground})
 	if !expanded {
 		return rows
 	}
@@ -188,7 +196,7 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool,
 	if len(padding) >= width {
 		padding = ""
 	}
-	background := "tool_input_bg"
+	background := InputBackground
 	textRows := func(label, text, role, language string) {
 		if text == "" {
 			return
@@ -234,9 +242,9 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool,
 		}
 	}
 	textRows("", c.inputNotice(), "label", "")
-	background = "tool_output_bg"
+	background = OutputBackground
 	if c.failedOutcome() {
-		background = "tool_error_bg"
+		background = ErrorBackground
 	}
 	if name == "bash" {
 		for _, field := range bashResult(c.Text) {
