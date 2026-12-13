@@ -236,9 +236,26 @@ func TestEveryMethodHasAShape(t *testing.T) {
 	}
 }
 
-// TestTheSchemaIsWellFormed covers the generated schema itself: it is
-// valid JSON, and every local reference it carries resolves to a
-// definition the file holds.
+func TestGenerateRejectsDefinitionNameCollisions(t *testing.T) {
+	t.Run("two generated events", func(t *testing.T) {
+		protocol.EventPayloads["compaction_started"] = protocol.EventPayloads["compaction.started"]
+		t.Cleanup(func() { delete(protocol.EventPayloads, "compaction_started") })
+		if _, err := Generate(); err == nil || !strings.Contains(err.Error(), `duplicate definition "CompactionStartedEvent"`) {
+			t.Errorf("Generate() error = %v, want a collision at CompactionStartedEvent", err)
+		}
+	})
+	t.Run("generated event and Go type", func(t *testing.T) {
+		type UsageEvent struct{}
+		protocol.Methods["test/collision"] = protocol.MethodShape{Params: UsageEvent{}}
+		t.Cleanup(func() { delete(protocol.Methods, "test/collision") })
+		if _, err := Generate(); err == nil || !strings.Contains(err.Error(), `duplicate definition "UsageEvent"`) {
+			t.Errorf("Generate() error = %v, want a collision at UsageEvent", err)
+		}
+	})
+}
+
+// TestTheSchemaIsWellFormed checks that the message alternatives are
+// named and that every reference resolves directly under $defs.
 func TestTheSchemaIsWellFormed(t *testing.T) {
 	generated, err := Generate()
 	if err != nil {
@@ -249,25 +266,36 @@ func TestTheSchemaIsWellFormed(t *testing.T) {
 		t.Fatalf("the schema is not JSON: %v", err)
 	}
 	oneOf, ok := schema["oneOf"].([]any)
-	if !ok || len(oneOf) == 0 {
-		t.Fatal("the schema names no alternatives")
+	if !ok || len(oneOf) != len(protocol.Methods)+1 {
+		t.Fatal("the schema's oneOf should name every method and the response")
+	}
+	for _, alternative := range oneOf {
+		node, ok := alternative.(map[string]any)
+		if !ok || len(node) != 1 || node["$ref"] == nil {
+			t.Errorf("the schema alternative %v is not a named definition reference", alternative)
+		}
 	}
 	defs, ok := schema["$defs"].(map[string]any)
-	if !ok || len(defs) < 2 {
-		t.Fatalf("the schema holds %v definitions, want the methods and the events at least", len(defs))
+	if !ok {
+		t.Fatal("the schema holds no definitions")
 	}
-	if _, ok := defs["events"]; !ok {
-		t.Error("the schema holds no event definitions")
+	methods, ok := defs["methods"].(map[string]any)
+	if !ok || len(methods) != len(protocol.Methods) {
+		t.Fatal("the schema does not carry the full methods table")
 	}
-	if _, ok := defs["methods"]; !ok {
-		t.Error("the schema holds no method definitions")
+	eventMethod, _ := methods[protocol.MethodEvent].(map[string]any)
+	eventParams, _ := eventMethod["params"].(map[string]any)
+	eventRefs, ok := eventParams["oneOf"].([]any)
+	if !ok || len(eventRefs) != len(protocol.EventPayloads) {
+		t.Error("the event method's params should offer a definition for every event")
 	}
 	for _, ref := range references(schema) {
-		if !strings.HasPrefix(ref, "#/$defs/") {
-			t.Errorf("the schema references %q, which is not a local definition", ref)
+		name, local := strings.CutPrefix(ref, "#/$defs/")
+		if !local || name == "" || strings.Contains(name, "/") {
+			t.Errorf("the schema references %q, want a single segment under $defs", ref)
 			continue
 		}
-		if !resolves(defs, strings.TrimPrefix(ref, "#/$defs/")) {
+		if _, ok := defs[name]; !ok {
 			t.Errorf("the schema references %q, which does not resolve", ref)
 		}
 	}
@@ -278,10 +306,8 @@ func TestTheSchemaIsWellFormed(t *testing.T) {
 // schema and the traffic are generated from the same types, and a
 // schema that a real exchange fails is a drift the generator made.
 //
-// The fixtures hold the probe lines a flow sends for the binary to
-// refuse, whose params are not an object the contract reads; they are
-// skipped, and the failures the binary answered are not the schema's
-// to accept.
+// The fixtures also hold deliberately invalid probes that the schema
+// must reject.
 func TestTheSchemaAcceptsTheRecordedTraffic(t *testing.T) {
 	generated, err := Generate()
 	if err != nil {
@@ -306,19 +332,18 @@ func TestTheSchemaAcceptsTheRecordedTraffic(t *testing.T) {
 			t.Errorf("fixture line %d is not JSON: %v", n+1, err)
 			continue
 		}
-		if params, ok := message["params"]; ok && !isJSONObject(params) {
-			// A probe the flow sent for the binary to refuse.
+		params, hasParams := message["params"]
+		object, isObject := params.(map[string]any)
+		_, unknownField := object["not_a_field"]
+		err := Validate(schema, message)
+		if (hasParams && !isObject) || unknownField {
 			probes++
+			if err == nil {
+				t.Errorf("fixture line %d is an invalid probe but matches the schema\n%s", n+1, line)
+			}
 			continue
 		}
-		params, _ := message["params"].(map[string]any)
-		if _, refused := params["not_a_field"]; refused {
-			// The suite's unknown-field probe: the binary refuses it,
-			// and the schema agreeing is the contract, not a drift.
-			probes++
-			continue
-		}
-		if err := Validate(schema, message); err != nil {
+		if err != nil {
 			t.Errorf("fixture line %d does not match the schema: %v\n%s", n+1, err, line)
 		}
 	}
@@ -329,30 +354,6 @@ func TestTheSchemaAcceptsTheRecordedTraffic(t *testing.T) {
 
 // docsSchemaPath is where the published schema lives under docs/.
 const docsSchemaPath = "public/schema"
-
-// isJSONObject reports whether a decoded value is a JSON object.
-func isJSONObject(value any) bool {
-	_, ok := value.(map[string]any)
-	return ok
-}
-
-// resolves reports whether a JSON-pointer path into the definitions
-// names something the definitions hold.
-func resolves(defs map[string]any, pointer string) bool {
-	parts := strings.Split(strings.TrimPrefix(pointer, "/"), "/")
-	var current any = defs
-	for _, part := range parts {
-		object, ok := current.(map[string]any)
-		if !ok {
-			return false
-		}
-		current, ok = object[part]
-		if !ok {
-			return false
-		}
-	}
-	return true
-}
 
 // references walks a decoded schema and returns every $ref it holds.
 func references(value any) []string {
