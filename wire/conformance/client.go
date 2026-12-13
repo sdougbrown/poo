@@ -17,7 +17,7 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// client drives a binary over its pipes.
+// client drives a binary over a wire connection.
 //
 // The client is a JSON-RPC 2.0 peer: it sends the requests, reads the
 // answers and the notifications, and answers the server's permission
@@ -27,11 +27,8 @@ type client struct {
 	// t is the test the client runs in.
 	t *testing.T
 	// cmd is the running binary.
-	cmd *exec.Cmd
-	// in is the client's end of the binary's input.
-	in io.WriteCloser
-	// reader reads the binary's output.
-	reader *bufio.Reader
+	cmd  *exec.Cmd
+	conn Connection
 	// done is closed when the binary's output ends.
 	done chan struct{}
 	// lines carries the lines the binary sent.
@@ -107,6 +104,20 @@ type event struct {
 	Arrived int
 }
 
+type streamConn struct {
+	in     io.WriteCloser
+	reader *bufio.Reader
+}
+
+func (c streamConn) ReadMessage() ([]byte, error) { return c.reader.ReadBytes('\n') }
+
+func (c streamConn) WriteMessage(msg []byte) error {
+	_, err := c.in.Write(append(msg, '\n'))
+	return err
+}
+
+func (c streamConn) Close() error { return c.in.Close() }
+
 // start starts the binary and returns the client that drives it.
 //
 // The settings file is the one the flow wrote, and the extra
@@ -119,9 +130,13 @@ func (s *suite) start(settings string, endpoint *FakeEndpoint, extra ...string) 
 
 	cmd := exec.Command(s.target.Binary, args...)
 	cmd.Env = append(os.Environ(), s.target.Env...)
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		s.t.Fatalf("the binary's input: %v", err)
+	var stdin io.WriteCloser
+	if s.target.Connect == nil {
+		var err error
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			s.t.Fatalf("the binary's input: %v", err)
+		}
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -132,11 +147,27 @@ func (s *suite) start(settings string, endpoint *FakeEndpoint, extra ...string) 
 	if err := cmd.Start(); err != nil {
 		s.t.Fatalf("starting the binary: %v", err)
 	}
+	var conn Connection
+	if s.target.Connect == nil {
+		conn = streamConn{stdin, bufio.NewReader(stdout)}
+	} else {
+		connected := false
+		defer func() {
+			if !connected {
+				_ = cmd.Process.Kill()
+				_ = cmd.Wait()
+			}
+		}()
+		conn = s.target.Connect(s.t, stdout)
+		if conn == nil {
+			s.t.Fatalf("no connection to the binary; it wrote: %s", stderr.String())
+		}
+		connected = true
+	}
 	c := &client{
 		t:            s.t,
 		cmd:          cmd,
-		in:           stdin,
-		reader:       bufio.NewReader(stdout),
+		conn:         conn,
 		done:         make(chan struct{}),
 		exited:       make(chan struct{}),
 		stderr:       stderr,
@@ -171,7 +202,7 @@ func (s *suite) start(settings string, endpoint *FakeEndpoint, extra ...string) 
 func (c *client) read() {
 	defer close(c.lines)
 	for {
-		line, err := c.reader.ReadBytes('\n')
+		line, err := c.conn.ReadMessage()
 		if len(bytes.TrimSpace(line)) > 0 {
 			c.lines <- line
 		}
@@ -359,7 +390,7 @@ func (c *client) writeRaw(msg any) {
 		c.t.Fatalf("encoding the message: %v", err)
 	}
 	recordFixtureLine(line)
-	if _, err := c.in.Write(append(line, '\n')); err != nil {
+	if err := c.conn.WriteMessage(line); err != nil {
 		c.t.Fatalf("writing to the binary: %v", err)
 	}
 }
@@ -370,7 +401,7 @@ func (c *client) writeRaw(msg any) {
 // line that is not JSON.
 func (c *client) writeLine(line string) {
 	c.t.Helper()
-	if _, err := c.in.Write([]byte(line + "\n")); err != nil {
+	if err := c.conn.WriteMessage([]byte(line)); err != nil {
 		c.t.Fatalf("writing to the binary: %v", err)
 	}
 }
@@ -479,7 +510,7 @@ func (c *client) nextID() string {
 // closeInput closes the binary's input, which is the client's way of
 // hanging up.
 func (c *client) closeInput() {
-	_ = c.in.Close()
+	_ = c.conn.Close()
 }
 
 // kill ends the binary the way a crash does.

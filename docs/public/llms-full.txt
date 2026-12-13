@@ -396,7 +396,9 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Layout
 
-From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+From the top: the header, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+
+A session whose conversation has not begun draws poo's own welcome where the header goes. The welcome names the build the server announced and the profile the session runs under, with one line of keys. A host that renders the [`header` slot](/capabilities/ui-plugins#slots) owns the position and replaces it, and the welcome turns off once the first turn fills the transcript.
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
@@ -430,6 +432,8 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `PgUp` / `PgDn`, `↑` / `↓` | Move through a multiline draft. Past the draft's first or last row, or while the jobs panel is open, scroll the transcript. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
+
+A fresh session's draft grows into the transcript's rows, every one but the footer's, so a long first prompt stays on screen beside the welcome. Once the conversation has begun, the draft holds to six rows.
 
 `Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
 
@@ -3820,6 +3824,8 @@ The host sends declarations through `theme.tool_displays` in the view protocol. 
 
 A slot is a named region of the chrome. The built-in slots are `footer.left` and `footer.right`. The [TUI](/getting-started/tui#layout) draws the last line of `footer.left` beside the first line of `footer.right`. A line before the last in `footer.left` takes the row above, and the built-in chrome puts the folder and branch there. A plugin that renders a slot replaces the built-in chrome for it. This holds when the plugin faulted too: the slot renders empty, so the break is visible instead of hidden by a fallback.
 
+A client also draws its own welcome in the `header` position while the conversation has not begun. A plugin that renders `header` replaces it: the slot is yours to fill. The client's welcome yields to whatever you render there, or leaves the position empty when your render returns none. The built-in chrome itself renders no `header`.
+
 ## What a plugin reads
 
 Every render, timer and intent call receives `self` — the plugin's own state, writable only in timer and intent handlers — and `ui`, the read-only view of the session:
@@ -5089,6 +5095,40 @@ permission ask reaches every attachment that negotiated
 `permission_answers`; the first answer wins, and the others are told
 with a `permission/resolved` notification.
 
+### Serving WebSocket clients
+
+Link `github.com/sdougbrown/poo/wire/websocket` to expose the
+[wire protocol](/extending/wire-protocol#websocket-authentication) on an HTTP/1.1 endpoint.
+The handler takes the same factory, build, limits, and shared hub as `wire.Serve`.
+
+```go
+wireHandler, err := websocket.New(shutdownContext, websocket.Options{
+	Wire:          wire.Options{Factory: srv, Hub: hub},
+	Authenticator: checkCredentials,
+	AllowInBand:   true,
+})
+if err != nil {
+	return err
+}
+mux.Handle("/wire", wireHandler)
+```
+
+`checkCredentials` verifies the requested scheme and its JSON credentials with a deadline.
+For example, check the `token` scheme against a deployment secret using a constant-time comparison.
+All admitted clients get the same wire access. Do not share an endpoint or hub across trust boundaries.
+Browser origins must match the request host unless the deployment configures `OriginPatterns`.
+
+Mount the handler behind a TLS-terminating proxy or set `http.Server.TLSConfig` and serve TLS directly.
+Set `ReadHeaderTimeout` and enforce connection and request-rate limits at the listener or proxy.
+Cancel `shutdownContext` during shutdown because `http.Server.Shutdown` leaves upgraded sockets open.
+Close the hub when the process ends.
+
+An authenticated socket receives pings every 15 seconds by default.
+If no matching pong arrives by the next interval, the handler disconnects the client.
+`IdleTimeout` sets the full interval budget. `ReadLimit` caps incoming messages at 16 MiB by default.
+Authentication defaults to a five-second deadline, and the first message cannot exceed 16 KiB.
+`wire.Bounds` still controls output queues and write stalls.
+
 ### `wire.Factory`
 
 `wire.Factory` is the seam between the wire transport (`poo/wire`) and your binary's runtime configuration. The wire server never reads settings or constructs sessions directly; it delegates to the factory:
@@ -5479,11 +5519,32 @@ Both files carry a `version`. A client that reads a table with a major version i
 
 # Wire Protocol
 
-`poo serve` exposes a JSON-RPC 2.0 control protocol over stdin and stdout, framed as one JSON object per line (NDJSON). The public contract lives in `poo/wire/protocol`.
+`poo serve` sends JSON-RPC 2.0 over stdin and stdout, one JSON object per line (NDJSON).
+The public contract lives in `poo/wire/protocol`.
+A [custom binary](/extending/custom-binary#serving-websocket-clients) can also serve one JSON-RPC message per WebSocket text message.
+
+## WebSocket authentication
+
+Use `wss://` outside a trusted local connection. Native clients can send
+`Authorization: Bearer <token>` on the HTTP upgrade request. Rejected credentials return HTTP 401
+with a JSON-RPC error whose `data.code` is `unauthenticated`.
+
+If the endpoint permits in-band authentication, a browser can open the socket without that header.
+Its first text message must be a `poo/authenticate` request with an ID:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"poo/authenticate","params":{"scheme":"token","credentials":"your-token"}}
+```
+
+The deployment chooses which schemes and credentials it accepts.
+A successful reply has `result: {}`. A rejected request gets `data.code: "unauthenticated"` and the socket closes.
+Wait for authentication to succeed before sending `poo/initialize`.
+After a disconnect, authenticate and initialize again before calling `session/attach`.
 
 ## Handshake (`poo/initialize`)
 
-`poo/initialize` must be the first request on the stream. Calling any other method before the handshake succeeds returns JSON-RPC error `-32002` (`data.code: "not_initialized"`).
+After any transport authentication, `poo/initialize` must be the first wire request.
+Calling any other wire method before the handshake succeeds returns `-32002` (`data.code: "not_initialized"`).
 
 The client sends its supported `protocol_versions` (currently `[1]`), name, version, and `capabilities`:
 
@@ -5806,7 +5867,7 @@ Poo ships two exported testing packages: `poo/wire/conformance` for black-box pr
 
 ## Wire conformance suite (`poo/wire/conformance`)
 
-`poo/wire/conformance` is a black-box test suite. It launches a compiled binary with a temporary settings file pointing at a local fake OpenAI-compatible endpoint. It then drives the binary strictly over stdin and stdout. It imports only the Go standard library and `poo/wire/protocol`.
+`poo/wire/conformance` is a black-box test suite. It launches a compiled binary with a temporary settings file pointing at a local fake OpenAI-compatible endpoint. By default it drives the binary over stdin and stdout. It imports only the Go standard library and `poo/wire/protocol`.
 
 ```go
 func TestMyBinarySpeaksTheProtocol(t *testing.T) {
@@ -5829,6 +5890,8 @@ func TestMyBinarySpeaksTheProtocol(t *testing.T) {
 - `Target.Profile` must name a profile the binary announces in `poo/initialize` (defaults to `"code"` when empty).
 - `Target.Env` appends child-only environment variables (useful for binaries that require an identity or socket path) without mutating the test process's environment.
 - `Target.Fixtures` lets you supply custom `ScriptedAnswer` turns, model name, and context limit to exercise tools unique to your binary.
+- `Target.Connect` can open and authenticate another transport using the child's stdout to discover its address.
+  The test binary still exits when its one connection ends. See `TestWebSocketConformance` for an example.
 
 ### Adaptive flows and forward compatibility
 

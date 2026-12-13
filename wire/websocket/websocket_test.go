@@ -1,0 +1,342 @@
+package websocket_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	ws "github.com/coder/websocket"
+	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/config/profile"
+	"github.com/sdougbrown/poo/server"
+	"github.com/sdougbrown/poo/wire"
+	"github.com/sdougbrown/poo/wire/conformance"
+	"github.com/sdougbrown/poo/wire/protocol"
+	"github.com/sdougbrown/poo/wire/websocket"
+)
+
+const initialize = `{
+  "jsonrpc": "2.0", "id": 1, "method": "poo/initialize",
+  "params": {"protocol_versions": [1], "client": {"name": "test"}}
+}`
+
+func testAuth(_ context.Context, scheme string, credentials json.RawMessage) bool {
+	return (scheme == "token" && string(credentials) == `"correct"`) ||
+		(scheme == "ticket" && string(credentials) == `{"ticket":"correct"}`)
+}
+
+type handshakeFactory struct{ wire.Factory }
+
+func (handshakeFactory) Capabilities() protocol.Capabilities { return protocol.Capabilities{} }
+func (handshakeFactory) Profiles() []protocol.ProfileInfo    { return nil }
+func (handshakeFactory) DefaultProfile() string              { return "test" }
+func (handshakeFactory) Roles() protocol.ModelRoles          { return protocol.ModelRoles{} }
+
+func endpoint(t *testing.T, opts websocket.Options, tls bool) (*httptest.Server, <-chan struct{}) {
+	t.Helper()
+	if opts.Wire.Factory == nil {
+		opts.Wire.Factory = handshakeFactory{}
+	}
+	opts.Authenticator = testAuth
+	active, cancel := context.WithCancel(t.Context())
+	handler, err := websocket.New(active, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finished := make(chan struct{}, 8)
+	start := httptest.NewServer
+	if tls {
+		start = httptest.NewTLSServer
+	}
+	s := start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+		finished <- struct{}{}
+	}))
+	t.Cleanup(func() { cancel(); s.Close() })
+	return s, finished
+}
+
+func dial(t *testing.T, srv *httptest.Server, opts *ws.DialOptions) (*ws.Conn, *http.Response, error) {
+	t.Helper()
+	if opts == nil {
+		opts = &ws.DialOptions{}
+	}
+	opts.HTTPClient = srv.Client()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	c, response, err := ws.Dial(ctx, srv.URL, opts)
+	if c != nil {
+		t.Cleanup(func() { _ = c.CloseNow() })
+	}
+	return c, response, err
+}
+
+func writeText(t *testing.T, c *ws.Conn, text string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := c.Write(ctx, ws.MessageText, []byte(text)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func reply(t *testing.T, c *ws.Conn, id string) protocol.Response {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for {
+		kind, msg, err := c.Read(ctx)
+		if err != nil || kind != ws.MessageText {
+			t.Fatalf("reading text reply %s: type %v, error %v", id, kind, err)
+		}
+		var r protocol.Response
+		if err := json.Unmarshal(msg, &r); err != nil || r.JSONRPC != "2.0" {
+			t.Fatalf("invalid JSON-RPC message %q: %v", msg, err)
+		}
+		if string(r.ID) == id {
+			return r
+		}
+		if r.ID != nil {
+			t.Fatalf("unexpected response %q, want id %s", msg, id)
+		}
+	}
+}
+
+func success(t *testing.T, c *ws.Conn, id string, request string, result any) {
+	t.Helper()
+	writeText(t, c, request)
+	r := reply(t, c, id)
+	if r.Error != nil || len(r.Result) == 0 {
+		t.Fatalf("request %s failed: %+v", id, r.Error)
+	}
+	if result != nil {
+		if err := json.Unmarshal(r.Result, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func finished(t *testing.T, done <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("handler stayed open")
+	}
+}
+
+func TestWebSocketHeaderAuthentication(t *testing.T) {
+	srv, _ := endpoint(t, websocket.Options{}, true)
+	for _, values := range [][]string{nil, {"Bearer wrong"}, {"Bearer correct", "Bearer correct"}} {
+		_, resp, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Authorization": values}})
+		if err == nil || resp == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("headers %v: expected HTTP 401 before upgrade, got %v (%v)", values, resp, err)
+		}
+		var r protocol.Response
+		if err := json.NewDecoder(resp.Body).Decode(&r); err != nil || r.Error == nil || r.Error.Data.Code != "unauthenticated" {
+			t.Fatalf("headers %v: bad refusal: %+v (%v)", values, r, err)
+		}
+		_ = resp.Body.Close()
+	}
+	c, _, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer correct"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	success(t, c, "1", initialize, nil)
+}
+
+func TestWebSocketBrowserAuthentication(t *testing.T) {
+	srv, done := endpoint(t, websocket.Options{AllowInBand: true}, false)
+	const auth = `{"jsonrpc":"2.0","id":1,"method":"poo/authenticate","params":{"scheme":"ticket","credentials":{"ticket":"correct"}}}`
+	_, resp, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Origin": {"https://other.example"}}})
+	if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin upgrade was not refused: %v (%v)", resp, err)
+	}
+	_ = resp.Body.Close()
+	finished(t, done)
+	opts := &ws.DialOptions{HTTPHeader: http.Header{"Origin": {srv.URL}}}
+	for _, first := range []string{initialize, strings.ReplaceAll(auth, "correct", "wrong"), auth + auth} {
+		c, _, err := dial(t, srv, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeText(t, c, first)
+		id := "1"
+		if first == auth+auth {
+			id = "null"
+		}
+		r := reply(t, c, id)
+		if r.Error == nil || r.Error.Data.Code != "unauthenticated" || r.Result != nil {
+			t.Fatalf("unexpected pre-auth reply: %+v", r)
+		}
+		finished(t, done)
+	}
+	c, _, err := dial(t, srv, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	success(t, c, "1", auth, nil)
+	success(t, c, "1", initialize, nil)
+	writeText(t, c, initialize+"\n"+initialize)
+	r := reply(t, c, "null")
+	if r.Error == nil || r.Error.Data.Code != protocol.DataParseError {
+		t.Fatalf("two JSON values in one message were not refused: %+v", r)
+	}
+}
+
+func TestWebSocketAuthenticationDeadline(t *testing.T) {
+	srv, done := endpoint(t, websocket.Options{AllowInBand: true, AuthTimeout: 100 * time.Millisecond}, false)
+	if _, _, err := dial(t, srv, nil); err != nil {
+		t.Fatal(err)
+	}
+	finished(t, done)
+}
+
+func TestWebSocketShutdownCancelsHeaderAuthentication(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	started := make(chan struct{})
+	handler, err := websocket.New(ctx, websocket.Options{
+		Wire: wire.Options{Factory: handshakeFactory{}},
+		Authenticator: func(ctx context.Context, _ string, _ json.RawMessage) bool {
+			close(started)
+			<-ctx.Done()
+			return true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan int, 1)
+	go func() {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wire", nil)
+		req.Header.Set("Authorization", "Bearer correct")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, req)
+		result <- recorder.Code
+	}()
+	finished(t, started)
+	stop()
+	select {
+	case status := <-result:
+		if status != http.StatusServiceUnavailable {
+			t.Fatalf("header authentication during shutdown returned %d", status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shutdown did not cancel authentication")
+	}
+}
+
+func TestWebSocketKeepalive(t *testing.T) {
+	srv, done := endpoint(t, websocket.Options{IdleTimeout: time.Second}, false)
+	pings := make(chan struct{}, 8)
+	c, _, err := dial(t, srv, &ws.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer correct"}},
+		OnPingReceived: func(context.Context, []byte) bool {
+			pings <- struct{}{}
+			return len(pings) == 1
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := c.Read(t.Context())
+		result <- err
+	}()
+	finished(t, done)
+	if len(pings) != 2 {
+		t.Fatalf("got %d pings, want one answered and one missed", len(pings))
+	}
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("expected disconnection after missing pong")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("client was not disconnected")
+	}
+}
+
+func TestWebSocketRejectsNonTextAndOversizedMessages(t *testing.T) {
+	srv, done := endpoint(t, websocket.Options{ReadLimit: 512}, false)
+	for _, input := range []struct {
+		kind ws.MessageType
+		msg  string
+	}{{ws.MessageBinary, initialize}, {ws.MessageText, "\xff"}, {ws.MessageText, strings.Repeat(" ", 513)}} {
+		c, _, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer correct"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		err = c.Write(ctx, input.kind, []byte(input.msg))
+		if err == nil {
+			_, _, err = c.Read(ctx)
+		}
+		if err == nil || ctx.Err() != nil {
+			t.Errorf("invalid message did not close the connection: %v", err)
+		}
+		cancel()
+		finished(t, done)
+	}
+}
+
+func TestWebSocketReattachesAfterDisconnect(t *testing.T) {
+	fake := conformance.NewFakeEndpoint(conformance.ScriptedAnswer{Text: "hello"})
+	t.Cleanup(fake.Close)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := fake.WriteSettings(path, "websocket-model", 32768, nil); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	factory, err := server.New(server.Options{
+		Settings: settings, WorkingDir: dir, DefaultProfile: "test",
+		Profiles:  []profile.Profile{{Name: "test"}},
+		Overrides: config.Overrides{SessionMode: "ephemeral"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := wire.NewHub()
+	t.Cleanup(hub.Close)
+	srv, done := endpoint(t, websocket.Options{Wire: wire.Options{Factory: factory, Hub: hub}}, false)
+	open := func() *ws.Conn {
+		t.Helper()
+		c, _, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer correct"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var caps protocol.InitializeResult
+		success(t, c, "1", initialize, &caps)
+		if !caps.Capabilities.Attach {
+			t.Fatal("wire did not advertise attach capability")
+		}
+		return c
+	}
+	c := open()
+	var session protocol.SessionInfo
+	success(t, c, "2", `{"jsonrpc":"2.0","id":2,"method":"session/create","params":{"working_dir":`+quote(dir)+`}}`, &session)
+	_ = c.CloseNow()
+	finished(t, done)
+	c = open()
+	var attached protocol.AttachResult
+	success(t, c, "3", `{"jsonrpc":"2.0","id":3,"method":"session/attach","params":{"session_id":`+quote(session.SessionID)+`}}`, &attached)
+	if attached.SessionID != session.SessionID || attached.Opening == 0 {
+		t.Fatalf("wrong reattachment: %+v", attached)
+	}
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

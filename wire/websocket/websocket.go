@@ -1,0 +1,154 @@
+// Package websocket serves the wire protocol over authenticated WebSockets.
+package websocket
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"time"
+	"unicode/utf8"
+
+	ws "github.com/coder/websocket"
+	"github.com/sdougbrown/poo/wire"
+)
+
+// Options configure a WebSocket endpoint for a single trust boundary.
+type Options struct {
+	// Wire configures the protocol. Share a Hub to let clients reattach.
+	Wire wire.Options
+	// Authenticator is required. All clients it admits have the same access.
+	Authenticator Authenticator
+	// AllowInBand lets clients without Authorization authenticate by first message.
+	AllowInBand bool
+	// OriginPatterns allow browser origins beyond the request host.
+	// See github.com/coder/websocket.AcceptOptions for the pattern syntax.
+	OriginPatterns []string
+	// AuthTimeout limits authentication, including the first message. Default: 5s.
+	AuthTimeout time.Duration
+	// IdleTimeout closes a connection that stops answering pings. Default: 30s.
+	IdleTimeout time.Duration
+	// ReadLimit bounds an incoming message. Default: 16 MiB.
+	ReadLimit int64
+	// OnError receives wire transport failures. Calls can overlap.
+	OnError func(error)
+}
+
+// New returns a handler to mount on an HTTP/1.1 server. Cancel ctx on shutdown
+// to end upgraded connections, which http.Server.Shutdown does not close.
+func New(ctx context.Context, opts Options) (http.Handler, error) {
+	if opts.Authenticator == nil {
+		return nil, errors.New("wire/websocket: an authenticator is required")
+	}
+	if opts.Wire.Factory == nil {
+		return nil, errors.New("wire/websocket: a wire factory is required")
+	}
+	if opts.AuthTimeout <= 0 {
+		opts.AuthTimeout = 5 * time.Second
+	}
+	if opts.IdleTimeout <= 0 {
+		opts.IdleTimeout = 30 * time.Second
+	}
+	if opts.ReadLimit <= 0 {
+		opts.ReadLimit = wire.DefaultQueueBytes
+	}
+	opts.OriginPatterns = slices.Clone(opts.OriginPatterns)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serve(ctx, opts, w, r)
+	}), nil
+}
+
+func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Request) {
+	if ctx.Err() != nil {
+		http.Error(w, "the endpoint is shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	authHeaders := r.Header.Values("Authorization")
+	inBand := len(authHeaders) == 0 && opts.AllowInBand
+	if !inBand {
+		authCtx, cancel := context.WithTimeout(r.Context(), opts.AuthTimeout)
+		stop := context.AfterFunc(ctx, cancel)
+		ok := authenticateHeader(authCtx, opts.Authenticator, authHeaders)
+		stop()
+		cancel()
+		if ctx.Err() != nil {
+			http.Error(w, "the endpoint is shutting down", http.StatusServiceUnavailable)
+			return
+		}
+		if !ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("WWW-Authenticate", "Bearer")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(authResponse(json.RawMessage("null"), false))
+			return
+		}
+	}
+	c, err := ws.Accept(w, r, &ws.AcceptOptions{OriginPatterns: opts.OriginPatterns})
+	if err != nil {
+		return
+	}
+	defer func() {
+		_ = c.CloseNow()
+		if err != nil && opts.OnError != nil {
+			opts.OnError(err)
+		}
+	}()
+	if inBand {
+		c.SetReadLimit(min(opts.ReadLimit, 16<<10))
+		authCtx, cancel := context.WithTimeout(ctx, opts.AuthTimeout)
+		ok := authenticateMessage(authCtx, opts.Authenticator, c)
+		cancel()
+		if !ok {
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	c.SetReadLimit(opts.ReadLimit)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go keepalive(ctx, cancel, c, opts.IdleTimeout)
+	err = wire.ServeMessages(opts.Wire, func() ([]byte, error) {
+		return readMessage(ctx, c)
+	}, func(msg []byte) error {
+		return c.Write(ctx, ws.MessageText, msg)
+	})
+}
+
+func readMessage(ctx context.Context, c *ws.Conn) ([]byte, error) {
+	kind, msg, err := c.Read(ctx)
+	if err != nil {
+		switch ws.CloseStatus(err) {
+		case ws.StatusNormalClosure, ws.StatusGoingAway:
+			return nil, io.EOF
+		}
+		return nil, err
+	}
+	if kind != ws.MessageText || !utf8.Valid(msg) {
+		return nil, errors.New("wire/websocket: expected a UTF-8 text message")
+	}
+	return msg, nil
+}
+
+func keepalive(ctx context.Context, cancel context.CancelFunc, c *ws.Conn, idle time.Duration) {
+	interval := max(time.Nanosecond, idle/2)
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			pongCtx, done := context.WithTimeout(ctx, interval)
+			err := c.Ping(pongCtx)
+			done()
+			if err != nil {
+				cancel()
+				return
+			}
+		}
+	}
+}

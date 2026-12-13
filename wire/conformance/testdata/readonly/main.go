@@ -63,6 +63,7 @@ func run(args []string) int {
 	settingsPath := fs.String("settings", "", "The settings file: JSON, TOML or YAML")
 	workingDir := fs.String("working-dir", "", "The directory the tools work in")
 	ephemeral := fs.Bool("ephemeral", false, "Keep the sessions in memory and write no files")
+	websocket := fs.Bool("websocket", false, "Serve one WebSocket connection for conformance")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -116,7 +117,7 @@ func run(args []string) int {
 	if warning := srv.Warning(); warning != "" {
 		fmt.Fprintf(os.Stderr, "poo-readonly: warning: %s\n", warning)
 	}
-	if err := wire.Serve(wire.Options{
+	opts := wire.Options{
 		In:      os.Stdin,
 		Out:     os.Stdout,
 		Factory: srv,
@@ -125,7 +126,13 @@ func run(args []string) int {
 			Version:    version,
 			PooVersion: version,
 		},
-	}); err != nil {
+	}
+	if *websocket {
+		err = serveWebSocket(opts)
+	} else {
+		err = wire.Serve(opts)
+	}
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "poo-readonly: %v\n", err)
 		return 1
 	}

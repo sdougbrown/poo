@@ -1,14 +1,12 @@
-// Package wire serves poo's public protocol over a byte stream.
+// Package wire serves poo's public JSON-RPC protocol.
 //
-// The protocol is JSON-RPC 2.0, one JSON object per line. The server
-// takes a factory: it never reads settings and never builds a session
-// itself, so the binary that links it decides what it can do, and the
-// contract in the protocol package stays the only thing a client
-// depends on.
+// The protocol is JSON-RPC 2.0. The binary supplies a factory that reads
+// settings and builds sessions. Clients depend on the protocol package's
+// contract, not the factory.
 //
 // The server is written for a client that may go away at any moment.
-// Every failure of the transport takes the same path: the sessions are
-// closed, the locks are released, and the process reports the failure.
+// A transport failure closes sessions owned by the connection and ends
+// its attachments to shared sessions.
 package wire
 
 import (
@@ -310,14 +308,35 @@ func Serve(opts Options) error {
 	if opts.In == nil || opts.Out == nil {
 		return errors.New("wire: the server needs a reader and a writer")
 	}
+	if err := validateOptions(opts); err != nil {
+		return err
+	}
+	return newServer(opts).runStream()
+}
+
+// ServeMessages serves a connection with its own framing. The read function
+// returns one complete message or an error. A clean disconnect returns io.EOF.
+// The write function sends one message without a newline.
+// Each function has one caller at a time. Close the connection when ServeMessages
+// returns to release any I/O still blocked after a transport failure.
+// Options.In and Options.Out are unused.
+func ServeMessages(opts Options, read func() ([]byte, error), write func([]byte) error) error {
+	if read == nil || write == nil {
+		return errors.New("wire: the server needs a message reader and writer")
+	}
+	if err := validateOptions(opts); err != nil {
+		return err
+	}
+	return newServer(opts).run(read, func(line []byte) error {
+		return write(bytes.TrimSuffix(line, []byte{'\n'}))
+	})
+}
+
+func validateOptions(opts Options) error {
 	if opts.Factory == nil {
 		return errors.New("wire: the server needs a factory")
 	}
-	if err := validateExtension(opts.Extension); err != nil {
-		return err
-	}
-	s := newServer(opts)
-	return s.run()
+	return validateExtension(opts.Extension)
 }
 
 // server is the running server.
@@ -460,11 +479,29 @@ func pageBudget(bound, queueBytes int) int {
 	return bound
 }
 
-// run serves the client until the stream ends or the transport fails.
-func (s *server) run() error {
-	go s.writeLoop()
+func (s *server) runStream() error {
+	reader := bufio.NewReader(s.opts.In)
+	return s.run(func() ([]byte, error) {
+		for {
+			line, err := reader.ReadBytes('\n')
+			if len(bytes.TrimSpace(line)) > 0 {
+				return bytes.TrimRight(line, "\r\n"), err
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+	}, func(line []byte) error {
+		_, err := s.opts.Out.Write(line)
+		return err
+	})
+}
+
+// run serves the client until the input ends or the transport fails.
+func (s *server) run(read func() ([]byte, error), write func([]byte) error) error {
+	go s.writeLoop(write)
 	readDone := make(chan error, 1)
-	go func() { readDone <- s.readLoop() }()
+	go func() { readDone <- s.readLoop(read) }()
 
 	var readErr error
 	select {
@@ -498,6 +535,7 @@ func (s *server) run() error {
 	if s.failedNow() {
 		// The output is not drained: the client is not reading, and
 		// the server never waits on the output to finish its teardown.
+		s.out.stop(false)
 		return s.failure()
 	}
 	// The client hung up. The queue is drained, bounded, and the
@@ -549,14 +587,14 @@ func (s *server) fail(err error) {
 //
 // The writer is the only goroutine that writes, so the messages reach
 // the client in the order they were queued.
-func (s *server) writeLoop() {
+func (s *server) writeLoop(write func([]byte) error) {
 	defer close(s.writerDone)
 	for {
 		line, ok := s.out.pop()
 		if !ok {
 			return
 		}
-		if err := s.writeLine(line); err != nil {
+		if err := s.writeLine(write, line); err != nil {
 			s.fail(err)
 			return
 		}
@@ -568,12 +606,11 @@ func (s *server) writeLoop() {
 // A write that does not return in time is a transport failure, even
 // when the queue is not full: the client is not reading, and the server
 // would wait for it forever.
-func (s *server) writeLine(line []byte) error {
+func (s *server) writeLine(write func([]byte) error, line []byte) error {
 	stall := s.bounds.WriteStall
 	done := make(chan error, 1)
 	go func() {
-		_, err := s.opts.Out.Write(line)
-		done <- err
+		done <- write(line)
 	}()
 	timer := time.NewTimer(stall)
 	defer timer.Stop()
@@ -593,12 +630,11 @@ func (s *server) writeLine(line []byte) error {
 // The reader dispatches the requests concurrently, so a request that
 // waits — an inspect that waits for a settle — never holds up the
 // answer to a server-initiated request.
-func (s *server) readLoop() error {
-	reader := bufio.NewReader(s.opts.In)
+func (s *server) readLoop(read func() ([]byte, error)) error {
 	for {
-		line, err := reader.ReadBytes('\n')
-		if len(bytes.TrimSpace(line)) > 0 {
-			s.handleLine(bytes.TrimRight(line, "\r\n"))
+		msg, err := read()
+		if err == nil || msg != nil {
+			s.handleLine(msg)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {

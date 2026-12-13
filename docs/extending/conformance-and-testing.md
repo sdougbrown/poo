@@ -9,7 +9,7 @@ Poo ships two exported testing packages: `poo/wire/conformance` for black-box pr
 
 ## Wire conformance suite (`poo/wire/conformance`)
 
-`poo/wire/conformance` is a black-box test suite. It launches a compiled binary with a temporary settings file pointing at a local fake OpenAI-compatible endpoint. It then drives the binary strictly over stdin and stdout. It imports only the Go standard library and `poo/wire/protocol`.
+`poo/wire/conformance` is a black-box test suite. It launches a compiled binary with a temporary settings file pointing at a local fake OpenAI-compatible endpoint. By default it drives the binary over stdin and stdout. It imports only the Go standard library and `poo/wire/protocol`.
 
 ```go
 func TestMyBinarySpeaksTheProtocol(t *testing.T) {
@@ -32,6 +32,8 @@ func TestMyBinarySpeaksTheProtocol(t *testing.T) {
 - `Target.Profile` must name a profile the binary announces in `poo/initialize` (defaults to `"code"` when empty).
 - `Target.Env` appends child-only environment variables (useful for binaries that require an identity or socket path) without mutating the test process's environment.
 - `Target.Fixtures` lets you supply custom `ScriptedAnswer` turns, model name, and context limit to exercise tools unique to your binary.
+- `Target.Connect` can open and authenticate another transport using the child's stdout to discover its address.
+  The test binary still exits when its one connection ends. See `TestWebSocketConformance` for an example.
 
 ### Adaptive flows and forward compatibility
 

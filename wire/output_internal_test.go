@@ -1,6 +1,27 @@
 package wire
 
-import "testing"
+import (
+	"errors"
+	"io"
+	"testing"
+	"time"
+)
+
+func TestReadFailureStopsTheWriter(t *testing.T) {
+	s := newServer(Options{})
+	err := s.run(func() ([]byte, error) { return nil, io.ErrUnexpectedEOF }, func([]byte) error {
+		return nil
+	})
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatalf("wire returned %v, want read failure", err)
+	}
+	t.Cleanup(s.out.close)
+	select {
+	case <-s.writerDone:
+	case <-time.After(time.Second):
+		t.Fatal("writer remained blocked after the transport failed")
+	}
+}
 
 // TestOutputPushHintRefusesInPlaceGrowthOverMaxBytes verifies that replacing
 // a queued hint in place enforces maxBytes when the newer hint line is longer
