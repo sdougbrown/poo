@@ -92,27 +92,14 @@ func validateRef(node map[string]any, root any, value any, path string) error {
 		}
 		return validateType(node, value, path)
 	}
-	rootNode, ok := root.(map[string]any)
-	if !ok {
-		return fmt.Errorf("%s: the schema has no root to resolve %q through", path, reference)
+	name, local := strings.CutPrefix(reference, defPrefix)
+	rootNode, _ := root.(map[string]any)
+	defs, _ := rootNode["$defs"].(map[string]any)
+	target, ok := defs[name]
+	if !local || name == "" || strings.Contains(name, "/") || !ok {
+		return fmt.Errorf("%s: the reference %q does not resolve to a flat definition", path, reference)
 	}
-	if _, ok := rootNode["$defs"].(map[string]any); !ok {
-		return fmt.Errorf("%s: the schema has a $ref but no definitions", path)
-	}
-	// The pointer starts at the root: "#/$defs/..." walks the root's
-	// definitions.
-	var current any = root
-	for _, part := range splitPointer(reference) {
-		object, ok := current.(map[string]any)
-		if !ok {
-			return fmt.Errorf("%s: the reference %q does not resolve", path, reference)
-		}
-		current, ok = object[part]
-		if !ok {
-			return fmt.Errorf("%s: the reference %q does not resolve", path, reference)
-		}
-	}
-	return validate(current, root, value, path)
+	return validate(target, root, value, path)
 }
 
 // validateOneOf requires exactly one alternative to match.
@@ -336,20 +323,6 @@ func validateArray(node map[string]any, root any, value any, path string) error 
 		}
 	}
 	return nil
-}
-
-// splitPointer splits a JSON pointer into its parts. The references
-// the generator emits are local, so the fragment's leading "#" and the
-// pointer's empty root segment are dropped.
-func splitPointer(reference string) []string {
-	var parts []string
-	for _, part := range strings.Split(strings.TrimPrefix(reference, "#"), "/") {
-		if part == "" {
-			continue
-		}
-		parts = append(parts, part)
-	}
-	return parts
 }
 
 // jsonKind names a value's JSON type, for the failures.

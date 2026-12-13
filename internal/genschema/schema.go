@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -28,6 +30,7 @@ const SchemaPath = "docs/public/schema/poo-protocol-v1.schema.json"
 const (
 	schemaDialect = "https://json-schema.org/draft/2020-12/schema"
 	schemaID      = "https://poo.douggo.com/schema/poo-protocol-v1.schema.json"
+	defPrefix     = "#/$defs/"
 )
 
 // Generate returns the published schema: pretty-printed, with the keys
@@ -62,31 +65,41 @@ type generator struct {
 func (g *generator) generate() error {
 	oneOf := []any{}
 	methods := map[string]any{}
+	// Keep the registry-derived names apart until the Go type walk ends.
+	// The walk reuses existing definitions by name, so merging sooner
+	// could hide a collision.
+	named := map[string]any{}
 
-	events, eventRefs, err := g.eventSchemas()
+	eventRefs, err := g.eventSchemas(named)
 	if err != nil {
 		return err
 	}
 	g.eventRefs = eventRefs
-	g.defs["events"] = events
 
 	for _, name := range sortedMethodNames() {
 		shape := protocol.Methods[name]
-		params, err := g.paramsSchema(shape, eventRefs)
+		params, err := g.paramsSchema(shape)
 		if err != nil {
 			return fmt.Errorf("genschema: %s: %w", name, err)
 		}
 		entry := map[string]any{"params": params}
-		if !shape.Notification {
+		var envelope map[string]any
+		var suffix string
+		if shape.Notification {
+			envelope, suffix = g.notification(name, params), "Notification"
+		} else {
 			result, err := g.resultSchema(shape)
 			if err != nil {
 				return fmt.Errorf("genschema: %s: %w", name, err)
 			}
 			entry["result"] = result
-			oneOf = append(oneOf, g.request(name, params))
-		} else {
-			oneOf = append(oneOf, g.notification(name, params))
+			envelope, suffix = g.request(name, params), "Request"
 		}
+		defName := pascal(name) + suffix
+		if err := addDefinition(named, defName, envelope); err != nil {
+			return err
+		}
+		oneOf = append(oneOf, defRef(defName))
 		methods[name] = entry
 	}
 
@@ -95,7 +108,16 @@ func (g *generator) generate() error {
 	if _, err := g.schema(reflect.TypeOf(protocol.Error{})); err != nil {
 		return err
 	}
-	oneOf = append(oneOf, g.response())
+	if err := addDefinition(named, "Response", g.response()); err != nil {
+		return err
+	}
+	oneOf = append(oneOf, defRef("Response"))
+
+	for name, schema := range named {
+		if err := addDefinition(g.defs, name, schema); err != nil {
+			return err
+		}
+	}
 
 	g.root = map[string]any{
 		"$schema":     schemaDialect,
@@ -108,12 +130,33 @@ func (g *generator) generate() error {
 	return nil
 }
 
+func addDefinition(defs map[string]any, name string, schema any) error {
+	if _, exists := defs[name]; exists {
+		return fmt.Errorf("genschema: duplicate definition %q", name)
+	}
+	defs[name] = schema
+	return nil
+}
+
+func defRef(name string) map[string]any {
+	return map[string]any{"$ref": defPrefix + name}
+}
+
+func pascal(name string) string {
+	var joined strings.Builder
+	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return r == '.' || r == '/' || r == '_' }) {
+		first, size := utf8.DecodeRuneInString(part)
+		joined.WriteRune(unicode.ToUpper(first))
+		joined.WriteString(part[size:])
+	}
+	return joined.String()
+}
+
 // paramsSchema returns the schema of one method's params object. The
-// event notification's params are the event schemas, offered by the
-// refs the caller built with them.
-func (g *generator) paramsSchema(shape protocol.MethodShape, eventRefs []any) (any, error) {
+// event notification's params are the event schemas.
+func (g *generator) paramsSchema(shape protocol.MethodShape) (any, error) {
 	if _, ok := shape.Params.(protocol.Event); ok {
-		return map[string]any{"oneOf": eventRefs}, nil
+		return map[string]any{"oneOf": g.eventRefs}, nil
 	}
 	if shape.Params == nil {
 		return map[string]any{"type": "object", "additionalProperties": false}, nil
@@ -159,7 +202,7 @@ func (g *generator) response() map[string]any {
 		"jsonrpc": map[string]any{"const": "2.0"},
 		"id":      map[string]any{},
 		"result":  map[string]any{},
-		"error":   map[string]any{"$ref": "#/$defs/Error"},
+		"error":   defRef("Error"),
 	}, []string{"jsonrpc", "id"})
 	schema["anyOf"] = []any{
 		map[string]any{"required": []string{"result"}},
@@ -168,20 +211,21 @@ func (g *generator) response() map[string]any {
 	return schema
 }
 
-// eventSchemas returns one flat schema per event type, and the refs
-// the event notification's params offer them by.
-func (g *generator) eventSchemas() (map[string]any, []any, error) {
-	events := map[string]any{}
+// eventSchemas registers one flat schema per event type and returns their refs.
+func (g *generator) eventSchemas(defs map[string]any) ([]any, error) {
 	var refs []any
 	for _, name := range sortedEventNames() {
 		schema, err := g.eventSchema(name, protocol.EventPayloads[name])
 		if err != nil {
-			return nil, nil, fmt.Errorf("genschema: the %s event: %w", name, err)
+			return nil, fmt.Errorf("genschema: the %s event: %w", name, err)
 		}
-		events[name] = schema
-		refs = append(refs, map[string]any{"$ref": "#/$defs/events/" + name})
+		defName := pascal(name) + "Event"
+		if err := addDefinition(defs, defName, schema); err != nil {
+			return nil, err
+		}
+		refs = append(refs, defRef(defName))
 	}
-	return events, refs, nil
+	return refs, nil
 }
 
 // Match the wire's Unicode White_Space set explicitly. ECMAScript \s
@@ -229,9 +273,9 @@ func (g *generator) liveStateDefs() error {
 		}
 	}
 	g.defs["LiveState"] = map[string]any{"oneOf": []any{
-		map[string]any{"$ref": "#/$defs/LiveStateFull"},
-		map[string]any{"$ref": "#/$defs/LiveStateSummary"},
-		map[string]any{"$ref": "#/$defs/LiveStateMinimal"},
+		defRef("LiveStateFull"),
+		defRef("LiveStateSummary"),
+		defRef("LiveStateMinimal"),
 	}}
 	return nil
 }
@@ -277,7 +321,7 @@ func (g *generator) schema(t reflect.Type) (any, error) {
 		if _, ok := g.defs["Event"]; !ok {
 			g.defs["Event"] = map[string]any{"oneOf": g.eventRefs}
 		}
-		return map[string]any{"$ref": "#/$defs/Event"}, nil
+		return defRef("Event"), nil
 	case t == reflect.TypeOf(time.Time{}):
 		return map[string]any{"type": "string", "format": "date-time"}, nil
 	case t == reflect.TypeOf(protocol.Color{}):
@@ -303,14 +347,14 @@ func (g *generator) schema(t reflect.Type) (any, error) {
 			if err := g.liveStateDefs(); err != nil {
 				return nil, err
 			}
-			return map[string]any{"$ref": "#/$defs/LiveState"}, nil
+			return defRef("LiveState"), nil
 		}
 		if _, ok := g.defs[t.Name()]; !ok {
 			if err := g.registerStruct(t.Name(), t); err != nil {
 				return nil, err
 			}
 		}
-		return map[string]any{"$ref": "#/$defs/" + t.Name()}, nil
+		return defRef(t.Name()), nil
 	case reflect.Map:
 		elem, err := g.schema(t.Elem())
 		if err != nil {
