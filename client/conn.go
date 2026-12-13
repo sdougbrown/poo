@@ -141,14 +141,12 @@ type Conn struct {
 	view *views
 }
 
-// Ask is a permission request or a resolution notice from the server.
+// Ask is one permission request from the server.
 type Ask struct {
 	// ID is the opaque request ID to echo, not Params.AskID.
 	ID json.RawMessage
 	// Params is the ask itself.
 	Params protocol.AskParams
-	// Resolved is set for a resolution notice, in place of ID and Params.
-	Resolved *protocol.ResolvedParams
 }
 
 // rpcResult is one answer from the server.
@@ -199,7 +197,7 @@ func (c *Conn) Events() <-chan protocol.Event {
 	return c.events
 }
 
-// Asks returns permission requests and resolution notices in wire order.
+// Asks returns the server's permission requests in wire order.
 //
 // The channel closes when the connection does.
 func (c *Conn) Asks() <-chan Ask {
@@ -333,18 +331,6 @@ func (c *Conn) line(line []byte) bool {
 			c.answer(msg.ID, protocol.AskResult{
 				Decision: protocol.DecisionDeny,
 			})
-		}
-	case msg.Method == protocol.MethodPermissionResolved && !hasID:
-		var resolved protocol.ResolvedParams
-		if err := json.Unmarshal(msg.Params, &resolved); err != nil {
-			return true
-		}
-		// Keep resolutions in order with their requests, even when the UI
-		// has not yet taken the prompt from the channel.
-		select {
-		case c.asks <- Ask{Resolved: &resolved}:
-		default:
-			return false
 		}
 	case hasID:
 		var id int

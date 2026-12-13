@@ -70,18 +70,23 @@ func TestTheAskOverlayAnswersTheAskItShows(t *testing.T) {
 	}
 }
 
-func TestPermissionResolutionRetiresOnlyTheNamedSessionAsk(t *testing.T) {
+func TestPermissionAnsweredEventRetiresOnlyTheNamedSessionAsk(t *testing.T) {
 	server := &fakeServer{t: t}
 	m, sess := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
-	server.ask("srv-1", protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "first-tool"})
-	server.ask("srv-2", protocol.AskParams{SessionID: "s2", AskID: "a1", Tool: "second-tool"})
-	server.notify(protocol.MethodPermissionResolved, protocol.ResolvedParams{
-		SessionID: "s2", AskID: "a1", Decision: protocol.DecisionDeny,
-	})
-	for range 3 {
+	server.ask("srv-1", protocol.AskParams{SessionID: "s2", AskID: "a1", Tool: "first-tool"})
+	server.ask("srv-2", protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "second-tool"})
+	for range 2 {
 		takeAsk(t, m, sess)
+	}
+	server.pushEvent(protocol.Event{SessionID: "s1", Type: "permission.answered",
+		Payload: map[string]any{"ask_id": "a1", "decision": "deny", "answered_by": "wire"}})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answered event never reached the connection")
 	}
 	if frame := screenText(m); !strings.Contains(frame, "first-tool") || strings.Contains(frame, "more waiting") {
 		t.Fatalf("expected only the first session's ask:\n%s", frame)

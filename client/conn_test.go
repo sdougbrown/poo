@@ -254,6 +254,25 @@ func TestAnAskTheClientCannotTakeIsDenied(t *testing.T) {
 	}
 }
 
+func TestPermissionResolutionDoesNotDisconnectABackedUpAskReader(t *testing.T) {
+	var stream strings.Builder
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&stream, `{"jsonrpc":"2.0","id":"srv-%d","method":"permission/ask","params":{"session_id":"s1","ask_id":"a%d","tool":"bash"}}`+"\n", i, i)
+	}
+	stream.WriteString(`{"jsonrpc":"2.0","method":"permission/resolved","params":{"session_id":"s1","ask_id":"a1","decision":"allow"}}` + "\n")
+	stream.WriteString(`{"jsonrpc":"2.0","method":"event","params":{"session_id":"s1","seq":1,"type":"tool.call","tool":"bash"}}` + "\n")
+	conn := Start(strings.NewReader(stream.String()), io.Discard)
+
+	select {
+	case evt, ok := <-conn.Events():
+		if !ok || evt.Type != "tool.call" {
+			t.Fatalf("reader did not deliver the event after the notice: %+v (connection error: %v)", evt, conn.Err())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the resolution notice stalled the reader")
+	}
+}
+
 // TestTheReaderClosesTheEndsOfTheWire covers a server that goes away
 // while a run is streaming: the event and ask channels close, so the run
 // waiting on them returns instead of waiting for what will never come.

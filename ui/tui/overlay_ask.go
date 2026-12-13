@@ -77,12 +77,9 @@ func (m *model) dropAsk(sessionID, askID, decision string) {
 	}
 	tool := m.asks[at].Params.Tool
 	m.asks = slices.Delete(m.asks, at, at+1)
-	switch decision {
-	case protocol.DecisionAllow:
+	if decision == protocol.DecisionAllow {
 		m.transcript.notice("the ask for %s was answered without you — the call ran", tool)
-	case protocol.DecisionDeny:
-		m.transcript.notice("the ask for %s was answered without you — the call was denied", tool)
-	default:
-		m.transcript.notice("the ask for %s is no longer waiting for your answer", tool)
+		return
 	}
+	m.transcript.notice("the ask for %s was answered without you — the call was denied", tool)
 }

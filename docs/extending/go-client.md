@@ -18,7 +18,7 @@ The handshake params must decode into `protocol.InitializeParams` on a live conn
 
 - `conn.Call(method, params, result)` sends one request and waits up to `CallTimeout` for its answer, decoding the result when the caller gave one. The methods and their params and results are [the wire protocol's](/extending/wire-protocol).
 - `conn.Events()` is the stream of run events: a client reads it on its own goroutine and renders between reads. `EventBacklog` bounds how many wait; a full backlog fails the connection, because a client that stopped reading is a client that stopped.
-- `conn.Asks()` delivers permission requests and resolutions in wire order. When `ask.Resolved` is set, retire the prompt matching its `SessionID` and `AskID`. If the ask channel is full, the connection denies an incoming ask rather than leave the session waiting.
+- `conn.Asks()` delivers answerable permission requests in wire order. If the ask channel is full, the connection denies an incoming ask rather than leave the session waiting.
 - `conn.Answer(ask.ID, result)` answers a request by echoing its transport ID. `conn.Done()` closes when the connection ends. `conn.Err()` reports why: `client.ErrServerClosed` when the server left, or `client.ErrEventBacklog` on overflow.
 
 ## The live-state contract

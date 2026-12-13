@@ -291,6 +291,12 @@ func TestTheFirstAnswerWinsAcrossAttachments(t *testing.T) {
 		t.Errorf("the resolution says %q, want allow", resolution.Decision)
 	}
 
+	// An attachment that only consumes run events can still retire its prompt.
+	answered := h1.event("permission.answered")
+	if answered.SessionID != sessionID || answered.Fields["ask_id"] != ask1.AskID || answered.Fields["decision"] != protocol.DecisionAllow {
+		t.Errorf("the losing attachment received the wrong permission event: %+v", answered)
+	}
+
 	// The run carries on and settles, on both connections: the winning
 	// allow is the decision the run applied, so the tool ran and its
 	// result says so.
