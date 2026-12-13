@@ -491,6 +491,47 @@ func TestTheWelcomeYieldsToAHeaderSlotAndTheFirstTurn(t *testing.T) {
 	}
 }
 
+// TestTheGrownDraftYieldsTheBodyBack covers the grown draft's handoff: an
+// overlay takes the body back while it is open, and a terminal that
+// shrank reflows the draft at the next render instead of at the next key.
+func TestTheGrownDraftYieldsTheBodyBack(t *testing.T) {
+	server := &fakeServer{t: t, defaultProfile: "code"}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 30)
+	for i := 0; i < 10; i++ {
+		typeText(t, m, "line")
+		feed(m, tea.KeyPressMsg{Code: 0x0a})
+	}
+	if got := m.editor.area.Height(); got <= compactDraftHeight {
+		t.Fatalf("the draft holds %d rows, want the grown room", got)
+	}
+
+	// The palette takes the body: the draft holds its compact height while
+	// it is open, and the palette's rows are in the frame. The room applies
+	// at the render, the way the running interface draws it.
+	press(t, m, "ctrl+p")
+	rows := screen(m)
+	if got := m.editor.area.MaxHeight; got != compactDraftHeight {
+		t.Errorf("with the palette open the draft holds %d rows, want the compact %d", got, compactDraftHeight)
+	}
+	if len(rows) != 30 {
+		t.Errorf("the frame is %d rows, want 30:\n%s", len(rows), screenText(m))
+	}
+	if !strings.Contains(screenText(m), "commands") {
+		t.Errorf("the palette is not in the frame:\n%s", screenText(m))
+	}
+	press(t, m, "esc")
+
+	// A terminal that shrank reflows the draft at the next render.
+	size(t, m, 80, 14)
+	if rows := screen(m); len(rows) != 14 {
+		t.Errorf("the frame is %d rows, want 14", len(rows))
+	}
+	if got := m.editor.area.Height(); got > m.editor.area.MaxHeight {
+		t.Errorf("the draft draws %d rows over its %d-row cap", got, m.editor.area.MaxHeight)
+	}
+}
+
 // TestEnterSubmitsWhenIdle covers the hostless mode's first key: an idle
 // session takes the draft as a prompt, through the wire method the base intent
 // table's prompt.submit names.

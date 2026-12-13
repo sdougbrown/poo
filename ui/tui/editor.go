@@ -97,14 +97,18 @@ const compactDraftHeight = 6
 // draft take every body row but draftRoom — the room a first prompt gets
 // while the conversation has not begun; a compact one holds the draft to
 // the compact height. The textarea rereads MaxHeight on its next update,
-// so this takes hold without a nudge, and a body the frame cannot measure
-// (0) leaves the compact height standing.
+// so this takes hold without a nudge. A reflow at the room's current
+// height follows, because a cap alone moves on the next key: SetHeight
+// clamps to MaxHeight and the textarea then recalculates from its content,
+// so a terminal that shrank loses the clipped rows at once and one that
+// grew keeps them until the draft fills the new room.
 func (e *editor) setRoom(bodyRows int, grown bool) {
 	room := compactDraftHeight
 	if grown && bodyRows > 0 {
 		room = max(compactDraftHeight, bodyRows-draftRoom)
 	}
 	e.area.MaxHeight = room
+	e.area.SetHeight(min(e.area.Height(), room))
 }
 
 // update passes a key to the text area and clears completion state when
