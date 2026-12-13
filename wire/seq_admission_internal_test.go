@@ -22,10 +22,19 @@ func TestExtensionSeqAboveTheWireCounterIsRefused(t *testing.T) {
 		t.Fatal("the extension's event at MaxInt64 was admitted")
 	}
 	if err := n.NotifyEvent(entry.id, protocol.Event{Seq: 0, Type: "test"}); err != nil {
-		t.Fatalf("the extension's next event was refused: %v", err)
+		t.Fatalf("the extension's first event was refused: %v", err)
+	}
+	if err := n.NotifyEvent(entry.id, protocol.Event{Seq: 2, Type: "test"}); err != nil {
+		t.Fatalf("the event at the counter's next was refused: %v", err)
+	}
+	if err := n.NotifyEvent(entry.id, protocol.Event{Seq: 4, Type: "test"}); err == nil {
+		t.Fatal("the event above the counter's next was admitted")
+	}
+	if err := n.NotifyEvent(entry.id, protocol.Event{Seq: 0, Type: "test"}); err != nil {
+		t.Fatalf("the extension's last event was refused: %v", err)
 	}
 	events, next, more := entry.eventsAfter(0, 1024)
-	if len(events) != 1 || events[0].Seq != 1 || next != 1 || more {
+	if len(events) != 3 || events[0].Seq != 1 || events[1].Seq != 2 || events[2].Seq != 3 || next != 3 || more {
 		t.Fatalf("inspect returned %v, next=%d, more=%t", events, next, more)
 	}
 }

@@ -170,8 +170,9 @@ func (s *session) numberEvent(evt protocol.Event, trackSettled bool) ([]*attachm
 		// counter is the wire's own. If the wire admits the number, the
 		// counter reaches its ceiling, and the next event's number wraps
 		// negative.
+		at := s.wireSeq
 		s.mu.Unlock()
-		return nil, evt, fmt.Errorf("wire: the extension cannot send an event numbered %d, above the sequence the wire is at: %d", evt.Seq, s.wireSeq)
+		return nil, evt, fmt.Errorf("wire: the extension cannot send an event numbered %d, above the sequence the wire is at: %d", evt.Seq, at)
 	}
 	if evt.Seq != s.wireSeq+1 {
 		evt.Seq = s.wireSeq + 1
