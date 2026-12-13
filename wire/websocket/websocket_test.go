@@ -189,6 +189,20 @@ func TestWebSocketBrowserAuthentication(t *testing.T) {
 	}
 }
 
+func TestWebSocketAllowsConfiguredBrowserOrigin(t *testing.T) {
+	const origin = "https://browser.example"
+	srv, _ := endpoint(t, websocket.Options{
+		AllowInBand:    true,
+		OriginPatterns: []string{origin},
+	}, false)
+	c, _, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Origin": {origin}}})
+	if err != nil {
+		t.Fatalf("configured origin was refused: %v", err)
+	}
+	success(t, c, "1", `{"jsonrpc":"2.0","id":1,"method":"poo/authenticate","params":{"scheme":"token","credentials":"correct"}}`, nil)
+	success(t, c, "1", initialize, nil)
+}
+
 func TestWebSocketAuthenticationDeadline(t *testing.T) {
 	srv, done := endpoint(t, websocket.Options{AllowInBand: true, AuthTimeout: 100 * time.Millisecond}, false)
 	if _, _, err := dial(t, srv, nil); err != nil {
