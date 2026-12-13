@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -128,16 +129,20 @@ func (entry *session) hubClose(source string) error {
 // concurrently reads the event from the replay or from the fan-out —
 // never both, and never neither.
 func (s *session) record(evt protocol.Event) ([]*attachment, protocol.Event) {
-	return s.recordEvent(evt, true)
+	targets, numbered, _ := s.numberEvent(evt, true)
+	return targets, numbered
 }
 
 // recordExtension adds an extension's event to the session's log and wakes
 // the waiters.
 //
 // The event is not read for a run's outcome: only the observer's own
-// delivery settles a run, so an extension cannot forge one.
-func (s *session) recordExtension(evt protocol.Event) ([]*attachment, protocol.Event) {
-	return s.recordEvent(evt, false)
+// delivery settles a run, so an extension cannot forge one. The extension
+// names no sequence of its own. A number above the counter's next is
+// refused: admitting it lifts the counter onto its ceiling, and the next
+// event's number wraps negative.
+func (s *session) recordExtension(evt protocol.Event) ([]*attachment, protocol.Event, error) {
+	return s.numberEvent(evt, false)
 }
 
 // recordEvent numbers the event, appends it, and wakes the waiters.
@@ -152,7 +157,7 @@ func (s *session) recordExtension(evt protocol.Event) ([]*attachment, protocol.E
 // event from its replay or from the fan-out — never both, and never
 // neither. When trackSettled is set, a settle event records its run's
 // outcome for the waiters.
-func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachment, protocol.Event) {
+func (s *session) numberEvent(evt protocol.Event, trackSettled bool) ([]*attachment, protocol.Event, error) {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
 	if trackSettled && evt.Type == string(core.EventRunSettled) {
@@ -160,7 +165,15 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachm
 	}
 	var targets []*attachment
 	s.mu.Lock()
-	if evt.Seq <= s.wireSeq {
+	if evt.Seq > s.wireSeq+1 && !trackSettled {
+		// The extension named a number above the counter's next. The
+		// counter is the wire's own. If the wire admits the number, the
+		// counter reaches its ceiling, and the next event's number wraps
+		// negative.
+		s.mu.Unlock()
+		return nil, evt, fmt.Errorf("wire: the extension cannot send an event numbered %d, above the sequence the wire is at: %d", evt.Seq, s.wireSeq)
+	}
+	if evt.Seq != s.wireSeq+1 {
 		evt.Seq = s.wireSeq + 1
 	}
 	s.wireSeq = evt.Seq
@@ -183,7 +196,7 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachm
 	}
 	s.mu.Unlock()
 	s.signal()
-	return targets, evt
+	return targets, evt, nil
 }
 
 // signal wakes the waiters.

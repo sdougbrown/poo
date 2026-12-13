@@ -126,8 +126,13 @@ func (n notifier) NotifyEvent(sessionID string, evt protocol.Event) error {
 	}
 	// recordExtension numbers the event with the wire's counter and keeps
 	// it out of the settle state, so an extension cannot forge a run's
-	// outcome.
-	targets, evt := entry.recordExtension(evt)
+	// outcome. A sequence above the counter's next is refused: the counter
+	// is the wire's own, and a caller-supplied number cannot lift it onto
+	// its ceiling.
+	targets, evt, err := entry.recordExtension(evt)
+	if err != nil {
+		return err
+	}
 	return announceEvent(s, targets, entry, evt)
 }
 
