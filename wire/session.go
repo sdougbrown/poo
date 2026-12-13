@@ -211,7 +211,7 @@ func (s *session) signal() {
 	close(changed)
 }
 
-// The replay and registration share recordEvent's lock. A new attachment
+// The replay and registration share numberEvent's lock. A new attachment
 // sees each event either in the replay or live behind the answer.
 func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64) *protocol.Error {
 	load := req.Method == protocol.MethodSessionLoad
