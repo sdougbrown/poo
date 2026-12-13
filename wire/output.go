@@ -290,8 +290,18 @@ func (o *output) pop() ([]byte, bool) {
 //
 // The writer drains what is left and stops.
 func (o *output) close() {
+	o.stop(true)
+}
+
+func (o *output) stop(drain bool) {
 	o.mu.Lock()
 	o.closed = true
+	if !drain {
+		o.head, o.tail = nil, nil
+		o.hintHead, o.hintTail = nil, nil
+		clear(o.hints)
+		o.count, o.bytes = 0, 0
+	}
 	o.wakeDrainedLocked()
 	o.mu.Unlock()
 	o.cond.Broadcast()

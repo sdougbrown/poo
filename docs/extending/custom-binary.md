@@ -90,6 +90,40 @@ permission ask reaches every attachment that negotiated
 `permission_answers`; the first answer wins, and the others are told
 with a `permission/resolved` notification.
 
+### Serving WebSocket clients
+
+Link `github.com/sdougbrown/poo/wire/websocket` to expose the
+[wire protocol](/extending/wire-protocol#websocket-authentication) on an HTTP/1.1 endpoint.
+The handler takes the same factory, build, limits, and shared hub as `wire.Serve`.
+
+```go
+wireHandler, err := websocket.New(shutdownContext, websocket.Options{
+	Wire:          wire.Options{Factory: srv, Hub: hub},
+	Authenticator: checkCredentials,
+	AllowInBand:   true,
+})
+if err != nil {
+	return err
+}
+mux.Handle("/wire", wireHandler)
+```
+
+`checkCredentials` verifies the requested scheme and its JSON credentials with a deadline.
+For example, check the `token` scheme against a deployment secret using a constant-time comparison.
+All admitted clients get the same wire access. Do not share an endpoint or hub across trust boundaries.
+Browser origins must match the request host unless the deployment configures `OriginPatterns`.
+
+Mount the handler behind a TLS-terminating proxy or set `http.Server.TLSConfig` and serve TLS directly.
+Set `ReadHeaderTimeout` and enforce connection and request-rate limits at the listener or proxy.
+Cancel `shutdownContext` during shutdown because `http.Server.Shutdown` leaves upgraded sockets open.
+Close the hub when the process ends.
+
+An authenticated socket receives pings every 15 seconds by default.
+If no matching pong arrives by the next interval, the handler disconnects the client.
+`IdleTimeout` sets the full interval budget. `ReadLimit` caps incoming messages at 16 MiB by default.
+Authentication defaults to a five-second deadline, and the first message cannot exceed 16 KiB.
+`wire.Bounds` still controls output queues and write stalls.
+
 ### `wire.Factory`
 
 `wire.Factory` is the seam between the wire transport (`poo/wire`) and your binary's runtime configuration. The wire server never reads settings or constructs sessions directly; it delegates to the factory:

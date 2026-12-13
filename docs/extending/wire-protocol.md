@@ -1,15 +1,36 @@
 ---
 title: Wire Protocol
-description: JSON-RPC 2.0 control protocol over stdio served by poo serve, including session methods, run methods, server notifications, permission asks, and poo/wire/protocol.
+description: JSON-RPC 2.0 over stdio or WebSockets, including session and run methods, server notifications, and permission asks.
 ---
 
 # Wire Protocol
 
-`poo serve` exposes a JSON-RPC 2.0 control protocol over stdin and stdout, framed as one JSON object per line (NDJSON). The public contract lives in `poo/wire/protocol`.
+`poo serve` sends JSON-RPC 2.0 over stdin and stdout, one JSON object per line (NDJSON).
+The public contract lives in `poo/wire/protocol`.
+A [custom binary](/extending/custom-binary#serving-websocket-clients) can also serve one JSON-RPC message per WebSocket text message.
+
+## WebSocket authentication
+
+Use `wss://` outside a trusted local connection. Native clients can send
+`Authorization: Bearer <token>` on the HTTP upgrade request. The token cannot contain spaces or commas.
+Rejected credentials return HTTP 401 with a JSON-RPC error whose `data.code` is `unauthenticated`.
+
+If the endpoint permits in-band authentication, a browser can open the socket without that header.
+Its first text message must be a `poo/authenticate` request with an ID:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"poo/authenticate","params":{"scheme":"token","credentials":"your-token"}}
+```
+
+The deployment chooses which schemes and credentials it accepts.
+A successful reply has `result: {}`. A rejected request gets `data.code: "unauthenticated"` and the socket closes.
+Wait for authentication to succeed before sending `poo/initialize`.
+After a disconnect, authenticate and initialize again before calling `session/attach`.
 
 ## Handshake (`poo/initialize`)
 
-`poo/initialize` must be the first request on the stream. Calling any other method before the handshake succeeds returns JSON-RPC error `-32002` (`data.code: "not_initialized"`).
+After any transport authentication, `poo/initialize` must be the first wire request.
+Calling any other wire method before the handshake succeeds returns `-32002` (`data.code: "not_initialized"`).
 
 The client sends its supported `protocol_versions` (currently `[1]`), name, version, and `capabilities`:
 

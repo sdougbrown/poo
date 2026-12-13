@@ -3,8 +3,7 @@
 //
 // The suite is black box. It starts a binary, points it at a fake
 // OpenAI-compatible endpoint through a settings file it generates, and
-// drives the binary over stdin and stdout. It never reaches into the
-// binary: everything it knows, it learns from the protocol.
+// drives it over the wire. It observes the binary through the protocol.
 //
 // The suite is reusable. A binary that links the wire protocol may be
 // checked against it, and the binary's own CI runs it. The flows
@@ -25,6 +24,7 @@ package conformance
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -62,6 +62,18 @@ type Target struct {
 	// the value is the target's business, and the suite's own
 	// environment stays as it is.
 	Env []string
+	// Connect uses the binary's stdout to discover and open its transport.
+	// Nil uses NDJSON over stdin and stdout. The binary must serve one
+	// connection per process and exit when the connection ends.
+	Connect func(t *testing.T, stdout io.Reader) Connection
+}
+
+// Connection exchanges complete messages with a conformance binary.
+// Close hangs up. The suite calls these methods concurrently.
+type Connection interface {
+	ReadMessage() ([]byte, error)
+	WriteMessage([]byte) error
+	Close() error
 }
 
 // Fixtures are the scripted provider turns and the environment.

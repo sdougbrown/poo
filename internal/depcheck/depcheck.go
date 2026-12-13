@@ -167,6 +167,7 @@ func (c Checker) rules() []rule {
 		{path: m + "/wire/protocol"},
 		{path: m + "/wire", allowed: []string{m + "/core", m + "/safety/perm", m + "/session", m + "/wire/protocol"}},
 		{path: m + "/wire/conformance", allowed: []string{m + "/wire/protocol"}},
+		{path: m + "/wire/websocket", allowed: []string{m + "/wire", m + "/wire/protocol"}, external: true},
 		// The one connection every Go client talks through: the wire
 		// contract, the standard library, the base data the intents and
 		// keymap are, and the evaluator that judges the table — so a

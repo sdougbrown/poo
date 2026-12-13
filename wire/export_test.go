@@ -14,5 +14,5 @@ func ServeWithHintHooks(opts Options, hooks HintHooks) error {
 	s.out.onHintQueued = hooks.OnHintQueued
 	s.out.onHintRefused = hooks.OnHintRefused
 	s.out.onHintEvicted = hooks.OnHintEvicted
-	return s.run()
+	return s.runStream()
 }
