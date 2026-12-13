@@ -67,6 +67,9 @@ type fakeServer struct {
 	refuseRefresh bool
 	// defaultProfile names the profile the handshake answers with.
 	defaultProfile string
+	// build names the binary the handshake answers with, when the test
+	// wants one beside the default "poo-test".
+	build protocol.Build
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
 	// form is what a form.open intent answers with.
@@ -252,9 +255,9 @@ func (s *fakeServer) line(line string) {
 		}
 		s.reply(request.ID, map[string]any{
 			"protocol_version": protocol.Version,
-			"build":            map[string]any{"name": "poo-test"},
 			"profiles":         []any{},
 			"default_profile":  s.defaultProfile,
+			"build":            s.build,
 			"models":           map[string]any{},
 			"capabilities":     capabilities,
 		})

@@ -36,16 +36,21 @@ type welcome struct {
 
 // welcomeOf reads the welcome's facts from what the session holds: the
 // handshake's build, and the profile open() resolved — the client's own
-// option, or the handshake's default when it named none. The strings go
-// through the one filter untrusted text draws with, and lose any line
-// breaks a name carried: the welcome draws fixed rows, and its height is
-// part of the frame's arithmetic.
+// option, or the handshake's default when it named none. A build whose
+// name is the brand's own, or empty, reads as the version alone: the row
+// would otherwise say poo twice. The strings go through the one filter
+// untrusted text draws with, and lose any line breaks a name carried: the
+// welcome draws fixed rows, and its height is part of the frame's
+// arithmetic.
 func welcomeOf(sess *session) welcome {
-	name := sanitize.Line(sess.init.Build.Name)
-	if name == "" {
-		name = "poo"
-	}
-	if version := sanitize.Line(sess.init.Build.Version); version != "" {
+	name, version := sanitize.Line(sess.init.Build.Name), sanitize.Line(sess.init.Build.Version)
+	switch {
+	case name == "poo" || name == "":
+		name = ""
+		if version != "" {
+			name = "v" + version
+		}
+	case version != "":
 		name += " v" + version
 	}
 	return welcome{build: name, profile: sanitize.Line(sess.openedProfile)}

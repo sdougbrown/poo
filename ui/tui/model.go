@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -1093,10 +1094,14 @@ func (m *model) footerRows() int {
 const spacerRows = 2
 
 // firstTurn reports that the conversation has not begun: the transcript
-// holds no entries. The frame shows the welcome and lets the draft take
-// the body's rows until it does.
+// holds no entries a turn wrote — a prompt, a reply, a tool call. The
+// frame shows the welcome and lets the draft take the body's rows until
+// it does. The client's own notices — a settle, a capture toggle, a
+// failure — are not turns, so they leave the welcome and the room alone.
 func (m *model) firstTurn() bool {
-	return len(m.transcript.blocks) == 0
+	return !slices.ContainsFunc(m.transcript.blocks, func(b block) bool {
+		return b.kind != blockNotice
+	})
 }
 
 // fitDraftRoom bounds the draft to the room the frame gives it. The room

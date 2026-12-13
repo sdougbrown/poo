@@ -420,12 +420,12 @@ func TestAnOlderServerIsRefusedWithAnUpgrade(t *testing.T) {
 // and the profile the client opened under, and the draft may take the
 // body's rows while the conversation has not begun.
 func TestTheWelcomeOpensTheSession(t *testing.T) {
-	server := &fakeServer{t: t, defaultProfile: "code"}
+	server := &fakeServer{t: t, defaultProfile: "code", build: protocol.Build{Name: "poo-test", Version: "3.2.1"}}
 	m, _ := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
 	rows := screen(m)
-	if got := ansi.Strip(rows[0]); !strings.Contains(got, "◆ poo") || !strings.Contains(got, "poo-test") {
+	if got := ansi.Strip(rows[0]); !strings.Contains(got, "◆ poo") || !strings.Contains(got, "poo-test v3.2.1") {
 		t.Errorf("the frame's first row is %q, want the welcome's brand beside the build", got)
 	}
 	if got := ansi.Strip(rows[1]); got != "profile code" {
@@ -447,6 +447,25 @@ func TestTheWelcomeOpensTheSession(t *testing.T) {
 	typeText(t, m, strings.Repeat("long first prompt ", 40))
 	if got := m.editor.area.MaxHeight; got != room {
 		t.Errorf("typing moved the draft's room from %d to %d", room, got)
+	}
+}
+
+// TestTheWelcomeNamesTheBuildOnce covers the brand row: a build whose
+// name is poo's own reads as the version alone, so the row does not say
+// poo twice, and a differently named binary keeps its name.
+func TestTheWelcomeNamesTheBuildOnce(t *testing.T) {
+	server := &fakeServer{t: t, build: protocol.Build{Name: "poo", Version: "1.2.3"}}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	if got := ansi.Strip(screen(m)[0]); strings.Contains(got, "poo poo") || !strings.Contains(got, "v1.2.3") {
+		t.Errorf("the brand row is %q, want the version without the doubled name", got)
+	}
+
+	server = &fakeServer{t: t, build: protocol.Build{Name: "apoo", Version: "9.9.9"}}
+	m, _ = openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	if got := ansi.Strip(screen(m)[0]); !strings.Contains(got, "apoo v9.9.9") {
+		t.Errorf("the brand row is %q, want the other binary's name with its version", got)
 	}
 }
 
@@ -478,10 +497,18 @@ func TestTheWelcomeYieldsToAHeaderSlotAndTheFirstTurn(t *testing.T) {
 	}
 
 	// The snapshot's user turn starts the conversation: the welcome drops
-	// and the draft holds its compact height.
+	// and the draft holds its compact height. A notice the client drew on
+	// the way is not a turn: it keeps both.
 	snapshot.Rev = 3
 	snapshot.Slots = map[string]protocol.Slot{}
 	m.applySnapshot(snapshot)
+	m.transcript.notice("mouse capture off")
+	if got := ansi.Strip(screen(m)[0]); !strings.Contains(got, "◆ poo") {
+		t.Errorf("a notice dropped the welcome: %q", got)
+	}
+	if got := m.editor.area.MaxHeight; got <= compactDraftHeight {
+		t.Errorf("a notice took the grown room back to %d rows", got)
+	}
 	m.transcript.user("hello")
 	if got := ansi.Strip(screen(m)[0]); strings.Contains(got, "◆ poo") {
 		t.Errorf("a conversation under way kept the welcome: %q", got)
