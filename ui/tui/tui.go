@@ -144,6 +144,10 @@ type session struct {
 	// resumed says the session was opened from disk rather than started, so
 	// its history is paged in before the editor takes a line.
 	resumed bool
+	// openedProfile names the profile the session was opened under: the
+	// client's own option, or the handshake's default when it named none.
+	// It is what the welcome reads; the session answer names no profile.
+	openedProfile string
 	// resumeItems is the history a resumed session pages in, and resumeMore
 	// says older items were left out. resumeErr is the failure the paging
 	// stopped on, if any: the transcript says it, and the session opens.
@@ -204,6 +208,7 @@ func open(ctx context.Context, opts Options) (*session, error) {
 	if profile == "" {
 		profile = info.DefaultProfile
 	}
+	sess.openedProfile = profile
 	sess.resumed = opts.ResumeID != ""
 	if opts.ResumeID != "" {
 		// The session is on disk, and the server resolves the store the way

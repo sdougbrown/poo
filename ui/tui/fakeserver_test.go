@@ -65,6 +65,8 @@ type fakeServer struct {
 	// refuseRefresh makes every models/list refresh refuse, the way an
 	// unreachable endpoint registry does.
 	refuseRefresh bool
+	// defaultProfile names the profile the handshake answers with.
+	defaultProfile string
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
 	// form is what a form.open intent answers with.
@@ -252,6 +254,7 @@ func (s *fakeServer) line(line string) {
 			"protocol_version": protocol.Version,
 			"build":            map[string]any{"name": "poo-test"},
 			"profiles":         []any{},
+			"default_profile":  s.defaultProfile,
 			"models":           map[string]any{},
 			"capabilities":     capabilities,
 		})

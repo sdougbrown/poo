@@ -19,7 +19,9 @@ poo tui --resume 0195c8a2-7b1e-7000-8000-000000000001
 
 ## Layout
 
-From the top: the host's `header` slot, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+From the top: the header, the transcript, the host's `widgets.above_editor` slot, the editor, and the footer. A blank row sits above the `widgets.above_editor` slot, and another sits between the editor and the footer. The footer's bottom row draws two slots side by side. The left slot's line before its last takes the row above. The jobs panel draws over the transcript, and the ask, palette and form overlays draw over its bottom rows.
+
+A session whose conversation has not begun draws poo's own welcome where the header goes. The welcome names the build the server announced and the profile the session runs under, with one line of keys. A host that renders the [`header` slot](/capabilities/ui-plugins#slots) owns the position and replaces it, and the welcome turns off once the first turn fills the transcript.
 
 While a run works, a spinner turns in place of the editor's `❯` mark. The client animates it, so it turns between state updates.
 
@@ -53,6 +55,8 @@ Replies render as markdown, as they do in [the repl](/getting-started/repl), in 
 | `PgUp` / `PgDn`, `↑` / `↓` | Move through a multiline draft. Past the draft's first or last row, or while the jobs panel is open, scroll the transcript. |
 
 The keymap is data (`client/base`). A host may send its own with a view, and the client resolves the host's when it does.
+
+A fresh session's draft grows into the transcript's rows, every one but the footer's, so a long first prompt stays on screen beside the welcome. Once the conversation has begun, the draft holds to six rows.
 
 `Alt` keys need a terminal that sends `Alt` as an escape prefix. On macOS, turn on the terminal's "Use Option as Meta key" setting.
 
