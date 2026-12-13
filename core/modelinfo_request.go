@@ -435,19 +435,26 @@ func QuietestLevel(levels []string) string {
 //
 //	setting        none      toggle                  effort                  budget
 //	default        no field  no field                no field                no field
-//	off            no field  enable_thinking=false   the model's off word    no field
+//	off/none       no field  enable_thinking=false   the model's off word    no field
 //	named level    error     enable_thinking=true    reasoning_effort=<lvl>  error
 //	<budget>       error     enable_thinking=true    error                   budget=<n>
 //
 // The named levels are ReasoningLevelNames, and a level the model declares
 // is one the model takes: a level the model names, an off word included,
-// is sent by name as the model spells it. A model whose reasoning cannot
+// is sent by name as the model spells it. The two off words name one
+// setting, so a request that names either is the off request, and the wire
+// word it sends is the model's own. A model whose reasoning cannot
 // be controlled takes no field but the default: it cannot be asked to be
 // quiet, and a level that asks it to think is a configuration error. An
 // effort model and a budget model each take their own kind of setting,
 // and a setting of the other kind is a configuration error as well.
 func (m ModelInfo) ReasoningFields(setting string) ([]ReasoningField, error) {
 	normalized := strings.ToLower(strings.TrimSpace(setting))
+	// Both off words name one setting: a request that names either is the
+	// off request, and the paths below send the model's own word for it.
+	if slices.Contains(ReasoningOffWords, normalized) {
+		normalized = ReasoningOffWords[0]
+	}
 	// The default is not a level of the model's: it names the request poo
 	// sends, and every model takes a request that carries no field.
 	if normalized == "" || normalized == "default" {
@@ -561,8 +568,9 @@ func (m ModelInfo) reasoningPath(fallback string) string {
 //
 // The level is one of ReasoningLevelNames or a token budget. "default" is
 // the one setting every model takes: it names the request poo sends, not
-// the model's thinking, and it asks for no field at all. "off" asks the
-// model not to think, and every model takes it — a model that has an off
+// the model's thinking, and it asks for no field at all. The off words —
+// "off" and "none", one setting in two spellings — ask the model not to
+// think, and every model takes the setting: a model that declares an off
 // word or a switch is asked explicitly, and one that has neither is left
 // alone, which is as close to off as its wire can say.
 //
@@ -582,10 +590,10 @@ func (m ModelInfo) CheckReasoning(level string) error {
 		return nil
 	}
 	// A declared level is the model's own list, checked against its
-	// control. Off is beside the list: poo can always ask the model to
-	// be quiet, in the words the control takes or by sending no field
-	// at all.
-	if levels := m.ReasoningLevels; len(levels) > 0 && !strings.EqualFold(normalized, "off") {
+	// control. The off words are beside the list: poo can always ask the
+	// model to be quiet, in either spelling, and the word on the wire is
+	// the model's own or no field at all.
+	if levels := m.ReasoningLevels; len(levels) > 0 && !slices.Contains(ReasoningOffWords, normalized) {
 		if _, ok := m.declaredLevel(normalized); !ok {
 			// The persistent mode is outside ReasoningLevelNames, and a
 			// model offers it only by declaring it: the refusal is the

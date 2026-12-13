@@ -518,3 +518,24 @@ func TestCheckReasoningTreatsTheDeclaredOffWordAsOneSetting(t *testing.T) {
 		t.Errorf("off is sent as %v, want the model's own word none", fields)
 	}
 }
+
+// TestTheOffSettingOnAListThatSpellsOffFirst covers the setting aliases:
+// a model whose list declares "off" before "none" takes the "none"
+// setting, and the word on the wire is the list's own "off".
+func TestTheOffSettingOnAListThatSpellsOffFirst(t *testing.T) {
+	info := core.ModelInfo{
+		Name:            "retained",
+		Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort},
+		ReasoningLevels: []string{"off", "low", "high"},
+	}
+	if err := info.CheckReasoning("none"); err != nil {
+		t.Fatalf("the none setting: %v", err)
+	}
+	fields, err := info.ReasoningFields("none")
+	if err != nil {
+		t.Fatalf("the fields: %v", err)
+	}
+	if len(fields) != 1 || fields[0].Value != "off" {
+		t.Errorf("none is sent as %v, want the model's own word off", fields)
+	}
+}

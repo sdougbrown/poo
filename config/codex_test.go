@@ -1149,6 +1149,7 @@ func TestCodexReasoningNeverFallsBackToPersistent(t *testing.T) {
 		{"persistent first", []string{"persistent", "low", "high"}, "low"},
 		{"persistent alone", []string{"persistent"}, ""},
 		{"an off word wins", []string{"off", "low"}, ""},
+		{"the other off word wins", []string{"none", "low"}, ""},
 		{"the usual list", []string{"low", "medium", "high"}, "low"},
 	}
 	for _, c := range cases {
