@@ -954,6 +954,15 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	} else {
 		events, next, more = entry.eventsAfter(params.AfterSeq, budget)
 	}
+	for i, evt := range events {
+		if len(eventAttachmentMetadata(evt)) == 0 {
+			continue
+		}
+		line, err := encodeNotificationLine(protocol.MethodEvent, evt)
+		if err == nil && len(line) > s.bounds.QueueBytes {
+			events[i] = compactInputEvent(evt)
+		}
+	}
 	result := protocol.InspectResult{
 		Events:  events,
 		NextSeq: next,

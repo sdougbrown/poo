@@ -136,12 +136,30 @@ func testInputAttachmentPages(t *testing.T, hub *Hub, kind core.EventName) {
 			t.Fatalf("params %s: got %v, want %s", tc.params, err, tc.code)
 		}
 	}
-	if hub == nil {
-		return
+	if hub != nil {
+		joining := newServer(Options{Hub: hub, Bounds: bounds})
+		if _, err := joining.sessionAttach(protocol.Request{Method: protocol.MethodSessionAttach, Params: json.RawMessage(`{"session_id":"s1"}`)}); err != nil {
+			t.Fatal(err)
+		}
+		readEvent(joining)
+		if _, err := joining.sessionDetach(json.RawMessage(`{"session_id":"s1"}`)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	joining := newServer(Options{Hub: hub, Bounds: bounds})
-	if _, err := joining.sessionAttach(protocol.Request{Method: protocol.MethodSessionAttach, Params: json.RawMessage(`{"session_id":"s1"}`)}); err != nil {
+	if err := observer.Observe(core.Event{Name: kind, Payload: map[string]any{
+		"run_id": "run1", "input_id": "in2", "mode": "steer", "attachments": metadata[:10],
+	}}); err != nil {
 		t.Fatal(err)
 	}
-	readEvent(joining)
+	var n protocol.Notification
+	var evt protocol.Event
+	if err := json.Unmarshal(read(owner), &n); err != nil || n.Method != protocol.MethodEvent {
+		t.Fatalf("expected an event notification, got %+v (%v)", n, err)
+	}
+	if err := json.Unmarshal(n.Params, &evt); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := evt.Payload["attachments"].([]any); len(got) != 10 || evt.Payload["attachment_count"] != nil {
+		t.Fatalf("metadata that fits must remain inline: %+v", evt)
+	}
 }

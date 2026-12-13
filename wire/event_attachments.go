@@ -28,16 +28,9 @@ func compactInputEvent(evt protocol.Event) protocol.Event {
 	return evt
 }
 
-func projectInputEvent(evt protocol.Event, budget int) protocol.Event {
-	if len(eventAttachmentMetadata(evt)) != 0 && sizeOfEvent(evt) > budget {
-		return compactInputEvent(evt)
-	}
-	return evt
-}
-
 func encodeEventLine(evt protocol.Event, queueBytes int) ([]byte, error) {
 	line, err := encodeNotificationLine(protocol.MethodEvent, evt)
-	if err == nil && len(line) > halfQueueBudget(queueBytes) && len(eventAttachmentMetadata(evt)) != 0 {
+	if err == nil && len(line) > queueBytes && len(eventAttachmentMetadata(evt)) != 0 {
 		return encodeNotificationLine(protocol.MethodEvent, compactInputEvent(evt))
 	}
 	return line, err

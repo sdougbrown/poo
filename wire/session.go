@@ -293,12 +293,7 @@ func snapshotEventsAfter(log []protocol.Event, after int64) (events []protocol.E
 // Size events outside the log lock. Even an oversized first event makes
 // progress; a cut page resumes at the last event the client received.
 func pageEventsAfter(events []protocol.Event, tail int64, budget int) ([]protocol.Event, int64, bool) {
-	out, cut := core.PageHeadWithinByteBudget(events, func(evt protocol.Event) int {
-		return sizeOfEvent(projectInputEvent(evt, budget))
-	}, budget)
-	for i, evt := range out {
-		out[i] = projectInputEvent(evt, budget)
-	}
+	out, cut := core.PageHeadWithinByteBudget(events, sizeOfEvent, budget)
 	if cut {
 		tail = out[len(out)-1].Seq
 	}
@@ -506,7 +501,7 @@ func announceEvent(srv *server, targets []*attachment, entry *session, evt proto
 	for _, att := range targets {
 		s := att.srv
 		sendLine, sendErr := line, err
-		if hasMetadata && len(line) > halfQueueBudget(s.bounds.QueueBytes) {
+		if hasMetadata && len(line) > s.bounds.QueueBytes {
 			sendLine, sendErr = compact()
 		}
 		s.mu.Lock()
