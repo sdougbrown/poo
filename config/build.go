@@ -21,6 +21,7 @@ import (
 	lspwire "github.com/sdougbrown/poo/ext/lsp/wire"
 	"github.com/sdougbrown/poo/ext/mcp/manifest"
 	"github.com/sdougbrown/poo/ext/mcp/wire"
+	"github.com/sdougbrown/poo/provider/claudeagent"
 	"github.com/sdougbrown/poo/ext/skill"
 	"github.com/sdougbrown/poo/internal/caps"
 	"github.com/sdougbrown/poo/provider/anthropic"
@@ -4997,6 +4998,18 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			HTTPClient:    r.httpClient,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
+	case poo.APIClaudeAgent:
+		// Spike: the CLI owns the credential, so there is no endpoint
+		// key and no session header. The executable resolves from the
+		// environment until the settings schema grows a home for it.
+		executable := os.Getenv("POO_CLAUDE_PATH")
+		if executable == "" {
+			executable = "claude"
+		}
+		return claudeagent.New(claudeagent.Options{
+			Executable: executable,
+			Model:      model.ModelID,
+		}, nil), nil
 	default:
 		return nil, &Error{
 			Code:  CodeUnsupported,

@@ -368,6 +368,11 @@ func (c Checker) rules() []rule {
 				m + "/provider/openai",
 				m + "/provider/responses",
 				m + "/provider/anthropic",
+				// The CLI-agent driver and its Claude Code adapter:
+				// the build composes the claude_agent transport for
+				// the models that name the API.
+				m + "/provider/clidriver",
+				m + "/provider/claudeagent",
 				m + "/provider/auth",
 				m + "/session",
 				m + "/wire",

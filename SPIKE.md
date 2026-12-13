@@ -1,0 +1,73 @@
+# Spike: the Claude Agent provider shape in poo
+
+A throwaway exploration of the provider shape OpenCode ships as
+`claude-agent`: drive the Claude Code CLI as a subprocess, let the CLI own
+the model call and the agent loop, and keep poo as the harness above it.
+Nothing here is merged behavior; every design decision is annotated in the
+package docs.
+
+## What is here
+
+- **`provider/clidriver`** — the generic "CLI provider" seam. Owns only what
+  every scripted CLI agent shares: process lifecycle, env, stdin writer,
+  stdout ndjson reader, stderr capture, wait, cancel. Knows no protocol, so
+  conformance tests can prove the lifecycle against any scripted fake.
+- **`provider/claudeagent`** — the Claude Code adapter. Speaks the CLI's
+  stream-json protocol subset, implements `core.ChatTransport`, and maps
+  CLI events to poo's stream items. `testdata/fakeclaude` is a scripted
+  CLI double (session files, launch records, hang and error modes).
+- **`core/model.go`** — `APIClaudeAgent` ("claude_agent") joins the wire
+  APIs.
+- **`config/build.go`** — the `Runtime.Transport` dispatch case; the
+  executable resolves from `POO_CLAUDE_PATH` until settings grow a home
+  for it.
+- **`internal/depcheck/depcheck.go`** — the server closure allowlist grows
+  the two new packages.
+
+## What the tests prove
+
+`go test -race ./provider/clidriver/ ./provider/claudeagent/`:
+
+- The driver's lifecycle: a scripted turn comes back as one transcript, a
+  cancelled process reports its kill, a CLI that ends without a result is
+  visible, a missing executable fails to start.
+- The adapter: deltas, usage (with cache reads), finish reasons, the
+  resume of the CLI conversation across two requests, delegated tool calls
+  surfacing as annotations but never as poo tool calls, error results,
+  refused forks — and, end to end, a `core.Session` run through the
+  transport that settles `end_turn` with the CLI's answer in the log.
+
+## The three design conclusions the spike sharpens
+
+1. **History ownership is the cost.** The CLI is stateful and poo's
+   transports are stateless; the transport bridges that by keying a CLI
+   session per poo session and resuming it, sending only new messages
+   rendered as one user turn. poo's store becomes a mirror. Any real
+   version lives or dies on this seam.
+2. **Compaction moves, it does not disappear.** Unlike OpenCode (which
+   strangles the CLI's compaction and runs its own), this posture leaves
+   the CLI's auto compaction on and refuses poo's forks — poo's compaction
+   strategies cannot take part.
+3. **Delegated tool calls are observable but not governed.** They surface
+   as thinking-kind annotations in poo's transcript, but they execute
+   through the CLI's own MCP config (`--mcp-config`; the cli-registry
+   stdio MCP server is the intended filler) — poo's sandbox and permission
+   rules do not gate them.
+
+## Try it against the real CLI
+
+```sh
+go run ./cmd/poo ... # not wired end-to-end; the transport is reachable
+                     # from tests and from Runtime.Transport today
+```
+
+The transport is real `core.ChatTransport`; wiring a catalog entry and
+settings fields for it is deliberately left out of the spike.
+
+## Billing note
+
+The transport sets `CLAUDE_CODE_ENTRYPOINT=poo` for the same reason
+OpenCode sets its own name: the SDK/CLI default `sdk-*` label is metered
+against a subscription's 5-hour window ~1.8–2.9x faster than named
+surfaces (anthropics/claude-code#97074, open). Unverified for an arbitrary
+name — measure before trusting a subscription login for heavy work.
