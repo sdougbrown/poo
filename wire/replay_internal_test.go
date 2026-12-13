@@ -2,29 +2,12 @@ package wire
 
 import (
 	"encoding/json"
-	"math"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
-
-func TestInspectKeepsTheHighestExtensionCursor(t *testing.T) {
-	srv := newServer(Options{})
-	entry := &session{id: "s", changed: make(chan struct{})}
-	srv.register(entry)
-	n := notifier{srv: srv}
-	for _, seq := range []int64{math.MaxInt64, 0} {
-		if err := n.NotifyEvent(entry.id, protocol.Event{Seq: seq, Type: "test"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	events, next, more := entry.eventsAfter(0, 1024)
-	if len(events) != 1 || events[0].Seq != math.MaxInt64 || next != math.MaxInt64 || more {
-		t.Fatalf("inspect returned %v, next=%d, more=%t", events, next, more)
-	}
-}
 
 func TestReplayFitsTheJoiningConnectionOrResetsWithoutAPrefix(t *testing.T) {
 	owner := newServer(Options{Hub: NewHub()})

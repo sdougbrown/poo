@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -122,37 +123,44 @@ func (entry *session) hubClose(source string) error {
 }
 
 // record adds an event to the session's log and wakes the waiters. It
-// returns the attachments the event's notification reaches, captured under
-// the session's lock: the set a hub fan-out announces to is taken while
+// returns the attachments the event's notification reaches and the event as
+// the log holds it, numbered; an event a caller numbered above the
+// counter's next is refused. The attachments are captured under the
+// session's lock: the set a hub fan-out announces to is taken while
 // the event enters the log and the buffer, so a connection that attaches
 // concurrently reads the event from the replay or from the fan-out —
 // never both, and never neither.
-func (s *session) record(evt protocol.Event) ([]*attachment, protocol.Event) {
-	return s.recordEvent(evt, true)
+func (s *session) record(evt protocol.Event) ([]*attachment, protocol.Event, error) {
+	return s.numberEvent(evt, true)
 }
 
 // recordExtension adds an extension's event to the session's log and wakes
 // the waiters.
 //
 // The event is not read for a run's outcome: only the observer's own
-// delivery settles a run, so an extension cannot forge one.
-func (s *session) recordExtension(evt protocol.Event) ([]*attachment, protocol.Event) {
-	return s.recordEvent(evt, false)
+// delivery settles a run, so an extension cannot forge one. The extension
+// names no sequence of its own. A number above the counter's next is
+// refused: admitting it lifts the counter onto its ceiling, and the next
+// event's number wraps negative.
+func (s *session) recordExtension(evt protocol.Event) ([]*attachment, protocol.Event, error) {
+	return s.numberEvent(evt, false)
 }
 
-// recordEvent numbers the event, appends it, and wakes the waiters.
+// numberEvent numbers the event, appends it, and wakes the waiters.
 //
-// The number is the wire's own and it only rises: the core numbers its
-// events independently, so a core event and an extension event that arrive
-// close together would otherwise collide. An event that names a number the
+// The number is the wire's own. The core numbers its events independently,
+// so a core event and an extension event that arrive close together
+// otherwise collide; a caller-supplied number above the counter's next is
+// refused, since admitting it lifts the counter onto its ceiling and the
+// next event's number wraps negative. An event that names a number the
 // wire has already passed takes the next one, and every number in the log
-// is unique and increasing. The attachments the event's notification reaches
-// are captured under the same lock beside the event's entry into the log
-// and the buffer, so a connection that attaches concurrently reads the
-// event from its replay or from the fan-out — never both, and never
+// is unique and increasing. The attachments the event's notification
+// reaches are captured under the same lock beside the event's entry into
+// the log and the buffer, so a connection that attaches concurrently reads
+// the event from its replay or from the fan-out — never both, and never
 // neither. When trackSettled is set, a settle event records its run's
 // outcome for the waiters.
-func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachment, protocol.Event) {
+func (s *session) numberEvent(evt protocol.Event, trackSettled bool) ([]*attachment, protocol.Event, error) {
 	evt.SessionID = s.id
 	settled, isSettled := protocol.Settled{}, false
 	if trackSettled && evt.Type == string(core.EventRunSettled) {
@@ -160,7 +168,15 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachm
 	}
 	var targets []*attachment
 	s.mu.Lock()
-	if evt.Seq <= s.wireSeq {
+	if evt.Seq > s.wireSeq+1 {
+		// The caller named a number above the counter's next. The counter
+		// is the wire's own. If the wire admits the number, the counter
+		// reaches its ceiling, and the next event's number wraps negative.
+		at := s.wireSeq
+		s.mu.Unlock()
+		return nil, evt, fmt.Errorf("wire: an event cannot be numbered %d, above the sequence the wire is at: %d", evt.Seq, at)
+	}
+	if evt.Seq != s.wireSeq+1 {
 		evt.Seq = s.wireSeq + 1
 	}
 	s.wireSeq = evt.Seq
@@ -183,7 +199,7 @@ func (s *session) recordEvent(evt protocol.Event, trackSettled bool) ([]*attachm
 	}
 	s.mu.Unlock()
 	s.signal()
-	return targets, evt
+	return targets, evt, nil
 }
 
 // signal wakes the waiters.
@@ -195,7 +211,7 @@ func (s *session) signal() {
 	close(changed)
 }
 
-// The replay and registration share recordEvent's lock. A new attachment
+// The replay and registration share numberEvent's lock. A new attachment
 // sees each event either in the replay or live behind the answer.
 func (s *session) attachAndReplay(srv *server, req protocol.Request, after int64) *protocol.Error {
 	load := req.Method == protocol.MethodSessionLoad
@@ -476,7 +492,10 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	// The notification keeps the logged session ID and sequence number,
 	// even when the wire replaces an oversized attachments list with its count.
 	evt.SessionID = entry.id
-	targets, evt := entry.record(evt)
+	targets, evt, err := entry.record(evt)
+	if err != nil {
+		return err
+	}
 	return announceEvent(o.srv, targets, entry, evt)
 }
 

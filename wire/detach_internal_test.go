@@ -29,7 +29,7 @@ func TestOldDeliveryCannotFollowReplayOnTheSameConnection(t *testing.T) {
 	entry := openingForTest(t, srv)
 	srv.register(entry)
 	old := srv.attachmentOf(entry)
-	targets, event := entry.record(protocol.Event{Type: "test"})
+	targets, event, _ := entry.numberEvent(protocol.Event{Type: "test"}, true)
 	params := json.RawMessage(`{"session_id":"s1"}`)
 	if _, err := srv.sessionDetach(params); err != nil {
 		t.Fatal(err)
