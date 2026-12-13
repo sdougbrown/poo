@@ -185,6 +185,49 @@ func TestADelegatedToolCallStaysVisibleAsAnAnnotation(t *testing.T) {
 	}
 }
 
+func TestASecondSessionStartsAFreshCLIConversation(t *testing.T) {
+	tr, _ := newTransport(t)
+	// The fake counts the user messages its session file holds, so a
+	// reply of 1 proves the second poo session keyed a CLI session of
+	// its own instead of resuming the first's.
+	if _, _, err := tr.Stream(context.Background(), request("s1", "remember this")); err != nil {
+		t.Fatalf("streaming s1: %v", err)
+	}
+	second, _, err := tr.Stream(context.Background(), request("s2", "and this"))
+	if err != nil {
+		t.Fatalf("streaming s2: %v", err)
+	}
+	if got := textOf(drain(t, second)); got != "I have seen 1 of your messages" {
+		t.Errorf("session s2's answer is %q, want a fresh session's count", got)
+	}
+}
+
+func TestAnUndecodableLineDoesNotBreakTheTurn(t *testing.T) {
+	tr, _ := newTransport(t, "FAKE_CLAUDE_GARBAGE=1", "FAKE_CLAUDE_REPLY=still here")
+	r, _, err := tr.Stream(context.Background(), request("s1", "hello"))
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	if got := textOf(drain(t, r)); got != "still here" {
+		t.Errorf("the answer is %q, want the turn to carry past the garbage line", got)
+	}
+}
+
+func TestACloseBeforeTheResultKillsTheCLI(t *testing.T) {
+	tr, _ := newTransport(t, "FAKE_CLAUDE_HANG=1")
+	r, _, err := tr.Stream(context.Background(), request("s1", "hello"))
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	// The fake reads its stdin before it speaks, so the transport's
+	// stdin close is what lets it reach the init event it hangs after.
+	// A reader closed before any result must not leave the CLI running:
+	// the close reports the kill or the fake's own exit, whichever won.
+	if err := r.Close(); err == nil {
+		t.Error("the reader closed cleanly before any result, want the CLI's failure")
+	}
+}
+
 func TestAnErrorResultBreaksTheRun(t *testing.T) {
 	tr, _ := newTransport(t, "FAKE_CLAUDE_SUBTYPE=error_during_execution")
 	r, _, err := tr.Stream(context.Background(), request("s1", "hello"))

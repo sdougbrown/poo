@@ -124,3 +124,67 @@ func TestACLIAgentModelRunsAgainstATestBinary(t *testing.T) {
 		t.Error("the session log holds no answer from the CLI")
 	}
 }
+
+// TestTheEntrypointEnvironmentOverridesTheEndpointPath covers the seam's
+// precedence: POO_CLAUDE_PATH wins over the endpoint's executable path,
+// which is how an operator retargets every cli_agent model at once.
+func TestTheEntrypointEnvironmentOverridesTheEndpointPath(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv("POO_CLAUDE_PATH", fake)
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  claude:\n" +
+		"    endpoint: /no/such/binary\n" +
+		"    skip_probe: true\n" +
+		"models:\n" +
+		"  cli-agent:\n" +
+		"    endpoint: claude\n" +
+		"    model_id: opus\n" +
+		"    api: cli_agent\n" +
+		"    ops: [chat]\n" +
+		"    context_limit: 32768\n" +
+		"roles:\n" +
+		"  chat: cli-agent\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding the settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving the chat model: %v", err)
+	}
+	tr, err := runtime.Transport(model)
+	if err != nil {
+		t.Fatalf("building the transport: %v", err)
+	}
+	r, _, err := tr.Stream(context.Background(), core.ChatRequest{
+		SessionID: "s1",
+		Messages: []core.Message{{
+			Role:    "user",
+			Content: []core.ContentBlock{{Kind: core.ContentText, Text: "hello"}},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	if got := textOfDrain(t, r); got != "I have seen 1 of your messages" {
+		t.Errorf("the answer is %q, want the fake's reply through the env override", got)
+	}
+}
+
+// textOfDrain reads a stream to its end and joins its text deltas.
+func textOfDrain(t *testing.T, r core.StreamReader) string {
+	t.Helper()
+	var parts []string
+	for {
+		item, err := r.Next()
+		if err != nil {
+			r.Close()
+			return strings.Join(parts, "")
+		}
+		if item.Kind == "delta" && item.Delta != nil && item.Delta.Kind == "text" {
+			parts = append(parts, item.Delta.Text)
+		}
+	}
+}

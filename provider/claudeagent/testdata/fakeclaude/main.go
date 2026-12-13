@@ -154,6 +154,11 @@ func main() {
 		os.Exit(3)
 	}
 
+	if os.Getenv("FAKE_CLAUDE_GARBAGE") == "1" {
+		// A line the transport cannot decode, which it logs and skips.
+		fmt.Println("not json")
+	}
+
 	var content []contentBlock
 	if thinking := os.Getenv("FAKE_CLAUDE_THINKING"); thinking != "" {
 		content = append(content, contentBlock{Type: "thinking", Thinking: thinking})
