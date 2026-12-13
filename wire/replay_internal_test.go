@@ -161,6 +161,42 @@ func TestAttachResetRecovery(t *testing.T) {
 	}
 }
 
+func TestAttachResetStillFitsWithoutOptionalRecovery(t *testing.T) {
+	owner := newServer(Options{Hub: NewHub(), Bounds: Bounds{ReplayMessages: 1}})
+	entry := openingForTest(t, owner)
+	owner.register(entry)
+	entry.record(protocol.Event{Type: "test"})
+	entry.record(protocol.Event{Type: "test"})
+	req := protocol.Request{ID: json.RawMessage(`1`), Method: protocol.MethodSessionAttach,
+		Params: json.RawMessage(`{"session_id":"s1"}`)}
+	legacy := newServer(Options{Hub: owner.hub})
+	_, err := legacy.dispatch(req)
+	if err == nil {
+		t.Fatal("legacy attach did not reset")
+	}
+	legacy.respondError(req.ID, err)
+	want, _ := legacy.out.pop()
+	queued := []byte("{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{}}\n")
+	joiner := newServer(Options{Hub: owner.hub, Bounds: Bounds{QueueBytes: len(queued) + len(want)}})
+	joiner.liveState = true
+	if err := joiner.out.push(queued); err != nil {
+		t.Fatal(err)
+	}
+	_, err = joiner.dispatch(req)
+	if err == nil || err.Data == nil || err.Data.Recovery == nil {
+		t.Fatalf("attach reset = %v, want recovery before fitting to the queue", err)
+	}
+	joiner.respondError(req.ID, err)
+	if joiner.failedNow() {
+		t.Fatal("optional recovery exhausted the queue and closed the connection")
+	}
+	first, _ := joiner.out.pop()
+	second, _ := joiner.out.pop()
+	if string(first) != string(queued) || string(second) != string(want) {
+		t.Fatalf("queued responses = %q then %q, want %q then %q", first, second, queued, want)
+	}
+}
+
 // A replay buffer's byte budget evicts on its own: the retained tail
 // fits the byte budget, the floor advances past the dropped events, and
 // the drop accounting does not leak bytes it dropped.

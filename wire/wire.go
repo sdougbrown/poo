@@ -731,7 +731,24 @@ func (s *server) respondError(id json.RawMessage, rerr *protocol.Error) {
 		// asked for no answer.
 		return
 	}
-	_ = s.send(protocol.Response{JSONRPC: "2.0", ID: id, Error: rerr})
+	response := protocol.Response{JSONRPC: "2.0", ID: id, Error: rerr}
+	if rerr.Data != nil && rerr.Data.Recovery != nil {
+		// The refusal takes priority over optional recovery data.
+		if line, err := json.Marshal(response); err == nil {
+			err = s.out.push(append(line, '\n'))
+			if err != errOutputOverflow {
+				if err != nil {
+					s.fail(err)
+				}
+				return
+			}
+			base, data := *rerr, *rerr.Data
+			data.Recovery = nil
+			base.Data = &data
+			response.Error = &base
+		}
+	}
+	_ = s.send(response)
 }
 
 // encodeNotificationLine returns the JSON-RPC notification line for a method

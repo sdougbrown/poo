@@ -5571,8 +5571,10 @@ below the buffer's floor.
 A replay and its response must fit together in the receiving connection's
 output queue. Otherwise `session/attach` or `session/load` returns
 `attach_reset` without sending a partial replay or adding an attachment.
-Clients that negotiated `live_state` receive `error.data.recovery` on either
-refusal. Other clients receive the original `attach_reset` without recovery data.
+For clients that negotiated `live_state`, either refusal can include
+`error.data.recovery`. If the extra data does not fit in the output queue,
+the server sends the refusal without it. Other clients always receive the
+original `attach_reset` without recovery data.
 
 | Field | Use |
 | --- | --- |
