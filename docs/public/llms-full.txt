@@ -5241,8 +5241,8 @@ The handshake params must decode into `protocol.InitializeParams` on a live conn
 
 - `conn.Call(method, params, result)` sends one request and waits up to `CallTimeout` for its answer, decoding the result when the caller gave one. The methods and their params and results are [the wire protocol's](/extending/wire-protocol).
 - `conn.Events()` is the stream of run events: a client reads it on its own goroutine and renders between reads. `EventBacklog` bounds how many wait; a full backlog fails the connection, because a client that stopped reading is a client that stopped.
-- `conn.Asks()` is the stream of permission asks. The server blocks the call an ask is about until the client answers, and a client that is not taking asks gets the refusal path for free: the connection answers the ask denied so the session never hangs.
-- `conn.Answer(id, result)` answers an ask; `conn.Done()` closes when the connection ends, and `conn.Err()` says why — `client.ErrServerClosed` when the server left, `client.ErrEventBacklog` on overflow.
+- `conn.Asks()` delivers answerable permission requests in wire order. If the ask channel is full, the connection denies an incoming ask rather than leave the session waiting.
+- `conn.Answer(ask.ID, result)` answers a request by echoing its transport ID. `conn.Done()` closes when the connection ends. `conn.Err()` reports why: `client.ErrServerClosed` when the server left, or `client.ErrEventBacklog` on overflow.
 
 ## The live-state contract
 
@@ -5732,21 +5732,27 @@ ends leaves the wait with `session_closed`. Once the close returns the
 session is gone, and a later `run/inspect` for it returns
 `session_not_found`.
 
+### Server-initiated requests
+
+The server assigns each request an opaque string `id`, unique on that connection. The client echoes it in the response without parsing it. The logical identity lives in `params`, not in the transport ID.
+
 ### Permission asks (`permission/ask`)
 
-Unlike `event` notifications, a permission ask is a **server-initiated JSON-RPC request** with an `id` equal to `params.ask_id`:
+A permission ask is a server-initiated request. Its logical identity is the pair `(session_id, ask_id)`:
 
 ```json
-{"jsonrpc":"2.0","id":"ask-1","method":"permission/ask","params":{"session_id":"01J...","run_id":"r1","ask_id":"ask-1","tool":"bash","summary":"rm -rf build","class":"side_effecting","reason":"policy"}}
+{"jsonrpc":"2.0","id":"srv-1","method":"permission/ask","params":{"session_id":"01J...","run_id":"r1","ask_id":"a1","tool":"bash","summary":"rm -rf build","class":"side_effecting","reason":"policy"}}
 ```
 
-For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the matching `id` and a `protocol.AskResult`. On a hub-serving binary the ask reaches every attachment that negotiated `permission_answers`, and the first answer wins:
+For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the request's `id` and a `protocol.AskResult`:
 
 ```json
-{"jsonrpc":"2.0","id":"ask-1","result":{"decision":"allow"}}
+{"jsonrpc":"2.0","id":"srv-1","result":{"decision":"allow"}}
 ```
 
 `decision` must be `"allow"` or `"deny"`. An optional `message` string on a denial is shown to the model in the tool result and recorded in the session log.
+
+On a hub, each attachment that negotiated `permission_answers` receives the ask with an ID allocated on its own connection. The first answer wins. Clients retire prompts on `permission/resolved` by matching both `session_id` and `ask_id`.
 
 ### Extension methods and notifications
 
@@ -8232,7 +8238,7 @@ waiting, before any asker has answered.
 | Field | Type | Meaning |
 |---|---|---|
 | `run_id` | string | The run that is waiting. |
-| `ask_id` | string | The ask's identifier. A client answers by it. |
+| `ask_id` | string | The ask's logical identifier within the session, not the wire request's ID. |
 | `tool` | string | The name of the tool the model called. |
 | `summary` | string | What the call does, as the permission ask shows it. A bash call shows the command, never the model's `description`. **Absent** when the tool has no summary. |
 | `class` | string | The tool's class: `"read_only"` or `"side_effecting"`. **Absent** when the tool names none. |

@@ -72,7 +72,7 @@ func TestTheDemuxSendsEachKindWhereItBelongs(t *testing.T) {
 		h.taken()
 		h.feed(`{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`)
 		h.feed(`{"jsonrpc":"2.0","method":"event","params":{"session_id":"s1","seq":1,"type":"tool.call","tool":"bash"}}`)
-		h.feed(`{"jsonrpc":"2.0","id":"a1","method":"permission/ask","params":{"session_id":"s1","tool":"bash"}}`)
+		h.feed(`{"jsonrpc":"2.0","id":"srv-1","method":"permission/ask","params":{"session_id":"s1","ask_id":"a1","tool":"bash"}}`)
 	}()
 
 	if err := conn.Call("session/create", map[string]any{}, nil); err != nil {
@@ -83,7 +83,7 @@ func TestTheDemuxSendsEachKindWhereItBelongs(t *testing.T) {
 		t.Errorf("the event read back as %+v", evt)
 	}
 	ask := <-conn.Asks()
-	if ask.Params.Tool != "bash" || string(ask.ID) != `"a1"` {
+	if ask.Params.Tool != "bash" || ask.Params.AskID != "a1" || string(ask.ID) != `"srv-1"` {
 		t.Errorf("the ask read back as %+v", ask)
 	}
 }
@@ -238,19 +238,40 @@ func TestAnAskTheClientCannotTakeIsDenied(t *testing.T) {
 	// channel past its buffer, and the overflow is answered denied.
 	go func() {
 		for i := 0; i < 9; i++ {
-			h.feed(`{"jsonrpc":"2.0","id":"a` + string(rune('0'+i)) + `","method":"permission/ask","params":{"session_id":"s1","tool":"bash"}}`)
+			h.feed(`{"jsonrpc":"2.0","id":"srv-` + string(rune('1'+i)) + `","method":"permission/ask","params":{"session_id":"s1","tool":"bash"}}`)
 		}
 	}()
 
 	// The channel holds eight; the ninth overflows and is denied.
 	line := strings.TrimSpace(h.taken())
-	if !strings.Contains(line, "deny") || !strings.Contains(line, `"id":"a8"`) {
+	if !strings.Contains(line, "deny") || !strings.Contains(line, `"id":"srv-9"`) {
 		t.Errorf("the overflowed ask was not denied: %s", line)
 	}
 	// The first eight are still waiting to be read.
 	ask := <-conn.Asks()
-	if ask.Params.Tool != "bash" || string(ask.ID) != `"a0"` {
+	if ask.Params.Tool != "bash" || string(ask.ID) != `"srv-1"` {
 		t.Errorf("the first ask read back as %+v", ask)
+	}
+}
+
+func TestPermissionResolutionDoesNotDisconnectABackedUpAskReader(t *testing.T) {
+	var stream strings.Builder
+	// Nine asks: the eight-slot channel fills and the ninth overflows, so
+	// the notice arrives while the ask reader is genuinely backed up.
+	for i := 1; i <= 9; i++ {
+		fmt.Fprintf(&stream, `{"jsonrpc":"2.0","id":"srv-%d","method":"permission/ask","params":{"session_id":"s1","ask_id":"a%d","tool":"bash"}}`+"\n", i, i)
+	}
+	stream.WriteString(`{"jsonrpc":"2.0","method":"permission/resolved","params":{"session_id":"s1","ask_id":"a1","decision":"allow"}}` + "\n")
+	stream.WriteString(`{"jsonrpc":"2.0","method":"event","params":{"session_id":"s1","seq":1,"type":"tool.call","tool":"bash"}}` + "\n")
+	conn := Start(strings.NewReader(stream.String()), io.Discard)
+
+	select {
+	case evt, ok := <-conn.Events():
+		if !ok || evt.Type != "tool.call" {
+			t.Fatalf("reader did not deliver the event after the notice: %+v (connection error: %v)", evt, conn.Err())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the resolution notice stalled the reader")
 	}
 }
 

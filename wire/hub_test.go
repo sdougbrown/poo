@@ -275,20 +275,26 @@ func TestTheFirstAnswerWinsAcrossAttachments(t *testing.T) {
 
 	startRun(t, h1, sessionID)
 
-	ask1 := theAsk(t, h1)
-	ask2 := theAsk(t, h2)
+	_, ask1 := theAsk(t, h1)
+	req2, ask2 := theAsk(t, h2)
 	if ask1.AskID != ask2.AskID {
 		t.Fatalf("the attachments read different asks: %q and %q", ask1.AskID, ask2.AskID)
 	}
 
 	// The second connection answers first: its answer wins.
-	h2.answerWith(ask2Request(ask2), map[string]any{"decision": "allow"})
+	h2.answerWith(req2, map[string]any{"decision": "allow"})
 	resolution := h1.resolved(t)
 	if resolution.AskID != ask1.AskID {
 		t.Errorf("the resolution names ask %q, want %q", resolution.AskID, ask1.AskID)
 	}
 	if resolution.Decision != protocol.DecisionAllow {
 		t.Errorf("the resolution says %q, want allow", resolution.Decision)
+	}
+
+	// An attachment that only consumes run events can still retire its prompt.
+	answered := h1.event("permission.answered")
+	if answered.SessionID != sessionID || answered.Fields["ask_id"] != ask1.AskID || answered.Fields["decision"] != protocol.DecisionAllow {
+		t.Errorf("the losing attachment received the wrong permission event: %+v", answered)
 	}
 
 	// The run carries on and settles, on both connections: the winning
@@ -320,19 +326,19 @@ func TestAnAttachDuringAPendingAskReceivesTheAsk(t *testing.T) {
 
 	// The run reaches the ask and waits on it: the pending ask is what
 	// holds the run, and the first connection holds the prompt.
-	ask1 := theAsk(t, h1)
+	_, ask1 := theAsk(t, h1)
 
 	// A second connection attaches now and receives the pending ask
 	// after the replay.
 	attach(t, h2, sessionID, 0)
-	ask2 := theAsk(t, h2)
+	req2, ask2 := theAsk(t, h2)
 	if ask2.AskID != ask1.AskID {
 		t.Errorf("the attached connection read ask %q, want the pending %q", ask2.AskID, ask1.AskID)
 	}
 
 	// The attached connection answers; the run carries on and settles
 	// for both.
-	h2.answerWith(ask2Request(ask2), map[string]any{"decision": "allow"})
+	h2.answerWith(req2, map[string]any{"decision": "allow"})
 	h1.event("tool.result")
 	h1.event("run.settled")
 	h2.event("run.settled")
@@ -743,8 +749,8 @@ func TestAForkedSessionsAskReachesItsAttachments(t *testing.T) {
 	// on.
 	sessionID := createSession(t, h1)
 	startRun(t, h1, sessionID)
-	ask := theAsk(t, h1)
-	h1.answerWith(ask2Request(ask), map[string]any{"decision": "allow"})
+	req, _ := theAsk(t, h1)
+	h1.answerWith(req, map[string]any{"decision": "allow"})
 	h1.event("tool.result")
 	h1.event("run.settled")
 
@@ -761,12 +767,12 @@ func TestAForkedSessionsAskReachesItsAttachments(t *testing.T) {
 	// starts asks it: the fork's fanout is the create's and the load's.
 	attach(t, h2, forked.SessionID, 0)
 	startRun(t, h1, forked.SessionID)
-	ask1 := theAsk(t, h1)
-	ask2 := theAsk(t, h2)
+	_, ask1 := theAsk(t, h1)
+	req2, ask2 := theAsk(t, h2)
 	if ask2.AskID != ask1.AskID {
 		t.Fatalf("the attachments read different asks: %q and %q", ask1.AskID, ask2.AskID)
 	}
-	h2.answerWith(ask2Request(ask2), map[string]any{"decision": "allow"})
+	h2.answerWith(req2, map[string]any{"decision": "allow"})
 	result := h1.event("tool.result")
 	if result.Fields["outcome"] != "ok" {
 		t.Errorf("the tool's outcome = %v, want ok", result.Fields["outcome"])
@@ -798,8 +804,8 @@ func TestAFanoutAskTimeoutResolvesEveryAttachment(t *testing.T) {
 	attach(t, h2, sessionID, 0)
 
 	runID := startRun(t, h1, sessionID)
-	ask1 := theAsk(t, h1)
-	ask2 := theAsk(t, h2)
+	_, ask1 := theAsk(t, h1)
+	_, ask2 := theAsk(t, h2)
 	if ask2.AskID != ask1.AskID {
 		t.Fatalf("the attachments read different asks: %q and %q", ask1.AskID, ask2.AskID)
 	}
@@ -969,8 +975,8 @@ func TestAnAttachWithoutTheCapabilityIsNeverAsked(t *testing.T) {
 	// A pending ask reaches the capable attachment alone; the run
 	// settles, and the connection that declared nothing never saw it.
 	startRun(t, h1, sessionID)
-	ask := theAsk(t, h1)
-	h1.answerWith(ask2Request(ask), map[string]any{"decision": "allow"})
+	req, _ := theAsk(t, h1)
+	h1.answerWith(req, map[string]any{"decision": "allow"})
 	h1.event("run.settled")
 	h2.mu.Lock()
 	got := len(h2.asks)
@@ -1078,12 +1084,6 @@ func startRun(t *testing.T, h *harness, sessionID string) string {
 		t.Fatalf("decoding the prompt result: %v", err)
 	}
 	return result.RunID
-}
-
-// ask2Request wraps an ask's params as the request the answer echoes.
-func ask2Request(params protocol.AskParams) *protocol.Request {
-	id, _ := json.Marshal(params.AskID)
-	return &protocol.Request{ID: id, Method: protocol.MethodPermissionAsk}
 }
 
 // intsOf renders sequence numbers as strings.

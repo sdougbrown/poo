@@ -18,7 +18,7 @@ func TestExtensionCannotResolveAPermissionAsk(t *testing.T) {
 	}
 }
 
-func startSharedAsk(t *testing.T) (*session, *server, *server, <-chan perm.Decision) {
+func startSharedAsk(t *testing.T) (*session, *server, *server, json.RawMessage, json.RawMessage, <-chan perm.Decision) {
 	t.Helper()
 	hub := NewHub()
 	one, two := newServer(Options{Hub: hub}), newServer(Options{Hub: hub})
@@ -36,23 +36,16 @@ func startSharedAsk(t *testing.T) (*session, *server, *server, <-chan perm.Decis
 		decision <- answer
 	}()
 	synctest.Wait()
-	for _, srv := range []*server{one, two} {
-		line, ok := srv.out.pop()
-		var request protocol.Request
-		if !ok || json.Unmarshal(line, &request) != nil || request.Method != protocol.MethodPermissionAsk {
-			t.Fatalf("expected the pending ask, got %s", line)
-		}
-	}
-	return entry, one, two, decision
+	return entry, one, two, readSessionPermissionAsk(t, one, "s"), readSessionPermissionAsk(t, two, "s"), decision
 }
 
 func TestAnsweringLoserReceivesTheWinningDecision(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entry, one, two, decision := startSharedAsk(t)
+		entry, one, two, oneID, twoID, decision := startSharedAsk(t)
 		// Hold the retirement step until both clients have answered.
 		entry.ask.mu.Lock()
-		one.deliverResponse(json.RawMessage(`"a1"`), json.RawMessage(`{"decision":"deny"}`), nil)
-		two.deliverResponse(json.RawMessage(`"a1"`), json.RawMessage(`{"decision":"allow"}`), nil)
+		one.deliverResponse(oneID, json.RawMessage(`{"decision":"deny"}`), nil)
+		two.deliverResponse(twoID, json.RawMessage(`{"decision":"allow"}`), nil)
 		entry.ask.mu.Unlock()
 		if got := <-decision; got != perm.DecisionDeny {
 			t.Fatalf("first answer was deny, got %v", got)
@@ -70,8 +63,8 @@ func TestAnsweringLoserReceivesTheWinningDecision(t *testing.T) {
 
 func TestInvalidAnswerRetiresOtherPromptsWithDefer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, one, two, decision := startSharedAsk(t)
-		one.deliverResponse(json.RawMessage(`"a1"`), json.RawMessage(`{}`), nil)
+		_, one, two, oneID, _, decision := startSharedAsk(t)
+		one.deliverResponse(oneID, json.RawMessage(`{}`), nil)
 		if got := <-decision; got != perm.DecisionDefer {
 			t.Fatalf("invalid answer: %v", got)
 		}
@@ -87,11 +80,11 @@ func TestInvalidAnswerRetiresOtherPromptsWithDefer(t *testing.T) {
 
 func TestDetachedAnswerCannotWinAndRejoinReceivesPendingAsk(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entry, _, two, decision := startSharedAsk(t)
+		entry, _, two, _, twoID, decision := startSharedAsk(t)
 		if _, err := two.sessionDetach(json.RawMessage(`{"session_id":"s"}`)); err != nil {
 			t.Fatal(err)
 		}
-		two.deliverResponse(json.RawMessage(`"a1"`), json.RawMessage(`{"decision":"allow"}`), nil)
+		two.deliverResponse(twoID, json.RawMessage(`{"decision":"allow"}`), nil)
 		synctest.Wait()
 		select {
 		case got := <-decision:
@@ -101,13 +94,12 @@ func TestDetachedAnswerCannotWinAndRejoinReceivesPendingAsk(t *testing.T) {
 		if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
 			t.Fatal(err)
 		}
-		two.out.close()
-		line, ok := two.out.pop()
-		var req protocol.Request
-		if !ok || json.Unmarshal(line, &req) != nil || req.Method != protocol.MethodPermissionAsk || string(req.ID) != `"a1"` {
-			t.Fatalf("missing ask on reattach: %s", line)
+		newID := readSessionPermissionAsk(t, two, "s")
+		if string(newID) == string(twoID) {
+			t.Fatalf("reattach reused transport ID %s", twoID)
 		}
-		two.deliverResponse(req.ID, json.RawMessage(`{"decision":"deny"}`), nil)
+		two.deliverResponse(twoID, json.RawMessage(`{"decision":"allow"}`), nil)
+		two.deliverResponse(newID, json.RawMessage(`{"decision":"deny"}`), nil)
 		if got := <-decision; got != perm.DecisionDeny {
 			t.Fatalf("answer after reattach: %v", got)
 		}

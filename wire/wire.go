@@ -365,8 +365,12 @@ type server struct {
 	detaching bool
 	// nextOpening assigns each session registration its own opening number.
 	nextOpening int64
-	// pending are the outstanding permission asks, by ask id.
-	pending map[string]askDelivery
+	// nextRequest is the last transport ID allocated on this connection.
+	nextRequest uint64
+	// pending holds server-initiated requests, by transport ID.
+	pending map[string]pendingRequest
+	// requestIDs indexes pending deliveries by logical identity and attachment.
+	requestIDs map[requestDeliveryKey]string
 	// initialized reports that the handshake is done.
 	initialized bool
 	// liveState is the negotiated live_state capability, frozen at the first
@@ -399,7 +403,8 @@ func newServer(opts Options) *server {
 		extensionMethods: map[string]bool{},
 		sessions:         map[string]*session{},
 		attachments:      map[string]*attachment{},
-		pending:          map[string]askDelivery{},
+		pending:          map[string]pendingRequest{},
+		requestIDs:       map[requestDeliveryKey]string{},
 		failed:           make(chan struct{}),
 		writerDone:       make(chan struct{}),
 		hub:              opts.Hub,
@@ -587,7 +592,7 @@ func (s *server) writeLine(line []byte) error {
 //
 // The reader dispatches the requests concurrently, so a request that
 // waits — an inspect that waits for a settle — never holds up the
-// answer to a permission ask.
+// answer to a server-initiated request.
 func (s *server) readLoop() error {
 	reader := bufio.NewReader(s.opts.In)
 	for {
@@ -779,22 +784,6 @@ func (s *server) sendNotification(method string, params any) error {
 		return err
 	}
 	return s.sendLine(line)
-}
-
-// deliverResponse hands a client's answer to the ask that is waiting
-// for it.
-func (s *server) deliverResponse(id json.RawMessage, result json.RawMessage, rerr *protocol.Error) {
-	if len(id) == 0 {
-		return
-	}
-	key := idKey(id)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if delivery, ok := s.pending[key]; ok {
-		delivery.ask.first.Do(func() {
-			delivery.ask.winner <- &serverAnswer{att: delivery.att, resp: &protocol.Response{ID: id, Result: result, Error: rerr}}
-		})
-	}
 }
 
 // isInitialized reports that the handshake is done.

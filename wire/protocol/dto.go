@@ -481,12 +481,12 @@ type PendingRunInfo struct {
 // AwaitingStatus is what a run is waiting on.
 //
 // A resumed run that waits on a permission ask publishes what it
-// waits on, so a client can answer it. The ask id is the log's, and
+// waits on. The ask id is the log's, and
 // the deadline is the wall-clock time it expires at.
 type AwaitingStatus struct {
 	// Kind is what the run waits on. The only kind is "permission".
 	Kind string `json:"kind"`
-	// AskID names the ask a client answers by.
+	// AskID names the logical ask within the session.
 	AskID string `json:"ask_id,omitempty"`
 	// Deadline is the wall-clock time the wait ends, and nil when it
 	// has none.
@@ -634,8 +634,8 @@ type DetachParams struct {
 type ResolvedParams struct {
 	// SessionID identifies the session the ask belonged to.
 	SessionID string `json:"session_id"`
-	// AskID names the ask that resolved. It is the id the ask's own
-	// request carried, so a client retires the prompt it showed by it.
+	// AskID and SessionID identify the prompt to retire, independently of
+	// the request's transport ID.
 	AskID string `json:"ask_id"`
 	// Decision is the outcome the ask resolved to: "allow", "deny",
 	// "fallback", or "defer". A client that is holding the ask's prompt
@@ -1397,8 +1397,8 @@ type AskParams struct {
 	SessionID string `json:"session_id"`
 	// RunID identifies the run that is waiting.
 	RunID string `json:"run_id"`
-	// AskID names the ask. The request's id is the ask's id, so the
-	// client answers it without keeping a mapping of its own.
+	// AskID and SessionID identify the logical ask. The answer echoes
+	// the request's opaque transport ID instead.
 	AskID string `json:"ask_id"`
 	// Tool is the name of the tool the model called.
 	Tool string `json:"tool"`

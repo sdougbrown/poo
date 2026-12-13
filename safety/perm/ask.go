@@ -20,9 +20,7 @@ type Ask struct {
 	SessionID string `json:"session_id"`
 	// RunID identifies the run that is waiting.
 	RunID string `json:"run_id"`
-	// AskID names the ask.
-	//
-	// The id is unique within the session, and a client answers by it.
+	// AskID names the logical ask within the session.
 	AskID string `json:"ask_id"`
 	// Tool is the name of the tool the model called.
 	Tool string `json:"tool"`

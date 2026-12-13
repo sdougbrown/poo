@@ -213,7 +213,7 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	f.asks[ask.AskID] = pending
 	delivered := false
 	for _, srv := range c.answerableConns() {
-		if srv.deliverAsk(c.entry, pending) == nil {
+		if _, err := srv.deliverAsk(c.entry, pending); err == nil {
 			delivered = true
 		}
 	}
@@ -273,7 +273,7 @@ func (c *fanoutClient) resolve(askID string, winner *attachment, decision string
 		resolved.Answered = "wire"
 	}
 	for _, att := range c.entry.hub.attachmentsFor(c.entry) {
-		if delivered := att.srv.retireAsk(pending); delivered != nil && delivered != winner {
+		if att.srv.retireRequest(protocol.MethodPermissionAsk, pending.key, att) && att != winner {
 			_ = att.srv.sendNotification(protocol.MethodPermissionResolved, resolved)
 		}
 	}
@@ -346,11 +346,8 @@ func (c *wireClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, erro
 // AskWithMessage sends the ask to the client and waits for its answer,
 // with the message the answer carries.
 //
-// The request's id is the ask's id, so the client answers it without
-// keeping a mapping of its own. A client that answers with an error, a
-// client that answers with something that is not a decision, and a
-// client that does not answer at all are all deferrals: the chain
-// moves on to the next asker.
+// The client echoes the transport ID. An error, a response without a
+// decision, or no response defers to the next asker.
 func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
 	if !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
@@ -359,10 +356,11 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	if err != nil {
 		return perm.Answer{Decision: perm.DecisionDefer}, err
 	}
-	if err := c.srv.deliverAsk(nil, pending); err != nil {
+	id, err := c.srv.deliverAsk(nil, pending)
+	if err != nil {
 		return perm.Answer{Decision: perm.DecisionDefer}, err
 	}
-	defer c.srv.retireAsk(pending)
+	defer c.srv.forgetRequest(id)
 	budget := c.srv.bounds.AskBudget
 	timer := time.NewTimer(budget)
 	defer timer.Stop()
@@ -427,58 +425,47 @@ func newPendingAsk(ask perm.Ask) (*pendingAsk, error) {
 	if err != nil {
 		return nil, fmt.Errorf("wire: encoding the ask: %w", err)
 	}
-	id, err := json.Marshal(ask.AskID)
-	if err != nil {
-		return nil, fmt.Errorf("wire: encoding the ask id: %w", err)
-	}
 	return &pendingAsk{
-		request: protocol.Request{JSONRPC: "2.0", ID: id, Method: protocol.MethodPermissionAsk, Params: params},
-		key:     idKey(id),
+		request: protocol.Request{Method: protocol.MethodPermissionAsk, Params: params},
+		key:     requestKey{sessionID: ask.SessionID, id: ask.AskID},
 		winner:  make(chan *serverAnswer, 1),
 	}, nil
 }
 
 // deliverAsk reserves the connection's response route before sending.
 // Hub deliveries hold the fanout lock through the queue push, not the wait.
-func (s *server) deliverAsk(entry *session, ask *pendingAsk) error {
+func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 	s.mu.Lock()
 	var att *attachment
 	if entry != nil {
 		att = s.attachments[entry.id]
 		if s.detaching || att == nil || att.entry != entry || !s.clientInfo.Capabilities.PermissionAnswers {
 			s.mu.Unlock()
-			return errors.New("wire: no eligible attachment")
+			return "", errors.New("wire: no eligible attachment")
 		}
 	}
 	// A private server can resume a crashed run on the same connection.
-	// Its re-ask replaces the old route under the recorded ask ID.
-	if current, ok := s.pending[ask.key]; ok && s.hub != nil {
-		s.mu.Unlock()
-		if current.ask == ask && current.att == att {
-			return nil
+	// Its re-ask replaces the old delivery for the same logical ask.
+	req := ask.request
+	if current := s.requestIDLocked(req.Method, ask.key, att); current != "" {
+		if att != nil {
+			s.mu.Unlock()
+			return current, nil
 		}
-		return errors.New("wire: permission request id already in use")
+		s.forgetRequestLocked(current)
 	}
-	s.pending[ask.key] = askDelivery{ask: ask, att: att}
+	id, err := s.reserveRequestLocked(&req, ask.key, att, func(resp *protocol.Response) {
+		ask.first.Do(func() { ask.winner <- &serverAnswer{att: att, resp: resp} })
+	})
 	s.mu.Unlock()
-	if err := s.send(ask.request); err != nil {
-		s.retireAsk(ask)
-		return err
+	if err != nil {
+		return "", err
 	}
-	return nil
-}
-
-// An answer does not retire its delivery: even an answering client must
-// hear the resolution if another attachment won.
-func (s *server) retireAsk(ask *pendingAsk) *attachment {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delivery := s.pending[ask.key]
-	if delivery.ask != ask {
-		return nil
+	if err := s.send(req); err != nil {
+		s.forgetRequest(id)
+		return "", err
 	}
-	delete(s.pending, ask.key)
-	return delivery.att
+	return id, nil
 }
 
 // permissionAnswersEnabled reports that this connection's client

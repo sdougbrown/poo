@@ -81,8 +81,8 @@ const (
 	MethodJobCancel = "job/cancel"
 	// MethodSettingsGet returns the effective settings.
 	MethodSettingsGet = "settings/get"
-	// MethodPermissionAsk is the server's ask to the client. The
-	// request's id is the ask's id.
+	// MethodPermissionAsk is the server's ask to the client. The client
+	// echoes the request's opaque transport ID, not params.ask_id.
 	//
 	// Only a client that declared the permission_answers capability in
 	// poo/initialize receives asks. A client that did not is never

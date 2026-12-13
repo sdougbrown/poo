@@ -36,9 +36,9 @@ func TestTheAskOverlayAnswersTheAskItShows(t *testing.T) {
 	}
 	m.editor.reset()
 
-	server.ask(protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash", Class: "side_effecting",
+	server.ask("srv-1", protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a1", Tool: "bash", Class: "side_effecting",
 		Summary: "rm -rf build\x1b]52;c;ZWNobyBoaQ==\x07"})
-	server.ask(protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a2", Tool: "edit", Class: "side_effecting",
+	server.ask("srv-2", protocol.AskParams{SessionID: "s1", RunID: "r1", AskID: "a2", Tool: "edit", Class: "side_effecting",
 		Summary: "write main.go"})
 	takeAsk(t, m, sess)
 	takeAsk(t, m, sess)
@@ -58,7 +58,7 @@ func TestTheAskOverlayAnswersTheAskItShows(t *testing.T) {
 	runCmd(t, m, press(t, m, "esc"))
 	server.waitFor("both answers", func() bool { return len(server.answersSent()) == 2 })
 
-	want := []recordedAnswer{{id: "a1", decision: protocol.DecisionAllow}, {id: "a2", decision: protocol.DecisionDeny}}
+	want := []recordedAnswer{{id: "srv-1", decision: protocol.DecisionAllow}, {id: "srv-2", decision: protocol.DecisionDeny}}
 	if got := server.answersSent(); !slices.Equal(got, want) {
 		t.Errorf("the answers are %+v, want %+v", got, want)
 	}
@@ -67,6 +67,34 @@ func TestTheAskOverlayAnswersTheAskItShows(t *testing.T) {
 	}
 	if strings.Contains(screenText(m), "permission —") {
 		t.Error("the overlay is still open with no ask left")
+	}
+}
+
+func TestPermissionAnsweredEventRetiresOnlyTheNamedSessionAsk(t *testing.T) {
+	server := &fakeServer{t: t}
+	m, sess := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	server.ask("srv-1", protocol.AskParams{SessionID: "s2", AskID: "a1", Tool: "first-tool"})
+	server.ask("srv-2", protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "second-tool"})
+	for range 2 {
+		takeAsk(t, m, sess)
+	}
+	server.pushEvent(protocol.Event{SessionID: "s1", Type: "permission.answered",
+		Payload: map[string]any{"ask_id": "a1", "decision": "deny", "answered_by": "wire"}})
+	select {
+	case event := <-sess.conn.Events():
+		feed(m, eventMsg{event: event})
+	case <-time.After(5 * time.Second):
+		t.Fatal("the answered event never reached the connection")
+	}
+	if frame := screenText(m); !strings.Contains(frame, "first-tool") || strings.Contains(frame, "more waiting") {
+		t.Fatalf("expected only the first session's ask:\n%s", frame)
+	}
+	runCmd(t, m, press(t, m, "y"))
+	server.waitFor("the remaining answer", func() bool { return len(server.answersSent()) == 1 })
+	if got := server.answersSent()[0]; got != (recordedAnswer{id: "srv-1", decision: protocol.DecisionAllow}) {
+		t.Errorf("the answer is %+v, want srv-1 allowed", got)
 	}
 }
 
@@ -79,7 +107,7 @@ func TestAnAnsweredAskLeavesTheOverlay(t *testing.T) {
 	m, sess := openTestModel(t, server, nil)
 	size(t, m, 80, 24)
 
-	server.ask(protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "make"})
+	server.ask("srv-1", protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "make"})
 	takeAsk(t, m, sess)
 	if !strings.Contains(screenText(m), "permission —") {
 		t.Fatal("the ask did not open the overlay")
@@ -111,7 +139,7 @@ func TestAnAnsweredAskLeavesTheOverlay(t *testing.T) {
 	}
 
 	// An allow reads differently: the call ran, and the notice says so.
-	server.ask(protocol.AskParams{SessionID: "s1", AskID: "a2", Tool: "edit", Class: "side_effecting", Summary: "write"})
+	server.ask("srv-2", protocol.AskParams{SessionID: "s1", AskID: "a2", Tool: "edit", Class: "side_effecting", Summary: "write"})
 	takeAsk(t, m, sess)
 	server.pushEvent(protocol.Event{SessionID: "s1", Type: "permission.answered",
 		Payload: map[string]any{"ask_id": "a2", "decision": "allow", "answered_by": "decide"}})
@@ -160,7 +188,7 @@ func TestAProtectedIntentNeverAnswersFromOutsideTheAskOverlay(t *testing.T) {
 	}
 	press(t, m, "esc")
 
-	server.ask(protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "make"})
+	server.ask("srv-1", protocol.AskParams{SessionID: "s1", AskID: "a1", Tool: "bash", Class: "side_effecting", Summary: "make"})
 	takeAsk(t, m, sess)
 	for _, key := range []string{"ctrl+a", "enter"} {
 		press(t, m, key)
@@ -170,8 +198,8 @@ func TestAProtectedIntentNeverAnswersFromOutsideTheAskOverlay(t *testing.T) {
 	}
 	runCmd(t, m, press(t, m, "y"))
 	server.waitFor("the answer", func() bool { return len(server.answersSent()) == 1 })
-	if got := server.answersSent()[0]; got != (recordedAnswer{id: "a1", decision: protocol.DecisionAllow}) {
-		t.Errorf("the answer is %+v, want a1 allowed", got)
+	if got := server.answersSent()[0]; got != (recordedAnswer{id: "srv-1", decision: protocol.DecisionAllow}) {
+		t.Errorf("the answer is %+v, want srv-1 allowed", got)
 	}
 	if sent := server.intentsSent(); len(sent) != 0 {
 		t.Errorf("a protected intent went to the host: %+v", sent)

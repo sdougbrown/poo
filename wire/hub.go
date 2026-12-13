@@ -200,15 +200,9 @@ type askFanout struct {
 // The connection reader chooses the winner before returning to its stream.
 type pendingAsk struct {
 	request protocol.Request
-	key     string
+	key     requestKey
 	first   sync.Once
 	winner  chan *serverAnswer
-}
-
-// askDelivery belongs to one attachment, not the lifetime of the socket.
-type askDelivery struct {
-	ask *pendingAsk
-	att *attachment
 }
 
 func newAskFanout() *askFanout {
@@ -219,7 +213,7 @@ func (f *askFanout) deliverPending(s *server, entry *session) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, ask := range f.asks {
-		_ = s.deliverAsk(entry, ask)
+		_, _ = s.deliverAsk(entry, ask)
 	}
 }
 

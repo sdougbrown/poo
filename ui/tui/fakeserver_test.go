@@ -124,7 +124,7 @@ type recordedIntent struct {
 
 // recordedAnswer is one answer the client sent to a permission ask.
 type recordedAnswer struct {
-	// id is the ask id the answer echoes.
+	// id is the transport ID the answer echoes.
 	id string
 	// decision is what the client decided.
 	decision string
@@ -551,9 +551,9 @@ func (s *fakeServer) pushEvent(event protocol.Event) {
 	s.notify(protocol.MethodEvent, event)
 }
 
-// ask sends one permission ask, with the ask's id as the request's.
-func (s *fakeServer) ask(params protocol.AskParams) {
-	s.write(map[string]any{"jsonrpc": "2.0", "id": params.AskID, "method": protocol.MethodPermissionAsk, "params": params})
+// ask sends one permission ask with an independent transport ID.
+func (s *fakeServer) ask(id string, params protocol.AskParams) {
+	s.write(map[string]any{"jsonrpc": "2.0", "id": id, "method": protocol.MethodPermissionAsk, "params": params})
 }
 
 // pushView sends one view update.

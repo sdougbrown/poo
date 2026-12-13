@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"encoding/json"
 	"errors"
 
 	"github.com/sdougbrown/poo/core"
@@ -135,16 +134,4 @@ func paramsFailure(err error) *protocol.Error {
 // in a way the shape cannot say.
 func invalidParams(format string, args ...any) *protocol.Error {
 	return protocol.Errorf(protocol.CodeInvalidParams, protocol.DataInvalidParams, format, args...)
-}
-
-// idKey returns the key a request id is filed under.
-//
-// A string id is keyed by its text, so a client may answer with the
-// same string the server sent. Any other id is keyed by its raw form.
-func idKey(raw []byte) string {
-	var text string
-	if err := json.Unmarshal(raw, &text); err == nil {
-		return "s:" + text
-	}
-	return "r:" + string(raw)
 }

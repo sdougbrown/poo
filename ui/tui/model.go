@@ -1022,7 +1022,7 @@ func (m *model) event(evt protocol.Event) {
 		// taking a y that would echo into the void.
 		id, _ := evt.Payload["ask_id"].(string)
 		decision, _ := evt.Payload["decision"].(string)
-		m.dropAsk(id, decision)
+		m.dropAsk(evt.SessionID, id, decision)
 		m.refreshViewport()
 	}
 }

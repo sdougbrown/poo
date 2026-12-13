@@ -258,21 +258,27 @@ ends leaves the wait with `session_closed`. Once the close returns the
 session is gone, and a later `run/inspect` for it returns
 `session_not_found`.
 
+### Server-initiated requests
+
+The server assigns each request an opaque string `id`, unique on that connection. The client echoes it in the response without parsing it. The logical identity lives in `params`, not in the transport ID.
+
 ### Permission asks (`permission/ask`)
 
-Unlike `event` notifications, a permission ask is a **server-initiated JSON-RPC request** with an `id` equal to `params.ask_id`:
+A permission ask is a server-initiated request. Its logical identity is the pair `(session_id, ask_id)`:
 
 ```json
-{"jsonrpc":"2.0","id":"ask-1","method":"permission/ask","params":{"session_id":"01J...","run_id":"r1","ask_id":"ask-1","tool":"bash","summary":"rm -rf build","class":"side_effecting","reason":"policy"}}
+{"jsonrpc":"2.0","id":"srv-1","method":"permission/ask","params":{"session_id":"01J...","run_id":"r1","ask_id":"a1","tool":"bash","summary":"rm -rf build","class":"side_effecting","reason":"policy"}}
 ```
 
-For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the matching `id` and a `protocol.AskResult`. On a hub-serving binary the ask reaches every attachment that negotiated `permission_answers`, and the first answer wins:
+For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact` and `near` counts. The client responds with the request's `id` and a `protocol.AskResult`:
 
 ```json
-{"jsonrpc":"2.0","id":"ask-1","result":{"decision":"allow"}}
+{"jsonrpc":"2.0","id":"srv-1","result":{"decision":"allow"}}
 ```
 
 `decision` must be `"allow"` or `"deny"`. An optional `message` string on a denial is shown to the model in the tool result and recorded in the session log.
+
+On a hub, each attachment that negotiated `permission_answers` receives the ask with an ID allocated on its own connection. The first answer wins. Clients retire prompts on `permission/resolved` by matching both `session_id` and `ask_id`.
 
 ### Extension methods and notifications
 
