@@ -791,6 +791,14 @@ func themeBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starlark.Tu
 	}
 	for _, kwarg := range kwargs {
 		name := string(kwarg[0].(starlark.String))
+		if name == "tool_marker" {
+			marker, ok := starlark.AsString(kwarg[1])
+			if !ok {
+				return nil, errors.New("tool_marker needs a string")
+			}
+			p.setToolDisplay("", protocol.ToolDisplay{Fields: []protocol.ToolField{}, Marker: sanitize.Line(marker)})
+			continue
+		}
 		color, err := colorOf(kwarg[1])
 		if err != nil {
 			return nil, fmt.Errorf("theme token %s: %w", name, err)

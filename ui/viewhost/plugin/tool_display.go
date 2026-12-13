@@ -65,9 +65,13 @@ func toolDisplayBuiltin(thread *starlark.Thread, b *starlark.Builtin, args starl
 		seen[field.Name] = true
 		display.Fields = append(display.Fields, field)
 	}
+	p.setToolDisplay(name, display)
+	return starlark.None, nil
+}
+
+func (p *plugin) setToolDisplay(name string, display protocol.ToolDisplay) {
 	if p.toolDisplays == nil {
 		p.toolDisplays = map[string]protocol.ToolDisplay{}
 	}
 	p.toolDisplays[name] = display
-	return starlark.None, nil
 }

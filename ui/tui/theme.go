@@ -13,6 +13,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/configdir"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -46,8 +47,19 @@ func loadTheme(paths ...string) (protocol.Theme, error) {
 		}
 		colors := make(map[string]protocol.ThemeToken, len(overrides))
 		for _, name := range slices.Sorted(maps.Keys(overrides)) {
-			if _, ok := theme.Tokens[name]; !ok {
-				return protocol.Theme{}, fmt.Errorf("invalid theme %s: unknown token %q", path, name)
+			switch name {
+			case "tool_marker":
+				var marker *string
+				if err := json.Unmarshal(overrides[name], &marker); err != nil || marker == nil {
+					return protocol.Theme{}, fmt.Errorf("invalid theme %s: tool_marker needs a string", path)
+				}
+				theme.ToolDisplays = map[string]protocol.ToolDisplay{"": {Marker: sanitize.Line(*marker)}}
+				continue
+			case "tool_header_bg", "tool_input_bg", "tool_output_bg", "tool_error_bg":
+			default:
+				if _, ok := theme.Tokens[name]; !ok {
+					return protocol.Theme{}, fmt.Errorf("invalid theme %s: unknown token %q", path, name)
+				}
 			}
 			var color protocol.Color
 			err := json.Unmarshal(overrides[name], &color)

@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -390,13 +391,17 @@ func (t *transcript) blockRows(block *block, width int) []string {
 			},
 		}
 		block.laid.logical, block.laid.continues = nil, nil
-		for i, row := range block.call.Rows(width, "⏺ ", style) {
+		marker := "• "
+		if defaults, ok := t.displays[""]; ok {
+			marker = defaults.Marker
+		}
+		for i, row := range block.call.Rows(width, marker, style) {
 			if row.Head != nil {
 				block.laid.heads[i] = row.Head
 			}
 			block.laid.logical = append(block.laid.logical, row.Logical)
 			block.laid.continues = append(block.laid.continues, row.Continues)
-			rows = append(rows, row.Text)
+			rows = append(rows, toolPanel(t.md.tokens, row, width))
 		}
 	default:
 		style, hang := t.blockStyle(block.kind), blockHang(block.kind)
@@ -409,6 +414,22 @@ func (t *transcript) blockRows(block *block, width int) []string {
 	block.laid.width, block.laid.size, block.laid.rows = width, size, rows
 	block.laid.source = sourceRows(block)
 	return rows
+}
+
+var toolSGR = regexp.MustCompile("\x1b\\[[0-9;:]*m")
+
+func toolPanel(tokens map[string]protocol.ThemeToken, row toolview.Row, width int) string {
+	value, ok := tokenColor(tokens, row.Background)
+	if !ok && row.Background == "tool_error_bg" {
+		value, ok = tokenColor(tokens, "tool_output_bg")
+	}
+	if !ok {
+		return row.Text
+	}
+	bg := ansi.NewStyle().BackgroundColor(lipgloss.Color(value)).String()
+	// Syntax highlighting resets styles inside the row. Restore the panel after each change.
+	text := toolSGR.ReplaceAllString(row.Text, "$0"+bg)
+	return bg + text + strings.Repeat(" ", max(0, width-ansi.StringWidth(row.Text))) + ansi.ResetStyle
 }
 
 // sourceRows is the text a block's rows were laid out from, one row per

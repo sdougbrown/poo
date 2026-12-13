@@ -12,6 +12,45 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
+func TestToolPanels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"tool_marker":"> ","tool_header_bg":230,"tool_input_bg":231,"tool_output_bg":232,"tool_error_bg":233}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{"ok", "error"} {
+		var tr transcript
+		tr.setTheme(theme)
+		tr.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r", Handle: "h", Tool: "custom", Text: `{"prompt":"hello"}`})
+		tr.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r", Handle: "h", Tool: "custom", Outcome: outcome, Text: strings.Repeat("wide ", 16)})
+		tr.latestTool.Toggle()
+		rows := tr.lines(32)
+		if len(rows) < 7 || !strings.HasPrefix(ansi.Strip(rows[0]), "> custom") {
+			t.Fatalf("unexpected tool: %q", rows)
+		}
+		for i, row := range rows {
+			bg := "232"
+			switch {
+			case i == 0:
+				bg = "230"
+			case i <= 2:
+				bg = "231"
+			case outcome == "error":
+				bg = "233"
+			}
+			if ansi.StringWidth(row) != 32 || !strings.Contains(row, "48;5;"+bg) {
+				t.Errorf("row %d needs background %s across 32 cells: %q", i, bg, row)
+			}
+		}
+		if got := ansi.Strip(tr.blocks[0].laid.logical[2]); got != "  hello" {
+			t.Errorf("padded logical line: %q", got)
+		}
+	}
+}
+
 func TestThemeRoleOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "theme.json")
 	if err := os.WriteFile(path, []byte(`{"green":0,"tool_added":"#123456","blue":12,"markdown_link_text":42}`), 0600); err != nil {
@@ -97,6 +136,7 @@ func TestThemeFileIsOptionalAndRejectsBadOverrides(t *testing.T) {
 	}
 	for _, tc := range []struct{ doc, want string }{
 		{`{"not-a-token":16}`, `unknown token "not-a-token"`},
+		{`{"tool_marker":null}`, "tool_marker needs a string"},
 		{`{"accent":`, "theme.json"},
 		{`{"muted":"green"}`, "0–255"},
 	} {
