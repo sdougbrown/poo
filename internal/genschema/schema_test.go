@@ -78,6 +78,45 @@ func TestAttachmentSourcesMatchTheWire(t *testing.T) {
 	}
 }
 
+func TestTheSchemaAcceptsClientStateFixtures(t *testing.T) {
+	generated, err := Generate()
+	if err != nil {
+		t.Fatalf("generating the schema: %v", err)
+	}
+	var schema any
+	if err := json.Unmarshal(generated, &schema); err != nil {
+		t.Fatalf("the schema is not JSON: %v", err)
+	}
+	liveState := schema.(map[string]any)["$defs"].(map[string]any)["LiveState"]
+	paths, err := filepath.Glob(filepath.Join("..", "..", "client", "testdata", "state", "*.json"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("finding state fixtures: %v (found %d)", err, len(paths))
+	}
+	for _, path := range paths {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fixture map[string]any
+			if err := json.Unmarshal(data, &fixture); err != nil {
+				t.Fatal(err)
+			}
+			state, ok := fixture["state"].(map[string]any)
+			if !ok {
+				t.Fatal("state is not an object")
+			}
+			// These fields belong to client.State, not the wire snapshot.
+			delete(state, "roles")
+			delete(state, "git")
+			delete(state, "catalog")
+			if err := validate(liveState, schema, state, "state"); err != nil {
+				t.Errorf("state does not match the schema: %v", err)
+			}
+		})
+	}
+}
+
 // TestTheSchemaAcceptsEveryLiveStateForm fits a state into its three
 // forms and validates each against the generated schema: the state's
 // definition is the one of the three the wire carries, and a form the
