@@ -67,8 +67,8 @@ type fakeServer struct {
 	refuseRefresh bool
 	// defaultProfile names the profile the handshake answers with.
 	defaultProfile string
-	// build names the binary the handshake answers with, when the test
-	// wants one beside the default "poo-test".
+	// build names the binary the handshake answers with. When unset, the
+	// handshake carries an empty protocol.Build and names no build.
 	build protocol.Build
 	// snapshot is the view/open answer, when the server has a host.
 	snapshot protocol.ViewSnapshot
