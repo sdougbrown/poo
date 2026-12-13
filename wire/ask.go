@@ -273,7 +273,7 @@ func (c *fanoutClient) resolve(askID string, winner *attachment, decision string
 		resolved.Answered = "wire"
 	}
 	for _, att := range c.entry.hub.attachmentsFor(c.entry) {
-		if att.srv.retireAsk(pending.key, att) && att != winner {
+		if att.srv.retireRequest(protocol.MethodPermissionAsk, pending.key, att) && att != winner {
 			_ = att.srv.sendNotification(protocol.MethodPermissionResolved, resolved)
 		}
 	}
@@ -452,7 +452,7 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 			s.mu.Unlock()
 			return current, nil
 		}
-		delete(s.pending, current)
+		s.forgetRequestLocked(current)
 	}
 	id, err := s.reserveRequestLocked(&req, ask.key, att, func(resp *protocol.Response) {
 		ask.first.Do(func() { ask.winner <- &serverAnswer{att: att, resp: resp} })
@@ -466,16 +466,6 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 		return "", err
 	}
 	return id, nil
-}
-
-// An answer does not retire its delivery: even an answering client must
-// hear the resolution if another attachment won.
-func (s *server) retireAsk(key requestKey, att *attachment) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	id := s.requestIDLocked(protocol.MethodPermissionAsk, key, att)
-	delete(s.pending, id)
-	return id != ""
 }
 
 // permissionAnswersEnabled reports that this connection's client

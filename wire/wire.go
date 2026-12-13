@@ -369,6 +369,8 @@ type server struct {
 	nextRequest uint64
 	// pending holds server-initiated requests, by transport ID.
 	pending map[string]pendingRequest
+	// requestIDs indexes pending deliveries by logical identity and attachment.
+	requestIDs map[requestDeliveryKey]string
 	// initialized reports that the handshake is done.
 	initialized bool
 	// liveState is the negotiated live_state capability, frozen at the first
@@ -402,6 +404,7 @@ func newServer(opts Options) *server {
 		sessions:         map[string]*session{},
 		attachments:      map[string]*attachment{},
 		pending:          map[string]pendingRequest{},
+		requestIDs:       map[requestDeliveryKey]string{},
 		failed:           make(chan struct{}),
 		writerDone:       make(chan struct{}),
 		hub:              opts.Hub,

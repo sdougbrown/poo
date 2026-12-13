@@ -645,9 +645,9 @@ func (s *server) removeSession(entry *session) {
 		att.live.retireOnce.Do(func() { close(att.live.retiring) })
 		s.out.retireHint(hintKey{entry: entry, kind: hintLiveState, conn: s})
 		s.out.retireHint(hintKey{entry: entry, kind: hintView, conn: s})
-		for key, delivery := range s.pending {
+		for id, delivery := range s.pending {
 			if delivery.att == att {
-				delete(s.pending, key)
+				s.forgetRequestLocked(id)
 			}
 		}
 		delete(s.attachments, entry.id)
@@ -728,7 +728,7 @@ func (s *server) closeAll(source string) {
 func (s *server) detachAll(source string) {
 	s.mu.Lock()
 	s.detaching = true
-	clear(s.pending)
+	s.forgetAllRequestsLocked()
 	entries := make([]*session, 0, len(s.sessions))
 	for _, entry := range s.sessions {
 		entries = append(entries, entry)
