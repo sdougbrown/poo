@@ -91,8 +91,29 @@ below the buffer's floor.
 A replay and its response must fit together in the receiving connection's
 output queue. Otherwise `session/attach` or `session/load` returns
 `attach_reset` without sending a partial replay or adding an attachment.
-To rebuild the view, page `session/history` for the records and pull
-`session/live_state` for the present.
+For clients that negotiated `live_state`, either refusal can include
+`error.data.recovery`. If the extra data does not fit in the output queue,
+the server sends the refusal without it. Other clients always receive the
+original `attach_reset` without recovery data.
+
+| Field | Use |
+| --- | --- |
+| `opening` | Match this opening against the live state and attach results. |
+| `history_before_seq` | Start paging `session/history` with this exclusive `before_seq`. |
+| `after_seq` | Pass this wire event cursor to `session/attach` after rebuilding. |
+| `retained_after_seq` | Cursors below this value had expired when replay was refused. |
+| `cause` | `cursor_expired` means the cursor fell behind retention. `replay_overflow` means the replay and response did not fit together. |
+
+Page history below the cutoff, then pull `session/live_state`. Retry attach
+from `after_seq`. Buffer the replay until the attach result confirms the
+opening. If the opening changes or the retry returns another reset, discard
+the incomplete rebuild and start again.
+
+The history and replay cutoffs use separate sequence numbers. The history
+cutoff bounds records; the replay cursor starts after the wire tail observed
+at refusal. These are not an atomic checkpoint. Reconcile any overlapping
+state by its logical identity. A cursor may expire or its replay may outgrow
+the output queue before the client retries.
 
 A permission ask reaches every attachment that negotiated
 `permission_answers`, and the first answer wins. The connection whose

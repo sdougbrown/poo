@@ -321,7 +321,7 @@ type Error struct {
 	Code int `json:"code"`
 	// Message says what happened, in words.
 	Message string `json:"message"`
-	// Data carries the code and the detail.
+	// Data carries the machine-readable refusal and any recovery data.
 	Data *ErrorData `json:"data,omitempty"`
 }
 
@@ -336,7 +336,29 @@ type ErrorData struct {
 	// Detail says what happened, in words. It repeats the error's own
 	// message when there is nothing more to say.
 	Detail string `json:"detail,omitempty"`
+	// Recovery may accompany attach_reset for clients that negotiated live_state.
+	Recovery *AttachRecovery `json:"recovery,omitempty"`
 }
+
+// AttachRecovery describes how to rebuild a view after an attach reset.
+type AttachRecovery struct {
+	Opening int64 `json:"opening"`
+	// HistoryBeforeSeq is the exclusive upper bound in record sequences.
+	HistoryBeforeSeq int64 `json:"history_before_seq"`
+	// AfterSeq is the retry cursor in wire event sequences.
+	AfterSeq int64 `json:"after_seq"`
+	// RetainedAfterSeq is the oldest accepted cursor at the time of refusal.
+	RetainedAfterSeq int64            `json:"retained_after_seq"`
+	Cause            AttachResetCause `json:"cause"`
+}
+
+// AttachResetCause identifies the limit that refused the replay.
+type AttachResetCause string
+
+const (
+	AttachCursorExpired  AttachResetCause = "cursor_expired"
+	AttachReplayOverflow AttachResetCause = "replay_overflow"
+)
 
 // ParamsError is a params object the server refused.
 //

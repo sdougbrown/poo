@@ -574,6 +574,50 @@ func TestAnAttachBelowTheEvictedTailResets(t *testing.T) {
 	}
 }
 
+func TestLiveLoadResetRecoveryNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		client, server bool
+	}{
+		{"negotiated", true, true},
+		{"client omits live_state", false, true},
+		{"server omits live_state", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			factory := permissionFactory(t, func() core.ChatTransport {
+				return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
+			})
+			factory.disableLiveState = !tc.server
+			hub := wire.NewHub()
+			owner := newHarnessOnHub(t, factory, wire.Bounds{ReplayMessages: 2}, hub)
+			owner.initialize()
+			sessionID := createSession(t, owner)
+			owner.awaitSettled(startRun(t, owner, sessionID))
+
+			joiner := newHarnessOnHub(t, factory, wire.Bounds{QueueMessages: 2}, hub)
+			negotiated := tc.client && tc.server
+			if init := joiner.initializeWithCaps(protocol.ClientCapabilities{LiveState: tc.client}); init.Capabilities.LiveState != negotiated {
+				t.Fatalf("negotiated live_state = %t, want %t", init.Capabilities.LiveState, negotiated)
+			}
+			_, err := joiner.call(protocol.MethodSessionLoad, protocol.LoadParams{SessionID: sessionID})
+			if err == nil || err.Data == nil || err.Data.Code != protocol.DataAttachReset {
+				t.Fatalf("live load = %v, want attach_reset", err)
+			}
+			recovery := err.Data.Recovery
+			if (recovery != nil) != negotiated || recovery != nil && recovery.Cause != protocol.AttachReplayOverflow {
+				t.Fatalf("recovery = %+v, negotiated live_state = %t", recovery, negotiated)
+			}
+			if seqs := joiner.eventsInOrder(sessionID); len(seqs) != 0 {
+				t.Fatalf("live load sent partial replay: %v", seqs)
+			}
+			_, err = joiner.call(protocol.MethodSessionDetach, protocol.DetachParams{SessionID: sessionID})
+			if err == nil || err.Data == nil || err.Data.Code != protocol.DataNotAttached {
+				t.Fatalf("detach after refusal = %v, want not_attached", err)
+			}
+		})
+	}
+}
+
 // The replay buffer's byte budget bites on its own: a session whose
 // events exceed the byte budget while the message budget would hold
 // them still evicts, and an attach below the evicted tail is a reset.

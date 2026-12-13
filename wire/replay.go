@@ -80,16 +80,24 @@ func (b *replayBuffer) add(evt protocol.Event) int {
 	return len(b.events)
 }
 
-// The cursor is the snapshot's tail on success and its floor on reset.
-// A second read could name a different window after eviction.
-func (b *replayBuffer) after(after int64) (events []protocol.Event, cursor int64, reset bool) {
+type replayWindow struct {
+	floor int64
+	tail  int64
+}
+
+// Take the replay and both cursors from one buffer snapshot.
+func (b *replayBuffer) after(after int64) (events []protocol.Event, window replayWindow, expired bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if after < b.floor {
-		return nil, b.floor, true
+	window.floor = b.floor
+	if n := len(b.events); n != 0 {
+		window.tail = b.events[n-1].Seq
 	}
-	events, cursor = snapshotEventsAfter(b.events, after)
-	return events, cursor, false
+	if after < window.floor {
+		return nil, window, true
+	}
+	events, _ = snapshotEventsAfter(b.events, after)
+	return events, window, false
 }
 
 // oldest returns the buffer's floor: the sequence number below which no
@@ -101,20 +109,38 @@ func (b *replayBuffer) oldest() int64 {
 	return b.floor
 }
 
-// resetError returns the failure a reset cursor is answered with: the
-// two methods that rebuild the view, named in the message the client
-// reads.
-func resetError(sessionID string, floor int64) *protocol.Error {
-	return protocol.Errorf(protocol.CodeServerError, protocol.DataAttachReset,
-		"the session %q holds events from sequence %d up; the events below them are no longer retained — page session/history for the records and pull session/live_state for the present",
-		sessionID, floor+1)
+func (s *session) resetError(window replayWindow, cause protocol.AttachResetCause) *protocol.Error {
+	var err *protocol.Error
+	if cause == protocol.AttachCursorExpired {
+		err = protocol.Errorf(protocol.CodeServerError, protocol.DataAttachReset,
+			"the session %q holds events from sequence %d up; the events below them are no longer retained — page session/history for the records and pull session/live_state for the present",
+			s.id, window.floor+1)
+	} else {
+		err = protocol.Errorf(protocol.CodeServerError, protocol.DataAttachReset,
+			"the replay through sequence %d does not fit; page session/history and pull session/live_state", window.tail)
+	}
+	err.Data.Recovery = &protocol.AttachRecovery{
+		Opening:          s.opening,
+		AfterSeq:         window.tail,
+		RetainedAfterSeq: window.floor,
+		Cause:            cause,
+	}
+	return err
 }
 
-// On reset, next is the floor that refused the cursor.
-func (b *replayBuffer) inspect(after int64, budget int) (events []protocol.Event, next int64, more bool, reset bool) {
-	events, next, reset = b.after(after)
-	if !reset {
-		events, next, more = pageEventsAfter(events, next, budget)
+// Read the factory's history outside the replay and connection locks.
+func (s *server) completeReplayError(entry *session, err *protocol.Error) *protocol.Error {
+	if err.Data == nil || err.Data.Recovery == nil {
+		return err
 	}
-	return events, next, more, reset
+	if !s.liveStateEnabled() {
+		err.Data.Recovery = nil
+		return err
+	}
+	var last int64
+	for _, record := range entry.records() {
+		last = max(last, record.Meta().Seq)
+	}
+	err.Data.Recovery.HistoryBeforeSeq = last + 1
+	return err
 }
