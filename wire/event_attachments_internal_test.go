@@ -97,7 +97,7 @@ func testInputAttachmentPages(t *testing.T, hub *Hub, kind core.EventName) {
 			Attachments []protocol.AttachmentMeta `json:"attachments"`
 			NextOffset  int                       `json:"next_offset"`
 		}
-		if err := call(owner, "session/event_attachments", fmt.Sprintf(`{"session_id":"s1","seq":1,"offset":%d}`, offset), &page); err != nil {
+		if err := call(owner, "session/event_attachments", fmt.Sprintf(`{"session_id":"s1","seq":1,"input_id":"in1","offset":%d}`, offset), &page); err != nil {
 			t.Fatal(err)
 		}
 		if len(page.Attachments) == 0 || offset+len(page.Attachments) > len(metadata) {
@@ -127,9 +127,10 @@ func testInputAttachmentPages(t *testing.T, hub *Hub, kind core.EventName) {
 	checkEvent(inspect.Events[0])
 
 	for _, tc := range []struct{ params, code string }{
-		{`{"session_id":"s1","seq":1,"offset":-1}`, protocol.DataInvalidParams},
-		{`{"session_id":"s1","seq":1,"offset":100}`, protocol.DataInvalidParams},
-		{`{"session_id":"s1","seq":2}`, protocol.DataEventNotFound},
+		{`{"session_id":"s1","seq":1,"input_id":"in1","offset":-1}`, protocol.DataInvalidParams},
+		{`{"session_id":"s1","seq":1,"input_id":"in1","offset":100}`, protocol.DataInvalidParams},
+		{`{"session_id":"s1","seq":2,"input_id":"in1"}`, protocol.DataEventNotFound},
+		{`{"session_id":"s1","seq":1,"input_id":"old-input"}`, protocol.DataEventNotFound},
 	} {
 		if err := call(owner, "session/event_attachments", tc.params, nil); err == nil || err.Data == nil || err.Data.Code != tc.code {
 			t.Fatalf("params %s: got %v, want %s", tc.params, err, tc.code)

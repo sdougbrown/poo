@@ -69,15 +69,16 @@ func (s *server) sessionEventAttachments(req protocol.Request) (any, *protocol.E
 	if err := protocol.DecodeParams(req.Params, &params); err != nil {
 		return nil, paramsFailure(err)
 	}
-	if params.SessionID == "" || params.Seq <= 0 || params.Offset < 0 {
-		return nil, invalidParams("session_id, a positive seq and a nonnegative offset are required")
+	if params.SessionID == "" || params.InputID == "" || params.Seq <= 0 || params.Offset < 0 {
+		return nil, invalidParams("session_id, input_id, a positive seq and a nonnegative offset are required")
 	}
 	entry, rerr := s.lookup(params.SessionID)
 	if rerr != nil {
 		return nil, rerr
 	}
 	evt, found := entry.eventAt(params.Seq)
-	if !found || (evt.Type != string(core.EventInputQueued) && evt.Type != string(core.EventInputDelivered)) {
+	inputID, _ := evt.Payload["input_id"].(string)
+	if !found || inputID != params.InputID || (evt.Type != string(core.EventInputQueued) && evt.Type != string(core.EventInputDelivered)) {
 		return nil, protocol.Errorf(protocol.CodeServerError, protocol.DataEventNotFound, "there is no retained input event at sequence %d", params.Seq)
 	}
 	metadata := eventAttachmentMetadata(evt)

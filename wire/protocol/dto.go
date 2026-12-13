@@ -696,6 +696,7 @@ type AttachmentMeta struct {
 type EventAttachmentsParams struct {
 	SessionID string `json:"session_id"`
 	Seq       int64  `json:"seq"`
+	InputID   string `json:"input_id"`
 	// Offset is the zero-based index of the first attachment in the page.
 	Offset int `json:"offset,omitempty"`
 }

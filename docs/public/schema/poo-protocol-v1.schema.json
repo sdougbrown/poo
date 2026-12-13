@@ -824,6 +824,9 @@
     "EventAttachmentsParams": {
       "additionalProperties": false,
       "properties": {
+        "input_id": {
+          "type": "string"
+        },
         "offset": {
           "type": "integer"
         },
@@ -835,6 +838,7 @@
         }
       },
       "required": [
+        "input_id",
         "seq",
         "session_id"
       ],
