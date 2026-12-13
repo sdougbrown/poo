@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -450,5 +451,70 @@ func TestTheForcedEffortControlSpeaksTheModelWire(t *testing.T) {
 		if got := c.model.ForcedEffortControl().Mode; got != core.ReasoningEffort {
 			t.Errorf("%s: the forced mode is %q, want effort", c.name, got)
 		}
+	}
+}
+
+func TestNormalizeReasoningLevels(t *testing.T) {
+	cases := []struct {
+		name  string
+		levels []string
+		want  []string
+	}{
+		{
+			name:  "the list is kept as it is",
+			levels: []string{"low", "high"},
+			want:  []string{"low", "high"},
+		},
+		{
+			name:  "the same level under two spellings is one level",
+			levels: []string{"low", "High", " high ", "max"},
+			want:  []string{"low", "high", "max"},
+		},
+		{
+			name:  "off and none are one setting, the first declared stays",
+			levels: []string{"none", "low", "off"},
+			want:  []string{"none", "low"},
+		},
+		{
+			name:  "off first keeps off",
+			levels: []string{"off", "low", "none"},
+			want:  []string{"off", "low"},
+		},
+		{
+			name:  "the empty names drop out",
+			levels: []string{"", "  ", "low"},
+			want:  []string{"low"},
+		},
+		{
+			name:  "the empty list stays empty",
+			levels: nil,
+			want:  []string{},
+		},
+	}
+	for _, c := range cases {
+		if got := core.NormalizeReasoningLevels(c.levels); !slices.Equal(got, c.want) {
+			t.Errorf("%s: the levels are %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestCheckReasoningTreatsTheDeclaredOffWordAsOneSetting(t *testing.T) {
+	info := core.ModelInfo{
+		Name:            "flash",
+		Reasoning:       core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort},
+		ReasoningLevels: []string{"none", "low", "high", "off"},
+	}
+	if err := info.CheckReasoning("none"); err != nil {
+		t.Errorf("the off word none: %v", err)
+	}
+	if err := info.CheckReasoning("off"); err != nil {
+		t.Errorf("off, the other spelling of it: %v", err)
+	}
+	fields, err := info.ReasoningFields("off")
+	if err != nil {
+		t.Fatalf("the fields: %v", err)
+	}
+	if len(fields) != 1 || fields[0].Value != "none" {
+		t.Errorf("off is sent as %v, want the model's own word none", fields)
 	}
 }

@@ -975,3 +975,24 @@ func TestTheRetryAttributionIsPerField(t *testing.T) {
 		t.Errorf("network attempts attributed to %q, want the settings' layer", rows["retry.network_attempts"])
 	}
 }
+
+func TestTheMergedLevelListCarriesOneOffWord(t *testing.T) {
+	settings := localSettings()
+	settings.Models["gemma4"] = catalog.ModelSettings{
+		Endpoint:        "grace",
+		ModelID:         "gemma4",
+		ReasoningLevels: []string{"none", "low", "off", "high"},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("gemma4")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	want := []string{"none", "low", "high"}
+	if !slices.Equal(info.ReasoningLevels, want) {
+		t.Errorf("the levels are %v, want the deduplicated %v", info.ReasoningLevels, want)
+	}
+	if info.Source["reasoning.levels"] != catalog.LayerSettings {
+		t.Errorf("the levels come from %q, want settings", info.Source["reasoning.levels"])
+	}
+}

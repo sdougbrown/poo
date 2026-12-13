@@ -655,6 +655,15 @@ func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
 		out.Name = e.name
 		source[fieldName] = LayerDefault
 	}
+	if len(out.ReasoningLevels) > 0 {
+		// The list is normalized once the layers have merged: a report that
+		// names an off word twice — "off" and "none", one setting — or a
+		// level under two spellings offers the duplicate to every reader of
+		// the merged model, a client's cycle included. The layer that set
+		// the list keeps the attribution; the list it set is deduplicated,
+		// and the spelling that stays is the first its layer declared.
+		out.ReasoningLevels = core.NormalizeReasoningLevels(out.ReasoningLevels)
+	}
 	// The provider is the endpoint the model was found under, and no layer
 	// sets it as a field of its own: an entry is created for one endpoint,
 	// so the entry is what says which provider serves the model. The layer it

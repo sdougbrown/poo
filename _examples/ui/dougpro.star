@@ -143,7 +143,10 @@ def model(ui):
     chat = ui.model.chat
     icon = "\U000f015f" if "/" in chat else "\U000f061a"
     name = trunc(chat.split("/")[-1] if chat else "no-model", 32)
-    thinking = ui.model.reasoning or "off"
+    # An empty level is "default": poo sends no reasoning field, and the
+    # server's own default applies. "off" is the level that asks for quiet,
+    # so the two never share a label.
+    thinking = ui.model.reasoning or "default"
     tbg = THINKING.get(thinking, "raised")
     parts = [part(ARROW_L, fg = "dougpro_provider"),
              part(" " + icon + "  ", fg = "ink", bg = "dougpro_provider", bold = True)]

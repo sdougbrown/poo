@@ -350,7 +350,7 @@ type ReasoningField struct {
 // off words takes no off word, and the caller asks its quietest level
 // instead.
 func (m ModelInfo) offWord() (string, bool) {
-	for _, level := range m.ReasoningLevels {
+	for _, level := range NormalizeReasoningLevels(m.ReasoningLevels) {
 		word := strings.ToLower(strings.TrimSpace(level))
 		if slices.Contains(ReasoningOffWords, word) {
 			return word, true
@@ -377,13 +377,48 @@ func (m ModelInfo) offFields() []ReasoningField {
 	return []ReasoningField{{Path: path, Value: ReasoningOffWords[1]}}
 }
 
+// NormalizeReasoningLevels returns the model's level list with the names
+// canonicalized and the duplicates removed.
+//
+// Names compare without case and without surrounding space, so a report that
+// spells "High" joins one that spells "high". An off word appears once: two
+// words that both mean "do not think" — "off" and "none" — name one setting,
+// and a list that offers both would put the same request twice in a client's
+// cycle. The word that stays is the first the list declared, so a probe's
+// verbatim report keeps the spelling its endpoint acts on; a declaration that
+// names only "off" keeps "off". The order the list names is kept, because it
+// is the order a client cycles through.
+func NormalizeReasoningLevels(levels []string) []string {
+	seen := map[string]bool{} // canonical name -> already in out
+	out := make([]string, 0, len(levels))
+	for _, level := range levels {
+		name := strings.ToLower(strings.TrimSpace(level))
+		if name == "" {
+			continue
+		}
+		// Both off words name one setting, so they share one canonical
+		// name: the first spelling the list declared stays, and the other
+		// spelling of it is the duplicate the dedupe removes.
+		canonical := name
+		if slices.Contains(ReasoningOffWords, name) {
+			canonical = ReasoningOffWords[0]
+		}
+		if seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
+		out = append(out, name)
+	}
+	return out
+}
+
 // QuietestLevel returns the first declared level that is a level of thinking,
 // or the empty string when the list declares none.
 //
 // The declared list is ordered by how much the model thinks, and the persistent
 // mode is the most time, not the least, so it is never the quietest level.
 func QuietestLevel(levels []string) string {
-	for _, level := range levels {
+	for _, level := range NormalizeReasoningLevels(levels) {
 		name := strings.ToLower(strings.TrimSpace(level))
 		if name == "" || name == ReasoningLevelPersistent {
 			continue
@@ -499,11 +534,12 @@ func (m ModelInfo) ReasoningFields(setting string) ([]ReasoningField, error) {
 // declaredLevel returns the setting's level when it names one of the levels
 // the model declares, lowercased.
 //
-// A model that declares no levels has nothing to say here, and the setting
-// is parsed the way poo names levels.
+// The list is normalized first, so a name matches whichever spelling the list
+// declared: an off word matches whether the list says off or none, and a level
+// repeated under two spellings matches either.
 func (m ModelInfo) declaredLevel(setting string) (string, bool) {
 	want := strings.ToLower(strings.TrimSpace(setting))
-	for _, level := range m.ReasoningLevels {
+	for _, level := range NormalizeReasoningLevels(m.ReasoningLevels) {
 		if strings.ToLower(strings.TrimSpace(level)) == want {
 			return want, true
 		}
