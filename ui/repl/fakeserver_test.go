@@ -25,6 +25,8 @@ type fakeServer struct {
 	mu sync.Mutex
 	// decisions are the answers the client sent, in order.
 	decisions []string
+	// answerIDs are the request IDs the answers echoed, beside decisions.
+	answerIDs []string
 	// prompts are the prompts the client sent.
 	prompts []string
 	// switches are the model names the client configured, in order.
@@ -745,8 +747,17 @@ func (s *fakeServer) waitDecision(askID json.RawMessage) {
 		changed := s.changed()
 		s.mu.Lock()
 		n := len(s.decisions)
+		var echoed string
+		if n > 0 {
+			echoed = s.answerIDs[n-1]
+		}
 		s.mu.Unlock()
 		if n > 0 {
+			// The real server routes an answer only by the request ID it
+			// sent, so an answer echoing anything else would never land.
+			if echoed != string(askID) {
+				s.t.Errorf("the answer echoed id %s, want the request's id %s", echoed, askID)
+			}
 			return
 		}
 		select {
@@ -837,6 +848,7 @@ func (s *fakeServer) answer(line []byte) {
 	}
 	s.mu.Lock()
 	s.decisions = append(s.decisions, msg.Result.Decision)
+	s.answerIDs = append(s.answerIDs, string(msg.ID))
 	s.mu.Unlock()
 	s.signal()
 }

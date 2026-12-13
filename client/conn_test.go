@@ -256,7 +256,9 @@ func TestAnAskTheClientCannotTakeIsDenied(t *testing.T) {
 
 func TestPermissionResolutionDoesNotDisconnectABackedUpAskReader(t *testing.T) {
 	var stream strings.Builder
-	for i := 1; i <= 8; i++ {
+	// Nine asks: the eight-slot channel fills and the ninth overflows, so
+	// the notice arrives while the ask reader is genuinely backed up.
+	for i := 1; i <= 9; i++ {
 		fmt.Fprintf(&stream, `{"jsonrpc":"2.0","id":"srv-%d","method":"permission/ask","params":{"session_id":"s1","ask_id":"a%d","tool":"bash"}}`+"\n", i, i)
 	}
 	stream.WriteString(`{"jsonrpc":"2.0","method":"permission/resolved","params":{"session_id":"s1","ask_id":"a1","decision":"allow"}}` + "\n")
