@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1392,10 +1393,14 @@ func TestASettledRunsStreamDoesNotDescribeTheNextRun(t *testing.T) {
 	tool := &echoTool{result: "echoed"}
 	executing := make(chan struct{})
 	toolRelease := make(chan struct{})
-	var calls int
+	// Both gates are closed by the test's end even when it fails. The
+	// goroutines waiting on them are the session's, and a failure must
+	// not leave them blocked.
+	letToolReturn := sync.OnceFunc(func() { close(toolRelease) })
+	defer letToolReturn()
+	var calls atomic.Int32
 	tool.call = func(ctx context.Context) (core.ToolResult, error) {
-		calls++
-		if calls == 1 {
+		if calls.Add(1) == 1 {
 			// The second run is stably executing while its call runs.
 			close(executing)
 			<-toolRelease
@@ -1405,6 +1410,8 @@ func TestASettledRunsStreamDoesNotDescribeTheNextRun(t *testing.T) {
 	s := newTestSession(t, testOptions(t, tr, tool, &recordingSink{}))
 	reached := make(chan struct{})
 	release := make(chan struct{})
+	releaseRequest := sync.OnceFunc(func() { close(release) })
+	defer releaseRequest()
 	var once sync.Once
 	restore := s.SetJobRaceHooks(&core.JobRaceHooks{BeforeRequestStream: func() {
 		var first bool
@@ -1418,18 +1425,52 @@ func TestASettledRunsStreamDoesNotDescribeTheNextRun(t *testing.T) {
 	}})
 	defer restore()
 
-	go func() { _, _ = s.Prompt(context.Background(), "first") }()
-	<-reached
+	// Each prompt runs on its own goroutine and reports its outcome.
+	// A refused prompt fails the test by name instead of leaving it
+	// waiting on a seam the run never reaches.
+	first := make(chan promptOutcome, 1)
+	go func() {
+		runID, err := s.Prompt(context.Background(), "first")
+		first <- promptOutcome{runID: runID, err: err}
+	}()
+	if got := awaitSignal(t, first, "the first prompt to start"); got.err != nil {
+		t.Fatalf("the first prompt was refused: %v", got.err)
+	}
+	awaitSignal(t, reached, "the first request's stream")
 	// The run is settled from another goroutine while its own request is
 	// in flight, and the next run reaches executing before the settled
 	// run's goroutine moves the session.
 	go func() { s.Cancel("cancel:test") }()
 	waitFor(t, "the first run to settle", func() bool { return s.State() == core.StateSettled })
-	go func() { _, _ = s.Prompt(context.Background(), "second") }()
-	<-executing
-	close(release)
-	close(toolRelease)
-	s.Wait(context.Background())
+	// The first prompt has returned, so its reservation is released and
+	// the next prompt is admitted. The race under test is the settled
+	// run's move, not admission.
+	second := make(chan promptOutcome, 1)
+	go func() {
+		runID, err := s.Prompt(context.Background(), "second")
+		second <- promptOutcome{runID: runID, err: err}
+	}()
+	if got := awaitSignal(t, second, "the second prompt to start"); got.err != nil {
+		t.Fatalf("the second prompt was refused: %v", got.err)
+	}
+	select {
+	case <-executing:
+	case <-time.After(sinkWaitCap):
+		t.Fatalf("timed out waiting for the second run's call (the session is %s)", s.State())
+	}
+	releaseRequest()
+	// The settled run's stream closes after its move is checked, so
+	// waiting for it pins the check while the second run still executes.
+	// A move that landed after the second run settled would be
+	// suppressed by the transition's own guard. The test would then pass
+	// without proving anything.
+	waitFor(t, "the settled run's stream to close", func() bool { return tr.ClosedStreams() == 2 })
+	letToolReturn()
+	ctx, cancel := context.WithTimeout(context.Background(), sinkWaitCap)
+	defer cancel()
+	if _, err := s.Wait(ctx); err != nil {
+		t.Fatalf("waiting for the second run: %v", err)
+	}
 
 	from := core.StateIdle
 	for _, to := range s.Transitions() {
