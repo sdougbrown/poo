@@ -56,6 +56,35 @@ func TestToolPanels(t *testing.T) {
 	}
 }
 
+func TestToolErrorUsesOutputBackground(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"tool_output_bg":232}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tr transcript
+	tr.setTheme(theme)
+	tr.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r", Handle: "h", Tool: "custom", Text: `{"prompt":"hello"}`})
+	result := strings.Repeat("wide ", 16) + "end"
+	tr.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r", Handle: "h", Tool: "custom", Outcome: "error", Text: result})
+	tr.latestTool.Toggle()
+	rows := tr.lines(32)
+	if len(rows) < 7 {
+		t.Fatalf("too few rows: %q", rows)
+	}
+	if !strings.Contains(ansi.Strip(rows[3]), "result:") || !strings.Contains(ansi.Strip(rows[len(rows)-1]), "end") {
+		t.Fatalf("missing output label or wrapped result: %q", rows)
+	}
+	for _, row := range rows[3:] {
+		if !strings.Contains(row, "48;5;232") {
+			t.Errorf("failed result did not inherit the output background: %q", row)
+		}
+	}
+}
+
 func TestThemeRoleOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "theme.json")
 	if err := os.WriteFile(path, []byte(`{"green":0,"tool_added":"#123456","blue":12,"markdown_link_text":42}`), 0600); err != nil {
