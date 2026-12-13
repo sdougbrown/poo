@@ -9,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -25,7 +26,8 @@ func TestToolPanels(t *testing.T) {
 		var tr transcript
 		tr.setTheme(theme)
 		tr.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r", Handle: "h", Tool: "custom", Text: `{"prompt":"hello"}`})
-		tr.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r", Handle: "h", Tool: "custom", Outcome: outcome, Text: strings.Repeat("wide ", 16)})
+		result := strings.Repeat("wide ", 16) + "end"
+		tr.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r", Handle: "h", Tool: "custom", Outcome: outcome, Text: result})
 		tr.latestTool.Toggle()
 		rows := tr.lines(32)
 		if len(rows) < 7 || !strings.HasPrefix(ansi.Strip(rows[0]), "> custom") {
@@ -45,8 +47,11 @@ func TestToolPanels(t *testing.T) {
 				t.Errorf("row %d needs background %s across 32 cells: %q", i, bg, row)
 			}
 		}
-		if got := ansi.Strip(tr.blocks[0].laid.logical[2]); got != "  hello" {
-			t.Errorf("padded logical line: %q", got)
+		last := len(rows) - 1
+		end := len(strings.TrimRight(ansi.Strip(rows[last]), " ")) - 1
+		got, ok := tr.blocks[0].laid.copy(markdown.Span{StartY: 4, EndY: last, EndX: end})
+		if !ok || ansi.Strip(got) != "  "+result {
+			t.Errorf("copy through final glyph lost logical line: %q", got)
 		}
 	}
 }

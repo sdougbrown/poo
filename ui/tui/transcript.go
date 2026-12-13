@@ -59,6 +59,7 @@ type layout struct {
 	// renders again as deltas land.
 	done      int
 	committed []string
+	rendered  []string
 	copyLayout
 }
 
@@ -370,7 +371,7 @@ func (t *transcript) blockRows(block *block, width int) []string {
 		size = block.call.Revision
 	}
 	if block.laid.width == width && block.laid.size == size {
-		return block.laid.rows
+		return block.laid.rendered
 	}
 	var rows []string
 	switch block.kind {
@@ -390,7 +391,7 @@ func (t *transcript) blockRows(block *block, width int) []string {
 				return tokenStyle(t.md.tokens, "tool_code").Render(source)
 			},
 		}
-		block.laid.logical, block.laid.continues = nil, nil
+		block.laid.rows, block.laid.logical, block.laid.continues = nil, nil, nil
 		marker := "• "
 		if defaults, ok := t.displays[""]; ok {
 			marker = defaults.Marker
@@ -399,6 +400,7 @@ func (t *transcript) blockRows(block *block, width int) []string {
 			if row.Head != nil {
 				block.laid.heads[i] = row.Head
 			}
+			block.laid.rows = append(block.laid.rows, row.Text)
 			block.laid.logical = append(block.laid.logical, row.Logical)
 			block.laid.continues = append(block.laid.continues, row.Continues)
 			rows = append(rows, toolPanel(t.md.tokens, row, width))
@@ -411,7 +413,10 @@ func (t *transcript) blockRows(block *block, width int) []string {
 			}
 		}
 	}
-	block.laid.width, block.laid.size, block.laid.rows = width, size, rows
+	block.laid.width, block.laid.size, block.laid.rendered = width, size, rows
+	if block.kind != blockTool {
+		block.laid.rows = rows
+	}
 	block.laid.source = sourceRows(block)
 	return rows
 }
