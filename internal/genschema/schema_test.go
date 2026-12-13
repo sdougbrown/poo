@@ -236,6 +236,7 @@ func TestEveryMethodHasAShape(t *testing.T) {
 		protocol.MethodSessionClose,
 		protocol.MethodSessionHistory,
 		protocol.MethodSessionEventAttachments,
+		protocol.MethodSessionSubmission,
 		protocol.MethodSessionLiveState,
 		protocol.MethodSessionLiveStateChanged,
 		protocol.MethodPermissionResolved,

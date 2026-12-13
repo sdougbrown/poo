@@ -162,13 +162,14 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 	// fails the byte-for-byte comparisons below. A capability a later feature
 	// announced joins the shape, because it reaches every client.
 	type mainCapabilities struct {
-		Decider       bool     `json:"decider"`
-		Compaction    bool     `json:"compaction"`
-		Persistence   []string `json:"persistence"`
-		Jobs          bool     `json:"jobs"`
-		Feeds         bool     `json:"feeds"`
-		Fork          bool     `json:"fork,omitempty"`
-		HistoryOrigin bool     `json:"history_origin"`
+		Decider          bool     `json:"decider"`
+		Compaction       bool     `json:"compaction"`
+		Persistence      []string `json:"persistence"`
+		Jobs             bool     `json:"jobs"`
+		Feeds            bool     `json:"feeds"`
+		InputSubmissions bool     `json:"input_submissions,omitempty"`
+		Fork             bool     `json:"fork,omitempty"`
+		HistoryOrigin    bool     `json:"history_origin"`
 	}
 	type mainInitializeResult struct {
 		ProtocolVersion int                    `json:"protocol_version"`
@@ -223,13 +224,14 @@ func TestAClientWithoutLiveStateSeesTodaysTraffic(t *testing.T) {
 		DefaultProfile: factory.DefaultProfile(),
 		Models:         factory.Roles(),
 		Capabilities: mainCapabilities{
-			Decider:       caps.Decider,
-			Compaction:    caps.Compaction,
-			Persistence:   caps.Persistence,
-			Jobs:          caps.Jobs,
-			Feeds:         caps.Feeds,
-			HistoryOrigin: caps.HistoryOrigin,
-			Fork:          forks,
+			Decider:          caps.Decider,
+			Compaction:       caps.Compaction,
+			Persistence:      caps.Persistence,
+			Jobs:             caps.Jobs,
+			Feeds:            caps.Feeds,
+			InputSubmissions: true,
+			HistoryOrigin:    caps.HistoryOrigin,
+			Fork:             forks,
 		},
 	})
 	if err != nil {
