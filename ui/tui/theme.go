@@ -96,6 +96,7 @@ func (m *model) setTheme(theme protocol.Theme) {
 	theme.Tokens = client.ResolveTheme(theme.Tokens)
 	m.renderer.setTheme(theme)
 	m.editor.setTheme(theme)
+	m.welcome.setTheme(theme)
 	if m.transcript.setTheme(theme) {
 		m.refreshViewport()
 	}

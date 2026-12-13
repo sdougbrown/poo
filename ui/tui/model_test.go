@@ -322,6 +322,10 @@ func screenText(m *model) string {
 	return ansi.Strip(strings.Join(screen(m), "\n"))
 }
 
+// welcomeRows is the rows a fresh session's welcome draws: the brand, the
+// facts line, a blank, and the keys line.
+const welcomeRows = 4
+
 // baseState is a live state with the collections a rendering state carries.
 func baseState(sessionID string) protocol.LiveState {
 	return protocol.LiveState{
@@ -408,6 +412,150 @@ func TestAnOlderServerIsRefusedWithAnUpgrade(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "live_state") {
 		t.Errorf("the refusal does not name the contract: %v", err)
+	}
+}
+
+// TestTheWelcomeOpensTheSession covers the fresh session's frame: the
+// welcome takes the header's position with the build the handshake named
+// and the profile the client opened under, and the draft may take the
+// body's rows while the conversation has not begun.
+func TestTheWelcomeOpensTheSession(t *testing.T) {
+	server := &fakeServer{t: t, defaultProfile: "code", build: protocol.Build{Name: "poo-test", Version: "3.2.1"}}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	rows := screen(m)
+	if got := ansi.Strip(rows[0]); !strings.Contains(got, "◆ poo") || !strings.Contains(got, "poo-test v3.2.1") {
+		t.Errorf("the frame's first row is %q, want the welcome's brand beside the build", got)
+	}
+	if got := ansi.Strip(rows[1]); got != "profile code" {
+		t.Errorf("the welcome's facts row is %q, want the profile", got)
+	}
+	if !strings.Contains(screenText(m), "Type a prompt") {
+		t.Error("the welcome carries no line of keys")
+	}
+	if _, owned := m.view.slots[slotHeader]; owned {
+		t.Error("a hostless session holds a header slot")
+	}
+
+	// A draft grows into the room beside the welcome: the body minus one
+	// transcript row, well past the compact height.
+	room := m.editor.area.MaxHeight
+	if room <= 6 {
+		t.Errorf("the draft holds %d rows before the first turn, want the body's room", room)
+	}
+	typeText(t, m, strings.Repeat("long first prompt ", 40))
+	if got := m.editor.area.MaxHeight; got != room {
+		t.Errorf("typing moved the draft's room from %d to %d", room, got)
+	}
+}
+
+// TestTheWelcomeNamesTheBuildOnce covers the brand row: a build whose
+// name is poo's own reads as the version alone, so the row does not say
+// poo twice, and a differently named binary keeps its name.
+func TestTheWelcomeNamesTheBuildOnce(t *testing.T) {
+	server := &fakeServer{t: t, build: protocol.Build{Name: "poo", Version: "1.2.3"}}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	if got := ansi.Strip(screen(m)[0]); strings.Contains(got, "poo poo") || !strings.Contains(got, "v1.2.3") {
+		t.Errorf("the brand row is %q, want the version without the doubled name", got)
+	}
+
+	server = &fakeServer{t: t, build: protocol.Build{Name: "apoo", Version: "9.9.9"}}
+	m, _ = openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+	if got := ansi.Strip(screen(m)[0]); !strings.Contains(got, "apoo v9.9.9") {
+		t.Errorf("the brand row is %q, want the other binary's name with its version", got)
+	}
+}
+
+// TestTheWelcomeYieldsToAHeaderSlotAndTheFirstTurn covers the welcome's
+// two off switches: a host that renders the header slot owns the position,
+// and the frame drops the welcome once the conversation has begun.
+func TestTheWelcomeYieldsToAHeaderSlotAndTheFirstTurn(t *testing.T) {
+	state := baseState("s1")
+	snapshot := hostSnapshot(state, nil)
+	server := &fakeServer{t: t, host: true, state: state, snapshot: snapshot}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 24)
+
+	// With no header slot in the snapshot the welcome draws.
+	if got := ansi.Strip(screen(m)[0]); !strings.Contains(got, "◆ poo") {
+		t.Errorf("a host frame without a header slot shows no welcome: %q", got)
+	}
+
+	// A header slot in the snapshot replaces it; the newer revision is
+	// what lets the client apply the changed snapshot again.
+	snapshot.Rev = 2
+	snapshot.Slots[slotHeader] = protocol.Slot{Lines: []protocol.Line{{Segments: []protocol.Segment{{Text: " the plugin's header "}}}}}
+	m.applySnapshot(snapshot)
+	if got := ansi.Strip(screen(m)[0]); !strings.Contains(got, "the plugin's header") {
+		t.Errorf("the frame's first row is %q, want the host's header slot", got)
+	}
+	if strings.Contains(screenText(m), "◆ poo") {
+		t.Error("the welcome stayed beside the host's header slot")
+	}
+
+	// The snapshot's user turn starts the conversation: the welcome drops
+	// and the draft holds its compact height. A notice the client drew on
+	// the way is not a turn: it keeps both.
+	snapshot.Rev = 3
+	snapshot.Slots = map[string]protocol.Slot{}
+	m.applySnapshot(snapshot)
+	m.transcript.notice("mouse capture off")
+	if got := ansi.Strip(screen(m)[0]); !strings.Contains(got, "◆ poo") {
+		t.Errorf("a notice dropped the welcome: %q", got)
+	}
+	if got := m.editor.area.MaxHeight; got <= compactDraftHeight {
+		t.Errorf("a notice took the grown room back to %d rows", got)
+	}
+	m.transcript.user("hello")
+	if got := ansi.Strip(screen(m)[0]); strings.Contains(got, "◆ poo") {
+		t.Errorf("a conversation under way kept the welcome: %q", got)
+	}
+	if got := m.editor.area.MaxHeight; got != compactDraftHeight {
+		t.Errorf("after the first turn the draft holds %d rows, want the compact %d", got, compactDraftHeight)
+	}
+}
+
+// TestTheGrownDraftYieldsTheBodyBack covers the grown draft's handoff: an
+// overlay takes the body back while it is open, and a terminal that
+// shrank reflows the draft at the next render instead of at the next key.
+func TestTheGrownDraftYieldsTheBodyBack(t *testing.T) {
+	server := &fakeServer{t: t, defaultProfile: "code"}
+	m, _ := openTestModel(t, server, nil)
+	size(t, m, 80, 30)
+	for i := 0; i < 10; i++ {
+		typeText(t, m, "line")
+		feed(m, tea.KeyPressMsg{Code: 0x0a})
+	}
+	if got := m.editor.area.Height(); got <= compactDraftHeight {
+		t.Fatalf("the draft holds %d rows, want the grown room", got)
+	}
+
+	// The palette takes the body: the draft holds its compact height while
+	// it is open, and the palette's rows are in the frame. The room applies
+	// at the render, the way the running interface draws it.
+	press(t, m, "ctrl+p")
+	rows := screen(m)
+	if got := m.editor.area.MaxHeight; got != compactDraftHeight {
+		t.Errorf("with the palette open the draft holds %d rows, want the compact %d", got, compactDraftHeight)
+	}
+	if len(rows) != 30 {
+		t.Errorf("the frame is %d rows, want 30:\n%s", len(rows), screenText(m))
+	}
+	if !strings.Contains(screenText(m), "commands") {
+		t.Errorf("the palette is not in the frame:\n%s", screenText(m))
+	}
+	press(t, m, "esc")
+
+	// A terminal that shrank reflows the draft at the next render.
+	size(t, m, 80, 14)
+	if rows := screen(m); len(rows) != 14 {
+		t.Errorf("the frame is %d rows, want 14", len(rows))
+	}
+	if got := m.editor.area.Height(); got > m.editor.area.MaxHeight {
+		t.Errorf("the draft draws %d rows over its %d-row cap", got, m.editor.area.MaxHeight)
 	}
 }
 
@@ -724,7 +872,9 @@ func TestTheJobsPanelKeepsTheEditorAnchored(t *testing.T) {
 	if open := editorRow(); open != closed {
 		t.Errorf("the editor moved from row %d to row %d with the panel open:\n%s", closed, open, screenText(m))
 	}
-	if !strings.Contains(rows[0], "jobs and feeds") || !strings.Contains(rows[1], "bash") {
+	// The welcome takes the header's position in a fresh session's frame,
+	// so the panel starts under welcomeRows rows, not at the top.
+	if !strings.Contains(rows[welcomeRows], "jobs and feeds") || !strings.Contains(rows[welcomeRows+1], "bash") {
 		t.Errorf("the panel does not take the body from the top:\n%s", screenText(m))
 	}
 	if !strings.Contains(rows[23], "gemma4") {

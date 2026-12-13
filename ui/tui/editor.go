@@ -16,6 +16,11 @@ import (
 // promptMark is what the editor draws beside a draft's first line.
 const promptMark = "❯ "
 
+// draftRoom is how many transcript rows a draft keeps visible: while the
+// conversation has not started, the editor may grow to every body row but
+// this one, so a long first prompt stays on screen beside the welcome.
+const draftRoom = 1
+
 // editor is the draft the person writes: a multi-line text area with the
 // enter key taken, because enter sends; ctrl+j breaks a line instead, as it
 // does in the repl.
@@ -51,7 +56,7 @@ func newEditor() *editor {
 	area.CharLimit = 0
 	area.DynamicHeight = true
 	area.MinHeight = 1
-	area.MaxHeight = 6
+	area.MaxHeight = compactDraftHeight
 	area.Placeholder = "ask for something; enter sends"
 	styles := textarea.DefaultDarkStyles()
 	styles.Focused.CursorLine = lipgloss.NewStyle()
@@ -63,6 +68,7 @@ func newEditor() *editor {
 	return e
 }
 
+// setTheme replaces the theme the editor resolves its tokens with.
 func (e *editor) setTheme(theme protocol.Theme) {
 	styles := e.area.Styles()
 	styles.Focused.Prompt = tokenStyle(theme.Tokens, "editor_prompt")
@@ -81,6 +87,26 @@ func (e *editor) setTheme(theme protocol.Theme) {
 // columns so a draft does not wrap under it.
 func (e *editor) setWidth(width int) {
 	e.area.SetWidth(max(1, width-lipgloss.Width(promptMark)))
+}
+
+// compactDraftHeight is the draft's height once the conversation has begun:
+// the room the frame kept for it before it could take the body's.
+const compactDraftHeight = 6
+
+// setRoom bounds how many rows the draft may take. bodyRows is the room
+// the frame measured after its own reserve — the row the transcript keeps
+// beside the draft — so this applies it as given, grown only while the
+// caller says the frame holds the editor alone. The textarea rereads
+// MaxHeight on its next update, so the cap takes hold without a nudge; the
+// SetHeight clamp reflows the drawn rows at once, so a terminal that
+// shrank loses its clipped rows on the next render, not at the next key.
+func (e *editor) setRoom(bodyRows int, grown bool) {
+	room := compactDraftHeight
+	if grown && bodyRows > compactDraftHeight {
+		room = bodyRows
+	}
+	e.area.MaxHeight = room
+	e.area.SetHeight(min(e.area.Height(), room))
 }
 
 // update passes a key to the text area and clears completion state when
@@ -173,6 +199,7 @@ func (e *editor) reset() {
 	e.pastes = nil
 	e.complete = completion{}
 	e.area.Reset()
+	e.area.MaxHeight = compactDraftHeight
 	e.area.Focus()
 }
 
