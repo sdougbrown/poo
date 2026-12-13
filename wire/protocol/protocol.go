@@ -336,7 +336,7 @@ type ErrorData struct {
 	// Detail says what happened, in words. It repeats the error's own
 	// message when there is nothing more to say.
 	Detail string `json:"detail,omitempty"`
-	// Recovery is present on attach_reset for clients that negotiated live_state.
+	// Recovery may accompany attach_reset for clients that negotiated live_state.
 	Recovery *AttachRecovery `json:"recovery,omitempty"`
 }
 
