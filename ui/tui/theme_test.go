@@ -9,8 +9,81 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/sdougbrown/poo/client"
+	"github.com/sdougbrown/poo/internal/markdown"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
+
+func TestToolPanels(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"tool_marker":"> ","tool_header_bg":230,"tool_input_bg":231,"tool_output_bg":232,"tool_error_bg":233}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, outcome := range []string{"ok", "error"} {
+		var tr transcript
+		tr.setTheme(theme)
+		tr.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r", Handle: "h", Tool: "custom", Text: `{"prompt":"hello"}`})
+		result := strings.Repeat("wide ", 16) + "end"
+		tr.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r", Handle: "h", Tool: "custom", Outcome: outcome, Text: result})
+		tr.latestTool.Toggle()
+		rows := tr.lines(32)
+		if len(rows) < 7 || !strings.HasPrefix(ansi.Strip(rows[0]), "> custom") {
+			t.Fatalf("unexpected tool: %q", rows)
+		}
+		for i, row := range rows {
+			bg := "232"
+			switch {
+			case i == 0:
+				bg = "230"
+			case i <= 2:
+				bg = "231"
+			case outcome == "error":
+				bg = "233"
+			}
+			if ansi.StringWidth(row) != 32 || !strings.Contains(row, "48;5;"+bg) {
+				t.Errorf("row %d needs background %s across 32 cells: %q", i, bg, row)
+			}
+		}
+		last := len(rows) - 1
+		end := len(strings.TrimRight(ansi.Strip(rows[last]), " ")) - 1
+		got, ok := tr.blocks[0].laid.copy(markdown.Span{StartY: 4, EndY: last, EndX: end})
+		if !ok || ansi.Strip(got) != "  "+result {
+			t.Errorf("copy through final glyph lost logical line: %q", got)
+		}
+	}
+}
+
+func TestToolErrorUsesOutputBackground(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "theme.json")
+	if err := os.WriteFile(path, []byte(`{"tool_output_bg":232}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	theme, err := loadTheme(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tr transcript
+	tr.setTheme(theme)
+	tr.toolItem(protocol.HistoryItem{Type: "tool_call", RunID: "r", Handle: "h", Tool: "custom", Text: `{"prompt":"hello"}`})
+	result := strings.Repeat("wide ", 16) + "end"
+	tr.toolItem(protocol.HistoryItem{Type: "tool_result", RunID: "r", Handle: "h", Tool: "custom", Outcome: "error", Text: result})
+	tr.latestTool.Toggle()
+	rows := tr.lines(32)
+	if len(rows) < 7 {
+		t.Fatalf("too few rows: %q", rows)
+	}
+	if !strings.Contains(ansi.Strip(rows[3]), "result:") || !strings.Contains(ansi.Strip(rows[len(rows)-1]), "end") {
+		t.Fatalf("missing output label or wrapped result: %q", rows)
+	}
+	for _, row := range rows[3:] {
+		if !strings.Contains(row, "48;5;232") {
+			t.Errorf("failed result did not inherit the output background: %q", row)
+		}
+	}
+}
 
 func TestThemeRoleOverrides(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "theme.json")
@@ -97,6 +170,7 @@ func TestThemeFileIsOptionalAndRejectsBadOverrides(t *testing.T) {
 	}
 	for _, tc := range []struct{ doc, want string }{
 		{`{"not-a-token":16}`, `unknown token "not-a-token"`},
+		{`{"tool_marker":null}`, "tool_marker needs a string"},
 		{`{"accent":`, "theme.json"},
 		{`{"muted":"green"}`, "0–255"},
 	} {

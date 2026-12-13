@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -58,6 +59,7 @@ type layout struct {
 	// renders again as deltas land.
 	done      int
 	committed []string
+	rendered  []string
 	copyLayout
 }
 
@@ -369,7 +371,7 @@ func (t *transcript) blockRows(block *block, width int) []string {
 		size = block.call.Revision
 	}
 	if block.laid.width == width && block.laid.size == size {
-		return block.laid.rows
+		return block.laid.rendered
 	}
 	var rows []string
 	switch block.kind {
@@ -389,14 +391,19 @@ func (t *transcript) blockRows(block *block, width int) []string {
 				return tokenStyle(t.md.tokens, "tool_code").Render(source)
 			},
 		}
-		block.laid.logical, block.laid.continues = nil, nil
-		for i, row := range block.call.Rows(width, "⏺ ", style) {
+		block.laid.rows, block.laid.logical, block.laid.continues = nil, nil, nil
+		marker := "• "
+		if defaults, ok := t.displays[""]; ok {
+			marker = defaults.Marker
+		}
+		for i, row := range block.call.Rows(width, marker, style) {
 			if row.Head != nil {
 				block.laid.heads[i] = row.Head
 			}
+			block.laid.rows = append(block.laid.rows, row.Text)
 			block.laid.logical = append(block.laid.logical, row.Logical)
 			block.laid.continues = append(block.laid.continues, row.Continues)
-			rows = append(rows, row.Text)
+			rows = append(rows, toolPanel(t.md.tokens, row, width))
 		}
 	default:
 		style, hang := t.blockStyle(block.kind), blockHang(block.kind)
@@ -406,9 +413,28 @@ func (t *transcript) blockRows(block *block, width int) []string {
 			}
 		}
 	}
-	block.laid.width, block.laid.size, block.laid.rows = width, size, rows
+	block.laid.width, block.laid.size, block.laid.rendered = width, size, rows
+	if block.kind != blockTool {
+		block.laid.rows = rows
+	}
 	block.laid.source = sourceRows(block)
 	return rows
+}
+
+var toolSGR = regexp.MustCompile("\x1b\\[[0-9;:]*m")
+
+func toolPanel(tokens map[string]protocol.ThemeToken, row toolview.Row, width int) string {
+	value, ok := tokenColor(tokens, row.Background)
+	if !ok && row.Background == toolview.ErrorBackground {
+		value, ok = tokenColor(tokens, toolview.OutputBackground)
+	}
+	if !ok {
+		return row.Text
+	}
+	bg := ansi.NewStyle().BackgroundColor(lipgloss.Color(value)).String()
+	// Syntax highlighting resets styles inside the row. Restore the panel after each change.
+	text := toolSGR.ReplaceAllString(row.Text, "$0"+bg)
+	return bg + text + strings.Repeat(" ", max(0, width-ansi.StringWidth(row.Text))) + ansi.ResetStyle
 }
 
 // sourceRows is the text a block's rows were laid out from, one row per

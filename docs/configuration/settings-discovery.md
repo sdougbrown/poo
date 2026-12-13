@@ -134,7 +134,7 @@ The view host reads `*.star` UI plugins from `ui/` in the user config directory,
 
 Against a server with no view host, [the TUI](/getting-started/tui) reads an optional `theme.json` from the user config directory at startup. On Linux that is `$XDG_CONFIG_HOME/poo/theme.json`, with `~/.config/poo/` as the fallback. On macOS it is the native directory, with `~/.config/poo/theme.json` standing in when the native file is absent. A server with a view host draws the host's theme, and the TUI ignores the file.
 
-The file is a JSON object from token names to colors. A color is a 0–255 palette index or a `#rrggbb` string. Override a palette color to change all roles that inherit it. Override a role to change just that role and its descendants:
+The file is a JSON object. Except for `tool_marker`, each value names a color. A color is a 0–255 palette index or a `#rrggbb` string. Override a palette color to change all roles that inherit it. Override a role to change just that role and its descendants:
 
 ```json
 {"green": 39, "tool_added": "#7a7a7a", "footer_cwd": 214}
@@ -142,6 +142,12 @@ The file is a JSON object from token names to colors. A color is a 0–255 palet
 
 Here `ok` inherits `green`, and `tool_success` inherits `ok`. The explicit `tool_added` color wins over `green`, regardless of key order. The directory changes independently of the branch.
 
-See the [base theme](https://github.com/sdougbrown/poo/blob/main/client/base/theme.json) for every name. Entries with `index` and `rgb` define the palette. A role's `ref` names its default source. The `editor_*`, `transcript_*`, `markdown_*`, `tool_*` and `footer_*` roles control individual parts of the TUI.
+See the [base theme](https://github.com/sdougbrown/poo/blob/main/client/base/theme.json) for roles with default colors. Entries with `index` and `rgb` define the palette. A role's `ref` names its default source. The `editor_*`, `transcript_*`, `markdown_*`, `tool_*` and `footer_*` roles control individual parts of the TUI.
+
+You can also set the [tool marker and optional backgrounds](/capabilities/ui-plugins#tool-displays):
+
+```json
+{"tool_marker": "› ", "tool_input_bg": 235, "tool_output_bg": 234}
+```
 
 Only the base table defines references. Use concrete colors in your file or a [UI plugin](/capabilities/ui-plugins). An unknown token, a malformed color, or invalid JSON stops the TUI with an error that names the file.

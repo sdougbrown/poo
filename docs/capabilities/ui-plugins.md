@@ -86,6 +86,8 @@ every("2s", auto)
 
 ```python
 plugin(name = "tool_cards")
+theme(tool_marker = "› ", tool_header_bg = 237, tool_input_bg = 235,
+      tool_output_bg = 234, tool_error_bg = "#3c2828")
 tool_display("avenor_spawn",
     fields = [
         {"name": "agent", "role": "summary"},
@@ -104,13 +106,17 @@ tool_display("avenor_spawn",
 | `code` | Source code in expanded details. |
 | `prompt` | Multiline prompt text in expanded details. |
 
-`marker` is optional. Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
+`tool_marker` sets the prefix for all tool names. It defaults to `• `, including the space. Set it to `""` to hide the prefix. A nonempty `marker` in `tool_display` takes precedence.
+
+Backgrounds are optional. `tool_header_bg` colors the header, even when collapsed. `tool_input_bg` and `tool_output_bg` cover expanded arguments and results, including labels, indentation and wrapped lines. Failed results use `tool_error_bg` if set, otherwise `tool_output_bg`.
+
+Use `theme(...)` to color the header with `tool_name`, `tool_summary`, `tool_success`, and `tool_error`. Details use `tool_label`, `tool_prompt`, `tool_added`, and `tool_removed`. `tool_code` colors source when syntax highlighting is unavailable.
 
 Field names must be unique within a declaration. Unknown roles, unknown dictionary keys, and non-string values fail the plugin's load.
 
 The last declaration for a tool wins, in file-name order. A failed file contributes nothing. Undeclared tools keep the client's built-in presentation.
 
-The host sends declarations through `theme.tool_displays` in the view protocol. Clients interpret them locally; plugins receive no tool arguments, source code, prompts, or results. A render, timer, or intent handler cannot call `tool_display`.
+The host sends declarations through `theme.tool_displays` in the view protocol. The empty key holds the default marker. Clients interpret them locally; plugins receive no tool arguments, source code, prompts, or results. A render, timer, or intent handler cannot call `tool_display`.
 
 ## Slots
 

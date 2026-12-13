@@ -123,7 +123,7 @@ func TestUserAndToolLinesStayPlain(t *testing.T) {
 	transcript.latestTool.Toggle()
 
 	text := laidText(&transcript, 80)
-	for _, want := range []string{"❯ make **this** a `test`", "⏺ bash # not a heading", "  - not a list"} {
+	for _, want := range []string{"❯ make **this** a `test`", "• bash # not a heading", "  - not a list"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the transcript is missing the plain line %q:\n%s", want, text)
 		}

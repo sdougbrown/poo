@@ -24,7 +24,7 @@ func TestTheTranscriptKeepsTheConversationInOrder(t *testing.T) {
 	transcript.notice("the run settled: done")
 
 	lines := laidText(&transcript, 200)
-	for _, want := range []string{"❯ what is here?", "the answer", "⏺ bash ls · ⚑ ok", "and another reply", "the run settled: done"} {
+	for _, want := range []string{"❯ what is here?", "the answer", "• bash ls · ⚑ ok", "and another reply", "the run settled: done"} {
 		if !strings.Contains(lines, want) {
 			t.Errorf("the transcript is missing %q:\n%s", want, lines)
 		}
@@ -66,7 +66,7 @@ func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 	transcript.toolItem(result)
 
 	lines := laidText(&transcript, 200)
-	if got := strings.Count(lines, "⏺ bash"); got != 1 {
+	if got := strings.Count(lines, "• bash"); got != 1 {
 		t.Errorf("the call is drawn %d times, want 1:\n%s", got, lines)
 	}
 	if got := strings.Count(lines, "⚑ ok"); got != 1 {
@@ -75,7 +75,7 @@ func TestAToolItemIsDrawnOncePerRunAndHandle(t *testing.T) {
 	// A different run's call with the same handle is a different call.
 	call.RunID = "r2"
 	transcript.toolItem(call)
-	if got := strings.Count(laidText(&transcript, 200), "⏺ bash"); got != 2 {
+	if got := strings.Count(laidText(&transcript, 200), "• bash"); got != 2 {
 		t.Errorf("a second run's call is drawn %d times, want 2", got)
 	}
 }

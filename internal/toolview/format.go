@@ -35,6 +35,14 @@ func firstStyle(styles []Style) Style {
 	return Style{}
 }
 
+// Backgrounds name the theme tokens a row's background comes from.
+const (
+	HeaderBackground = "tool_header_bg"
+	InputBackground  = "tool_input_bg"
+	OutputBackground = "tool_output_bg"
+	ErrorBackground  = "tool_error_bg"
+)
+
 type inputField struct{ name, label, role, text string }
 
 func valueText(value any) string {
@@ -111,6 +119,10 @@ func fieldRole(name string) string {
 	}
 }
 
+func (c *Call) failedOutcome() bool {
+	return c.Outcome != "" && c.Outcome != "success" && c.Outcome != "ok" && c.Outcome != "started"
+}
+
 // Head draws one actionable line without exposing a raw JSON preview.
 func (c *Call) Head(width int, marker string, styles ...Style) string {
 	style := firstStyle(styles)
@@ -138,7 +150,7 @@ func (c *Call) Head(width int, marker string, styles ...Style) string {
 	suffix := ""
 	if c.Outcome != "" {
 		token := "tool_success"
-		if c.Outcome != "success" && c.Outcome != "ok" && c.Outcome != "started" {
+		if c.failedOutcome() {
 			token = "tool_error"
 		}
 		suffix = style.token(token, " · ⚑ "+sanitize.Line(c.Outcome))
@@ -157,10 +169,11 @@ func (c *Call) Head(width int, marker string, styles ...Style) string {
 // says the row goes on with the previous row's Logical: a copy reads
 // each logical line once.
 type Row struct {
-	Text      string
-	Head      *Call
-	Logical   string
-	Continues bool
+	Text       string
+	Background string
+	Head       *Call
+	Logical    string
+	Continues  bool
 }
 
 // Rows draws details only for expanded calls.
@@ -175,7 +188,7 @@ func (c *Call) Details(width int, marker string, styles ...Style) []Row {
 
 func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool, style Style) []Row {
 	head := ansi.Truncate(indent+c.Head(max(0, width-len(indent)), marker, style), max(0, width), "…")
-	rows = append(rows, Row{Text: head, Head: c, Logical: head})
+	rows = append(rows, Row{Text: head, Head: c, Logical: head, Background: HeaderBackground})
 	if !expanded {
 		return rows
 	}
@@ -183,13 +196,14 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool,
 	if len(padding) >= width {
 		padding = ""
 	}
+	background := InputBackground
 	textRows := func(label, text, role, language string) {
 		if text == "" {
 			return
 		}
 		if label != "" {
 			row := ansi.Truncate(padding+style.token("tool_label", sanitize.Line(label)+":"), max(0, width), "…")
-			rows = append(rows, Row{Text: row, Logical: row})
+			rows = append(rows, Row{Text: row, Logical: row, Background: background})
 		}
 		text = sanitize.Text(text)
 		if role == "code" && style.Code != nil {
@@ -200,7 +214,7 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool,
 		for _, line := range strings.Split(text, "\n") {
 			logical := padding + line
 			for i, wrapped := range markdown.Wrap(logical, width, len(padding)) {
-				rows = append(rows, Row{Text: ansi.Truncate(wrapped, max(0, width), "…"), Logical: logical, Continues: i > 0})
+				rows = append(rows, Row{Text: ansi.Truncate(wrapped, max(0, width), "…"), Logical: logical, Continues: i > 0, Background: background})
 			}
 		}
 	}
@@ -228,6 +242,10 @@ func (c *Call) rows(rows []Row, width int, indent, marker string, expanded bool,
 		}
 	}
 	textRows("", c.inputNotice(), "label", "")
+	background = OutputBackground
+	if c.failedOutcome() {
+		background = ErrorBackground
+	}
 	if name == "bash" {
 		for _, field := range bashResult(c.Text) {
 			textRows(field.label, field.text, field.role, "")

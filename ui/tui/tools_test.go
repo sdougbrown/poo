@@ -19,7 +19,7 @@ func toolEvent(m *model, kind string, fields map[string]any) {
 func clickHead(t *testing.T, m *model, name string) {
 	t.Helper()
 	for y, line := range screen(m) {
-		if strings.Contains(ansi.Strip(line), "⏺ "+name) {
+		if strings.Contains(ansi.Strip(line), "• "+name) {
 			mouse := tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft}
 			feed(m, tea.MouseClickMsg(mouse))
 			feed(m, tea.MouseReleaseMsg(mouse))
@@ -102,7 +102,7 @@ func TestToolInputFailureRetriesOnReopen(t *testing.T) {
 	m.local("local.toggle_tool")
 	m.mouse = true
 	for y, line := range screen(m) {
-		if !strings.Contains(ansi.Strip(line), "⏺ bash") {
+		if !strings.Contains(ansi.Strip(line), "• bash") {
 			continue
 		}
 		mouse := tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft}
@@ -125,14 +125,14 @@ func TestToolDisplayChangeRelayoutsTranscript(t *testing.T) {
 	size(t, m, 100, 30)
 	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "custom", "arguments": `{"target":"first-value","other":"second-value"}`})
 	theme := baseTheme()
-	theme.ToolDisplays = map[string]protocol.ToolDisplay{"custom": {Fields: []protocol.ToolField{{Name: "target", Role: "summary"}}}}
+	theme.ToolDisplays = map[string]protocol.ToolDisplay{"": {Marker: "> "}, "custom": {Fields: []protocol.ToolField{{Name: "target", Role: "summary"}}}}
 	m.setTheme(theme)
-	if frame := screenText(m); !strings.Contains(frame, "first-value") || strings.Contains(frame, "second-value") {
+	if frame := screenText(m); !strings.Contains(frame, "> custom first-value") || strings.Contains(frame, "second-value") {
 		t.Fatalf("custom display not applied:\n%s", frame)
 	}
-	theme.ToolDisplays = map[string]protocol.ToolDisplay{"custom": {Fields: []protocol.ToolField{{Name: "other", Role: "summary"}}}}
+	theme.ToolDisplays = map[string]protocol.ToolDisplay{"": {Marker: "> "}, "custom": {Marker: "? ", Fields: []protocol.ToolField{{Name: "other", Role: "summary"}}}}
 	m.setTheme(theme)
-	if frame := screenText(m); !strings.Contains(frame, "second-value") || strings.Contains(frame, "first-value") {
+	if frame := screenText(m); !strings.Contains(frame, "? custom second-value") || strings.Contains(frame, "first-value") {
 		t.Fatalf("display-only change did not invalidate cached rows:\n%s", frame)
 	}
 }
@@ -166,7 +166,7 @@ func TestClickExpandsToolAfterTranscriptMoves(t *testing.T) {
 	toolEvent(m, "tool.call", map[string]any{"handle": "h1", "tool": "bash", "summary": "show files"})
 	toolEvent(m, "tool.result", map[string]any{"handle": "h1", "tool": "bash", "outcome": "ok", "text": "first tool output"})
 	for y, line := range screen(m) {
-		if !strings.Contains(ansi.Strip(line), "⏺ bash") {
+		if !strings.Contains(ansi.Strip(line), "• bash") {
 			continue
 		}
 		mouse := tea.Mouse{X: 3, Y: y, Button: tea.MouseLeft}
