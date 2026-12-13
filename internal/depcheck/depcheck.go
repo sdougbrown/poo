@@ -369,7 +369,7 @@ func (c Checker) rules() []rule {
 				m + "/provider/responses",
 				m + "/provider/anthropic",
 				// The CLI-agent driver and its Claude Code adapter:
-				// the build composes the claude_agent transport for
+				// the build composes the cli_agent transport for
 				// the models that name the API.
 				m + "/provider/clidriver",
 				m + "/provider/claudeagent",

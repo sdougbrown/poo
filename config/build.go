@@ -4998,11 +4998,18 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 			HTTPClient:    r.httpClient,
 			UserAgent:     r.Build.UserAgent(),
 		}), nil
-	case poo.APIClaudeAgent:
-		// Spike: the CLI owns the credential, so there is no endpoint
-		// key and no session header. The executable resolves from the
-		// environment until the settings schema grows a home for it.
-		executable := os.Getenv("POO_CLAUDE_PATH")
+	case poo.APICLIAgent:
+		// A CLI backend owns its credential, so there is no endpoint key
+		// and no session header. The endpoint's URL field carries the
+		// executable's path — a test binary names itself here — and the
+		// environment offers the global override; an empty one finds
+		// the backend's CLI on PATH. The endpoint's name selects the
+		// backend, and the claude adapter is the one that ships; a
+		// second backend is a case here, the way the codex provider is.
+		executable := model.Endpoint
+		if env := os.Getenv("POO_CLAUDE_PATH"); env != "" {
+			executable = env
+		}
 		if executable == "" {
 			executable = "claude"
 		}

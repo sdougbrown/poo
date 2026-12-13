@@ -130,7 +130,7 @@ func New(opts Options, log *slog.Logger) *Transport {
 // session's CLI conversation when one exists), and translates the CLI's
 // events into poo's stream items.
 func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.StreamReader, core.Rendered, error) {
-	if req.ModelInfo.API != "" && req.ModelInfo.API != core.APIClaudeAgent {
+	if req.ModelInfo.API != "" && req.ModelInfo.API != core.APICLIAgent {
 		return nil, core.Rendered{}, fmt.Errorf("claudeagent: a %s request cannot be served by the claude-agent transport", req.ModelInfo.API)
 	}
 
@@ -173,7 +173,7 @@ func (t *Transport) Stream(ctx context.Context, req core.ChatRequest) (core.Stre
 	}
 
 	rendered := core.Rendered{
-		API:       core.APIClaudeAgent,
+		API:       core.APICLIAgent,
 		Messages:  len(req.Messages),
 		SessionID: req.SessionID,
 	}

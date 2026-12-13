@@ -97,8 +97,8 @@ func TestATurnStreamsTheAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("streaming: %v", err)
 	}
-	if rendered.API != core.APIClaudeAgent {
-		t.Errorf("the rendered request speaks %q, want claude_agent", rendered.API)
+	if rendered.API != core.APICLIAgent {
+		t.Errorf("the rendered request speaks %q, want cli_agent", rendered.API)
 	}
 	items := drain(t, r)
 	if got := textOf(items); got != "all done" {
@@ -251,7 +251,7 @@ func TestARunThroughTheCoreSettlesEndTurn(t *testing.T) {
 		Transport:    tr,
 		Sink:         rec,
 		SessionID:    "s1",
-		Model:        core.ModelInfo{ModelID: "claude-fake", API: core.APIClaudeAgent, Ops: []core.Op{core.OpChat}, ContextLimit: 32768},
+		Model:        core.ModelInfo{ModelID: "claude-fake", API: core.APICLIAgent, Ops: []core.Op{core.OpChat}, ContextLimit: 32768},
 		SystemPrompt: "the system prompt",
 		WorkingDir:   t.TempDir(),
 	})

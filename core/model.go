@@ -179,14 +179,17 @@ const (
 	APIResponses API = "responses"
 	// APIAnthropicMessages is the Anthropic Messages API.
 	APIAnthropicMessages API = "anthropic_messages"
-	// APIClaudeAgent is the Claude Code CLI, driven as a subprocess.
+	// APICLIAgent is an agent CLI driven as a subprocess.
 	//
-	// A claude_agent request is a delegated turn: the CLI owns the
+	// A cli_agent request is a delegated turn: the backend CLI owns the
 	// model call, the credential, the tools and the agent loop, and the
 	// transport resumes the CLI's own session between requests. The
+	// endpoint's name selects the backend (the claude adapter is the
+	// one that ships), and the endpoint's URL field carries the
+	// executable's path — an empty one finds the CLI on PATH. The
 	// transport cannot serve a compaction fork, so compaction
-	// strategies cannot take part in a claude-agent session.
-	APIClaudeAgent API = "claude_agent"
+	// strategies cannot take part in a cli_agent session.
+	APICLIAgent API = "cli_agent"
 )
 
 // ContentKind names the type of a content block.

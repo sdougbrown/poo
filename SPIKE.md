@@ -16,17 +16,20 @@ package docs.
   stream-json protocol subset, implements `core.ChatTransport`, and maps
   CLI events to poo's stream items. `testdata/fakeclaude` is a scripted
   CLI double (session files, launch records, hang and error modes).
-- **`core/model.go`** — `APIClaudeAgent` ("claude_agent") joins the wire
-  APIs.
-- **`config/build.go`** — the `Runtime.Transport` dispatch case; the
-  executable resolves from `POO_CLAUDE_PATH` until settings grow a home
-  for it.
+- **`core/model.go`** — `APICLIAgent` ("cli_agent") joins the wire APIs.
+  The API name is the generic seam; the backend is the endpoint's name
+  (the claude adapter is the one that ships).
+- **`config/build.go`** — the `Runtime.Transport` dispatch case. The
+  endpoint's URL field carries the **executable's path** — point it at a
+  test binary and the seam runs without a real CLI — with `POO_CLAUDE_PATH`
+  as the global override and `claude` on PATH as the fallback. A second
+  backend is another case, the way the codex provider is one.
 - **`internal/depcheck/depcheck.go`** — the server closure allowlist grows
   the two new packages.
 
 ## What the tests prove
 
-`go test -race ./provider/clidriver/ ./provider/claudeagent/`:
+`go test -race ./provider/clidriver/ ./provider/claudeagent/ ./config/`:
 
 - The driver's lifecycle: a scripted turn comes back as one transcript, a
   cancelled process reports its kill, a CLI that ends without a result is
@@ -36,6 +39,10 @@ package docs.
   surfacing as annotations but never as poo tool calls, error results,
   refused forks — and, end to end, a `core.Session` run through the
   transport that settles `end_turn` with the CLI's answer in the log.
+- The build seam: settings that name a `cli_agent` model whose endpoint
+  carries the fake's path resolve through the catalog, compose the
+  transport through `Runtime.Transport`, and run the same session — the
+  seam works against a test binary with no real CLI and no login.
 
 ## The three design conclusions the spike sharpens
 
