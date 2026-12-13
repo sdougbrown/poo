@@ -91,7 +91,7 @@ func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Req
 	}
 	defer func() {
 		_ = c.CloseNow()
-		if err != nil && opts.OnError != nil {
+		if err != nil && opts.OnError != nil && !errors.Is(err, ctx.Err()) {
 			opts.OnError(err)
 		}
 	}()
@@ -108,13 +108,17 @@ func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Req
 		return
 	}
 	c.SetReadLimit(opts.ReadLimit)
-	ctx, cancel := context.WithCancel(ctx)
+	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go keepalive(ctx, cancel, c, opts.IdleTimeout)
+	go keepalive(connCtx, cancel, c, opts.IdleTimeout)
 	err = wire.ServeMessages(opts.Wire, func() ([]byte, error) {
-		return readMessage(ctx, c)
+		msg, err := readMessage(connCtx, c)
+		if err != nil && errors.Is(err, ctx.Err()) {
+			return nil, io.EOF
+		}
+		return msg, err
 	}, func(msg []byte) error {
-		return c.Write(ctx, ws.MessageText, msg)
+		return c.Write(connCtx, ws.MessageText, msg)
 	})
 }
 

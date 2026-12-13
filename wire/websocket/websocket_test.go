@@ -246,8 +246,44 @@ func TestWebSocketShutdownCancelsHeaderAuthentication(t *testing.T) {
 	}
 }
 
+func TestWebSocketEndpointShutdownIsNotATransportFailure(t *testing.T) {
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	failures := make(chan error, 1)
+	handler, err := websocket.New(ctx, websocket.Options{
+		Wire:          wire.Options{Factory: handshakeFactory{}},
+		Authenticator: testAuth,
+		OnError:       func(err error) { failures <- err },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler.ServeHTTP(w, r)
+		close(done)
+	}))
+	t.Cleanup(srv.Close)
+	c, _, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer correct"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	success(t, c, "1", initialize, nil)
+	stop()
+	finished(t, done)
+	select {
+	case err := <-failures:
+		t.Fatalf("endpoint shutdown reported a transport failure: %v", err)
+	default:
+	}
+}
+
 func TestWebSocketKeepalive(t *testing.T) {
-	srv, done := endpoint(t, websocket.Options{IdleTimeout: time.Second}, false)
+	failures := make(chan error, 1)
+	srv, done := endpoint(t, websocket.Options{
+		IdleTimeout: time.Second,
+		OnError:     func(err error) { failures <- err },
+	}, false)
 	pings := make(chan struct{}, 8)
 	c, _, err := dial(t, srv, &ws.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer correct"}},
@@ -267,6 +303,11 @@ func TestWebSocketKeepalive(t *testing.T) {
 	finished(t, done)
 	if len(pings) != 2 {
 		t.Fatalf("got %d pings, want one answered and one missed", len(pings))
+	}
+	select {
+	case <-failures:
+	default:
+		t.Fatal("missed pong did not report a transport failure")
 	}
 	select {
 	case err := <-result:
