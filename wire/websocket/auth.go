@@ -3,6 +3,7 @@ package websocket
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 
 	ws "github.com/coder/websocket"
@@ -18,7 +19,35 @@ import (
 // to use the whole wire API.
 type Authenticator func(ctx context.Context, scheme string, credentials json.RawMessage) bool
 
+// RequestAuthenticator decides from the HTTP request alone, before the upgrade.
+// The request does not include the Authorization header.
+//
+// Honor cancellation and expect concurrent calls. Admit only clients trusted
+// to use the whole wire API.
+type RequestAuthenticator func(ctx context.Context, r *http.Request) bool
+
 const authenticateMethod = "poo/authenticate"
+
+func authenticateUpgrade(ctx context.Context, opts Options, r *http.Request) bool {
+	authCtx, cancel := context.WithTimeout(r.Context(), opts.AuthTimeout)
+	defer cancel()
+	stop := context.AfterFunc(ctx, cancel)
+	defer stop()
+
+	var ok bool
+	if opts.RequestAuthenticator != nil {
+		request := r.Clone(authCtx)
+		for name := range request.Header {
+			if strings.EqualFold(name, "Authorization") {
+				delete(request.Header, name)
+			}
+		}
+		ok = opts.RequestAuthenticator(authCtx, request)
+	} else {
+		ok = authenticateHeader(authCtx, opts.Authenticator, r.Header.Values("Authorization"))
+	}
+	return ok && authCtx.Err() == nil
+}
 
 func authenticateHeader(ctx context.Context, auth Authenticator, headers []string) bool {
 	if len(headers) != 1 {
@@ -29,7 +58,7 @@ func authenticateHeader(ctx context.Context, auth Authenticator, headers []strin
 		return false
 	}
 	token, _ := json.Marshal(parts[1])
-	return auth(ctx, "token", token) && ctx.Err() == nil
+	return auth(ctx, "token", token)
 }
 
 func authenticateMessage(ctx context.Context, auth Authenticator, c *ws.Conn) bool {

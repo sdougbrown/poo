@@ -19,9 +19,12 @@ import (
 type Options struct {
 	// Wire configures the protocol. Share a Hub to let clients reattach.
 	Wire wire.Options
-	// Authenticator is required. All clients it admits have the same access.
+	// Authenticator checks credentials. Set exactly one of Authenticator and RequestAuthenticator.
 	Authenticator Authenticator
+	// RequestAuthenticator checks the HTTP request before the upgrade, without credentials.
+	RequestAuthenticator RequestAuthenticator
 	// AllowInBand lets clients without Authorization authenticate by first message.
+	// It requires Authenticator.
 	AllowInBand bool
 	// OriginPatterns allow browser origins beyond the request host.
 	// See github.com/coder/websocket.AcceptOptions for the pattern syntax.
@@ -39,8 +42,11 @@ type Options struct {
 // New returns a handler to mount on an HTTP/1.1 server. Cancel ctx on shutdown
 // to end upgraded connections, which http.Server.Shutdown does not close.
 func New(ctx context.Context, opts Options) (http.Handler, error) {
-	if opts.Authenticator == nil {
-		return nil, errors.New("wire/websocket: an authenticator is required")
+	if (opts.Authenticator == nil) == (opts.RequestAuthenticator == nil) {
+		return nil, errors.New("wire/websocket: set exactly one of Authenticator and RequestAuthenticator")
+	}
+	if opts.AllowInBand && opts.RequestAuthenticator != nil {
+		return nil, errors.New("wire/websocket: AllowInBand cannot be used with RequestAuthenticator")
 	}
 	if opts.Wire.Factory == nil {
 		return nil, errors.New("wire/websocket: a wire factory is required")
@@ -65,22 +71,21 @@ func serve(ctx context.Context, opts Options, w http.ResponseWriter, r *http.Req
 		http.Error(w, "the endpoint is shutting down", http.StatusServiceUnavailable)
 		return
 	}
-	authHeaders := r.Header.Values("Authorization")
-	inBand := len(authHeaders) == 0 && opts.AllowInBand
+	inBand := opts.AllowInBand && len(r.Header.Values("Authorization")) == 0
 	if !inBand {
-		authCtx, cancel := context.WithTimeout(r.Context(), opts.AuthTimeout)
-		stop := context.AfterFunc(ctx, cancel)
-		ok := authenticateHeader(authCtx, opts.Authenticator, authHeaders)
-		stop()
-		cancel()
+		ok := authenticateUpgrade(ctx, opts, r)
 		if ctx.Err() != nil {
 			http.Error(w, "the endpoint is shutting down", http.StatusServiceUnavailable)
 			return
 		}
 		if !ok {
+			status := http.StatusForbidden
+			if opts.Authenticator != nil {
+				status = http.StatusUnauthorized
+				w.Header().Set("WWW-Authenticate", "Bearer")
+			}
 			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			w.WriteHeader(http.StatusUnauthorized)
+			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(authResponse(json.RawMessage("null"), false))
 			return
 		}
