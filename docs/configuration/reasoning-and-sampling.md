@@ -110,6 +110,7 @@ When `reasoning_levels` is set:
 
 - **Validation**: poo rejects levels outside the list (except `default` and `off`) instead of sending a value the server would ignore or reject.
 - **Verbatim spelling**: declared levels are sent as spelled (including custom names such as `max` or `none`).
+- **Deduplication**: names compare without case, and `off` and `none` are one setting — a list that spells both keeps the first spelling. The same dedup applies to the merged catalog entry, whatever layer declared the list.
 - **REPL and TUI cycling**: `/thinking` and `Shift+Tab` cycle through the model's declared levels.
 - **`off` resolution on `effort` models**:
   1. If `reasoning_levels` contains `"off"` or `"none"`, poo sends that word verbatim (so an endpoint that spells off as `none` receives `"none"`).

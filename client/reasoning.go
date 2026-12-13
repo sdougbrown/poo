@@ -1,6 +1,7 @@
 package client
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -22,8 +23,15 @@ func NextReasoningLevel(declared []string, current, mode string) (string, bool) 
 		}
 		levels = protocol.ReasoningLevelNames
 	}
+	// The two off words are one setting, so a rung matches the current
+	// level when the names are equal or when both are off words: a session
+	// holding either spelling climbs past the model's declared spelling of
+	// off, and the rung it lands on is the list's own word.
+	currentIsOff := slices.Contains(protocol.ReasoningOffWords, strings.ToLower(strings.TrimSpace(current)))
 	for i, level := range levels {
-		if strings.EqualFold(level, current) {
+		name := strings.ToLower(strings.TrimSpace(level))
+		if strings.EqualFold(level, current) ||
+			(currentIsOff && slices.Contains(protocol.ReasoningOffWords, name)) {
 			return levels[(i+1)%len(levels)], true
 		}
 	}

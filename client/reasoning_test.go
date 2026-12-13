@@ -34,3 +34,25 @@ func TestTheReasoningCycleClimbsOneRule(t *testing.T) {
 		t.Error("a model without reasoning control has a next level")
 	}
 }
+
+// TestTheReasoningCycleSpellsOffOneWay covers the off words being one
+// setting: a session holding one spelling climbs past the list's other
+// spelling of it. All four combinations of the session's word and the
+// list's retained word land on the rung after the off word.
+func TestTheReasoningCycleSpellsOffOneWay(t *testing.T) {
+	for _, current := range []string{"off", "none"} {
+		declared := []string{"off", "low", "high"}
+		if level, ok := NextReasoningLevel(declared, current, protocol.ReasoningModeEffort); !ok || level != "low" {
+			t.Errorf("the cycle from %s past off gave %q (ok=%v), want low", current, level, ok)
+		}
+		declared = []string{"none", "low", "high"}
+		if level, ok := NextReasoningLevel(declared, current, protocol.ReasoningModeEffort); !ok || level != "low" {
+			t.Errorf("the cycle from %s past none gave %q (ok=%v), want low", current, level, ok)
+		}
+	}
+	// The wrapping climb lands on the list's own spelling, and the rung
+	// after it is the first level.
+	if level, ok := NextReasoningLevel([]string{"none", "low", "high"}, "high", protocol.ReasoningModeEffort); !ok || level != "none" {
+		t.Errorf("the cycle from high wrapped to %q (ok=%v), want none", level, ok)
+	}
+}

@@ -1468,3 +1468,12 @@ const (
 // model alone to forcing it quiet, and a client that cycles through them
 // wraps from off back to default.
 var ReasoningLevelNames = []string{"default", "minimal", "low", "medium", "high", "xhigh", "max", "off"}
+
+// ReasoningOffWords are the words a model's level list may hold for "do
+// not think". They are one setting in two spellings: a list that names
+// both offers the same request twice, so a client that cycles treats the
+// rung after either as the same rung. The first is the spelling poo's
+// settings name for quiet; when a model declares neither word, the wire
+// fallback in the core sends the second — "none", the word the effort
+// API family acts on.
+var ReasoningOffWords = []string{"off", "none"}

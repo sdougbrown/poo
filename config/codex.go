@@ -81,8 +81,13 @@ func (r *Runtime) codexReasoning(model core.ModelInfo) string {
 	if model.Reasoning.Mode != core.ReasoningEffort || len(model.ReasoningLevels) == 0 {
 		return ""
 	}
-	if slices.Contains(model.ReasoningLevels, "off") {
-		return ""
+	// A declared off word is the fallback's sentinel: the session's own off
+	// reaches the model through the wire, so the transport needs no level of
+	// its own. Either spelling — off or none — counts.
+	for _, level := range model.ReasoningLevels {
+		if slices.Contains(core.ReasoningOffWords, strings.ToLower(strings.TrimSpace(level))) {
+			return ""
+		}
 	}
 	// The persistent mode is the most time, not the least, so it is
 	// never the fallback: a model that declares it alone falls back to
