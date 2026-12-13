@@ -60,7 +60,11 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 	case protocol.MethodRunMessage:
 		return s.agentMessage(req.Params)
 	case protocol.MethodRunInspect:
-		return s.agentInspect(req.Params)
+		result, rerr := s.agentInspect(req.Params)
+		if rerr != nil {
+			return nil, rerr
+		}
+		return s.fitInspectAttachments(req, result)
 	case protocol.MethodRunCancel:
 		return s.agentCancel(req.Params)
 	case protocol.MethodRunBackground:
@@ -930,7 +934,7 @@ func (s *server) resolveAttachments(sess *core.Session, ids []string, images []c
 //
 // The wait is not a failure: a wait that runs out answers with
 // timed_out, and the client asks again.
-func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
+func (s *server) agentInspect(raw json.RawMessage) (*protocol.InspectResult, *protocol.Error) {
 	var params protocol.InspectParams
 	if err := protocol.DecodeParams(raw, &params); err != nil {
 		return nil, paramsFailure(err)
@@ -954,15 +958,6 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	} else {
 		events, next, more = entry.eventsAfter(params.AfterSeq, budget)
 	}
-	for i, evt := range events {
-		if len(eventAttachmentMetadata(evt)) == 0 {
-			continue
-		}
-		line, err := encodeNotificationLine(protocol.MethodEvent, evt)
-		if err == nil && len(line) > s.bounds.QueueBytes {
-			events[i] = compactInputEvent(evt)
-		}
-	}
 	result := protocol.InspectResult{
 		Events:  events,
 		NextSeq: next,
@@ -973,7 +968,7 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 		result.Events = []protocol.Event{}
 	}
 	if params.Wait == nil {
-		return result, nil
+		return &result, nil
 	}
 	if params.Wait.Until != "settled" {
 		return nil, invalidParams("the wait must be for a settled run, not %q", params.Wait.Until)
@@ -988,7 +983,7 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 	settled, timedOut := entry.waitForSettle(params.Wait.RunID, timeout)
 	if timedOut {
 		result.TimedOut = true
-		return result, nil
+		return &result, nil
 	}
 	if settled.RunID == "" {
 		// The session closed while the client waited, and the run did
@@ -997,7 +992,7 @@ func (s *server) agentInspect(raw json.RawMessage) (any, *protocol.Error) {
 			"the session %q is closed", entry.id)
 	}
 	result.Settled = &settled
-	return result, nil
+	return &result, nil
 }
 
 // agentCancel ends the run the request names.

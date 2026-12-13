@@ -36,6 +36,27 @@ func encodeEventLine(evt protocol.Event, queueBytes int) ([]byte, error) {
 	return line, err
 }
 
+func (s *server) fitInspectAttachments(req protocol.Request, result *protocol.InspectResult) (any, *protocol.Error) {
+	hasMetadata := func(evt protocol.Event) bool { return len(eventAttachmentMetadata(evt)) != 0 }
+	if !slices.ContainsFunc(result.Events, hasMetadata) {
+		return result, nil
+	}
+	line, rerr := s.resultLine(req, result)
+	if rerr != nil || len(line) <= s.bounds.QueueBytes {
+		return result, rerr
+	}
+	for i, evt := range result.Events {
+		if hasMetadata(evt) {
+			result.Events[i] = compactInputEvent(evt)
+		}
+	}
+	line, rerr = s.resultLine(req, result)
+	if rerr == nil && len(line) > s.bounds.QueueBytes {
+		rerr = protocol.Errorf(protocol.CodeInternalError, protocol.DataInternalError, "the inspect result does not fit one response line")
+	}
+	return result, rerr
+}
+
 func (entry *session) eventAt(seq int64) (protocol.Event, bool) {
 	if b := entry.buffer; b != nil {
 		b.mu.Lock()
