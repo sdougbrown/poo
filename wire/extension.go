@@ -74,9 +74,11 @@ type Notifier interface {
 	// requests are the server's, and a send of one is refused.
 	Notify(method string, params any) error
 	// NotifyEvent records an event in a session's log and sends it as the
-	// event notification. The server fills in the session id. A sequence
-	// number the wire has already passed is replaced by the next one, so
-	// the event reads in order with the session's own; an empty timestamp
+	// event notification. The server fills in the session id. The wire
+	// numbers the event: a sequence the wire has already passed is replaced
+	// by the next one, so the event reads in order with the session's own,
+	// and a sequence above the next one is refused, so a caller-supplied
+	// number cannot lift the counter onto its ceiling. An empty timestamp
 	// takes the current time.
 	//
 	// An unknown session is refused, and so is an event whose type is one
