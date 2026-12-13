@@ -110,6 +110,22 @@ mux.Handle("/wire", wireHandler)
 
 `checkCredentials` verifies the requested scheme and its JSON credentials with a deadline.
 For example, check the `token` scheme against a deployment secret using a constant-time comparison.
+
+Set `RequestAuthenticator` instead of `Authenticator` if the server identifies clients from the connection.
+For example, `peerIsOwner(r)` can check the identity in a verified TLS client certificate:
+
+```go
+opts := websocket.Options{
+	Wire: wire.Options{Factory: srv, Hub: hub},
+	RequestAuthenticator: func(ctx context.Context, r *http.Request) bool {
+		return peerIsOwner(r)
+	},
+}
+```
+
+The hook runs before the upgrade. The handler removes the `Authorization` header from the copy it passes to the hook.
+The hook must honor cancellation and handle concurrent calls. Leave `AllowInBand` off.
+
 All admitted clients get the same wire access. Do not share an endpoint or hub across trust boundaries.
 Browser origins must match the request host unless the deployment configures `OriginPatterns`.
 
@@ -121,7 +137,7 @@ Close the hub when the process ends.
 An authenticated socket receives pings every 15 seconds by default.
 If no matching pong arrives by the next interval, the handler disconnects the client.
 `IdleTimeout` sets the full interval budget. `ReadLimit` caps incoming messages at 16 MiB by default.
-Authentication defaults to a five-second deadline, and the first message cannot exceed 16 KiB.
+Authentication defaults to a five-second deadline. The in-band authentication message cannot exceed 16 KiB.
 `wire.Bounds` still controls output queues and write stalls.
 
 ### `wire.Factory`

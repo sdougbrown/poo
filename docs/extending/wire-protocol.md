@@ -11,8 +11,9 @@ A [custom binary](/extending/custom-binary#serving-websocket-clients) can also s
 
 ## WebSocket authentication
 
-Use `wss://` outside a trusted local connection. Native clients can send
-`Authorization: Bearer <token>` on the HTTP upgrade request. The token cannot contain spaces or commas.
+Use `wss://` outside a trusted local connection.
+For a credential-based endpoint, send `Authorization: Bearer <token>` on the HTTP upgrade request.
+The token cannot contain spaces or commas.
 Rejected credentials return HTTP 401 with a JSON-RPC error whose `data.code` is `unauthenticated`.
 
 If the endpoint permits in-band authentication, a browser can open the socket without that header.
@@ -25,6 +26,12 @@ Its first text message must be a `poo/authenticate` request with an ID:
 The deployment chooses which schemes and credentials it accepts.
 A successful reply has `result: {}`. A rejected request gets `data.code: "unauthenticated"` and the socket closes.
 Wait for authentication to succeed before sending `poo/initialize`.
+
+An [endpoint that authenticates the HTTP request itself](/extending/custom-binary#serving-websocket-clients) checks peer identity before the upgrade.
+The endpoint ignores the `Authorization` header and does not accept `poo/authenticate`.
+If it rejects the request, it returns HTTP 403 with the same JSON-RPC error and no `WWW-Authenticate` header.
+Browser origin checks still apply. After the upgrade, send `poo/initialize` directly.
+
 After a disconnect, authenticate and initialize again before calling `session/attach`.
 
 ## Handshake (`poo/initialize`)

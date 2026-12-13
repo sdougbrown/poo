@@ -1019,6 +1019,7 @@ When `reasoning_levels` is set:
 
 - **Validation**: poo rejects levels outside the list (except `default` and `off`) instead of sending a value the server would ignore or reject.
 - **Verbatim spelling**: declared levels are sent as spelled (including custom names such as `max` or `none`).
+- **Deduplication**: names compare without case, and `off` and `none` are one setting — a list that spells both keeps the first spelling. The same dedup applies to the merged catalog entry, whatever layer declared the list.
 - **REPL and TUI cycling**: `/thinking` and `Shift+Tab` cycle through the model's declared levels.
 - **`off` resolution on `effort` models**:
   1. If `reasoning_levels` contains `"off"` or `"none"`, poo sends that word verbatim (so an endpoint that spells off as `none` receives `"none"`).
@@ -5115,6 +5116,22 @@ mux.Handle("/wire", wireHandler)
 
 `checkCredentials` verifies the requested scheme and its JSON credentials with a deadline.
 For example, check the `token` scheme against a deployment secret using a constant-time comparison.
+
+Set `RequestAuthenticator` instead of `Authenticator` if the server identifies clients from the connection.
+For example, `peerIsOwner(r)` can check the identity in a verified TLS client certificate:
+
+```go
+opts := websocket.Options{
+	Wire: wire.Options{Factory: srv, Hub: hub},
+	RequestAuthenticator: func(ctx context.Context, r *http.Request) bool {
+		return peerIsOwner(r)
+	},
+}
+```
+
+The hook runs before the upgrade. The handler removes the `Authorization` header from the copy it passes to the hook.
+The hook must honor cancellation and handle concurrent calls. Leave `AllowInBand` off.
+
 All admitted clients get the same wire access. Do not share an endpoint or hub across trust boundaries.
 Browser origins must match the request host unless the deployment configures `OriginPatterns`.
 
@@ -5126,7 +5143,7 @@ Close the hub when the process ends.
 An authenticated socket receives pings every 15 seconds by default.
 If no matching pong arrives by the next interval, the handler disconnects the client.
 `IdleTimeout` sets the full interval budget. `ReadLimit` caps incoming messages at 16 MiB by default.
-Authentication defaults to a five-second deadline, and the first message cannot exceed 16 KiB.
+Authentication defaults to a five-second deadline. The in-band authentication message cannot exceed 16 KiB.
 `wire.Bounds` still controls output queues and write stalls.
 
 ### `wire.Factory`
@@ -5525,8 +5542,9 @@ A [custom binary](/extending/custom-binary#serving-websocket-clients) can also s
 
 ## WebSocket authentication
 
-Use `wss://` outside a trusted local connection. Native clients can send
-`Authorization: Bearer <token>` on the HTTP upgrade request. The token cannot contain spaces or commas.
+Use `wss://` outside a trusted local connection.
+For a credential-based endpoint, send `Authorization: Bearer <token>` on the HTTP upgrade request.
+The token cannot contain spaces or commas.
 Rejected credentials return HTTP 401 with a JSON-RPC error whose `data.code` is `unauthenticated`.
 
 If the endpoint permits in-band authentication, a browser can open the socket without that header.
@@ -5539,6 +5557,12 @@ Its first text message must be a `poo/authenticate` request with an ID:
 The deployment chooses which schemes and credentials it accepts.
 A successful reply has `result: {}`. A rejected request gets `data.code: "unauthenticated"` and the socket closes.
 Wait for authentication to succeed before sending `poo/initialize`.
+
+An [endpoint that authenticates the HTTP request itself](/extending/custom-binary#serving-websocket-clients) checks peer identity before the upgrade.
+The endpoint ignores the `Authorization` header and does not accept `poo/authenticate`.
+If it rejects the request, it returns HTTP 403 with the same JSON-RPC error and no `WWW-Authenticate` header.
+Browser origin checks still apply. After the upgrade, send `poo/initialize` directly.
+
 After a disconnect, authenticate and initialize again before calling `session/attach`.
 
 ## Handshake (`poo/initialize`)

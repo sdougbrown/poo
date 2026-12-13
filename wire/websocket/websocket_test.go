@@ -3,11 +3,13 @@ package websocket_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	ws "github.com/coder/websocket"
@@ -42,7 +44,9 @@ func endpoint(t *testing.T, opts websocket.Options, tls bool) (*httptest.Server,
 	if opts.Wire.Factory == nil {
 		opts.Wire.Factory = handshakeFactory{}
 	}
-	opts.Authenticator = testAuth
+	if opts.RequestAuthenticator == nil && opts.Authenticator == nil {
+		opts.Authenticator = testAuth
+	}
 	active, cancel := context.WithCancel(t.Context())
 	handler, err := websocket.New(active, opts)
 	if err != nil {
@@ -148,6 +152,162 @@ func TestWebSocketHeaderAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	success(t, c, "1", initialize, nil)
+}
+
+func TestWebSocketRequestAuthentication(t *testing.T) {
+	srv, _ := endpoint(t, websocket.Options{
+		RequestAuthenticator: func(_ context.Context, r *http.Request) bool {
+			return r.Header.Get("X-Test-Identity") == "owner"
+		},
+	}, false)
+	c, _, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"X-Test-Identity": {"owner"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	success(t, c, "1", initialize, nil)
+}
+
+func TestWebSocketRequestAuthenticationRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		header http.Header
+	}{
+		{name: "no credentials"},
+		{name: "bearer ignored", header: http.Header{"Authorization": {"Bearer correct"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			seen := make(chan []string, 1)
+			srv, _ := endpoint(t, websocket.Options{
+				RequestAuthenticator: func(_ context.Context, r *http.Request) bool {
+					seen <- r.Header.Values("Authorization")
+					return false
+				},
+			}, false)
+			c, resp, err := dial(t, srv, &ws.DialOptions{HTTPHeader: tc.header})
+			if c != nil || err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+				t.Fatalf("expected HTTP 403 before upgrade, got %v (%v)", resp, err)
+			}
+			defer resp.Body.Close()
+			if challenge := resp.Header.Values("WWW-Authenticate"); len(challenge) != 0 {
+				t.Fatalf("unexpected authentication challenge: %v", challenge)
+			}
+			var r protocol.Response
+			if err := json.NewDecoder(resp.Body).Decode(&r); err != nil || r.JSONRPC != "2.0" || string(r.ID) != "null" ||
+				r.Error == nil || r.Error.Data.Code != "unauthenticated" || r.Result != nil {
+				t.Fatalf("bad refusal: %+v (%v)", r, err)
+			}
+			select {
+			case headers := <-seen:
+				if len(headers) != 0 {
+					t.Error("the request authenticator saw the Authorization header")
+				}
+			default:
+				t.Error("the request authenticator was not called")
+			}
+		})
+	}
+}
+
+func TestWebSocketRequestAuthenticationDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 100 * time.Millisecond
+		deadline := time.Now().Add(timeout)
+		handler, err := websocket.New(t.Context(), websocket.Options{
+			Wire:        wire.Options{Factory: handshakeFactory{}},
+			AuthTimeout: timeout,
+			RequestAuthenticator: func(ctx context.Context, _ *http.Request) bool {
+				select {
+				case <-ctx.Done():
+					if !errors.Is(ctx.Err(), context.DeadlineExceeded) || !time.Now().Equal(deadline) {
+						t.Errorf("auth canceled at %v, want deadline %v: %v", time.Now(), deadline, ctx.Err())
+					}
+				case <-time.After(2 * timeout):
+					t.Error("AuthTimeout did not cancel the request authenticator")
+				}
+				return true
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wire", nil))
+		if w.Code != http.StatusForbidden || !time.Now().Equal(deadline) {
+			t.Fatalf("authentication deadline returned HTTP %d at %v, want 403 at %v", w.Code, time.Now(), deadline)
+		}
+	})
+}
+
+func TestWebSocketShutdownCancelsRequestAuthentication(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		handler, err := websocket.New(ctx, websocket.Options{
+			Wire: wire.Options{Factory: handshakeFactory{}},
+			RequestAuthenticator: func(ctx context.Context, _ *http.Request) bool {
+				stop()
+				<-ctx.Done()
+				if !errors.Is(ctx.Err(), context.Canceled) {
+					t.Errorf("auth context: %v, want cancellation by shutdown", ctx.Err())
+				}
+				return true
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/wire", nil))
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("authentication during shutdown returned HTTP %d, want 503", w.Code)
+		}
+	})
+}
+
+func TestWebSocketAuthenticatorOptions(t *testing.T) {
+	requestAuth := func(context.Context, *http.Request) bool { return true }
+	for _, tc := range []struct {
+		name string
+		opts websocket.Options
+		want []string
+	}{
+		{"both", websocket.Options{Authenticator: testAuth, RequestAuthenticator: requestAuth}, []string{"Authenticator", "RequestAuthenticator"}},
+		{"neither", websocket.Options{}, []string{"Authenticator", "RequestAuthenticator"}},
+		{"in-band with request auth", websocket.Options{RequestAuthenticator: requestAuth, AllowInBand: true}, []string{"AllowInBand", "RequestAuthenticator"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.opts.Wire.Factory = handshakeFactory{}
+			handler, err := websocket.New(t.Context(), tc.opts)
+			if err == nil || handler != nil {
+				t.Fatalf("expected invalid options, got handler %v, error %v", handler, err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %s", err, want)
+				}
+			}
+		})
+	}
+}
+
+func TestWebSocketRequestAuthenticationChecksOrigin(t *testing.T) {
+	admitted := make(chan struct{}, 1)
+	srv, _ := endpoint(t, websocket.Options{
+		RequestAuthenticator: func(context.Context, *http.Request) bool {
+			admitted <- struct{}{}
+			return true
+		},
+	}, false)
+	c, resp, err := dial(t, srv, &ws.DialOptions{HTTPHeader: http.Header{"Origin": {"https://other.example"}}})
+	if c != nil || err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin upgrade was not refused: %v (%v)", resp, err)
+	}
+	_ = resp.Body.Close()
+	select {
+	case <-admitted:
+	default:
+		t.Fatal("the request authenticator was not called before origin rejection")
+	}
 }
 
 func TestWebSocketBrowserAuthentication(t *testing.T) {
