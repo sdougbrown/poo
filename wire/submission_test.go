@@ -16,15 +16,25 @@ import (
 )
 
 func TestSubmissionRetryAfterReconnect(t *testing.T) {
-	factory := newTestFactory(t, func() core.ChatTransport {
+	factory := visionFactory(t, func() core.ChatTransport {
 		return pootest.NewTransport(pootest.Turn{Text: "done", Finish: "stop"})
 	})
+	var resolutions atomic.Int32
+	factory.resolveAttachments = func(context.Context, string, []string) ([][]byte, error) {
+		resolutions.Add(1)
+		return [][]byte{pngHead, pngHead}, nil
+	}
+	accepted := make(chan wire.SubmissionAcceptance, 2)
+	factory.onSubmissionAccepted = func(a wire.SubmissionAcceptance) { accepted <- a }
 	hub := wire.NewHub()
 	t.Cleanup(hub.Close)
 	h := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
 	h.initialize()
 	id := createSession(t, h)
-	params := map[string]any{"session_id": id, "submission_id": "send-1", "text": "hello"}
+	params := protocol.PromptParams{
+		SessionID: id, SubmissionID: "send-1", Text: "hello",
+		Attachments: []protocol.Attachment{{BlobID: "first"}, {BlobID: "second"}},
+	}
 	h.send(protocol.MethodRunPrompt, params)
 	started := h.event("run.started")
 	h.event("run.settled")
@@ -45,11 +55,19 @@ func TestSubmissionRetryAfterReconnect(t *testing.T) {
 	if json.Unmarshal(raw, &result) != nil || result.RunID != started.Fields["run_id"] {
 		t.Fatalf("retry: %s", raw)
 	}
+	got := awaitSignal(t, accepted, "prompt acceptance hook")
+	if got.RunID == "" || got.RunID != result.RunID || got.InputID != "" || got.SessionID != id ||
+		got.SubmissionID != params.SubmissionID || !slices.Equal(got.BlobIDs, []string{"first", "second"}) {
+		t.Fatalf("prompt acceptance: %+v", got)
+	}
+	if len(accepted) != 0 || resolutions.Load() != 1 {
+		t.Fatalf("duplicate work: %d extra hooks, %d resolutions", len(accepted), resolutions.Load())
+	}
 	if state := submissionStatus(t, other, id, "send-1"); state.Status != "accepted" || state.RunID != result.RunID {
 		t.Fatalf("lookup: %+v", state)
 	}
-	params["text"] = "changed"
-	if _, err := other.call(protocol.MethodRunMessage, params); dataCode(err) != "submission_conflict" {
+	message := protocol.MessageParams{SessionID: id, SubmissionID: params.SubmissionID, Text: params.Text, Attachments: params.Attachments}
+	if _, err := other.call(protocol.MethodRunMessage, message); dataCode(err) != "submission_conflict" {
 		t.Fatalf("want conflict, got %v", err)
 	}
 }
