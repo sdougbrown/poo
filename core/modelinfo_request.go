@@ -535,8 +535,10 @@ func (m ModelInfo) ReasoningFields(setting string) ([]ReasoningField, error) {
 // the model declares, lowercased.
 //
 // The list is normalized first, so a name matches whichever spelling the list
-// declared: an off word matches whether the list says off or none, and a level
-// repeated under two spellings matches either.
+// declared: a level repeated under two spellings of one name matches either.
+// An off word still matches only its own spelling, because the word goes to
+// the wire verbatim and the two spellings are not interchangeable on every
+// endpoint.
 func (m ModelInfo) declaredLevel(setting string) (string, bool) {
 	want := strings.ToLower(strings.TrimSpace(setting))
 	for _, level := range NormalizeReasoningLevels(m.ReasoningLevels) {

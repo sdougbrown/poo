@@ -456,39 +456,39 @@ func TestTheForcedEffortControlSpeaksTheModelWire(t *testing.T) {
 
 func TestNormalizeReasoningLevels(t *testing.T) {
 	cases := []struct {
-		name  string
+		name   string
 		levels []string
-		want  []string
+		want   []string
 	}{
 		{
-			name:  "the list is kept as it is",
+			name:   "the list is kept as it is",
 			levels: []string{"low", "high"},
-			want:  []string{"low", "high"},
+			want:   []string{"low", "high"},
 		},
 		{
-			name:  "the same level under two spellings is one level",
+			name:   "the same level under two spellings is one level",
 			levels: []string{"low", "High", " high ", "max"},
-			want:  []string{"low", "high", "max"},
+			want:   []string{"low", "high", "max"},
 		},
 		{
-			name:  "off and none are one setting, the first declared stays",
+			name:   "off and none are one setting, the first declared stays",
 			levels: []string{"none", "low", "off"},
-			want:  []string{"none", "low"},
+			want:   []string{"none", "low"},
 		},
 		{
-			name:  "off first keeps off",
+			name:   "off first keeps off",
 			levels: []string{"off", "low", "none"},
-			want:  []string{"off", "low"},
+			want:   []string{"off", "low"},
 		},
 		{
-			name:  "the empty names drop out",
+			name:   "the empty names drop out",
 			levels: []string{"", "  ", "low"},
-			want:  []string{"low"},
+			want:   []string{"low"},
 		},
 		{
-			name:  "the empty list stays empty",
+			name:   "the empty list stays empty",
 			levels: nil,
-			want:  []string{},
+			want:   []string{},
 		},
 	}
 	for _, c := range cases {
