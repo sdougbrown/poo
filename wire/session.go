@@ -473,12 +473,8 @@ func (o *observer) send(entry *session, evt protocol.Event) error {
 	if o.deliver != nil {
 		return o.deliver(entry, evt)
 	}
-	// The notification carries the event as the log holds it: the session
-	// it belongs to, and the sequence number the wire assigned. The client
-	// and the log therefore read the same number, so paging never misses
-	// an event. The set it announces to was captured under the session's
-	// lock, so a connection that attaches concurrently reads the event
-	// from its replay or from this fan-out, never both.
+	// The notification keeps the logged session ID and sequence number,
+	// even when the wire replaces an oversized attachments list with its count.
 	evt.SessionID = entry.id
 	targets, evt := entry.record(evt)
 	return announceEvent(o.srv, targets, entry, evt)
