@@ -7,7 +7,7 @@ address to set: the server binds itself to the session, and its inbox wakes an
 idle session.
 
 The older example, [_examples/avenor](../avenor/README.md), reaches the same
-supervisor through `avenor feed broker` and four registered CLI commands. Use
+supervisor through `avenor feed broker` and a registered set of CLI tools. Use
 one or the other for a session, never both (see [One receive
 path](#one-receive-path)).
 
@@ -114,9 +114,9 @@ queue between them.
 
 So: run this example or the feed-and-CLI example for a session, not both. This
 example's settings turn the ambient `feeds` and `cli_registry` manifests off
-for exactly that reason. The older example's instructions add its manifests to
-a settings file of your own, so keep `_examples/avenor-mcp` out of that file's
-`mcp.paths` and the two never meet.
+for exactly that reason. The older example's instructions add its two `avenor manifest`
+commands to a settings file of your own. Keep `_examples/avenor-mcp` out of that
+file's `mcp.paths`, and the two never meet.
 
 ## What happens when the server stops
 

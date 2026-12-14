@@ -54,11 +54,11 @@ The repository includes annotated starter configs under `_examples/`:
 | `_examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
 | `_examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
 | `_examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
-| `_examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `_examples/avenor/` | Setup guide for Avenor delegation: child agents' questions and lifecycle notices arrive in the same session. |
 | `_examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
 | `_examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
 
-Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The three manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
+Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The example directories are not settings files: wire one up as its README describes. Most take a manifest under `feeds.paths` or `cli_registry.paths`; Avenor takes the two `avenor manifest` commands instead.
 
 ```bash
 poo run --settings _examples/code.settings.yaml "Run go test ./... and summarize any failures."
