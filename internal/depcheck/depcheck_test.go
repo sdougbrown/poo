@@ -218,6 +218,8 @@ func wantSkipped(m string, extra ...string) []string {
 		m + "/safety/perm/decide (does not exist yet)",
 		m + "/safety/protect (does not exist yet)",
 		m + "/server (does not exist yet)",
+		m + "/server/standard (does not exist yet)",
+		m + "/server/standard/sqlite (does not exist yet)",
 		m + "/session (does not exist yet)",
 		m + "/session/sqlite (does not exist yet)",
 		m + "/tool/callmcp (does not exist yet)",
