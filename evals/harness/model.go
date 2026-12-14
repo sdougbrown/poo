@@ -31,7 +31,9 @@ type Model struct {
 	// ContextLimit is the model's context window, in tokens.
 	ContextLimit int `yaml:"context_limit" json:"context_limit"`
 	// ToolsMode is how the run asks for tool calls: "native", "text" or
-	// "auto". Empty means "native".
+	// "auto". Empty takes the catalog default, which for the harness's
+	// chat-completions model is auto: tools go on the wire, and a model
+	// that writes its calls as text is still read.
 	ToolsMode string `yaml:"tools_mode,omitempty" json:"tools_mode,omitempty"`
 	// ReasoningEffort is passed to poo as --reasoning-effort when set,
 	// for a model that thinks only when asked to.
