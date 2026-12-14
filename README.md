@@ -87,7 +87,7 @@ The root directory holds `package poo` (the stdlib-only core agent loop, FSM, ho
 | **CLI, UI & server** | `cmd/poo/`, `ui/tui/`, `ui/repl/`, `ui/viewhost/`, `server/`, `client/`, `wire/`, `config/`, `config/profile/` |
 | **Tools & extensions** | `tool/*` (`bash`, `read`, `edit`, `write`, `grep`, `fetch`, `codemode`, `cliregistry`, `callmcp`, `history`, `finish`), `ext/codemode/*`, `ext/cli/` |
 | **Feeds, MCP, LSP & skills** | `ext/feed/`, `ext/mcp/`, `ext/mcp/manifest/`, `ext/lsp/`, `ext/skill/` |
-| **Providers & compaction** | `provider/*` (`openai`, `anthropic`, `codex`, `auth`, `catalog`, `embed`), `ext/compact/*` (`mine`, `pointer`, `summary`, `handoff`, `native`) |
+| **Providers & compaction** | `provider/*` (`openai`, `anthropic`, `codex`, `claudeagent`, `auth`, `catalog`, `embed`), `ext/compact/*` (`mine`, `pointer`, `summary`, `handoff`, `native`) |
 | **Safety & sessions** | `safety/perm/`, `safety/perm/decide/`, `safety/protect/`, `safety/exec/`, `safety/exec/bwrap/`, `safety/hook/`, `session/`, `session/sqlite/` |
 | **Testing & evals** | `pootest/`, `wire/conformance/`, `evals/harness/`, `evals/`, `cmd/poo-eval/` |
 

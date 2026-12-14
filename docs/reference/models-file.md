@@ -65,8 +65,9 @@ endpoints:
 
 | Key | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
-| `endpoint` | `string` | Yes | Base URL of the endpoint (e.g. `http://localhost:4000/v1`). |
-| `api` | `string` | No | Wire API spoken by the endpoint: `chat_completions` (default when omitted), `responses`, or `anthropic_messages`. Inherited by models under this endpoint. |
+| `endpoint` | `string` | Yes for HTTP endpoints | Base URL of the endpoint (e.g. `http://localhost:4000/v1`); omit for a command-backed `claude-agent` endpoint. |
+| `command` | `string` | No | Executable a command-backed endpoint runs. `claude-agent` defaults to `claude`. |
+| `api` | `string` | No | Wire API spoken by the endpoint: `chat_completions` (default when omitted), `responses`, `anthropic_messages`, or `cli_agent`. Inherited by models under this endpoint. |
 | `api_key_env` | `string` | No | Environment variable holding the API key. Also matched against stored key providers in the auth file (see [Providers & Auth](/configuration/providers-and-auth)). |
 | `api_key` | `string` | **Refused** | **Always rejected.** See [Literal `api_key` Refusal](#literal-api-key-refusal). |
 | `session_header` | `string` | No | HTTP header name that carries the session ID on requests (for gateways that route a conversation's requests together). |
@@ -86,7 +87,7 @@ endpoints:
 | `max_output` | `int` | No | Maximum output tokens per response. |
 | `reasoning` | `object` | No | Reasoning control object with `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (dot-path string). See [Reasoning & Sampling](/configuration/reasoning-and-sampling). |
 | `reasoning_levels` | `string[]` | No | Accepted reasoning levels, lowest first (e.g. `[off, low, medium, high, xhigh]`). |
-| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. The catalog defaults a chat model to `auto` and a model without the `chat` op to `none`, so only an explicit `none` sends no tools. |
+| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. The catalog defaults a chat model to `auto` (`native` on Messages, Responses, and CLI Agent) and a model without `chat` to `none`. Only an explicit `none` sends no tools. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
 | `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list; also paces continuation turns after an interrupted stream, up to two consecutive breaks). See the settings table for the plan's defaults. |

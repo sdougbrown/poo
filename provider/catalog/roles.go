@@ -68,6 +68,8 @@ type Endpoint struct {
 	Name string
 	// Endpoint is the endpoint's base URL.
 	Endpoint string
+	// Command is the executable a command-backed endpoint runs.
+	Command string
 	// API is the wire API the endpoint speaks, which a model no layer
 	// named inherits.
 	API core.API

@@ -60,6 +60,8 @@ Setting `ratio` (a float between `0` and `1`) under `context.mine`, `context.poi
 | `native` | Asks the provider's own compaction endpoint to produce an opaque compacted window and installs it as the view. | When using a provider that supports server-side state compaction. | Model declares `ops: [chat, compact]` and uses a transport implementing `NativeCompactor` (currently `openai-codex`). | Provider-locked; opaque state cannot be transferred across models or providers. |
 | `none` | Disables compaction completely. | Short runs, benchmarks, or callers managing context externally. | None. | Run settles `context_exhausted` (`no_output_room` or `prompt_limit`) once the window fills. |
 
+A `cli_agent` model (such as `claude-agent`) refuses `Fork`, so `handoff` and `native` cannot run on it. `summary` works through its ask request; `mine` and `pointer` fall back from the refused fork to their ask pass.
+
 ## Strategies in detail
 
 ### `mine`

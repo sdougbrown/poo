@@ -34,12 +34,16 @@ const (
 	shapeLlamaCPP = "llamacpp"
 	// shapeOllama is Ollama's model show.
 	shapeOllama = "ollama"
+	// shapeCLI is a command-backed provider's own probe.
+	shapeCLI = "cli"
 )
 
 // Discovered is what an endpoint reported about one model.
 type Discovered struct {
 	// ModelID is the id the endpoint calls the model.
 	ModelID string `json:"model_id"`
+	// API is the wire API the endpoint speaks, when the probe knows it.
+	API core.API `json:"api,omitempty"`
 	// ContextLimit is the model's context window. Zero means unknown.
 	ContextLimit int `json:"context_limit,omitempty"`
 	// InputLimit is the largest prompt the endpoint accepts. Zero means
@@ -294,6 +298,16 @@ func (c *Catalog) modelsForEndpoint(endpoint string) []string {
 // llama.cpp's n_ctx is the server's, which is what is left when the
 // model says nothing.
 func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs []string) (map[string]Discovered, string, error) {
+	if endpoint.Command != "" {
+		if c.opts.ProbeCLI == nil {
+			return nil, "", nil
+		}
+		models, err := c.opts.ProbeCLI(ctx, endpoint)
+		if err != nil {
+			return nil, "", err
+		}
+		return models, shapeCLI, nil
+	}
 	client := c.opts.HTTPClient
 	if client == nil {
 		client = &http.Client{Timeout: c.probeTimeout()}
@@ -808,6 +822,7 @@ func discoveredLayer(model Discovered, endpointURL string) core.ModelInfo {
 	info := core.ModelInfo{
 		Endpoint:        endpointURL,
 		ModelID:         model.ModelID,
+		API:             model.API,
 		ContextLimit:    model.ContextLimit,
 		InputLimit:      model.InputLimit,
 		MaxOutput:       model.MaxOutput,

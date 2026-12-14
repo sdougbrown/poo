@@ -374,6 +374,7 @@ func (c Checker) rules() []rule {
 				m + "/provider/openai",
 				m + "/provider/responses",
 				m + "/provider/anthropic",
+				m + "/provider/claudeagent",
 				m + "/provider/auth",
 				m + "/session",
 				m + "/wire",

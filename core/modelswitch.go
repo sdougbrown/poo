@@ -145,7 +145,9 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 
 	// The switch itself: the transport, the model's identity, the
 	// window and the output limit.
-	if transport != nil {
+	var replaced ChatTransport
+	if transport != nil && transport != s.opts.Transport {
+		replaced = s.opts.Transport
 		s.opts.Transport = transport
 	}
 	// The model keeps the identifier the endpoint calls it by, and the
@@ -169,14 +171,15 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	s.promptBuilder = s.promptBuilder.WithEnv(env)
 	s.promptText = promptText
 	s.promptSections = promptSections
-	return modelSwitchCommit{outcome: outcome, omitted: omitted}, nil
+	return modelSwitchCommit{outcome: outcome, omitted: omitted, replaced: replaced}, nil
 }
 
 // modelSwitchCommit carries the post-lock record and event payload for a
 // committed chat model switch.
 type modelSwitchCommit struct {
-	outcome ModelSwitch
-	omitted []OmittedBlock
+	outcome  ModelSwitch
+	omitted  []OmittedBlock
+	replaced ChatTransport
 }
 
 // writeModelsChangedRecord persists the session.models_changed record for a

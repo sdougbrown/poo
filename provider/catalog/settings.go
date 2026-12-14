@@ -36,6 +36,8 @@ type FileSettings struct {
 type EndpointSettings struct {
 	// Endpoint is the endpoint's base URL.
 	Endpoint string
+	// Command is the executable a command-backed endpoint runs.
+	Command string
 	// API is the wire API the endpoint speaks, which a model no layer
 	// named inherits. Empty means chat completions.
 	API core.API
@@ -149,6 +151,7 @@ func (e EndpointSettings) endpoint(name string) Endpoint {
 	endpoint := Endpoint{
 		Name:                    name,
 		Endpoint:                e.Endpoint,
+		Command:                 e.Command,
 		API:                     e.API,
 		SessionHeader:           e.SessionHeader,
 		SkipProbe:               e.SkipProbe,
@@ -175,6 +178,9 @@ func mergeEndpoint(base, overlay Endpoint) Endpoint {
 	out := overlay
 	if out.Endpoint == "" {
 		out.Endpoint = base.Endpoint
+	}
+	if out.Command == "" {
+		out.Command = base.Command
 	}
 	if out.API == "" {
 		out.API = base.API

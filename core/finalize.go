@@ -1352,6 +1352,13 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 			errs = append(errs, err)
 		}
 	}
+	for _, tr := range []ChatTransport{s.opts.Transport, s.opts.SideTransport} {
+		if closer, ok := tr.(SessionTransportCloser); ok {
+			if err := closer.CloseSession(s.opts.SessionID); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
 	// The fence refuses every write that has not registered yet, and the
 	// wait covers the ones that have, so no record follows the flush.
 	s.mu.Lock()

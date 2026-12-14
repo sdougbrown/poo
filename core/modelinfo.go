@@ -244,7 +244,7 @@ func DefaultToolsMode(info ModelInfo) ToolsMode {
 		return ToolsNone
 	}
 	switch info.API {
-	case APIAnthropicMessages, APIResponses:
+	case APIAnthropicMessages, APIResponses, APICLIAgent:
 		return ToolsNative
 	}
 	return ToolsAuto

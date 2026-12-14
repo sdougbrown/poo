@@ -187,8 +187,10 @@ func (s *Settings) AuthReadonlyEnabled() bool {
 // the variable that holds it, and the literal the endpoint carries is
 // the fallback when that variable holds nothing.
 type Endpoint struct {
-	// Endpoint is the model's endpoint.
-	Endpoint string `json:"endpoint"`
+	// Endpoint is the model's endpoint. It is empty for a command-backed endpoint.
+	Endpoint string `json:"endpoint,omitempty"`
+	// Command is the executable a command-backed endpoint runs.
+	Command string `json:"command,omitempty"`
 	// APIKeyEnv names the environment variable holding the key.
 	APIKeyEnv string `json:"api_key_env,omitempty"`
 	// APIKey is a key written in the settings themselves. An
@@ -224,8 +226,9 @@ type Model struct {
 	// chat completions.
 	API string `json:"api,omitempty"`
 	// ToolsMode is how the run asks for tool calls. Empty takes the
-	// catalog default: auto for a chat model, none for a model without
-	// the chat op. Only an explicit none sends no tools.
+	// catalog default: native on the native wires, auto for other chat
+	// models, none for a model without the chat op. Only an explicit
+	// none sends no tools.
 	ToolsMode core.ToolsMode `json:"tools_mode,omitempty"`
 	// Ops are the operations the model serves.
 	Ops []string `json:"ops,omitempty"`

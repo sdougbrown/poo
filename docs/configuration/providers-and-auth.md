@@ -1,11 +1,11 @@
 ---
 title: Providers & Auth
-description: Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
+description: Configure credential files, built-in providers (Codex, Ollama Cloud, DeepSeek, Baseten, OpenCode, TypeSafe, SubQ, Z.ai), the Claude Agent CLI provider, custom OpenAI-compatible and Anthropic Messages endpoints, and auth verification.
 ---
 
 # Providers & Auth
 
-`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available, and custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages.
+`poo` separates **credentials** (OAuth tokens and API keys) from **endpoints** (URLs, wire APIs, and headers). Built-in providers activate automatically when a credential is available. Custom endpoints can speak OpenAI Chat Completions, OpenAI Responses, or Anthropic Messages. They can also drive a local agent CLI through `cli_agent`.
 
 ## Credential Files & Resolution
 
@@ -326,6 +326,38 @@ The `zai` and `zai-anthropic` endpoints are probed: the plan key reads the model
 
 A literal `api_key` in settings resolves per endpoint name, so write it under each `zai` endpoint you use. `poo login zai` and `ZAI_API_KEY` need neither.
 
+### Claude Agent (`claude-agent`)
+
+`claude-agent` delegates model calls to the installed Claude Code CLI. It uses the login the CLI already holds: a Claude subscription, an API key, or a cloud provider configured for `claude`. poo stores no credential for it. The CLI is reached through the `cli_agent` wire API. poo remains the harness: tools run through poo's policy and executor, and poo's store owns the history and compaction.
+
+```yaml
+endpoints:
+  claude-agent:
+    command: claude
+
+models:
+  opus:
+    endpoint: claude-agent
+    model_id: opus
+    api: cli_agent
+    context_limit: 1000000
+    inputs: [text, image]
+    reasoning:
+      mode: effort
+    reasoning_levels: [low, medium, high, xhigh, max]
+
+roles:
+  chat: opus
+```
+
+- **CLI version:** Claude Code 2.1.248 or newer.
+- **Isolation:** the transport runs the CLI with its built-in tools, project instructions, user settings, hooks, plugins, skills, slash commands, session persistence, and auto-compaction disabled. poo's system prompt replaces the CLI's default prompt, and poo's offered tools are exposed under their own names through an in-process MCP server named `poo`.
+- **Discovery:** with `skip_probe` false (the default), `poo models` asks the CLI for its models and their context windows and lists them as `claude-agent/<id>`. Discovered models read text and images and default to native tool calling. Declare a model under `models` with `context_limit` when a session must run before a probe has cached that answer.
+- **Compaction:** `Fork` is refused because the CLI cannot replay a forked request. `summary` works through its ask request; `mine` and `pointer` fall back from the refused fork to their ask pass. `handoff` and `native` do not run.
+- **Request limits:** poo sends no `max_tokens`; the CLI and model choose their own output limit, and a response cut there settles `output_truncated` from the endpoint's limit.
+- **Retries:** CLI failures map to poo's provider error classes, so retryable server, network, and rate-limit failures follow the model's retry budget and report their attempts.
+- **Environment:** the CLI runs in the session's working directory with the scrubbed session environment plus its own isolation variables. `command` names the executable; `POO_CLAUDE_PATH` overrides it, and `claude` on `PATH` is the fallback.
+
 ## Custom Endpoints
 
 Declare custom OpenAI-compatible, OpenAI Responses, or Anthropic Messages servers under `endpoints` and `models` in settings (or in a [Models File](/reference/models-file)):
@@ -367,7 +399,8 @@ roles:
 
 | Field | Type | Description |
 | :--- | :--- | :--- |
-| `endpoint` | `string` | Base URL for the provider API (required). |
+| `endpoint` | `string` | Base URL for the provider API (required for HTTP endpoints; omit for a command-backed endpoint). |
+| `command` | `string` | Executable a command-backed endpoint runs, such as the `claude-agent` CLI. |
 | `api_key_env` | `string` | Environment variable holding the API key (checked before credential files and `api_key`). |
 | `api_key` | `string` | Literal API key fallback when `api_key_env` is unset. |
 | `session_header` | `string` | HTTP header name carrying the session ID on turns, forks, and compactions. |
@@ -381,6 +414,7 @@ Each model (or endpoint in a models file) selects its wire transport with `api`:
 - `chat_completions` (default when omitted) — OpenAI Chat Completions API.
 - `anthropic_messages` — Anthropic Messages API (content blocks, streaming tools, thinking signatures, effort/budget controls).
 - `responses` — OpenAI Responses API, stateless only. Any endpoint that serves `<base>/responses` with a bearer key can use it; the built-in `openai-codex` provider keeps its Codex-specific variant of the same API.
+- `cli_agent` — a local agent CLI driven over its stream protocol. The `claude-agent` endpoint is the provider that ships; see [Claude Agent](#claude-agent-claude-agent).
 
 By default, an `anthropic_messages` request marks a prompt-cache breakpoint on the system block, so the tool definitions and the system prompt cache together. It marks another on the newest message, so the conversation behind it caches. The endpoint reports cache reads and writes in each request's usage, and `poo` records the read count in the run's token accounting. A prefix below the model's minimum, or one that changes every turn, misses the cache without failing.
 
