@@ -1,4 +1,4 @@
-package main
+package standard
 
 import (
 	"github.com/sdougbrown/poo/safety/exec"

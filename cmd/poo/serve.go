@@ -7,7 +7,6 @@ import (
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
-	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/server"
 	"github.com/sdougbrown/poo/wire"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -84,20 +83,7 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	o.endpointFlags.applyChatOverride(&overrides)
-	srv, err := server.New(server.Options{
-		Settings:       settings,
-		Overrides:      overrides,
-		WorkingDir:     workDir,
-		DefaultProfile: defaultProfile,
-		UserPromptFile: defaultUserPromptFile(),
-		Tools:          linkedTools(),
-		LSPLauncher:    linkedLSPLauncher(),
-		MCPLauncher:    linkedMCPLauncher(),
-		Executors:      executorRegistry(),
-		Profiles:       linkedProfiles(),
-		Build:          core.BuildInfo{Name: "poo", Version: buildVersion().String()},
-		SessionTools:   addFinishTool,
-	})
+	srv, err := server.New(pooOptions(settings, overrides, workDir))
 	if err != nil {
 		fmt.Fprintf(stderr, "poo serve: %v\n", err)
 		return exit{usageExitCode}

@@ -40,15 +40,7 @@ func TestTheExamplesBuild(t *testing.T) {
 			// file's own directory, so the load reads the example's
 			// directory; the build works in a scratch one, the way a
 			// run in a fresh checkout would.
-			if _, err := config.Build(config.BuildOptions{
-				Settings:       settings,
-				WorkingDir:     workDir,
-				DefaultProfile: defaultProfile,
-				UserPromptFile: defaultUserPromptFile(),
-				Tools:          linkedTools(),
-				Profiles:       linkedProfiles(),
-				Executors:      executorRegistry(),
-			}); err != nil {
+			if _, err := config.Build(runtimeOptions(pooOptions(settings, config.Overrides{}, workDir))); err != nil {
 				// A built-in provider's endpoint arrives through the
 				// built-in layer, and the layer's key-read endpoints
 				// are offered only when the key is there. An unresolved

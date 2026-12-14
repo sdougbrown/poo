@@ -558,15 +558,9 @@ func loginRuntime(t *testing.T, settingsPath string) *config.Runtime {
 	if err != nil {
 		t.Fatalf("loading the settings: %v", err)
 	}
-	runtime, err := config.Build(config.BuildOptions{
-		Settings:       settings,
-		WorkingDir:     t.TempDir(),
-		NoChatModel:    true,
-		DefaultProfile: defaultProfile,
-		Tools:          linkedTools(),
-		Profiles:       linkedProfiles(),
-		Executors:      executorRegistry(),
-	})
+	opts := runtimeOptions(pooOptions(settings, config.Overrides{}, t.TempDir()))
+	opts.NoChatModel = true
+	runtime, err := config.Build(opts)
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}

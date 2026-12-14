@@ -60,23 +60,10 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	overrides.ProjectPrompt = o.projectPrompt
-	runtime, err := config.Build(config.BuildOptions{
-		Settings:       settings,
-		Overrides:      config.EnvOverrides(overrides),
-		WorkingDir:     workDir,
-		DefaultProfile: defaultProfile,
-		UserPromptFile: defaultUserPromptFile(),
-		Tools:          linkedTools(),
-		LSPLauncher:    linkedLSPLauncher(),
-		MCPLauncher:    linkedMCPLauncher(),
-		Profiles:       linkedProfiles(),
-		Executors:      executorRegistry(),
-		Askers:         []string{"decide"},
-		// The command shows a prompt, and a prompt does not need a
-		// model: the prompt names the model, and a name may be empty.
-		NoChatModel: true,
-		Build:       core.BuildInfo{Name: "poo", Version: buildVersion().String()},
-	})
+	opts := runtimeOptions(pooOptions(settings, config.EnvOverrides(overrides), workDir))
+	opts.Askers = []string{"decide"}
+	opts.NoChatModel = true
+	runtime, err := config.Build(opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo prompt: %v\n", err)
 		return exit{usageExitCode}

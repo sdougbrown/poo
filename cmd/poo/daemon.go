@@ -122,21 +122,11 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 		overrides.SessionMode = "durable"
 	}
 
-	runtime, err := config.Build(config.BuildOptions{
-		Settings:       settings,
-		Overrides:      config.EnvOverrides(overrides),
-		WorkingDir:     workDir,
-		DefaultProfile: defaultProfile,
-		UserPromptFile: defaultUserPromptFile(),
-		Tools:          linkedTools(),
-		Profiles:       linkedProfiles(),
-		Executors:      executorRegistry(),
-		// The command has no wire client, so the chain is the decide
-		// asker alone, and it is there only when a decider model is
-		// configured.
-		Askers: []string{"decide"},
-		Build:  core.BuildInfo{Name: "poo", Version: buildVersion().String()},
-	})
+	opts := runtimeOptions(pooOptions(settings, config.EnvOverrides(overrides), workDir))
+	opts.LSPLauncher = nil
+	opts.MCPLauncher = nil
+	opts.Askers = []string{"decide"}
+	runtime, err := config.Build(opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo daemon: %v\n", err)
 		return exit{usageExitCode}

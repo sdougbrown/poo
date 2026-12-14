@@ -1,4 +1,6 @@
-package main
+// Package sqlite registers the SQLite backend for durable sessions.
+// It does not open a database until a session selects that backend.
+package sqlite
 
 import (
 	"os"

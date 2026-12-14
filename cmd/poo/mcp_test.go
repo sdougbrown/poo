@@ -51,22 +51,10 @@ func TestMCPSelectionWithoutALauncherFailsTheBuild(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 
-	build := func() config.BuildOptions {
-		return config.BuildOptions{
-			Settings:       settings,
-			WorkingDir:     dir,
-			DefaultProfile: defaultProfile,
-			Tools:          linkedTools(),
-			Profiles:       linkedProfiles(),
-			Executors:      executorRegistry(),
-		}
-	}
-
 	// The command's own build passes the launcher it links, and a
 	// selecting profile builds: the launcher is what makes the
 	// selection runnable.
-	opts := build()
-	opts.MCPLauncher = linkedMCPLauncher()
+	opts := runtimeOptions(pooOptions(settings, config.Overrides{}, dir))
 	runtime, err := config.Build(opts)
 	if err != nil {
 		t.Fatalf("building with the linked launcher: %v", err)
@@ -77,7 +65,8 @@ func TestMCPSelectionWithoutALauncherFailsTheBuild(t *testing.T) {
 
 	// A build that links no launcher cannot run a selecting profile,
 	// and the failure names the server and the launcher.
-	_, err = config.Build(build())
+	opts.MCPLauncher = nil
+	_, err = config.Build(opts)
 	if err == nil {
 		t.Fatal("the build without a launcher accepted a selecting profile")
 	}

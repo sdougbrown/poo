@@ -166,23 +166,11 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	o.endpointFlags.applyChatOverride(&overrides)
 	overrides.ProjectPrompt = o.projectPrompt
 	overrides.PermissionFallback = o.permissionFallback
-	runtime, err := config.Build(config.BuildOptions{
-		Settings:       settings,
-		Overrides:      config.EnvOverrides(overrides),
-		WorkingDir:     workDir,
-		DefaultProfile: defaultProfile,
-		UserPromptFile: defaultUserPromptFile(),
-		Tools:          linkedTools(),
-		LSPLauncher:    linkedLSPLauncher(),
-		MCPLauncher:    linkedMCPLauncher(),
-		Profiles:       linkedProfiles(),
-		Executors:      executorRegistry(),
-		// The command has no wire client, so the chain is the decide
-		// asker alone, and it is there only when a decider model is
-		// configured.
-		Askers: []string{"decide"},
-		Build:  core.BuildInfo{Name: "poo", Version: buildVersion().String()},
-	})
+	composition := pooOptions(settings, config.EnvOverrides(overrides), workDir)
+	opts := runtimeOptions(composition)
+	// The command has no wire client, so it only links the decide asker.
+	opts.Askers = []string{"decide"}
+	runtime, err := config.Build(opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{usageExitCode}
@@ -196,7 +184,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	model := modelWithFlags(runtime, &o)
 	runtime.Options.Model = model
 
-	if err := addFinishTool(runtime); err != nil {
+	if err := composition.SessionTools(runtime); err != nil {
 		fmt.Fprintf(stderr, "poo run: %v\n", err)
 		return exit{usageExitCode}
 	}

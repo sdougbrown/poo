@@ -118,20 +118,6 @@ func modelSource(model string) string {
 	return "--model"
 }
 
-// defaultUserPromptFile points to AGENTS.md in poo's platform config directory.
-// A flag or setting can name a different file.
-//
-// A binary that keeps its instructions elsewhere sets BuildOptions'
-// UserPromptFile to its own path, and one that wants no default leaves
-// it empty.
-func defaultUserPromptFile() string {
-	dir, err := config.UserConfigDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(dir, "AGENTS.md")
-}
-
 // settings reads the settings file and returns the settings.
 //
 // The file is found the way every command finds it: an explicit

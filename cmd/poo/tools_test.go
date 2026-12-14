@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/config/profile"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/tool/cliregistry"
@@ -23,7 +24,7 @@ func TestTheCallToolAnswersEveryBuiltInToolWithTheCorrection(t *testing.T) {
 	tool := cliregistry.NewCall(catalog)
 
 	names := []string{profile.JobsToolName, profile.CancelJobToolName, core.SubscribeFeedToolName, core.FinishToolName}
-	for name := range linkedTools() {
+	for name := range pooOptions(nil, config.Overrides{}, "").Tools {
 		names = append(names, name)
 	}
 	// The names are the session's own, so the built-in refusal fires for

@@ -205,11 +205,8 @@ func sortedEnvKeys(env map[string]manifest.Template) []string {
 // what a session starts.
 func theSessionPaths(settings *config.Settings, workingDir string, o mcpOptions) ([]string, error) {
 	extras := config.EnvOverrides(config.Overrides{MCPPaths: o.mcpPaths}).MCPPaths
-	word, err := config.ProfileMCPDefaults(settings, config.BuildOptions{
-		Tools:     linkedTools(),
-		Profiles:  linkedProfiles(),
-		Executors: executorRegistry(),
-	}, theProfileName(settings, o.profile))
+	opts := runtimeOptions(pooOptions(settings, config.Overrides{}, workingDir))
+	word, err := config.ProfileMCPDefaults(settings, opts, theProfileName(settings, o.profile))
 	if err != nil {
 		return nil, err
 	}
@@ -461,11 +458,8 @@ func theProjectHint(target string, o mcpOptions) string {
 	if err != nil {
 		return fmt.Sprintf("the project settings at %s do not load: %v", path, err)
 	}
-	word, err := config.ProfileMCPDefaults(settings, config.BuildOptions{
-		Tools:     linkedTools(),
-		Profiles:  linkedProfiles(),
-		Executors: executorRegistry(),
-	}, theProfileName(settings, o.profile))
+	opts := runtimeOptions(pooOptions(settings, config.Overrides{}, workingDir))
+	word, err := config.ProfileMCPDefaults(settings, opts, theProfileName(settings, o.profile))
 	if err != nil {
 		return fmt.Sprintf("the project settings' profiles do not resolve: %v", err)
 	}
