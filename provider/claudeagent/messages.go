@@ -147,14 +147,7 @@ func renderUserBlocks(messages []core.Message) ([]wireBlock, error) {
 					blocks = append(blocks, wireBlock{Type: "text", Text: b.Text})
 				}
 			case core.ContentImage:
-				blocks = append(blocks, wireBlock{
-					Type: "image",
-					Source: &wireImageSource{
-						Type:      "base64",
-						MediaType: b.MediaType,
-						Data:      base64.StdEncoding.EncodeToString(b.Data),
-					},
-				})
+				blocks = append(blocks, imageBlock(b.MediaType, b.Data))
 			default:
 				return nil, &core.ProviderError{
 					Kind:    core.ProviderKindInvalidRequest,
@@ -167,6 +160,26 @@ func renderUserBlocks(messages []core.Message) ([]wireBlock, error) {
 		return nil, fmt.Errorf("claudeagent: the request carries no new user content")
 	}
 	return blocks, nil
+}
+
+func imageBlock(mediaType string, data []byte) wireBlock {
+	return wireBlock{
+		Type: "image",
+		Source: &wireImageSource{
+			Type:      "base64",
+			MediaType: mediaType,
+			Data:      base64.StdEncoding.EncodeToString(data),
+		},
+	}
+}
+
+type imageCollector struct {
+	blocks []wireBlock
+}
+
+func (c *imageCollector) write(b *strings.Builder, block core.ContentBlock) {
+	c.blocks = append(c.blocks, imageBlock(block.MediaType, block.Data))
+	fmt.Fprintf(b, "[image %d: %s]\n", len(c.blocks), block.MediaType)
 }
 
 func renderResetBlocks(conv []core.Message) ([]wireBlock, error) {
@@ -186,13 +199,14 @@ func renderResetBlocks(conv []core.Message) ([]wireBlock, error) {
 		return nil, fmt.Errorf("claudeagent: the request carries no new messages")
 	}
 	var blocks []wireBlock
+	var images imageCollector
 	if len(history) > 0 {
 		var b strings.Builder
 		b.WriteString("<conversation-checkpoint>\n")
 		b.WriteString("Prior conversation for context. Continue from the message after this checkpoint.\n")
 		for _, m := range history {
 			b.WriteString("\n")
-			writeMessage(&b, m)
+			writeMessage(&b, m, &images)
 		}
 		b.WriteString("\n</conversation-checkpoint>")
 		blocks = append(blocks, wireBlock{Type: "text", Text: b.String()})
@@ -211,7 +225,7 @@ func renderResetBlocks(conv []core.Message) ([]wireBlock, error) {
 					case core.ContentToolResult:
 						fmt.Fprintf(&b, "<tool-result id=%q is_error=%q>\n%s\n</tool-result>\n", block.ToolCallID, strconv.FormatBool(block.IsError), block.Text)
 					case core.ContentImage:
-						fmt.Fprintf(&b, "[image %s omitted]\n", block.MediaType)
+						images.write(&b, block)
 					case core.ContentText:
 						if block.Text != "" {
 							b.WriteString(block.Text)
@@ -220,13 +234,14 @@ func renderResetBlocks(conv []core.Message) ([]wireBlock, error) {
 					}
 				}
 			case core.RoleAssistant:
-				writeMessage(&b, m)
+				writeMessage(&b, m, &images)
 			}
 		}
 		b.WriteString("</tool-results>\nContinue from these tool results.")
 		blocks = append(blocks, wireBlock{Type: "text", Text: b.String()})
-		return blocks, nil
+		return append(blocks, images.blocks...), nil
 	}
+	blocks = append(blocks, images.blocks...)
 	userBlocks, err := renderUserBlocks(current)
 	if err != nil {
 		return nil, err
@@ -249,24 +264,24 @@ func hasToolContent(messages []core.Message) bool {
 	return false
 }
 
-func writeMessage(b *strings.Builder, m core.Message) {
+func writeMessage(b *strings.Builder, m core.Message, images *imageCollector) {
 	switch m.Role {
 	case core.RoleUser:
 		b.WriteString("<user>\n")
-		writeBlocks(b, m.Content)
+		writeBlocks(b, m.Content, images)
 		b.WriteString("\n</user>")
 	case core.RoleAssistant:
 		b.WriteString("<assistant>\n")
-		writeBlocks(b, m.Content)
+		writeBlocks(b, m.Content, images)
 		b.WriteString("\n</assistant>")
 	case core.RoleTool:
-		writeBlocks(b, m.Content)
+		writeBlocks(b, m.Content, images)
 	default:
-		writeBlocks(b, m.Content)
+		writeBlocks(b, m.Content, images)
 	}
 }
 
-func writeBlocks(b *strings.Builder, blocks []core.ContentBlock) {
+func writeBlocks(b *strings.Builder, blocks []core.ContentBlock, images *imageCollector) {
 	for _, c := range blocks {
 		switch c.Kind {
 		case core.ContentText:
@@ -278,7 +293,7 @@ func writeBlocks(b *strings.Builder, blocks []core.ContentBlock) {
 		case core.ContentToolResult:
 			fmt.Fprintf(b, "<tool-result id=%q is_error=%q>\n%s\n</tool-result>\n", c.ToolCallID, strconv.FormatBool(c.IsError), c.Text)
 		case core.ContentImage:
-			fmt.Fprintf(b, "[image %s]\n", c.MediaType)
+			images.write(b, c)
 		case core.ContentAudio:
 			fmt.Fprintf(b, "[audio %s]\n", c.MediaType)
 		}

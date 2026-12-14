@@ -258,8 +258,28 @@ func TestCLIProbeDiscoversModelsThroughTheCatalog(t *testing.T) {
 	}
 }
 
-func TestSettingsCommandDefaultsForClaudeAgent(t *testing.T) {
-	settings, err := config.Parse([]byte("version: 1\nendpoints:\n  claude-agent:\n    skip_probe: true\nmodels:\n  opus:\n    endpoint: claude-agent\n    model_id: opus\n    api: cli_agent\n    context_limit: 200000\nroles:\n  chat: opus\n"), config.FormatYAML)
+func TestSettingsOverlayPreservesModelsFileCommand(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: /custom/claude\n" +
+		"    api: cli_agent\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\n" +
+		"models_file: " + modelsPath + "\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"    skip_probe: true\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
 	if err != nil {
 		t.Fatalf("decoding settings: %v", err)
 	}
@@ -268,9 +288,78 @@ func TestSettingsCommandDefaultsForClaudeAgent(t *testing.T) {
 	if !ok {
 		t.Fatal("catalog holds no claude-agent endpoint")
 	}
-	if endpoint.Command != "claude" {
-		t.Errorf("command = %q, want claude", endpoint.Command)
+	if endpoint.Command != "/custom/claude" {
+		t.Errorf("command = %q, want /custom/claude", endpoint.Command)
 	}
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if _, err := runtime.Transport(model); err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+}
+
+func TestModelsFileCLIEndpointNeedsNoCommand(t *testing.T) {
+	modelsPath := filepath.Join(t.TempDir(), "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    api: cli_agent\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\nmodels_file: " + modelsPath + "\nroles:\n  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if _, err := runtime.Transport(model); err != nil {
+		t.Fatalf("building transport: %v", err)
+	}
+}
+
+func TestCLIEndpointWithoutCommandStillProbes(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv("POO_CLAUDE_PATH", fake)
+	t.Setenv("FAKE_CLAUDE_STATE", t.TempDir())
+	t.Setenv("FAKE_CLAUDE_CONTEXT", "123456")
+	body := "version: 1\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: claude-agent\n" +
+		"    model_id: opus\n" +
+		"    api: cli_agent\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	opts := settings.CatalogOptions()
+	opts.StateDir = t.TempDir()
+	cat := catalog.New(opts)
+	if err := cat.Reprobe(context.Background()); err != nil {
+		t.Fatalf("reprobing: %v", err)
+	}
+	for _, model := range cat.List() {
+		if model.Name == "claude-agent/sonnet" && model.ContextLimit == 123456 && model.API == core.APICLIAgent {
+			return
+		}
+	}
+	t.Fatalf("catalog held no probed claude-agent/sonnet: %+v", cat.List())
 }
 
 type denyPolicy struct{}

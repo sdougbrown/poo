@@ -2953,7 +2953,7 @@ func (s *Settings) CatalogSettings() catalog.Settings {
 	for name, endpoint := range s.Endpoints {
 		settings.Endpoints[name] = catalog.EndpointSettings{
 			Endpoint:      endpoint.Endpoint,
-			Command:       claudeCommand(name, endpoint.Command),
+			Command:       endpoint.Command,
 			APIKeyEnv:     endpoint.APIKeyEnv,
 			APIKey:        endpoint.APIKey,
 			SessionHeader: endpoint.SessionHeader,

@@ -147,9 +147,10 @@ type launchRecord struct {
 }
 
 type messageRecord struct {
-	PID  int    `json:"pid"`
-	N    int    `json:"n"`
-	Text string `json:"text"`
+	PID    int    `json:"pid"`
+	N      int    `json:"n"`
+	Text   string `json:"text"`
+	Images int    `json:"images"`
 }
 
 func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
@@ -317,6 +318,199 @@ func TestParallelToolCallsRoundTrip(t *testing.T) {
 	raw, _ := os.ReadFile(filepath.Join(state, "tool_results.json"))
 	if !strings.Contains(string(raw), "one!") || !strings.Contains(string(raw), "two!") {
 		t.Errorf("tool_results = %s", raw)
+	}
+}
+
+func TestParallelToolCallbacksWithoutMetaAndReordered(t *testing.T) {
+	tr, state := newTransport(t,
+		`FAKE_CLAUDE_TOOL=[{"id":"call_1","name":"echo","arguments":{"text":"one"}},{"id":"call_2","name":"echo","arguments":{"text":"two"}}]`,
+		"FAKE_CLAUDE_NO_TOOL_META=1",
+		"FAKE_CLAUDE_REVERSE_CALLBACKS=1")
+	req := chatRequest("s1", "call both")
+	r, _, err := tr.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	items, err := drain(t, r)
+	if err != nil {
+		t.Fatalf("draining: %v", err)
+	}
+	calls := callsOf(items)
+	if len(calls) != 2 || calls[0].ID != "call_1" || calls[1].ID != "call_2" {
+		t.Fatalf("calls = %+v", calls)
+	}
+	assistant := core.Message{Role: core.RoleAssistant, Content: []core.ContentBlock{
+		{Kind: core.ContentToolCall, ToolCallID: "call_1", Name: "echo", Arguments: json.RawMessage(`{"text":"one"}`)},
+		{Kind: core.ContentToolCall, ToolCallID: "call_2", Name: "echo", Arguments: json.RawMessage(`{"text":"two"}`)},
+	}}
+	next := chatRequest("s1", "", req.Messages[0], assistant,
+		core.ToolResultMessage("call_1", "echo", "one!", false, nil),
+		core.ToolResultMessage("call_2", "echo", "two!", false, nil))
+	r2, _, err := tr.Stream(context.Background(), next)
+	if err != nil {
+		t.Fatalf("streaming results: %v", err)
+	}
+	if _, err := drain(t, r2); err != nil {
+		t.Fatalf("draining results: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(state, "tool_results.json"))
+	if err != nil {
+		t.Fatalf("reading tool results: %v", err)
+	}
+	var results map[string]string
+	if err := json.Unmarshal(raw, &results); err != nil {
+		t.Fatalf("decoding tool results: %v", err)
+	}
+	if results["call_1"] != "one!" || results["call_2"] != "two!" {
+		t.Errorf("tool results = %v, want each call to receive its own result", results)
+	}
+}
+
+func TestUnexpectedCLIExitRecoversOnTheSameSession(t *testing.T) {
+	tr, state := newTransport(t, "FAKE_CLAUDE_EXIT_ONCE=1")
+	req := chatRequest("s1", "hello")
+	r, _, err := tr.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	_, err = drain(t, r)
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindServer {
+		t.Fatalf("error = %v, want a server provider error", err)
+	}
+	r2, _, err := tr.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("streaming after the exit: %v", err)
+	}
+	items, err := drain(t, r2)
+	if err != nil {
+		t.Fatalf("draining after the exit: %v", err)
+	}
+	if finishOf(items) != core.FinishStop {
+		t.Errorf("finish = %q, want stop", finishOf(items))
+	}
+	launches := readJSONLines[launchRecord](t, filepath.Join(state, "launches.jsonl"))
+	if len(launches) != 2 {
+		t.Errorf("launches = %d, want 2", len(launches))
+	}
+}
+
+func TestSubscriptionLimitIsNotRetried(t *testing.T) {
+	tr, state := newTransport(t, "FAKE_CLAUDE_ERROR=usage")
+	req := chatRequest("s1", "hello")
+	req.ModelInfo.Retry = &core.Retry{Attempts: 3, BackoffMS: []int{1}}
+	var attempts []core.Attempt
+	req.OnAttempt = func(a core.Attempt) { attempts = append(attempts, a) }
+	r, _, err := tr.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	_, err = drain(t, r)
+	var perr *core.ProviderError
+	if !errors.As(err, &perr) || perr.Kind != core.ProviderKindUsageLimit {
+		t.Fatalf("error = %v, want usage_limit", err)
+	}
+	if len(attempts) != 1 || attempts[0].Retried {
+		t.Errorf("attempts = %+v, want one attempt with no retry", attempts)
+	}
+	launches := readJSONLines[launchRecord](t, filepath.Join(state, "launches.jsonl"))
+	if len(launches) != 1 {
+		t.Errorf("launches = %d, want 1", len(launches))
+	}
+}
+
+func TestStalledStdinWriteHonorsDeadline(t *testing.T) {
+	tr, _ := newTransport(t, "FAKE_CLAUDE_STALL_STDIN=1")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	req := chatRequest("s1", strings.Repeat("x", 1<<20))
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := tr.Stream(ctx, req)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("the stalled write succeeded")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stream did not return after the write deadline")
+	}
+}
+
+func TestCloseSessionUnblocksAStalledStdinWrite(t *testing.T) {
+	tr, state := newTransport(t, "FAKE_CLAUDE_STALL_STDIN=1")
+	req := chatRequest("s1", strings.Repeat("x", 1<<20))
+	streamDone := make(chan error, 1)
+	go func() {
+		r, _, err := tr.Stream(context.Background(), req)
+		if err == nil {
+			_, err = drain(t, r)
+		}
+		streamDone <- err
+	}()
+	stalled := filepath.Join(state, "stalled")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(stalled); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the fake CLI never stalled stdin")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- tr.CloseSession("s1") }()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Errorf("CloseSession error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("CloseSession blocked on the stalled write")
+	}
+	select {
+	case err := <-streamDone:
+		if err == nil {
+			t.Error("the stream succeeded after CloseSession")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream did not end after CloseSession")
+	}
+}
+
+func TestChangedHistoryPreservesImages(t *testing.T) {
+	tr, state := newTransport(t, "")
+	system := core.NewTextMessage(core.RoleSystem, "the system prompt")
+	first := core.NewTextMessage(core.RoleUser, "first")
+	r, _, err := tr.Stream(context.Background(), chatRequest("s1", "", system, first))
+	if err != nil {
+		t.Fatalf("first stream: %v", err)
+	}
+	if _, err := drain(t, r); err != nil {
+		t.Fatalf("first drain: %v", err)
+	}
+	withImage := core.Message{Role: core.RoleUser, Content: []core.ContentBlock{
+		{Kind: core.ContentText, Text: "changed history"},
+		{Kind: core.ContentImage, MediaType: "image/png", Data: []byte{1, 2, 3}},
+	}}
+	oldAnswer := core.NewTextMessage(core.RoleAssistant, "old answer")
+	second := core.NewTextMessage(core.RoleUser, "second")
+	r2, _, err := tr.Stream(context.Background(), chatRequest("s1", "", system, withImage, oldAnswer, second))
+	if err != nil {
+		t.Fatalf("reset stream: %v", err)
+	}
+	if _, err := drain(t, r2); err != nil {
+		t.Fatalf("reset drain: %v", err)
+	}
+	messages := readJSONLines[messageRecord](t, filepath.Join(state, "messages.jsonl"))
+	if len(messages) != 2 {
+		t.Fatalf("messages = %d, want 2", len(messages))
+	}
+	if messages[1].Images != 1 {
+		t.Errorf("reset turn carried %d images, want 1", messages[1].Images)
 	}
 }
 

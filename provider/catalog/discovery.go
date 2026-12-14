@@ -298,7 +298,7 @@ func (c *Catalog) modelsForEndpoint(endpoint string) []string {
 // llama.cpp's n_ctx is the server's, which is what is left when the
 // model says nothing.
 func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs []string) (map[string]Discovered, string, error) {
-	if endpoint.Command != "" {
+	if c.commandBacked(endpoint) {
 		if c.opts.ProbeCLI == nil {
 			return nil, "", nil
 		}
@@ -415,6 +415,20 @@ func (c *Catalog) probeEndpoint(ctx context.Context, endpoint Endpoint, modelIDs
 		}
 	}
 	return models, shape, nil
+}
+
+func (c *Catalog) commandBacked(endpoint Endpoint) bool {
+	if endpoint.Command != "" || endpoint.API == core.APICLIAgent {
+		return true
+	}
+	for _, declared := range []map[string]ModelSettings{c.opts.Settings.Models, c.opts.File.Models} {
+		for _, model := range declared {
+			if model.Endpoint == endpoint.Name && model.API == core.APICLIAgent {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // probeIDs returns the model ids the Ollama probe asks about.

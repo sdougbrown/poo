@@ -171,22 +171,30 @@ type session struct {
 	tr   *Transport
 	opMu sync.Mutex
 
-	mu        sync.Mutex
-	closed    bool
-	proc      *process
-	active    *stream
-	seen      []string
-	system    string
-	model     string
-	effort    string
-	toolsHash string
-	awaiting  bool
-	waiting   []string
-	results   map[string]toolResult
-	pending   map[string]pendingCall
+	mu             sync.Mutex
+	closed         bool
+	opCancel       context.CancelFunc
+	proc           *process
+	active         *stream
+	seen           []string
+	system         string
+	model          string
+	effort         string
+	toolsHash      string
+	awaiting       bool
+	waiting        []string
+	waitingMatches map[string]toolMatch
+	results        map[string]toolResult
+	pending        map[string]pendingCall
 }
 
-func (s *session) stream(ctx context.Context, req core.ChatRequest) (*streamReader, error) {
+func (s *session) stream(ctx context.Context, req core.ChatRequest) (_ *streamReader, err error) {
+	opCtx, opCancel := context.WithCancel(ctx)
+	defer func() {
+		if err != nil {
+			opCancel()
+		}
+	}()
 	system, conv := splitSystem(req.Messages)
 	if strings.TrimSpace(system) == "" {
 		system = neutralSystemPrompt
@@ -207,22 +215,27 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (*streamRead
 	fps := fingerprints(conv)
 
 	s.mu.Lock()
-	proc := s.proc
-	seen := append([]string(nil), s.seen...)
 	if s.closed {
 		s.mu.Unlock()
 		return nil, &core.ProviderError{Kind: core.ProviderKindInvalidRequest, Message: "claudeagent: the session is closed"}
 	}
+	if s.active != nil {
+		s.mu.Unlock()
+		return nil, &core.ProviderError{Kind: core.ProviderKindInvalidRequest, Message: "claudeagent: a request is already active on this session"}
+	}
+	if s.opCancel != nil {
+		s.opCancel()
+	}
+	s.opCancel = opCancel
+	ctx = opCtx
+	proc := s.proc
+	seen := append([]string(nil), s.seen...)
 	compatible := proc != nil && proc.alive() &&
 		s.system == system && s.model == model && s.effort == effort && s.toolsHash == toolsHash &&
 		len(fps) >= len(seen) && equalStrings(seen, fps[:len(seen)])
 	awaiting := s.awaiting
 	waiting := append([]string(nil), s.waiting...)
-	busy := s.active != nil
 	s.mu.Unlock()
-	if busy {
-		return nil, &core.ProviderError{Kind: core.ProviderKindInvalidRequest, Message: "claudeagent: a request is already active on this session"}
-	}
 
 	mode := "reset"
 	var newMsgs []core.Message
@@ -293,14 +306,15 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (*streamRead
 		s.seen = fps
 		s.awaiting = false
 		s.waiting = nil
+		s.waitingMatches = nil
 		s.results = map[string]toolResult{}
 		s.pending = map[string]pendingCall{}
 		s.mu.Unlock()
-		if err := proc.writeJSON(userEvent{Type: "user", Message: wireUserTurn{Role: "user", Content: resetBlocks}}); err != nil {
+		s.startWatchdog(st)
+		if err := proc.writeJSONContext(ctx, userEvent{Type: "user", Message: wireUserTurn{Role: "user", Content: resetBlocks}}); err != nil {
 			s.failSetup(st, proc, err)
 			return nil, fmt.Errorf("claudeagent: send turn: %w", asProviderError(err, core.ProviderKindNetwork))
 		}
-		s.startWatchdog(st)
 		return newReader(st), nil
 	}
 
@@ -314,14 +328,15 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (*streamRead
 		s.seen = fps
 		s.awaiting = false
 		s.waiting = nil
+		s.waitingMatches = nil
 		s.results = map[string]toolResult{}
 		s.pending = map[string]pendingCall{}
 		s.mu.Unlock()
-		if err := proc.writeJSON(userEvent{Type: "user", Message: wireUserTurn{Role: "user", Content: userBlocks}}); err != nil {
+		s.startWatchdog(st)
+		if err := proc.writeJSONContext(ctx, userEvent{Type: "user", Message: wireUserTurn{Role: "user", Content: userBlocks}}); err != nil {
 			s.failSetup(st, proc, err)
 			return nil, fmt.Errorf("claudeagent: send turn: %w", asProviderError(err, core.ProviderKindNetwork))
 		}
-		s.startWatchdog(st)
 		return newReader(st), nil
 	}
 
@@ -330,17 +345,16 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (*streamRead
 	s.active = st
 	s.seen = fps
 	s.awaiting = false
-	s.waiting = nil
 	s.results = results
 	if s.pending == nil {
 		s.pending = map[string]pendingCall{}
 	}
 	s.mu.Unlock()
+	s.startWatchdog(st)
 	if err := s.flushToolResults(proc); err != nil {
 		s.failSetup(st, proc, err)
 		return nil, fmt.Errorf("claudeagent: return tool results: %w", asProviderError(err, core.ProviderKindNetwork))
 	}
-	s.startWatchdog(st)
 	return newReader(st), nil
 }
 
@@ -366,6 +380,23 @@ func allRole(messages []core.Message, role core.Role) bool {
 		}
 	}
 	return len(messages) > 0
+}
+
+type toolMatch struct {
+	name      string
+	arguments json.RawMessage
+}
+
+func canonicalJSON(raw json.RawMessage) string {
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return strings.TrimSpace(string(raw))
+	}
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return strings.TrimSpace(string(raw))
+	}
+	return string(encoded)
 }
 
 func allWaitingResults(waiting []string, results map[string]toolResult) bool {
@@ -401,6 +432,7 @@ func (s *session) failSetup(st *stream, proc *process, err error) {
 	s.seen = nil
 	s.awaiting = false
 	s.waiting = nil
+	s.waitingMatches = nil
 	s.results = nil
 	s.pending = map[string]pendingCall{}
 	s.mu.Unlock()
@@ -429,11 +461,25 @@ func (s *session) handleToolCall(p *process, call pendingCall) {
 		return
 	}
 	if call.toolUseID == "" {
+		var candidates []string
 		for _, id := range s.waiting {
-			if _, ok := s.pending[id]; !ok {
-				call.toolUseID = id
-				break
+			if _, ok := s.pending[id]; ok {
+				continue
 			}
+			match, ok := s.waitingMatches[id]
+			if !ok {
+				continue
+			}
+			if match.name == call.exposedName && canonicalJSON(match.arguments) == canonicalJSON(call.arguments) {
+				candidates = append(candidates, id)
+			}
+		}
+		if len(candidates) == 1 {
+			call.toolUseID = candidates[0]
+		} else if len(candidates) > 1 {
+			s.mu.Unlock()
+			p.respondMCPJSONError(call.requestID, call.mcpID, -32602, "the tool call matched more than one tool use")
+			return
 		}
 	}
 	if call.toolUseID == "" {
@@ -485,6 +531,12 @@ func (s *session) completeTools(st *stream, ids []string) {
 		s.active = nil
 		s.awaiting = true
 		s.waiting = ids
+		s.waitingMatches = make(map[string]toolMatch, len(ids))
+		for _, id := range ids {
+			if match, ok := st.toolMatches[id]; ok {
+				s.waitingMatches[id] = match
+			}
+		}
 		if s.results == nil {
 			s.results = map[string]toolResult{}
 		}
@@ -512,6 +564,7 @@ func (s *session) failStream(st *stream, err error) {
 	s.seen = nil
 	s.awaiting = false
 	s.waiting = nil
+	s.waitingMatches = nil
 	s.results = nil
 	s.pending = map[string]pendingCall{}
 	s.mu.Unlock()
@@ -533,6 +586,7 @@ func (s *session) abandonStream(st *stream, cause error) {
 	s.seen = nil
 	s.awaiting = false
 	s.waiting = nil
+	s.waitingMatches = nil
 	s.results = nil
 	s.pending = map[string]pendingCall{}
 	s.mu.Unlock()
@@ -554,6 +608,7 @@ func (s *session) processExited(p *process, err error) {
 	s.seen = nil
 	s.awaiting = false
 	s.waiting = nil
+	s.waitingMatches = nil
 	s.results = nil
 	s.pending = map[string]pendingCall{}
 	s.mu.Unlock()
@@ -575,11 +630,20 @@ func (s *session) processExited(p *process, err error) {
 }
 
 func (s *session) close() error {
-	s.opMu.Lock()
-	defer s.opMu.Unlock()
 	s.mu.Lock()
 	s.closed = true
+	cancel := s.opCancel
+	s.opCancel = nil
+	p := s.proc
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if p != nil {
+		p.cancelProcess()
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	err := s.killProcess(errors.New("claudeagent: the session closed"))
 	if err != nil {
 		s.tr.log.Warn("claudeagent: closing the session", "err", err)
@@ -596,6 +660,7 @@ func (s *session) killProcess(cause error) error {
 	s.seen = nil
 	s.awaiting = false
 	s.waiting = nil
+	s.waitingMatches = nil
 	s.results = nil
 	s.pending = map[string]pendingCall{}
 	s.mu.Unlock()
@@ -676,6 +741,8 @@ type stream struct {
 	stopReason       string
 	toolUses         []core.ToolCallDelta
 	toolIndex        map[string]int
+	toolMatches      map[string]toolMatch
+	exposed          map[string]string
 	usage            *wireUsage
 	usageEmitted     bool
 	firstDelta       time.Time
@@ -683,20 +750,24 @@ type stream struct {
 
 func newStream(ctx context.Context, s *session, p *process, names map[string]string) *stream {
 	copied := make(map[string]string, len(names))
+	exposed := make(map[string]string, len(names))
 	for k, v := range names {
 		copied[k] = v
+		exposed[v] = k
 	}
 	return &stream{
-		session:   s,
-		proc:      p,
-		ctx:       ctx,
-		names:     copied,
-		started:   time.Now(),
-		items:     make(chan core.StreamItem, 64),
-		stop:      make(chan struct{}),
-		abortCh:   make(chan struct{}),
-		localDone: make(chan struct{}),
-		toolIndex: map[string]int{},
+		session:     s,
+		proc:        p,
+		ctx:         ctx,
+		names:       copied,
+		exposed:     exposed,
+		started:     time.Now(),
+		items:       make(chan core.StreamItem, 64),
+		stop:        make(chan struct{}),
+		abortCh:     make(chan struct{}),
+		localDone:   make(chan struct{}),
+		toolIndex:   map[string]int{},
+		toolMatches: map[string]toolMatch{},
 	}
 }
 
@@ -824,6 +895,7 @@ func (s *stream) startMessage(id string) {
 	s.stopReason = ""
 	s.toolUses = nil
 	s.toolIndex = map[string]int{}
+	s.toolMatches = map[string]toolMatch{}
 	s.usage = nil
 	s.usageEmitted = false
 }
@@ -935,6 +1007,10 @@ func (s *stream) handleAssistant(env *wireEnvelope) {
 				Complete:  true,
 				Origin:    core.CallOriginWire,
 			})
+			s.toolMatches[block.ID] = toolMatch{
+				name:      s.exposedName(block.Name),
+				arguments: append(json.RawMessage(nil), args...),
+			}
 		}
 	}
 }
@@ -944,6 +1020,16 @@ func (s *stream) originalName(exposed string) string {
 		return name
 	}
 	return exposed
+}
+
+func (s *stream) exposedName(name string) string {
+	if _, ok := s.names[name]; ok {
+		return name
+	}
+	if exposed, ok := s.exposed[name]; ok {
+		return exposed
+	}
+	return name
 }
 
 func (s *stream) mergeUsage(u *wireUsage) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 
 	"github.com/sdougbrown/poo/core/decide"
@@ -146,7 +147,7 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	// The switch itself: the transport, the model's identity, the
 	// window and the output limit.
 	var replaced ChatTransport
-	if transport != nil && transport != s.opts.Transport {
+	if transport != nil && !sameTransport(transport, s.opts.Transport) {
 		replaced = s.opts.Transport
 		s.opts.Transport = transport
 	}
@@ -172,6 +173,17 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	s.promptText = promptText
 	s.promptSections = promptSections
 	return modelSwitchCommit{outcome: outcome, omitted: omitted, replaced: replaced}, nil
+}
+
+func sameTransport(a, b ChatTransport) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ta, tb := reflect.TypeOf(a), reflect.TypeOf(b)
+	if ta != tb || !ta.Comparable() {
+		return false
+	}
+	return a == b
 }
 
 // modelSwitchCommit carries the post-lock record and event payload for a

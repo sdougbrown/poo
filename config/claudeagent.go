@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	core "github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
@@ -13,13 +12,6 @@ import (
 
 // EnvClaudePath overrides the claude-agent CLI executable.
 const EnvClaudePath = "POO_CLAUDE_PATH"
-
-func claudeCommand(name, command string) string {
-	if name == claudeagent.Provider && strings.TrimSpace(command) == "" {
-		return "claude"
-	}
-	return command
-}
 
 func claudeExecutable(command string) string {
 	if env := os.Getenv(EnvClaudePath); env != "" {
@@ -72,7 +64,7 @@ func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport
 		command = endpoint.Command
 	}
 	return claudeagent.New(claudeagent.Options{
-		Executable: claudeExecutable(claudeCommand(model.Provider, command)),
+		Executable: claudeExecutable(command),
 		Dir:        r.Options.WorkingDir,
 		Env:        r.Env,
 	}), nil

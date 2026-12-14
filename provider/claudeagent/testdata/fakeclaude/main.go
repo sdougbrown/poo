@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 type contentBlock struct {
@@ -302,6 +303,14 @@ func main() {
 				}
 			}
 		}
+		if os.Getenv("FAKE_CLAUDE_EXIT_ONCE") == "1" && st.stateDir != "" {
+			marker := filepath.Join(st.stateDir, "exited-once")
+			if _, err := os.Stat(marker); os.IsNotExist(err) {
+				if err := os.WriteFile(marker, []byte("1"), 0o644); err == nil {
+					os.Exit(3)
+				}
+			}
+		}
 		if calls := toolSpecs(); len(calls) > 0 && !st.toolsUsed {
 			st.toolsUsed = true
 			st.toolCalls = calls
@@ -335,17 +344,26 @@ func main() {
 				"type": "message_delta", "delta": map[string]any{"stop_reason": "tool_use"}, "usage": usage,
 			}})
 			emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
-			for _, call := range calls {
+			callbacks := append([]toolCallSpec(nil), calls...)
+			if os.Getenv("FAKE_CLAUDE_REVERSE_CALLBACKS") == "1" {
+				for i, j := 0, len(callbacks)-1; i < j; i, j = i+1, j-1 {
+					callbacks[i], callbacks[j] = callbacks[j], callbacks[i]
+				}
+			}
+			for _, call := range callbacks {
 				args := call.Arguments
 				if len(args) == 0 {
 					args = json.RawMessage(`{}`)
 				}
+				params := map[string]any{
+					"name": call.Name, "arguments": args,
+				}
+				if os.Getenv("FAKE_CLAUDE_NO_TOOL_META") != "1" {
+					params["_meta"] = map[string]any{"claudecode/toolUseId": call.ID}
+				}
 				msg := map[string]any{
 					"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-					"params": map[string]any{
-						"name": call.Name, "arguments": args,
-						"_meta": map[string]any{"claudecode/toolUseId": call.ID},
-					},
+					"params": params,
 				}
 				send(map[string]any{
 					"type":       "control_request",
@@ -404,6 +422,12 @@ func main() {
 						{"value": "sonnet", "resolvedModel": "claude-sonnet-5-5", "displayName": "Sonnet", "supportsEffort": true, "supportedEffortLevels": []string{"low", "medium", "high", "xhigh", "max"}, "supportsThinkingOff": false},
 					},
 				})
+				if os.Getenv("FAKE_CLAUDE_STALL_STDIN") == "1" {
+					if st.stateDir != "" {
+						_ = os.WriteFile(filepath.Join(st.stateDir, "stalled"), []byte("1"), 0o644)
+					}
+					time.Sleep(time.Hour)
+				}
 				if os.Getenv("FAKE_CLAUDE_NO_MCP") != "1" {
 					startMCP()
 				}
@@ -498,12 +522,16 @@ func main() {
 			}
 			st.seen++
 			var textParts []string
+			images := 0
 			for _, block := range env.Message.Content {
 				if block.Type == "text" {
 					textParts = append(textParts, block.Text)
 				}
+				if block.Type == "image" {
+					images++
+				}
 			}
-			recordMessage(st.stateDir, st.seen, strings.Join(textParts, "\n"))
+			recordMessage(st.stateDir, st.seen, strings.Join(textParts, "\n"), images)
 			if os.Getenv("FAKE_CLAUDE_NO_MCP") == "1" || st.mcpReady {
 				runTurn(strings.Join(textParts, "\n"), env.Message.Content)
 			} else {
@@ -516,6 +544,7 @@ func main() {
 func sendErrorResult(mode string, send func(any)) {
 	msg := "the request failed"
 	status := 0
+	terminal := "api_error"
 	switch mode {
 	case "auth":
 		msg = "invalid x-api-key"
@@ -525,10 +554,13 @@ func sendErrorResult(mode string, send func(any)) {
 		status = 429
 	case "server":
 		status = 500
+	case "usage":
+		msg = "usage limit reached"
+		terminal = "usage_limit"
 	}
 	send(map[string]any{
 		"type": "result", "subtype": "success", "is_error": true,
-		"result": msg, "stop_reason": "stop_sequence", "terminal_reason": "api_error",
+		"result": msg, "stop_reason": "stop_sequence", "terminal_reason": terminal,
 		"api_error_status": status, "api_error_type": "api_error",
 	})
 }
@@ -550,11 +582,11 @@ func recordLaunch(dir, version string) {
 	_ = os.WriteFile(filepath.Join(dir, "last_launch.json"), raw, 0o644)
 }
 
-func recordMessage(dir string, n int, text string) {
+func recordMessage(dir string, n int, text string, images int) {
 	if dir == "" {
 		return
 	}
-	raw, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "n": n, "text": text})
+	raw, _ := json.Marshal(map[string]any{"pid": os.Getpid(), "n": n, "text": text, "images": images})
 	path := filepath.Join(dir, "messages.jsonl")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err == nil {

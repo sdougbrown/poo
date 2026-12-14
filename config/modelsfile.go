@@ -596,8 +596,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 	sort.Strings(names)
 	for _, name := range names {
 		endpoint := f.Endpoints[name]
-		command := claudeCommand(name, endpoint.Command)
-		if endpoint.Endpoint == "" && command == "" {
+		if endpoint.Endpoint == "" && endpoint.Command == "" && core.API(endpoint.API) != core.APICLIAgent {
 			return catalog.FileSettings{}, fmt.Errorf("the endpoint %s declares no endpoint", name)
 		}
 		if endpoint.APIKey != nil {
@@ -610,7 +609,7 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 		}
 		out.Endpoints[name] = catalog.EndpointSettings{
 			Endpoint:                endpoint.Endpoint,
-			Command:                 command,
+			Command:                 endpoint.Command,
 			API:                     core.API(endpoint.API),
 			APIKeyEnv:               endpoint.APIKeyEnv,
 			SessionHeader:           endpoint.SessionHeader,

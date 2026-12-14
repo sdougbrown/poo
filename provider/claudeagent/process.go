@@ -24,6 +24,7 @@ const (
 	minVersion     = "2.1.248"
 	startupTimeout = 30 * time.Second
 	stopTimeout    = 5 * time.Second
+	writeTimeout   = 30 * time.Second
 	maxLineBytes   = 16 << 20
 )
 
@@ -41,9 +42,11 @@ type mcpTool struct {
 }
 
 type pendingCall struct {
-	requestID string
-	mcpID     json.RawMessage
-	toolUseID string
+	requestID   string
+	mcpID       json.RawMessage
+	toolUseID   string
+	exposedName string
+	arguments   json.RawMessage
 }
 
 type processConfig struct {
@@ -102,6 +105,7 @@ type responseResult struct {
 
 type process struct {
 	cmd       *exec.Cmd
+	stdinMu   sync.Mutex
 	stdin     io.WriteCloser
 	writeMu   sync.Mutex
 	stderr    *lockedBuffer
@@ -258,7 +262,7 @@ func (p *process) controlRequest(ctx context.Context, id string, request any) (j
 		delete(p.waiters, id)
 		p.respMu.Unlock()
 	}()
-	if err := p.writeJSON(map[string]any{
+	if err := p.writeJSONContext(ctx, map[string]any{
 		"type":       "control_request",
 		"request_id": id,
 		"request":    request,
@@ -433,9 +437,11 @@ func (p *process) handleMCPMessage(requestID, serverName string, raw json.RawMes
 			return
 		}
 		call := pendingCall{
-			requestID: requestID,
-			mcpID:     msg.ID,
-			toolUseID: params.Meta.ToolUseID,
+			requestID:   requestID,
+			mcpID:       msg.ID,
+			toolUseID:   params.Meta.ToolUseID,
+			exposedName: params.Name,
+			arguments:   params.Arguments,
 		}
 		if p.session == nil {
 			p.respondMCPJSONError(requestID, msg.ID, -32601, "no tool session")
@@ -533,6 +539,14 @@ func (p *process) respondToolResult(call pendingCall, result toolResult) error {
 }
 
 func (p *process) writeJSON(v any) error {
+	return p.writeJSONContext(context.Background(), v)
+}
+
+type writeDeadliner interface {
+	SetWriteDeadline(time.Time) error
+}
+
+func (p *process) writeJSONContext(ctx context.Context, v any) error {
 	encoded, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -540,10 +554,45 @@ func (p *process) writeJSON(v any) error {
 	encoded = append(encoded, '\n')
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
-	if p.stdin == nil {
+	p.stdinMu.Lock()
+	stdin := p.stdin
+	p.stdinMu.Unlock()
+	if stdin == nil {
 		return errors.New("stdin is closed")
 	}
-	_, err = p.stdin.Write(encoded)
+	deadline := time.Now().Add(writeTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if setter, ok := stdin.(writeDeadliner); ok {
+		_ = setter.SetWriteDeadline(deadline)
+		stop := make(chan struct{})
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = setter.SetWriteDeadline(time.Now())
+			case <-p.done:
+				_ = setter.SetWriteDeadline(time.Now())
+			case <-stop:
+			}
+		}()
+		defer close(stop)
+	}
+	_, err = stdin.Write(encoded)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	select {
+	case <-p.done:
+		return p.exitFailure("the Claude CLI exited")
+	default:
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return fmt.Errorf("claudeagent: writing to the Claude CLI timed out after %s", writeTimeout)
+	}
 	return err
 }
 
@@ -566,12 +615,13 @@ func (p *process) close() error {
 	var err error
 	p.closeOnce.Do(func() {
 		p.cancelProcess()
-		p.writeMu.Lock()
-		if p.stdin != nil {
-			_ = p.stdin.Close()
-			p.stdin = nil
+		p.stdinMu.Lock()
+		stdin := p.stdin
+		p.stdin = nil
+		p.stdinMu.Unlock()
+		if stdin != nil {
+			_ = stdin.Close()
 		}
-		p.writeMu.Unlock()
 		select {
 		case <-p.done:
 			return

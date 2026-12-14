@@ -58,6 +58,41 @@ func TestResetBlocksCarryCurrentToolResults(t *testing.T) {
 	}
 }
 
+func TestResetBlocksPreserveHistoryAndToolResultImages(t *testing.T) {
+	conv := []core.Message{
+		{Role: core.RoleUser, Content: []core.ContentBlock{
+			{Kind: core.ContentText, Text: "look"},
+			{Kind: core.ContentImage, MediaType: "image/png", Data: []byte{1, 2, 3}},
+		}},
+		{Role: core.RoleAssistant, Content: []core.ContentBlock{{
+			Kind: core.ContentToolCall, ToolCallID: "c1", Name: "echo", Arguments: json.RawMessage(`{"text":"hi"}`),
+		}}},
+		{Role: core.RoleTool, Content: []core.ContentBlock{
+			{Kind: core.ContentToolResult, ToolCallID: "c1", Text: "echoed"},
+			{Kind: core.ContentImage, MediaType: "image/jpeg", Data: []byte{4, 5}},
+		}},
+	}
+	blocks, err := renderResetBlocks(conv)
+	if err != nil {
+		t.Fatalf("renderResetBlocks: %v", err)
+	}
+	if len(blocks) != 4 {
+		t.Fatalf("blocks = %d, want checkpoint, tool results and two images", len(blocks))
+	}
+	if !strings.Contains(blocks[0].Text, "[image 1: image/png]") {
+		t.Errorf("checkpoint = %q, want the history image reference", blocks[0].Text)
+	}
+	if !strings.Contains(blocks[1].Text, "[image 2: image/jpeg]") {
+		t.Errorf("tool results = %q, want the tool result image reference", blocks[1].Text)
+	}
+	if blocks[2].Type != "image" || blocks[2].Source == nil || blocks[2].Source.MediaType != "image/png" {
+		t.Errorf("first image block = %+v", blocks[2])
+	}
+	if blocks[3].Type != "image" || blocks[3].Source == nil || blocks[3].Source.MediaType != "image/jpeg" {
+		t.Errorf("second image block = %+v", blocks[3])
+	}
+}
+
 func TestToolResultsFromMessagesCarriesImages(t *testing.T) {
 	msg := core.Message{Role: core.RoleTool, Content: []core.ContentBlock{
 		{Kind: core.ContentToolResult, ToolCallID: "c1", Text: "a picture"},
