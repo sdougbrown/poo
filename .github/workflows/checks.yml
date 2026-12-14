@@ -7,6 +7,11 @@ permissions:
   contents: read
 
 jobs:
+  # Two tiers: draft PRs run only the fast-fail jobs (go, staticcheck) so
+  # review iterations are cheap; the heavy tier below is skipped while
+  # `github.event.pull_request.draft` is true. Marking a PR ready fires the
+  # ready_for_review type in ci.yml and runs everything. Pushes to main and
+  # release tags always run the full tier.
   go:
     name: Go
     runs-on: ubuntu-latest
@@ -45,6 +50,7 @@ jobs:
 
   go-test:
     name: Go test (race, shard ${{ matrix.shard }} of ${{ strategy.job-total }})
+    if: github.event.pull_request.draft != true
     strategy:
       # One runner per shard of the package list (scripts/go-shard.sh deals
       # go list round-robin, so the shards are disjoint and together run every
@@ -79,6 +85,7 @@ jobs:
 
   go-conformance:
     name: Go conformance (${{ matrix.shard }})
+    if: github.event.pull_request.draft != true
     strategy:
       # The conformance suite is ~2 minutes; each entry is one slow protocol
       # test (the three that dominate) or the quick MCP pair, so the split is
@@ -127,6 +134,7 @@ jobs:
 
   cross:
     name: Cross-build
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -152,6 +160,7 @@ jobs:
 
   executors:
     name: Executors (bubblewrap)
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
