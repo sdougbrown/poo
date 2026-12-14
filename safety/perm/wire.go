@@ -64,6 +64,21 @@ func NewWireAsker(client Client, budget time.Duration) *WireAsker {
 	return &WireAsker{client: client, budget: budget}
 }
 
+// WithWireClient binds the wire asker to a session opening without changing
+// the shared policy or the order of its asker chain.
+func (p *Policy) WithWireClient(client Client) *Policy {
+	chain := *p.chain
+	chain.askers = p.Askers()
+	for i, asker := range chain.askers {
+		if wire, ok := asker.(*WireAsker); ok {
+			chain.askers[i] = NewWireAsker(client, wire.budget)
+		}
+	}
+	opening := &Policy{policyConfig: p.policyConfig}
+	opening.chain = &chain
+	return opening
+}
+
 // Available reports whether a client can answer right now.
 //
 // The client must be connected and must have declared the

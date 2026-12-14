@@ -23,11 +23,6 @@ const maxAnswerMessage = 2000
 // handshake, and it answers the asks. A client that did not declare
 // the permission_answers capability is never asked, because it may not
 // answer.
-//
-// On a hub server the client is a fanout: the ask goes to every
-// attachment of the session that negotiated permission_answers, and the
-// first answer wins. On a private-hub server it is the one connection,
-// exactly as before.
 type wireClient struct {
 	// srv is the server the client is connected to.
 	srv *server
@@ -41,23 +36,6 @@ func (c *wireClient) PermissionAnswers() bool {
 	c.srv.mu.Lock()
 	defer c.srv.mu.Unlock()
 	return c.srv.clientInfo.Capabilities.PermissionAnswers
-}
-
-// askerFor returns the client the asker chain asks for one session: the
-// hub's fanout for a hub session, the connection itself otherwise.
-//
-// The ask carries the session id, so a fanout reaches the connections
-// attached to the session the ask is about and no other. A session the
-// hub does not know — one a non-wire asker asked about — falls back to
-// the connection's own client, the way it always did.
-func (c *wireClient) askerFor(sessionID string) perm.Client {
-	if c.srv.hub == nil {
-		return c
-	}
-	if entry, ok := c.srv.hub.sessionByID(sessionID); ok && entry.ask != nil {
-		return &fanoutClient{srv: c.srv, entry: entry}
-	}
-	return c
 }
 
 // sessionSlot is the session one sessionClient serves. The wire fills
@@ -92,39 +70,26 @@ func (s *sessionSlot) store(entry *session) {
 	s.mu.Unlock()
 }
 
-// sessionClient is the perm.Client a hub server hands the factory: it
-// routes an ask to the fanout of the session the ask names, so the
-// chain's one client per session reaches every attachment.
-//
-// The ask's session id is read before the ask is sent, and a session the
-// hub does not know — an ask a hook or a decision model makes that
-// names no wire session — falls back to the connection's own client.
+// sessionClient is the client of one hub session opening.
 type sessionClient struct {
-	// srv is the server the factory builds sessions for.
-	srv *server
-	// slot is the session the client serves. It is the session the
-	// probe answers for, the session the fanout re-checks, and the
-	// session the warning describes: one question, asked three ways,
-	// answered once.
+	srv  *server
 	slot *sessionSlot
 }
 
-// Connected reports that a client is connected.
-func (c *sessionClient) Connected() bool { return true }
-
-// PermissionAnswers reports that a client that can answer the asks of
-// the session this client serves exists: the opening connection
-// declared the capability, or one of the session's attachments did. A
-// session with no answerable attachment must not stall its asks, so
-// the probe falls back the way a client that declared nothing does.
-func (c *sessionClient) PermissionAnswers() bool {
-	if entry := c.slot.load(); entry != nil && entry.ask != nil {
-		return len(entry.ask.answerable(entry)) > 0
+// client uses the opening's fanout once the factory returns the session.
+func (c *sessionClient) client() perm.MessageClient {
+	if entry := c.slot.load(); entry != nil {
+		return &fanoutClient{srv: c.srv, entry: entry}
 	}
-	// The opening is not registered yet — the probe the session's start
-	// makes — and the session's only possible attachment is the opening
-	// connection's own.
-	return (&wireClient{srv: c.srv}).PermissionAnswers()
+	return &wireClient{srv: c.srv}
+}
+
+// Connected reports that a client is connected.
+func (c *sessionClient) Connected() bool { return c.client().Connected() }
+
+// PermissionAnswers reports that this opening can receive an answer.
+func (c *sessionClient) PermissionAnswers() bool {
+	return c.client().PermissionAnswers()
 }
 
 // Ask routes the ask by its session and waits for the answer.
@@ -136,12 +101,7 @@ func (c *sessionClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, e
 // AskWithMessage routes the ask by its session and waits for the
 // answer, with the message the answer carries.
 func (c *sessionClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
-	client := (&wireClient{srv: c.srv}).askerFor(ask.SessionID)
-	if messenger, ok := client.(perm.MessageClient); ok {
-		return messenger.AskWithMessage(ctx, ask)
-	}
-	decision, err := client.Ask(ctx, ask)
-	return perm.Answer{Decision: decision}, err
+	return c.client().AskWithMessage(ctx, ask)
 }
 
 // fanoutClient is the perm.Client of one hub session's ask fanout.
@@ -172,7 +132,7 @@ func (c *fanoutClient) PermissionAnswers() bool {
 // answerableConns returns the connections attached to the session that
 // negotiated permission_answers.
 func (c *fanoutClient) answerableConns() []*server {
-	if c.entry.ask == nil {
+	if c.entry.ask == nil || c.entry.isClosed() {
 		return nil
 	}
 	return c.entry.ask.answerable(c.entry)
@@ -195,7 +155,7 @@ func (c *fanoutClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, er
 // is waiting to be acknowledged with the ask's own result never arrives
 // twice.
 func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
-	if !c.PermissionAnswers() {
+	if ask.SessionID != c.entry.id || !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
 	pending, err := newPendingAsk(ask)
@@ -468,22 +428,16 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 	return id, nil
 }
 
-// permissionAnswersEnabled reports that this connection's client
-// declared the permission_answers capability.
+// permissionAnswersEnabled reports that this connection can answer asks.
 func (s *server) permissionAnswersEnabled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.clientInfo.Capabilities.PermissionAnswers
+	return !s.detaching && s.clientInfo.Capabilities.PermissionAnswers
 }
 
 // factoryClient returns the perm.Client the factory builds a session's
 // policy with, and the slot the opening fills once it is registered: the
 // routing client on a hub server, the connection's own client otherwise.
-//
-// The policy holds one client, and the chain asks through it, so the
-// hub's client routes the ask to the fanout of the session the ask
-// names — the sessions a hub serves have attachments on several
-// connections, and the ask must reach them all.
 func (s *server) factoryClient() (perm.Client, *sessionSlot) {
 	if s.hub == nil {
 		return s.client, nil

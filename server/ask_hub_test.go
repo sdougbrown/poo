@@ -105,8 +105,8 @@ func (c *hubClient) leave(t *testing.T) {
 }
 
 // TestASecondSessionsCreateDoesNotDisableTheFirstSessionsAsks covers the
-// hub's shared late client: an ask made in a session must reach that
-// session's own attached client, whatever session was opened last.
+// hub's session routing: an ask must reach its own session's attached
+// client, whatever session was opened last.
 //
 // Two connections serve the same hub, and each opens its own session.
 // The first connection declared permission_answers, so the first
@@ -114,7 +114,6 @@ func (c *hubClient) leave(t *testing.T) {
 // neither disable the first session's ask nor route it to the second
 // session's client.
 func TestASecondSessionsCreateDoesNotDisableTheFirstSessionsAsks(t *testing.T) {
-	t.Skip("reproduces poo#662; remove when fixed")
 	tests := []struct {
 		name string
 		// second says a second connection opens a second session.
@@ -124,11 +123,13 @@ func TestASecondSessionsCreateDoesNotDisableTheFirstSessionsAsks(t *testing.T) {
 		// leave says the second connection is closed after its session
 		// is opened.
 		leave bool
+		close bool
 	}{
 		{name: "one session"},
 		{name: "second client cannot answer", second: true},
 		{name: "second client answers", second: true, answers: true},
 		{name: "second client leaves", second: true, answers: true, leave: true},
+		{name: "second session closes", second: true, answers: true, close: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -144,7 +145,12 @@ func TestASecondSessionsCreateDoesNotDisableTheFirstSessionsAsks(t *testing.T) {
 			firstID := first.create(t, dir)
 			if tt.second {
 				second := startHubClient(t, srv, hub, tt.answers)
-				second.create(t, dir)
+				secondID := second.create(t, dir)
+				if tt.close {
+					if err := second.conn.Call(protocol.MethodSessionClose, protocol.CloseParams{SessionID: secondID}, nil); err != nil {
+						t.Fatalf("session/close failed: %v", err)
+					}
+				}
 				if tt.leave {
 					// The second connection ends; its session stays
 					// on the hub.

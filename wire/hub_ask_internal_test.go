@@ -18,6 +18,39 @@ func TestExtensionCannotResolveAPermissionAsk(t *testing.T) {
 	}
 }
 
+func TestOpeningAvailabilityFollowsItsAttachments(t *testing.T) {
+	hub := NewHub()
+	one, two := newServer(Options{Hub: hub}), newServer(Options{Hub: hub})
+	two.clientInfo.Capabilities.PermissionAnswers = true
+	entry := &session{id: "s", hub: hub, ask: newAskFanout(), buffer: newReplayBuffer(replayBudget{}), changed: make(chan struct{})}
+	client, slot := one.factoryClient()
+	asker := perm.NewWireAsker(client, 0)
+	if !one.register(entry) {
+		t.Fatal("could not register the opening")
+	}
+	slot.store(entry)
+	if asker.Available() {
+		t.Fatal("asker is available before an answerable client attaches")
+	}
+	if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !asker.Available() {
+		t.Fatal("asker is unavailable after an answerable client attaches")
+	}
+	hub.detachSession(two, entry)
+	if asker.Available() {
+		t.Fatal("asker is still available after its last answerable client detaches")
+	}
+	if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
+		t.Fatal(err)
+	}
+	entry.markClosing(one)
+	if asker.Available() || client.PermissionAnswers() {
+		t.Fatal("a closing opening is still answerable")
+	}
+}
+
 func startSharedAsk(t *testing.T) (*session, *server, *server, json.RawMessage, json.RawMessage, <-chan perm.Decision) {
 	t.Helper()
 	hub := NewHub()
