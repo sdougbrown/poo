@@ -188,11 +188,11 @@ The repository includes annotated starter configs under `_examples/`:
 | `_examples/sandboxed.settings.yaml` | `code` profile with guardrails: `unmatched: ask`, `bwrap` with `network: false`, `protected_paths`, `restrict_to_working_dir`, and `fetch` disabled. |
 | `_examples/opencode.settings.yaml` | OpenCode Console gateway (`opencode-go/glm-5.3`), no `endpoints` or `models` block needed. |
 | `_examples/codex.settings.yaml` | Built-in `openai-codex` provider with `native` compaction and model-family prompt guidance. |
-| `_examples/avenor/` | Delegation manifests: delegate to child agents and receive their questions in the same session. |
+| `_examples/avenor/` | Setup guide for Avenor delegation: child agents' questions and lifecycle notices arrive in the same session. |
 | `_examples/git-feedback/` | A scoped optional feed that follows one GitHub pull request or issue with the git-feedback CLI's self-managed cursor. |
 | `_examples/scratchdb/` | Registered `scratch_query` and `scratch_exec` tools: a scratch SQLite database the model keeps working state in, private to a session or shared through `POO_SCRATCH_DB`. |
 
-Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The three manifest directories are not settings files: wire one up by adding its manifest to `feeds.paths` (or `cli_registry.paths`) as the directory's README describes.
+Copy a settings file to `.poo/settings.yaml` in your project root (or `~/.config/poo/settings.yaml` as your user default), or pass it explicitly with `--settings`. The example directories are not settings files: wire one up as its README describes. Most take a manifest under `feeds.paths` or `cli_registry.paths`; Avenor takes the two `avenor manifest` commands instead.
 
 ```bash
 poo run --settings _examples/code.settings.yaml "Run go test ./... and summarize any failures."
@@ -2212,7 +2212,7 @@ See [Limits & Exit Codes](/operations/limits-and-exit-codes) for exit codes acro
 
 This example wires an Avenor inbox feed and CLI delegation tools into a durable daemon session that wakes whenever a child agent sends a question.
 
-**1. Feed manifest (`feeds.json`):**
+**1. Feed manifest** (what `avenor manifest feed --bind-host=poo` prints):
 
 ```json
 {
@@ -2237,11 +2237,13 @@ This example wires an Avenor inbox feed and CLI delegation tools into a durable 
 ```yaml
 feeds:
   defaults: false
-  paths: [./feeds.json]
+  commands:
+    - [avenor, manifest, feed, --bind-host=poo]
 
 cli_registry:
   defaults: false
-  paths: [./_examples/avenor/tools.json]
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
 
 jobs:
   max_unattended_wakes: 10
@@ -3062,7 +3064,7 @@ Once manifests declare `availability` conditions:
 Every registered command runs where `bash` runs:
 
 - **Executor & sandbox**: Runs through the session's configured executor (local or [bubblewrap](/operations/sandbox)), in the session's working directory unless the manifest fixes a directory.
-- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. See [`_examples/avenor/tools.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor/tools.json) for a multi-tool manifest using `session:id` and `stdin`/`equals`/`positional` bindings.
+- **Environment**: Manifest `env` bindings accept literals, `env:NAME`, `env?:NAME`, and `session:id`. `env:NAME` reads from the session's scrubbed environment (failing if absent); `env?:NAME` forwards the variable when present and omits it when absent. A variable the scrub removed is unavailable to both. One that a `tools.env.passthrough` list excludes resolves only through a `tools.env.set` entry naming it. `session:id` resolves at call time to the session's ID and stays stable across resume. For a multi-tool manifest that uses `session:id` and `stdin`/`equals`/`positional` bindings, run `avenor manifest cli-registry --bind-host=poo --delegation`.
 - **Permissions**: Registered tools are statically `side_effecting`. Behind `call_cli`, the primary argument is `command`, so [permission rules](/operations/permissions-and-safety) can match by command prefix. When promoted to direct tools, rules match by the tool's own name.
 - **Background jobs**: Registered tools accept `background: true` and support `/bg` promotion in the REPL.
 - **Operator slash commands**: A [UI plugin's](/capabilities/ui-plugins#slash-commands) slash command runs one registry entry the same way. The registry validates the arguments. The command runs in the session's directory, with its bindings and executor.
@@ -3327,7 +3329,7 @@ If a running MCP server exits unexpectedly during a session, `poo` relaunches it
 The repository includes a complete working example in [`_examples/avenor-mcp/`](https://github.com/sdougbrown/poo/tree/main/_examples/avenor-mcp):
 
 - [`_examples/avenor-mcp/mcp.json`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/mcp.json) launches `avenor mcp --bind-host poo --bind-session ${session:id}` and subscribes to `avenor://inbox` with a `jq` filter that fans out batched messages and attaches reply instructions for asks.
-- [`_examples/avenor-mcp/settings.yaml`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/settings.yaml) loads `_examples/avenor-mcp`, selects `mcp_servers: [avenor]` on a profile, and disables ambient `mcp`, `feeds`, and `cli_registry` defaults so the MCP inbox does not contend with the older CLI+feed example in `_examples/avenor/`.
+- [`_examples/avenor-mcp/settings.yaml`](https://github.com/sdougbrown/poo/blob/main/_examples/avenor-mcp/settings.yaml) loads `_examples/avenor-mcp`, selects `mcp_servers: [avenor]` on a profile, and disables ambient `mcp`, `feeds`, and `cli_registry` defaults so the MCP inbox does not contend with the CLI+feed setup in `_examples/avenor/`.
 
 ```sh
 poo run --settings _examples/avenor-mcp/settings.yaml \

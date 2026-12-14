@@ -387,7 +387,7 @@ See [Limits & Exit Codes](/operations/limits-and-exit-codes) for exit codes acro
 
 This example wires an Avenor inbox feed and CLI delegation tools into a durable daemon session that wakes whenever a child agent sends a question.
 
-**1. Feed manifest (`feeds.json`):**
+**1. Feed manifest** (what `avenor manifest feed --bind-host=poo` prints):
 
 ```json
 {
@@ -412,11 +412,13 @@ This example wires an Avenor inbox feed and CLI delegation tools into a durable 
 ```yaml
 feeds:
   defaults: false
-  paths: [./feeds.json]
+  commands:
+    - [avenor, manifest, feed, --bind-host=poo]
 
 cli_registry:
   defaults: false
-  paths: [./_examples/avenor/tools.json]
+  commands:
+    - [avenor, manifest, cli-registry, --bind-host=poo, --delegation]
 
 jobs:
   max_unattended_wakes: 10
