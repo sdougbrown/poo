@@ -449,6 +449,12 @@ func TestTheSessionsListFiltersByProfileAndPath(t *testing.T) {
 			unwanted: []string{"s-review"},
 		},
 		{
+			name:     "here applies with the default profile filter",
+			args:     []string{"--here"},
+			want:     []string{"s-interactive", "s-interactive-sub"},
+			unwanted: []string{"s-code", "s-review"},
+		},
+		{
 			name:     "json applies the same filters",
 			args:     []string{"--json"},
 			want:     []string{"s-interactive", "s-interactive-sub"},
