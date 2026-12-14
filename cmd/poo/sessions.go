@@ -269,8 +269,13 @@ func (s pathScope) matches(path string) bool {
 // entry, or empty when dir is not inside a repository.
 func nearestGitRoot(dir string) string {
 	for current := canonicalDir(dir); ; {
-		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil {
+		_, err := os.Stat(filepath.Join(current, ".git"))
+		switch {
+		case err == nil:
 			return current
+		case !os.IsNotExist(err):
+			// A root the walk cannot read is not one it can name.
+			return ""
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
