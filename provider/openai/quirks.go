@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/internal/chat"
 	"github.com/sdougbrown/poo/provider/internal/transport"
 )
@@ -275,14 +276,14 @@ func (t *Transport) readerOptions(settings requestSettings) chat.ReaderOptions {
 		}
 	}
 	filters := repair.filters
-	mode := transport.ToolsMode(settings.info, t.cfg.ToolsMode)
-	if repair.textCalls && mode != "text" && mode != "auto" {
+	mode := core.ToolsMode(transport.ToolsMode(settings.info, t.cfg.ToolsMode))
+	if repair.textCalls && mode != core.ToolsText && mode != core.ToolsAuto {
 		// The model writes its tool calls as text, whatever its mode
 		// says.
-		mode = "text"
+		mode = core.ToolsText
 	}
-	if mode == "text" || mode == "auto" {
-		filters = append(filters, chat.NewParser(mode, settings.info.Tools.TextFormat))
+	if mode == core.ToolsText || mode == core.ToolsAuto {
+		filters = append(filters, chat.NewParser(string(mode), settings.info.Tools.TextFormat))
 	}
 	return chat.ReaderOptions{
 		Filters:       filters,
@@ -297,7 +298,7 @@ func (t *Transport) readerOptions(settings requestSettings) chat.ReaderOptions {
 // native call wins over one the model wrote as text.
 func (t *Transport) sendsTools(settings requestSettings) bool {
 	mode := transport.ToolsMode(settings.info, t.cfg.ToolsMode)
-	return mode == "native" || mode == "auto"
+	return mode == string(core.ToolsNative) || mode == string(core.ToolsAuto)
 }
 
 // shapeThrough applies each profile's request shaping to one shape, in the order

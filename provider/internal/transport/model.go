@@ -33,11 +33,22 @@ func ZeroModelInfo(info core.ModelInfo) bool {
 //
 // A model info that names a mode wins over the transport's configured
 // one, because the model is what can make the calls.
+//
+// Empty is not a mode of its own. A model that names none, and a transport
+// configured with none, is offered its tools: auto puts them in the request
+// and reads the answer for a call the model wrote as text, which is what an
+// endpoint that speaks the tool-call format and one that does not can both
+// do. Only an explicit `none` sends none. Reading empty as "send nothing"
+// left a model told about its tools with none on the wire, and it wrote the
+// call into its answer instead.
 func ToolsMode(info core.ModelInfo, configured string) string {
 	if mode := info.Tools.Mode; mode != "" {
 		return string(mode)
 	}
-	return configured
+	if configured != "" {
+		return configured
+	}
+	return string(core.ToolsAuto)
 }
 
 // AttachmentDataURL renders an attachment as the data URL an image part

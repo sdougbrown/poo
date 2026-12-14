@@ -40,8 +40,8 @@ type Provider struct {
 	APIKeyEnv string
 	// APIKey is the key itself, when poo can send it.
 	APIKey string
-	// ToolsMode is how the provider asks for tool calls. Empty means
-	// whatever the model needs.
+	// ToolsMode is how the provider asks for tool calls. Empty takes the
+	// catalog default, which offers a chat model its tools.
 	ToolsMode string
 	// SkipProbe says the provider's models are declared rather than
 	// discovered, so no probe is sent to its endpoint.
