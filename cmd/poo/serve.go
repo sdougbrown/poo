@@ -53,7 +53,9 @@ func (o *serveOptions) validate(name string, stderr io.Writer) bool {
 //
 // The server reads the client's requests from stdin and writes its
 // answers to stdout. It returns the process exit code: zero after a
-// clean teardown, and one after a transport failure.
+// clean teardown, and one after a transport failure or a failed
+// teardown, such as a store write, flush or lock release that fails
+// after the client hangs up.
 func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o serveOptions
 	o.bind(inv)
