@@ -101,7 +101,7 @@ func Run(opts Options) int {
 	// The title is cleared on the way out, the way the renderer clears one
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
-	if sess.info.SessionID != "" {
+	if sess.info.SessionID != "" && sess.info.Mode != "ephemeral" {
 		name, dir := sess.info.Name, opts.WorkingDir
 		if m.state.Session.ID != "" {
 			name = m.state.Session.Name
@@ -109,7 +109,7 @@ func Run(opts Options) int {
 				dir = m.state.Session.WorkingDir
 			}
 		}
-		fmt.Fprintln(out, sessionhint.Resume("poo tui", sess.info.SessionID, name, dir))
+		fmt.Fprintln(out, sessionhint.Resume("poo tui", sess.info.SessionID, name, dir, opts.ServerArgs))
 	}
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintf(out, "poo tui: %v\n", err)

@@ -9,6 +9,7 @@ func TestResumeRendersTheCommandForAPerson(t *testing.T) {
 		id   string
 		sess string
 		dir  string
+		args []string
 		want string
 	}{
 		{
@@ -32,10 +33,18 @@ func TestResumeRendersTheCommandForAPerson(t *testing.T) {
 			id:   "s3",
 			want: "session s3: resume with poo repl --resume s3",
 		},
+		{
+			name: "store selection flags carry into the resume command",
+			door: "poo repl",
+			id:   "s4",
+			dir:  "/repo",
+			args: []string{"serve", "--settings=/my config.yaml", "--session-dir", "/store/dir", "--model=other"},
+			want: "session s4: resume with poo repl --resume s4 --settings '/my config.yaml' --session-dir /store/dir --working-dir /repo",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Resume(tc.door, tc.id, tc.sess, tc.dir); got != tc.want {
+			if got := Resume(tc.door, tc.id, tc.sess, tc.dir, tc.args); got != tc.want {
 				t.Errorf("Resume() = %q, want %q", got, tc.want)
 			}
 		})

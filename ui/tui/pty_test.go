@@ -198,19 +198,29 @@ func TestTheJobsKeyAndTheLineBreakOnATerminal(t *testing.T) {
 // arrives on.
 func runOnTerminal(t *testing.T, server *fakeServer) (*terminal, chan int) {
 	t.Helper()
+	return runOnTerminalWith(t, server, nil)
+}
+
+// runOnTerminalWith is runOnTerminal with a hook to adjust the options.
+func runOnTerminalWith(t *testing.T, server *fakeServer, adjust func(*Options)) (*terminal, chan int) {
+	t.Helper()
 	stdin, stdout := server.pipeUp()
 	term := openTerminal(t)
 
 	codes := make(chan int, 1)
 	go func() {
-		codes <- Run(Options{
+		opts := Options{
 			WorkingDir: t.TempDir(),
 			In:         term.slave,
 			Out:        term.slave,
 			StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
 				return stdin, stdout, func() error { return nil }, nil
 			},
-		})
+		}
+		if adjust != nil {
+			adjust(&opts)
+		}
+		codes <- Run(opts)
 	}()
 
 	server.waitFor("the session", func() bool {
@@ -239,4 +249,27 @@ func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
 	term, codes := runOnTerminal(t, server)
 	shutdown(t, term, codes)
 	term.waitDrawn(t, "session s1 (fix tests): resume with poo tui --resume s1 --working-dir /notes/repo")
+}
+
+// TestTheExitHintCarriesTheStoreFlags covers a session opened with a
+// custom store: the resume command carries the flags that reach it.
+func TestTheExitHintCarriesTheStoreFlags(t *testing.T) {
+	server := &fakeServer{t: t, sessionID: "s1"}
+	term, codes := runOnTerminalWith(t, server, func(opts *Options) {
+		opts.ServerArgs = []string{"serve", "--settings=/custom/settings.yaml", "--session-dir=/custom/sessions"}
+	})
+	shutdown(t, term, codes)
+	term.waitDrawn(t, "session s1: resume with poo tui --resume s1 --settings /custom/settings.yaml --session-dir /custom/sessions")
+}
+
+// TestNoExitHintForAnEphemeralSession covers the mode with no record to
+// resume: the exit line would name a session no --resume can open.
+func TestNoExitHintForAnEphemeralSession(t *testing.T) {
+	server := &fakeServer{t: t, sessionID: "s1", sessionMode: "ephemeral"}
+	term, codes := runOnTerminal(t, server)
+	shutdown(t, term, codes)
+	term.waitDrawn(t, "\x1b]2;\x07")
+	if drawn := term.drawnText(); strings.Contains(drawn, "resume with poo tui") {
+		t.Errorf("the ephemeral session printed a resume hint:\n%s", drawn)
+	}
 }

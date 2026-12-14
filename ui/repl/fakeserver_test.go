@@ -97,6 +97,9 @@ type fakeServer struct {
 	askWhen chan struct{}
 	// sessionName is the name create and load report for the session.
 	sessionName string
+	// sessionMode is the persistence mode create and load report; empty
+	// uses logged.
+	sessionMode string
 	// warnings are the session warnings create reports.
 	warnings []string
 	// chat is the model the session talks to.
@@ -226,6 +229,9 @@ func (s *fakeServer) line(line []byte) {
 		if s.sessionName != "" {
 			response["name"] = s.sessionName
 		}
+		if s.sessionMode != "" {
+			response["mode"] = s.sessionMode
+		}
 		if len(s.warnings) > 0 {
 			response["warnings"] = s.warnings
 		}
@@ -255,6 +261,9 @@ func (s *fakeServer) line(line []byte) {
 		}
 		if s.sessionName != "" {
 			response["name"] = s.sessionName
+		}
+		if s.sessionMode != "" {
+			response["mode"] = s.sessionMode
 		}
 		if len(s.warnings) > 0 {
 			response["warnings"] = s.warnings

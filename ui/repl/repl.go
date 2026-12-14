@@ -107,9 +107,12 @@ func Run(opts Options) int {
 		ctx:  context.Background(),
 	}
 	code := m.run()
-	if m.sessionID != "" {
+	if m.sessionID != "" && m.sessionMode != "ephemeral" {
+		if m.r != nil && m.r.layout == nil && len(m.r.transcript.Bytes()) > 0 && m.r.transcript.Bytes()[len(m.r.transcript.Bytes())-1] != '\n' {
+			fmt.Fprintln(out)
+		}
 		name, dir := m.sessionIdentity()
-		fmt.Fprintln(out, sessionhint.Resume("poo repl", m.sessionID, name, dir))
+		fmt.Fprintln(out, sessionhint.Resume("poo repl", m.sessionID, name, dir, opts.ServerArgs))
 	}
 	return code
 }
@@ -129,6 +132,7 @@ type machine struct {
 	conn        *client.Conn
 	sessionID   string
 	sessionName string
+	sessionMode string
 	wait        func() error
 	serverStdin io.WriteCloser
 	// catalog holds the models models/list reported, by name: the
@@ -552,6 +556,7 @@ func (m *machine) start() error {
 	}
 	m.sessionID = session.SessionID
 	m.sessionName = session.Name
+	m.sessionMode = session.Mode
 	// The shared footer renders the live state: the model row, the
 	// reasoning and the context's fill are the snapshot's to answer,
 	// where the repl's own status fields stood. A server that does not

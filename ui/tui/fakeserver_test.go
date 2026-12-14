@@ -27,6 +27,9 @@ type fakeServer struct {
 	refuse string
 	// sessionID is the id create and load answer with.
 	sessionID string
+	// sessionMode is the persistence mode create and load answer with;
+	// empty reports logged.
+	sessionMode string
 	// chat is the model the session talks to.
 	chat string
 	// decider is the model the session's decider role answers to, empty
@@ -155,6 +158,14 @@ func (s *signal) changed() <-chan struct{} {
 	return s.ch
 }
 
+// mode returns the persistence mode create and load report.
+func (s *fakeServer) mode() string {
+	if s.sessionMode != "" {
+		return s.sessionMode
+	}
+	return "logged"
+}
+
 // pipeUp starts the server over a pipe pair and returns the ends the client
 // holds.
 func (s *fakeServer) pipeUp() (io.WriteCloser, io.ReadCloser) {
@@ -267,7 +278,7 @@ func (s *fakeServer) line(line string) {
 		s.mu.Unlock()
 		s.reply(request.ID, map[string]any{
 			"session_id": s.sessionID,
-			"mode":       "logged",
+			"mode":       s.mode(),
 			"tools":      []any{},
 			"models":     s.rolesAnswer(),
 			"skills":     s.skills,
@@ -282,7 +293,7 @@ func (s *fakeServer) line(line string) {
 		s.mu.Unlock()
 		s.reply(request.ID, map[string]any{
 			"session_id":         params.SessionID,
-			"mode":               "logged",
+			"mode":               s.mode(),
 			"tools":              []any{},
 			"models":             s.rolesAnswer(),
 			"opening":            s.opening,
