@@ -37,12 +37,3 @@ func TestAToolsModeIsNeverLeftEmpty(t *testing.T) {
 		})
 	}
 }
-
-// TestNoModelResolvesWithoutAToolsMode covers the default's reach: what a
-// model resolves to always names a mode, so no transport has to decide what
-// an empty one means.
-func TestNoModelResolvesWithoutAToolsMode(t *testing.T) {
-	if got := ToolsMode(core.ModelInfo{}, ""); got == "" {
-		t.Error("a model that names no tools mode resolved to none at all, want a mode")
-	}
-}

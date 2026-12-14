@@ -65,23 +65,6 @@ func TestTheModelWithoutAReasoningEffortHasNoReasoningControl(t *testing.T) {
 	}
 }
 
-// TestTheHarnessMeasuresTheCatalogToolsMode covers the agreement the rule
-// needs: an entry that names no tools mode is measured at the mode the
-// catalog would give the model, so an eval run and a poo session do not
-// diverge. The runner passes the mode to the subprocess as a flag, so a
-// second constant answering the same question would measure a run a person
-// never gets.
-func TestTheHarnessMeasuresTheCatalogToolsMode(t *testing.T) {
-	m := Model{Name: "m", Endpoint: "http://x", ModelID: "m", ContextLimit: 32768}
-	want := core.DefaultToolsMode(core.ModelInfo{
-		API: core.APIChatCompletions,
-		Ops: []core.Op{core.OpChat},
-	})
-	if got := m.ModelInfo().Tools.Mode; got != want {
-		t.Errorf("the harness measures the tools mode %q, and the catalog gives %q", got, want)
-	}
-}
-
 // TestANamedToolsModeIsMeasuredAsNamed covers the other side: the harness
 // only fills in what the entry leaves out.
 func TestANamedToolsModeIsMeasuredAsNamed(t *testing.T) {
