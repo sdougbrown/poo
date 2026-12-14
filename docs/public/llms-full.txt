@@ -4759,7 +4759,7 @@ poo sessions list
 poo sessions list --json
 ```
 
-Table columns: `ID`, `NAME`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. The name is the one the latest `session.named` record set, and it is empty for a session that was never named.
+Table columns: `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. `WORKDIR` is the directory the session works in. The name is the one the latest `session.named` record set, and it is empty for a session that was never named.
 
 ### Pruning and Retention
 
@@ -6481,7 +6481,7 @@ poo auth import pi --from ~/.pi/agent/auth.json --force
 
 ### `poo sessions list`
 
-List sessions in the session store with columns `ID`, `NAME`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
+List sessions in the session store with columns `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 

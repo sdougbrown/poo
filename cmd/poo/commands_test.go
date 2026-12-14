@@ -298,6 +298,9 @@ func TestTheSessionsListNamesTheSessions(t *testing.T) {
 	if !strings.Contains(out, "ID") {
 		t.Errorf("the listing is %q, want it to have the columns", out)
 	}
+	if !strings.Contains(out, "WORKDIR") || !strings.Contains(out, dir) {
+		t.Errorf("the listing is %q, want it to name the session's working directory %s", out, dir)
+	}
 }
 
 // captureStdout runs a function and returns what it wrote to stdout.
