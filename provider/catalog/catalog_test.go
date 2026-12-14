@@ -1094,3 +1094,39 @@ func TestAnExplicitToolsModeSurvivesTheDefault(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryProviderServingADeepSeekModelInheritsTheQuirk covers the family
+// rule's reach: the quirk is pinned to the model id, not to one endpoint's
+// record, so the official API, ollama-cloud and baseten all read the same
+// serializer's markup. Pinning it at the record layer left a model declared
+// in a models file, and baseten's DeepSeek id, with no filter at all.
+func TestEveryProviderServingADeepSeekModelInheritsTheQuirk(t *testing.T) {
+	settings := catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{
+			"deepseek":     {Endpoint: "https://api.deepseek.com/v1", APIKeyEnv: "DEEPSEEK_API_KEY", SkipProbe: true},
+			"ollama-cloud": {Endpoint: "https://ollama.com/v1", APIKeyEnv: "OLLAMA_API_KEY", SkipProbe: true},
+			"baseten":      {Endpoint: "https://inference.baseten.co/v1", APIKeyEnv: "BASETEN_API_KEY", SkipProbe: true},
+		},
+		Models: map[string]catalog.ModelSettings{
+			"deepseek-flash":                    {Endpoint: "deepseek", ModelID: "deepseek-flash"},
+			"ollama-cloud/deepseek-v4.1-flash":  {Endpoint: "ollama-cloud", ModelID: "deepseek-v4.1-flash"},
+			"baseten/deepseek-ai/DeepSeek-V4.1": {Endpoint: "baseten", ModelID: "deepseek-ai/DeepSeek-V4.1-Flash-1017"},
+			"someone/declared-by-hand":          {Endpoint: "ollama-cloud", ModelID: "deepseek-v4-pro"},
+		},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	for _, name := range []string{
+		"deepseek-flash",
+		"ollama-cloud/deepseek-v4.1-flash",
+		"baseten/deepseek-ai/DeepSeek-V4.1",
+		"someone/declared-by-hand",
+	} {
+		info, err := c.Resolve(name)
+		if err != nil {
+			t.Fatalf("the model %q: %v", name, err)
+		}
+		if !slices.Contains(info.Quirks, "leaked_tool_markup") {
+			t.Errorf("%q has the quirks %v, want leaked_tool_markup: the family rule matches the model id", name, info.Quirks)
+		}
+	}
+}
