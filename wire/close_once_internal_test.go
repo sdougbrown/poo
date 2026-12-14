@@ -1,6 +1,8 @@
 package wire
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -54,6 +56,40 @@ func (r *heldRelease) count() int {
 
 // letGo ends every hold on the release.
 func (r *heldRelease) letGo() { r.letGoOnce.Do(func() { close(r.goAhead) }) }
+
+func TestHubCloseReturnsCoreAndReleaseErrors(t *testing.T) {
+	closeFailure := errors.New("core close failed")
+	releaseFailure := errors.New("store release failed")
+	hub := NewHub()
+	srv := newServer(Options{Hub: hub})
+	sess, err := core.New(core.Options{
+		Transport:  &holdingTransport{},
+		SessionID:  "s1",
+		Model:      core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		WorkingDir: t.TempDir(),
+	}, core.WithSessionAttach(func(context.Context, *core.Attach) (func() error, error) {
+		return func() error { return closeFailure }, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := 0
+	entry := srv.newEntry(sess, &Info{Release: func() error {
+		released++
+		return releaseFailure
+	}})
+	if !srv.register(entry) {
+		t.Fatal("could not register session")
+	}
+	for range 2 {
+		if err := hub.Close(); !errors.Is(err, closeFailure) || !errors.Is(err, releaseFailure) {
+			t.Fatalf("Hub.Close returned %v, want both the core and release errors", err)
+		}
+	}
+	if released != 1 {
+		t.Errorf("released the store %d times, want once", released)
+	}
+}
 
 // TestTheCloseRunsOnceForASession covers a caller of a session's close
 // that arrives while the session's first close is still running.

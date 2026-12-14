@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"errors"
 	"sync"
 
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -32,6 +33,9 @@ type Hub struct {
 	nextOpening int64
 	// closed reports that the hub has closed: it serves no more.
 	closed bool
+	// closeOnce runs the close and publishes closeErr to every caller.
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // NewHub returns a hub for a binary that serves several connections.
@@ -153,25 +157,25 @@ func (h *Hub) detachSession(s *server, entry *session) {
 // Close closes every session the hub still serves.
 //
 // A binary calls it at the process's end: the sessions the hub holds
-// outlive the connections that opened them, so the process is what ends
-// them. It is safe to call more than once; a hub that has closed serves
-// no more sessions, and every Serve using it answers every session
-// method with session_not_found.
-func (h *Hub) Close() {
-	h.mu.Lock()
-	if h.closed {
+// outlive the connections that opened them. Close returns the joined
+// errors from closing sessions and releasing their stores. It is safe
+// to call more than once; every caller receives the same result.
+func (h *Hub) Close() error {
+	h.closeOnce.Do(func() {
+		h.mu.Lock()
+		h.closed = true
+		entries := make([]*session, 0, len(h.sessions))
+		for _, entry := range h.sessions {
+			entries = append(entries, entry)
+		}
 		h.mu.Unlock()
-		return
-	}
-	h.closed = true
-	entries := make([]*session, 0, len(h.sessions))
-	for _, entry := range h.sessions {
-		entries = append(entries, entry)
-	}
-	h.mu.Unlock()
-	for _, entry := range entries {
-		_ = entry.hubClose(h.sourceOfClose())
-	}
+		var errs []error
+		for _, entry := range entries {
+			errs = append(errs, entry.hubClose(h.sourceOfClose()))
+		}
+		h.closeErr = errors.Join(errs...)
+	})
+	return h.closeErr
 }
 
 // isClosed reports that the hub has closed: it serves no more sessions.

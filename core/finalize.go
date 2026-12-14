@@ -48,6 +48,9 @@ func (s *Session) finalizeCandidates(run *runState, resumable bool, cands []cand
 		return Result{}, false
 	}
 	run.finalizing = true
+	if run.finalizeDone == nil {
+		run.finalizeDone = make(chan struct{})
+	}
 	run.candidates = append(run.candidates, cands...)
 	// A run that is ending waits on nothing: the ask it published is over
 	// with the run, whenever the ask itself is answered.
@@ -170,11 +173,16 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 		SettledAt: nowRFC3339(),
 	}
 	storeErr := s.write(context.Background(), settle)
-	flushCtx, flushCancel := context.WithTimeout(context.Background(), s.recordBudget())
-	if err := s.flushBounded(flushCtx); err != nil && storeErr == nil {
-		storeErr = err
+	if gate, ok := s.beginWrite("run.settled flush"); ok {
+		flushCtx, flushCancel := context.WithTimeout(context.Background(), s.recordBudget())
+		if err := s.flushBounded(flushCtx); err != nil && storeErr == nil {
+			storeErr = fmt.Errorf("poo: flushing run %s: %w", run.id, err)
+		}
+		flushCancel()
+		s.endWrite(gate)
+	} else if storeErr == nil {
+		storeErr = errWriteFenced
 	}
-	flushCancel()
 	if storeErr != nil {
 		// The store refused the settle record or the flush after it, so
 		// the run's outcome may not exist. The session is broken, and
@@ -204,7 +212,7 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// a caller that waits for the run and closes the session holds the
 	// records by then. Their events go out with the settled event, in
 	// step 8.
-	s.recordDropped(run, undelivered, reason)
+	commitErr := errors.Join(storeErr, s.recordDropped(run, undelivered, reason))
 
 	// Step 8: commit the run's end, then publish it, in one critical
 	// section. The lock is what orders the events: the run's run.settled
@@ -230,6 +238,8 @@ func (s *Session) finalizeRun(run *runState, resumable bool) (Result, bool) {
 	// The dropped inputs are reported in the same critical section, so
 	// they follow this run's settle and precede the next run's start.
 	s.emitDropped(run, undelivered, reason)
+	run.finalizeErr = commitErr
+	close(run.finalizeDone)
 	s.mu.Unlock()
 	// The seam the published end is tested at: the run's end is committed,
 	// its events have their sequence numbers, and the waiters are still
@@ -418,9 +428,10 @@ func (s *Session) collectUndelivered(run *runState) []UndeliveredInput {
 // that waits for the run finds them in the store. A failed write is not
 // the run's outcome: the events are still emitted, so the client learns
 // that its message was never delivered.
-func (s *Session) recordDropped(run *runState, inputs []UndeliveredInput, reason Reason) {
+func (s *Session) recordDropped(run *runState, inputs []UndeliveredInput, reason Reason) error {
+	var errs []error
 	for _, input := range inputs {
-		_ = s.write(run.ctx, &InputDroppedRecord{
+		if err := s.write(run.ctx, &InputDroppedRecord{
 			RecordMeta: NewRecordMeta("input.dropped"),
 			SessionID:  s.opts.SessionID,
 			RunID:      run.id,
@@ -428,8 +439,11 @@ func (s *Session) recordDropped(run *runState, inputs []UndeliveredInput, reason
 			Mode:       InputMode(input.Mode),
 			Reason:     reason,
 			DroppedAt:  nowRFC3339(),
-		})
+		}); err != nil {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
 // emitDropped publishes the events of the inputs that never reached the
@@ -1273,15 +1287,30 @@ func (s *Session) flushBounded(ctx context.Context) error {
 
 // Close ends the session.
 //
-// An active run is cancelled, the feeds and the jobs are stopped, the
-// writes that are still in flight are waited for, the observers are
-// stopped and drained, and the session's records are flushed.
+// Close cancels an active run and waits for its commit before fencing writes.
+// The wait for another finalizer uses the record-write budget. Close returns
+// commit and teardown errors. Later calls retain only the commit error.
 func (s *Session) Close() error {
+	return s.CloseWithSettleWait(0)
+}
+
+// CloseWithSettleWait closes the session like Close, with a caller-supplied
+// bound for waiting on another finalizer. If the bound expires before the
+// run commits, teardown continues and the error wraps ErrCloseStalled.
+// A nonpositive bound uses the record-write budget.
+func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
+	var teardownErr error
+	s.closeOnce.Do(func() {
+		if settleWait <= 0 {
+			settleWait = s.recordBudget()
+		}
+		s.closeRunErr, teardownErr = s.close(settleWait)
+	})
+	return errors.Join(s.closeRunErr, teardownErr)
+}
+
+func (s *Session) close(settleWait time.Duration) (commitErr, teardownErr error) {
 	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return nil
-	}
 	s.closed = true
 	run := s.run
 	s.publishRunLocked()
@@ -1301,6 +1330,7 @@ func (s *Session) Close() error {
 			Source: "cancel:close",
 			Text:   "the session was closed",
 		}))
+		commitErr = awaitRunCommit(run, settleWait)
 	}
 	// The feeds stop before the jobs are held: an input a feed accepts on
 	// the way down is on the queue when the close holds it, so a later
@@ -1351,5 +1381,23 @@ func (s *Session) Close() error {
 	if s.logs != nil {
 		s.logs.stop()
 	}
-	return errors.Join(errs...)
+	return commitErr, errors.Join(errs...)
+}
+
+// awaitRunCommit waits without holding the session lock. The caller has
+// submitted a cancel candidate, so the finalizer cannot reopen the run.
+func awaitRunCommit(run *runState, bound time.Duration) error {
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case <-run.finalizeDone:
+		return run.finalizeErr
+	case <-timer.C:
+		select {
+		case <-run.finalizeDone:
+			return run.finalizeErr
+		default:
+			return fmt.Errorf("poo: closing the session: run %s has not committed: %w", run.id, ErrCloseStalled)
+		}
+	}
 }

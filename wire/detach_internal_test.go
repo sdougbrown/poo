@@ -20,7 +20,7 @@ func openingForTest(t *testing.T, srv *server) *session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(srv.hub.Close)
+	t.Cleanup(func() { _ = srv.hub.Close() })
 	return srv.newEntry(sess, &Info{})
 }
 

@@ -138,6 +138,9 @@ type Session struct {
 	leaseStop chan struct{}
 	// closed reports that the session is closing or closed.
 	closed bool
+	// closeOnce runs teardown once and publishes the active run's commit error.
+	closeOnce   sync.Once
+	closeRunErr error
 	// configureMu serializes competing Configure and SetModel calls across
 	// their lock holds and models_changed record writes. It is a one-slot
 	// channel rather than a sync.Mutex because a goroutine blocked on a
@@ -532,11 +535,10 @@ type runState struct {
 
 	// result is the committed outcome.
 	result Result
-	// finalizeDone is closed when the finalization ends.
+	// finalizeDone is closed after the commit attempt and publication.
+	// Its close publishes finalizeErr to the session's close.
 	finalizeDone chan struct{}
-	// finalizing is signalled when the finalization starts, so a
-	// second call only adds a candidate.
-	finalizeStarted chan struct{}
+	finalizeErr  error
 	// wake is signalled when the run leaves the waiting state.
 	wake chan struct{}
 }
@@ -1416,11 +1418,9 @@ func (s *Session) resumeStart(ctx context.Context, plan *ContinuationPlan, runID
 			repeats:      newRepeatCounter(),
 			turn:         plan.Turn,
 		},
-		cancel:          cancel,
-		startedAt:       s.now(),
-		finalizeDone:    make(chan struct{}),
-		finalizeStarted: make(chan struct{}),
-		wake:            make(chan struct{}, 1),
+		cancel:    cancel,
+		startedAt: s.now(),
+		wake:      make(chan struct{}, 1),
 	}
 	run.callOwner.run = run
 

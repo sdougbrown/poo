@@ -132,12 +132,10 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 			workDone:     make(chan struct{}, 1),
 			repeats:      newRepeatCounter(),
 		},
-		cancel:          cancel,
-		startedAt:       s.now(),
-		trigger:         trigger,
-		finalizeDone:    make(chan struct{}),
-		finalizeStarted: make(chan struct{}),
-		wake:            make(chan struct{}, 1),
+		cancel:    cancel,
+		startedAt: s.now(),
+		trigger:   trigger,
+		wake:      make(chan struct{}, 1),
 	}
 	run.callOwner.run = run
 	s.run = run

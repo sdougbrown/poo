@@ -34,7 +34,7 @@ func testInputAttachmentPages(t *testing.T, hub *Hub, kind core.EventName) {
 		t.Fatal("could not register the session")
 	}
 	if hub != nil {
-		t.Cleanup(hub.Close)
+		t.Cleanup(func() { _ = hub.Close() })
 	} else {
 		t.Cleanup(func() { _ = owner.closeSession(entry, sourceCancelClose) })
 	}

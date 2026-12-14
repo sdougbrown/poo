@@ -1,8 +1,8 @@
 package wire
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -358,35 +358,6 @@ func (s *session) isClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closing || s.closed
-}
-
-// awaitSettled waits for a run that settles within the close's wait.
-//
-// The wait is all the close needs: the outcome a waiter reads comes from
-// the entry's log when the observer delivered the settle event, and from
-// the run's own result when the session closes without it. The result is
-// committed in the same critical section that publishes the
-// run.settled event, so the wait ends with the commit either way. WaitRun
-// itself waits out a record budget past its context's end, so the call
-// runs off this goroutine and the close returns when its own wait ends.
-// The channel is buffered, so a call that outlives the close reports into
-// it and ends; it spends the record budget at most.
-func (s *session) awaitSettled(runID string, timeout time.Duration) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	waited := make(chan struct{}, 1)
-	go func() {
-		if _, err := s.sess.WaitRun(ctx, runID); err != nil {
-			return
-		}
-		waited <- struct{}{}
-	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-waited:
-	case <-timer.C:
-	}
 }
 
 // settledOutcome converts a committed run result into the outcome the
@@ -811,25 +782,13 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	// session_closed and no job starts or wakes. The opening's
 	// invalidation pump stops here, and its queued hint goes with it.
 	servers := entry.markClosing(owner)
-	// The run the session was in: the waiters for it get its outcome.
-	runID := entry.sess.ActiveRunID()
 	// Step 2: the run is finalized and waited for. A transport that
 	// broke says so in the settle record, so a reader of the log can
 	// tell a close from a failure.
 	if source == sourceTransportFailed {
 		entry.sess.Cancel(source)
 	}
-	closeErr := entry.sess.Close()
-	// The waiters are released with the run's outcome, not with a
-	// refusal. A run the close finalized itself published its run.settled
-	// event before the bus stopped, and a run another goroutine is
-	// finalizing publishes its event after the bus stops, where it no
-	// longer reaches the log. The wait below holds the close until the
-	// run's result is committed, and a waiter whose run left no settle
-	// record in the log reads that result instead.
-	if runID != "" {
-		entry.awaitSettled(runID, settleWait)
-	}
+	closeErr := entry.sess.CloseWithSettleWait(settleWait)
 	// The extension hears the close while the session's methods are
 	// refused but its log still takes events, so an event it sends here
 	// is queued before the close returns, though the close does not wait
@@ -858,7 +817,7 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	entry.markClosed()
 	// Step 7: the lock is released, and the session is gone.
 	if entry.info != nil && entry.info.Release != nil {
-		_ = entry.info.Release()
+		closeErr = errors.Join(closeErr, entry.info.Release())
 	}
 	for _, s := range servers {
 		s.removeSession(entry)

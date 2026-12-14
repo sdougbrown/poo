@@ -523,7 +523,7 @@ func TestWebSocketReattachesAfterDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := wire.NewHub()
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { _ = hub.Close() })
 	srv, done := endpoint(t, websocket.Options{Wire: wire.Options{Factory: factory, Hub: hub}}, false)
 	open := func() *ws.Conn {
 		t.Helper()

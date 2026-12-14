@@ -47,8 +47,8 @@ const (
 	// The close waits for the run's commit. Two of the core's record
 	// budgets cover the seal, where the finalizing goroutine can spend one
 	// on its in-flight work and one on a delivery that work still has to
-	// write. A run whose settle write and flush also stall commits later
-	// than that, and a waiter on it then gets session_closed.
+	// write. If the wait expires before the run commits, the close still
+	// tears down the session but reports a store error.
 	DefaultSettleWait = 10 * time.Second
 	// DefaultEventPageBytes is the byte budget for one page of events.
 	// It shares the core's page budget, so the knob has one definition.

@@ -55,7 +55,11 @@ every `Options.Hub`:
 
 ```go
 hub := wire.NewHub()
-defer hub.Close()
+defer func() {
+	if err := hub.Close(); err != nil {
+		log.Printf("closing sessions: %v", err)
+	}
+}()
 for _, conn := range conns {
 	go func(c net.Conn) {
 		_ = wire.Serve(wire.Options{
@@ -73,9 +77,11 @@ The sessions the connections open live in the hub: a dropped connection
 ends only its attachment, and the client reattaches with
 `session/attach` naming the last sequence number it holds. The
 handshakes announce `capabilities.attach`, so a client knows the surface
-is there. At the process's end, `Hub.Close` closes every session the hub
-still serves — the connections that opened them are long gone by then,
-so the process is what ends them.
+is there. At shutdown, `Hub.Close()` closes every session the hub still
+serves. It returns the joined errors from closing sessions and releasing
+their stores. Check that result before treating shutdown as clean or
+checkpointing a store. If the close's settle wait expires before a run
+commits, the close still releases resources but returns an error.
 
 The hub performs no per-session authorization: every connection served
 with the same `Hub` may attach to, replay, and answer the asks of every

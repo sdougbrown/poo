@@ -27,7 +27,7 @@ func TestSubmissionRetryAfterReconnect(t *testing.T) {
 	accepted := make(chan wire.SubmissionAcceptance, 2)
 	factory.onSubmissionAccepted = func(a wire.SubmissionAcceptance) { accepted <- a }
 	hub := wire.NewHub()
-	t.Cleanup(hub.Close)
+	t.Cleanup(func() { _ = hub.Close() })
 	h := newHarnessOnHub(t, factory, wire.Bounds{}, hub)
 	h.initialize()
 	id := createSession(t, h)
