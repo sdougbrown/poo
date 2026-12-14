@@ -15,17 +15,5 @@ func pooOptions(settings *config.Settings, overrides config.Overrides, workingDi
 // runtimeOptions adapts the standard composition for commands that build a
 // runtime without serving the wire protocol.
 func runtimeOptions(opts server.Options) config.BuildOptions {
-	return config.BuildOptions{
-		Settings:       opts.Settings,
-		Overrides:      opts.Overrides,
-		WorkingDir:     opts.WorkingDir,
-		DefaultProfile: opts.DefaultProfile,
-		UserPromptFile: opts.UserPromptFile,
-		Tools:          opts.Tools,
-		LSPLauncher:    opts.LSPLauncher,
-		MCPLauncher:    opts.MCPLauncher,
-		Executors:      opts.Executors,
-		Profiles:       opts.Profiles,
-		Build:          opts.Build,
-	}
+	return opts.BuildOptions()
 }

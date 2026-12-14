@@ -33,11 +33,11 @@ func TestAPromptThatFailsWithTheAddedToolTakesTheConfigExit(t *testing.T) {
 	}
 
 	composition := pooOptions(settings, config.Overrides{}, dir)
-	opts := runtimeOptions(composition)
-	opts.Askers = []string{"decide"}
-	opts.PromptFS = fstest.MapFS{
+	composition.PromptFS = fstest.MapFS{
 		"base.md": {Data: []byte(`{{range .Tools}}{{if eq . "finish"}}{{index $.Tools 99}}{{end}}{{end}}the base` + "\n")},
 	}
+	opts := runtimeOptions(composition)
+	opts.Askers = []string{"decide"}
 	runtime, err := config.Build(opts)
 	if err != nil {
 		t.Fatalf("the build refused a prompt that renders on the build's tools: %v", err)
