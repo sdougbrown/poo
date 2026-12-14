@@ -82,12 +82,12 @@ type Options struct {
 	PromptFS fs.FS
 }
 
-// New builds the server: the runtime the handshake reports, and the
-// options every session's runtime is built from.
-func New(opts Options) (*Server, error) {
-	build := config.BuildOptions{
+// BuildOptions returns the options shared by runtime builds, with or without
+// a wire connection.
+func (opts Options) BuildOptions() config.BuildOptions {
+	return config.BuildOptions{
 		Settings:       opts.Settings,
-		Overrides:      config.EnvOverrides(opts.Overrides),
+		Overrides:      opts.Overrides,
 		WorkingDir:     opts.WorkingDir,
 		DefaultProfile: opts.DefaultProfile,
 		UserPromptFile: opts.UserPromptFile,
@@ -96,14 +96,21 @@ func New(opts Options) (*Server, error) {
 		MCPLauncher:    opts.MCPLauncher,
 		Profiles:       opts.Profiles,
 		Executors:      opts.Executors,
-		// The server has a wire, so the chain asks the client. The
-		// decide asker is there only when the settings name a decider
-		// model.
-		Askers:   []string{"wire"},
-		Wire:     unattachedClient{},
-		Build:    opts.Build,
-		PromptFS: opts.PromptFS,
+		Build:          opts.Build,
+		PromptFS:       opts.PromptFS,
 	}
+}
+
+// New builds the server: the runtime the handshake reports, and the
+// options every session's runtime is built from.
+func New(opts Options) (*Server, error) {
+	build := opts.BuildOptions()
+	build.Overrides = config.EnvOverrides(build.Overrides)
+	// The server has a wire, so the chain asks the client. The
+	// decide asker is there only when the settings name a decider
+	// model.
+	build.Askers = []string{"wire"}
+	build.Wire = unattachedClient{}
 	runtime, err := config.Build(build)
 	if err != nil {
 		return nil, err

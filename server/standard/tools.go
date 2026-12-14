@@ -1,4 +1,4 @@
-package main
+package standard
 
 import (
 	"context"
@@ -280,8 +280,7 @@ func linkedLSPLauncher() config.LSPLauncher {
 	}
 }
 
-func linkedMCPLauncher() config.MCPLauncher {
-	version := buildVersion().String()
+func linkedMCPLauncher(version string) config.MCPLauncher {
 	hostEnv := exec.Lookup(os.Environ())
 	return func(ctx context.Context, launch config.MCPLaunchSelection) (config.MCPRunning, error) {
 		group, err := mcp.Launch(ctx, mcp.LaunchOptions{

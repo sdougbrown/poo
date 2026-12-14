@@ -8,7 +8,6 @@ import (
 	"testing/fstest"
 
 	"github.com/sdougbrown/poo/config"
-	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/pootest"
 )
 
@@ -33,19 +32,13 @@ func TestAPromptThatFailsWithTheAddedToolTakesTheConfigExit(t *testing.T) {
 		t.Fatalf("decoding the settings: %v", err)
 	}
 
-	runtime, err := config.Build(config.BuildOptions{
-		Settings:       settings,
-		WorkingDir:     dir,
-		DefaultProfile: defaultProfile,
-		Tools:          linkedTools(),
-		Profiles:       linkedProfiles(),
-		Executors:      executorRegistry(),
-		Askers:         []string{"decide"},
-		PromptFS: fstest.MapFS{
-			"base.md": {Data: []byte(`{{range .Tools}}{{if eq . "finish"}}{{index $.Tools 99}}{{end}}{{end}}the base` + "\n")},
-		},
-		Build: core.BuildInfo{Name: "poo", Version: buildVersion().String()},
-	})
+	composition := pooOptions(settings, config.Overrides{}, dir)
+	composition.PromptFS = fstest.MapFS{
+		"base.md": {Data: []byte(`{{range .Tools}}{{if eq . "finish"}}{{index $.Tools 99}}{{end}}{{end}}the base` + "\n")},
+	}
+	opts := composition.BuildOptions()
+	opts.Askers = []string{"decide"}
+	runtime, err := config.Build(opts)
 	if err != nil {
 		t.Fatalf("the build refused a prompt that renders on the build's tools: %v", err)
 	}
@@ -53,7 +46,7 @@ func TestAPromptThatFailsWithTheAddedToolTakesTheConfigExit(t *testing.T) {
 	runtime.Options.Transport = transport
 
 	// The command's own changes, in the order the run makes them.
-	if err := addFinishTool(runtime); err != nil {
+	if err := composition.SessionTools(runtime); err != nil {
 		t.Fatalf("adding the finish tool: %v", err)
 	}
 	runtime.Options.Prompt = append(runtime.Options.Prompt, promptMutation(runtime, runtime.Options.Model))

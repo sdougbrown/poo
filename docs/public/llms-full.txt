@@ -5025,6 +5025,25 @@ Poo is a library first. A consumer composes only the packages it wants into its 
 
 `cmd/poo` is one such composition. `wire/conformance/testdata/readonly` is the smallest: it serves the `search` profile, `read`, `grep`, `history`, and the OpenAI transport, with no shell and no tool capable of mutating state.
 
+## Use the standard composition
+
+Import `github.com/sdougbrown/poo/server/standard` to use the same composition as `poo serve`.
+Pass loaded settings, overrides, the working directory, and your build identity to `standard.Options`.
+
+```go
+build := core.BuildInfo{Name: "my-poo", Version: version}
+srv, err := server.New(standard.Options(settings, overrides, dir, build))
+```
+
+The options include the built-in profiles, tools, and executors.
+They also include the launchers for language servers and [MCP servers](/capabilities/mcp-servers), and the default path for user instructions.
+The server adds `finish` when the settings provide a result schema.
+Your binary still chooses the transport, authentication, and wire extensions.
+
+If your settings select the SQLite store, add a blank import of `github.com/sdougbrown/poo/server/standard/sqlite`.
+That import registers the backend without opening a database or changing the configured store.
+A binary that links neither package can still use `server.New` with its own composition.
+
 ## Wiring `server.New` and `wire.Serve`
 
 `server.New` takes loaded settings, linked tools, executors, and profiles, and returns a `*server.Server` that implements `wire.Factory`. Pass it to `wire.Serve` to expose the JSON-RPC 2.0 protocol over stdio:

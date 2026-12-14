@@ -6,17 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/decide"
-	"github.com/sdougbrown/poo/ext/mcp"
 	"github.com/sdougbrown/poo/ext/mcp/manifest"
 	"github.com/sdougbrown/poo/pootest"
-	pooexec "github.com/sdougbrown/poo/safety/exec"
 	"github.com/sdougbrown/poo/tool/callmcp"
 	"github.com/sdougbrown/poo/tool/cliregistry"
 )
@@ -25,7 +22,7 @@ import (
 // offering: a profile that selects a server needs the tool that calls its
 // tools, and this command links it under the name the settings require.
 func TestTheBinaryLinksTheMCPCallTheServersNeed(t *testing.T) {
-	tools := linkedTools()
+	tools := pooOptions(nil, config.Overrides{}, "").Tools
 	factory, ok := tools[config.ToolCallMCP]
 	if !ok {
 		t.Fatalf("the command links %d tools, and not %q", len(tools), config.ToolCallMCP)
@@ -104,15 +101,7 @@ func TestTheBinaryFindsAndCallsAnMCPTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
-	runtime, err := config.Build(config.BuildOptions{
-		Settings:       settings,
-		WorkingDir:     dir,
-		DefaultProfile: defaultProfile,
-		Tools:          linkedTools(),
-		Profiles:       linkedProfiles(),
-		Executors:      executorRegistry(),
-		MCPLauncher:    linkedMCPLauncher(),
-	})
+	runtime, err := config.Build(pooOptions(settings, config.Overrides{}, dir).BuildOptions())
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}
@@ -181,33 +170,34 @@ func TestTheBinaryFindsAndCallsAnMCPTool(t *testing.T) {
 // holds, and the call reaches the server the handle keeps, which answers with
 // the fixture's own echo output.
 func TestTheHandleOffersOnlyWhatTheCallDispatches(t *testing.T) {
-	group, err := mcp.Launch(context.Background(), mcp.LaunchOptions{
-		SessionID: "s1",
-		Dir:       t.TempDir(),
-		HostEnv:   pooexec.Lookup(os.Environ()),
+	dir := t.TempDir()
+	opts := pooOptions(nil, config.Overrides{}, dir)
+	handle, err := opts.MCPLauncher(t.Context(), config.MCPLaunchSelection{
+		SessionID:  "s1",
+		WorkingDir: dir,
 		Servers: []manifest.Server{{Name: "fixture",
-			Command: manifest.Template(mustTemplate(t, fixtureMCPServer(t)))}},
-		ClientVersion: "test",
+			Command: mustTemplate(t, fixtureMCPServer(t))}},
 	})
 	if err != nil {
 		t.Fatalf("launching the fixture server: %v", err)
 	}
-	defer group.Close()
-	handle := &mcpSession{group: group, names: []string{"fixture"}}
+	defer handle.Close()
 
 	off := handle.Offered()
 	if len(off) == 0 {
 		t.Fatal("the handle lists no entry, and the case is about the entries it lists")
 	}
 	for _, entry := range off {
-		if server, _, ok := strings.Cut(entry.Name, "/"); !ok || !slices.Contains(handle.names, server) {
-			t.Errorf("the handle lists %q, a server it does not hold: %v", entry.Name, handle.names)
+		if server, _, ok := strings.Cut(entry.Name, "/"); !ok || server != "fixture" {
+			t.Errorf("the handle lists %q outside the selected server fixture", entry.Name)
 		}
 	}
 	// The echo entry is the one the test can drive without a side effect the
 	// server's other tools would leave: the call reaches the process the
 	// handle keeps, and the answer is the fixture's own.
-	tool := callmcp.New(mcpServers([]config.MCPRunning{handle}), off)
+	tool := opts.Tools[config.ToolCallMCP](config.ToolOptions{
+		MCP: []config.MCPRunning{handle}, Offered: handle.Offered,
+	})
 	prepared, err := tool.Prepare(json.RawMessage(`{"name":"fixture/echo","args":{"text":"hello"}}`), core.PrepareEnv{})
 	if err != nil {
 		t.Fatalf("preparing the echo call: %v", err)

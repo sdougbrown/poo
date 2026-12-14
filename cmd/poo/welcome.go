@@ -152,13 +152,14 @@ func welcomeModel(settings *config.Settings, stderr io.Writer, in *bufio.Scanner
 // starts under. The default is the one sessions run under when nothing
 // names a profile.
 func welcomeProfile(stderr io.Writer, in *bufio.Scanner) (string, bool) {
-	names := profile.Names(linkedProfiles())
-	def := slices.Index(names, defaultProfile) + 1
+	opts := pooOptions(nil, config.Overrides{}, "")
+	names := profile.Names(opts.Profiles)
+	def := slices.Index(names, opts.DefaultProfile) + 1
 	fmt.Fprintln(stderr, "The profiles a session runs under:")
 	for i, name := range names {
 		fmt.Fprintf(stderr, "  %d. %s\n", i+1, name)
 	}
-	fmt.Fprintf(stderr, "Starting profile? [1-%d, empty for %s] ", len(names), defaultProfile)
+	fmt.Fprintf(stderr, "Starting profile? [1-%d, empty for %s] ", len(names), opts.DefaultProfile)
 	choice := askChoice(in, stderr, len(names), def)
 	if choice == 0 {
 		fmt.Fprintln(stderr, "poo: no profile was chosen. Run `poo` again to set up, or name the profile in a settings file.")
