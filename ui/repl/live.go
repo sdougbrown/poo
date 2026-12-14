@@ -87,6 +87,15 @@ func newLive(ctx context.Context, conn *client.Conn, session string, dir string,
 	return l, nil
 }
 
+// session returns the session identity the live state carries: its
+// name, its working directory and its id. The zero id says the state has
+// not carried a session yet.
+func (l *live) session() (name, dir, id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.state.Session.Name, l.state.Session.WorkingDir, l.state.Session.ID
+}
+
 // isMethodNotFound says a refusal is the wire's unknown-method answer.
 func isMethodNotFound(err error) bool {
 	var refusal *protocol.Error

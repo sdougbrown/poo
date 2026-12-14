@@ -132,7 +132,7 @@ poo repl --resume <session-id>
 poo --resume <session-id>
 ```
 
-Find session IDs with `poo sessions list`.
+Find session IDs with `poo sessions list`. On exit, the REPL prints the session's name and the `poo repl --resume` command.
 
 When a session is reopened:
 

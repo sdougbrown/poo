@@ -455,3 +455,29 @@ func echoLine(transcript, text string) (string, bool) {
 	}
 	return found, true
 }
+
+// TestTheExitHintNamesTheSessionAndResumeCommand covers the line printed
+// on exit: the session's name and the command that opens it again.
+func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
+	server := &fakeServer{t: t, sessionName: "fix tests"}
+	stdin, stdout := pipeUp(t, server)
+	dir := t.TempDir()
+	var out bytes.Buffer
+	code := Run(Options{
+		WorkingDir: dir,
+		ResumeID:   "s9",
+		In:         strings.NewReader("/quit\n"),
+		Out:        &out,
+		StartServer: func(args []string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("the repl exited %d, want 0", code)
+	}
+	drawn := ansi.Strip(out.String())
+	want := "session s9 (fix tests): resume with poo repl --resume s9 --working-dir " + dir
+	if !strings.Contains(drawn, want) {
+		t.Errorf("the exit output does not hold %q:\n%s", want, drawn)
+	}
+}

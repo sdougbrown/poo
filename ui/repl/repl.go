@@ -34,6 +34,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/sessionhint"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -105,7 +106,12 @@ func Run(opts Options) int {
 		r:    r,
 		ctx:  context.Background(),
 	}
-	return m.run()
+	code := m.run()
+	if m.sessionID != "" {
+		name, dir := m.sessionIdentity()
+		fmt.Fprintln(out, sessionhint.Resume("poo repl", m.sessionID, name, dir))
+	}
+	return code
 }
 
 // machine is one repl session: the connection, the session on it, the
@@ -122,6 +128,7 @@ type machine struct {
 
 	conn        *client.Conn
 	sessionID   string
+	sessionName string
 	wait        func() error
 	serverStdin io.WriteCloser
 	// catalog holds the models models/list reported, by name: the
@@ -544,6 +551,7 @@ func (m *machine) start() error {
 		return err
 	}
 	m.sessionID = session.SessionID
+	m.sessionName = session.Name
 	// The shared footer renders the live state: the model row, the
 	// reasoning and the context's fill are the snapshot's to answer,
 	// where the repl's own status fields stood. A server that does not
@@ -1480,6 +1488,24 @@ func (m *machine) answer(text string, input input) {
 		m.r.failure(err.Error())
 	}
 	input.prompt(m.prompt())
+}
+
+// sessionIdentity names the session and the directory it works in: the
+// live state's answer while it carries the session, and the opened
+// session's header otherwise.
+func (m *machine) sessionIdentity() (name, dir string) {
+	name, dir = m.sessionName, m.opts.WorkingDir
+	if m.live == nil {
+		return name, dir
+	}
+	liveName, liveDir, liveID := m.live.session()
+	if liveID == "" {
+		return name, dir
+	}
+	if liveDir != "" {
+		dir = liveDir
+	}
+	return liveName, dir
 }
 
 // shutdown closes the session, closes the server's input so its read

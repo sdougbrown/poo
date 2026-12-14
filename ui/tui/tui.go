@@ -28,6 +28,7 @@ import (
 
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/sessionhint"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -100,6 +101,16 @@ func Run(opts Options) int {
 	// The title is cleared on the way out, the way the renderer clears one
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
+	if sess.info.SessionID != "" {
+		name, dir := sess.info.Name, opts.WorkingDir
+		if m.state.Session.ID != "" {
+			name = m.state.Session.Name
+			if m.state.Session.WorkingDir != "" {
+				dir = m.state.Session.WorkingDir
+			}
+		}
+		fmt.Fprintln(out, sessionhint.Resume("poo tui", sess.info.SessionID, name, dir))
+	}
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintf(out, "poo tui: %v\n", err)
 		return 1

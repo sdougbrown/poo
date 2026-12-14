@@ -358,7 +358,7 @@ poo repl --resume <session-id>
 poo --resume <session-id>
 ```
 
-Find session IDs with `poo sessions list`.
+Find session IDs with `poo sessions list`. On exit, the REPL prints the session's name and the `poo repl --resume` command.
 
 When a session is reopened:
 
@@ -523,6 +523,8 @@ The built-in footer shows the running job count. An exclamation mark signals a f
 ## Resuming
 
 `-c` opens the most recent session in the working directory, and `--resume <id>` opens the one an id names. Both work as they do for the REPL. The interface loads the session and pages its history below the sequence the load stopped at. The next prompt goes to the same session.
+
+On exit, the interface prints the session's name and the `poo tui --resume` command.
 
 ## Terminal
 

@@ -228,3 +228,15 @@ func runOnTerminal(t *testing.T, server *fakeServer) (*terminal, chan int) {
 	term.waitDrawn(t, promptMark)
 	return term, codes
 }
+
+// TestTheExitHintNamesTheSessionAndResumeCommand covers the line printed
+// on exit: the session's name and the command that opens it again.
+func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
+	state := baseState("s1")
+	state.Session.Name = "fix tests"
+	state.Session.WorkingDir = "/notes/repo"
+	server := &fakeServer{t: t, sessionID: "s1", state: state}
+	term, codes := runOnTerminal(t, server)
+	shutdown(t, term, codes)
+	term.waitDrawn(t, "session s1 (fix tests): resume with poo tui --resume s1 --working-dir /notes/repo")
+}
