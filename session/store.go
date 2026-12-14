@@ -1210,16 +1210,6 @@ func summaryHead(line []byte) (record, ts string, ok bool) {
 	return record, string(rest[:end]), true
 }
 
-// summaryRecord reports whether a record carries fields a summary keeps
-// beyond its timestamp.
-func summaryRecord(record string) bool {
-	switch record {
-	case "session.created", "run.started", "run.settled", "session.named":
-		return true
-	}
-	return false
-}
-
 // errInjected is the failure a test injects.
 var errInjected = errors.New("session: the injected failure")
 
