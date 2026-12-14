@@ -1111,36 +1111,22 @@ func scanSummary(path string) (*scanned, error) {
 	out := &scanned{}
 	reader := bufio.NewReaderSize(f, summaryScanBuffer)
 	for {
-		chunk, err := reader.ReadSlice('\n')
-		if err == io.EOF {
+		line, record, ts, fast, err := readLine(reader)
+		if err != nil {
+			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+		}
+		if line == nil {
 			// A tail with no newline was cut short, and is not a record.
 			return out, nil
 		}
-		if err != nil && err != bufio.ErrBufferFull {
-			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
-		}
-		record, ts, fast := summaryHead(chunk)
 		if fast && !summaryRecord(record) {
 			// Only the header matters for this record: validate the line
 			// without decoding it, and fold the header in once the line is
-			// complete. A line that does not decode is skipped, so one
+			// complete. The validity rule is the decode path's: a line that
+			// does not decode into a summary record is skipped, so one
 			// corrupt record does not hide the activity that followed it.
-			line := chunk
-			if err == bufio.ErrBufferFull {
-				line = append([]byte(nil), chunk...)
-				for err == bufio.ErrBufferFull {
-					var more []byte
-					more, err = reader.ReadSlice('\n')
-					line = append(line, more...)
-				}
-			}
-			if err == io.EOF {
-				return out, nil
-			}
-			if err != nil {
-				return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
-			}
-			if json.Valid(line) {
+			var summary summaryLine
+			if json.Unmarshal(line, &summary) == nil && summary.Record == record {
 				out.add(summaryLine{Record: record, TS: ts})
 			}
 			continue
@@ -1148,23 +1134,46 @@ func scanSummary(path string) (*scanned, error) {
 		// A summary record, or a line outside the canonical layout, is
 		// decoded whole. A line that does not decode is skipped, so one
 		// corrupt record does not hide the activity that followed it.
-		line := append([]byte(nil), chunk...)
+		var summary summaryLine
+		if json.Unmarshal(line, &summary) == nil {
+			out.add(summary)
+		}
+	}
+}
+
+// readLine returns the next newline-terminated line, the record header
+// the canonical layout reads from its start, and whether the header
+// matched. A nil line ends the file. The reader advances even on a line
+// longer than the buffer: a buffer-full read returns the buffer's fill,
+// and the rest of the line is drained into the line being built.
+func readLine(reader *bufio.Reader) (line []byte, record, ts string, fast bool, err error) {
+	chunk, err := reader.ReadSlice('\n')
+	if err == io.EOF {
+		return nil, "", "", false, nil
+	}
+	if err != nil && err != bufio.ErrBufferFull {
+		return nil, "", "", false, err
+	}
+	record, ts, fast = summaryHead(chunk)
+	if err == bufio.ErrBufferFull {
+		line = append([]byte(nil), chunk...)
 		for err == bufio.ErrBufferFull {
 			var more []byte
 			more, err = reader.ReadSlice('\n')
 			line = append(line, more...)
 		}
 		if err == io.EOF {
-			return out, nil
+			return nil, "", "", false, nil
 		}
 		if err != nil {
-			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+			return nil, "", "", false, err
 		}
-		var summary summaryLine
-		if json.Unmarshal(line, &summary) == nil {
-			out.add(summary)
-		}
+		return line, record, ts, fast, nil
 	}
+	if fast && !summaryRecord(record) {
+		return chunk, record, ts, true, nil
+	}
+	return chunk, "", "", false, nil
 }
 
 // summaryHead reads a record's name and timestamp from a line the store
