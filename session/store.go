@@ -1092,6 +1092,10 @@ func logFormat(line []byte) (string, error) {
 	return envelope.Format, nil
 }
 
+// summaryScanBuffer is the chunk a summary scan reads at a time. A line
+// that fits needs no body copy, and a larger one is walked chunk by chunk.
+const summaryScanBuffer = 64 * 1024
+
 // scanSummary reads the summary of a session's file.
 //
 // The scan reads what a summary needs and no more: a summary is about
@@ -1104,29 +1108,103 @@ func scanSummary(path string) (*scanned, error) {
 	}
 	defer f.Close()
 	out := &scanned{}
-	reader := bufio.NewReader(f)
+	reader := bufio.NewReaderSize(f, summaryScanBuffer)
 	for {
-		line, err := reader.ReadBytes('\n')
-		if len(line) == 0 && err != nil {
-			break
+		chunk, err := reader.ReadSlice('\n')
+		if err == io.EOF {
+			// A tail with no newline was cut short, and is not a record.
+			return out, nil
 		}
-		// A line that does not decode is skipped, so one corrupt record
-		// does not hide the activity that followed it. A tail with no
-		// newline was cut short, and is not a record.
-		if err == nil {
-			var summary summaryLine
-			if json.Unmarshal(line, &summary) == nil {
-				out.add(summary)
+		if err != nil && err != bufio.ErrBufferFull {
+			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+		}
+		record, ts, fast := summaryHead(chunk)
+		if fast && !summaryRecord(record) {
+			// Only the header matters for this record: skip the rest of the
+			// line without copying or decoding it, and fold the header in
+			// once the line is complete.
+			for err == bufio.ErrBufferFull {
+				_, err = reader.ReadSlice('\n')
 			}
-		}
-		if err != nil {
-			if err != io.EOF {
+			if err == io.EOF {
+				return out, nil
+			}
+			if err != nil {
 				return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
 			}
-			break
+			out.add(summaryLine{Record: record, TS: ts})
+			continue
+		}
+		// A summary record, or a line outside the canonical layout, is
+		// decoded whole. A line that does not decode is skipped, so one
+		// corrupt record does not hide the activity that followed it.
+		line := append([]byte(nil), chunk...)
+		for err == bufio.ErrBufferFull {
+			var more []byte
+			more, err = reader.ReadSlice('\n')
+			line = append(line, more...)
+		}
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+		}
+		var summary summaryLine
+		if json.Unmarshal(line, &summary) == nil {
+			out.add(summary)
 		}
 	}
-	return out, nil
+}
+
+// summaryHead reads a record's name and timestamp from a line the store
+// wrote in its canonical field order. A line in another layout answers
+// false, and the caller decodes it whole.
+func summaryHead(line []byte) (record, ts string, ok bool) {
+	const prefix = `{"record":"`
+	if !bytes.HasPrefix(line, []byte(prefix)) {
+		return "", "", false
+	}
+	rest := line[len(prefix):]
+	end := bytes.IndexByte(rest, '"')
+	if end < 0 {
+		return "", "", false
+	}
+	record = string(rest[:end])
+	rest = rest[end+1:]
+	const seqKey = `,"seq":`
+	if !bytes.HasPrefix(rest, []byte(seqKey)) {
+		return "", "", false
+	}
+	rest = rest[len(seqKey):]
+	digits := 0
+	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 {
+		return "", "", false
+	}
+	rest = rest[digits:]
+	const tsKey = `,"ts":"`
+	if !bytes.HasPrefix(rest, []byte(tsKey)) {
+		return "", "", false
+	}
+	rest = rest[len(tsKey):]
+	end = bytes.IndexByte(rest, '"')
+	if end < 0 {
+		return "", "", false
+	}
+	return record, string(rest[:end]), true
+}
+
+// summaryRecord reports whether a record carries fields a summary keeps
+// beyond its timestamp.
+func summaryRecord(record string) bool {
+	switch record {
+	case "session.created", "run.started", "run.settled", "session.named":
+		return true
+	}
+	return false
 }
 
 // errInjected is the failure a test injects.

@@ -568,3 +568,41 @@ func TestAListingNamesTheWorkingDirectory(t *testing.T) {
 		t.Errorf("the memory's listing is %v, want one session in /tmp", summaries)
 	}
 }
+
+// TestAListingReadsPastLargeAndTornLines covers the listing over a real
+// shape of log: a large non-summary record sits between the records a
+// summary reads, and a newer line was cut short without its newline. The
+// listing keeps the fields before the large record, reads the fields
+// after it, and ignores the torn tail.
+func TestAListingReadsPastLargeAndTornLines(t *testing.T) {
+	dir, store := newTestStore(t)
+	path := writeSession(t, dir, "s1", createdRecord("s1"))
+	at := time.Date(2026, 10, 20, 12, 0, 4, 0, time.UTC)
+	appendBytes(t, path, []byte(`{"record":"run.started","seq":2,"ts":"2026-10-20T12:00:01Z"}`+"\n"))
+	appendBytes(t, path, []byte(`{"record":"tool.result","seq":3,"ts":"2026-10-20T12:00:02Z","text":"`+strings.Repeat("x", 200_000)+`"}`+"\n"))
+	appendBytes(t, path, []byte(`{"record":"session.named","seq":4,"ts":"2026-10-20T12:00:03Z","name":"after large"}`+"\n"))
+	appendBytes(t, path, []byte(`{"record":"run.settled","seq":5,"ts":"`+at.Format(time.RFC3339Nano)+`","reason":"end_turn"}`+"\n"))
+	torn := time.Date(2026, 10, 20, 12, 5, 0, 0, time.UTC)
+	appendBytes(t, path, []byte(`{"record":"session.named","seq":6,"ts":"`+torn.Format(time.RFC3339Nano)+`","name":"torn"}`))
+
+	summaries, err := store.List(context.Background())
+	if err != nil {
+		t.Fatalf("listing: %v", err)
+	}
+	if len(summaries) != 1 {
+		t.Fatalf("the store lists %d sessions, want 1", len(summaries))
+	}
+	got := summaries[0]
+	if got.Name != "after large" {
+		t.Errorf("the name is %q, want after large", got.Name)
+	}
+	if got.Runs != 1 {
+		t.Errorf("the session has %d runs, want 1", got.Runs)
+	}
+	if got.LastReason != "end_turn" {
+		t.Errorf("the last reason is %q, want end_turn", got.LastReason)
+	}
+	if !got.LastActivity.Equal(at) {
+		t.Errorf("the last activity is %s, want %s", got.LastActivity, at)
+	}
+}
