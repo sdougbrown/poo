@@ -581,9 +581,15 @@ func TestAListingReadsPastLargeAndTornLines(t *testing.T) {
 	appendBytes(t, path, []byte(`{"record":"run.started","seq":2,"ts":"2026-10-20T12:00:01Z"}`+"\n"))
 	appendBytes(t, path, []byte(`{"record":"tool.result","seq":3,"ts":"2026-10-20T12:00:02Z","text":"`+strings.Repeat("x", 200_000)+`"}`+"\n"))
 	appendBytes(t, path, []byte(`{"record":"session.named","seq":4,"ts":"2026-10-20T12:00:03Z","name":"after large"}`+"\n"))
-	appendBytes(t, path, []byte(`{"record":"run.settled","seq":5,"ts":"`+at.Format(time.RFC3339Nano)+`","reason":"end_turn"}`+"\n"))
+	appendBytes(t, path, []byte(`{"record":"run.settled","seq":5,"ts":"2026-10-20T12:00:03Z","reason":"end_turn"}`+"\n"))
+	// This record's body is not matched by the summary, so its timestamp is
+	// the one the fast path folds in as the session's last activity.
+	appendBytes(t, path, []byte(`{"record":"tool.result","seq":6,"ts":"`+at.Format(time.RFC3339Nano)+`","text":"ok"}`+"\n"))
+	// A complete line that is not valid JSON is skipped, so its timestamp
+	// cannot move the session's last activity.
+	appendBytes(t, path, []byte(`{"record":"tool.result","seq":7,"ts":"2026-10-20T13:00:00Z",oops}`+"\n"))
 	torn := time.Date(2026, 10, 20, 12, 5, 0, 0, time.UTC)
-	appendBytes(t, path, []byte(`{"record":"session.named","seq":6,"ts":"`+torn.Format(time.RFC3339Nano)+`","name":"torn"}`))
+	appendBytes(t, path, []byte(`{"record":"session.named","seq":8,"ts":"`+torn.Format(time.RFC3339Nano)+`","name":"torn"}`))
 
 	summaries, err := store.List(context.Background())
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1120,11 +1121,18 @@ func scanSummary(path string) (*scanned, error) {
 		}
 		record, ts, fast := summaryHead(chunk)
 		if fast && !summaryRecord(record) {
-			// Only the header matters for this record: skip the rest of the
-			// line without copying or decoding it, and fold the header in
-			// once the line is complete.
-			for err == bufio.ErrBufferFull {
-				_, err = reader.ReadSlice('\n')
+			// Only the header matters for this record: validate the line
+			// without decoding it, and fold the header in once the line is
+			// complete. A line that does not decode is skipped, so one
+			// corrupt record does not hide the activity that followed it.
+			line := chunk
+			if err == bufio.ErrBufferFull {
+				line = append([]byte(nil), chunk...)
+				for err == bufio.ErrBufferFull {
+					var more []byte
+					more, err = reader.ReadSlice('\n')
+					line = append(line, more...)
+				}
 			}
 			if err == io.EOF {
 				return out, nil
@@ -1132,7 +1140,9 @@ func scanSummary(path string) (*scanned, error) {
 			if err != nil {
 				return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
 			}
-			out.add(summaryLine{Record: record, TS: ts})
+			if json.Valid(line) {
+				out.add(summaryLine{Record: record, TS: ts})
+			}
 			continue
 		}
 		// A summary record, or a line outside the canonical layout, is
@@ -1181,7 +1191,10 @@ func summaryHead(line []byte) (record, ts string, ok bool) {
 	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
 		digits++
 	}
-	if digits == 0 {
+	if digits == 0 || digits > 19 {
+		return "", "", false
+	}
+	if _, err := strconv.ParseInt(string(rest[:digits]), 10, 64); err != nil {
 		return "", "", false
 	}
 	rest = rest[digits:]
