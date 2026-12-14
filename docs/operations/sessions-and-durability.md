@@ -121,7 +121,7 @@ poo sessions list --json
 
 Table columns: `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. `WORKDIR` is the directory the session works in. The name is the one the latest `session.named` record set, and it is empty for a session that was never named.
 
-By default the list shows sessions under the profiles the front doors use. Those profiles come from `repl_profile`, `tui_profile`, and `interactive_profile`, falling back to `profile`. Pass `--all` to list every profile.
+By default the list shows sessions under the profiles the front doors use. Those profiles come from `repl_profile`, `tui_profile`, and `interactive_profile`, falling back to `profile`, and to the default `code` profile when nothing is set. Pass `--all` to list every profile.
 
 `--here` limits the list to sessions working in the current repository. A nested repository is excluded. Outside a repository, `--here` matches the current directory exactly. `--profiles` selects one or more profile names and may be repeated. `--all` and `--profiles` are alternatives. The filters apply to both the table and `--json` output.
 

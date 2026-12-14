@@ -7,14 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"strings"
 	"text/tabwriter"
 	"time"
 
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/session"
 )
@@ -224,6 +223,8 @@ func filterListings(summaries []session.Listing, o sessionsOptions, settings *co
 }
 
 // frontDoorProfiles are the profile names the two front doors run under.
+// Each door's answer is the profile resolution the session build reads,
+// with the door's interactive key as the override.
 func frontDoorProfiles(settings *config.Settings) map[string]bool {
 	return map[string]bool{
 		doorProfileName(settings, doorRepl): true,
@@ -242,7 +243,7 @@ type pathScope struct {
 // lies inside one, and dir itself otherwise.
 func workingScope(dir string) pathScope {
 	dir = canonicalDir(dir)
-	if root := nearestGitRoot(dir); root != "" {
+	if root, _ := core.RepositoryRootOf(dir); root != "" {
 		return pathScope{root: root, git: true}
 	}
 	return pathScope{root: dir}
@@ -259,42 +260,8 @@ func (s pathScope) matches(path string) bool {
 	if !s.git {
 		return resolved == s.root
 	}
-	if !withinDir(resolved, s.root) {
-		return false
-	}
-	return nearestGitRoot(resolved) == s.root
-}
-
-// nearestGitRoot returns the nearest ancestor of dir that holds a .git
-// entry, or empty when dir is not inside a repository.
-func nearestGitRoot(dir string) string {
-	for current := canonicalDir(dir); ; {
-		_, err := os.Stat(filepath.Join(current, ".git"))
-		switch {
-		case err == nil:
-			return current
-		case !os.IsNotExist(err):
-			// A root the walk cannot read is not one it can name.
-			return ""
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return ""
-		}
-		current = parent
-	}
-}
-
-// withinDir reports whether path is root or lies inside it.
-func withinDir(path, root string) bool {
-	if path == "" || root == "" {
-		return false
-	}
-	rel, err := filepath.Rel(canonicalDir(root), canonicalDir(path))
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	root, _ := core.RepositoryRootOf(resolved)
+	return root == s.root
 }
 
 // openSessionStore opens the store the sessions live in: the settings'

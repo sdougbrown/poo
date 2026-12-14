@@ -220,16 +220,26 @@ func interactiveProfileKey(settings *config.Settings, d door) string {
 }
 
 // doorProfileName is the profile a new conversation opens under in a
-// door: the interactive key it names, then the settings' profile, then
-// the binary's default.
+// door. It is the profile resolution the session build reads, with the
+// door's interactive key spelled as the override the way profileArg
+// spells it for the child, so a session the default listing filters on
+// is a session the door would have opened.
 func doorProfileName(settings *config.Settings, d door) string {
-	if name := interactiveProfileKey(settings, d); name != "" {
-		return name
+	opts := config.BuildOptions{
+		Settings:       settings,
+		Overrides:      config.Overrides{Profile: interactiveProfileKey(settings, d)},
+		DefaultProfile: defaultProfile,
+		Profiles:       linkedProfiles(),
 	}
-	if settings.Profile != "" {
-		return settings.Profile
+	name, err := config.ResolveProfileName(opts)
+	if err != nil {
+		// The interactive key or the settings' profile naming a profile
+		// this binary does not link fails the build the same way, so the
+		// filter answers with the name as resolved and lets the refusal
+		// say so.
+		return config.BuildOptions{Settings: settings, Overrides: config.Overrides{Profile: interactiveProfileKey(settings, d)}}.Overrides.Profile
 	}
-	return defaultProfile
+	return name
 }
 
 // storeError marks a failure of the session store itself: the
