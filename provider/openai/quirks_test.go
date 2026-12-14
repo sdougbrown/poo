@@ -437,3 +437,49 @@ func TestTheAudioURLQuirkLeavesAnImagePartAlone(t *testing.T) {
 		t.Errorf("the recording's part is %v, want audio_url", audio["type"])
 	}
 }
+
+// TestTheDeepSeekLeakedToolMarkupIsNoted covers the same loss through the
+// other serializer. With no tools array on the wire, the official DeepSeek
+// API writes the call into the content in its own tags instead of failing
+// it, so the run otherwise settles on an answer that never acted. The
+// recorded stream is what https://api.deepseek.com/v1/chat/completions sent
+// on 2026-12-14.
+func TestTheDeepSeekLeakedToolMarkupIsNoted(t *testing.T) {
+	srv := newSSEServer(t, fixture(t, "deepseek-leaked-tool-call.sse"))
+	tr := openai.New(openai.Options{
+		Endpoint: srv.URL,
+		Model:    "deepseek-flash",
+		ModelInfo: core.ModelInfo{
+			Name:   "deepseek-flash",
+			Quirks: []string{openai.QuirkLeakedToolMarkup},
+		},
+	})
+
+	reader, _, err := tr.Stream(context.Background(), core.ChatRequest{Model: "deepseek-flash", MaxTokens: 512})
+	if err != nil {
+		t.Fatalf("starting the request: %v", err)
+	}
+	defer reader.Close()
+
+	events := read(t, reader)
+	// Every byte the fixture carries is the call's markup, so no prose is
+	// left: the commands the model meant to run were arguments.
+	if got := strings.TrimSpace(textOf(events)); got != "" {
+		t.Errorf("the text is %q, want no prose", got)
+	}
+	var errs []core.StreamError
+	for _, ev := range events {
+		if ev.Kind == "error" && ev.Error != nil {
+			errs = append(errs, *ev.Error)
+		}
+	}
+	if len(errs) != 1 {
+		t.Fatalf("the stream carries %d errors, want the one note", len(errs))
+	}
+	if !errs[0].Recoverable {
+		t.Errorf("the error is not recoverable: %+v", errs[0])
+	}
+	if !strings.Contains(errs[0].Message, "tool call") {
+		t.Errorf("the message %q does not name the tool call", errs[0].Message)
+	}
+}

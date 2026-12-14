@@ -214,6 +214,8 @@ The API reports its prompt-cache counts in its own words (`prompt_cache_hit_toke
 
 The model list carries no tool-calling flag, so the model takes the catalog's default for its role: a chat model is offered its tools as `auto` (see [Models & Catalog](/configuration/models-and-catalog#resolution-order)). The API answers a request that carries `tools` with the wire's own `tool_calls`.
 
+A request that reaches the API without a `tools` array is not refused: the model writes the call it meant to make into the content, in its own serializer markup (`<｜｜DSML｜｜ invoke name="bash">`), and the run would otherwise settle on an answer that never acted. The catalog's `deepseek` family rule names the `leaked_tool_markup` quirk, which strips that markup and gives the model a note naming the lost call, so the next turn sends it again as a real tool call. The rule matches the model id rather than one endpoint's record, so every provider serving a DeepSeek model — `ollama-cloud`, `baseten` — and a model declared by hand in `models.yaml` inherit it.
+
 ### Baseten (`baseten`)
 
 ```sh

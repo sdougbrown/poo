@@ -83,6 +83,19 @@ var families = []family{
 			"the catalog cannot turn the thinking off.",
 	},
 	{
+		name:  "deepseek",
+		match: hasPrefix("deepseek"),
+		describe: func(info *core.ModelInfo) {
+			info.Quirks = []string{"leaked_tool_markup"}
+		},
+		note: "deepseek writes a tool call into its answer, in its own serializer " +
+			"markup, when the request reaches it with no tools on the wire. The " +
+			"leaked_tool_markup quirk strips that markup and tells the model the " +
+			"call never arrived, so the next turn sends it again. The rule matches " +
+			"the model id, so every provider that serves one — the official API, " +
+			"ollama-cloud, baseten — inherits it.",
+	},
+	{
 		name:  "subq-savant",
 		match: hasPrefix("subq-savant"),
 		describe: func(info *core.ModelInfo) {

@@ -219,10 +219,18 @@ func (f *degenerateFilter) Flush() []core.StreamItem {
 const (
 	// sqmlMarker is the wire tag the serializer names itself by.
 	sqmlMarker = "|SQML|"
-	// sqmlOpen is the opening form the marker rides in, the one a
-	// split delta can start before the rest arrives.
-	sqmlOpen = "<|SQML|"
+	// dsmlMarker is the wire tag DeepSeek's serializer names itself by.
+	// It writes the name between two fullwidth vertical bars, so the
+	// token is `<｜｜DSML｜｜ invoke name="bash">`.
+	dsmlMarker = "｜｜DSML｜｜"
 )
+
+// leakedMarkers are the serializer tags the filter recognises.
+//
+// A model writes its calls in one serializer's markup, and the tags are
+// distinct enough that reading them all is safe: the filter does not have
+// to know which serializer a model uses before the leak happens.
+var leakedMarkers = []string{sqmlMarker, dsmlMarker}
 
 // leakedToolMarkupNote is what the model reads after its call arrived as
 // markup instead of a tool call.
@@ -272,9 +280,11 @@ func (f *leakedMarkupFilter) Flush() []core.StreamItem {
 // drain walks the buffer, emitting the prose with the serializer's
 // tokens and payload gone.
 //
-// A token opens at the bracket before its marker — the serializer writes
-// `<|SQML|` and `</|SQML|`, and a marker with no bracket before it is a
-// token of its own — and closes at the bracket after it. A token that
+// A token opens at the bracket before its marker — one serializer writes
+// `<|SQML|` and `</|SQML|`, the other `<｜｜DSML｜｜` and `</｜｜DSML｜｜`, and a marker
+// with no bracket before it is a token of its own — and closes at the
+// bracket after it. Both serializers' opening and closing tokens are read
+// the same way, so a third is a marker added to `leakedMarkers`. A token that
 // opens raises the depth, and a token that closes lower it: the text
 // under an open token is the call's payload and is dropped. The prose
 // before a token, stray brackets included, is the model's own. A token
@@ -284,7 +294,7 @@ func (f *leakedMarkupFilter) Flush() []core.StreamItem {
 func (f *leakedMarkupFilter) drain(flush bool) []core.StreamItem {
 	var out []core.StreamItem
 	for {
-		i := strings.Index(f.buf, sqmlMarker)
+		i, marker := f.findMarker()
 		if i < 0 {
 			break
 		}
@@ -295,7 +305,7 @@ func (f *leakedMarkupFilter) drain(flush bool) []core.StreamItem {
 		case i >= 1 && f.buf[i-1] == '<':
 			start = i - 1
 		}
-		end := strings.Index(f.buf[i:], ">")
+		end := strings.Index(f.buf[i+len(marker):], ">")
 		if end < 0 {
 			if !flush {
 				return out
@@ -312,7 +322,7 @@ func (f *leakedMarkupFilter) drain(flush bool) []core.StreamItem {
 			f.buf = ""
 			return out
 		}
-		end += i
+		end += i + len(marker)
 		if f.depth == 0 && start > 0 {
 			if prose := f.buf[:start]; strings.TrimSpace(prose) != "" {
 				out = append(out, textEvent(prose))
@@ -359,15 +369,29 @@ func (f *leakedMarkupFilter) note(out *[]core.StreamItem) {
 	})
 }
 
+// findMarker returns the offset of the earliest serializer tag in the
+// buffer and the tag it found, or -1 when the buffer holds none.
+func (f *leakedMarkupFilter) findMarker() (int, string) {
+	at, found := -1, ""
+	for _, marker := range leakedMarkers {
+		if i := strings.Index(f.buf, marker); i >= 0 && (at < 0 || i < at) {
+			at, found = i, marker
+		}
+	}
+	return at, found
+}
+
 // markerTail returns how many characters of the buffer's tail are a
 // prefix of an opening marker, so a marker split over deltas waits
 // whole. Both the call's opening and its closing tokens start with the
 // bracket and the marker, and either may arrive split.
 func markerTail(buf string) int {
-	for _, open := range []string{sqmlOpen, "</" + sqmlOpen} {
-		for n := len(open) - 1; n > 0; n-- {
-			if len(buf) >= n && buf[len(buf)-n:] == open[:n] {
-				return n
+	for _, marker := range leakedMarkers {
+		for _, open := range []string{"<" + marker, "</" + marker} {
+			for n := len(open) - 1; n > 0; n-- {
+				if len(buf) >= n && buf[len(buf)-n:] == open[:n] {
+					return n
+				}
 			}
 		}
 	}

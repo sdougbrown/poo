@@ -85,7 +85,7 @@ Unknown keys or roles, empty refs, an unreadable file, and a reasoning level the
 
 Each model in the catalog is assembled from four layers merged in order. Later layers win **field by field** — setting one field in a higher layer leaves every other field from lower layers intact:
 
-1. **`curated`** — family rules embedded in the binary (`gemma`, `qwen`, `minimax`, `subq-savant`), matched by `model_id` prefix. They supply family defaults such as `context_limit`, `ops`, `tools.mode`, `reasoning`, `temperature`, and `prompt_cache`.
+1. **`curated`** — family rules embedded in the binary (`gemma`, `qwen`, `minimax`, `deepseek`, `subq-savant`, `glm`), matched by `model_id` prefix. They supply family defaults such as `context_limit`, `ops`, `tools.mode`, `reasoning`, `temperature`, `prompt_cache`, and `quirks`. The list is not exhaustive: a family earns a rule only for a field its endpoint's own record cannot express.
 2. **`discovery`** — what the endpoint reports when probed (OpenAI `/models`, llama.cpp server props, or Ollama model show). Results are cached at `<StateDir>/poo/discovery.json` with a 10-minute freshness TTL (`DefaultDiscoveryTTL`). Session builds read the local cache without blocking on network probes; `poo models` and `poo models --explain` reprobe live. Set `skip_probe: true` on endpoints that do not expose a model list.
 3. **`models_file`** — endpoints and models declared in a models file, assembled in two steps:
    - First, the embedded `builtin-models.yaml` (or the file named by `POO_BUILTIN_MODELS`) when a credential file exists, gated to endpoints whose credentials are present.

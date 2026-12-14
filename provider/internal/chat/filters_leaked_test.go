@@ -127,3 +127,48 @@ func TestALeakedCallIsNotedOnce(t *testing.T) {
 		t.Fatalf("the filter noted %d errors, want one", len(errs))
 	}
 }
+
+// TestADeepSeekLeakedCallIsDropped covers the other serializer: DeepSeek
+// writes its tags between fullwidth bars, so its call reaches the prose as
+// `<｜｜DSML｜｜ invoke name="bash">`. The payload goes and the note names
+// the call.
+func TestADeepSeekLeakedCallIsDropped(t *testing.T) {
+	f := NewLeakedMarkupFilter()
+	text, errs := feedLeaked(t, f, []string{
+		"\n\n<｜｜DSML｜｜ calls>\n",
+		"<｜｜DSML｜｜ invoke name=\"bash\">\n",
+		"<｜｜DSML｜｜ parameter name=\"command\" string=\"true\">",
+		"git rev-parse --show-toplevel",
+		"</｜｜DSML｜｜ parameter>\n",
+		"</｜｜DSML｜｜ invoke>\n",
+		"</｜｜DSML｜｜ calls>",
+	})
+	if text != "" {
+		t.Errorf("the text is %q, want none: the whole stream was a call", text)
+	}
+	if len(errs) != 1 {
+		t.Fatalf("the filter noted %d errors, want one", len(errs))
+	}
+}
+
+// TestADeepSeekLeakedCallSurvivesSplitDeltas covers the marker split across
+// deltas, which is how the endpoint streams it: the token still goes, the
+// prose before it stays, and no token debris reaches the prose.
+func TestADeepSeekLeakedCallSurvivesSplitDeltas(t *testing.T) {
+	for _, pieces := range [][]string{
+		{"before <\uff5c", "\uff5cDSML\uff5c\uff5c invoke>x</\uff5c\uff5cDSML", "\uff5c\uff5c invoke>after"},
+		{"before <\uff5c\uff5cDSML", "\uff5c\uff5c parameter name=\"command\">x", "</｜｜DSML｜｜ parameter>after"},
+	} {
+		f := NewLeakedMarkupFilter()
+		text, errs := feedLeaked(t, f, pieces)
+		if strings.Contains(text, "DSML") || strings.Contains(text, "\uff5c") {
+			t.Errorf("the text %q holds token debris", text)
+		}
+		if !strings.HasPrefix(text, "before ") || !strings.HasSuffix(text, "after") {
+			t.Errorf("the text is %q, want the prose around the call kept", text)
+		}
+		if len(errs) != 1 {
+			t.Errorf("the filter noted %d errors, want one", len(errs))
+		}
+	}
+}
