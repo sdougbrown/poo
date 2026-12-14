@@ -80,6 +80,17 @@ func (o *daemonOptions) validate(name string, stderr io.Writer) bool {
 // reading stdin. A signal settles the session through the normal path
 // and releases the lease; a lost lease is another owner's session, so
 // the daemon ends rather than write into it.
+// daemonBuildOptions is the standard composition without the session-only
+// seams: the daemon runs no LSP or MCP server processes, and its asks go
+// to the decide asker.
+func daemonBuildOptions(settings *config.Settings, overrides config.Overrides, workDir string) config.BuildOptions {
+	opts := runtimeOptions(pooOptions(settings, overrides, workDir))
+	opts.LSPLauncher = nil
+	opts.MCPLauncher = nil
+	opts.Askers = []string{"decide"}
+	return opts
+}
+
 func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o daemonOptions
 	o.bind(inv)
@@ -122,11 +133,7 @@ func handleDaemon(parent context.Context, inv clicontract.Invocation, stdout, st
 		overrides.SessionMode = "durable"
 	}
 
-	opts := runtimeOptions(pooOptions(settings, config.EnvOverrides(overrides), workDir))
-	opts.LSPLauncher = nil
-	opts.MCPLauncher = nil
-	opts.Askers = []string{"decide"}
-	runtime, err := config.Build(opts)
+	runtime, err := config.Build(daemonBuildOptions(settings, config.EnvOverrides(overrides), workDir))
 	if err != nil {
 		fmt.Fprintf(stderr, "poo daemon: %v\n", err)
 		return exit{usageExitCode}
