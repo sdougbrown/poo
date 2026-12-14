@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1093,8 +1092,9 @@ func logFormat(line []byte) (string, error) {
 	return envelope.Format, nil
 }
 
-// summaryScanBuffer is the chunk a summary scan reads at a time. A line
-// that fits needs no body copy, and a larger one is walked chunk by chunk.
+// summaryScanBuffer is the chunk a summary scan reads at a time. A
+// larger buffer reads a store of long lines with fewer read syscalls,
+// and readLine keeps the reader advancing whatever the line's length.
 const summaryScanBuffer = 64 * 1024
 
 // scanSummary reads the summary of a session's file.
@@ -1111,7 +1111,7 @@ func scanSummary(path string) (*scanned, error) {
 	out := &scanned{}
 	reader := bufio.NewReaderSize(f, summaryScanBuffer)
 	for {
-		line, record, ts, fast, err := readLine(reader)
+		line, err := readLine(reader)
 		if err != nil {
 			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
 		}
@@ -1119,21 +1119,8 @@ func scanSummary(path string) (*scanned, error) {
 			// A tail with no newline was cut short, and is not a record.
 			return out, nil
 		}
-		if fast && !summaryRecord(record) {
-			// Only the header matters for this record: validate the line
-			// without decoding it, and fold the header in once the line is
-			// complete. The validity rule is the decode path's: a line that
-			// does not decode into a summary record is skipped, so one
-			// corrupt record does not hide the activity that followed it.
-			var summary summaryLine
-			if json.Unmarshal(line, &summary) == nil && summary.Record == record {
-				out.add(summaryLine{Record: record, TS: ts})
-			}
-			continue
-		}
-		// A summary record, or a line outside the canonical layout, is
-		// decoded whole. A line that does not decode is skipped, so one
-		// corrupt record does not hide the activity that followed it.
+		// A line that does not decode is skipped, so one corrupt record
+		// does not hide the activity that followed it.
 		var summary summaryLine
 		if json.Unmarshal(line, &summary) == nil {
 			out.add(summary)
@@ -1141,20 +1128,18 @@ func scanSummary(path string) (*scanned, error) {
 	}
 }
 
-// readLine returns the next newline-terminated line, the record header
-// the canonical layout reads from its start, and whether the header
-// matched. A nil line ends the file. The reader advances even on a line
-// longer than the buffer: a buffer-full read returns the buffer's fill,
-// and the rest of the line is drained into the line being built.
-func readLine(reader *bufio.Reader) (line []byte, record, ts string, fast bool, err error) {
+// readLine returns the next newline-terminated line, or a nil line at
+// the end of the file. The reader advances even on a line longer than
+// the buffer: a buffer-full read returns the buffer's fill, and the
+// rest of the line is drained into the line being built.
+func readLine(reader *bufio.Reader) (line []byte, err error) {
 	chunk, err := reader.ReadSlice('\n')
 	if err == io.EOF {
-		return nil, "", "", false, nil
+		return nil, nil
 	}
 	if err != nil && err != bufio.ErrBufferFull {
-		return nil, "", "", false, err
+		return nil, err
 	}
-	record, ts, fast = summaryHead(chunk)
 	if err == bufio.ErrBufferFull {
 		line = append([]byte(nil), chunk...)
 		for err == bufio.ErrBufferFull {
@@ -1163,60 +1148,14 @@ func readLine(reader *bufio.Reader) (line []byte, record, ts string, fast bool, 
 			line = append(line, more...)
 		}
 		if err == io.EOF {
-			return nil, "", "", false, nil
+			return nil, nil
 		}
 		if err != nil {
-			return nil, "", "", false, err
+			return nil, err
 		}
-		return line, record, ts, fast, nil
+		return line, nil
 	}
-	if fast && !summaryRecord(record) {
-		return chunk, record, ts, true, nil
-	}
-	return chunk, "", "", false, nil
-}
-
-// summaryHead reads a record's name and timestamp from a line the store
-// wrote in its canonical field order. A line in another layout answers
-// false, and the caller decodes it whole.
-func summaryHead(line []byte) (record, ts string, ok bool) {
-	const prefix = `{"record":"`
-	if !bytes.HasPrefix(line, []byte(prefix)) {
-		return "", "", false
-	}
-	rest := line[len(prefix):]
-	end := bytes.IndexByte(rest, '"')
-	if end < 0 {
-		return "", "", false
-	}
-	record = string(rest[:end])
-	rest = rest[end+1:]
-	const seqKey = `,"seq":`
-	if !bytes.HasPrefix(rest, []byte(seqKey)) {
-		return "", "", false
-	}
-	rest = rest[len(seqKey):]
-	digits := 0
-	for digits < len(rest) && rest[digits] >= '0' && rest[digits] <= '9' {
-		digits++
-	}
-	if digits == 0 || digits > 19 {
-		return "", "", false
-	}
-	if _, err := strconv.ParseInt(string(rest[:digits]), 10, 64); err != nil {
-		return "", "", false
-	}
-	rest = rest[digits:]
-	const tsKey = `,"ts":"`
-	if !bytes.HasPrefix(rest, []byte(tsKey)) {
-		return "", "", false
-	}
-	rest = rest[len(tsKey):]
-	end = bytes.IndexByte(rest, '"')
-	if end < 0 {
-		return "", "", false
-	}
-	return record, string(rest[:end]), true
+	return chunk, nil
 }
 
 // errInjected is the failure a test injects.
