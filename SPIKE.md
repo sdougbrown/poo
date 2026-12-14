@@ -45,7 +45,7 @@ package docs.
   transport through `Runtime.Transport`, and run the same session — the
   seam works against a test binary with no real CLI and no login.
 
-## The three design conclusions the spike sharpens
+## The design conclusions the spike sharpens
 
 1. **History ownership is the cost.** The CLI is stateful and poo's
    transports are stateless; the transport bridges that by keying a CLI
@@ -65,8 +65,11 @@ package docs.
    results echo back and ride into the transcript as annotations. The
    missing piece is reachability — `history` is a poo built-in the CLI
    cannot see — and the path is a `poo history` CLI subcommand wrapped
-   by a cli-registry manifest whose `session:id` binding carries the
-   session, served through `cli-registry-mcp` by `--mcp-config`.
+   by a cli-registry manifest, served through `cli-registry-mcp` by
+   `--mcp-config`. The manifest's binding is `env:POO_SESSION_ID`, not
+   the registry's `session:id`: the MCP server process is the CLI's, not
+   poo's, so the session travels in the environment the transport
+   already stamps (one more variable beside the entrypoint label).
 3. **Delegated tool calls are observable but not governed.** They surface
    as thinking-kind annotations in poo's transcript, but they execute
    through the CLI's own MCP config (`--mcp-config`; the cli-registry
@@ -78,6 +81,40 @@ package docs.
    next request. Which semantics a real version owes — at-most-once, with
    a lost-turn risk, or at-least-once, with a duplicate risk — is an open
    question the spike does not settle.
+
+## Remaining gaps
+
+Gaps a real version owes, roughly in the order they would bite:
+
+1. **The protocol is verified against the fake only.** Every test runs the
+   scripted double; the real CLI's event shapes, its handling of repeated
+   `--append-system-prompt` flags, `--setting-sources ""` and the
+   `--replay-user-messages` echo shape have never run. One live smoke
+   session is the cheapest de-risking step.
+2. **No version floor and no probe.** The stream-json protocol moves with
+   CLI releases; OpenCode pins a minimum version and probes the model
+   list. The spike does neither, and its error taxonomy (finish reasons
+   mapped from result subtypes) is one release away from drifting.
+3. **A process per turn.** Every request spawns a fresh CLI and resumes
+   by session id, where OpenCode holds a long-lived process. The cost is
+   CLI startup on every turn, and any warm state the CLI keeps dies with
+   the process.
+4. **No discovery.** Models are declared by hand in settings; the CLI
+   could name the models and efforts it serves (OpenCode probes them into
+   `claude-agent/opus#high`-style variants).
+5. **Settings never grew the fields.** Effort, max turns, the MCP config
+   path (currently `POO_CLAUDE_MCP_CONFIG`), and the entrypoint label are
+   Options with no settings home; the endpoint-path and environment
+   stopgaps carry them.
+6. **Accounting is partial.** The transport reads the result's token
+   counts and cache reads, and drops `total_cost_usd`, `num_turns`, and
+   cache-write counts.
+7. **The environment is the caller's.** The CLI and its tools inherit the
+   full parent environment; a minimal environment naming only what the
+   backend needs is the security follow-up.
+8. **Untested edges.** Context cancellation mid-stream at the transport
+   level, Windows, and assistant-side non-text blocks (they ride silently
+   out of the turn renderer where a user-side one errors) have no tests.
 
 ## Try it against the real CLI
 

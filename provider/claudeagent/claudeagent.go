@@ -33,7 +33,12 @@
 // compaction is left enabled (unlike OpenCode, which strangles it and
 // compacts itself), and the transport refuses Fork: a model that cannot
 // replay its history cannot serve a compaction fork. poo's compaction
-// strategies cannot take part in a claude-agent session.
+// strategies cannot take part in a claude-agent session. What the
+// strategies would have done — keep recovery possible after a summary —
+// the transport does instead: a standing paragraph teaches the model to
+// read the summarized detail back from the session store through its
+// history tools, and the CLI's tool results are asked to echo
+// (--replay-user-messages) so the store's record holds them.
 //
 // Isolation. The CLI's own CLAUDE.md loading, auto memory and settings
 // sources are disabled, so the CLI brings no instructions of its own:
