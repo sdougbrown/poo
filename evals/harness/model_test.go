@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/provider/catalog"
 )
 
 // The descriptor of a catalog entry.
@@ -63,23 +62,6 @@ func TestTheModelWithoutAReasoningEffortHasNoReasoningControl(t *testing.T) {
 	// would give it, so a run and a poo session do not diverge.
 	if info.Tools.Mode != core.ToolsAuto {
 		t.Errorf("the tools mode is %q, want %q", info.Tools.Mode, core.ToolsAuto)
-	}
-}
-
-// TestTheHarnessMeasuresTheCatalogToolsMode covers the agreement the rule
-// needs: an entry that names no tools mode is measured at the mode the
-// catalog would give the model, so an eval run and a poo session do not
-// diverge. The runner passes the mode to the subprocess as a flag, so a
-// second constant answering the same question would measure a run a person
-// never gets.
-func TestTheHarnessMeasuresTheCatalogToolsMode(t *testing.T) {
-	m := Model{Name: "m", Endpoint: "http://x", ModelID: "m", ContextLimit: 32768}
-	want, _ := catalog.DefaultToolsMode(core.ModelInfo{
-		API: core.APIChatCompletions,
-		Ops: []core.Op{core.OpChat},
-	})
-	if got := m.ModelInfo().Tools.Mode; got != want {
-		t.Errorf("the harness measures the tools mode %q, and the catalog gives %q", got, want)
 	}
 }
 

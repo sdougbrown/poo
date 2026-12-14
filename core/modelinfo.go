@@ -210,6 +210,46 @@ const (
 	ToolsNone ToolsMode = "none"
 )
 
+// DefaultToolsMode returns the mode a model gets when none names it.
+//
+// The role decides it, and every reader asks here: the catalog fills it in
+// as the model's last layer, the transport falls back to it, and the eval
+// harness measures with it. A second copy of this rule drifts from the
+// first, and a model on the wire in one mode while its session thinks it is
+// in another is the failure that costs a turn's work.
+//
+// A model that serves the chat operation is offered its tools, and auto is
+// the mode it gets: the tools go in the request, and a model that answers
+// them as text is still read. A modality — an audio or image model talking
+// to a chat endpoint — changes nothing about that.
+//
+// A model that serves no chat operation takes none. A decision model
+// answers a question, and the text parser reading its answer for a call it
+// cannot make is the only thing a mode would change there. A model that
+// declares no operation at all is read as a chat model, so a caller that
+// builds a bare model info is not left without tools.
+//
+// The wires that make native calls and nothing else take native, since auto
+// would offer them a text parser with no text to feed.
+//
+// No model is ever left without a mode: the Chat Completions wire reads an
+// unknown one as "send nothing", and a model given tool instructions with no
+// tools on the wire writes its calls into its answer instead.
+func DefaultToolsMode(info ModelInfo) ToolsMode {
+	// A model that declares no op is a chat model, the same way the
+	// catalog reads one that no layer gives ops to. Only a model that
+	// declares operations and not chat among them — a decision model, an
+	// embedding model — is left without tools.
+	if len(info.Ops) > 0 && !info.HasOp(OpChat) {
+		return ToolsNone
+	}
+	switch info.API {
+	case APIAnthropicMessages, APIResponses:
+		return ToolsNative
+	}
+	return ToolsAuto
+}
+
 // ReasoningControl is how a model's reasoning is controlled.
 type ReasoningControl struct {
 	// Mode is none, toggle, effort or budget.

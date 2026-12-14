@@ -223,8 +223,9 @@ type Model struct {
 	// API is the wire API the model is reached through. Empty means
 	// chat completions.
 	API string `json:"api,omitempty"`
-	// ToolsMode is how the run asks for tool calls. Empty means
-	// whatever the model needs.
+	// ToolsMode is how the run asks for tool calls. Empty takes the
+	// catalog default: auto for a chat model, none for a model without
+	// the chat op. Only an explicit none sends no tools.
 	ToolsMode core.ToolsMode `json:"tools_mode,omitempty"`
 	// Ops are the operations the model serves.
 	Ops []string `json:"ops,omitempty"`

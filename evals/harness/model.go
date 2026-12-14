@@ -8,7 +8,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/provider/catalog"
 )
 
 // Model is one entry of the model catalog.
@@ -32,7 +31,9 @@ type Model struct {
 	// ContextLimit is the model's context window, in tokens.
 	ContextLimit int `yaml:"context_limit" json:"context_limit"`
 	// ToolsMode is how the run asks for tool calls: "native", "text" or
-	// "auto". Empty means "native".
+	// "auto". Empty takes the catalog default, which for the harness's
+	// chat-completions model is auto: tools go on the wire, and a model
+	// that writes its calls as text is still read.
 	ToolsMode string `yaml:"tools_mode,omitempty" json:"tools_mode,omitempty"`
 	// ReasoningEffort is passed to poo as --reasoning-effort when set,
 	// for a model that thinks only when asked to.
@@ -53,11 +54,13 @@ func (m Model) EffectiveToolsMode() string {
 	if m.ToolsMode != "" {
 		return m.ToolsMode
 	}
-	mode, _ := catalog.DefaultToolsMode(core.ModelInfo{
+	// The rule reads the api and the ops, and the descriptor's own
+	// tools field is what is being filled in, so the info is built
+	// without it rather than through ModelInfo.
+	return string(core.DefaultToolsMode(core.ModelInfo{
 		API: core.APIChatCompletions,
 		Ops: []core.Op{core.OpChat},
-	})
-	return string(mode)
+	}))
 }
 
 // ConcurrencyKey is the key that decides which runs may run at the

@@ -12,8 +12,9 @@
 # passes it to poo as --context-limit, and poo computes the output room
 # from it.
 #
-# tools_mode is native, text or auto. It is native unless a model needs
-# the text tool-call parser.
+# tools_mode is native, text or auto. Empty takes the catalog default,
+# which is auto for a model on the chat-completions API: the tools go on
+# the wire, and a model that writes its calls as text is still read.
 
 - name: gemma4
   endpoint: http://localhost:4000/v1

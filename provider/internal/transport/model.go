@@ -33,11 +33,23 @@ func ZeroModelInfo(info core.ModelInfo) bool {
 //
 // A model info that names a mode wins over the transport's configured
 // one, because the model is what can make the calls.
+//
+// Empty is not a mode of its own. A model that names none, and a transport
+// configured with none, takes the default every reader shares —
+// core.DefaultToolsMode — rather than a fallback of this layer's own. A
+// decision model takes none there, which keeps the text parser off an
+// answer that cannot carry a call; a copy of the rule here sent that model
+// its tools instead. Only an explicit `none` sends none, and reading empty
+// as "send nothing" left a model told about its tools with none on the
+// wire, so it wrote the call into its answer.
 func ToolsMode(info core.ModelInfo, configured string) string {
 	if mode := info.Tools.Mode; mode != "" {
 		return string(mode)
 	}
-	return configured
+	if configured != "" {
+		return configured
+	}
+	return string(core.DefaultToolsMode(info))
 }
 
 // AttachmentDataURL renders an attachment as the data URL an image part
