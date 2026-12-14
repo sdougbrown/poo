@@ -979,8 +979,8 @@ func TestAStalledDeliveryWriteBreaksTheSessionAndClosesBounded(t *testing.T) {
 		t.Fatalf("the log's delivery messages are %+v, want one for %s", msgs, id)
 	}
 	assertNoLiveDelivery(t, s, "the stalled token")
-	if err := s.Close(); err != nil {
-		t.Fatalf("the second close failed: %v", err)
+	if err := s.Close(); !errors.Is(err, core.ErrCloseStalled) {
+		t.Fatalf("the second close returned %v, want the original stall", err)
 	}
 	assertRestoredOnce(t, sink.Records(), "the stalled token")
 }

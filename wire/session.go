@@ -3,6 +3,7 @@ package wire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -41,13 +42,6 @@ type session struct {
 	// reload of the same session id is an opening of its own, so a hint
 	// and a close name the registration they belong to.
 	opening int64
-	// closeOnce runs the session's close work once. The caller that finds
-	// the work not yet started runs it, and every other caller waits for
-	// it to end.
-	closeOnce sync.Once
-	// closeErr is the outcome the close work reported, written before
-	// closeOnce releases its callers and read after they are released.
-	closeErr error
 
 	// hub is the hub that owns the opening, nil when the server owns
 	// it on its own.
@@ -67,6 +61,9 @@ type session struct {
 
 	// mu guards the fields below it.
 	mu sync.Mutex
+	// closeDone is installed by the close owner and closed after release.
+	closeDone chan struct{}
+	closeErr  error
 	// events are the session's events, oldest first.
 	events []protocol.Event
 	// wireSeq is the highest sequence number the wire has put on an event.
@@ -114,14 +111,8 @@ func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget
 	return entry
 }
 
-// hubClose closes the session from the hub's own path, once: the hub's
-// close ends every session it still serves, and no single server's
-// teardown runs the work for a session several connections opened.
 func (entry *session) hubClose(source string) error {
-	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, entry.settleWait, nil)
-	})
-	return entry.closeErr
+	return entry.close(source, entry.settleWait, nil)
 }
 
 // record adds an event to the session's log and wakes the waiters. It
@@ -358,35 +349,6 @@ func (s *session) isClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.closing || s.closed
-}
-
-// awaitSettled waits for a run that settles within the close's wait.
-//
-// The wait is all the close needs: the outcome a waiter reads comes from
-// the entry's log when the observer delivered the settle event, and from
-// the run's own result when the session closes without it. The result is
-// committed in the same critical section that publishes the
-// run.settled event, so the wait ends with the commit either way. WaitRun
-// itself waits out a record budget past its context's end, so the call
-// runs off this goroutine and the close returns when its own wait ends.
-// The channel is buffered, so a call that outlives the close reports into
-// it and ends; it spends the record budget at most.
-func (s *session) awaitSettled(runID string, timeout time.Duration) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	waited := make(chan struct{}, 1)
-	go func() {
-		if _, err := s.sess.WaitRun(ctx, runID); err != nil {
-			return
-		}
-		waited <- struct{}{}
-	}()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-	select {
-	case <-waited:
-	case <-timer.C:
-	}
 }
 
 // settledOutcome converts a committed run result into the outcome the
@@ -736,10 +698,10 @@ func (s *server) lookup(id string) (*session, *protocol.Error) {
 // A private-hub server owns its sessions, so the teardown closes them.
 // A hub server owns none: the teardown ends its attachments, and the
 // sessions live on in the hub for the connections still attached.
-func (s *server) closeAll(source string) {
+func (s *server) closeAll(source string) error {
 	if s.hub != nil {
 		s.detachAll(source)
-		return
+		return nil
 	}
 	s.mu.Lock()
 	entries := make([]*session, 0, len(s.sessions))
@@ -747,9 +709,11 @@ func (s *server) closeAll(source string) {
 		entries = append(entries, entry)
 	}
 	s.mu.Unlock()
+	var errs []error
 	for _, entry := range entries {
-		s.closeSession(entry, source)
+		errs = append(errs, s.closeSession(entry, source))
 	}
+	return errors.Join(errs...)
 }
 
 // detachAll ends every attachment the connection holds.
@@ -788,10 +752,29 @@ func (s *server) detachAll(source string) {
 // end and reads the same result. A second run of the work would release
 // the store and the lock the first run already released.
 func (s *server) closeSession(entry *session, source string) error {
-	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, s.bounds.SettleWait, s)
-	})
-	return entry.closeErr
+	return entry.close(source, s.bounds.SettleWait, s)
+}
+
+func (entry *session) close(source string, settleWait time.Duration, owner *server) error {
+	entry.mu.Lock()
+	if done := entry.closeDone; done != nil {
+		entry.mu.Unlock()
+		<-done
+		return entry.closeErr
+	}
+	done := make(chan struct{})
+	entry.closeDone = done
+	entry.mu.Unlock()
+
+	err := entry.closeWork(source, settleWait, owner)
+	entry.mu.Lock()
+	entry.closeErr = err
+	close(done)
+	entry.mu.Unlock()
+	if entry.hub != nil {
+		entry.hub.removeSession(entry)
+	}
+	return err
 }
 
 // closeWork closes one session's resources, in the plan's order.
@@ -811,25 +794,14 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	// session_closed and no job starts or wakes. The opening's
 	// invalidation pump stops here, and its queued hint goes with it.
 	servers := entry.markClosing(owner)
-	// The run the session was in: the waiters for it get its outcome.
-	runID := entry.sess.ActiveRunID()
 	// Step 2: the run is finalized and waited for. A transport that
 	// broke says so in the settle record, so a reader of the log can
 	// tell a close from a failure.
 	if source == sourceTransportFailed {
 		entry.sess.Cancel(source)
 	}
-	closeErr := entry.sess.Close()
-	// The waiters are released with the run's outcome, not with a
-	// refusal. A run the close finalized itself published its run.settled
-	// event before the bus stopped, and a run another goroutine is
-	// finalizing publishes its event after the bus stops, where it no
-	// longer reaches the log. The wait below holds the close until the
-	// run's result is committed, and a waiter whose run left no settle
-	// record in the log reads that result instead.
-	if runID != "" {
-		entry.awaitSettled(runID, settleWait)
-	}
+	_ = entry.sess.CloseWithSettleWait(settleWait)
+	closeErr := entry.sess.WaitClosed(context.Background())
 	// The extension hears the close while the session's methods are
 	// refused but its log still takes events, so an event it sends here
 	// is queued before the close returns, though the close does not wait
@@ -858,13 +830,10 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	entry.markClosed()
 	// Step 7: the lock is released, and the session is gone.
 	if entry.info != nil && entry.info.Release != nil {
-		_ = entry.info.Release()
+		closeErr = errors.Join(closeErr, entry.info.Release())
 	}
 	for _, s := range servers {
 		s.removeSession(entry)
-	}
-	if entry.hub != nil {
-		entry.hub.removeSession(entry)
 	}
 	return closeErr
 }

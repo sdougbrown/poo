@@ -3,9 +3,11 @@ package wire
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
@@ -144,8 +146,7 @@ func (heldCall) Summary() string { return "the held call" }
 
 // flushSink reports the first flush of the session's records.
 //
-// The close flushes after it stops the event bus, so the report is the
-// point past which no run.settled event can reach the bus's log.
+// The run's finalizer and the close can both flush.
 type flushSink struct {
 	// flushed is closed on the first flush.
 	flushed chan struct{}
@@ -163,16 +164,13 @@ func (s *flushSink) Flush(ctx context.Context) error {
 }
 
 // TestTheCloseAnswersTheWaiterOfARunStillFinalizing covers a run another
-// goroutine is finalizing when the close arrives.
-//
-// The close's own Close finds the finalization under way and returns at
-// once, and the bus then stops before that goroutine publishes its
-// run.settled event. The event never reaches the bus's log, so the close
-// cannot read the record from there: it waits for the run's result, which
-// the finalization commits before it publishes the event, and the waiter
-// reads that result once the session is closed. The waiter of the run gets
-// the run's outcome rather than the session's refusal.
+// goroutine is finalizing when the close arrives. The waiter reads the
+// committed result even when the observer does not record the event.
 func TestTheCloseAnswersTheWaiterOfARunStillFinalizing(t *testing.T) {
+	synctest.Test(t, testCloseAnswersWaiterOfFinalizingRun)
+}
+
+func testCloseAnswersWaiterOfFinalizingRun(t *testing.T) {
 	// The wait is the close's last resort, and the finalization here does
 	// settle: a close that spends the wait is the failure this test
 	// catches, so the wait outlasts the test's own guard by far.
@@ -236,13 +234,12 @@ func TestTheCloseAnswersTheWaiterOfARunStillFinalizing(t *testing.T) {
 
 	closed := make(chan error, 1)
 	go func() { closed <- srv.closeSession(entry, sourceCancelClose) }()
+	synctest.Wait()
 	select {
 	case <-sink.flushed:
-	case <-time.After(closeSignalCap):
-		t.Fatal("the close never reached its flush")
+		t.Fatal("the close flushed before the finalizer finished")
+	default:
 	}
-	// The bus is stopped, so the finalization's own run.settled event can
-	// no longer reach the log.
 	close(tool.release)
 	select {
 	case err := <-closed:
@@ -349,8 +346,8 @@ func TestTheCloseReturnsWhenItsWaitEndsWithoutTheRun(t *testing.T) {
 	// that waits for the run fails here rather than in the full suite.
 	select {
 	case err := <-closed:
-		if err != nil {
-			t.Fatalf("closing the session: %v", err)
+		if !errors.Is(err, core.ErrCloseStalled) {
+			t.Fatalf("closing the session: %v, want ErrCloseStalled", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the close waited for the run past its own wait")

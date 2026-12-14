@@ -55,7 +55,12 @@ every `Options.Hub`:
 
 ```go
 hub := wire.NewHub()
-defer hub.Close()
+defer func() {
+	_ = hub.Close()
+	if err := hub.Wait(context.Background()); err != nil {
+		log.Printf("closing sessions: %v", err)
+	}
+}()
 for _, conn := range conns {
 	go func(c net.Conn) {
 		_ = wire.Serve(wire.Options{
@@ -73,9 +78,20 @@ The sessions the connections open live in the hub: a dropped connection
 ends only its attachment, and the client reattaches with
 `session/attach` naming the last sequence number it holds. The
 handshakes announce `capabilities.attach`, so a client knows the surface
-is there. At the process's end, `Hub.Close` closes every session the hub
-still serves — the connections that opened them are long gone by then,
-so the process is what ends them.
+is there. At shutdown, call `Hub.Close()` to stop admission and start
+teardown. It returns `core.ErrCloseInProgress` until the final result is
+ready. Then call `Hub.Wait(ctx)` and check its result before checkpointing
+stores or treating shutdown as clean. It waits for sessions the hub still
+held when shutdown started, including ones already closing. It returns
+the joined errors from session teardown and store release. Cancelling
+`ctx` stops the wait, not teardown.
+
+Call `Close`, but not `Wait`, from a teardown callback. Waiting there can
+block the callback that shutdown needs to finish. For a session you own
+directly, `core.Session.Close()` still performs teardown synchronously if
+it starts the close. If it returns `core.ErrCloseInProgress`, call
+`core.Session.WaitClosed(ctx)` from outside the callback before releasing
+the store.
 
 The hub performs no per-session authorization: every connection served
 with the same `Hub` may attach to, replay, and answer the asks of every

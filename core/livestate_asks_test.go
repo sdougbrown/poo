@@ -3,7 +3,9 @@ package core_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -102,42 +104,18 @@ type askingWriteSink struct {
 	entered chan struct{}
 	// release lets that write finish.
 	release chan struct{}
-	once    sync.Once
-}
-
-func newAskingWriteSink() *askingWriteSink {
-	return &askingWriteSink{
-		recordingSink: &recordingSink{},
-		entered:       make(chan struct{}),
-		release:       make(chan struct{}),
-	}
+	err     error
 }
 
 func (s *askingWriteSink) Append(ctx context.Context, rec core.Record) error {
 	if rec.Meta().Record == "permission.asked" {
-		held := false
-		var failed error
-		s.once.Do(func() {
-			held = true
-			close(s.entered)
-			select {
-			case <-s.release:
-			case <-ctx.Done():
-				failed = ctx.Err()
-			}
-		})
-		if failed != nil {
-			return failed
-		}
-		if held {
-			return s.recordingSink.Append(ctx, rec)
+		close(s.entered)
+		<-s.release
+		if s.err != nil {
+			return s.err
 		}
 	}
 	return s.recordingSink.Append(ctx, rec)
-}
-
-func (s *askingWriteSink) Flush(ctx context.Context) error {
-	return s.recordingSink.Flush(ctx)
 }
 
 // TestAnAskIsShownWhenOfferedAndClearedWhenResolved covers the ask row: it
@@ -221,37 +199,41 @@ func TestAnAskIsShownWhenOfferedAndClearedWhenResolved(t *testing.T) {
 	})
 
 	t.Run("seal racing the ask write", func(t *testing.T) {
-		sink := newAskingWriteSink()
-		asker := &gatedAsker{entered: make(chan struct{}), release: make(chan struct{})}
-		s := askingSession(t, asker, sink)
-		core.SetRecordWriteBudget(s, 10*time.Millisecond)
-		sealed := make(chan struct{})
-		var once sync.Once
-		restore := s.SetSealRaceHooks(&core.SealRaceHooks{AfterSeal: func() {
-			once.Do(func() { close(sealed) })
-		}})
-		defer restore()
+		for _, tc := range []struct {
+			name string
+			err  error
+		}{{"write lands", nil}, {"store refuses write", errors.New("ask write refused")}} {
+			t.Run(tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					sink := &askingWriteSink{
+						recordingSink: &recordingSink{},
+						entered:       make(chan struct{}),
+						release:       make(chan struct{}),
+						err:           tc.err,
+					}
+					asker := &gatedAsker{entered: make(chan struct{}), release: make(chan struct{})}
+					s := askingSession(t, asker, sink)
+					defer s.SetSealRaceHooks(&core.SealRaceHooks{AfterSeal: func() { close(sink.release) }})()
 
-		out := startRun(t, s)
-		<-sink.entered
-		// The ask is registered but not offered: its record write is held.
-		if shown := s.LiveState().Asks; len(shown) != 0 {
-			t.Fatalf("the live state shows %d asks before the ask was offered", len(shown))
-		}
+					out := startRun(t, s)
+					awaitSignal(t, sink.entered, "the ask record's write")
+					if shown := s.LiveState().Asks; len(shown) != 0 {
+						t.Errorf("the live state shows %d asks before the ask was offered", len(shown))
+					}
 
-		closed := make(chan error, 1)
-		go func() { closed <- s.Close() }()
-		<-sealed
-		// The seal has ended the ask. Whether the write landed and the offer
-		// ran, so the seal retired the row, or the write gave up and the ask
-		// was never announced or offered, no row is left behind.
-		close(sink.release)
-		if err := <-closed; err != nil {
-			t.Fatalf("closing the session: %v", err)
-		}
-		awaitRun(t, out)
-		if got := s.LiveState().Asks; len(got) != 0 {
-			t.Fatalf("the live state still shows %d asks after the seal raced the ask's write", len(got))
+					err := s.Close()
+					if tc.err == nil && err != nil {
+						t.Errorf("closing after the ask write landed: %v", err)
+					}
+					if tc.err != nil && (err == nil || !strings.Contains(err.Error(), "writing run.settled")) {
+						t.Errorf("Close = %v after the store refused the ask write, want a settle write error", err)
+					}
+					awaitRun(t, out)
+					if got := s.LiveState().Asks; len(got) != 0 {
+						t.Fatalf("the live state still shows %d asks after the seal raced the ask's write", len(got))
+					}
+				})
+			})
 		}
 	})
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
@@ -157,4 +158,19 @@ func TestACloseFlushStallIsErrCloseStalled(t *testing.T) {
 		t.Fatal("the close did not finish while the flush was blocked")
 	}
 	close(sink.release)
+}
+
+func TestCloseReturnsTheOriginalFlushStall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sink := &blockedFlushSink{recordingSink: &recordingSink{}, release: make(chan struct{})}
+		defer close(sink.release)
+		s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, sink))
+		first := s.Close()
+		if !errors.Is(first, core.ErrCloseStalled) {
+			t.Fatalf("first Close = %v, want ErrCloseStalled", first)
+		}
+		if later := s.Close(); later != first {
+			t.Fatalf("later Close = %v, want the original result %v", later, first)
+		}
+	})
 }

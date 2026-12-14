@@ -84,7 +84,7 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/history` | Page recorded session history | Accepts `session_id`, optional `before_seq`, and `limit` (capped at `poo.MaxHistoryLimit`). Pages backwards; returns `items` oldest-first and `has_more`. Permission items carry `ask_id` only for a client that negotiated `live_state`. A nested tool item names its parent call's handle in `parent`. |
 | `session/tool_input` | Read one tool call's full recorded input | Requires `session_id`, `run_id`, and `handle`. Returns `{"arguments":"..."}` without a preview cap, including nested calls. Missing identifiers return `invalid_params`; unknown sessions return `session_not_found`, closing sessions return `session_closed`. An unknown run returns `run_not_found`; a missing handle within that run returns `tool_call_not_found`. A response exceeding half the output queue’s byte limit returns `internal_error`, never a truncated success. No capability negotiation is required. |
 | `session/live_state` | Read a session's live state | Requires `session_id`. Returns `{opening, state}`, the state fitted to the response line's byte budget. Answers `session_closed` while closing, `session_not_found` after removal, and `live_state_too_large` when even the minimal form does not fit. A client that did not negotiate `live_state` is answered `method_not_found`. |
-| `session/close` | Close a session and release locks | Cancels active work, stops feeds/jobs/MCP servers, closes the store, and returns `{}`. On a hub-serving binary (the handshake's `capabilities.attach`) the close retires the session for the connections attached to it; on a private-hub server the close still ends the session with the connection. |
+| `session/close` | Close a session and release locks | Settles the active run, stops feeds/jobs/MCP servers, releases the store, and returns `{}` on success or `store_error` on failure. A hub close retires the session for every attached connection. |
 | `session/attach` | Attach to a live session | Requires `session_id`, optional `after_seq`. Replays the opening's retained events after `after_seq` as `event` notifications, then returns `{session_id, opening, replayed}` and streams live events. `session_id` names a session another connection opened: the opening is reused, and hints and snapshots keep their numbers. |
 | `session/detach` | End this connection's attachment | Requires `session_id`. The session keeps running; the connection stops receiving its events. Answers `not_attached` when the connection holds no attachment. Both are methods only a hub-serving binary has: a private-hub server answers them `method_not_found`. |
 
@@ -340,12 +340,15 @@ delivered. An observer that is still sending when that time ends is
 abandoned. The events it had not handed over are never sent, and a final
 `run.settled` can be one of them.
 
-A `run/inspect` wait that is already running reports the closed run's
-outcome when the run's result is committed within
-`wire.Bounds.SettleWait`. A run that is still uncommitted when that time
-ends leaves the wait with `session_closed`. Once the close returns the
-session is gone, and a later `run/inspect` for it returns
-`session_not_found`.
+If a run is already settling, `session/close` waits up to
+`wire.Bounds.SettleWait` for its commit, including recording `run.settled`,
+before fencing writes. A failed commit, an expired wait, or an error
+releasing the store returns `store_error` instead of `{}`.
+
+A pending `run/inspect` can still report the run's committed outcome if
+its settle notification was never delivered. If no outcome is available
+when the session closes, the wait returns `session_closed`. New calls to
+`run/inspect` after the close returns receive `session_not_found`.
 
 ### Server-initiated requests
 
