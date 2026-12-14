@@ -60,7 +60,7 @@ func handlePrompt(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return exit{usageExitCode}
 	}
 	overrides.ProjectPrompt = o.projectPrompt
-	opts := runtimeOptions(pooOptions(settings, config.EnvOverrides(overrides), workDir))
+	opts := pooOptions(settings, config.EnvOverrides(overrides), workDir).BuildOptions()
 	opts.Askers = []string{"decide"}
 	opts.NoChatModel = true
 	runtime, err := config.Build(opts)

@@ -167,7 +167,7 @@ func handleRun(parent context.Context, inv clicontract.Invocation, stdout, stder
 	overrides.ProjectPrompt = o.projectPrompt
 	overrides.PermissionFallback = o.permissionFallback
 	composition := pooOptions(settings, config.EnvOverrides(overrides), workDir)
-	opts := runtimeOptions(composition)
+	opts := composition.BuildOptions()
 	// The command has no wire client, so it only links the decide asker.
 	opts.Askers = []string{"decide"}
 	runtime, err := config.Build(opts)

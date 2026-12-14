@@ -42,7 +42,7 @@ func TestTheSqliteStoreBackendIsRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
-	runtime, err := config.Build(runtimeOptions(pooOptions(settings, config.Overrides{}, t.TempDir())))
+	runtime, err := config.Build(pooOptions(settings, config.Overrides{}, t.TempDir()).BuildOptions())
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}

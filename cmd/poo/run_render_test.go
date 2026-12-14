@@ -36,7 +36,7 @@ func TestAPromptThatFailsWithTheAddedToolTakesTheConfigExit(t *testing.T) {
 	composition.PromptFS = fstest.MapFS{
 		"base.md": {Data: []byte(`{{range .Tools}}{{if eq . "finish"}}{{index $.Tools 99}}{{end}}{{end}}the base` + "\n")},
 	}
-	opts := runtimeOptions(composition)
+	opts := composition.BuildOptions()
 	opts.Askers = []string{"decide"}
 	runtime, err := config.Build(opts)
 	if err != nil {

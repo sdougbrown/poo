@@ -56,7 +56,7 @@ func modelFromFlags(t *testing.T, o *runOptions) core.ModelInfo {
 	if err := o.apply(settings); err != nil {
 		t.Fatalf("applying the flags: %v", err)
 	}
-	opts := runtimeOptions(pooOptions(settings, config.Overrides{Reasoning: o.reasoningEffort}, t.TempDir()))
+	opts := pooOptions(settings, config.Overrides{Reasoning: o.reasoningEffort}, t.TempDir()).BuildOptions()
 	runtime, err := config.Build(opts)
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)

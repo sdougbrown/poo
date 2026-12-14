@@ -101,7 +101,7 @@ func TestTheBinaryFindsAndCallsAnMCPTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decoding the settings: %v", err)
 	}
-	runtime, err := config.Build(runtimeOptions(pooOptions(settings, config.Overrides{}, dir)))
+	runtime, err := config.Build(pooOptions(settings, config.Overrides{}, dir).BuildOptions())
 	if err != nil {
 		t.Fatalf("building the runtime: %v", err)
 	}

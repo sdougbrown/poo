@@ -54,7 +54,7 @@ func TestMCPSelectionWithoutALauncherFailsTheBuild(t *testing.T) {
 	// The command's own build passes the launcher it links, and a
 	// selecting profile builds: the launcher is what makes the
 	// selection runnable.
-	opts := runtimeOptions(pooOptions(settings, config.Overrides{}, dir))
+	opts := pooOptions(settings, config.Overrides{}, dir).BuildOptions()
 	runtime, err := config.Build(opts)
 	if err != nil {
 		t.Fatalf("building with the linked launcher: %v", err)

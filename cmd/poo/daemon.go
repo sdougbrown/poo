@@ -84,7 +84,7 @@ func (o *daemonOptions) validate(name string, stderr io.Writer) bool {
 // seams: the daemon runs no LSP or MCP server processes, and its asks go
 // to the decide asker.
 func daemonBuildOptions(settings *config.Settings, overrides config.Overrides, workDir string) config.BuildOptions {
-	opts := runtimeOptions(pooOptions(settings, overrides, workDir))
+	opts := pooOptions(settings, overrides, workDir).BuildOptions()
 	opts.LSPLauncher = nil
 	opts.MCPLauncher = nil
 	opts.Askers = []string{"decide"}

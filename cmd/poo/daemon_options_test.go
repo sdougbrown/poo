@@ -10,7 +10,7 @@ import (
 func TestDaemonOptionsLeaveOutSessionOnlyLaunchers(t *testing.T) {
 	settings := &config.Settings{}
 	dir := t.TempDir()
-	standard := runtimeOptions(pooOptions(settings, config.Overrides{}, dir))
+	standard := pooOptions(settings, config.Overrides{}, dir).BuildOptions()
 	if standard.LSPLauncher == nil || standard.MCPLauncher == nil {
 		t.Fatal("the standard composition no longer links the LSP and MCP launchers the daemon leaves out")
 	}

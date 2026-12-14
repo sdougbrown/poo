@@ -43,7 +43,7 @@ func handleRoles(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		fmt.Fprintf(stderr, "poo roles: %v\n", err)
 		return exit{usageExitCode}
 	}
-	profile, err := config.ResolveProfileName(runtimeOptions(pooOptions(settings, overrides, "")))
+	profile, err := config.ResolveProfileName(pooOptions(settings, overrides, "").BuildOptions())
 	if err != nil {
 		fmt.Fprintf(stderr, "poo roles: %v\n", err)
 		return exit{usageExitCode}
