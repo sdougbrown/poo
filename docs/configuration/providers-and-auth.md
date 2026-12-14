@@ -212,6 +212,8 @@ roles:
 
 The API reports its prompt-cache counts in its own words (`prompt_cache_hit_tokens` at the usage's top level), which the transport reads into the same cache-read accounting an OpenAI-shaped server fills through `prompt_tokens_details`. When the model list advertises effort levels, the probe records the model as effort-controlled and the levels are the ones the list named; when it advertises none, reasoning control stays unknown.
 
+The model list carries no tool-calling flag, so the catalog's `deepseek` family rule supplies the tools mode: a request that carries `tools` is answered with the wire's own `tool_calls`. A request without them is not refused. The model writes the call it meant to make into the content, in its own serializer markup (`<｜｜DSML｜｜ invoke name="bash">`), and the run then settles on an answer that never acted. The same rule names the `leaked_tool_markup` quirk, so a call that arrives as markup instead of a tool call leaves the prose, the model gets a note naming the lost call, and the next turn sends it again.
+
 ### Baseten (`baseten`)
 
 ```sh

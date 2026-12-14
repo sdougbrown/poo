@@ -996,3 +996,33 @@ func TestTheMergedLevelListCarriesOneOffWord(t *testing.T) {
 		t.Errorf("the levels come from %q, want settings", info.Source["reasoning.levels"])
 	}
 }
+
+// TestTheDeepSeekFamilySendsItsToolsNatively covers the family rule: a
+// DeepSeek model answers a request that carries tools with the wire's own
+// tool_calls, so the rule gives it native tools. Without the rule the model
+// resolves to no tools mode at all, the request carries no tools array, and
+// the model writes its calls into the content instead. The rule also names
+// leaked_tool_markup, so a request that still loses its call says so.
+func TestTheDeepSeekFamilySendsItsToolsNatively(t *testing.T) {
+	settings := localSettings()
+	settings.Models["deepseek-flash"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "deepseek-flash",
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("deepseek-flash")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Tools.Mode != core.ToolsNative {
+		t.Errorf("the tools mode is %q, want native", info.Tools.Mode)
+	}
+	for _, name := range info.Quirks {
+		if !openai.KnowsQuirk(name) {
+			t.Errorf("the family names the quirk %q, which the transport does not ship", name)
+		}
+	}
+	if !slices.Contains(info.Quirks, "leaked_tool_markup") {
+		t.Errorf("the quirks are %v, want leaked_tool_markup among them", info.Quirks)
+	}
+}

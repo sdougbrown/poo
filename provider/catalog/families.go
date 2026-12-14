@@ -83,6 +83,18 @@ var families = []family{
 			"the catalog cannot turn the thinking off.",
 	},
 	{
+		name:  "deepseek",
+		match: hasPrefix("deepseek"),
+		describe: func(info *core.ModelInfo) {
+			info.Tools = core.ToolCalling{Mode: core.ToolsNative, TextFormat: "auto"}
+			info.Quirks = []string{"leaked_tool_markup"}
+		},
+		note: "deepseek answers a request that carries tools with the wire's own " +
+			"tool_calls, and writes its calls as serializer markup in the content " +
+			"when the request carries none: the leaked_tool_markup quirk strips " +
+			"that markup and tells the model the call never arrived.",
+	},
+	{
 		name:  "subq-savant",
 		match: hasPrefix("subq-savant"),
 		describe: func(info *core.ModelInfo) {
