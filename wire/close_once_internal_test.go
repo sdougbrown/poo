@@ -160,6 +160,41 @@ func TestHubCloseDoesNotReleaseDuringCoreTeardown(t *testing.T) {
 	})
 }
 
+func TestHubClosePreservesReleaseErrorFromAnotherHub(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		newHub := func(release func() error) *Hub {
+			t.Helper()
+			hub := NewHub()
+			srv := newServer(Options{Hub: hub})
+			sess, err := core.New(core.Options{
+				Transport: &holdingTransport{}, SessionID: "s1", WorkingDir: t.TempDir(),
+				Model: core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !srv.register(srv.newEntry(sess, &Info{Release: release})) {
+				t.Fatal("could not register session")
+			}
+			return hub
+		}
+		release := newHeldRelease()
+		defer release.letGo()
+		other := newHub(release.release)
+		hub := newHub(other.Close)
+		_ = hub.Close()
+		err := hub.Wait(t.Context())
+		<-release.entered
+		if !errors.Is(err, core.ErrCloseInProgress) {
+			t.Errorf("Hub.Wait = %v while the other hub is releasing, want ErrCloseInProgress", err)
+		}
+		release.letGo()
+		if err := other.Wait(t.Context()); err != nil {
+			t.Fatalf("waiting for the other hub: %v", err)
+		}
+	})
+}
+
 func TestHubCloseRejectsReleaseReentry(t *testing.T) {
 	for _, fromHub := range []bool{true, false} {
 		name := "from a connection close"
@@ -180,6 +215,9 @@ func TestHubCloseRejectsReleaseReentry(t *testing.T) {
 			entry := srv.newEntry(sess, &Info{Release: func() error {
 				err := hub.Close()
 				reentered <- err
+				if err == core.ErrCloseInProgress {
+					return nil
+				}
 				return err
 			}})
 			if !srv.register(entry) {

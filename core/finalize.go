@@ -1348,7 +1348,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	// closer that fails says so without holding anything up — the
 	// fence, the writes and the flush below still run.
 	if s.attachClose != nil {
-		if err := s.attachClose(); err != nil && err != ErrCloseInProgress {
+		if err := s.attachClose(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -1394,7 +1394,8 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 }
 
 // WaitClosed waits for the result of Close without starting it.
-// Cancelling ctx stops only the wait. Do not wait from a teardown callback.
+// Cancelling ctx stops only the wait.
+// Do not call WaitClosed from the session's own teardown callback; it waits for the callback to return.
 func (s *Session) WaitClosed(ctx context.Context) error {
 	s.mu.Lock()
 	done := s.closeDoneLocked()

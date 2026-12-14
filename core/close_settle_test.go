@@ -27,6 +27,9 @@ func TestCloseRejectsReentryAndConcurrentClose(t *testing.T) {
 				err := s.Close()
 				reentered <- err
 				<-release
+				if err == core.ErrCloseInProgress {
+					return nil
+				}
 				return err
 			}, nil
 		}))
@@ -54,6 +57,19 @@ func TestCloseRejectsReentryAndConcurrentClose(t *testing.T) {
 	letGo()
 	if err := awaitSignal(t, closed, "the owning Close to finish"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestClosePreservesInProgressErrorFromAttach(t *testing.T) {
+	s := newTestSession(t, testOptions(t, scripted(nil), &echoTool{}, &recordingSink{}),
+		core.WithSessionAttach(func(context.Context, *core.Attach) (func() error, error) {
+			return func() error { return core.ErrCloseInProgress }, nil
+		}))
+	if err := s.Close(); !errors.Is(err, core.ErrCloseInProgress) {
+		t.Errorf("Close = %v, want the attach closer's ErrCloseInProgress", err)
+	}
+	if err := s.WaitClosed(t.Context()); !errors.Is(err, core.ErrCloseInProgress) {
+		t.Errorf("WaitClosed = %v, want the attach closer's ErrCloseInProgress", err)
 	}
 }
 

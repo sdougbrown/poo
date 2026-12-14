@@ -198,7 +198,7 @@ func (h *Hub) closeSessions(entries []*session) {
 
 // Wait returns the joined close and release errors from the sessions
 // the hub held when Close started. It does not start or cancel teardown.
-// Do not wait from a teardown callback.
+// Do not call Wait from the hub's own teardown callback; it waits for the callback to return.
 func (h *Hub) Wait(ctx context.Context) error {
 	h.mu.Lock()
 	done := h.closeDoneLocked()

@@ -830,9 +830,7 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	entry.markClosed()
 	// Step 7: the lock is released, and the session is gone.
 	if entry.info != nil && entry.info.Release != nil {
-		if err := entry.info.Release(); err != core.ErrCloseInProgress {
-			closeErr = errors.Join(closeErr, err)
-		}
+		closeErr = errors.Join(closeErr, entry.info.Release())
 	}
 	for _, s := range servers {
 		s.removeSession(entry)
