@@ -75,6 +75,8 @@ type Capabilities struct {
 	Feeds bool `json:"feeds"`
 	// AttachmentRefs says the binary resolves blob_id on prompts and messages.
 	AttachmentRefs bool `json:"attachment_refs,omitempty"`
+	// InputSubmissions says the server tracks session-scoped input submissions.
+	InputSubmissions bool `json:"input_submissions,omitempty"`
 	// Fork says the binary can copy a session into a new one with
 	// session/fork.
 	Fork bool `json:"fork,omitempty"`
@@ -1129,6 +1131,8 @@ func (b Base64) MarshalJSON() ([]byte, error) {
 
 // PromptParams are the params of run/prompt.
 type PromptParams struct {
+	// SubmissionID identifies this submission across retries.
+	SubmissionID string `json:"submission_id,omitempty"`
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
 	// Text is the prompt.
@@ -1147,6 +1151,8 @@ type PromptResult struct {
 
 // MessageParams are the params of run/message.
 type MessageParams struct {
+	// SubmissionID identifies this submission across retries.
+	SubmissionID string `json:"submission_id,omitempty"`
 	// SessionID identifies the session.
 	SessionID string `json:"session_id"`
 	// Text is the message.
@@ -1164,6 +1170,21 @@ type MessageParams struct {
 type MessageResult struct {
 	// InputID identifies the accepted input.
 	InputID string `json:"input_id"`
+}
+
+// SubmissionParams identifies one submission in a session.
+type SubmissionParams struct {
+	SessionID    string `json:"session_id"`
+	SubmissionID string `json:"submission_id"`
+}
+
+// SubmissionResult reports the outcome the server still remembers.
+type SubmissionResult struct {
+	// Status is accepted, refused, or unknown.
+	Status    string `json:"status"`
+	RunID     string `json:"run_id,omitempty"`
+	InputID   string `json:"input_id,omitempty"`
+	ErrorCode string `json:"error_code,omitempty"`
 }
 
 // UsageEvent is the payload of the usage event: the token accounting

@@ -166,6 +166,9 @@ type Options struct {
 	// ResolveAttachments enables blob_id on run/prompt and run/message.
 	// Nil accepts only inline attachments.
 	ResolveAttachments AttachmentResolver
+	// OnSubmissionAccepted receives each new tagged acceptance after its core record.
+	// Calls may overlap. The callback must return promptly and must not panic.
+	OnSubmissionAccepted func(SubmissionAcceptance)
 	// Hub owns the sessions this process serves. When it is nil, the
 	// server owns the sessions itself: they live as long as the
 	// connection does, and the connection's end closes them — the one
@@ -185,6 +188,15 @@ type Options struct {
 // resolution precedes admission and a client may repeat the request.
 // Honor cancellation at connection teardown and set shorter I/O deadlines.
 type AttachmentResolver func(ctx context.Context, sessionID string, blobIDs []string) ([][]byte, error)
+
+// SubmissionAcceptance identifies a recorded input and the references it used.
+type SubmissionAcceptance struct {
+	SessionID    string
+	SubmissionID string
+	RunID        string
+	InputID      string
+	BlobIDs      []string
+}
 
 // FactoryEnv is what the server gives the factory when it builds a session.
 type FactoryEnv struct {
@@ -859,6 +871,7 @@ func (s *server) liveStateEnabled() bool {
 func (s *server) baseInitializeResult(version int) protocol.InitializeResult {
 	caps := s.factory.Capabilities()
 	caps.AttachmentRefs = s.opts.ResolveAttachments != nil
+	caps.InputSubmissions = true
 	caps.LiveState = s.liveStateEnabled()
 	caps.Fork = s.canFork()
 	caps.Attach = s.attachCapable()

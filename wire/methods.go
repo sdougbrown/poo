@@ -49,6 +49,8 @@ func (s *server) dispatch(req protocol.Request) (any, *protocol.Error) {
 		return s.sessionHistory(req.Params)
 	case protocol.MethodSessionEventAttachments:
 		return s.sessionEventAttachments(req)
+	case protocol.MethodSessionSubmission:
+		return s.sessionSubmission(req.Params)
 	case protocol.MethodSessionToolInput:
 		return s.sessionToolInput(req)
 	case protocol.MethodSessionLiveState:
@@ -780,18 +782,23 @@ func (s *server) agentPrompt(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
-	if params.Text == "" {
-		return nil, invalidParams("the prompt text is required")
-	}
-	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, false)
-	if rerr != nil {
-		return nil, rerr
-	}
-	runID, err := entry.sess.Prompt(context.Background(), params.Text, opts...)
-	if err != nil {
-		return nil, failure(err)
-	}
-	return protocol.PromptResult{RunID: runID}, nil
+	return s.submit(entry, params.SubmissionID, protocol.MethodRunPrompt, params, params.Attachments, func() submissionOutcome {
+		if params.Text == "" {
+			return submissionOutcome{err: invalidParams("the prompt text is required"), terminal: true}
+		}
+		opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, false)
+		if rerr != nil {
+			return submissionOutcome{err: rerr}
+		}
+		if params.SubmissionID != "" {
+			opts = append(opts, core.WithSubmissionID(params.SubmissionID))
+		}
+		runID, err := entry.sess.Prompt(context.Background(), params.Text, opts...)
+		if err != nil {
+			return submissionOutcome{err: failure(err)}
+		}
+		return submissionOutcome{result: protocol.PromptResult{RunID: runID}}
+	})
 }
 
 // agentMessage sends a message to the active run.
@@ -804,22 +811,33 @@ func (s *server) agentMessage(raw json.RawMessage) (any, *protocol.Error) {
 	if rerr != nil {
 		return nil, rerr
 	}
-	if params.Text == "" {
-		return nil, invalidParams("the message text is required")
+	if params.Mode == "" {
+		params.Mode = string(core.Steer)
 	}
-	mode, rerr := inputMode(params.Mode)
-	if rerr != nil {
-		return nil, rerr
-	}
-	opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, true)
-	if rerr != nil {
-		return nil, rerr
-	}
-	inputID, err := entry.sess.Send(params.Text, mode, opts...)
-	if err != nil {
-		return nil, failure(err)
-	}
-	return protocol.MessageResult{InputID: inputID}, nil
+	return s.submit(entry, params.SubmissionID, protocol.MethodRunMessage, params, params.Attachments, func() submissionOutcome {
+		if params.Text == "" {
+			return submissionOutcome{err: invalidParams("the message text is required"), terminal: true}
+		}
+		mode, rerr := inputMode(params.Mode)
+		if rerr != nil {
+			if params.SubmissionID != "" {
+				rerr = invalidParams("the mode must be steer, interrupt or follow_up")
+			}
+			return submissionOutcome{err: rerr, terminal: true}
+		}
+		opts, rerr := s.inputOptions(entry.sess, params.Delivered, params.Attachments, true)
+		if rerr != nil {
+			return submissionOutcome{err: rerr}
+		}
+		if params.SubmissionID != "" {
+			opts = append(opts, core.WithSubmissionID(params.SubmissionID))
+		}
+		inputID, err := entry.sess.Send(params.Text, mode, opts...)
+		if err != nil {
+			return submissionOutcome{err: failure(err)}
+		}
+		return submissionOutcome{result: protocol.MessageResult{InputID: inputID}}
+	})
 }
 
 // inputMode returns the mode a message is delivered in.

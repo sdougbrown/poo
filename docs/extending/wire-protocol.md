@@ -170,6 +170,41 @@ stalls the ask.
 | `models/list` | Return the effective model catalog | Accepts optional `refresh: true`. Returns `{"models": [...]}`. |
 | `settings/get` | Return effective merged settings | Returns the post-override settings object. |
 
+### Input submissions
+
+When the server advertises `capabilities.input_submissions`, send a fresh `submission_id` with `run/prompt` or `run/message`. Use a nonblank string of at most 128 bytes. Keep it separate from the JSON-RPC request ID.
+
+The server matches the method, text, mode, delivery note, and attachment sources in order, including any media types. An omitted mode is equivalent to `steer`.
+
+If the ID and input match, the server returns the retained outcome without another admission or attachment lookup. Different input under a retained ID returns `submission_conflict`.
+
+After losing a reply, reattach and look for the exact `submission_id` in replay.
+
+- For prompts, `run.started` confirms admission and carries the `run_id`.
+- For messages, `input.queued` confirms admission and carries the `input_id`. The `input.delivered` event also includes the submission ID.
+
+Admission does not mean the model answered or even reached the input.
+
+Call `session/submission` with `session_id` and `submission_id` when replay does not establish the outcome:
+
+| `status` | Other fields | Client action |
+|---|---|---|
+| `accepted` | `run_id` for a prompt or `input_id` for a message | Use the original ID. Do not resend. |
+| `refused` | `error_code` | Report the rejection. Use a fresh ID for corrected input. |
+| `unknown` | None | Keep the send marked uncertain. Do not automatically resend, even with the same ID. |
+
+`unknown` can mean the server never received the request, admission is still pending, or the server no longer remembers the outcome. Unrelated activity and silence prove neither acceptance nor rejection. Recheck after reconnecting or let the user decide whether to risk a duplicate.
+
+The server keeps the last 256 recorded outcomes in memory per session opening. Once it evicts an outcome, a request using that ID can be admitted again.
+
+Reconnecting to a shared hub preserves the window. Reopening the session or restarting the server clears it.
+
+Empty text and invalid modes produce retained refusals. A transient failure, such as `not_running`, does not reserve the ID. A `busy` reply to an overlapping retry does not tell you whether the original attempt was accepted.
+
+Set `wire.Options.OnSubmissionAccepted` to consume blobs after admission. The callback receives the session and submission IDs, the run or input ID, and the blob IDs in request order.
+
+The callback runs once on admission, not on retries in the retained window. Resolution alone does not authorize consumption.
+
 ### Image attachments
 
 `run/prompt` and `run/message` accept an ordered `attachments` array. Give each image exactly one source:
