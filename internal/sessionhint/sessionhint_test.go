@@ -9,7 +9,7 @@ func TestResumeRendersTheCommandForAPerson(t *testing.T) {
 		id   string
 		sess string
 		dir  string
-		args []string
+		args []flagValue
 		want string
 	}{
 		{
@@ -28,6 +28,14 @@ func TestResumeRendersTheCommandForAPerson(t *testing.T) {
 			want: "session s2: resume with poo tui --resume s2 --working-dir '/my repo'",
 		},
 		{
+			name: "a name and a directory with single quotes",
+			door: "poo repl",
+			id:   "s5",
+			sess: "fix's",
+			dir:  "/it's",
+			want: "session s5 (fix's): resume with poo repl --resume s5 --working-dir '/it'\\''s'",
+		},
+		{
 			name: "no working directory",
 			door: "poo repl",
 			id:   "s3",
@@ -38,7 +46,7 @@ func TestResumeRendersTheCommandForAPerson(t *testing.T) {
 			door: "poo repl",
 			id:   "s4",
 			dir:  "/repo",
-			args: []string{"serve", "--settings=/my config.yaml", "--session-dir", "/store/dir", "--model=other"},
+			args: StoreFlags("/my config.yaml", "/store/dir"),
 			want: "session s4: resume with poo repl --resume s4 --settings '/my config.yaml' --session-dir /store/dir --working-dir /repo",
 		},
 	}

@@ -53,6 +53,14 @@ type Options struct {
 	// In and draws to Out.
 	In  io.Reader
 	Out io.Writer
+	// SettingsPath is the settings file the line resolved, absolute, and
+	// empty when the line named none. The exit hint carries it so the
+	// printed command reopens the same settings.
+	SettingsPath string
+	// SessionDir is the session directory the line resolved, absolute,
+	// and empty when the line named none. The exit hint carries it so
+	// the printed command reopens the same store.
+	SessionDir string
 	// Mouse starts the interface capturing the mouse, so the wheel scrolls
 	// the transcript. Off (--mouse=false), the terminal keeps the mouse for
 	// its own selection. Alt-M or the palette toggles it while it runs.
@@ -101,15 +109,8 @@ func Run(opts Options) int {
 	// The title is cleared on the way out, the way the renderer clears one
 	// a view set.
 	_, _ = io.WriteString(out, term.title(""))
-	if sess.info.SessionID != "" && sess.info.Mode != "ephemeral" {
-		name, dir := sess.info.Name, opts.WorkingDir
-		if m.state.Session.ID != "" {
-			name = m.state.Session.Name
-			if m.state.Session.WorkingDir != "" {
-				dir = m.state.Session.WorkingDir
-			}
-		}
-		fmt.Fprintln(out, sessionhint.Resume("poo tui", sess.info.SessionID, name, dir, opts.ServerArgs))
+	if line := sessionhint.Exit("poo tui", tuiIdentity(sess, m, opts)); line != "" {
+		fmt.Fprintln(out, line)
 	}
 	if err != nil && !errors.Is(err, tea.ErrProgramKilled) {
 		fmt.Fprintf(out, "poo tui: %v\n", err)
@@ -300,6 +301,24 @@ func (s *session) close() {
 	if s.wait != nil {
 		_ = s.wait()
 	}
+}
+
+// tuiIdentity assembles the exit hint's identity: the opened session's
+// facts, folded with the live state's where it carries the session.
+func tuiIdentity(sess *session, m *model, opts Options) sessionhint.Identity {
+	id := sessionhint.Identity{
+		ID:         sess.info.SessionID,
+		Mode:       sess.info.Mode,
+		OpenName:   sess.info.Name,
+		OpenDir:    opts.WorkingDir,
+		StoreFlags: sessionhint.StoreFlags(opts.SettingsPath, opts.SessionDir),
+	}
+	if m.state.Session.ID != "" {
+		id.LiveID = m.state.Session.ID
+		id.LiveName = m.state.Session.Name
+		id.LiveDir = m.state.Session.WorkingDir
+	}
+	return id
 }
 
 // handshakeFailure turns a refused handshake into what the person can act on.

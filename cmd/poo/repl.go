@@ -62,10 +62,12 @@ func handleRepl(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 		return code
 	}
 	return exit{repl.Run(repl.Options{
-		ServerArgs:  session.serverArgs,
-		WorkingDir:  session.workingDir,
-		ResumeID:    session.resumeID,
-		HistoryFile: historyPath(),
+		ServerArgs:   session.serverArgs,
+		WorkingDir:   session.workingDir,
+		SettingsPath: session.settingsPath,
+		SessionDir:   session.sessionDir,
+		ResumeID:     session.resumeID,
+		HistoryFile:  historyPath(),
 	})}
 }
 
@@ -81,6 +83,12 @@ type doorSession struct {
 	serverArgs []string
 	// workingDir is where the session's tools work.
 	workingDir string
+	// settingsPath is the settings file the line resolved, absolute,
+	// empty when the line named none.
+	settingsPath string
+	// sessionDir is the session directory the line resolved, absolute,
+	// empty when the line named none.
+	sessionDir string
 	// resumeID is the session the interface reopens, empty for a new one.
 	resumeID string
 	// copyScreen says what the fullscreen interface's drag copies: the
@@ -112,12 +120,22 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 		return doorSession{}, exit{usageExitCode}, false
 	}
 
-	// The door resolves its settings once: the profile word and the
-	// session it opens read the same document.
-	settings, err := o.settings(workingDir)
+	// The door resolves its settings once: the profile word, the
+	// session it opens, and the exit hint's store flags read the same
+	// document.
+	settingsPath, settings, err := o.settingsResolved(workingDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", name, err)
 		return doorSession{}, exit{usageExitCode}, false
+	}
+	overrides, err := o.overrides()
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", name, err)
+		return doorSession{}, exit{usageExitCode}, false
+	}
+	sessionDir, err := config.SessionDirectory(settings, overrides)
+	if err != nil {
+		sessionDir = ""
 	}
 	serverArgs := o.serverArgs(inv, settings)
 	resumeID, err := o.resumeID(workingDir, settings)
@@ -138,6 +156,7 @@ func (o *replOptions) resolve(inv clicontract.Invocation, name string, stderr io
 	}
 	return doorSession{
 		serverArgs: serverArgs, workingDir: workingDir, resumeID: resumeID,
+		settingsPath: settingsPath, sessionDir: sessionDir,
 		copyScreen: settings.UICopy == "screen",
 	}, exit{}, true
 }

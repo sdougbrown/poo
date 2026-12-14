@@ -65,6 +65,14 @@ type Options struct {
 	// HistoryFile holds the input history between sessions. An empty
 	// name keeps no history.
 	HistoryFile string
+	// SettingsPath is the settings file the line resolved, absolute, and
+	// empty when the line named none. The exit hint carries it so the
+	// printed command reopens the same settings.
+	SettingsPath string
+	// SessionDir is the session directory the line resolved, absolute,
+	// and empty when the line named none. The exit hint carries it so
+	// the printed command reopens the same store.
+	SessionDir string
 	// In and Out default to the process's own. Everything the person
 	// reads goes to Out; failures render there too, like the rest of
 	// the transcript.
@@ -107,12 +115,18 @@ func Run(opts Options) int {
 		ctx:  context.Background(),
 	}
 	code := m.run()
-	if m.sessionID != "" && m.sessionMode != "ephemeral" {
+	identity := sessionhint.Identity{
+		ID:         m.sessionID,
+		Mode:       m.sessionMode,
+		OpenName:   m.sessionName,
+		OpenDir:    opts.WorkingDir,
+		StoreFlags: sessionhint.StoreFlags(opts.SettingsPath, opts.SessionDir),
+	}
+	if line := sessionhint.Exit("poo repl", withLive(m.live, identity)); line != "" {
 		if m.r != nil && m.r.layout == nil && len(m.r.transcript.Bytes()) > 0 && m.r.transcript.Bytes()[len(m.r.transcript.Bytes())-1] != '\n' {
 			fmt.Fprintln(out)
 		}
-		name, dir := m.sessionIdentity()
-		fmt.Fprintln(out, sessionhint.Resume("poo repl", m.sessionID, name, dir, opts.ServerArgs))
+		fmt.Fprintln(out, line)
 	}
 	return code
 }
@@ -1493,24 +1507,6 @@ func (m *machine) answer(text string, input input) {
 		m.r.failure(err.Error())
 	}
 	input.prompt(m.prompt())
-}
-
-// sessionIdentity names the session and the directory it works in: the
-// live state's answer while it carries the session, and the opened
-// session's header otherwise.
-func (m *machine) sessionIdentity() (name, dir string) {
-	name, dir = m.sessionName, m.opts.WorkingDir
-	if m.live == nil {
-		return name, dir
-	}
-	liveName, liveDir, liveID := m.live.session()
-	if liveID == "" {
-		return name, dir
-	}
-	if liveDir != "" {
-		dir = liveDir
-	}
-	return liveName, dir
 }
 
 // shutdown closes the session, closes the server's input so its read

@@ -11,9 +11,9 @@ import (
 // opened the session ("poo repl" or "poo tui"), id the session id, name
 // the session's name (empty when unnamed), and dir the directory the
 // session works in (empty when unknown). serverArgs are the flags the
-// interface started its server with; the store-selection flags among
-// them are carried into the resume command so it finds the session.
-func Resume(door, id, name, dir string, serverArgs []string) string {
+// interface resolved; StoreFlags builds them, and the resume command
+// carries them so it finds the session.
+func Resume(door, id, name, dir string, serverArgs []flagValue) string {
 	var b strings.Builder
 	b.WriteString("session ")
 	b.WriteString(id)
@@ -24,7 +24,7 @@ func Resume(door, id, name, dir string, serverArgs []string) string {
 	b.WriteString(door)
 	b.WriteString(" --resume ")
 	b.WriteString(shellQuote(id))
-	for _, flag := range storeFlags(serverArgs) {
+	for _, flag := range serverArgs {
 		b.WriteString(" --")
 		b.WriteString(flag.name)
 		b.WriteString(" ")
@@ -37,25 +37,16 @@ func Resume(door, id, name, dir string, serverArgs []string) string {
 	return b.String()
 }
 
-// storeFlags returns the flags a resume needs to reopen the session's
-// store: the settings file and the session directory, when the line
-// supplied them.
-func storeFlags(args []string) []flagValue {
+// StoreFlags returns the flags a resume needs to reopen the session's
+// store: the settings file and the session directory, when the door
+// resolved them. An empty path adds no flag.
+func StoreFlags(settingsPath, sessionDir string) []flagValue {
 	var out []flagValue
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		for _, name := range []string{"settings", "session-dir"} {
-			prefix := "--" + name
-			if arg == prefix && i+1 < len(args) {
-				out = append(out, flagValue{name: name, value: args[i+1]})
-				i++
-				break
-			}
-			if value, ok := strings.CutPrefix(arg, prefix+"="); ok {
-				out = append(out, flagValue{name: name, value: value})
-				break
-			}
-		}
+	if settingsPath != "" {
+		out = append(out, flagValue{name: "settings", value: settingsPath})
+	}
+	if sessionDir != "" {
+		out = append(out, flagValue{name: "session-dir", value: sessionDir})
 	}
 	return out
 }
@@ -64,6 +55,45 @@ func storeFlags(args []string) []flagValue {
 type flagValue struct {
 	name  string
 	value string
+}
+
+// Identity is what a door knows about the session it opened, and the
+// gate and name selection both doors read. LiveName and LiveDir are the
+// live state's answer; either may be empty when the state is a fitted
+// form that carries the id without the field, and an empty one falls
+// back to the opened session's.
+type Identity struct {
+	ID       string
+	Mode     string
+	OpenName string
+	OpenDir  string
+	LiveID   string
+	LiveName string
+	LiveDir  string
+	// StoreFlags are the store-selection flags the door resolved, built
+	// by StoreFlags; the printed command carries them so it finds the
+	// session's store.
+	StoreFlags []flagValue
+}
+
+// Exit renders the line a door prints on exit, and the empty string when
+// the session has nothing a resume can open: no id, or the ephemeral
+// mode. The gate and the identity selection are here once, so both doors
+// print the same hint for the same session.
+func Exit(door string, id Identity) string {
+	if id.ID == "" || id.Mode == "ephemeral" {
+		return ""
+	}
+	name, dir := id.OpenName, id.OpenDir
+	if id.LiveID != "" {
+		if id.LiveName != "" {
+			name = id.LiveName
+		}
+		if id.LiveDir != "" {
+			dir = id.LiveDir
+		}
+	}
+	return Resume(door, id.ID, name, dir, id.StoreFlags)
 }
 
 // shellQuote leaves a safe word bare and quotes a word a shell would split.
