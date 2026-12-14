@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -697,10 +698,10 @@ func (s *server) lookup(id string) (*session, *protocol.Error) {
 // A private-hub server owns its sessions, so the teardown closes them.
 // A hub server owns none: the teardown ends its attachments, and the
 // sessions live on in the hub for the connections still attached.
-func (s *server) closeAll(source string) {
+func (s *server) closeAll(source string) error {
 	if s.hub != nil {
 		s.detachAll(source)
-		return
+		return nil
 	}
 	s.mu.Lock()
 	entries := make([]*session, 0, len(s.sessions))
@@ -708,9 +709,11 @@ func (s *server) closeAll(source string) {
 		entries = append(entries, entry)
 	}
 	s.mu.Unlock()
+	var errs []error
 	for _, entry := range entries {
-		s.closeSession(entry, source)
+		errs = append(errs, s.closeSession(entry, source))
 	}
+	return errors.Join(errs...)
 }
 
 // detachAll ends every attachment the connection holds.
@@ -756,17 +759,7 @@ func (entry *session) close(source string, settleWait time.Duration, owner *serv
 	entry.mu.Lock()
 	if done := entry.closeDone; done != nil {
 		entry.mu.Unlock()
-		// A Release callback can call Hub.Close while its entry is still
-		// closing. The hub must not wait for that callback to return.
-		if owner == nil {
-			select {
-			case <-done:
-			default:
-				return core.ErrCloseInProgress
-			}
-		} else {
-			<-done
-		}
+		<-done
 		return entry.closeErr
 	}
 	done := make(chan struct{})
@@ -778,6 +771,9 @@ func (entry *session) close(source string, settleWait time.Duration, owner *serv
 	entry.closeErr = err
 	close(done)
 	entry.mu.Unlock()
+	if entry.hub != nil {
+		entry.hub.removeSession(entry)
+	}
 	return err
 }
 
@@ -804,7 +800,8 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	if source == sourceTransportFailed {
 		entry.sess.Cancel(source)
 	}
-	closeErr := entry.sess.CloseWithSettleWait(settleWait)
+	_ = entry.sess.CloseWithSettleWait(settleWait)
+	closeErr := entry.sess.WaitClosed(context.Background())
 	// The extension hears the close while the session's methods are
 	// refused but its log still takes events, so an event it sends here
 	// is queued before the close returns, though the close does not wait
@@ -833,13 +830,12 @@ func (entry *session) closeWork(source string, settleWait time.Duration, owner *
 	entry.markClosed()
 	// Step 7: the lock is released, and the session is gone.
 	if entry.info != nil && entry.info.Release != nil {
-		closeErr = errors.Join(closeErr, entry.info.Release())
+		if err := entry.info.Release(); err != core.ErrCloseInProgress {
+			closeErr = errors.Join(closeErr, err)
+		}
 	}
 	for _, s := range servers {
 		s.removeSession(entry)
-	}
-	if entry.hub != nil {
-		entry.hub.removeSession(entry)
 	}
 	return closeErr
 }

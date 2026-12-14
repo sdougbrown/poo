@@ -138,8 +138,8 @@ type Session struct {
 	leaseStop chan struct{}
 	// closed reports that the session is closing or closed.
 	closed bool
-	// closeDone and closeErr record the outcome once teardown ends.
-	closeDone bool
+	// closeDone publishes closeErr when teardown ends.
+	closeDone chan struct{}
 	closeErr  error
 	// configureMu serializes competing Configure and SetModel calls across
 	// their lock holds and models_changed record writes. It is a one-slot

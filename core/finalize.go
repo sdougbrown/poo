@@ -1289,7 +1289,7 @@ func (s *Session) flushBounded(ctx context.Context) error {
 //
 // Close cancels an active run and waits for its commit before fencing writes.
 // The wait for another finalizer uses the record-write budget. Calls during
-// teardown return ErrCloseInProgress. Later calls return the original result.
+// teardown return ErrCloseInProgress. Use WaitClosed to await the final result.
 func (s *Session) Close() error {
 	return s.CloseWithSettleWait(0)
 }
@@ -1302,8 +1302,10 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	s.mu.Lock()
 	if s.closed {
 		err := ErrCloseInProgress
-		if s.closeDone {
+		select {
+		case <-s.closeDone:
 			err = s.closeErr
+		default:
 		}
 		s.mu.Unlock()
 		return err
@@ -1346,7 +1348,7 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	// closer that fails says so without holding anything up — the
 	// fence, the writes and the flush below still run.
 	if s.attachClose != nil {
-		if err := s.attachClose(); err != nil {
+		if err := s.attachClose(); err != nil && err != ErrCloseInProgress {
 			errs = append(errs, err)
 		}
 	}
@@ -1385,9 +1387,31 @@ func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
 	}
 	err := errors.Join(errs...)
 	s.mu.Lock()
-	s.closeDone, s.closeErr = true, err
+	s.closeErr = err
+	close(s.closeDoneLocked())
 	s.mu.Unlock()
 	return err
+}
+
+// WaitClosed waits for the result of Close without starting it.
+// Cancelling ctx stops only the wait. Do not wait from a teardown callback.
+func (s *Session) WaitClosed(ctx context.Context) error {
+	s.mu.Lock()
+	done := s.closeDoneLocked()
+	s.mu.Unlock()
+	select {
+	case <-done:
+		return s.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *Session) closeDoneLocked() chan struct{} {
+	if s.closeDone == nil {
+		s.closeDone = make(chan struct{})
+	}
+	return s.closeDone
 }
 
 // awaitRunCommit waits without holding the session lock. The caller has

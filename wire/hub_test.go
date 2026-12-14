@@ -1,7 +1,9 @@
 package wire_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"regexp"
 	"strconv"
 	"strings"
@@ -397,6 +399,22 @@ func TestANilHubServeClosesItsSessionsAtEOF(t *testing.T) {
 	}
 }
 
+func TestANilHubServeReturnsCloseErrorAtEOF(t *testing.T) {
+	factory := newTestFactory(t, func() core.ChatTransport { return pootest.NewTransport() })
+	failure := errors.New("flush failed at EOF")
+	factory.flushErr = failure
+	h := newHarness(t, factory, wire.Bounds{})
+	h.initialize()
+	createSession(t, h)
+	h.closeInput()
+	if err := h.wait(); !errors.Is(err, failure) {
+		t.Errorf("Serve = %v, want %v", err, failure)
+	}
+	if got := factory.releasedSessions(); got != 1 {
+		t.Errorf("Serve released %d sessions at EOF, want 1", got)
+	}
+}
+
 // A nil-hub server answers session/attach with method_not_found and
 // announces no attach capability, so a client knows the session does
 // not outlive the connection.
@@ -431,8 +449,11 @@ func TestClosingTheHubReleasesItsSessions(t *testing.T) {
 	sessionID := createSession(t, h1)
 	attach(t, h2, sessionID, 0)
 
-	if err := hub.Close(); err != nil {
-		t.Fatalf("closing the hub: %v", err)
+	if err := hub.Close(); !errors.Is(err, core.ErrCloseInProgress) {
+		t.Fatalf("starting hub close: %v, want ErrCloseInProgress", err)
+	}
+	if err := hub.Wait(context.Background()); err != nil {
+		t.Fatalf("waiting for the hub to close: %v", err)
 	}
 	if got := factory.releasedSessions(); got != 1 {
 		t.Errorf("the close released %d sessions, want 1", got)

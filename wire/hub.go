@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"context"
 	"errors"
 	"sync"
 
@@ -34,8 +35,8 @@ type Hub struct {
 	nextOpening int64
 	// closed reports that the hub has closed: it serves no more.
 	closed bool
-	// closeDone and closeErr record the outcome once teardown ends.
-	closeDone bool
+	// closeDone publishes closeErr when all entries finish teardown.
+	closeDone chan struct{}
 	closeErr  error
 }
 
@@ -155,38 +156,66 @@ func (h *Hub) detachSession(s *server, entry *session) {
 	s.removeSession(entry)
 }
 
-// Close closes every session the hub still serves.
+// Close stops admission and starts closing every session the hub still serves.
 //
-// A binary calls it at the process's end: the sessions the hub holds
-// outlive the connections that opened them. Close returns the joined
-// errors from closing sessions and releasing their stores. Calls during
-// teardown return core.ErrCloseInProgress; later calls return the original result.
+// Close does not wait for teardown. It returns core.ErrCloseInProgress
+// until the final result is available. Call Wait before exiting or
+// checkpointing stores.
 func (h *Hub) Close() error {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.closed {
-		err := core.ErrCloseInProgress
-		if h.closeDone {
-			err = h.closeErr
+		select {
+		case <-h.closeDone:
+			return h.closeErr
+		default:
+			return core.ErrCloseInProgress
 		}
-		h.mu.Unlock()
-		return err
 	}
 	h.closed = true
+	if len(h.sessions) == 0 {
+		close(h.closeDoneLocked())
+		return nil
+	}
 	entries := make([]*session, 0, len(h.sessions))
 	for _, entry := range h.sessions {
 		entries = append(entries, entry)
 	}
-	h.mu.Unlock()
+	go h.closeSessions(entries)
+	return core.ErrCloseInProgress
+}
 
+func (h *Hub) closeSessions(entries []*session) {
 	var errs []error
 	for _, entry := range entries {
 		errs = append(errs, entry.hubClose(h.sourceOfClose()))
 	}
-	err := errors.Join(errs...)
 	h.mu.Lock()
-	h.closeDone, h.closeErr = true, err
+	h.closeErr = errors.Join(errs...)
+	close(h.closeDoneLocked())
 	h.mu.Unlock()
-	return err
+}
+
+// Wait returns the joined close and release errors from the sessions
+// the hub held when Close started. It does not start or cancel teardown.
+// Do not wait from a teardown callback.
+func (h *Hub) Wait(ctx context.Context) error {
+	h.mu.Lock()
+	done := h.closeDoneLocked()
+	h.mu.Unlock()
+	select {
+	case <-done:
+		return h.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Hub) closeDoneLocked() chan struct{} {
+	if h.closeDone == nil {
+		h.closeDone = make(chan struct{})
+	}
+	return h.closeDone
 }
 
 // isClosed reports that the hub has closed: it serves no more sessions.

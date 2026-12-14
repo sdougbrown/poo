@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -20,7 +21,10 @@ func openingForTest(t *testing.T, srv *server) *session {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.hub.Close() })
+	t.Cleanup(func() {
+		_ = srv.hub.Close()
+		_ = srv.hub.Wait(context.Background())
+	})
 	return srv.newEntry(sess, &Info{})
 }
 

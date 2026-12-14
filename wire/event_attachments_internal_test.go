@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -34,7 +35,10 @@ func testInputAttachmentPages(t *testing.T, hub *Hub, kind core.EventName) {
 		t.Fatal("could not register the session")
 	}
 	if hub != nil {
-		t.Cleanup(func() { _ = hub.Close() })
+		t.Cleanup(func() {
+			_ = hub.Close()
+			_ = hub.Wait(context.Background())
+		})
 	} else {
 		t.Cleanup(func() { _ = owner.closeSession(entry, sourceCancelClose) })
 	}

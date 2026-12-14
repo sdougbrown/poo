@@ -24,9 +24,10 @@ func TestCloseRejectsReentryAndConcurrentClose(t *testing.T) {
 		core.WithSessionAttach(func(context.Context, *core.Attach) (func() error, error) {
 			return func() error {
 				close(entered)
-				reentered <- s.Close()
+				err := s.Close()
+				reentered <- err
 				<-release
-				return nil
+				return err
 			}, nil
 		}))
 	if err != nil {

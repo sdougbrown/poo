@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/sdougbrown/poo/core"
@@ -57,6 +58,108 @@ func (r *heldRelease) count() int {
 // letGo ends every hold on the release.
 func (r *heldRelease) letGo() { r.letGoOnce.Do(func() { close(r.goAhead) }) }
 
+func TestHubCloseRetainsConcurrentReleaseError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewHub()
+		srv := newServer(Options{Hub: hub})
+		sess, err := core.New(core.Options{
+			Transport: &holdingTransport{}, SessionID: "s1", WorkingDir: t.TempDir(),
+			Model: core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure := errors.New("releasing the store failed")
+		release := newHeldRelease()
+		defer release.letGo()
+		entry := srv.newEntry(sess, &Info{Release: func() error {
+			_ = release.release()
+			return failure
+		}})
+		if !srv.register(entry) {
+			t.Fatal("could not register session")
+		}
+		entryClosed := make(chan error, 1)
+		go func() { entryClosed <- srv.closeSession(entry, sourceCancelClose) }()
+		<-release.entered
+		if err := hub.Close(); !errors.Is(err, core.ErrCloseInProgress) {
+			t.Errorf("Hub.Close while releasing = %v, want ErrCloseInProgress", err)
+		}
+		cancelled, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := hub.Wait(cancelled); !errors.Is(err, context.Canceled) {
+			t.Errorf("Hub.Wait while releasing = %v, want context.Canceled", err)
+		}
+		release.letGo()
+		if err := <-entryClosed; !errors.Is(err, failure) {
+			t.Errorf("session close = %v, want %v", err, failure)
+		}
+		final := hub.Wait(t.Context())
+		if !errors.Is(final, failure) || errors.Is(final, core.ErrCloseInProgress) {
+			t.Fatalf("Hub.Wait after release = %v, want only the final release error", final)
+		}
+		if err := hub.Close(); err != final {
+			t.Errorf("repeated Hub.Close = %v, want the result from Hub.Wait: %v", err, final)
+		}
+	})
+}
+
+func TestHubCloseDoesNotReleaseDuringCoreTeardown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := NewHub()
+		srv := newServer(Options{Hub: hub})
+		attach := newHeldRelease()
+		defer attach.letGo()
+		failure := errors.New("attach closer failed")
+		reentered := make(chan error, 1)
+		sess, err := core.New(core.Options{
+			Transport: &holdingTransport{}, SessionID: "s1", WorkingDir: t.TempDir(),
+			Model: core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+		}, core.WithSessionAttach(func(context.Context, *core.Attach) (func() error, error) {
+			return func() error {
+				_ = attach.release()
+				reentered <- hub.Close()
+				return failure
+			}, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		released := make(chan struct{})
+		entry := srv.newEntry(sess, &Info{Release: func() error { close(released); return nil }})
+		if !srv.register(entry) {
+			t.Fatal("could not register session")
+		}
+		coreClosed := make(chan error, 1)
+		go func() { coreClosed <- sess.Close() }()
+		<-attach.entered
+		if err := hub.Close(); !errors.Is(err, core.ErrCloseInProgress) {
+			t.Errorf("Hub.Close during core teardown = %v, want ErrCloseInProgress", err)
+		}
+		synctest.Wait()
+		select {
+		case <-released:
+			t.Error("store released before core teardown finished")
+		default:
+		}
+		attach.letGo()
+		if err := <-coreClosed; !errors.Is(err, failure) {
+			t.Errorf("core.Close = %v, want %v", err, failure)
+		}
+		if err := <-reentered; !errors.Is(err, core.ErrCloseInProgress) {
+			t.Errorf("Hub.Close inside the core attach closer = %v, want ErrCloseInProgress", err)
+		}
+		if err := hub.Wait(t.Context()); !errors.Is(err, failure) || errors.Is(err, core.ErrCloseInProgress) {
+			t.Fatalf("Hub.Wait after core teardown = %v, want only the core close error", err)
+		}
+		select {
+		case <-released:
+		default:
+			t.Error("Hub.Wait returned before store release")
+		}
+	})
+}
+
 func TestHubCloseRejectsReleaseReentry(t *testing.T) {
 	for _, fromHub := range []bool{true, false} {
 		name := "from a connection close"
@@ -75,8 +178,9 @@ func TestHubCloseRejectsReleaseReentry(t *testing.T) {
 			}
 			reentered := make(chan error, 1)
 			entry := srv.newEntry(sess, &Info{Release: func() error {
-				reentered <- hub.Close()
-				return nil
+				err := hub.Close()
+				reentered <- err
+				return err
 			}})
 			if !srv.register(entry) {
 				t.Fatal("could not register session")
@@ -84,7 +188,8 @@ func TestHubCloseRejectsReleaseReentry(t *testing.T) {
 			closed := make(chan error, 1)
 			go func() {
 				if fromHub {
-					closed <- hub.Close()
+					_ = hub.Close()
+					closed <- hub.Wait(t.Context())
 				} else {
 					closed <- srv.closeSession(entry, sourceCancelClose)
 				}
@@ -104,6 +209,9 @@ func TestHubCloseRejectsReleaseReentry(t *testing.T) {
 				}
 			case <-time.After(closeSignalCap):
 				t.Fatal("the close owner did not finish")
+			}
+			if err := hub.Wait(t.Context()); err != nil {
+				t.Fatalf("Hub.Wait = %v after callback reentry, want nil", err)
 			}
 		})
 	}
@@ -133,10 +241,13 @@ func TestHubCloseReturnsCoreAndReleaseErrors(t *testing.T) {
 	if !srv.register(entry) {
 		t.Fatal("could not register session")
 	}
-	for range 2 {
-		if err := hub.Close(); !errors.Is(err, closeFailure) || !errors.Is(err, releaseFailure) {
-			t.Fatalf("Hub.Close returned %v, want both the core and release errors", err)
-		}
+	_ = hub.Close()
+	final := hub.Wait(t.Context())
+	if !errors.Is(final, closeFailure) || !errors.Is(final, releaseFailure) {
+		t.Fatalf("Hub.Wait returned %v, want both the core and release errors", final)
+	}
+	if err := hub.Close(); err != final {
+		t.Errorf("later Hub.Close = %v, want the result from Hub.Wait: %v", err, final)
 	}
 	if released != 1 {
 		t.Errorf("released the store %d times, want once", released)

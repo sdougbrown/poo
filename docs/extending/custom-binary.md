@@ -56,7 +56,8 @@ every `Options.Hub`:
 ```go
 hub := wire.NewHub()
 defer func() {
-	if err := hub.Close(); err != nil {
+	_ = hub.Close()
+	if err := hub.Wait(context.Background()); err != nil {
 		log.Printf("closing sessions: %v", err)
 	}
 }()
@@ -77,16 +78,20 @@ The sessions the connections open live in the hub: a dropped connection
 ends only its attachment, and the client reattaches with
 `session/attach` naming the last sequence number it holds. The
 handshakes announce `capabilities.attach`, so a client knows the surface
-is there. At shutdown, `Hub.Close()` closes every session the hub still
-serves. It returns the joined errors from closing sessions and releasing
-their stores. Check that result before treating shutdown as clean or
-checkpointing a store. If the close's settle wait expires before a run
-commits, the close still releases resources but returns an error.
+is there. At shutdown, call `Hub.Close()` to stop admission and start
+teardown. It returns `core.ErrCloseInProgress` until the final result is
+ready. Then call `Hub.Wait(ctx)` and check its result before checkpointing
+stores or treating shutdown as clean. It waits for sessions the hub still
+held when shutdown started, including ones already closing. It returns
+the joined errors from session teardown and store release. Cancelling
+`ctx` stops the wait, not teardown.
 
-A repeated `Hub.Close()` or `core.Session.Close()` does not restart
-teardown. A call during teardown returns `core.ErrCloseInProgress`
-without waiting. After teardown, calls return the original result, including
-any error.
+Call `Close`, but not `Wait`, from a teardown callback. Waiting there can
+block the callback that shutdown needs to finish. For a session you own
+directly, `core.Session.Close()` still performs teardown synchronously if
+it starts the close. If it returns `core.ErrCloseInProgress`, call
+`core.Session.WaitClosed(ctx)` from outside the callback before releasing
+the store.
 
 The hub performs no per-session authorization: every connection served
 with the same `Hub` may attach to, replay, and answer the asks of every

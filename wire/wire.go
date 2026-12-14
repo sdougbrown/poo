@@ -312,10 +312,9 @@ type Info struct {
 // writes its answers to the options' writer. It returns when the client
 // closes the stream, or when the transport fails.
 //
-// A clean teardown returns nil: the sessions are closed, the locks are
-// released, and the process exits zero. A transport failure returns an
-// error: the sessions are closed, the locks are released, and the
-// process exits one.
+// Without a shared hub, Serve waits for its sessions to close and their
+// stores to be released. It returns any teardown or transport errors.
+// With a shared hub, Serve only detaches the connection from its sessions.
 func Serve(opts Options) error {
 	if opts.In == nil || opts.Out == nil {
 		return errors.New("wire: the server needs a reader and a writer")
@@ -537,7 +536,7 @@ func (s *server) run(read func() ([]byte, error), write func([]byte) error) erro
 	if s.failedNow() {
 		source = sourceTransportFailed
 	}
-	s.closeAll(source)
+	closeErr := s.closeAll(source)
 	if s.host != nil {
 		s.host.CloseAll()
 	}
@@ -548,16 +547,15 @@ func (s *server) run(read func() ([]byte, error), write func([]byte) error) erro
 		// The output is not drained: the client is not reading, and
 		// the server never waits on the output to finish its teardown.
 		s.out.stop(false)
-		return s.failure()
+		return errors.Join(s.failure(), closeErr)
 	}
-	// The client hung up. The queue is drained, bounded, and the
-	// process exits zero.
+	// The client hung up. Drain the queue within its bound.
 	s.out.close()
 	select {
 	case <-s.writerDone:
 	case <-time.After(s.bounds.Drain):
 	}
-	return nil
+	return closeErr
 }
 
 // failedNow reports that the transport failed.
