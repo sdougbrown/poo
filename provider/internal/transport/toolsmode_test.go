@@ -18,7 +18,13 @@ func TestAToolsModeIsNeverLeftEmpty(t *testing.T) {
 		configured string
 		want       string
 	}{
+		// A bare model info declares no operation, which reads as a chat
+		// model the same way the catalog reads one that no layer gives
+		// ops to. The point is that a mode is always named, and that it
+		// is the rule the catalog and the eval harness read too.
 		{"nothing named anywhere", core.ModelInfo{}, "", string(core.ToolsAuto)},
+		{"a native wire takes native", core.ModelInfo{API: core.APIResponses}, "", string(core.ToolsNative)},
+		{"a decision model takes none", core.ModelInfo{Ops: []core.Op{core.OpSystemOne}}, "", string(core.ToolsNone)},
 		{"the transport names one", core.ModelInfo{}, "native", "native"},
 		{"the model names one", core.ModelInfo{Tools: core.ToolCalling{Mode: core.ToolsText}}, "", string(core.ToolsText)},
 		{"the model wins over the transport", core.ModelInfo{Tools: core.ToolCalling{Mode: core.ToolsNative}}, "text", string(core.ToolsNative)},

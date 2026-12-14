@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/provider/catalog"
 )
 
 // The descriptor of a catalog entry.
@@ -74,7 +73,7 @@ func TestTheModelWithoutAReasoningEffortHasNoReasoningControl(t *testing.T) {
 // never gets.
 func TestTheHarnessMeasuresTheCatalogToolsMode(t *testing.T) {
 	m := Model{Name: "m", Endpoint: "http://x", ModelID: "m", ContextLimit: 32768}
-	want, _ := catalog.DefaultToolsMode(core.ModelInfo{
+	want := core.DefaultToolsMode(core.ModelInfo{
 		API: core.APIChatCompletions,
 		Ops: []core.Op{core.OpChat},
 	})

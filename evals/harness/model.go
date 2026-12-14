@@ -8,7 +8,6 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/sdougbrown/poo/core"
-	"github.com/sdougbrown/poo/provider/catalog"
 )
 
 // Model is one entry of the model catalog.
@@ -53,11 +52,13 @@ func (m Model) EffectiveToolsMode() string {
 	if m.ToolsMode != "" {
 		return m.ToolsMode
 	}
-	mode, _ := catalog.DefaultToolsMode(core.ModelInfo{
+	// The rule reads the api and the ops, and the descriptor's own
+	// tools field is what is being filled in, so the info is built
+	// without it rather than through ModelInfo.
+	return string(core.DefaultToolsMode(core.ModelInfo{
 		API: core.APIChatCompletions,
 		Ops: []core.Op{core.OpChat},
-	})
-	return string(mode)
+	}))
 }
 
 // ConcurrencyKey is the key that decides which runs may run at the
