@@ -5089,6 +5089,11 @@ their stores. Check that result before treating shutdown as clean or
 checkpointing a store. If the close's settle wait expires before a run
 commits, the close still releases resources but returns an error.
 
+A repeated `Hub.Close()` or `core.Session.Close()` does not restart
+teardown. A call during teardown returns `core.ErrCloseInProgress`
+without waiting. After teardown, calls return the original result, including
+any error.
+
 The hub performs no per-session authorization: every connection served
 with the same `Hub` may attach to, replay, and answer the asks of every
 session it holds. A daemon whose transport is reachable beyond a single

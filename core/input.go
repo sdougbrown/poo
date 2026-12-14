@@ -47,6 +47,8 @@ var (
 	ErrSessionBroken = errors.New("poo: the session is broken")
 	// ErrSessionClosed means the session is closing or closed.
 	ErrSessionClosed = errors.New("poo: the session is closed")
+	// ErrCloseInProgress means another caller still owns the close.
+	ErrCloseInProgress = errors.New("poo: close is in progress")
 	// ErrCloseStalled means the close stopped waiting for a run commit,
 	// record write, or flush. The error names what was still in flight.
 	ErrCloseStalled = errors.New("poo: the close stalled")

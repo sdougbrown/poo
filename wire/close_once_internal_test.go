@@ -57,6 +57,58 @@ func (r *heldRelease) count() int {
 // letGo ends every hold on the release.
 func (r *heldRelease) letGo() { r.letGoOnce.Do(func() { close(r.goAhead) }) }
 
+func TestHubCloseRejectsReleaseReentry(t *testing.T) {
+	for _, fromHub := range []bool{true, false} {
+		name := "from a connection close"
+		if fromHub {
+			name = "from a hub close"
+		}
+		t.Run(name, func(t *testing.T) {
+			hub := NewHub()
+			srv := newServer(Options{Hub: hub})
+			sess, err := core.New(core.Options{
+				Transport: &holdingTransport{}, SessionID: "s1", WorkingDir: t.TempDir(),
+				Model: core.ModelInfo{ModelID: "test-model", ContextLimit: 32768},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reentered := make(chan error, 1)
+			entry := srv.newEntry(sess, &Info{Release: func() error {
+				reentered <- hub.Close()
+				return nil
+			}})
+			if !srv.register(entry) {
+				t.Fatal("could not register session")
+			}
+			closed := make(chan error, 1)
+			go func() {
+				if fromHub {
+					closed <- hub.Close()
+				} else {
+					closed <- srv.closeSession(entry, sourceCancelClose)
+				}
+			}()
+			select {
+			case err := <-reentered:
+				if !errors.Is(err, core.ErrCloseInProgress) {
+					t.Errorf("Hub.Close = %v while the store was releasing, want ErrCloseInProgress", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("Hub.Close blocked inside Release")
+			}
+			select {
+			case err := <-closed:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(closeSignalCap):
+				t.Fatal("the close owner did not finish")
+			}
+		})
+	}
+}
+
 func TestHubCloseReturnsCoreAndReleaseErrors(t *testing.T) {
 	closeFailure := errors.New("core close failed")
 	releaseFailure := errors.New("store release failed")

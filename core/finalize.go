@@ -1288,8 +1288,8 @@ func (s *Session) flushBounded(ctx context.Context) error {
 // Close ends the session.
 //
 // Close cancels an active run and waits for its commit before fencing writes.
-// The wait for another finalizer uses the record-write budget. Close returns
-// commit and teardown errors. Later calls retain only the commit error.
+// The wait for another finalizer uses the record-write budget. Calls during
+// teardown return ErrCloseInProgress. Later calls return the original result.
 func (s *Session) Close() error {
 	return s.CloseWithSettleWait(0)
 }
@@ -1299,18 +1299,15 @@ func (s *Session) Close() error {
 // run commits, teardown continues and the error wraps ErrCloseStalled.
 // A nonpositive bound uses the record-write budget.
 func (s *Session) CloseWithSettleWait(settleWait time.Duration) error {
-	var teardownErr error
-	s.closeOnce.Do(func() {
-		if settleWait <= 0 {
-			settleWait = s.recordBudget()
-		}
-		s.closeRunErr, teardownErr = s.close(settleWait)
-	})
-	return errors.Join(s.closeRunErr, teardownErr)
-}
-
-func (s *Session) close(settleWait time.Duration) (commitErr, teardownErr error) {
 	s.mu.Lock()
+	if s.closed {
+		err := ErrCloseInProgress
+		if s.closeDone {
+			err = s.closeErr
+		}
+		s.mu.Unlock()
+		return err
+	}
 	s.closed = true
 	run := s.run
 	s.publishRunLocked()
@@ -1323,6 +1320,9 @@ func (s *Session) close(settleWait time.Duration) (commitErr, teardownErr error)
 	if stopWatch != nil {
 		close(stopWatch)
 	}
+	if settleWait <= 0 {
+		settleWait = s.recordBudget()
+	}
 
 	var errs []error
 	if run != nil {
@@ -1330,7 +1330,9 @@ func (s *Session) close(settleWait time.Duration) (commitErr, teardownErr error)
 			Source: "cancel:close",
 			Text:   "the session was closed",
 		}))
-		commitErr = awaitRunCommit(run, settleWait)
+		if err := awaitRunCommit(run, settleWait); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	// The feeds stop before the jobs are held: an input a feed accepts on
 	// the way down is on the queue when the close holds it, so a later
@@ -1381,7 +1383,11 @@ func (s *Session) close(settleWait time.Duration) (commitErr, teardownErr error)
 	if s.logs != nil {
 		s.logs.stop()
 	}
-	return commitErr, errors.Join(errs...)
+	err := errors.Join(errs...)
+	s.mu.Lock()
+	s.closeDone, s.closeErr = true, err
+	s.mu.Unlock()
+	return err
 }
 
 // awaitRunCommit waits without holding the session lock. The caller has

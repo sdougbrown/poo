@@ -12,6 +12,50 @@ import (
 	"github.com/sdougbrown/poo/core"
 )
 
+func TestCloseRejectsReentryAndConcurrentClose(t *testing.T) {
+	var s *core.Session
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	letGo := func() { once.Do(func() { close(release) }) }
+	defer letGo()
+	reentered := make(chan error, 1)
+	var err error
+	s, err = core.New(testOptions(t, scripted(nil), &echoTool{}, &recordingSink{}),
+		core.WithSessionAttach(func(context.Context, *core.Attach) (func() error, error) {
+			return func() error {
+				close(entered)
+				reentered <- s.Close()
+				<-release
+				return nil
+			}, nil
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- s.Close() }()
+	awaitSignal(t, entered, "the attach closer")
+	other := make(chan error, 1)
+	go func() { other <- s.Close() }()
+	for _, call := range []struct {
+		name string
+		out  <-chan error
+	}{{"re-entrant Close", reentered}, {"concurrent Close", other}} {
+		select {
+		case err := <-call.out:
+			if !errors.Is(err, core.ErrCloseInProgress) {
+				t.Errorf("%s = %v, want ErrCloseInProgress", call.name, err)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("%s blocked inside the attach closer", call.name)
+		}
+	}
+	letGo()
+	if err := awaitSignal(t, closed, "the owning Close to finish"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCloseWhileNativeRunFinalizes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		sink := &recordingSink{}

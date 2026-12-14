@@ -41,13 +41,6 @@ type session struct {
 	// reload of the same session id is an opening of its own, so a hint
 	// and a close name the registration they belong to.
 	opening int64
-	// closeOnce runs the session's close work once. The caller that finds
-	// the work not yet started runs it, and every other caller waits for
-	// it to end.
-	closeOnce sync.Once
-	// closeErr is the outcome the close work reported, written before
-	// closeOnce releases its callers and read after they are released.
-	closeErr error
 
 	// hub is the hub that owns the opening, nil when the server owns
 	// it on its own.
@@ -67,6 +60,9 @@ type session struct {
 
 	// mu guards the fields below it.
 	mu sync.Mutex
+	// closeDone is installed by the close owner and closed after release.
+	closeDone chan struct{}
+	closeErr  error
 	// events are the session's events, oldest first.
 	events []protocol.Event
 	// wireSeq is the highest sequence number the wire has put on an event.
@@ -114,14 +110,8 @@ func newHubSession(sess *core.Session, info *Info, hub *Hub, budget replayBudget
 	return entry
 }
 
-// hubClose closes the session from the hub's own path, once: the hub's
-// close ends every session it still serves, and no single server's
-// teardown runs the work for a session several connections opened.
 func (entry *session) hubClose(source string) error {
-	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, entry.settleWait, nil)
-	})
-	return entry.closeErr
+	return entry.close(source, entry.settleWait, nil)
 }
 
 // record adds an event to the session's log and wakes the waiters. It
@@ -759,10 +749,36 @@ func (s *server) detachAll(source string) {
 // end and reads the same result. A second run of the work would release
 // the store and the lock the first run already released.
 func (s *server) closeSession(entry *session, source string) error {
-	entry.closeOnce.Do(func() {
-		entry.closeErr = entry.closeWork(source, s.bounds.SettleWait, s)
-	})
-	return entry.closeErr
+	return entry.close(source, s.bounds.SettleWait, s)
+}
+
+func (entry *session) close(source string, settleWait time.Duration, owner *server) error {
+	entry.mu.Lock()
+	if done := entry.closeDone; done != nil {
+		entry.mu.Unlock()
+		// A Release callback can call Hub.Close while its entry is still
+		// closing. The hub must not wait for that callback to return.
+		if owner == nil {
+			select {
+			case <-done:
+			default:
+				return core.ErrCloseInProgress
+			}
+		} else {
+			<-done
+		}
+		return entry.closeErr
+	}
+	done := make(chan struct{})
+	entry.closeDone = done
+	entry.mu.Unlock()
+
+	err := entry.closeWork(source, settleWait, owner)
+	entry.mu.Lock()
+	entry.closeErr = err
+	close(done)
+	entry.mu.Unlock()
+	return err
 }
 
 // closeWork closes one session's resources, in the plan's order.

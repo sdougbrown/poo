@@ -138,9 +138,9 @@ type Session struct {
 	leaseStop chan struct{}
 	// closed reports that the session is closing or closed.
 	closed bool
-	// closeOnce runs teardown once and publishes the active run's commit error.
-	closeOnce   sync.Once
-	closeRunErr error
+	// closeDone and closeErr record the outcome once teardown ends.
+	closeDone bool
+	closeErr  error
 	// configureMu serializes competing Configure and SetModel calls across
 	// their lock holds and models_changed record writes. It is a one-slot
 	// channel rather than a sync.Mutex because a goroutine blocked on a

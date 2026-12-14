@@ -431,11 +431,15 @@ func TestClosingTheHubReleasesItsSessions(t *testing.T) {
 	sessionID := createSession(t, h1)
 	attach(t, h2, sessionID, 0)
 
-	hub.Close()
+	if err := hub.Close(); err != nil {
+		t.Fatalf("closing the hub: %v", err)
+	}
 	if got := factory.releasedSessions(); got != 1 {
 		t.Errorf("the close released %d sessions, want 1", got)
 	}
-	hub.Close()
+	if err := hub.Close(); err != nil {
+		t.Fatalf("closing the hub again: %v", err)
+	}
 	if got := factory.releasedSessions(); got != 1 {
 		t.Errorf("the second close released %d sessions, want none more", got)
 	}
