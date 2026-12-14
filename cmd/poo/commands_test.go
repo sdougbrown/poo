@@ -512,6 +512,16 @@ func TestTheSessionsListFiltersByProfileAndPath(t *testing.T) {
 			t.Errorf("stderr is %q, want it to name --profiles", stderr)
 		}
 	})
+
+	t.Run("the shared profile flag does not filter", func(t *testing.T) {
+		code, stderr, _ := list(t, "--profile", "code")
+		if code != 2 {
+			t.Errorf("sessions list --profile exited %d, want 2", code)
+		}
+		if !strings.Contains(stderr, "--profiles") {
+			t.Errorf("stderr is %q, want it to name --profiles", stderr)
+		}
+	})
 }
 
 // TestTheSessionsListHereMatchesRepositoryOrExactDirectory covers the

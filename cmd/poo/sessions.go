@@ -62,6 +62,10 @@ func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) ex
 		fmt.Fprintf(stderr, "poo sessions list: --all and --profiles are alternatives: give one\n")
 		return exit{usageExitCode}
 	}
+	if inv.Supplied["profile"] {
+		fmt.Fprintf(stderr, "poo sessions list: --profile does not filter the listing; use --profiles, or --all to list every profile\n")
+		return exit{usageExitCode}
+	}
 	settings, err := o.settings("")
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
