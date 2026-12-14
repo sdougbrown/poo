@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -21,6 +24,13 @@ type sessionsOptions struct {
 	sharedFlags
 	// json prints the sessions as JSON.
 	json bool
+	// here limits the list to sessions working in the current directory
+	// or its repository.
+	here bool
+	// profiles limits the list to these profile names.
+	profiles []string
+	// all lists every profile, not only the front-door profiles.
+	all bool
 	// olderThan is how old a session's last activity must be.
 	olderThan int
 	// keep is how many sessions the prune keeps.
@@ -33,6 +43,9 @@ type sessionsOptions struct {
 func (o *sessionsOptions) bind(inv clicontract.Invocation) {
 	o.sharedFlags.bind(inv)
 	o.json = inv.Bools["json"]
+	o.here = inv.Bools["here"]
+	o.profiles = nonEmpty(inv.Repeated["profiles"])
+	o.all = inv.Bools["all"]
 	o.olderThan = inv.Ints["older-than"]
 	o.keep = inv.Ints["keep"]
 	o.dryRun = inv.Bools["dry-run"]
@@ -42,18 +55,37 @@ func (o *sessionsOptions) bind(inv clicontract.Invocation) {
 func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o sessionsOptions
 	o.bind(inv)
-	store, err := o.openStore()
+	if o.all && len(o.profiles) > 0 {
+		fmt.Fprintf(stderr, "poo sessions list: --all and --profiles are alternatives: give one\n")
+		return exit{usageExitCode}
+	}
+	settings, err := o.settings("")
+	if err != nil {
+		fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
+		return exit{usageExitCode}
+	}
+	store, err := o.openStore(settings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
 		return exit{usageExitCode}
 	}
 	defer store.Close()
 
+	scope := ""
+	if o.here {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
+			return exit{operationalExitCode}
+		}
+		scope = workingScope(cwd)
+	}
 	summaries, err := store.List(context.Background())
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions list: %v\n", err)
 		return exit{operationalExitCode}
 	}
+	summaries = filterListings(summaries, o, settings, scope)
 	if o.json {
 		encoded, err := json.MarshalIndent(summaries, "", "  ")
 		if err != nil {
@@ -109,7 +141,7 @@ func handleSessionsPrune(inv clicontract.Invocation, stdout, stderr io.Writer) e
 		fmt.Fprintf(stderr, "poo sessions prune: %v\n", err)
 		return exit{usageExitCode}
 	}
-	store, err := o.openStore()
+	store, err := o.openStore(settings)
 	if err != nil {
 		fmt.Fprintf(stderr, "poo sessions prune: %v\n", err)
 		return exit{usageExitCode}
@@ -147,17 +179,97 @@ func handleSessionsPrune(inv clicontract.Invocation, stdout, stderr io.Writer) e
 	return exit{}
 }
 
-// openStore opens the store the sessions live in.
-func (o *sessionsOptions) openStore() (*session.FileStore, error) {
-	settings, err := o.settings("")
-	if err != nil {
-		return nil, err
-	}
+// openStore opens the store the sessions live in with the settings the
+// caller already resolved.
+func (o *sessionsOptions) openStore(settings *config.Settings) (*session.FileStore, error) {
 	overrides, err := o.overrides()
 	if err != nil {
 		return nil, err
 	}
 	return openSessionStore(settings, overrides)
+}
+
+// filterListings narrows a listing to the filters the flags and the
+// settings name. An explicit profile filter replaces the front-door
+// default, and --all turns that default off.
+func filterListings(summaries []session.Listing, o sessionsOptions, settings *config.Settings, scope string) []session.Listing {
+	var profiles map[string]bool
+	switch {
+	case len(o.profiles) > 0:
+		profiles = make(map[string]bool, len(o.profiles))
+		for _, name := range o.profiles {
+			profiles[name] = true
+		}
+	case !o.all:
+		profiles = frontDoorProfiles(settings)
+	}
+	if profiles == nil && !o.here {
+		return summaries
+	}
+	out := make([]session.Listing, 0, len(summaries))
+	for _, summary := range summaries {
+		if profiles != nil && !profiles[summary.Profile] {
+			continue
+		}
+		if o.here && !withinDir(summary.WorkingDir, scope) {
+			continue
+		}
+		out = append(out, summary)
+	}
+	return out
+}
+
+// frontDoorProfiles are the profile names the two front doors run under:
+// each door's own key, then the shared interactive key, then the
+// settings' profile and the binary's default.
+func frontDoorProfiles(settings *config.Settings) map[string]bool {
+	fallback := settings.Profile
+	if fallback == "" {
+		fallback = defaultProfile
+	}
+	repl := firstProfile(settings.ReplProfile, settings.InteractiveProfile, fallback)
+	tui := firstProfile(settings.TUIProfile, settings.InteractiveProfile, fallback)
+	return map[string]bool{repl: true, tui: true}
+}
+
+// firstProfile returns the first non-empty profile name of own, shared
+// and fallback.
+func firstProfile(own, shared *string, fallback string) string {
+	if own != nil && *own != "" {
+		return *own
+	}
+	if shared != nil && *shared != "" {
+		return *shared
+	}
+	return fallback
+}
+
+// workingScope is the root a --here query matches: the directory's
+// repository when it is inside one, and the directory itself otherwise.
+func workingScope(dir string) string {
+	dir = canonicalDir(dir)
+	for current := dir; ; {
+		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil {
+			return current
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return dir
+		}
+		current = parent
+	}
+}
+
+// withinDir reports whether path is root or lies inside it.
+func withinDir(path, root string) bool {
+	if path == "" || root == "" {
+		return false
+	}
+	rel, err := filepath.Rel(canonicalDir(root), canonicalDir(path))
+	if err != nil {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
 }
 
 // openSessionStore opens the store the sessions live in: the settings'

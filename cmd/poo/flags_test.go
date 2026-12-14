@@ -683,14 +683,21 @@ func TestEveryOtherCommandBindsItsFlags(t *testing.T) {
 		inv, err := clicontract.Parse(pooApp(io.Discard), []string{
 			"sessions", "list",
 			"--json",
+			"--here",
+			"--profiles", "interactive",
+			"--profiles", "code",
+			"--all",
 		})
 		if err != nil {
 			t.Fatalf("parsing the list's flags: %v", err)
 		}
 		var o sessionsOptions
 		o.bind(inv)
-		if !o.json {
-			t.Error("the list did not bind --json")
+		if !o.json || !o.here || !o.all {
+			t.Errorf("the list did not bind its flags: %+v", o)
+		}
+		if len(o.profiles) != 2 || o.profiles[0] != "interactive" || o.profiles[1] != "code" {
+			t.Errorf("the list bound --profiles as %v, want interactive and code", o.profiles)
 		}
 		if o.olderThan != 0 || o.keep != 0 || o.dryRun {
 			t.Errorf("the list bound the prune's flags: %+v", o)

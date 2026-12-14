@@ -121,6 +121,10 @@ poo sessions list --json
 
 Table columns: `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. `WORKDIR` is the directory the session works in. The name is the one the latest `session.named` record set, and it is empty for a session that was never named.
 
+By default the list shows sessions under the profiles the front doors use. Those profiles come from `repl_profile`, `tui_profile`, and `interactive_profile`, falling back to `profile`. Pass `--all` to list every profile.
+
+`--here` limits the list to sessions working in the current directory or its repository. `--profiles` selects one or more profile names and may be repeated. `--all` and `--profiles` are alternatives. The filters apply to both the table and `--json` output.
+
 ### Pruning and Retention
 
 Retention is opt-in — without a configured policy or CLI flags, `poo sessions prune` deletes nothing and exits with a usage error.

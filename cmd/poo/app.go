@@ -157,7 +157,8 @@ Success is silent, including when no refresh is due. A failure exits nonzero.`
 
 // sessionsLong is the help body of `poo sessions`.
 const sessionsLong = `The sessions the store holds. list reads the store, and prune trims it by
-the settings' retention policy or by the flags.`
+the settings' retention policy or by the flags. list shows the front-door
+profiles unless --all or --profiles names the profiles to show.`
 
 // mcpLongComment keeps the mcp help body with its command in mcp.go.
 
@@ -368,6 +369,9 @@ func sessionsListCommand(stdout io.Writer) *clicontract.Command {
 		Short: "List the sessions the store holds",
 		Flags: []clicontract.Flag{
 			{Name: "json", Kind: clicontract.Bool, Usage: "Print the sessions as JSON"},
+			{Name: "here", Kind: clicontract.Bool, Usage: "Only sessions working in this directory or its repository"},
+			{Name: "profiles", Kind: clicontract.Repeat, Usage: "Only sessions under this profile (repeatable)"},
+			{Name: "all", Kind: clicontract.Bool, Usage: "List every profile, not only the front-door profiles"},
 		},
 		Handle: func(_ context.Context, inv clicontract.Invocation, cmdStderr io.Writer) (any, error) {
 			return handleSessionsList(inv, stdout, cmdStderr), nil
