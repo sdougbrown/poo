@@ -14,7 +14,6 @@ import (
 // AskResult, and an error reply, answer nothing, so the attachments still
 // holding the prompt keep the ask and a later valid answer decides it.
 func TestAMalformedFirstAnswerDoesNotConsumeTheAsk(t *testing.T) {
-	t.Skip("reproduces poo#661; remove when fixed")
 	tests := []struct {
 		name string
 		// result is the first attachment's reply body; an error reply
@@ -46,4 +45,16 @@ func TestAMalformedFirstAnswerDoesNotConsumeTheAsk(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAnAttachmentCanCorrectAMalformedAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		_, one, _, oneID, _, decision := startSharedAsk(t)
+		one.deliverResponse(oneID, json.RawMessage(`{"decision":"allow","message":42}`), nil)
+		synctest.Wait()
+		one.deliverResponse(oneID, json.RawMessage(`{"decision":"deny"}`), nil)
+		if got := <-decision; got != perm.DecisionDeny {
+			t.Fatalf("the corrected answer denied the ask, got %v", got)
+		}
+	})
 }

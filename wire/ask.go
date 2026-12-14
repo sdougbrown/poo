@@ -139,16 +139,16 @@ func (c *fanoutClient) answerableConns() []*server {
 }
 
 // Ask sends the ask to every answerable attachment and waits for the
-// first answer.
+// first valid answer.
 func (c *fanoutClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, error) {
 	answer, err := c.AskWithMessage(ctx, ask)
 	return answer.Decision, err
 }
 
 // AskWithMessage sends the ask to every answerable attachment of the
-// session and waits for the first answer.
+// session and waits for the first valid answer.
 //
-// The first answer wins. The connections whose answers lose — and any
+// The first valid answer wins. The connections whose answers lose — and any
 // that answered after the ask expired — are told with the
 // permission/resolved notification, so their prompts retire. A client
 // that answered and lost hears the resolution as well, so the answer it
@@ -198,13 +198,8 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	}
 	// The ask is done. The losing attachments are told, and the ask's
 	// own answer goes to the chain.
-	decision, message, rerr := decodeAnswer(winner.resp)
-	if rerr != nil || decision == "" {
-		c.resolve(ask.AskID, nil, protocol.DecisionDefer)
-		return perm.Answer{Decision: perm.DecisionDefer}, rerr
-	}
-	c.resolve(ask.AskID, winner.att, decision)
-	return perm.Answer{Decision: permDecisionOf(decision), Message: boundMessage(message)}, nil
+	c.resolve(ask.AskID, winner.att, winner.result.Decision)
+	return winner.answer(), nil
 }
 
 // resolve ends the ask for every attachment that holds it: the ones
@@ -265,9 +260,12 @@ func buildAskParams(ask perm.Ask) protocol.AskParams {
 // serverAnswer is one connection's answer to an ask the fanout sent.
 type serverAnswer struct {
 	// att is the attachment that answered, nil for a private connection.
-	att *attachment
-	// resp is the answer's response.
-	resp *protocol.Response
+	att    *attachment
+	result protocol.AskResult
+}
+
+func (a *serverAnswer) answer() perm.Answer {
+	return perm.Answer{Decision: permDecisionOf(a.result.Decision), Message: boundMessage(a.result.Message)}
 }
 
 // permDecisionOf converts the wire's decision to the perm package's.
@@ -306,8 +304,8 @@ func (c *wireClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, erro
 // AskWithMessage sends the ask to the client and waits for its answer,
 // with the message the answer carries.
 //
-// The client echoes the transport ID. An error, a response without a
-// decision, or no response defers to the next asker.
+// An invalid response leaves the ask pending until a valid answer or the
+// deadline.
 func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
 	if !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
@@ -326,7 +324,7 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	defer timer.Stop()
 	select {
 	case answer := <-pending.winner:
-		return decisionOf(answer.resp)
+		return answer.answer(), nil
 	case <-ctx.Done():
 		return perm.Answer{Decision: perm.DecisionDefer}, ctx.Err()
 	case <-timer.C:
@@ -334,40 +332,17 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	}
 }
 
-// decodeAnswer reads one connection's answer: the wire decision and
-// the message, with the empty decision that says the response was no
-// decision at all. One form for the single-connection path and the
-// fanout, so the two cannot drift apart on the wire.
-func decodeAnswer(resp *protocol.Response) (string, string, error) {
-	if resp == nil {
-		return "", "", errors.New("wire: the client sent no answer")
-	}
-	if resp.Error != nil {
-		return "", "", errors.New(resp.Error.Message)
-	}
+// decodeAnswer accepts only a result that makes an allow or deny decision.
+func decodeAnswer(resp *protocol.Response) (protocol.AskResult, bool) {
 	var result protocol.AskResult
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
-		return "", "", fmt.Errorf("wire: decoding the answer: %w", err)
+	if resp.Error != nil || json.Unmarshal(resp.Result, &result) != nil {
+		return protocol.AskResult{}, false
 	}
 	switch result.Decision {
 	case protocol.DecisionAllow, protocol.DecisionDeny:
-		return result.Decision, result.Message, nil
+		return result, true
 	}
-	return "", "", nil
-}
-
-// decisionOf reads the answer out of a client's response.
-//
-// An error answer and an answer that is not a decision are deferrals.
-func decisionOf(answer *protocol.Response) (perm.Answer, error) {
-	decision, message, err := decodeAnswer(answer)
-	if err != nil {
-		return perm.Answer{Decision: perm.DecisionDefer}, err
-	}
-	if decision == "" {
-		return perm.Answer{Decision: perm.DecisionDefer}, nil
-	}
-	return perm.Answer{Decision: permDecisionOf(decision), Message: boundMessage(message)}, nil
+	return protocol.AskResult{}, false
 }
 
 // boundMessage cuts a message longer than the bound at a rune
@@ -414,8 +389,13 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 		}
 		s.forgetRequestLocked(current)
 	}
-	id, err := s.reserveRequestLocked(&req, ask.key, att, func(resp *protocol.Response) {
-		ask.first.Do(func() { ask.winner <- &serverAnswer{att: att, resp: resp} })
+	id, err := s.reserveRequestLocked(&req, ask.key, att, func(resp *protocol.Response) bool {
+		result, ok := decodeAnswer(resp)
+		if !ok {
+			return false
+		}
+		ask.first.Do(func() { ask.winner <- &serverAnswer{att: att, result: result} })
+		return true
 	})
 	s.mu.Unlock()
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -94,19 +95,28 @@ func TestAnsweringLoserReceivesTheWinningDecision(t *testing.T) {
 	})
 }
 
-func TestInvalidAnswerRetiresOtherPromptsWithDefer(t *testing.T) {
+func TestOnlyInvalidAnswersWaitForTheNormalDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, one, two, oneID, _, decision := startSharedAsk(t)
+		_, one, two, oneID, twoID, decision := startSharedAsk(t)
+		started := time.Now()
 		one.deliverResponse(oneID, json.RawMessage(`{}`), nil)
+		two.deliverResponse(twoID, nil, &protocol.Error{Code: protocol.CodeInternalError})
 		if got := <-decision; got != perm.DecisionDefer {
-			t.Fatalf("invalid answer: %v", got)
+			t.Fatalf("ask timed out with decision %v, want defer", got)
 		}
-		two.out.close()
-		line, _ := two.out.pop()
-		var notice protocol.Notification
-		var resolved protocol.ResolvedParams
-		if json.Unmarshal(line, &notice) != nil || json.Unmarshal(notice.Params, &resolved) != nil || resolved.Decision != protocol.DecisionDefer {
-			t.Fatalf("expected defer, got %s", line)
+		if elapsed := time.Since(started); elapsed != one.bounds.AskBudget {
+			t.Fatalf("ask ended after %s, want its normal budget %s", elapsed, one.bounds.AskBudget)
+		}
+		for i, srv := range []*server{one, two} {
+			srv.out.close()
+			line, _ := srv.out.pop()
+			var notice protocol.Notification
+			var resolved protocol.ResolvedParams
+			if json.Unmarshal(line, &notice) != nil || notice.Method != protocol.MethodPermissionResolved ||
+				json.Unmarshal(notice.Params, &resolved) != nil || resolved.SessionID != "s" ||
+				resolved.AskID != "a1" || resolved.Decision != protocol.DecisionFallback {
+				t.Fatalf("client %d did not receive the fallback resolution: %s", i+1, line)
+			}
 		}
 	})
 }
