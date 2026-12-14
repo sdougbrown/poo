@@ -85,7 +85,6 @@ type Options struct {
 // New builds the server: the runtime the handshake reports, and the
 // options every session's runtime is built from.
 func New(opts Options) (*Server, error) {
-	client := &lateClient{}
 	build := config.BuildOptions{
 		Settings:       opts.Settings,
 		Overrides:      config.EnvOverrides(opts.Overrides),
@@ -101,7 +100,7 @@ func New(opts Options) (*Server, error) {
 		// decide asker is there only when the settings name a decider
 		// model.
 		Askers:   []string{"wire"},
-		Wire:     client,
+		Wire:     unattachedClient{},
 		Build:    opts.Build,
 		PromptFS: opts.PromptFS,
 	}
@@ -116,7 +115,6 @@ func New(opts Options) (*Server, error) {
 		settings:  opts.Settings,
 		effective: effective,
 		workDir:   opts.WorkingDir,
-		client:    client,
 		runtimes:  map[runtimeKey]*config.Runtime{},
 		decorate:  opts.SessionTools,
 	}
@@ -205,9 +203,6 @@ type Server struct {
 	effective *config.Settings
 	// workDir is the directory the tools work in.
 	workDir string
-	// client is the wire client the asker chain asks.
-	client *lateClient
-
 	// mu guards the runtimes below.
 	mu sync.Mutex
 	// modelsMu guards the default runtime's model map and the qualified
@@ -493,7 +488,6 @@ func rolesOf(sess *core.Session, runtime *config.Runtime) protocol.ModelRoles {
 
 // Create builds a session.
 func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
-	f.client.set(env.Client)
 	// The name is checked before anything is opened: a name the log cannot
 	// hold leaves no session behind.
 	name, err := core.ValidateSessionName(params.Name)
@@ -546,7 +540,10 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 	// Factory configuration (prompt overrides and decider) runs before
 	// session construction finishes so no producer starts and no baseline
 	// publishes before configuration succeeds.
-	createOpts := []core.Option{core.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
+	createOpts := []core.Option{
+		core.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState),
+		core.WithPolicy(runtime.Policy.WithWireClient(env.Client)),
+	}
 	if params.PromptOverrides != nil {
 		edits, err := runtime.ApplyPromptOverrides(promptOverrides(params.PromptOverrides))
 		if err != nil {
@@ -623,7 +620,6 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 
 // Load opens a recorded session.
 func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.FactoryEnv) (*core.Session, *wire.Info, error) {
-	f.client.set(env.Client)
 	if err := f.refuseEphemeral(); err != nil {
 		return nil, nil, err
 	}
@@ -678,7 +674,10 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 	// The header records the decider the session ran with, which may
 	// override the settings' default. Resolve it before construction so
 	// no producer or auto-resume starts if this build cannot build it.
-	resumeOpts := []core.Option{core.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState)}
+	resumeOpts := []core.Option{
+		core.WithObserver(env.Observer), runtime.ViewFeedsOption(env.LiveState),
+		core.WithPolicy(runtime.Policy.WithWireClient(env.Client)),
+	}
 	if role := meta.Roles.Decider; role != nil && role.Name != "" {
 		if runtime.Options.Decider == nil || runtime.Options.DeciderModel.Name != role.Name {
 			deciderModel, decider, err := runtime.DeciderFor(role.Name)
@@ -1142,62 +1141,14 @@ func modalityNames(inputs []core.Modality) []string {
 	return out
 }
 
-// lateClient is the wire client the asker chain asks.
-//
-// The server creates its client when it starts, and the factory learns
-// it when the first session is built. The runtime is built before
-// either, so the client is filled in later and an ask made before that
-// is deferred.
-type lateClient struct {
-	// mu guards the client below.
-	mu sync.Mutex
-	// client is the connected client, once the factory has seen it.
-	client perm.Client
-}
+// unattachedClient reserves the wire's place in the runtime's asker chain.
+// Each opening binds its own client.
+type unattachedClient struct{}
 
-// set points the client at the connected one.
-func (c *lateClient) set(client perm.Client) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.client = client
-}
-
-// current returns the connected client.
-func (c *lateClient) current() perm.Client {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.client
-}
-
-// Connected reports that a client is connected.
-func (c *lateClient) Connected() bool { return c.current() != nil }
-
-// PermissionAnswers reports that the connected client declared the
-// permission_answers capability.
-func (c *lateClient) PermissionAnswers() bool {
-	client := c.current()
-	return client != nil && client.PermissionAnswers()
-}
-
-// Ask sends the ask to the client and waits for its answer.
-func (c *lateClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, error) {
-	answer, err := c.AskWithMessage(ctx, ask)
-	return answer.Decision, err
-}
-
-// AskWithMessage sends the ask to the connected client and waits for
-// its answer, with the message the answer carries. A client without
-// the message seam is asked through its Ask.
-func (c *lateClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
-	client := c.current()
-	if client == nil {
-		return perm.Answer{Decision: perm.DecisionDefer}, nil
-	}
-	if messenger, ok := client.(perm.MessageClient); ok {
-		return messenger.AskWithMessage(ctx, ask)
-	}
-	decision, err := client.Ask(ctx, ask)
-	return perm.Answer{Decision: decision}, err
+func (unattachedClient) Connected() bool         { return false }
+func (unattachedClient) PermissionAnswers() bool { return false }
+func (unattachedClient) Ask(context.Context, perm.Ask) (perm.Decision, error) {
+	return perm.DecisionDefer, nil
 }
 
 // contains says whether the list holds the value.

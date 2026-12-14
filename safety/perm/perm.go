@@ -173,7 +173,17 @@ type Options struct {
 // read-only call no rule matches is allowed. A call an ask-outside
 // tool makes to a path outside the working directory is asked about
 // after the rules, whatever the unmatched action is.
-type Policy struct { // rules are the policy's rules, in order.
+type Policy struct {
+	policyConfig
+	// mu guards the ask counter.
+	mu sync.Mutex
+	// asks counts the asks the policy made, so every ask has its own id.
+	asks int
+}
+
+// policyConfig holds the immutable settings shared by a policy's openings.
+type policyConfig struct {
+	// rules are the policy's rules, in order.
 	rules []Rule
 	// unmatched is the action for a side-effecting call no rule
 	// matches.
@@ -194,11 +204,6 @@ type Policy struct { // rules are the policy's rules, in order.
 	warnings []string
 	// workingDir is the directory the run works in.
 	workingDir string
-	// mu guards the ask counter.
-	mu sync.Mutex
-	// asks counts the asks the policy made, so every ask has its own
-	// id.
-	asks int
 }
 
 // The policy is the core's policy slot: the core installs it with
@@ -254,7 +259,7 @@ func New(opts Options) (*Policy, error) {
 	if timeout <= 0 {
 		timeout = DefaultChainTimeout
 	}
-	return &Policy{
+	return &Policy{policyConfig: policyConfig{
 		rules:      append([]Rule(nil), opts.Rules...),
 		unmatched:  unmatched,
 		doomLoop:   doomLoop,
@@ -269,7 +274,7 @@ func New(opts Options) (*Policy, error) {
 			fallback: fallback,
 			clock:    systemClock{},
 		},
-	}, nil
+	}}, nil
 }
 
 // checkRule reports whether a rule is well formed.

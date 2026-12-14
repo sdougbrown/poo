@@ -144,7 +144,7 @@ state by its logical identity. A cursor may expire or its replay may outgrow
 the output queue before the client retries.
 
 A permission ask reaches every attachment that negotiated
-`permission_answers`, and the first answer wins. The connection whose
+`permission_answers`, and the first valid answer wins. The connection whose
 answer won reads the decision in the ask's own result; the others are
 told with a `permission/resolved` notification carrying `session_id`,
 `ask_id`, `decision` (`allow`, `deny`, `fallback`, or `defer`) and
@@ -370,7 +370,10 @@ For doom-loop asks, `reason` is `"doom_loop"` and `repeat_count` includes `exact
 
 `decision` must be `"allow"` or `"deny"`. An optional `message` string on a denial is shown to the model in the tool result and recorded in the session log.
 
-On a hub, each attachment that negotiated `permission_answers` receives the ask with an ID allocated on its own connection. The first answer wins. Clients retire prompts on `permission/resolved` by matching both `session_id` and `ask_id`.
+RPC errors and invalid results do not answer the ask. If no valid answer arrives, the ask follows its normal cancellation or timeout path.
+
+On a hub, each attachment that negotiated `permission_answers` receives the ask with an ID allocated on its own connection.
+The first valid answer wins. Clients retire prompts on `permission/resolved` by matching both `session_id` and `ask_id`.
 
 ### Extension methods and notifications
 

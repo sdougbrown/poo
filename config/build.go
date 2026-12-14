@@ -4746,12 +4746,13 @@ func (r *Runtime) CreateSession(ctx context.Context, store session.Store, create
 	}
 	opts.Sink = store
 	opts.SessionID = created.SessionID
+	opts.Policy = r.Policy
 	// The mode the session publishes is the one its header names, so the
 	// option goes after the caller's: how a session's records are kept is a
 	// fact about the session, not a decision every call site repeats. A process
 	// serves more than one mode, so the runtime's own mode is not the answer
 	// either.
-	sess, err := poo.New(opts, append(fns, poo.WithOpening(created.Mode), poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption())...)
+	sess, err := poo.New(opts, append(fns, poo.WithOpening(created.Mode), r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption())...)
 	if err != nil {
 		if errors.Is(err, poo.ErrPromptRender) {
 			return nil, PromptRenderError(err)
@@ -4791,8 +4792,9 @@ func (r *Runtime) ResumeSession(ctx context.Context, store session.Store, id str
 	// in: the core takes the recorded directory when the options name
 	// none.
 	opts.WorkingDir = ""
+	opts.Policy = r.Policy
 	fns = append(append([]poo.Option(nil), fns...), poo.WithAutoResume(r.Settings.DurableSettings().AutoResume))
-	return session.Resume(ctx, store, id, opts, append(fns, poo.WithPolicy(r.Policy), r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption(), poo.WithPromptLoader(r.SessionPrompt))...)
+	return session.Resume(ctx, store, id, opts, append(fns, r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption(), poo.WithPromptLoader(r.SessionPrompt))...)
 }
 
 // PromptOverrides are the prompt changes a client asks for.

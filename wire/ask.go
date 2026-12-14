@@ -23,11 +23,6 @@ const maxAnswerMessage = 2000
 // handshake, and it answers the asks. A client that did not declare
 // the permission_answers capability is never asked, because it may not
 // answer.
-//
-// On a hub server the client is a fanout: the ask goes to every
-// attachment of the session that negotiated permission_answers, and the
-// first answer wins. On a private-hub server it is the one connection,
-// exactly as before.
 type wireClient struct {
 	// srv is the server the client is connected to.
 	srv *server
@@ -41,23 +36,6 @@ func (c *wireClient) PermissionAnswers() bool {
 	c.srv.mu.Lock()
 	defer c.srv.mu.Unlock()
 	return c.srv.clientInfo.Capabilities.PermissionAnswers
-}
-
-// askerFor returns the client the asker chain asks for one session: the
-// hub's fanout for a hub session, the connection itself otherwise.
-//
-// The ask carries the session id, so a fanout reaches the connections
-// attached to the session the ask is about and no other. A session the
-// hub does not know — one a non-wire asker asked about — falls back to
-// the connection's own client, the way it always did.
-func (c *wireClient) askerFor(sessionID string) perm.Client {
-	if c.srv.hub == nil {
-		return c
-	}
-	if entry, ok := c.srv.hub.sessionByID(sessionID); ok && entry.ask != nil {
-		return &fanoutClient{srv: c.srv, entry: entry}
-	}
-	return c
 }
 
 // sessionSlot is the session one sessionClient serves. The wire fills
@@ -92,39 +70,26 @@ func (s *sessionSlot) store(entry *session) {
 	s.mu.Unlock()
 }
 
-// sessionClient is the perm.Client a hub server hands the factory: it
-// routes an ask to the fanout of the session the ask names, so the
-// chain's one client per session reaches every attachment.
-//
-// The ask's session id is read before the ask is sent, and a session the
-// hub does not know — an ask a hook or a decision model makes that
-// names no wire session — falls back to the connection's own client.
+// sessionClient is the client of one hub session opening.
 type sessionClient struct {
-	// srv is the server the factory builds sessions for.
-	srv *server
-	// slot is the session the client serves. It is the session the
-	// probe answers for, the session the fanout re-checks, and the
-	// session the warning describes: one question, asked three ways,
-	// answered once.
+	srv  *server
 	slot *sessionSlot
 }
 
-// Connected reports that a client is connected.
-func (c *sessionClient) Connected() bool { return true }
-
-// PermissionAnswers reports that a client that can answer the asks of
-// the session this client serves exists: the opening connection
-// declared the capability, or one of the session's attachments did. A
-// session with no answerable attachment must not stall its asks, so
-// the probe falls back the way a client that declared nothing does.
-func (c *sessionClient) PermissionAnswers() bool {
-	if entry := c.slot.load(); entry != nil && entry.ask != nil {
-		return len(entry.ask.answerable(entry)) > 0
+// client uses the opening's fanout once the factory returns the session.
+func (c *sessionClient) client() perm.MessageClient {
+	if entry := c.slot.load(); entry != nil {
+		return &fanoutClient{srv: c.srv, entry: entry}
 	}
-	// The opening is not registered yet — the probe the session's start
-	// makes — and the session's only possible attachment is the opening
-	// connection's own.
-	return (&wireClient{srv: c.srv}).PermissionAnswers()
+	return &wireClient{srv: c.srv}
+}
+
+// Connected reports that a client is connected.
+func (c *sessionClient) Connected() bool { return c.client().Connected() }
+
+// PermissionAnswers reports that this opening can receive an answer.
+func (c *sessionClient) PermissionAnswers() bool {
+	return c.client().PermissionAnswers()
 }
 
 // Ask routes the ask by its session and waits for the answer.
@@ -136,12 +101,7 @@ func (c *sessionClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, e
 // AskWithMessage routes the ask by its session and waits for the
 // answer, with the message the answer carries.
 func (c *sessionClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
-	client := (&wireClient{srv: c.srv}).askerFor(ask.SessionID)
-	if messenger, ok := client.(perm.MessageClient); ok {
-		return messenger.AskWithMessage(ctx, ask)
-	}
-	decision, err := client.Ask(ctx, ask)
-	return perm.Answer{Decision: decision}, err
+	return c.client().AskWithMessage(ctx, ask)
 }
 
 // fanoutClient is the perm.Client of one hub session's ask fanout.
@@ -172,30 +132,30 @@ func (c *fanoutClient) PermissionAnswers() bool {
 // answerableConns returns the connections attached to the session that
 // negotiated permission_answers.
 func (c *fanoutClient) answerableConns() []*server {
-	if c.entry.ask == nil {
+	if c.entry.ask == nil || c.entry.isClosed() {
 		return nil
 	}
 	return c.entry.ask.answerable(c.entry)
 }
 
 // Ask sends the ask to every answerable attachment and waits for the
-// first answer.
+// first valid answer.
 func (c *fanoutClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, error) {
 	answer, err := c.AskWithMessage(ctx, ask)
 	return answer.Decision, err
 }
 
 // AskWithMessage sends the ask to every answerable attachment of the
-// session and waits for the first answer.
+// session and waits for the first valid answer.
 //
-// The first answer wins. The connections whose answers lose — and any
+// The first valid answer wins. The connections whose answers lose — and any
 // that answered after the ask expired — are told with the
 // permission/resolved notification, so their prompts retire. A client
 // that answered and lost hears the resolution as well, so the answer it
 // is waiting to be acknowledged with the ask's own result never arrives
 // twice.
 func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
-	if !c.PermissionAnswers() {
+	if ask.SessionID != c.entry.id || !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
 	}
 	pending, err := newPendingAsk(ask)
@@ -238,13 +198,8 @@ func (c *fanoutClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.A
 	}
 	// The ask is done. The losing attachments are told, and the ask's
 	// own answer goes to the chain.
-	decision, message, rerr := decodeAnswer(winner.resp)
-	if rerr != nil || decision == "" {
-		c.resolve(ask.AskID, nil, protocol.DecisionDefer)
-		return perm.Answer{Decision: perm.DecisionDefer}, rerr
-	}
-	c.resolve(ask.AskID, winner.att, decision)
-	return perm.Answer{Decision: permDecisionOf(decision), Message: boundMessage(message)}, nil
+	c.resolve(ask.AskID, winner.att, winner.result.Decision)
+	return winner.answer(), nil
 }
 
 // resolve ends the ask for every attachment that holds it: the ones
@@ -305,9 +260,12 @@ func buildAskParams(ask perm.Ask) protocol.AskParams {
 // serverAnswer is one connection's answer to an ask the fanout sent.
 type serverAnswer struct {
 	// att is the attachment that answered, nil for a private connection.
-	att *attachment
-	// resp is the answer's response.
-	resp *protocol.Response
+	att    *attachment
+	result protocol.AskResult
+}
+
+func (a *serverAnswer) answer() perm.Answer {
+	return perm.Answer{Decision: permDecisionOf(a.result.Decision), Message: boundMessage(a.result.Message)}
 }
 
 // permDecisionOf converts the wire's decision to the perm package's.
@@ -346,8 +304,8 @@ func (c *wireClient) Ask(ctx context.Context, ask perm.Ask) (perm.Decision, erro
 // AskWithMessage sends the ask to the client and waits for its answer,
 // with the message the answer carries.
 //
-// The client echoes the transport ID. An error, a response without a
-// decision, or no response defers to the next asker.
+// An invalid response leaves the ask pending until a valid answer or the
+// deadline.
 func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Answer, error) {
 	if !c.PermissionAnswers() {
 		return perm.Answer{Decision: perm.DecisionDefer}, nil
@@ -366,7 +324,7 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	defer timer.Stop()
 	select {
 	case answer := <-pending.winner:
-		return decisionOf(answer.resp)
+		return answer.answer(), nil
 	case <-ctx.Done():
 		return perm.Answer{Decision: perm.DecisionDefer}, ctx.Err()
 	case <-timer.C:
@@ -374,40 +332,17 @@ func (c *wireClient) AskWithMessage(ctx context.Context, ask perm.Ask) (perm.Ans
 	}
 }
 
-// decodeAnswer reads one connection's answer: the wire decision and
-// the message, with the empty decision that says the response was no
-// decision at all. One form for the single-connection path and the
-// fanout, so the two cannot drift apart on the wire.
-func decodeAnswer(resp *protocol.Response) (string, string, error) {
-	if resp == nil {
-		return "", "", errors.New("wire: the client sent no answer")
-	}
-	if resp.Error != nil {
-		return "", "", errors.New(resp.Error.Message)
-	}
+// decodeAnswer accepts only a result that makes an allow or deny decision.
+func decodeAnswer(resp *protocol.Response) (protocol.AskResult, bool) {
 	var result protocol.AskResult
-	if err := json.Unmarshal(resp.Result, &result); err != nil {
-		return "", "", fmt.Errorf("wire: decoding the answer: %w", err)
+	if resp.Error != nil || json.Unmarshal(resp.Result, &result) != nil {
+		return protocol.AskResult{}, false
 	}
 	switch result.Decision {
 	case protocol.DecisionAllow, protocol.DecisionDeny:
-		return result.Decision, result.Message, nil
+		return result, true
 	}
-	return "", "", nil
-}
-
-// decisionOf reads the answer out of a client's response.
-//
-// An error answer and an answer that is not a decision are deferrals.
-func decisionOf(answer *protocol.Response) (perm.Answer, error) {
-	decision, message, err := decodeAnswer(answer)
-	if err != nil {
-		return perm.Answer{Decision: perm.DecisionDefer}, err
-	}
-	if decision == "" {
-		return perm.Answer{Decision: perm.DecisionDefer}, nil
-	}
-	return perm.Answer{Decision: permDecisionOf(decision), Message: boundMessage(message)}, nil
+	return protocol.AskResult{}, false
 }
 
 // boundMessage cuts a message longer than the bound at a rune
@@ -454,8 +389,13 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 		}
 		s.forgetRequestLocked(current)
 	}
-	id, err := s.reserveRequestLocked(&req, ask.key, att, func(resp *protocol.Response) {
-		ask.first.Do(func() { ask.winner <- &serverAnswer{att: att, resp: resp} })
+	id, err := s.reserveRequestLocked(&req, ask.key, att, func(resp *protocol.Response) bool {
+		result, ok := decodeAnswer(resp)
+		if !ok {
+			return false
+		}
+		ask.first.Do(func() { ask.winner <- &serverAnswer{att: att, result: result} })
+		return true
 	})
 	s.mu.Unlock()
 	if err != nil {
@@ -468,22 +408,16 @@ func (s *server) deliverAsk(entry *session, ask *pendingAsk) (string, error) {
 	return id, nil
 }
 
-// permissionAnswersEnabled reports that this connection's client
-// declared the permission_answers capability.
+// permissionAnswersEnabled reports that this connection can answer asks.
 func (s *server) permissionAnswersEnabled() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.clientInfo.Capabilities.PermissionAnswers
+	return !s.detaching && s.clientInfo.Capabilities.PermissionAnswers
 }
 
 // factoryClient returns the perm.Client the factory builds a session's
 // policy with, and the slot the opening fills once it is registered: the
 // routing client on a hub server, the connection's own client otherwise.
-//
-// The policy holds one client, and the chain asks through it, so the
-// hub's client routes the ask to the fanout of the session the ask
-// names — the sessions a hub serves have attachments on several
-// connections, and the ask must reach them all.
 func (s *server) factoryClient() (perm.Client, *sessionSlot) {
 	if s.hub == nil {
 		return s.client, nil

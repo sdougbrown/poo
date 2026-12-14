@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/sdougbrown/poo/safety/perm"
 	"github.com/sdougbrown/poo/wire/protocol"
@@ -15,6 +16,39 @@ func TestExtensionCannotResolveAPermissionAsk(t *testing.T) {
 	resolution := protocol.ResolvedParams{SessionID: "s1", AskID: "a1", Decision: protocol.DecisionAllow}
 	if err := n.Notify(protocol.MethodPermissionResolved, resolution); err == nil {
 		t.Fatal("the extension sent a permission resolution")
+	}
+}
+
+func TestOpeningAvailabilityFollowsItsAttachments(t *testing.T) {
+	hub := NewHub()
+	one, two := newServer(Options{Hub: hub}), newServer(Options{Hub: hub})
+	two.clientInfo.Capabilities.PermissionAnswers = true
+	entry := &session{id: "s", hub: hub, ask: newAskFanout(), buffer: newReplayBuffer(replayBudget{}), changed: make(chan struct{})}
+	client, slot := one.factoryClient()
+	asker := perm.NewWireAsker(client, 0)
+	if !one.register(entry) {
+		t.Fatal("could not register the opening")
+	}
+	slot.store(entry)
+	if asker.Available() {
+		t.Fatal("asker is available before an answerable client attaches")
+	}
+	if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
+		t.Fatal(err)
+	}
+	if !asker.Available() {
+		t.Fatal("asker is unavailable after an answerable client attaches")
+	}
+	hub.detachSession(two, entry)
+	if asker.Available() {
+		t.Fatal("asker is still available after its last answerable client detaches")
+	}
+	if _, err := two.joinSession(protocol.Request{Method: protocol.MethodSessionAttach}, entry, 0); err != nil {
+		t.Fatal(err)
+	}
+	entry.markClosing(one)
+	if asker.Available() || client.PermissionAnswers() {
+		t.Fatal("a closing opening is still answerable")
 	}
 }
 
@@ -61,19 +95,28 @@ func TestAnsweringLoserReceivesTheWinningDecision(t *testing.T) {
 	})
 }
 
-func TestInvalidAnswerRetiresOtherPromptsWithDefer(t *testing.T) {
+func TestOnlyInvalidAnswersWaitForTheNormalDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		_, one, two, oneID, _, decision := startSharedAsk(t)
+		_, one, two, oneID, twoID, decision := startSharedAsk(t)
+		started := time.Now()
 		one.deliverResponse(oneID, json.RawMessage(`{}`), nil)
+		two.deliverResponse(twoID, nil, &protocol.Error{Code: protocol.CodeInternalError})
 		if got := <-decision; got != perm.DecisionDefer {
-			t.Fatalf("invalid answer: %v", got)
+			t.Fatalf("ask timed out with decision %v, want defer", got)
 		}
-		two.out.close()
-		line, _ := two.out.pop()
-		var notice protocol.Notification
-		var resolved protocol.ResolvedParams
-		if json.Unmarshal(line, &notice) != nil || json.Unmarshal(notice.Params, &resolved) != nil || resolved.Decision != protocol.DecisionDefer {
-			t.Fatalf("expected defer, got %s", line)
+		if elapsed := time.Since(started); elapsed != one.bounds.AskBudget {
+			t.Fatalf("ask ended after %s, want its normal budget %s", elapsed, one.bounds.AskBudget)
+		}
+		for i, srv := range []*server{one, two} {
+			srv.out.close()
+			line, _ := srv.out.pop()
+			var notice protocol.Notification
+			var resolved protocol.ResolvedParams
+			if json.Unmarshal(line, &notice) != nil || notice.Method != protocol.MethodPermissionResolved ||
+				json.Unmarshal(notice.Params, &resolved) != nil || resolved.SessionID != "s" ||
+				resolved.AskID != "a1" || resolved.Decision != protocol.DecisionFallback {
+				t.Fatalf("client %d did not receive the fallback resolution: %s", i+1, line)
+			}
 		}
 	})
 }

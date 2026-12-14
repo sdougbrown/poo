@@ -25,12 +25,13 @@ type pendingRequest struct {
 	requestDeliveryKey
 	// respond runs under server.mu and must not block. A nil callback
 	// keeps the delivery recorded for retirement but ignores later answers.
-	respond func(*protocol.Response)
+	// A rejected response leaves the callback installed.
+	respond func(*protocol.Response) bool
 }
 
 // reserveRequestLocked assigns a connection-wide ID and installs the route
 // before the caller queues the request.
-func (s *server) reserveRequestLocked(req *protocol.Request, key requestKey, att *attachment, respond func(*protocol.Response)) (string, error) {
+func (s *server) reserveRequestLocked(req *protocol.Request, key requestKey, att *attachment, respond func(*protocol.Response) bool) (string, error) {
 	delivery := requestDeliveryKey{method: req.Method, key: key, att: att}
 	if s.requestIDs[delivery] != "" {
 		return "", errors.New("wire: server request already pending")
@@ -90,9 +91,8 @@ func (s *server) deliverResponse(id json.RawMessage, result json.RawMessage, rer
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	pending := s.pending[key]
-	if respond := pending.respond; respond != nil {
+	if respond := pending.respond; respond != nil && respond(&protocol.Response{ID: id, Result: result, Error: rerr}) {
 		pending.respond = nil
 		s.pending[key] = pending
-		respond(&protocol.Response{ID: id, Result: result, Error: rerr})
 	}
 }
