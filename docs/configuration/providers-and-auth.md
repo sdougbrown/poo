@@ -212,6 +212,8 @@ roles:
 
 The API reports its prompt-cache counts in its own words (`prompt_cache_hit_tokens` at the usage's top level), which the transport reads into the same cache-read accounting an OpenAI-shaped server fills through `prompt_tokens_details`. When the model list advertises effort levels, the probe records the model as effort-controlled and the levels are the ones the list named; when it advertises none, reasoning control stays unknown.
 
+The model list carries no tool-calling flag, so the model takes the catalog's default for its role: a chat model is offered its tools as `auto` (see [Models & Catalog](/configuration/models-and-catalog#resolution-order)). The API answers a request that carries `tools` with the wire's own `tool_calls`.
+
 ### Baseten (`baseten`)
 
 ```sh

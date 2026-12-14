@@ -94,6 +94,10 @@ Each model in the catalog is assembled from four layers merged in order. Later l
 
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
+`tools.mode` also defaults, and the role decides it. A model that serves `chat` gets `auto`: the tools go in the request, and a model that answers them as text is still read. A model that serves no chat operation — a decision model — gets `none`, because the text parser reading its answer for a call it cannot make is the only thing a mode would change there. The Messages and Responses wires make native calls and nothing else, so their models get `native`.
+
+Only a model that names `none` sends no tools. An empty mode is never a mode of its own: the Chat Completions wire reads anything that is not `native` or `auto` as "send nothing", so a model given tool instructions in the prompt with no tools on the wire writes the call into its answer instead.
+
 For the full `models.yaml` schema, pi `models.json` import rules, and `POO_BUILTIN_MODELS` behavior, see [Models File Reference](/reference/models-file). For credential resolution and built-in providers, see [Providers & Auth](/configuration/providers-and-auth).
 
 ## Context, Input, and Output Limits

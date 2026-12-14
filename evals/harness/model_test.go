@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/provider/catalog"
 )
 
 // The descriptor of a catalog entry.
@@ -58,7 +59,35 @@ func TestTheModelWithoutAReasoningEffortHasNoReasoningControl(t *testing.T) {
 	if info.Reasoning.Mode != "" {
 		t.Errorf("the reasoning control is %q, want none", info.Reasoning.Mode)
 	}
-	if info.Tools.Mode != core.ToolsNative {
-		t.Errorf("the tools mode is %q, want %q", info.Tools.Mode, core.ToolsNative)
+	// An entry that names no mode is measured at the mode the catalog
+	// would give it, so a run and a poo session do not diverge.
+	if info.Tools.Mode != core.ToolsAuto {
+		t.Errorf("the tools mode is %q, want %q", info.Tools.Mode, core.ToolsAuto)
+	}
+}
+
+// TestTheHarnessMeasuresTheCatalogToolsMode covers the agreement the rule
+// needs: an entry that names no tools mode is measured at the mode the
+// catalog would give the model, so an eval run and a poo session do not
+// diverge. The runner passes the mode to the subprocess as a flag, so a
+// second constant answering the same question would measure a run a person
+// never gets.
+func TestTheHarnessMeasuresTheCatalogToolsMode(t *testing.T) {
+	m := Model{Name: "m", Endpoint: "http://x", ModelID: "m", ContextLimit: 32768}
+	want, _ := catalog.DefaultToolsMode(core.ModelInfo{
+		API: core.APIChatCompletions,
+		Ops: []core.Op{core.OpChat},
+	})
+	if got := m.ModelInfo().Tools.Mode; got != want {
+		t.Errorf("the harness measures the tools mode %q, and the catalog gives %q", got, want)
+	}
+}
+
+// TestANamedToolsModeIsMeasuredAsNamed covers the other side: the harness
+// only fills in what the entry leaves out.
+func TestANamedToolsModeIsMeasuredAsNamed(t *testing.T) {
+	m := Model{Name: "m", Endpoint: "http://x", ModelID: "m", ContextLimit: 32768, ToolsMode: "text"}
+	if got := m.ModelInfo().Tools.Mode; got != core.ToolsText {
+		t.Errorf("the tools mode is %q, want the entry's text", got)
 	}
 }
