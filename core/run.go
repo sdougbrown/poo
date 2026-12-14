@@ -321,31 +321,33 @@ func (s *Session) start(ctx context.Context, runID, text string, attachments []A
 		return runID, nil
 	}
 
-	user := NewTextMessage(RoleUser, withDeliveryNote(text, note))
-	user.Content = append(user.Content, attachmentBlocks(attachments)...)
-	user.Origin = OriginUser
-	user.DeliveryNote = note
-	if err := s.writeRun(run, &MessageRecord{
-		RecordMeta:   NewRecordMetaFrom("message", user.Origin),
-		RunID:        runID,
-		Turn:         0,
-		Role:         user.Role,
-		Content:      user.Content,
-		Attachments:  blockMetas(user.Content),
-		DeliveryNote: note,
-	}); err != nil {
-		if s.runWindingDown(&run.callOwner) {
+	if trigger == TriggerPrompt {
+		user := NewTextMessage(RoleUser, withDeliveryNote(text, note))
+		user.Content = append(user.Content, attachmentBlocks(attachments)...)
+		user.Origin = OriginUser
+		user.DeliveryNote = note
+		if err := s.writeRun(run, &MessageRecord{
+			RecordMeta:   NewRecordMetaFrom("message", user.Origin),
+			RunID:        runID,
+			Turn:         0,
+			Role:         user.Role,
+			Content:      user.Content,
+			Attachments:  blockMetas(user.Content),
+			DeliveryNote: note,
+		}); err != nil {
+			if s.runWindingDown(&run.callOwner) {
+				return runID, nil
+			}
+			// The store refused a record. The run settles store_error, and
+			// the session is broken.
+			s.finalize(run, newCandidate(ReasonStoreError, SettleDetail{
+				Source: "store",
+				Text:   err.Error(),
+			}))
 			return runID, nil
 		}
-		// The store refused a record. The run settles store_error, and
-		// the session is broken.
-		s.finalize(run, newCandidate(ReasonStoreError, SettleDetail{
-			Source: "store",
-			Text:   err.Error(),
-		}))
-		return runID, nil
+		s.appendMessages(user)
 	}
-	s.appendMessages(user)
 	if s.runWindingDown(&run.callOwner) {
 		return runID, nil
 	}

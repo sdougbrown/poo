@@ -82,6 +82,20 @@ func TestAFeedInputWakesAnIdleSession(t *testing.T) {
 		t.Error("the session emitted no run.started event")
 	}
 
+	requests := tr.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("got %d model requests, want 1", len(requests))
+	}
+	var users []core.Origin
+	for _, msg := range requests[0].Messages {
+		if msg.Role == core.RoleUser {
+			users = append(users, msg.Origin)
+		}
+	}
+	if len(users) != 1 || users[0] != core.FeedOrigin("inbox") {
+		t.Errorf("request user message origins = %v, want only the feed", users)
+	}
+
 	// The model read the rendered text, under the feed's origin.
 	text, origin, ok := deliveredMessage(sink)
 	if !ok {
