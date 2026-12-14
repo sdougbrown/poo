@@ -78,3 +78,7 @@ PR ready triggers the full tier.
 ## Review scope
 
 A PR fixes the defect it was opened for; review rounds do not enlarge it. When a reviewer or bot flags cleanup or refactoring beyond the reported defect, park it in a follow-up issue rather than expanding the PR. If a round grows the PR materially beyond the shape first reviewed, the operator decides on the expansion; the review loop does not.
+
+## Codemode scripts
+
+Codemode scripts run in a sandboxed QuickJS engine: no Node globals (`process`, `require`, `Buffer`), no network or timer APIs. Do not read `process.env.HOME` in a codemode script; use a literal path or another in-scope helper.
