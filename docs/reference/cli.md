@@ -336,7 +336,7 @@ List sessions in the session store with columns `ID`, `NAME`, `WORKDIR`, `CREATE
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--json` | bool | `false` | Print the session summaries as JSON. |
-| `--here` | bool | `false` | Only sessions working in the current directory or its repository. |
+| `--here` | bool | `false` | Only sessions working in the current repository; outside one, the current directory exactly. |
 | `--profiles` | string (repeatable) | — | Only sessions under this profile. Replaces the default front-door profile filter. |
 | `--all` | bool | `false` | List every profile, not only the front-door profiles. Mutually exclusive with `--profiles`. |
 

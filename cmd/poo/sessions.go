@@ -55,7 +55,11 @@ func (o *sessionsOptions) bind(inv clicontract.Invocation) {
 func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	var o sessionsOptions
 	o.bind(inv)
-	if o.all && len(o.profiles) > 0 {
+	if inv.Supplied["profiles"] && len(o.profiles) == 0 {
+		fmt.Fprintf(stderr, "poo sessions list: --profiles needs a profile name\n")
+		return exit{usageExitCode}
+	}
+	if o.all && inv.Supplied["profiles"] {
 		fmt.Fprintf(stderr, "poo sessions list: --all and --profiles are alternatives: give one\n")
 		return exit{usageExitCode}
 	}
@@ -71,7 +75,7 @@ func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) ex
 	}
 	defer store.Close()
 
-	scope := ""
+	var scope pathScope
 	if o.here {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -192,7 +196,7 @@ func (o *sessionsOptions) openStore(settings *config.Settings) (*session.FileSto
 // filterListings narrows a listing to the filters the flags and the
 // settings name. An explicit profile filter replaces the front-door
 // default, and --all turns that default off.
-func filterListings(summaries []session.Listing, o sessionsOptions, settings *config.Settings, scope string) []session.Listing {
+func filterListings(summaries []session.Listing, o sessionsOptions, settings *config.Settings, scope pathScope) []session.Listing {
 	var profiles map[string]bool
 	switch {
 	case len(o.profiles) > 0:
@@ -211,7 +215,7 @@ func filterListings(summaries []session.Listing, o sessionsOptions, settings *co
 		if profiles != nil && !profiles[summary.Profile] {
 			continue
 		}
-		if o.here && !withinDir(summary.WorkingDir, scope) {
+		if o.here && !scope.matches(summary.WorkingDir) {
 			continue
 		}
 		out = append(out, summary)
@@ -219,42 +223,58 @@ func filterListings(summaries []session.Listing, o sessionsOptions, settings *co
 	return out
 }
 
-// frontDoorProfiles are the profile names the two front doors run under:
-// each door's own key, then the shared interactive key, then the
-// settings' profile and the binary's default.
+// frontDoorProfiles are the profile names the two front doors run under.
 func frontDoorProfiles(settings *config.Settings) map[string]bool {
-	fallback := settings.Profile
-	if fallback == "" {
-		fallback = defaultProfile
+	return map[string]bool{
+		doorProfileName(settings, doorRepl): true,
+		doorProfileName(settings, doorTUI):  true,
 	}
-	repl := firstProfile(settings.ReplProfile, settings.InteractiveProfile, fallback)
-	tui := firstProfile(settings.TUIProfile, settings.InteractiveProfile, fallback)
-	return map[string]bool{repl: true, tui: true}
 }
 
-// firstProfile returns the first non-empty profile name of own, shared
-// and fallback.
-func firstProfile(own, shared *string, fallback string) string {
-	if own != nil && *own != "" {
-		return *own
-	}
-	if shared != nil && *shared != "" {
-		return *shared
-	}
-	return fallback
+// pathScope is what --here matches. Inside a repository it is the
+// repository root; outside one it is the directory itself.
+type pathScope struct {
+	root string
+	git  bool
 }
 
-// workingScope is the root a --here query matches: the directory's
-// repository when it is inside one, and the directory itself otherwise.
-func workingScope(dir string) string {
+// workingScope resolves the scope for dir: its repository root when dir
+// lies inside one, and dir itself otherwise.
+func workingScope(dir string) pathScope {
 	dir = canonicalDir(dir)
-	for current := dir; ; {
+	if root := nearestGitRoot(dir); root != "" {
+		return pathScope{root: root, git: true}
+	}
+	return pathScope{root: dir}
+}
+
+// matches reports whether path belongs to the scope. A repository scope
+// excludes a nested repository of its own, and a directory scope matches
+// that directory alone.
+func (s pathScope) matches(path string) bool {
+	if path == "" || s.root == "" {
+		return false
+	}
+	resolved := canonicalDir(path)
+	if !s.git {
+		return resolved == s.root
+	}
+	if !withinDir(resolved, s.root) {
+		return false
+	}
+	return nearestGitRoot(resolved) == s.root
+}
+
+// nearestGitRoot returns the nearest ancestor of dir that holds a .git
+// entry, or empty when dir is not inside a repository.
+func nearestGitRoot(dir string) string {
+	for current := canonicalDir(dir); ; {
 		if _, err := os.Stat(filepath.Join(current, ".git")); err == nil {
 			return current
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return dir
+			return ""
 		}
 		current = parent
 	}

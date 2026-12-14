@@ -123,7 +123,7 @@ Table columns: `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, 
 
 By default the list shows sessions under the profiles the front doors use. Those profiles come from `repl_profile`, `tui_profile`, and `interactive_profile`, falling back to `profile`. Pass `--all` to list every profile.
 
-`--here` limits the list to sessions working in the current directory or its repository. `--profiles` selects one or more profile names and may be repeated. `--all` and `--profiles` are alternatives. The filters apply to both the table and `--json` output.
+`--here` limits the list to sessions working in the current repository. A nested repository is excluded. Outside a repository, `--here` matches the current directory exactly. `--profiles` selects one or more profile names and may be repeated. `--all` and `--profiles` are alternatives. The filters apply to both the table and `--json` output.
 
 ### Pruning and Retention
 

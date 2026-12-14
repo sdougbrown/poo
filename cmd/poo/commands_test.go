@@ -498,6 +498,77 @@ func TestTheSessionsListFiltersByProfileAndPath(t *testing.T) {
 		if !strings.Contains(stderr, "alternatives") {
 			t.Errorf("stderr is %q, want it to name the conflict", stderr)
 		}
+		code, stderr, _ = list(t, "--all", "--profiles=")
+		if code != 2 {
+			t.Errorf("--all with an empty --profiles exited %d, want 2", code)
+		}
+		if !strings.Contains(stderr, "--profiles") {
+			t.Errorf("stderr is %q, want it to name --profiles", stderr)
+		}
+	})
+}
+
+// TestTheSessionsListHereMatchesRepositoryOrExactDirectory covers the
+// boundary of --here: inside a repository it matches that repository and
+// excludes a nested repository, and outside one it matches the directory
+// itself, not its children.
+func TestTheSessionsListHereMatchesRepositoryOrExactDirectory(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	sub := filepath.Join(repo, "sub")
+	nested := filepath.Join(repo, "nested")
+	plain := filepath.Join(base, "plain")
+	plainChild := filepath.Join(plain, "child")
+	for _, dir := range []string{filepath.Join(repo, ".git"), sub, filepath.Join(nested, ".git"), plain, plainChild} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("creating %s: %v", dir, err)
+		}
+	}
+	sessionDir := filepath.Join(base, "sessions")
+	settings := filepath.Join(base, "settings.yaml")
+	if err := os.WriteFile(settings, []byte("version: 1\n"), 0o644); err != nil {
+		t.Fatalf("writing the settings: %v", err)
+	}
+	writeListedSession(t, sessionDir, "s-repo", "code", repo)
+	writeListedSession(t, sessionDir, "s-sub", "code", sub)
+	writeListedSession(t, sessionDir, "s-nested", "code", nested)
+	writeListedSession(t, sessionDir, "s-plain", "code", plain)
+	writeListedSession(t, sessionDir, "s-plain-child", "code", plainChild)
+
+	listHere := func(t *testing.T) string {
+		t.Helper()
+		code, stderr, out := runCLIWithStdout(t,
+			"sessions", "list", "--settings", settings, "--session-dir", sessionDir,
+			"--all", "--here",
+		)
+		if code != 0 {
+			t.Fatalf("sessions list exited %d: %s", code, stderr)
+		}
+		return out
+	}
+
+	t.Run("repository root excludes a nested repository", func(t *testing.T) {
+		t.Chdir(repo)
+		out := listHere(t)
+		for _, id := range []string{"s-repo", "s-sub"} {
+			if !strings.Contains(out, id) {
+				t.Errorf("listing %q does not hold %s", out, id)
+			}
+		}
+		if strings.Contains(out, "s-nested") {
+			t.Errorf("listing %q holds s-nested, want the outer repository only", out)
+		}
+	})
+
+	t.Run("outside a repository matches the directory itself", func(t *testing.T) {
+		t.Chdir(plain)
+		out := listHere(t)
+		if !strings.Contains(out, "s-plain") {
+			t.Errorf("listing %q does not hold s-plain", out)
+		}
+		if strings.Contains(out, "s-plain-child") {
+			t.Errorf("listing %q holds s-plain-child, want the directory itself", out)
+		}
 	})
 }
 

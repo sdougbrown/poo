@@ -197,16 +197,39 @@ func (o *replOptions) profileArg(inv clicontract.Invocation, settings *config.Se
 	if o.cont || o.resume != "" {
 		return nil
 	}
+	if name := interactiveProfileKey(settings, o.door); name != "" {
+		return []string{"--profile=" + name}
+	}
+	return nil
+}
+
+// interactiveProfileKey returns the interactive profile key a door names:
+// its own key, then the shared interactive_profile. An empty key counts
+// as absent.
+func interactiveProfileKey(settings *config.Settings, d door) string {
 	own := settings.ReplProfile
-	if o.door == doorTUI {
+	if d == doorTUI {
 		own = settings.TUIProfile
 	}
 	for _, name := range []*string{own, settings.InteractiveProfile} {
 		if name != nil && *name != "" {
-			return []string{"--profile=" + *name}
+			return *name
 		}
 	}
-	return nil
+	return ""
+}
+
+// doorProfileName is the profile a new conversation opens under in a
+// door: the interactive key it names, then the settings' profile, then
+// the binary's default.
+func doorProfileName(settings *config.Settings, d door) string {
+	if name := interactiveProfileKey(settings, d); name != "" {
+		return name
+	}
+	if settings.Profile != "" {
+		return settings.Profile
+	}
+	return defaultProfile
 }
 
 // storeError marks a failure of the session store itself: the
