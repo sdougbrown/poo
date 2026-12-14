@@ -81,6 +81,18 @@ type Options struct {
 	// MCPConfig is the path of an MCP servers JSON file the CLI is
 	// handed with --mcp-config. Empty hands over none.
 	MCPConfig string
+	// CompactionGuidance adds a standing paragraph to the system
+	// prompt teaching the CLI to recover context its compaction
+	// summarized through the session-history tools its MCP servers
+	// provide. It is meaningful only when the MCP config names a
+	// server that serves one — the cli-registry manifest wrapping
+	// poo's history reader is the intended one.
+	CompactionGuidance bool
+	// ReplayToolResults passes --replay-user-messages, so the CLI
+	// echoes its tool results back on stdout and the transport records
+	// them in the transcript. Without it, the CLI's own tool outputs
+	// never reach poo, and a history lookup cannot recover them.
+	ReplayToolResults bool
 	// Env is the base environment. Empty inherits os.Environ.
 	Env []string
 	// EntryPoint is the CLAUDE_CODE_ENTRYPOINT label. Empty sets "poo".
@@ -269,8 +281,14 @@ func (t *Transport) args(sessionID, systemPrompt string) ([]string, error) {
 	if systemPrompt != "" {
 		args = append(args, "--append-system-prompt", systemPrompt)
 	}
+	if t.opts.CompactionGuidance {
+		args = append(args, "--append-system-prompt", compactionGuidance)
+	}
 	if t.opts.MCPConfig != "" {
 		args = append(args, "--mcp-config", t.opts.MCPConfig)
+	}
+	if t.opts.ReplayToolResults {
+		args = append(args, "--replay-user-messages")
 	}
 	if t.opts.MaxTurns > 0 {
 		args = append(args, "--max-turns", fmt.Sprint(t.opts.MaxTurns))
@@ -378,6 +396,35 @@ func systemText(messages []core.Message) string {
 	return strings.Join(parts, "\n\n")
 }
 
+// toolResultText renders a replayed tool result's content as text. The
+// CLI's content is a string or an array of blocks; the text blocks are
+// what a reader wants. A result longer than the cap is cut, so one giant
+// output cannot flood the transcript — the annotation is a record of
+// what came back, not the output itself.
+func toolResultText(raw json.RawMessage) string {
+	var text string
+	if err := json.Unmarshal(raw, &text); err != nil {
+		var blocks []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &blocks); err == nil {
+			var parts []string
+			for _, b := range blocks {
+				if b.Type == "text" && b.Text != "" {
+					parts = append(parts, b.Text)
+				}
+			}
+			text = strings.Join(parts, "\n")
+		}
+	}
+	const cap = 2000
+	if len(text) > cap {
+		return text[:cap] + "…"
+	}
+	return text
+}
+
 // failWithStderr reaps a process the transport is abandoning and folds
 // whatever the CLI had said into the failure the caller sees.
 func failWithStderr(proc *clidriver.Process, err error) error {
@@ -408,6 +455,20 @@ func newUUID() (string, error) {
 	hex.Encode(dst[24:36], b[10:16])
 	return string(dst), nil
 }
+
+// compactionGuidance is the standing instruction that outsources
+// compaction recovery to the model: the CLI's own compaction decides
+// when context is summarized, and the model reads what was lost back
+// from the session store through the history tools its MCP servers
+// serve. It plays the pointer strategy's role without pointer's fork
+// plumbing: poo's store is the backing record, and this is the only
+// prompt the model ever needs to know it.
+const compactionGuidance = `Your conversation may be summarized by your host when it grows long; ` +
+	`the summarized detail is not gone. This session's full retained transcript — ` +
+	`the user's requests, your answers, and your tool calls with their results — ` +
+	`is readable through the session-history tools your MCP servers provide. ` +
+	`When you need a specific detail you remember only loosely, or a tool result ` +
+	`that predates a summary, search the history for it before guessing.`
 
 // wire shapes: the subset of the CLI's stream-json protocol the
 // transport reads, and the user message it writes.
@@ -494,12 +555,14 @@ func (r *reader) pump() {
 			Session string `json:"session_id"`
 			Message *struct {
 				Content []struct {
-					Type     string          `json:"type"`
-					Text     string          `json:"text"`
-					Thinking string          `json:"thinking"`
-					ID       string          `json:"id"`
-					Name     string          `json:"name"`
-					Input    json.RawMessage `json:"input"`
+					Type      string          `json:"type"`
+					Text      string          `json:"text"`
+					Thinking  string          `json:"thinking"`
+					ID        string          `json:"id"`
+					Name      string          `json:"name"`
+					Input     json.RawMessage `json:"input"`
+					ToolUseID string          `json:"tool_use_id"`
+					Content   json.RawMessage `json:"content"`
 				} `json:"content"`
 			} `json:"message"`
 			Result  string `json:"result"`
@@ -558,6 +621,31 @@ func (r *reader) pump() {
 					}) {
 						return
 					}
+				}
+			}
+		case "user":
+			// A replayed message (--replay-user-messages): the CLI's
+			// own tool results echoing back. They ride as annotations
+			// so the store's record of the turn holds what the model
+			// saw, and a history lookup can recover them after the
+			// CLI's compaction summarized them away. A result the
+			// store cannot hold would make the guidance lie.
+			if event.Message == nil {
+				continue
+			}
+			for _, block := range event.Message.Content {
+				if block.Type != "tool_result" {
+					continue
+				}
+				text := toolResultText(block.Content)
+				if !r.send(core.StreamItem{
+					Kind: "delta",
+					Delta: &core.Delta{
+						Kind: "thinking",
+						Text: fmt.Sprintf("[tool %s returned] %s", block.ToolUseID, text),
+					},
+				}) {
+					return
 				}
 			}
 		case "result":

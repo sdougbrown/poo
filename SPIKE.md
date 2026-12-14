@@ -52,10 +52,21 @@ package docs.
    session per poo session and resuming it, sending only new messages
    rendered as one user turn. poo's store becomes a mirror. Any real
    version lives or dies on this seam.
-2. **Compaction moves, it does not disappear.** Unlike OpenCode (which
-   strangles the CLI's compaction and runs its own), this posture leaves
-   the CLI's auto compaction on and refuses poo's forks — poo's compaction
-   strategies cannot take part.
+2. **Compaction is outsourced, and recovery is taught.** poo's compaction
+   strategies cannot take part: the compaction seam needs a fork — a
+   byte-identical replayable request — which the CLI has no shape for,
+   and a summary poo produced would have nowhere to go, since the CLI's
+   conversation cannot be rewritten. So the CLI's auto compaction stays
+   on and decides when, and a standing system paragraph teaches the model
+   to recover summarized detail from the session store through the
+   history tools its MCP servers serve — the pointer strategy's contract
+   without its fork plumbing. The store's record must be worth reading:
+   the transport passes `--replay-user-messages`, so the CLI's tool
+   results echo back and ride into the transcript as annotations. The
+   missing piece is reachability — `history` is a poo built-in the CLI
+   cannot see — and the path is a `poo history` CLI subcommand wrapped
+   by a cli-registry manifest whose `session:id` binding carries the
+   session, served through `cli-registry-mcp` by `--mcp-config`.
 3. **Delegated tool calls are observable but not governed.** They surface
    as thinking-kind annotations in poo's transcript, but they execute
    through the CLI's own MCP config (`--mcp-config`; the cli-registry

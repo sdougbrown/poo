@@ -29,16 +29,19 @@ func buildFake(t *testing.T) string {
 
 // newTransport builds a transport over the fake CLI with a script.
 func newTransport(t *testing.T, env ...string) (*claudeagent.Transport, string) {
+	return newTransportOpts(t, claudeagent.Options{}, env...)
+}
+
+// newTransportOpts builds a transport with options of its own.
+func newTransportOpts(t *testing.T, opts claudeagent.Options, env ...string) (*claudeagent.Transport, string) {
 	t.Helper()
 	state := t.TempDir()
 	full := []string{"PATH=" + os.Getenv("PATH"), "FAKE_CLAUDE_STATE=" + state}
 	full = append(full, env...)
-	tr := claudeagent.New(claudeagent.Options{
-		Executable: buildFake(t),
-		Dir:        t.TempDir(),
-		Env:        full,
-	}, nil)
-	return tr, state
+	opts.Executable = buildFake(t)
+	opts.Dir = t.TempDir()
+	opts.Env = full
+	return claudeagent.New(opts, nil), state
 }
 
 // request builds a one-user-message request.
@@ -261,7 +264,7 @@ func TestAForkIsRefused(t *testing.T) {
 }
 
 func TestTheSystemPromptRidesTheAppendFlag(t *testing.T) {
-	tr, state := newTransport(t)
+	tr, state := newTransport(t, "FAKE_CLAUDE_REPLY=still here")
 	r, _, err := tr.Stream(context.Background(), core.ChatRequest{
 		SessionID: "s1",
 		Messages: []core.Message{
@@ -276,6 +279,53 @@ func TestTheSystemPromptRidesTheAppendFlag(t *testing.T) {
 	launch := lastLaunch(t, state)
 	if launch["append_system_prompt"] != "the system prompt" {
 		t.Errorf("the launch's system prompt is %q, want the request's system message", launch["append_system_prompt"])
+	}
+}
+
+func TestTheCompactionGuidanceRidesBesideTheSystemPrompt(t *testing.T) {
+	tr, state := newTransportOpts(t, claudeagent.Options{CompactionGuidance: true}, "FAKE_CLAUDE_REPLY=here")
+	r, _, err := tr.Stream(context.Background(), request("s1", "hello"))
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	drain(t, r)
+	launch := lastLaunch(t, state)
+	// The fake's flag parser keeps the last --append-system-prompt, and
+	// with no system message the guidance is the only one it holds.
+	if !strings.Contains(launch["append_system_prompt"], "summarized by your host") {
+		t.Errorf("the launch's system prompt is %q, want the compaction guidance", launch["append_system_prompt"])
+	}
+	// The guidance is a second append flag, so the launch args carry it
+	// beside the request's own system prompt.
+	if !strings.Contains(launch["args"], "--append-system-prompt") ||
+		!strings.Contains(launch["args"], "summarized by your host") {
+		t.Errorf("the launch args hold no compaction guidance: %s", launch["args"])
+	}
+}
+
+func TestAReplayedToolResultIsRecorded(t *testing.T) {
+	tr, _ := newTransportOpts(t, claudeagent.Options{ReplayToolResults: true},
+		`FAKE_CLAUDE_TOOL_USE={"id":"toolu_1","name":"Bash","input":{"command":"ls"}}`,
+		"FAKE_CLAUDE_TOOL_RESULT=three files")
+	r, _, err := tr.Stream(context.Background(), request("s1", "run something"))
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	items := drain(t, r)
+	var call, result bool
+	for _, item := range items {
+		if item.Delta == nil {
+			continue
+		}
+		if strings.Contains(item.Delta.Text, "calling its tool Bash") {
+			call = true
+		}
+		if strings.Contains(item.Delta.Text, "[tool toolu_1 returned] three files") {
+			result = true
+		}
+	}
+	if !call || !result {
+		t.Errorf("the transcript holds call=%v result=%v, want both", call, result)
 	}
 }
 

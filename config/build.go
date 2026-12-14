@@ -5019,6 +5019,15 @@ func (r *Runtime) Transport(model poo.ModelInfo) (poo.ChatTransport, error) {
 		return claudeagent.New(claudeagent.Options{
 			Executable: executable,
 			Model:      model.ModelID,
+			// The compaction posture: the CLI summarizes, and the
+			// standing guidance teaches the model to recover the
+			// summarized detail through the history tools its MCP
+			// servers serve. Reachability is the operator's manifest;
+			// the path arrives by environment until settings grow a
+			// field for it.
+			CompactionGuidance: true,
+			ReplayToolResults:  true,
+			MCPConfig:          os.Getenv("POO_CLAUDE_MCP_CONFIG"),
 		}, nil), nil
 	default:
 		return nil, &Error{

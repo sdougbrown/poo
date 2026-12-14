@@ -65,6 +65,8 @@ func main() {
 	verbose := flag.Bool("verbose", false, "")
 	outputFormat := flag.String("output-format", "", "")
 	inputFormat := flag.String("input-format", "", "")
+	replay := flag.Bool("replay-user-messages", false, "")
+	_ = replay
 	flag.Parse()
 
 	_ = model
@@ -189,6 +191,24 @@ func main() {
 			"usage":   map[string]any{"input_tokens": 10, "output_tokens": 5},
 		},
 	})
+
+	// A replayed tool result (--replay-user-messages), echoing the
+	// tool_use block back with its result.
+	if result := os.Getenv("FAKE_CLAUDE_TOOL_RESULT"); result != "" {
+		emit(map[string]any{
+			"type": "user",
+			"message": map[string]any{
+				"role": "user",
+				"content": []map[string]any{
+					{
+						"type":        "tool_result",
+						"tool_use_id": "toolu_1",
+						"content":     []map[string]string{{"type": "text", "text": result}},
+					},
+				},
+			},
+		})
+	}
 
 	subtype := os.Getenv("FAKE_CLAUDE_SUBTYPE")
 	if subtype == "" {
