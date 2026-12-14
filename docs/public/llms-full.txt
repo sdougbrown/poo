@@ -849,6 +849,10 @@ Each model in the catalog is assembled from four layers merged in order. Later l
 
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 
+`tools.mode` also defaults, and the role decides it. A model that serves `chat` gets `auto`: the tools go in the request, and a model that answers them as text is still read. A model that serves no chat operation — a decision model — gets `none`, because the text parser reading its answer for a call it cannot make is the only thing a mode would change there. The Messages and Responses wires make native calls and nothing else, so their models get `native`.
+
+Only a model that names `none` sends no tools. An empty mode is never a mode of its own: the Chat Completions wire reads anything that is not `native` or `auto` as "send nothing", so a model given tool instructions in the prompt with no tools on the wire writes the call into its answer instead.
+
 For the full `models.yaml` schema, pi `models.json` import rules, and `POO_BUILTIN_MODELS` behavior, see [Models File Reference](/reference/models-file). For credential resolution and built-in providers, see [Providers & Auth](/configuration/providers-and-auth).
 
 ## Context, Input, and Output Limits
@@ -1365,6 +1369,8 @@ roles:
 ```
 
 The API reports its prompt-cache counts in its own words (`prompt_cache_hit_tokens` at the usage's top level), which the transport reads into the same cache-read accounting an OpenAI-shaped server fills through `prompt_tokens_details`. When the model list advertises effort levels, the probe records the model as effort-controlled and the levels are the ones the list named; when it advertises none, reasoning control stays unknown.
+
+The model list carries no tool-calling flag, so the model takes the catalog's default for its role: a chat model is offered its tools as `auto` (see [Models & Catalog](/configuration/models-and-catalog#resolution-order)). The API answers a request that carries `tools` with the wire's own `tool_calls`.
 
 ### Baseten (`baseten`)
 
@@ -6631,7 +6637,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.endpoint` | `string` | Required | Name of the endpoint serving this model. |
 | `models.<name>.model_id` | `string` | Required | Model identifier sent to the endpoint. |
 | `models.<name>.api` | `string` | Chat completions | Wire API dialect used to talk to the model (e.g., `responses`). See [Wire API Mapping](/reference/wire-api-mapping). |
-| `models.<name>.tools_mode` | `string` | Model default | How tool calls are requested: `native`, `text`, `auto`, or `none`. |
+| `models.<name>.tools_mode` | `string` | `auto` for a chat model, `none` for a model without the `chat` op | How tool calls are requested: `native`, `text`, `auto`, or `none`. Only `none` sends no tools. See [Models & Catalog](/configuration/models-and-catalog#resolution-order). |
 | `models.<name>.ops` | `string[]` | Model default | Operations the model serves (e.g., `compact` for native compaction). |
 | `models.<name>.inputs` | `string[]` | Model default | Input modalities the model accepts (e.g., `text`, `image`). |
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |
@@ -7188,7 +7194,7 @@ endpoints:
 | `max_output` | `int` | No | Maximum output tokens per response. |
 | `reasoning` | `object` | No | Reasoning control object with `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (dot-path string). See [Reasoning & Sampling](/configuration/reasoning-and-sampling). |
 | `reasoning_levels` | `string[]` | No | Accepted reasoning levels, lowest first (e.g. `[off, low, medium, high, xhigh]`). |
-| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. |
+| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. The catalog defaults a chat model to `auto` and a model without the `chat` op to `none`, so only an explicit `none` sends no tools. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
 | `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list; also paces continuation turns after an interrupted stream, up to two consecutive breaks). See the settings table for the plan's defaults. |

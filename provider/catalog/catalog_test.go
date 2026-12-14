@@ -996,3 +996,101 @@ func TestTheMergedLevelListCarriesOneOffWord(t *testing.T) {
 		t.Errorf("the levels come from %q, want settings", info.Source["reasoning.levels"])
 	}
 }
+
+// TestAModelNoLayerGivesAToolsModeToIsOfferedItsTools covers the default:
+// only a model that names `none` sends no tools. A chat model no layer
+// describes gets auto, so the tools go in the request and a model that
+// answers them as text is still read. Leaving the mode empty made the Chat
+// Completions wire send no tools at all, and the model then wrote its calls
+// into its answer.
+func TestAModelNoLayerGivesAToolsModeToIsOfferedItsTools(t *testing.T) {
+	settings := localSettings()
+	settings.Models["deepseek-flash"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "deepseek-flash",
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("deepseek-flash")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Tools.Mode != core.ToolsAuto {
+		t.Errorf("the tools mode is %q, want auto", info.Tools.Mode)
+	}
+	if got := info.Source["tools.mode"]; got != catalog.LayerDefault {
+		t.Errorf("the tools mode comes from %q, want the default layer", got)
+	}
+}
+
+// TestADecisionModelNoLayerGivesAToolsModeToIsLeftWithoutTools covers the
+// other half of the rule: a model that serves no chat operation is a
+// decision model, and the text parser reading its answer for a call it
+// cannot make is the only thing a mode would change there.
+func TestADecisionModelNoLayerGivesAToolsModeToIsLeftWithoutTools(t *testing.T) {
+	settings := localSettings()
+	settings.Models["decider"] = catalog.ModelSettings{
+		Endpoint: "grace",
+		ModelID:  "decider",
+		Ops:      []core.Op{core.OpSystemOne},
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	info, err := c.Resolve("decider")
+	if err != nil {
+		t.Fatalf("the model: %v", err)
+	}
+	if info.Tools.Mode != core.ToolsNone {
+		t.Errorf("the tools mode is %q, want none", info.Tools.Mode)
+	}
+}
+
+// TestANativeWireTakesNativeToolsByDefault covers the wire half of the
+// rule: the Messages and Responses APIs make native calls and nothing else,
+// so auto would offer them a text parser with no text to feed.
+func TestANativeWireTakesNativeToolsByDefault(t *testing.T) {
+	for _, api := range []core.API{core.APIAnthropicMessages, core.APIResponses} {
+		settings := localSettings()
+		settings.Models["m"] = catalog.ModelSettings{
+			Endpoint: "grace",
+			ModelID:  "m",
+			API:      api,
+		}
+		c := catalog.New(catalog.Options{Settings: settings})
+		info, err := c.Resolve("m")
+		if err != nil {
+			t.Fatalf("the model: %v", err)
+		}
+		if info.Tools.Mode != core.ToolsNative {
+			t.Errorf("the %s model's tools mode is %q, want native", api, info.Tools.Mode)
+		}
+	}
+}
+
+// TestAnExplicitToolsModeSurvivesTheDefault covers the default's bounds: a
+// layer that names a mode keeps it, so a model that really does take no
+// tools is still declared that way.
+func TestAnExplicitToolsModeSurvivesTheDefault(t *testing.T) {
+	settings := localSettings()
+	settings.Models["texty"] = catalog.ModelSettings{
+		Endpoint:  "grace",
+		ModelID:   "texty",
+		ToolsMode: core.ToolsText,
+	}
+	settings.Models["mute"] = catalog.ModelSettings{
+		Endpoint:  "grace",
+		ModelID:   "mute",
+		ToolsMode: core.ToolsNone,
+	}
+	c := catalog.New(catalog.Options{Settings: settings})
+	for name, want := range map[string]core.ToolsMode{"texty": core.ToolsText, "mute": core.ToolsNone} {
+		info, err := c.Resolve(name)
+		if err != nil {
+			t.Fatalf("the model %q: %v", name, err)
+		}
+		if info.Tools.Mode != want {
+			t.Errorf("%q's tools mode is %q, want %q", name, info.Tools.Mode, want)
+		}
+		if got := info.Source["tools.mode"]; got != catalog.LayerSettings {
+			t.Errorf("%q's tools mode comes from %q, want settings", name, got)
+		}
+	}
+}

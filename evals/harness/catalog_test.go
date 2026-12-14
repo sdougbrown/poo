@@ -2,6 +2,7 @@ package harness
 
 import (
 	"context"
+	"github.com/sdougbrown/poo/core"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,8 +40,10 @@ func TestTheModelCatalogIsRead(t *testing.T) {
 	if models[0].Name != "gemma4" || models[0].ContextLimit != 32768 {
 		t.Errorf("the first model is %+v, want gemma4 with a 32768 limit", models[0])
 	}
-	if models[0].EffectiveToolsMode() != "native" {
-		t.Errorf("the first model's tools mode is %q, want native", models[0].EffectiveToolsMode())
+	// The entry names no tools_mode, so it takes the catalog's default
+	// for a chat model rather than a constant of the harness's own.
+	if models[0].EffectiveToolsMode() != string(core.ToolsAuto) {
+		t.Errorf("the first model's tools mode is %q, want auto", models[0].EffectiveToolsMode())
 	}
 	if models[1].APIKeyEnv != "OLLAMA_API_KEY" {
 		t.Errorf("the second model's key variable is %q, want OLLAMA_API_KEY", models[1].APIKeyEnv)

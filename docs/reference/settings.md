@@ -110,7 +110,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.endpoint` | `string` | Required | Name of the endpoint serving this model. |
 | `models.<name>.model_id` | `string` | Required | Model identifier sent to the endpoint. |
 | `models.<name>.api` | `string` | Chat completions | Wire API dialect used to talk to the model (e.g., `responses`). See [Wire API Mapping](/reference/wire-api-mapping). |
-| `models.<name>.tools_mode` | `string` | Model default | How tool calls are requested: `native`, `text`, `auto`, or `none`. |
+| `models.<name>.tools_mode` | `string` | `auto` for a chat model, `none` for a model without the `chat` op | How tool calls are requested: `native`, `text`, `auto`, or `none`. Only `none` sends no tools. See [Models & Catalog](/configuration/models-and-catalog#resolution-order). |
 | `models.<name>.ops` | `string[]` | Model default | Operations the model serves (e.g., `compact` for native compaction). |
 | `models.<name>.inputs` | `string[]` | Model default | Input modalities the model accepts (e.g., `text`, `image`). |
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |

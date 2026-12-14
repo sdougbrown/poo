@@ -685,8 +685,50 @@ func (c *Catalog) merge(e *entry) (core.ModelInfo, map[string]string) {
 		out.Ops = []core.Op{core.OpChat}
 		source[fieldOps] = LayerDefault
 	}
+	if out.Tools.Mode == "" {
+		// A model no layer gives a tools mode to is offered its tools: an
+		// endpoint that answers them properly makes the calls, and one
+		// that does not answers in prose the text parser reads. Only a
+		// model that names `none` sends none. A wire that makes native
+		// calls and nothing else takes native, since auto would offer it
+		// a parser it has no text to feed.
+		out.Tools.Mode, source["tools.mode"] = DefaultToolsMode(out)
+	}
 	out.Source = source
 	return out, source
+}
+
+// DefaultToolsMode returns the tools mode a model gets when no layer names
+// one, and the layer to attribute it to.
+//
+// It is exported because a caller that builds a model info of its own — the
+// eval harness, which measures a model before a session is opened — asks the
+// same question, and two constants answering it would drift.
+//
+// The role decides it. A model that serves the chat operation is offered
+// its tools, and auto is the mode it gets: the tools go in the request, and
+// a model that answers them as text is still read. A modality — an audio or
+// image model talking to a chat endpoint — changes nothing about that.
+//
+// A model that serves no chat operation takes none. A decision model
+// answers a question, and the text parser reading its answer for a call it
+// cannot make is the only thing a mode would change there.
+//
+// The wires that make native calls and nothing else take native, since auto
+// would offer them a parser with no text to feed.
+//
+// No model is ever left without a mode: the Chat Completions wire reads an
+// unknown one as "send nothing", and a model given tool instructions with no
+// tools on the wire writes its calls into its answer instead.
+func DefaultToolsMode(info core.ModelInfo) (core.ToolsMode, string) {
+	if !info.HasOp(core.OpChat) {
+		return core.ToolsNone, LayerDefault
+	}
+	switch info.API {
+	case core.APIAnthropicMessages, core.APIResponses:
+		return core.ToolsNative, LayerDefault
+	}
+	return core.ToolsAuto, LayerDefault
 }
 
 // applyLayer copies the fields one layer set into the merged model.

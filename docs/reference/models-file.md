@@ -86,7 +86,7 @@ endpoints:
 | `max_output` | `int` | No | Maximum output tokens per response. |
 | `reasoning` | `object` | No | Reasoning control object with `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (dot-path string). See [Reasoning & Sampling](/configuration/reasoning-and-sampling). |
 | `reasoning_levels` | `string[]` | No | Accepted reasoning levels, lowest first (e.g. `[off, low, medium, high, xhigh]`). |
-| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. |
+| `tools_mode` | `string` | No | Tool-calling mode: `native`, `text`, `auto`, or `none`. The catalog defaults a chat model to `auto` and a model without the `chat` op to `none`, so only an explicit `none` sends no tools. |
 | `prompt_variant` | `string` | No | Prompt section variant key (used by model-family prompt guidance). |
 | `quirks` | `string[]` | No | Ordered list of transport quirks (e.g. `think_tags`, `audio_url`). See [Transport Quirks](/configuration/reasoning-and-sampling#transport-quirks). |
 | `retry` | `object` | No | Retry budget override: `attempts`, `network_attempts`, and `backoff_ms` (waits between attempts in milliseconds, doubling along the list; also paces continuation turns after an interrupted stream, up to two consecutive breaks). See the settings table for the plan's defaults. |
