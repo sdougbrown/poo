@@ -249,33 +249,13 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		owner.Release()
 		return "", &session.Error{Code: session.CodeSessionExists, Message: "the session already exists: " + id}
 	}
-	meta := session.MetadataOfRecord(created)
-	metadataJSON, err := json.Marshal(meta)
-	if err != nil {
-		owner.Release()
-		return "", err
-	}
-	nowT := s.now()
-	core.Stamp(created, 1, nowT)
-	line, err := s.codec.Encode(created)
-	if err != nil {
-		owner.Release()
-		return "", err
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		owner.Release()
 		return "", err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, format, mode, created_at, updated_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, created.Format, created.Mode, created.CreatedAt, nowT.Format(time.RFC3339Nano), string(metadataJSON)); err != nil {
-		tx.Rollback()
-		owner.Release()
-		return "", err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
-		id, created.Meta().Record, string(line), nowT.Format(time.RFC3339Nano)); err != nil {
+	if err := s.insertHeader(ctx, tx, created); err != nil {
 		tx.Rollback()
 		owner.Release()
 		return "", err
@@ -299,6 +279,81 @@ func (s *Store) Create(ctx context.Context, created *core.SessionCreatedRecord) 
 		seq:   int64(count) + 1,
 	}
 	return id, nil
+}
+
+func (s *Store) insertHeader(ctx context.Context, tx *sql.Tx, created *core.SessionCreatedRecord) error {
+	id := created.SessionID
+	meta := session.MetadataOfRecord(created)
+	metadataJSON, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	nowT := s.now()
+	core.Stamp(created, 1, nowT)
+	line, err := s.codec.Encode(created)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, format, mode, created_at, updated_at, metadata_json) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, created.Format, created.Mode, created.CreatedAt, nowT.Format(time.RFC3339Nano), string(metadataJSON)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at) VALUES (?, ?, ?, ?)`,
+		id, created.Meta().Record, string(line), nowT.Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Fork copies a settled prefix without taking the source's lease or changing
+// the session this store has open.
+func (s *Store) Fork(ctx context.Context, id string, atSeq int64, build core.BuildInfo) (session.Metadata, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := session.ValidateID(id); err != nil {
+		return session.Metadata{}, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return session.Metadata{}, err
+	}
+	defer tx.Rollback()
+	recs, _, err := s.readRecords(ctx, tx, id)
+	if err != nil {
+		return session.Metadata{}, err
+	}
+	if len(recs) == 0 {
+		return session.Metadata{}, session.ErrSessionNotFound
+	}
+	header, cut, err := session.PrepareFork(id, recs, atSeq, build)
+	if err != nil {
+		return session.Metadata{}, err
+	}
+	if err := session.CheckMode(session.Mode(header.Mode)); err != nil {
+		return session.Metadata{}, err
+	}
+	header.CreatedAt = s.now().UTC().Format(time.RFC3339Nano)
+	if err := s.insertHeader(ctx, tx, header); err != nil {
+		return session.Metadata{}, err
+	}
+	// The table's seq orders rows across all sessions. The session's own
+	// sequence number and timestamp travel unchanged in the payload.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO records (session_id, type, payload, created_at)
+ SELECT ?, type, payload, created_at FROM records
+ WHERE session_id = ? ORDER BY seq LIMIT ? OFFSET 1`, header.SessionID, id, cut-1); err != nil {
+		return session.Metadata{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return session.Metadata{}, err
+	}
+	return session.MetadataOfRecord(header), nil
+}
+
+// Discard removes an unpublished fork that failed to load.
+func (s *Store) Discard(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deleteSession(ctx, id)
 }
 
 // Metadata returns the header of a session the store has not opened.
@@ -773,7 +828,13 @@ func (s *Store) ReadRecords(ctx context.Context) ([]core.Record, error) {
 
 // recordsFor returns a session's records, in order, and their size.
 func (s *Store) recordsFor(ctx context.Context, id string) ([]core.Record, int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT payload FROM records WHERE session_id = ? ORDER BY seq`, id)
+	return s.readRecords(ctx, s.db, id)
+}
+
+func (s *Store) readRecords(ctx context.Context, q interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, id string) ([]core.Record, int64, error) {
+	rows, err := q.QueryContext(ctx, `SELECT payload FROM records WHERE session_id = ? ORDER BY seq`, id)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -792,7 +853,7 @@ func (s *Store) recordsFor(ctx context.Context, id string) ([]core.Record, int64
 		}
 		recs = append(recs, rec)
 	}
-	return recs, size, nil
+	return recs, size, rows.Err()
 }
 
 // toolClasses returns the tool classes of a session, by name.
