@@ -378,13 +378,12 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 	}
 	for _, path := range pathsOf(sections) {
 		given := fileio.Resolve(path, env.WorkingDir)
-		abs := protect.Resolve(given)
+		// The check sees the given spelling and the resolved target, so
+		// a link named by a glob is refused.
+		abs, protected, err := protect.Check(env.ProtectedPaths, given)
 		if env.RestrictPatch && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
 			return nil, core.InvalidArgsf("patch: path is outside the working directory: %s", path)
 		}
-		// The globs match the path as it was given and its resolved
-		// target, so a link named by a glob is refused.
-		protected, err := protect.Guarded(env.ProtectedPaths, given)
 		if err != nil {
 			return nil, core.InvalidArgsf("patch: %v", err)
 		}

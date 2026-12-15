@@ -1,9 +1,10 @@
 // Package protect matches the paths a run must not touch.
 //
 // The paths come from the operator's settings as globs. A glob is matched
-// against the resolved absolute path of a file, so a symlink into a
-// protected place is protected as well, and "**" crosses the directory
-// separators.
+// against a path's resolved absolute form and the path as it was given,
+// so a symlink into a protected place is protected as well and a link
+// named by a glob is protected whatever its target is called. "**"
+// crosses the directory separators.
 //
 // The package imports the standard library only, so the tools and a
 // sandboxing executor can share it.
@@ -108,7 +109,9 @@ func expandHome(glob string) (string, error) {
 //
 // The path is resolved first: a symlink whose target is protected is
 // protected as well. The path is matched as it was given too, so a glob
-// written with a symlinked prefix still matches.
+// naming the link itself, or written with a symlinked prefix, matches.
+// Pass the path as the call reached it; a resolved path has lost the
+// spelling the link was named by.
 func (s *Set) Match(target string) bool {
 	if s == nil || len(s.patterns) == 0 {
 		return false
@@ -374,6 +377,10 @@ func Within(dir, path string) bool {
 
 // Guarded reports whether a path is protected by the given globs.
 //
+// Pass the path as the call reached it, not a resolved form: Match checks
+// the given spelling as well as the resolved target, so a link named by
+// a glob is protected whatever its target is called.
+//
 // A malformed glob is an error: a caller that cannot compile the globs
 // must not run the call unprotected.
 func Guarded(globs []string, target string) (bool, error) {
@@ -382,6 +389,24 @@ func Guarded(globs []string, target string) (bool, error) {
 		return false, err
 	}
 	return set.Match(target), nil
+}
+
+// Check reports whether the path as a call reached it is protected, and
+// returns that path's resolved absolute form. It is the one call a tool
+// makes: the globs see the given spelling, and the resolved path is what
+// the tool reads or writes.
+func Check(globs []string, given string) (resolved string, protected bool, err error) {
+	set, err := Compile(globs)
+	if err != nil {
+		return Resolve(given), false, err
+	}
+	return Resolve(given), set.Match(given), nil
+}
+
+// Check is Check on an already-compiled set, for a walk that checks many
+// paths against the same globs.
+func (s *Set) Check(given string) (resolved string, protected bool) {
+	return Resolve(given), s.Match(given)
 }
 
 // Len returns the number of globs in the set.

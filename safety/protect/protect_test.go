@@ -438,3 +438,40 @@ func TestExpandReturnsALiteralProtectedFile(t *testing.T) {
 		t.Errorf("the expansion is %v, want %v", found, want)
 	}
 }
+
+// TestCheckSeesTheGivenSpellingAndTheTarget covers the one check the file
+// tools call: a glob naming the link protects it, a glob naming the
+// target protects a link to it, and the resolved target comes back.
+func TestCheckSeesTheGivenSpellingAndTheTarget(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real.txt")
+	if err := os.WriteFile(real, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	for _, tc := range []struct {
+		name      string
+		globs     []string
+		protected bool
+	}{
+		{"link named", []string{link}, true},
+		{"target named", []string{real}, true},
+		{"neither named", []string{filepath.Join(dir, "other.txt")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resolved, protected, err := protect.Check(tc.globs, link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resolved != protect.Resolve(real) {
+				t.Errorf("resolved = %q, want %q", resolved, protect.Resolve(real))
+			}
+			if protected != tc.protected {
+				t.Errorf("protected = %v, want %v", protected, tc.protected)
+			}
+		})
+	}
+}

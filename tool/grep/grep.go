@@ -258,7 +258,7 @@ func (t *Tool) Call(ctx context.Context, in core.Prepared, env core.ToolEnv) (co
 		// A protected file is skipped, and the count is reported. The
 		// path is matched under the root's spelling as well as its
 		// target's: a glob written through a symlinked root matches.
-		if protected.Match(protect.Respell(p.spelling, p.root, abs)) {
+		if _, guarded := protected.Check(protect.Respell(p.spelling, p.root, abs)); guarded {
 			s.protected++
 			continue
 		}
