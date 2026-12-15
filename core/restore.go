@@ -248,7 +248,40 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	opts.openingMode = restored.Metadata.Mode
 	// The chat role is the recorded one: the effective role comes from
 	// the metadata, not from the current defaults.
-	if role := restored.Metadata.Roles.Chat; role != nil {
+	// Switches record catalog names, not snapshots. Only the last target
+	// needs to be available, and a return to the opening model keeps its
+	// recorded settings.
+	var target string
+	for _, rec := range slices.Backward(records) {
+		if change, ok := rec.(*ModelsChangedRecord); ok && change.To != "" {
+			target = change.To
+			break
+		}
+	}
+	role := restored.Metadata.Roles.Chat
+	switched := target != "" && opts.Models != nil && (role == nil || target != modelLabel(*role))
+	if switched {
+		model, ok := opts.Models[target]
+		if !ok {
+			return nil, Restored{}, unknownModel(target)
+		}
+		if !model.HasOp(OpChat) {
+			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: fmt.Sprintf("poo: the model %q does not serve chat", target)}
+		}
+		if opts.RestoreTransport != nil {
+			transport, err := opts.RestoreTransport(model)
+			if err != nil {
+				return nil, Restored{}, err
+			}
+			opts.Transport = transport
+		}
+		restored.Metadata.Roles.Chat = &model
+		opts.Model = model
+		opts.ToolsMode = string(model.Tools.Mode)
+		if opts.ReasoningEffort != "" && model.CheckReasoning(opts.ReasoningEffort) != nil {
+			opts.ReasoningEffort = "off"
+		}
+	} else if role != nil {
 		model := *role
 		// A limit the recorded role leaves unknown comes from the current
 		// settings' entry of the same name, when that entry still names
@@ -293,13 +326,13 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	}
 	// The request's shape is the recorded one too: the role's model may
 	// carry it, and the header's own fields fill it when it does not.
-	if created.ToolsMode != "" {
+	if !switched && created.ToolsMode != "" {
 		opts.Model.Tools.Mode = created.ToolsMode
 	}
 	// A recorded effort level forces the effort control on, the way a
 	// level named at the flag does. See ForcesEffortControl for the rule
 	// and what stays beside the forcing.
-	if ForcesEffortControl(created.ReasoningEffort) {
+	if ForcesEffortControl(opts.ReasoningEffort) {
 		// The recorded effort level forces the effort control on, the way
 		// a level named at the flag does, and the wire spelling is the
 		// model's own — see ForcedEffortControl, the one place the
@@ -394,6 +427,13 @@ func recordedPrompt(records []Record) (string, bool) {
 	return text, found
 }
 
+func unknownModel(name string) error {
+	return &IncompatibleError{
+		Code:    CodeUnknownModel,
+		Message: fmt.Sprintf("poo: the session's model %q is not in this build's settings", name),
+	}
+}
+
 // learnedOutputLimit returns the last output cap the records hold for a
 // model, or 0 when they hold none.
 //
@@ -434,10 +474,7 @@ func checkCompatibility(opts Options, meta SessionMetadata) ([]string, error) {
 		for _, role := range meta.Roles.Models() {
 			name := modelLabel(*role)
 			if _, ok := opts.Models[name]; !ok {
-				return nil, &IncompatibleError{
-					Code:    CodeUnknownModel,
-					Message: fmt.Sprintf("poo: the session's model %q is not in this build's settings", name),
-				}
+				return nil, unknownModel(name)
 			}
 		}
 	}

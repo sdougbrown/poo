@@ -151,6 +151,42 @@ reasoning:
 	}
 }
 
+func TestLoadRestoresLastChatSwitch(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	settings := servedSettings(t, search.Name, `{"chat":"chat-model"}`)
+	for _, name := range []string{"chat-model", "second", "last"} {
+		settings.Models[name] = reasoningModel(name)
+	}
+	first := newServer(t, settings)
+	env := wire.FactoryEnv{Client: silentClient{}}
+	sess, info, err := first.Create(ctx, protocol.CreateParams{Profile: search.Name, WorkingDir: dir, SessionDir: dir}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"second", "last"} {
+		if _, err := first.Configure(ctx, sess, protocol.ConfigureParams{Models: &protocol.ModelRoles{Chat: name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params := protocol.LoadParams{SessionID: sess.ID(), SessionDir: dir}
+	if err := sess.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := info.Release(); err != nil {
+		t.Fatal(err)
+	}
+	resumed, loaded, err := newServer(t, settings).Load(ctx, params, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer loaded.Release()
+	defer resumed.Close()
+	if got := resumed.ChatModel(); got.Name != "last" || got.ModelID != "last" || loaded.Models.Chat != "last" {
+		t.Fatalf("resumed %q (%q), advertised %q; want last", got.Name, got.ModelID, loaded.Models.Chat)
+	}
+}
+
 // TestANewSessionUnderAProfileGetsThatProfilesRoles covers the server's
 // per-profile runtime: a session created under a profile builds with the
 // profile's roles file entry, not the default runtime's.

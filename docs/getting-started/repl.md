@@ -136,7 +136,7 @@ Find session IDs with `poo sessions list`. On exit, the REPL prints the session'
 
 When a session is reopened:
 
-- It retains the working directory, profile, and model recorded in its log.
+- It keeps its working directory and profile. If you switched models with `/model`, it resumes with your last selection.
 - The REPL renders up to the **newest 500 history items** as scrollback before the first prompt. None of the replayed scrollback is re-sent to the model.
 - If the previous process crashed, any recovery actions (such as a truncated tail or interrupted runs) are shown as a warning.
 - `--continue` skips sessions currently locked by another process.

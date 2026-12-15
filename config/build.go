@@ -4800,6 +4800,7 @@ func (r *Runtime) ResumeSession(ctx context.Context, store session.Store, id str
 	// none.
 	opts.WorkingDir = ""
 	opts.Policy = r.Policy
+	opts.RestoreTransport = r.Transport
 	fns = append(append([]poo.Option(nil), fns...), poo.WithAutoResume(r.Settings.DurableSettings().AutoResume))
 	return session.Resume(ctx, store, id, opts, append(fns, r.HooksAttachOption(), r.LSPAttachOption(), r.MCPAttachOption(), poo.WithPromptLoader(r.SessionPrompt))...)
 }
