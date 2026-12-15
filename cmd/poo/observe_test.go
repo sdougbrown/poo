@@ -142,7 +142,6 @@ profiles:
 		t.Fatal(err)
 	}
 	defer second.Close()
-	second.SetReadDeadline(time.Now().Add(10 * time.Second))
 	rows, err := client.NewObserver(second).Next()
 	if err != nil || len(rows) != 1 || rows[0].RunID != run["run_id"] || rows[0].Admission != "busy" {
 		t.Fatalf("late join: %+v, %v", rows, err)
@@ -152,6 +151,7 @@ profiles:
 	}); err != nil {
 		t.Fatal(err)
 	}
+	second.SetReadDeadline(time.Now().Add(10 * time.Second))
 	if _, err := second.Read(make([]byte, 1)); err != io.EOF && !errors.Is(err, syscall.ECONNRESET) {
 		t.Fatalf("observer request: expected disconnect, got %v", err)
 	}

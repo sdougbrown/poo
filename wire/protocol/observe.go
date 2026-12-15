@@ -1,6 +1,13 @@
 package protocol
 
-const MethodObserveUpdate = "observe/update"
+import "time"
+
+const (
+	MethodObserveUpdate      = "observe/update"
+	MethodObserveHeartbeat   = "observe/heartbeat"
+	ObserveHeartbeatInterval = 30 * time.Second
+	ObserveTimeout           = 2 * time.Minute
+)
 
 // ObserveUpdate replaces the receiver's entire list of visible sessions.
 type ObserveUpdate struct {

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -84,6 +85,11 @@ func (f *Fleet) snapshot() (protocol.ObserveUpdate, <-chan struct{}) {
 // reader skips intermediate snapshots without delaying session work.
 // The caller must interrupt blocked writes when cancelling the context.
 func (f *Fleet) Observe(ctx context.Context, out io.Writer) error {
+	heartbeat, err := encodeNotificationLine(protocol.MethodObserveHeartbeat, struct{}{})
+	if err != nil {
+		return err
+	}
+snapshots:
 	for {
 		update, changed := f.snapshot()
 		line, err := encodeNotificationLine(protocol.MethodObserveUpdate, update)
@@ -93,10 +99,17 @@ func (f *Fleet) Observe(ctx context.Context, out io.Writer) error {
 		if _, err := out.Write(line); err != nil {
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-changed:
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-changed:
+				continue snapshots
+			case <-time.After(protocol.ObserveHeartbeatInterval):
+				if _, err := out.Write(heartbeat); err != nil {
+					return err
+				}
+			}
 		}
 	}
 }

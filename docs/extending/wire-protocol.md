@@ -108,9 +108,22 @@ Each row includes `name` when set and `run_id` and `phase` while a run exists.
 `pending_permissions` gives the number of unanswered asks. You receive no messages, tool arguments or permission details.
 Rows come from [live state](#live-state), so a short run can finish between snapshots.
 
+After 30 seconds without an update, the server sends `observe/heartbeat` and repeats it every 30 seconds while quiet:
+
+```json
+{"jsonrpc":"2.0","method":"observe/heartbeat","params":{}}
+```
+
+An update replaces the roster. A heartbeat keeps it intact, even when a session waits for a feed, tool or permission.
+Never expire a session based on inactivity.
+
+On disconnect or two minutes without either notification, discard only that connection's roster.
+Reconnect for a fresh snapshot. Expiry affects the dashboard alone; sessions and background work continue.
+
 Disconnect to unsubscribe. The socket accepts no requests, including `poo/initialize`. If you send data, the server closes the connection.
 
-In Go, pass the connected socket to `client.NewObserver(conn)` and call `Next()` for each replacement list.
+In Go, pass the connected socket to `client.NewObserver(conn)` and keep calling `Next()` for each replacement list.
+`Next()` consumes heartbeats internally and returns a timeout error after two minutes of silence.
 The [Go client](/extending/go-client) needs no attachment, history or view.
 
 ## Sessions that outlive the connection
