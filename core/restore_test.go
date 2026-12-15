@@ -48,6 +48,24 @@ func restoreOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) c
 	return opts
 }
 
+func TestRestoreSwitchKeepsPreviousWindowWhenUnknown(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models["large"] = core.ModelInfo{Name: "large", ModelID: "large", ContextLimit: 65536, Ops: []core.Op{core.OpChat}}
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
+	records := []core.Record{header("test"),
+		&core.ModelsChangedRecord{From: "fast", To: "large"},
+		&core.ModelsChangedRecord{From: "large", To: "new"},
+	}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ChatModel(); got.Name != "new" || got.ContextLimit != 65536 {
+		t.Fatalf("restored %q with window %d, want new with 65536", got.Name, got.ContextLimit)
+	}
+}
+
 // TestTheRestoredSessionSendsTheSameNextRequest covers the restore's
 // promise: a restored session's next request is the request the
 // original session would have sent.

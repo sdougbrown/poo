@@ -251,14 +251,20 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// Switches record catalog names, not snapshots. Only the last target
 	// needs to be available, and a return to the opening model keeps its
 	// recorded settings.
+	role := restored.Metadata.Roles.Chat
+	window := created.ContextLimit
+	if role != nil && role.ContextLimit > 0 {
+		window = role.ContextLimit
+	}
 	var target string
-	for _, rec := range slices.Backward(records) {
+	for _, rec := range records {
 		if change, ok := rec.(*ModelsChangedRecord); ok && change.To != "" {
 			target = change.To
-			break
+			if limit := opts.Models[target].ContextLimit; limit > 0 {
+				window = limit
+			}
 		}
 	}
-	role := restored.Metadata.Roles.Chat
 	switched := target != "" && opts.Models != nil && (role == nil || target != modelLabel(*role))
 	if switched {
 		model, ok := opts.Models[target]
@@ -267,6 +273,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		}
 		if !model.HasOp(OpChat) {
 			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: fmt.Sprintf("poo: the model %q does not serve chat", target)}
+		}
+		if model.ContextLimit <= 0 {
+			model.ContextLimit = window
 		}
 		if opts.RestoreTransport != nil {
 			transport, err := opts.RestoreTransport(model)
