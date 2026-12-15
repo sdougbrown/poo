@@ -138,6 +138,7 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 
 	env := s.promptBuilder.Env()
 	env.Model = modelID
+	env.API = string(api)
 	env.Variant = info.PromptVariant
 	promptText, promptSections, err := renderPrompt(s.promptBuilder.WithEnv(env), s.opts.SystemPrompt)
 	if err != nil {

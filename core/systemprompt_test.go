@@ -580,3 +580,42 @@ func TestARawSystemPromptIsSentVerbatim(t *testing.T) {
 		})
 	}
 }
+
+// TestThePersonaFollowsTheModelsAPI covers the opener on a model switch:
+// the cli_agent model gets the harness opener that composes with the
+// CLI's own identity line, and switching back restores poo's persona.
+func TestThePersonaFollowsTheModelsAPI(t *testing.T) {
+	tr := scripted([]fakeResponse{{text: "one"}, {text: "two"}})
+	opts := testOptions(t, tr, &echoTool{result: "echoed"}, &recordingSink{})
+	opts.SystemPrompt = ""
+	opts.Model.API = core.APIChatCompletions
+	opts.Model.Provider = "cli"
+	s := newTestSession(t, opts)
+
+	const pooPersona = "You are a superlative"
+	const harnessOpener = "You are running in the poo harness"
+	if got := s.PromptState().Text; !strings.HasPrefix(got, pooPersona) {
+		t.Fatalf("a chat-completions model opens with %q, want poo's persona", firstLine(got))
+	}
+	cli := core.ModelInfo{Name: "cli", ModelID: "cli-model", API: core.APICLIAgent, Provider: "claude-agent", Ops: []core.Op{core.OpChat}, ContextLimit: 32768}
+	if _, err := s.SetModel(cli); err != nil {
+		t.Fatalf("switching to the cli_agent model: %v", err)
+	}
+	if got := s.PromptState().Text; !strings.HasPrefix(got, harnessOpener) {
+		t.Errorf("the cli_agent model opens with %q, want the harness opener", firstLine(got))
+	}
+	back := core.ModelInfo{Name: "chat", ModelID: "chat-model", API: core.APIChatCompletions, Ops: []core.Op{core.OpChat}, ContextLimit: 32768}
+	if _, err := s.SetModel(back); err != nil {
+		t.Fatalf("switching back: %v", err)
+	}
+	if got := s.PromptState().Text; !strings.HasPrefix(got, pooPersona) {
+		t.Errorf("switching back opens with %q, want poo's persona", firstLine(got))
+	}
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}

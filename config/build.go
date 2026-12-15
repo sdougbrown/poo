@@ -4222,14 +4222,6 @@ func (r *Runtime) resolvePrompt(opts BuildOptions, workingDir string) error {
 	if settings.SystemPrompt.Replace != "" {
 		r.Options.SystemPrompt = settings.SystemPrompt.Replace
 	}
-	// On the claude-agent transport the CLI supplies its own identity
-	// line, so the default persona is a harness opener that composes
-	// with it. The directory and the settings still come after and win.
-	if r.usesClaudeAgentPrompt() {
-		r.Prompt = append(r.Prompt, func(b *prompt.Builder) {
-			b.SetTemplateDefault(prompt.PersonaSection, prompt.HarnessPersona())
-		})
-	}
 	// The catalog is the default for its section: the binary's own
 	// prompt directory and the settings' own sections come after it, so
 	// an operator who writes one keeps it.

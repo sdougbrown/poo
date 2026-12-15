@@ -70,13 +70,11 @@ func probeCLIEndpoint(ctx context.Context, endpoint catalog.Endpoint) (map[strin
 	return out, nil
 }
 
-// usesClaudeAgentPrompt reports whether the session's prompt is poo's own
-// sections on the claude-agent transport. A replaced prompt is the
-// operator's text, not poo's sections. The settings answer this because
-// the transport is built before resolvePrompt copies the replacement
-// onto the options.
-func (r *Runtime) usesClaudeAgentPrompt() bool {
-	return r.chatModelResolved && r.Options.Model.Provider == claudeagent.Provider && r.Settings.SystemPrompt.Replace == ""
+// pooSectionsPrompt reports whether a claude-agent session's prompt is
+// poo's own sections rather than a replaced prompt. A replaced prompt is
+// the operator's text, and poo's precedence guidance does not apply to it.
+func (r *Runtime) pooSectionsPrompt() bool {
+	return r.Settings.SystemPrompt.Replace == ""
 }
 
 func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport, error) {
@@ -96,6 +94,6 @@ func (r *Runtime) claudeAgentTransport(model core.ModelInfo) (core.ChatTransport
 		Executable:  claudeExecutable(command),
 		Dir:         r.Options.WorkingDir,
 		Env:         r.Env,
-		PooSections: r.usesClaudeAgentPrompt(),
+		PooSections: r.pooSectionsPrompt(),
 	}), nil
 }

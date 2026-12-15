@@ -30,6 +30,10 @@ type Env struct {
 	Date string
 	// Model is the name of the model the session talks to.
 	Model string
+	// API is the wire API the model is reached through ("chat_completions",
+	// "anthropic_messages", "responses", "cli_agent"), so a section can
+	// render for the transport that serves the model.
+	API string
 	// Profile is the name of the profile the session was built with.
 	// The empty name means the session built with no profile.
 	Profile string
