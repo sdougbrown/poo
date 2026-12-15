@@ -19,23 +19,13 @@ import (
 const semanticMaxCandidates = 100
 const semanticMaxRows = 20
 
-// semanticDefaultTextRunes bounds one candidate's embedded text when the
-// embed model declares no context limit.
-const semanticDefaultTextRunes = 3000
-
-// semanticRunesPerToken is the low end of what source text measures per
-// token, so a text sized by it fits the model's window.
-const semanticRunesPerToken = 2
-
-// semanticTextRunes is the most runes of one candidate the embedder is
-// sent: sized to the model's context limit when the client reports one.
-func semanticTextRunes(client embed.Client) int {
+func semanticTextBudget(client embed.Client) int {
 	if limited, ok := client.(interface{ ContextLimit() int }); ok {
 		if tokens := limited.ContextLimit(); tokens > 0 {
-			return tokens * semanticRunesPerToken
+			return max(0, tokens-64)
 		}
 	}
-	return semanticDefaultTextRunes
+	return 1500
 }
 
 // semanticText is one candidate's scored text: a function, type, or
@@ -63,7 +53,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if len(words) == 0 {
 		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · query has no usable words; rephrase with more specific terms]", Name, p.symbol)}, nil
 	}
-	cands, skipped, failed, err := collectCandidates(ctx, p, env, words, semanticTextRunes(client))
+	cands, skipped, failed, err := collectCandidates(ctx, p, env, words, semanticTextBudget(client))
 	if err != nil {
 		return failure(err)
 	}
@@ -116,7 +106,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 
 // collectCandidates ranks gated declarations and Markdown sections before
 // limiting the texts sent to the embedder.
-func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool, maxRunes int) ([]semanticText, int, int, error) {
+func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool, budget int) ([]semanticText, int, int, error) {
 	var out []semanticText
 	skipped, failed := 0, 0
 	// A file the walk reaches twice, directly and through a link, is
@@ -173,21 +163,44 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 		if parseErr != nil {
 			failed++
 		}
-		declarations = semanticNonOverlapping(dedup(declarations))
-		for _, decl := range declarations {
+		declarations = semanticCandidates(dedup(declarations))
+		starts := make([]int, len(declarations))
+		owners := make([]int, len(lines))
+		for i := range owners {
+			owners[i] = -1
+		}
+		for i, decl := range declarations {
 			if decl.first < 1 || decl.last < decl.first || decl.last > len(lines) {
 				continue
 			}
-			decl.path = rel
 			first := decl.first - 1
 			if ext != ".md" {
 				first = semanticCommentStart(lines, first)
 			}
-			text := []rune(strings.Join(lines[first:decl.last], "\n"))
-			if len(text) > maxRunes {
-				text = text[:maxRunes]
+			starts[i] = first
+			for line := first; line < decl.last; line++ {
+				other := owners[line]
+				if other < 0 || semanticFunction(decl) && !semanticFunction(declarations[other]) || semanticFunction(decl) == semanticFunction(declarations[other]) && decl.last-decl.first < declarations[other].last-declarations[other].first {
+					owners[line] = i
+				}
 			}
-			body, name := semanticWords(string(text)), semanticWords(decl.name)
+		}
+		for i, decl := range declarations {
+			if decl.first < 1 || decl.last < decl.first || decl.last > len(lines) {
+				continue
+			}
+			decl.path = rel
+			var parts []string
+			for line := starts[i]; line < decl.last; line++ {
+				if owners[line] == i {
+					parts = append(parts, lines[line])
+				}
+			}
+			text := semanticLimitText(strings.Join(parts, "\n"), budget)
+			if strings.TrimSpace(text) == "" {
+				continue
+			}
+			body, name := semanticWords(text), semanticWords(decl.name)
 			rank := 0
 			for word := range words {
 				if body[word] || name[word] {
@@ -198,7 +211,7 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 				}
 			}
 			if rank > 0 {
-				out = append(out, semanticText{row: decl, text: string(text), rank: rank})
+				out = append(out, semanticText{row: decl, text: text, rank: rank})
 			}
 		}
 		return nil
@@ -232,42 +245,51 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 	return out, skipped, failed, err
 }
 
-func semanticNonOverlapping(rows []row) []row {
-	isFunction := func(r row) bool { return r.kind == "func" || r.kind == "function" || r.kind == "method" }
-	sort.SliceStable(rows, func(i, j int) bool {
-		if isFunction(rows[i]) != isFunction(rows[j]) {
-			return isFunction(rows[i])
-		}
-		return rows[i].last-rows[i].first > rows[j].last-rows[j].first
-	})
+func semanticFunction(r row) bool {
+	return r.kind == "func" || r.kind == "function" || r.kind == "method"
+}
+
+func semanticCandidates(rows []row) []row {
 	var selected []row
 	for _, candidate := range rows {
-		overlaps := false
-		if !isFunction(candidate) {
+		contained := false
+		if !semanticFunction(candidate) {
 			for _, container := range rows {
-				if !isFunction(container) && container.first <= candidate.first && container.last >= candidate.last && (container.first < candidate.first || container.last > candidate.last) {
-					overlaps = true
+				if container.first <= candidate.first && container.last >= candidate.last && (container.first < candidate.first || container.last > candidate.last) {
+					contained = true
 					break
 				}
 			}
 		}
-		for _, other := range selected {
-			if candidate.first <= other.last && other.first <= candidate.last {
-				overlaps = true
-				break
-			}
-		}
-		if !overlaps {
+		if !contained {
 			selected = append(selected, candidate)
 		}
 	}
 	return selected
 }
 
+func semanticLimitText(text string, budget int) string {
+	remaining := budget * 4
+	for i, r := range text {
+		cost := 4
+		switch {
+		case r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'):
+			cost = 2
+		case unicode.IsSpace(r):
+			cost = 1
+		}
+		if cost > remaining {
+			return text[:i]
+		}
+		remaining -= cost
+	}
+	return text
+}
+
 func semanticCommentStart(lines []string, first int) int {
 	for first > 0 {
 		line := strings.TrimSpace(lines[first-1])
-		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
+		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "@") {
 			first--
 			continue
 		}

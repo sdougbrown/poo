@@ -426,7 +426,8 @@ func (l *limitedEmbedder) ContextLimit() int { return l.limit }
 // and one that declares none gets the default.
 func TestSemanticSizesTextToTheModelsWindow(t *testing.T) {
 	dir := t.TempDir()
-	source(t, dir, "large.go", "package app\nfunc Needle() {\n/* "+strings.Repeat("filler ", 2000)+" */\n}\n")
+	source(t, dir, "ascii.go", "package app\nfunc NeedleASCII() {\n/* "+strings.Repeat("a", 2000)+" */\n}\n")
+	source(t, dir, "cjk.go", "package app\nfunc NeedleCJK() {\n/* "+strings.Repeat("界", 2000)+" */\n}\n")
 	env := core.PrepareEnv{WorkingDir: dir}
 	declared := &limitedEmbedder{limit: 500}
 	undeclared := &fakeEmbedder{}
@@ -434,10 +435,10 @@ func TestSemanticSizesTextToTheModelsWindow(t *testing.T) {
 		name   string
 		client embed.Client
 		texts  *[]string
-		want   int
+		budget float64
 	}{
-		{"declared limit", declared, &declared.texts, 1000},
-		{"no limit", undeclared, &undeclared.texts, 3000},
+		{"declared limit", declared, &declared.texts, 436},
+		{"no limit", undeclared, &undeclared.texts, 1500},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := codegraph.New().WithEmbedder(tc.client)
@@ -445,14 +446,31 @@ func TestSemanticSizesTextToTheModelsWindow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+			r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+			if err != nil || r.IsError {
 				t.Fatalf("semantic search: %q, %v", r.Text, err)
 			}
-			if len(*tc.texts) != 2 {
-				t.Fatalf("the embedder received %d texts, want the query and one candidate", len(*tc.texts))
+			if len(*tc.texts) != 3 || !strings.Contains(r.Text, "NeedleASCII") || !strings.Contains(r.Text, "NeedleCJK") {
+				t.Fatalf("rows %q, texts %q", r.Text, *tc.texts)
 			}
-			if got := len([]rune((*tc.texts)[1])); got != tc.want {
-				t.Errorf("the candidate is %d runes, want %d", got, tc.want)
+			for _, text := range (*tc.texts)[1:] {
+				var cost float64
+				for _, ch := range text {
+					switch {
+					case ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9':
+						cost += .5
+					case ch == ' ' || ch == '\n' || ch == '\t':
+						cost += .25
+					default:
+						cost++
+					}
+				}
+				if cost > tc.budget {
+					t.Errorf("estimated cost %v exceeds %v", cost, tc.budget)
+				}
+			}
+			if len([]rune((*tc.texts)[1])) <= len([]rune((*tc.texts)[2])) {
+				t.Errorf("ASCII text should be longer than CJK text: %d, %d", len([]rune((*tc.texts)[1])), len([]rune((*tc.texts)[2])))
 			}
 		})
 	}
@@ -508,7 +526,7 @@ func TestSemanticFencedHeadings(t *testing.T) {
 
 func TestSemanticNonOverlappingDeclarations(t *testing.T) {
 	dir := t.TempDir()
-	source(t, dir, "a.py", "class Widget:\n    field = 'needle'\n    def first(self):\n        return 'needle'\n    def second(self):\n        return 'needle'\n")
+	source(t, dir, "a.py", "class Widget:\n    field = 'needle fieldonly'\n    def first(self):\n        return 'needle firstonly'\n    def second(self):\n        return 'needle secondonly'\n")
 	e := &fakeEmbedder{high: "needle"}
 	env := core.PrepareEnv{WorkingDir: dir}
 	tool := codegraph.New().WithEmbedder(e)
@@ -517,8 +535,22 @@ func TestSemanticNonOverlappingDeclarations(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
-	if err != nil || strings.Contains(r.Text, "class Widget") || len(e.texts) != 3 || !strings.Contains(r.Text, "first") || !strings.Contains(r.Text, "second") {
+	if err != nil || !strings.Contains(r.Text, "a.py:1-6 class Widget") || len(e.texts) != 4 || !strings.Contains(r.Text, "first") || !strings.Contains(r.Text, "second") {
 		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+	for _, marker := range []string{"fieldonly", "firstonly", "secondonly"} {
+		if strings.Count(strings.Join(e.texts[1:], "\n"), marker) != 1 {
+			t.Errorf("%s must occur in exactly one candidate: %q", marker, e.texts)
+		}
+	}
+	e.texts = nil
+	p, err = tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"fieldonly"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "class Widget") || len(e.texts) != 2 || !strings.Contains(e.texts[1], "fieldonly") {
+		t.Fatalf("field-only query: result %q, texts %q, error %v", r.Text, e.texts, err)
 	}
 }
 
@@ -533,8 +565,36 @@ func TestSemanticMembersFoldIntoContainers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
-	if err != nil || strings.Contains(r.Text, "needle_field") || strings.Contains(r.Text, "needle_value") || !strings.Contains(r.Text, "needle_method") || !strings.Contains(r.Text, "Holder") || len(e.texts) != 3 {
+	if err != nil || strings.Contains(r.Text, "needle_field") || strings.Contains(r.Text, "needle_value") || !strings.Contains(r.Text, "needle_method") || !strings.Contains(r.Text, "Holder") || !strings.Contains(r.Text, "Widget") || len(e.texts) != 4 {
 		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticNestedFunctionsAndDecoratedComments(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.py", "class Widget:\n    # throttles requests\n    @staticmethod\n    def outer():\n        outermarker = 'needle "+strings.Repeat("x", 5000)+"'\n        def inner():\n            return 'needle innermarker'\n        return inner\n")
+	e := &fakeEmbedder{high: "needle"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	for _, query := range []string{"needle", "throttles", "innermarker"} {
+		e.texts = nil
+		p, err := tool.Prepare(jsonArgs(fmt.Sprintf(`{"verb":"semantic","symbol":%q}`, query)), env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %q, %v", query, r.Text, err)
+		}
+		if query == "needle" && (!strings.Contains(r.Text, "a.py:4-8") || !strings.Contains(r.Text, "a.py:6-7") || strings.Count(strings.Join(e.texts[1:], "\n"), "innermarker") != 1) {
+			t.Errorf("%s: rows %q, texts %q", query, r.Text, e.texts)
+		}
+		if query == "throttles" && (!strings.Contains(r.Text, "outer") || len(e.texts) != 2 || !strings.Contains(e.texts[1], "@staticmethod")) {
+			t.Errorf("%s: rows %q, texts %q", query, r.Text, e.texts)
+		}
+		if query == "innermarker" && (!strings.Contains(r.Text, "inner") || len(e.texts) != 2 || !strings.Contains(e.texts[1], "innermarker")) {
+			t.Errorf("%s: rows %q, texts %q", query, r.Text, e.texts)
+		}
 	}
 }
 
