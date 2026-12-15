@@ -137,26 +137,48 @@ func splitFrontMatter(data []byte) (front, guidance string, ok bool) {
 	return rest[:end], strings.TrimSpace(after), true
 }
 
-// oneLine keeps a description to the one line the catalog shows.
-//
-// A description is written for a person browsing skills, so it runs to
-// paragraphs. The catalog takes the first sentence, and a sentence that
-// is still long is cut at a word.
+// oneLine collapses a description and prioritizes guidance within the catalog budget.
 func oneLine(description string) string {
+	const limit = 1024
 	line := strings.Join(strings.Fields(description), " ")
-	if i := strings.Index(line, ". "); i >= 0 {
-		line = line[:i+1]
-	}
-	const limit = 200
-	// The cut is counted in runes, so a description in a language whose
-	// characters take several bytes is cut where it can still be read.
-	runes := []rune(line)
-	if len(runes) <= limit {
+	if len([]rune(line)) <= limit {
 		return line
 	}
-	cut := string(runes[:limit])
-	if i := strings.LastIndex(cut, " "); i > 0 {
-		cut = cut[:i]
+
+	var sentences []string
+	start := 0
+	for i := 0; i < len(line); i++ {
+		if (line[i] == '.' || line[i] == '!' || line[i] == '?') && (i+1 == len(line) || line[i+1] == ' ') {
+			sentences = append(sentences, strings.TrimSpace(line[start:i+1]))
+			start = i + 1
+		}
 	}
+	if tail := strings.TrimSpace(line[start:]); tail != "" {
+		sentences = append(sentences, tail)
+	}
+
+	selected := sentences[0]
+	for _, sentence := range sentences[1:] {
+		lower := strings.ToLower(sentence)
+		if strings.HasPrefix(lower, "use when ") || strings.HasPrefix(lower, "use only when ") || strings.HasPrefix(lower, "use this when ") {
+			selected += " " + sentence
+		}
+	}
+	for _, sentence := range sentences[1:] {
+		if strings.HasPrefix(strings.ToLower(sentence), "do not use") && len([]rune(selected))+1+len([]rune(sentence)) <= limit {
+			selected += " " + sentence
+		}
+	}
+	runes := []rune(selected)
+	if len(runes) <= limit {
+		return selected
+	}
+	cut := string(runes[:limit-1])
+	if runes[limit-1] != ' ' {
+		if i := strings.LastIndex(cut, " "); i > 0 {
+			cut = cut[:i]
+		}
+	}
+	cut = strings.TrimSpace(cut)
 	return cut + "…"
 }

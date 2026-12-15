@@ -3668,7 +3668,7 @@ description: Run the pre-release verification checklist before tagging a version
 ```
 
 - **Skill name:** Derived from the subdirectory name (for example, `release-checklist`).
-- **`description`:** Required for a skill to appear in the catalog. Multi-line descriptions are collapsed to a single line, trimmed to the first sentence, and capped at 200 runes.
+- **`description`:** Required for a skill to appear in the catalog. Whitespace is collapsed to one line, and descriptions of up to 1024 runes appear in full. Longer descriptions prioritize the first sentence, then `Use when`, `Use only when`, and `Use this when` sentences, then `Do NOT use` exclusions that fit. Matching is case-insensitive. If the first sentence and triggers exceed the limit, the catalog cuts them at a word and adds an ellipsis.
 - **Relative references:** Skills can reference companion files such as `scripts/check.sh`. The prompt instructs the model to resolve relative paths against the skill's directory (the parent of `SKILL.md`).
 - **Filtering and errors:**
   - A subdirectory without `SKILL.md`, without YAML front matter, or with an empty `description` is silently skipped.
