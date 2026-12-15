@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -549,9 +552,19 @@ func TestCLIEndpointWithoutCommandStillProbes(t *testing.T) {
 func TestAColdCacheResolvesTheRoleAtBuild(t *testing.T) {
 	fake := buildFakeCLI(t)
 	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	probeState := t.TempDir()
+	t.Setenv("FAKE_CLAUDE_STATE", probeState)
 	t.Setenv("FAKE_CLAUDE_CONTEXT", "200000")
+	var requests atomic.Int32
+	hosted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hosted.Close)
 	settingsYAML := "version: 1\n" +
 		"endpoints:\n" +
+		"  hosted:\n" +
+		"    endpoint: " + hosted.URL + "/v1\n" +
 		"  claude-agent:\n" +
 		"    command: " + fake + "\n" +
 		"roles:\n" +
@@ -571,6 +584,20 @@ func TestAColdCacheResolvesTheRoleAtBuild(t *testing.T) {
 	if _, err := runtime.Transport(model); err != nil {
 		t.Errorf("building the transport: %v", err)
 	}
+	marker := filepath.Join(probeState, "probing")
+	if err := os.Remove(marker); err != nil {
+		t.Fatalf("cold build did not leave a probe marker: %v", err)
+	}
+	warm := build(t, settings, config.Overrides{})
+	if _, err := warm.ChatModel(); err != nil {
+		t.Fatalf("warm build lost the chat model: %v", err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("warm build probe marker: want absent, stat returned %v", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("session builds made %d HTTP probe requests, want none", got)
+	}
 }
 
 func TestBuildRejectsModelRemovedByCLIProbe(t *testing.T) {
@@ -581,7 +608,7 @@ func TestBuildRejectsModelRemovedByCLIProbe(t *testing.T) {
 	if err := os.Mkdir(cacheDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	const stale = `{"version":1,"endpoints":{"claude-agent":{"fetched_at":"2000-01-01T00:00:00Z","shape":"cli","models":{"retired":{"model_id":"retired","context_limit":1024}}}}}`
+	const stale = `{"version":1,"endpoints":{"claude-agent":{"fetched_at":"2000-01-01T00:00:00Z","shape":"cli","models":{"retired":{"model_id":"retired","context_limit":1024}}},"other":{"fetched_at":"2000-01-01T00:00:00Z","models":{"keep":{"model_id":"keep","context_limit":1024}}}}}`
 	if err := os.WriteFile(filepath.Join(cacheDir, "discovery.json"), []byte(stale), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -596,6 +623,12 @@ func TestBuildRejectsModelRemovedByCLIProbe(t *testing.T) {
 	var unresolved *catalog.UnresolvedError
 	if !errors.As(err, &unresolved) || unresolved.Name != "claude-agent/retired" {
 		t.Fatalf("build error = %v, want unresolved claude-agent/retired", err)
+	}
+	other := catalog.New(catalog.Options{Cached: true, StateDir: state, Settings: catalog.Settings{
+		Endpoints: map[string]catalog.EndpointSettings{"other": {Endpoint: "https://example.invalid/v1"}},
+	}})
+	if _, err := other.Resolve("other/keep"); err != nil {
+		t.Fatalf("CLI build removed the other project's cached model: %v", err)
 	}
 }
 

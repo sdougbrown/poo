@@ -252,7 +252,7 @@ type BuildOptions struct {
 	// NoChatModel lets the build succeed without a chat model.
 	//
 	// A command that only shows the prompt does not need a model: the
-	// prompt names the model, and a name may be empty.
+	// prompt names the model, and a name may be empty. Discovery is cache-only.
 	NoChatModel bool
 	// UserPromptFile is the file the binary reads the user's
 	// instructions from when the settings name none. An empty value
@@ -3020,15 +3020,17 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	catalogOptions.Logger = opts.Logger
 	catalogOptions.HTTPClient = opts.HTTPClient
 	catalogOptions.UserAgent = r.Build.UserAgent()
-	catalogOptions.Cached = false // RefreshCommandBacked supplies the entire discovery layer.
+	catalogOptions.Cached = opts.NoChatModel
 	cat := catalog.New(catalogOptions)
 	// A command-backed endpoint's models live behind its CLI: the build
 	// asks the local CLIs the settings declare, so a session runs on its
 	// first start rather than after something else has probed. The ask
 	// is scoped and cache-gated, so an HTTP endpoint is never reached
 	// and a warm cache is a no-op.
-	if err := cat.RefreshCommandBacked(context.Background()); err != nil {
-		return fmt.Errorf("config: %w", err)
+	if !opts.NoChatModel {
+		if err := cat.RefreshCommandBacked(context.Background()); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
 	}
 	if err := cat.CheckRoles(); err != nil {
 		// A command that shows the prompt may run without a chat model,

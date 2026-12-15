@@ -109,6 +109,29 @@ func (c *cache) save(found discovery) error {
 			Models:    models,
 		}
 	}
+	return c.write(file)
+}
+
+// saveUpdates leaves results outside the scoped probe untouched.
+func (c *cache) saveUpdates(at time.Time, updated map[string]cacheEndpoint) error {
+	file, err := c.load()
+	if err != nil {
+		return err
+	}
+	if file == nil {
+		file = &cacheFile{Version: cacheVersion}
+	}
+	if file.Endpoints == nil {
+		file.Endpoints = make(map[string]cacheEndpoint)
+	}
+	file.FetchedAt = at
+	for name, result := range updated {
+		file.Endpoints[name] = result
+	}
+	return c.write(*file)
+}
+
+func (c *cache) write(file cacheFile) error {
 	data, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("catalog: the discovery cache is not writable: %w", err)

@@ -86,7 +86,7 @@ type discovery struct {
 // it is, so a catalog that is built often does not ask the endpoints
 // again on every run.
 func (c *Catalog) Refresh(ctx context.Context) error {
-	return c.refresh(ctx, c.endpointNames(), false)
+	return c.refresh(ctx, c.endpointNames(), false, false)
 }
 
 // Reprobe probes every endpoint and merges the discovery layer, whatever
@@ -96,7 +96,7 @@ func (c *Catalog) Refresh(ctx context.Context) error {
 // That ask lands here, not at Refresh, which trusts a cache that is
 // still fresh.
 func (c *Catalog) Reprobe(ctx context.Context) error {
-	return c.refresh(ctx, c.endpointNames(), true)
+	return c.refresh(ctx, c.endpointNames(), true, false)
 }
 
 // ReprobeEndpoint probes one endpoint and merges its discovery layer, whatever
@@ -113,7 +113,7 @@ func (c *Catalog) ReprobeEndpoint(ctx context.Context, name string) error {
 	if endpoint.SkipProbe {
 		return nil
 	}
-	return c.refresh(ctx, []string{name}, true)
+	return c.refresh(ctx, []string{name}, true, false)
 }
 
 // refresh probes the endpoints it names and merges the discovery layer.
@@ -124,7 +124,7 @@ func (c *Catalog) ReprobeEndpoint(ctx context.Context, name string) error {
 //
 // The cache is saved with what the endpoints it did not ask about still say, so
 // a probe of one endpoint does not erase another's answer.
-func (c *Catalog) refresh(ctx context.Context, names []string, force bool) error {
+func (c *Catalog) refresh(ctx context.Context, names []string, force, scoped bool) error {
 	cache := c.cache()
 	cached, err := cache.load()
 	if err != nil {
@@ -139,6 +139,7 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force bool) error
 		fetchedAt: now,
 	}
 	asked := make(map[string]bool, len(names))
+	updated := make(map[string]cacheEndpoint)
 	for _, name := range names {
 		asked[name] = true
 		endpoint := c.endpoints[name]
@@ -165,6 +166,9 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force bool) error
 			found.fetched[name] = fetchedAt
 		} else {
 			found.fetched[name] = now
+			if scoped {
+				updated[name] = cacheEndpoint{FetchedAt: now, Shape: shape, Models: models}
+			}
 		}
 		if len(models) == 0 {
 			continue
@@ -190,7 +194,15 @@ func (c *Catalog) refresh(ctx context.Context, names []string, force bool) error
 		found.fetched[name] = fetchedAt
 	}
 	c.applyDiscovery(found)
-	if err := cache.save(*found); err != nil {
+	if scoped {
+		if len(updated) == 0 {
+			return nil
+		}
+		err = cache.saveUpdates(now, updated)
+	} else {
+		err = cache.save(*found)
+	}
+	if err != nil {
 		c.warn("the discovery cache could not be written",
 			slog.Any("error", err))
 	}
@@ -448,7 +460,7 @@ func (c *Catalog) RefreshCommandBacked(ctx context.Context) error {
 		c.applyCached()
 		return nil
 	}
-	return c.refresh(ctx, names, false)
+	return c.refresh(ctx, names, false, true)
 }
 
 // probeIDs returns the model ids the Ollama probe asks about.
