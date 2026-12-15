@@ -11,6 +11,43 @@ import (
 	"github.com/sdougbrown/poo/provider/catalog"
 )
 
+func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
+	file := writePIModels(t, `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"ops":["embed"],"embedding_prefixes":{"query":"file query: ","document":"file document: "}}}}}}`)
+	for _, tc := range []struct{ name, extra, query, document string }{
+		{"models file", "", "file query: ", "file document: "},
+		{"settings override", `,"models":{"home/embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":{"query":"settings query: "}}}`, "settings query: ", "file document: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := Parse([]byte(`{"version":1,"models_file":"`+file+`"`+tc.extra+`}`), FormatJSON)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info, err := catalog.New(s.CatalogOptions()).Resolve("home/embed")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.EmbeddingPrefixes.Query != tc.query || info.EmbeddingPrefixes.Document != tc.document {
+				t.Fatalf("prefixes = %+v", info.EmbeddingPrefixes)
+			}
+		})
+	}
+}
+
+func TestEmbeddingPrefixesRejectInvalidFields(t *testing.T) {
+	for _, value := range []string{`{"query":4}`, `{"passage":"x"}`} {
+		t.Run(value, func(t *testing.T) {
+			settings := `{"version":1,"models":{"embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":` + value + `}}}`
+			if _, err := Parse([]byte(settings), FormatJSON); err == nil {
+				t.Fatal("settings accepted invalid embedding prefixes")
+			}
+			file := `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"embedding_prefixes":` + value + `}}}}}`
+			if _, err := modelsLayer("models.json", []byte(file)); err == nil {
+				t.Fatal("models file accepted invalid embedding prefixes")
+			}
+		})
+	}
+}
+
 // writePIModels writes a models file in pi's format and returns its
 // path.
 func writePIModels(t *testing.T, body string) string {

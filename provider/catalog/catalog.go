@@ -775,6 +775,14 @@ func applyLayer(dst *core.ModelInfo, source map[string]string, layer string, src
 		dst.Tools.Parallel = true
 		source["tools.parallel"] = layer
 	}
+	if src.EmbeddingPrefixes.Query != "" {
+		dst.EmbeddingPrefixes.Query = src.EmbeddingPrefixes.Query
+		source["embedding_prefixes.query"] = layer
+	}
+	if src.EmbeddingPrefixes.Document != "" {
+		dst.EmbeddingPrefixes.Document = src.EmbeddingPrefixes.Document
+		source["embedding_prefixes.document"] = layer
+	}
 	if src.Reasoning.Mode != "" {
 		dst.Reasoning.Mode = src.Reasoning.Mode
 		source["reasoning.mode"] = layer

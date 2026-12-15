@@ -3,6 +3,8 @@ package codegraph_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/prompt"
+	"github.com/sdougbrown/poo/provider/embed"
 	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
@@ -122,6 +125,48 @@ func TestCodegraphSemanticReranksByEmbedding(t *testing.T) {
 	}
 	if !strings.Contains(r.Text, "rerank-only") {
 		t.Fatalf("the header must disclose the rerank-only contract: %q", r.Text)
+	}
+}
+
+func TestCodegraphSemanticSendsTaskPrefixes(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "visible.go", "package app\n// rate limits requests\nfunc RateLimit() {}\n")
+	var inputs []string
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var body struct {
+			Input []string `json:"input"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		inputs = body.Input
+		data := make([]map[string]any, len(inputs))
+		for i := range data {
+			data[i] = map[string]any{"index": i, "embedding": []float32{1}}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
+	}))
+	defer server.Close()
+	client := embed.New(core.ModelInfo{Endpoint: server.URL, EmbeddingPrefixes: core.EmbeddingPrefixes{Query: "query: ", Document: "doc: "}}, "")
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(client)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"rate limits"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tool.Call(context.Background(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || result.IsError {
+		t.Fatalf("result %v error %v", result, err)
+	}
+	if calls != 1 || len(inputs) < 2 || inputs[0] != "query: rate limits" {
+		t.Fatalf("calls %d inputs %q", calls, inputs)
+	}
+	for _, input := range inputs[1:] {
+		if !strings.HasPrefix(input, "doc: ") {
+			t.Errorf("document missing prefix: %q", input)
+		}
 	}
 }
 

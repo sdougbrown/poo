@@ -12,7 +12,7 @@ poo resolves every model through a single catalog that merges built-in family ru
 Configuration splits model setup into three blocks in `settings.yaml` (see [Settings Reference](/reference/settings)):
 
 - **`endpoints`** — where a server lives and how to reach it (`endpoint` base URL, optional `command` for a `cli_agent` CLI, `api_key_env` or `api_key`, optional `session_header`, `skip_probe`, `instructions_per_question`).
-- **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`).
+- **`models`** — named model declarations that pair an endpoint name with a `model_id` and any model-specific overrides (`api`, `context_limit`, `input_limit`, `max_output`, `inputs`, `ops`, `tools_mode`, `reasoning`, `reasoning_levels`, `quirks`, `prompt_variant`, `embedding_prefixes`).
 - **`roles`** — assigns a catalog model name to each job a session performs.
 
 ```yaml
@@ -46,6 +46,23 @@ A role can reference a model declared under `models` (`coder`) or a model provid
 | `decider` | Fast yes/no permission and state decisions (see [Decision Model](/capabilities/decision-model)) | `systemone` or `decisions` | Optional (warning if unresolved) |
 | `compaction` | Summarizing or reconstructing history during compaction (see [Context Compaction](/capabilities/compaction)) | `chat` | Optional (warning if unresolved) |
 | `embed` | Turning text into vectors for a tool that scores candidates against a query (the codegraph tool's `semantic` verb) | `embed` | Optional (warning if unresolved) |
+
+For embedding models trained with task prefixes, configure them on the model. Include the trailing spaces:
+
+```yaml
+models:
+  nomic-embed:
+    endpoint: local
+    model_id: nomic-embed
+    ops: [embed]
+    embedding_prefixes:
+      query: "search_query: "
+      document: "search_document: "
+roles:
+  embed: nomic-embed
+```
+
+Codegraph prepends these strings to the query and each candidate in one embedding request. Omitted prefixes leave the text unchanged. Each prefix inherits independently from lower catalog layers.
 
 If no layer sets `ops` on a model, the catalog defaults it to `[chat]`. Assigning a model that does not declare the operation a role needs (for example, assigning a `systemone`-only decider model to `chat`) is a configuration error.
 

@@ -2,8 +2,10 @@ package embed_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
@@ -33,6 +35,38 @@ func TestClientEmbedsAndOrdersByIndex(t *testing.T) {
 	}
 	if len(vectors) != 2 || vectors[0][0] != 1 || vectors[1][0] != 0 {
 		t.Errorf("vectors not ordered by input: %v", vectors)
+	}
+}
+
+func TestSearchPrefixesInOneRequest(t *testing.T) {
+	for _, tc := range []struct{ name, queryPrefix, documentPrefix string }{
+		{"none", "", ""}, {"both", "search_query: ", "search_document: "}, {"query only", "instruction: ", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var inputs []string
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var body struct {
+					Input []string `json:"input"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				inputs = body.Input
+				_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[1]},{"index":1,"embedding":[2]},{"index":2,"embedding":[3]}]}`))
+			}))
+			defer server.Close()
+			client := embed.New(core.ModelInfo{Endpoint: server.URL, EmbeddingPrefixes: core.EmbeddingPrefixes{Query: tc.queryPrefix, Document: tc.documentPrefix}}, "")
+			_, err := embed.EmbedSearch(context.Background(), client, "find", []string{"one", "two"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{tc.queryPrefix + "find", tc.documentPrefix + "one", tc.documentPrefix + "two"}
+			if calls != 1 || !reflect.DeepEqual(inputs, want) {
+				t.Fatalf("calls %d inputs %q, want one call %q", calls, inputs, want)
+			}
+		})
 	}
 }
 
