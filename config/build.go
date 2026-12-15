@@ -3020,6 +3020,14 @@ func (r *Runtime) resolveModels(opts BuildOptions) error {
 	catalogOptions.HTTPClient = opts.HTTPClient
 	catalogOptions.UserAgent = r.Build.UserAgent()
 	cat := catalog.New(catalogOptions)
+	// A command-backed endpoint's models live behind its CLI: the build
+	// asks the local CLIs the settings declare, so a session runs on its
+	// first start rather than after something else has probed. The ask
+	// is scoped and cache-gated, so an HTTP endpoint is never reached
+	// and a warm cache is a no-op.
+	if err := cat.RefreshCommandBacked(context.Background()); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
 	if err := cat.CheckRoles(); err != nil {
 		// A command that shows the prompt may run without a chat model,
 		// but an explicit model is a promise: a name the catalog cannot

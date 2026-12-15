@@ -540,6 +540,67 @@ func TestCLIEndpointWithoutCommandStillProbes(t *testing.T) {
 	t.Fatalf("catalog held no probed claude-agent/sonnet: %+v", cat.List())
 }
 
+// TestAColdCacheResolvesTheRoleAtBuild covers the first-start path: the
+// settings declare a command-backed endpoint and name a model only the
+// CLI's probe can know, with a discovery cache that holds nothing. The
+// build asks the CLI itself, so the role resolves without anything else
+// having run poo models first.
+func TestAColdCacheResolvesTheRoleAtBuild(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	t.Setenv("FAKE_CLAUDE_CONTEXT", "200000")
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving the chat model: %v", err)
+	}
+	if model.ContextLimit != 200000 {
+		t.Errorf("the chat model's context limit is %d, want the probe's 200000", model.ContextLimit)
+	}
+	if _, err := runtime.Transport(model); err != nil {
+		t.Errorf("building the transport: %v", err)
+	}
+}
+
+// TestTheUnresolvedRoleNamesTheCommandBackedRemedy covers the error path
+// the first-start fix cannot paper over: a probe that cannot name the
+// model fails the role, and the failure says what to do about a
+// command-backed endpoint instead of leaving the operator guessing.
+func TestTheUnresolvedRoleNamesTheCommandBackedRemedy(t *testing.T) {
+	fake := buildFakeCLI(t)
+	t.Setenv(catalog.StateRootEnv, t.TempDir())
+	settingsYAML := "version: 1\n" +
+		"endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: " + fake + "\n" +
+		"    skip_probe: true\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	settings, err := config.Parse([]byte(settingsYAML), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	_, err = config.Build(config.BuildOptions{Settings: settings, WorkingDir: t.TempDir()})
+	if err == nil {
+		t.Fatal("the build resolved a model nothing declares, want an unresolved role")
+	}
+	for _, want := range []string{"command-backed endpoint", "poo models", "context_limit"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the error %q does not name %q", err, want)
+		}
+	}
+}
+
 type denyPolicy struct{}
 
 func (denyPolicy) BeforeTool(core.HookContext, core.ToolCallInfo) (core.ToolDecision, error) {

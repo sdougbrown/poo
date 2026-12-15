@@ -92,7 +92,7 @@ Each model in the catalog is assembled from four layers merged in order. Later l
    - Second, your `models.yaml` or imported pi `models.json` (set via `models_file` or auto-discovered beside `settings.yaml`), folded over the built-ins by name.
 4. **`settings`** — `endpoints`, `models`, and top-level `sampling` in `settings.yaml`.
 
-Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`).
+Endpoints with a `command` are probed through that CLI instead of HTTP; `poo models` lists the models and context windows it reports (for example `claude-agent/opus`). A session's build asks them too when its cached answer is stale, so a first start needs no out-of-band probe.
 
 Any field still unset after all four layers takes a catalog default (`default` layer): `api` defaults to the endpoint's `api` or `chat_completions`, and `ops` defaults to `[chat]`.
 

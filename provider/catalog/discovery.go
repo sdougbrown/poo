@@ -431,6 +431,30 @@ func (c *Catalog) commandBacked(endpoint Endpoint) bool {
 	return false
 }
 
+// RefreshCommandBacked probes the command-backed endpoints the cache does
+// not hold a fresh answer for, and merges what they reported.
+//
+// The session build reads the discovery layer from the cache and asks no
+// endpoint, because a build must not wait on a server that may be down. A
+// command-backed endpoint is a local CLI: its probe is a subprocess with a
+// deadline of its own, and without it the models the CLI serves stay
+// invisible until something else probes. The build asks exactly these
+// endpoints, and only when the cache is stale.
+func (c *Catalog) RefreshCommandBacked(ctx context.Context) error {
+	var names []string
+	for name, endpoint := range c.endpoints {
+		if endpoint.SkipProbe || !c.commandBacked(endpoint) {
+			continue
+		}
+		names = append(names, name)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	sort.Strings(names)
+	return c.refresh(ctx, names, false)
+}
+
 // probeIDs returns the model ids the Ollama probe asks about.
 //
 // The ids the settings name, then the ids the model list gave, deduplicated.

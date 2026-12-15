@@ -500,7 +500,25 @@ func (c *Catalog) Roles() map[Role]string {
 // unresolved is the error for a model the catalog does not hold, with the models
 // that would have served the role.
 func (c *Catalog) unresolved(name string, role Role) *UnresolvedError {
-	return &UnresolvedError{Name: name, Role: role, Known: c.servable(role)}
+	return &UnresolvedError{Name: name, Role: role, Known: c.servable(role), Hint: c.commandBackedHint()}
+}
+
+// commandBackedHint names the remedy for a model a command-backed endpoint
+// may serve: the catalog asks the CLI, so what the CLI reports is what the
+// catalog holds. Empty when no command-backed endpoint is declared.
+func (c *Catalog) commandBackedHint() string {
+	var names []string
+	for name, endpoint := range c.endpoints {
+		if c.commandBacked(endpoint) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("; the command-backed endpoint %s serves what its CLI reports: check the CLI is installed and logged in, run poo models to probe it again, or declare the model with a context_limit",
+		quoteList(names))
 }
 
 // unassignedRole is the error for a role no model is assigned to.
