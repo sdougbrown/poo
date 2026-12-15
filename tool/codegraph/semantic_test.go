@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/core/prompt"
@@ -78,6 +79,20 @@ func TestCodegraphAdvertisesSemanticOnlyWithEmbedder(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestTheShippedPromptLoadsAsAReplacement covers the prompt directory:
+// a tools/codegraph.md that holds the shipped text loads with the data
+// a tool section's replacement gets.
+func TestTheShippedPromptLoadsAsAReplacement(t *testing.T) {
+	text, err := os.ReadFile("prompt.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := fstest.MapFS{"tools/codegraph.md": {Data: text}}
+	if _, err := prompt.Load(files, prompt.Sources{prompt.ToolSection(codegraph.Name): nil}); err != nil {
+		t.Errorf("loading the shipped prompt as a replacement: %v", err)
 	}
 }
 

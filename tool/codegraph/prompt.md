@@ -5,6 +5,3 @@ Codegraph:
 - It reads Go, Python, TypeScript and TSX, JavaScript and JSX, Rust, C, and C++. Go refs and callers are parser-resolved; other languages' rows are name-based candidates. Configured language servers can replace candidates with resolved rows, marked lsp-resolved in the header.
 - To browse a directory’s or a file’s declarations, pass `verb: "defs"` and its `path` with no `symbol`.
 - The search skips .git, node_modules, and vendor, and reads source files up to 1 MiB. Pass path to narrow to one file or directory; the header reports files that failed to parse.
-{{- if .Semantic }}
-- `semantic` takes a natural-language query in `symbol` and returns scored chunk locations. It reranks a keyword prefilter, which limits recall.
-{{- end }}
