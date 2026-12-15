@@ -43,7 +43,7 @@ jobs:
     name: Go test (race)
     if: github.event.pull_request.draft != true
     env:
-      # Skip the race runtime's one-second exit sleep per test binary.
+      # The race detector otherwise sleeps for a second before each binary exits.
       GORACE: atexit_sleep_ms=0
     runs-on: ubuntu-latest
     steps:
@@ -59,7 +59,7 @@ jobs:
             go.mod
             go.sum
 
-      # pootest isolates HOME. Keep nested go builds on the runner's caches.
+      # pootest changes $HOME. Keep nested Go builds on the runner's caches.
       - name: Share Go caches with test binaries
         run: |
           echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
@@ -73,17 +73,20 @@ jobs:
           # restricts them for unprivileged binaries, and the knob is
           # absent on the kernels that do not.
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          bwrap --unshare-all --ro-bind / / -- /bin/true
 
       - name: Test
+        id: tests
         run: go test -race -count=1 ./...
 
       # Only this test reads the executor override. The other profiles and
       # sandbox packages already run in ./... above.
       - name: Conformance in the sandbox
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
         env:
           POO_CONFORMANCE_EXECUTOR: bwrap
-        run: go test -race -count=1 -v -run '^TestTheBinarySpeaksTheProtocol$' ./cmd/poo/
+        run: |
+          bwrap --unshare-all --ro-bind / / -- /bin/true
+          go test -race -count=1 -v -run '^TestTheBinarySpeaksTheProtocol$' ./cmd/poo/
 
   go-staticcheck:
     name: Go staticcheck
