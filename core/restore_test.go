@@ -61,12 +61,12 @@ func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
 		&core.SystemPromptRecord{Text: "old model prompt"},
 		&core.ModelsChangedRecord{From: "fast", To: "new"},
 	}
-	s, _, err := core.Restore(opts, records)
+	s, _, err := core.Restore(opts, records, func(o *core.Options) { o.SystemPrompt += " with edit" })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if got := s.PromptState().Text; !strings.Contains(got, "fresh prompt") || strings.Contains(got, "old model prompt") {
+	if got := s.PromptState().Text; !strings.Contains(got, "fresh prompt") || !strings.Contains(got, "with edit") || strings.Contains(got, "old model prompt") {
 		t.Fatalf("unexpected prompt after switch: %q", got)
 	}
 }

@@ -210,7 +210,8 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	// current sections on top would duplicate them.
 	recorded, modelChanged := recordedPrompt(records)
 	base, sections := opts.SystemPrompt, opts.Prompt
-	if recorded != nil {
+	useRecorded := recorded != nil && (!modelChanged || opts.Models == nil)
+	if useRecorded {
 		opts.SystemPrompt = recorded.Text
 		opts.Prompt = nil
 	}
@@ -221,18 +222,22 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	opts.Prompt = slices.Clone(opts.Prompt)
 	opts.withPrompt = slices.Clone(opts.withPrompt)
 	for _, fn := range fns {
-		if fn != nil {
-			fn(&opts)
+		if fn == nil {
+			continue
+		}
+		fn(&opts)
+		// An option can add or remove the catalog. Select the matching
+		// prompt before the next option edits it.
+		if modelChanged && (opts.Models == nil) != useRecorded {
+			useRecorded = opts.Models == nil
+			if useRecorded {
+				opts.SystemPrompt, opts.Prompt = recorded.Text, nil
+			} else {
+				opts.SystemPrompt, opts.Prompt = base, slices.Clone(sections)
+			}
 		}
 	}
-	// Only a switch applied with the final catalog needs fresh sections.
-	// Keep any explicit prompt overrides supplied by the options.
-	if recorded != nil && modelChanged && opts.Models != nil {
-		if opts.SystemPrompt == recorded.Text {
-			opts.SystemPrompt = base
-		}
-		opts.Prompt = slices.Concat(sections, opts.Prompt)
-	} else if recorded != nil {
+	if useRecorded {
 		opts.loadPrompt = nil
 	}
 	if opts.SessionID == "" {
