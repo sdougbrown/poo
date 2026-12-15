@@ -1092,6 +1092,11 @@ func logFormat(line []byte) (string, error) {
 	return envelope.Format, nil
 }
 
+// summaryScanBuffer is the chunk a summary scan reads at a time. A
+// larger buffer reads a store of long lines with fewer read syscalls,
+// and readLine keeps the reader advancing whatever the line's length.
+const summaryScanBuffer = 64 * 1024
+
 // scanSummary reads the summary of a session's file.
 //
 // The scan reads what a summary needs and no more: a summary is about
@@ -1104,29 +1109,53 @@ func scanSummary(path string) (*scanned, error) {
 	}
 	defer f.Close()
 	out := &scanned{}
-	reader := bufio.NewReader(f)
+	reader := bufio.NewReaderSize(f, summaryScanBuffer)
 	for {
-		line, err := reader.ReadBytes('\n')
-		if len(line) == 0 && err != nil {
-			break
+		line, err := readLine(reader)
+		if err != nil {
+			return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
+		}
+		if line == nil {
+			// A tail with no newline was cut short, and is not a record.
+			return out, nil
 		}
 		// A line that does not decode is skipped, so one corrupt record
-		// does not hide the activity that followed it. A tail with no
-		// newline was cut short, and is not a record.
-		if err == nil {
-			var summary summaryLine
-			if json.Unmarshal(line, &summary) == nil {
-				out.add(summary)
-			}
-		}
-		if err != nil {
-			if err != io.EOF {
-				return nil, &Error{Code: CodeStoreError, Message: "reading " + path, Err: err}
-			}
-			break
+		// does not hide the activity that followed it.
+		var summary summaryLine
+		if json.Unmarshal(line, &summary) == nil {
+			out.add(summary)
 		}
 	}
-	return out, nil
+}
+
+// readLine returns the next newline-terminated line, or a nil line at
+// the end of the file. The reader advances even on a line longer than
+// the buffer: a buffer-full read returns the buffer's fill, and the
+// rest of the line is drained into the line being built.
+func readLine(reader *bufio.Reader) (line []byte, err error) {
+	chunk, err := reader.ReadSlice('\n')
+	if err == io.EOF {
+		return nil, nil
+	}
+	if err != nil && err != bufio.ErrBufferFull {
+		return nil, err
+	}
+	if err == bufio.ErrBufferFull {
+		line = append([]byte(nil), chunk...)
+		for err == bufio.ErrBufferFull {
+			var more []byte
+			more, err = reader.ReadSlice('\n')
+			line = append(line, more...)
+		}
+		if err == io.EOF {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return line, nil
+	}
+	return chunk, nil
 }
 
 // errInjected is the failure a test injects.
