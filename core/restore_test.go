@@ -128,6 +128,7 @@ func TestRestoreSwitchKeepsTheRecordedToolsModeAfterASwitch(t *testing.T) {
 	created := header("test")
 	created.ToolsMode = core.ToolsText
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted([]fakeResponse{{text: "done"}}), nil }
 	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}, Tools: core.ToolCalling{Mode: core.ToolsNative}}
 	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "new"}}
 	s, _, err := core.Restore(opts, records)
@@ -198,8 +199,85 @@ func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
 	}
 }
 
+// TestRestoreSwitchWarnsWhenTheTargetDeclaresNoContextLimit covers the
+// warning the restore owes the operator: a switch to a model that
+// declares no context limit keeps the window the session already had,
+// and the restore says so, the way a live switch does. A silent
+// inheritance would leave the resumed session's operator reading the
+// model's declared limit into a window the model never declared.
+func TestRestoreSwitchWarnsWhenTheTargetDeclaresNoContextLimit(t *testing.T) {
+	created := header("test")
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
+	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, restored, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ChatModel().ContextLimit; got != 32768 {
+		t.Errorf("the restored model's context limit is %d, want the inherited 32768", got)
+	}
+	joined := strings.Join(restored.Warnings, "\n")
+	if !strings.Contains(joined, "declares no context limit") {
+		t.Errorf("the restore's warnings say nothing about the inherited window: %v", restored.Warnings)
+	}
+}
+
+// TestRestoreSwitchDowngradesTheEffortTheWayALiveSwitchDoes pins the two
+// fallbacks together: a recorded level the switched model does not take
+// lands at off, whether the switch happened live or the session was
+// restored with the switch in its records. The rule has one owner
+// (resetReasoningLevel); if the restore ever grows its own copy again,
+// this test catches the two paths drifting.
+func TestRestoreSwitchDowngradesTheEffortTheWayALiveSwitchDoes(t *testing.T) {
+	created := header("test")
+	created.ReasoningEffort = "high"
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	// The switched model declares one reasoning level, so the recorded
+	// "high" is a configuration error on every request if it survives.
+	limited := opts.Models["fast"]
+	limited.Name, limited.ModelID = "limited", "limited"
+	limited.ReasoningLevels = []string{"low"}
+	opts.Models["limited"] = limited
+	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "limited"}}
+
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ReasoningLevel(); got != "off" {
+		t.Errorf("the restored session runs at %q, want off, the level a live switch falls back to", got)
+	}
+
+	// The live side of the rule: the same switch performed on a running
+	// session ends at the same level. Both paths read one helper, so a
+	// change to the fallback moves them together.
+	opening := opts.Models["fast"]
+	opening.Reasoning = core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort}
+	opening.ReasoningLevels = []string{"off", "low", "high"}
+	live := newTestSession(t, core.Options{
+		Transport:  scripted([]fakeResponse{{text: "ok"}}),
+		Sink:       &recordingSink{},
+		SessionID:  "live",
+		Model:      opening,
+		WorkingDir: t.TempDir(),
+	})
+	if err := live.SetReasoning("high"); err != nil {
+		t.Fatalf("setting the live level: %v", err)
+	}
+	if _, err := live.SetModel(limited); err != nil {
+		t.Fatalf("switching the live session: %v", err)
+	}
+	if got := live.ReasoningLevel(); got != "off" {
+		t.Errorf("the live switch runs at %q, want off (the restore's fallback must match)", got)
+	}
+}
+
 func TestRestoreSwitchInheritsWindowWhenTargetHasNoLimit(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
 	opts.Models["large"] = core.ModelInfo{Name: "large", ModelID: "large", ContextLimit: 65536, Ops: []core.Op{core.OpChat}}
 	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
 	records := []core.Record{header("test"),
