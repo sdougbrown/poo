@@ -1520,6 +1520,7 @@ roles:
 - **Request limits:** poo sends no `max_tokens`; the CLI and model choose their own output limit, and a response cut there settles `output_truncated` from the endpoint's limit.
 - **Retries:** CLI failures map to poo's provider error classes, so retryable server, network, and rate-limit failures follow the model's retry budget and report their attempts.
 - **Environment:** the CLI runs in the session's working directory with the scrubbed session environment plus its own isolation variables. `command` names the executable; `POO_CLAUDE_PATH` overrides it, and `claude` on `PATH` is the fallback.
+- **Entrypoint label:** the transport sets `CLAUDE_CODE_ENTRYPOINT=poo` instead of the SDK's default `sdk-*` label. [anthropics/claude-code#97074](https://github.com/anthropics/claude-code/issues/97074) reports that `sdk-*` labels meter against subscription windows faster. Whether an arbitrary label gets the same metering is unverified; measure usage before relying on a subscription login for heavy work.
 
 ## Custom Endpoints
 

@@ -79,9 +79,17 @@ func drain(t *testing.T, r core.StreamReader) ([]core.StreamItem, error) {
 }
 
 func textOf(items []core.StreamItem) string {
+	return deltaTextOf(items, "text")
+}
+
+func thinkingOf(items []core.StreamItem) string {
+	return deltaTextOf(items, "thinking")
+}
+
+func deltaTextOf(items []core.StreamItem, kind string) string {
 	var b strings.Builder
 	for _, item := range items {
-		if item.Kind == "delta" && item.Delta != nil && item.Delta.Kind == "text" {
+		if item.Kind == "delta" && item.Delta != nil && item.Delta.Kind == kind {
 			b.WriteString(item.Delta.Text)
 		}
 	}
@@ -170,6 +178,9 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	}
 	if got := textOf(items); got != "all done" {
 		t.Errorf("text = %q, want all done", got)
+	}
+	if got := thinkingOf(items); got != "thinking" {
+		t.Errorf("thinking = %q, want thinking", got)
 	}
 	if finishOf(items) != core.FinishStop {
 		t.Errorf("finish = %q, want stop", finishOf(items))
@@ -690,7 +701,7 @@ func TestCancelEndsTheStreamAndKillsTheCLI(t *testing.T) {
 }
 
 func TestCloseSessionAbortsTheActiveStream(t *testing.T) {
-	for _, id := range []string{"s1", "s1-compaction"} {
+	for _, id := range []string{"s1", core.SideSessionID("s1")} {
 		t.Run(id, func(t *testing.T) {
 			tr, _ := newTransport(t, "FAKE_CLAUDE_HANG=1")
 			r, _, err := tr.Stream(context.Background(), chatRequest(id, "hello"))

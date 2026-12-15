@@ -248,6 +248,9 @@ func TestCLIProbeDiscoversModelsThroughTheCatalog(t *testing.T) {
 			if !model.Reads(core.ModalityImage) {
 				t.Error("opus reads no images")
 			}
+			if model.Reasoning.Mode != core.ReasoningEffort {
+				t.Errorf("opus reasoning mode = %q, want effort", model.Reasoning.Mode)
+			}
 			if len(model.ReasoningLevels) != 5 {
 				t.Errorf("opus reasoning levels = %v", model.ReasoningLevels)
 			}

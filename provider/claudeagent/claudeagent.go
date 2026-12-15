@@ -111,7 +111,7 @@ func (t *Transport) CloseSession(sessionID string) error {
 	t.mu.Lock()
 	var closing []*session
 	for id, s := range t.sessions {
-		if id == sessionID || id == sessionID+"-compaction" {
+		if id == sessionID || id == core.SideSessionID(sessionID) {
 			closing = append(closing, s)
 			delete(t.sessions, id)
 		}

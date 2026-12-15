@@ -536,6 +536,14 @@ func (s *Session) forkFunc(run *runState) ForkFunc {
 	}
 }
 
+// SideSessionID returns the session id a compactor's side request travels by.
+//
+// The id names the compaction, so a side ask that reaches another provider
+// does not reuse the main session's correlation key.
+func SideSessionID(sessionID string) string {
+	return sessionID + "-compaction"
+}
+
 // askFunc returns the ask a compactor uses for a request of its own.
 //
 // The request carries the messages the strategy wrote and nothing else:
@@ -557,7 +565,7 @@ func (s *Session) askFunc(run *runState) AskFunc {
 			ModelInfo: model,
 			Messages:  CloneMessages(messages),
 			MaxTokens: maxTokens,
-			SessionID: s.ID() + "-compaction",
+			SessionID: SideSessionID(s.ID()),
 		})
 		if err != nil {
 			return Reply{}, err
