@@ -64,3 +64,34 @@ func TestAFeedAskingForTheObserveSocketTurnsObservationOn(t *testing.T) {
 		})
 	}
 }
+
+// TestGlobalObserveEnabledMakesEveryProfileObservable covers the settings-level
+// switch: observe.enabled in the settings makes profiles without their own
+// observe key visible, and a profile's explicit false still wins.
+func TestGlobalObserveEnabledMakesEveryProfileObservable(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		extra      string
+		profile    string
+		observable bool
+	}{
+		{name: "global on", extra: "observe:\n  enabled: true\n", profile: "", observable: true},
+		{name: "profile off", extra: "observe:\n  enabled: true\nprofiles:\n  quiet:\n    base: code\n    observe: {enabled: false}\n", profile: "quiet", observable: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := config.Parse([]byte(theModelSettings+tc.extra), config.FormatYAML)
+			if err != nil {
+				t.Fatalf("decoding the settings: %v", err)
+			}
+			runtime := build(t, settings, config.Overrides{})
+			defer runtime.Store.Close()
+			name := runtime.Profile.Name
+			if tc.profile != "" {
+				name = tc.profile
+			}
+			if got := runtime.Observable(name); got != tc.observable {
+				t.Fatalf("Observable(%q) = %v, want %v", name, got, tc.observable)
+			}
+		})
+	}
+}
