@@ -801,3 +801,31 @@ func TestClaudePathEnvironmentOverridesCommand(t *testing.T) {
 		t.Errorf("answer = %q, want env works", text.String())
 	}
 }
+
+// TestClaudeAgentPromptUsesTheHarnessPersona covers the opener on the
+// claude-agent transport: its default composes with the CLI's identity
+// line, a custom persona still wins, and another transport keeps the
+// poo persona.
+func TestClaudeAgentPromptUsesTheHarnessPersona(t *testing.T) {
+	fake := buildFakeCLI(t)
+	const harnessOpener = "You are running in the poo harness, which provides your tools, rules and context below."
+	render := func(extra string) string {
+		t.Helper()
+		settings, err := config.Parse([]byte(claudeSettings(fake)+extra), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("decoding settings: %v", err)
+		}
+		return core.PromptBuilder(build(t, settings, config.Overrides{}).Options).Render()
+	}
+	got := render("")
+	if strings.Contains(got, "You are a superlative") || !strings.HasPrefix(got, harnessOpener) {
+		t.Errorf("default claude-agent prompt = %q", got[:min(len(got), 160)])
+	}
+	custom := render("system_prompt:\n  sections:\n    persona: \"You are a superlative security agent in the poo harness.\"\n")
+	if strings.Contains(custom, harnessOpener) {
+		t.Errorf("a custom persona was overwritten: %q", custom[:min(len(custom), 160)])
+	}
+	if !strings.HasPrefix(custom, "You are a superlative security agent in the poo harness.") {
+		t.Errorf("the custom persona is not first: %q", custom[:min(len(custom), 160)])
+	}
+}

@@ -42,6 +42,18 @@ func Base() *Template { return baseTemplate }
 // environment.
 func Environment() *Template { return environmentTemplate }
 
+// harnessPersonaText is the opener for a transport whose model already
+// has an identity line of its own: it says where the agent runs instead
+// of naming what it is, so the two do not compete.
+const harnessPersonaText = "You are running in the poo harness, which provides your tools, rules and context below."
+
+// harnessPersonaTemplate is the harness opener.
+var harnessPersonaTemplate = MustCompileTrimmed("persona", harnessPersonaText, nil)
+
+// HarnessPersona returns the persona section's default prose for a
+// transport that brings its own identity line.
+func HarnessPersona() *Template { return harnessPersonaTemplate }
+
 // Persona returns the persona section's default prose.
 //
 // The section is the prompt's first line: it says what the model is. Its

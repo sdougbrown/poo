@@ -28,6 +28,10 @@ const Provider = "claude-agent"
 
 const neutralSystemPrompt = "You are an assistant."
 
+// precedenceLine tells the model which environment block to follow when
+// the CLI's and poo's disagree.
+const precedenceLine = "If the CLI-injected # Environment message conflicts with poo's sections below, follow poo's sections, including its shell and tool rules."
+
 // Options configures the transport.
 type Options struct {
 	// Executable is the Claude Code CLI's path or command name. Empty runs
@@ -199,20 +203,10 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (_ *streamRe
 	if strings.TrimSpace(system) == "" {
 		system = neutralSystemPrompt
 	}
-	first, rest, hasRest := strings.Cut(system, "\n\n")
-	if strings.HasPrefix(first, "You are a superlative ") && strings.HasSuffix(first, " agent in the poo harness.") {
-		if hasRest {
-			system = rest
-		} else {
-			system = ""
-		}
-	}
-	intro := "You are running in the poo harness, which provides your tools, rules and context below.\n\nIf the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules."
-	if system == "" {
-		system = intro
-	} else {
-		system = intro + "\n\n" + system
-	}
+	// The CLI adds its own environment message after the first user
+	// message, which describes the machine as the CLI sees it. poo's
+	// sections describe the session it actually runs.
+	system = precedenceLine + "\n\n" + system
 	model := req.Model
 	if model == "" {
 		model = req.ModelInfo.ModelID

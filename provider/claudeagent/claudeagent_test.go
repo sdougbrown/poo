@@ -245,9 +245,9 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	}
 }
 
-func TestSystemPromptComposesWithCLIEnvironment(t *testing.T) {
+func TestSystemPromptNamesPoosSectionsAsTheOnesToFollow(t *testing.T) {
 	tr, state := newTransport(t)
-	original := "You are a superlative code agent in the poo harness.\n\n<base>\nKeep going.\n</base>\n\n<environment>\nShell: /bin/bash -c\n</environment>"
+	original := "You are an agent in the poo harness.\n\n<environment>\nShell: /bin/bash -c\n</environment>"
 	r, _, err := tr.Stream(context.Background(), chatRequest("prompt", "hello", core.NewTextMessage(core.RoleSystem, original)))
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestSystemPromptComposesWithCLIEnvironment(t *testing.T) {
 	if err := json.Unmarshal(raw, &init); err != nil {
 		t.Fatal(err)
 	}
-	want := "You are running in the poo harness, which provides your tools, rules and context below.\n\nIf the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules.\n\n<base>\nKeep going.\n</base>\n\n<environment>\nShell: /bin/bash -c\n</environment>"
+	want := "If the CLI-injected # Environment message conflicts with poo's sections below, follow poo's sections, including its shell and tool rules.\n\n" + original
 	if init.SystemPrompt != want {
 		t.Errorf("system prompt = %q, want %q", init.SystemPrompt, want)
 	}

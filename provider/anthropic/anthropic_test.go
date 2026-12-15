@@ -103,9 +103,8 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 		frame(`{"type":"message_stop"}`)
 	srv := newSSEServer(t, body)
 
-	const systemPrompt = "You are a superlative code agent in the poo harness.\n\n<base>\nKeep going.\n</base>"
 	msgs := []core.Message{
-		core.NewTextMessage(core.RoleSystem, systemPrompt),
+		core.NewTextMessage(core.RoleSystem, "be brief"),
 		core.NewTextMessage(core.RoleUser, "hi"),
 	}
 	tr := anthropic.New(anthropic.Options{
@@ -132,7 +131,7 @@ func TestTheMessagesRequestCarriesItsOwnShape(t *testing.T) {
 		t.Fatalf("the system prompt is %v, want one block", sent["system"])
 	}
 	systemBlock, _ := system[0].(map[string]any)
-	if systemBlock["type"] != "text" || systemBlock["text"] != systemPrompt {
+	if systemBlock["type"] != "text" || systemBlock["text"] != "be brief" {
 		t.Errorf("the system block is %v, want the system message's text", systemBlock)
 	}
 	if cache, _ := systemBlock["cache_control"].(map[string]any); cache["type"] != "ephemeral" {
