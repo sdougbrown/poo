@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -799,5 +800,116 @@ func TestClaudePathEnvironmentOverridesCommand(t *testing.T) {
 	_ = r.Close()
 	if text.String() != "env works" {
 		t.Errorf("answer = %q, want env works", text.String())
+	}
+}
+
+func TestClaudeAgentTransportPromptPrecedence(t *testing.T) {
+	fake := buildFakeCLI(t)
+	const precedence = "If the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules."
+	for _, tc := range []struct {
+		name           string
+		extra          string
+		wantPrecedence bool
+	}{
+		{name: "default", wantPrecedence: true},
+		{name: "replacement", extra: "system_prompt:\n  replace: Replacement prompt.\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := t.TempDir()
+			t.Setenv("FAKE_CLAUDE_STATE", state)
+			settings, err := config.Parse([]byte(claudeSettings(fake)+tc.extra), config.FormatYAML)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runtime := build(t, settings, config.Overrides{})
+			model, err := runtime.ChatModel()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr, ok := runtime.Options.Transport.(*claudeagent.Transport)
+			if !ok {
+				t.Fatalf("built transport = %T, want *claudeagent.Transport", runtime.Options.Transport)
+			}
+			t.Cleanup(func() { _ = tr.Close() })
+			prompt := core.PromptBuilder(runtime.Options).Render()
+			if got := strings.Contains(prompt, precedence); got != tc.wantPrecedence {
+				t.Errorf("the prompt carries the precedence guidance = %v, want %v: %q", got, tc.wantPrecedence, prompt[:min(len(prompt), 200)])
+			}
+			// The transport sends the prompt as rendered: the guidance is
+			// part of poo's sections, not something prepended on every stream.
+			r, _, err := tr.Stream(context.Background(), core.ChatRequest{ModelInfo: model, SessionID: "prompt", Messages: []core.Message{core.NewTextMessage(core.RoleSystem, prompt), core.NewTextMessage(core.RoleUser, "hello")}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for {
+				if _, err := r.Next(); err == io.EOF {
+					break
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			}
+			_ = r.Close()
+			raw, err := os.ReadFile(filepath.Join(state, "initialize.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var init struct {
+				SystemPrompt string `json:"systemPrompt"`
+			}
+			if err := json.Unmarshal(raw, &init); err != nil {
+				t.Fatal(err)
+			}
+			if init.SystemPrompt != prompt {
+				t.Errorf("the transport sent a different prompt than rendered:\n sent %q\n want %q", init.SystemPrompt, prompt)
+			}
+			// A client prompt override replaces the whole prompt after the
+			// build; the guidance belongs to poo's sections and goes with them.
+			if tc.wantPrecedence {
+				b := core.PromptBuilder(runtime.Options)
+				b.Replace("Client override prompt.")
+				if strings.Contains(b.Render(), precedence) {
+					t.Errorf("a replaced prompt kept the precedence guidance")
+				}
+			}
+		})
+	}
+}
+
+// TestClaudeAgentPromptUsesTheHarnessPersona covers the opener on the
+// claude-agent transport: its default composes with the CLI's identity
+// line, custom and replacement prompts win, and HTTP keeps the poo persona.
+func TestClaudeAgentPromptUsesTheHarnessPersona(t *testing.T) {
+	fake := buildFakeCLI(t)
+	const harnessOpener = "You are running in the poo harness, which provides your tools, rules and context below."
+	render := func(extra string) string {
+		t.Helper()
+		settings, err := config.Parse([]byte(claudeSettings(fake)+extra), config.FormatYAML)
+		if err != nil {
+			t.Fatalf("decoding settings: %v", err)
+		}
+		return core.PromptBuilder(build(t, settings, config.Overrides{}).Options).Render()
+	}
+	got := render("")
+	if strings.Contains(got, "You are a superlative") || !strings.HasPrefix(got, harnessOpener) {
+		t.Errorf("default claude-agent prompt = %q", got[:min(len(got), 160)])
+	}
+	custom := render("system_prompt:\n  sections:\n    persona: \"You are a superlative security agent in the poo harness.\"\n")
+	if strings.Contains(custom, harnessOpener) {
+		t.Errorf("a custom persona was overwritten: %q", custom[:min(len(custom), 160)])
+	}
+	if !strings.HasPrefix(custom, "You are a superlative security agent in the poo harness.") {
+		t.Errorf("the custom persona is not first: %q", custom[:min(len(custom), 160)])
+	}
+	if got := render("profile: base\nsystem_prompt:\n  replace: Replacement prompt.\n"); strings.TrimSuffix(got, "\n") != "Replacement prompt." {
+		t.Errorf("replacement prompt = %q, want replacement alone", got)
+	}
+	httpSettings := "version: 1\nendpoints:\n  other:\n    endpoint: http://localhost:4000/v1\n    skip_probe: true\nmodels:\n  chat:\n    endpoint: other\n    model_id: chat\n    context_limit: 200000\nroles:\n  chat: chat\n"
+	settings, err := config.Parse([]byte(httpSettings), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding HTTP settings: %v", err)
+	}
+	httpPrompt := core.PromptBuilder(build(t, settings, config.Overrides{}).Options).Render()
+	if !strings.HasPrefix(httpPrompt, "You are a superlative") || strings.Contains(httpPrompt, harnessOpener) {
+		t.Errorf("HTTP prompt = %q", httpPrompt[:min(len(httpPrompt), 160)])
 	}
 }

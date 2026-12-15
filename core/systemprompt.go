@@ -61,6 +61,7 @@ func systemPromptEnv(opts *Options) prompt.Env {
 		OS:    runtime.GOOS,
 		Date:  time.Now().UTC().Format("2006-01-02"),
 		Model: opts.Model.ModelID,
+		API:   string(opts.Model.API),
 		// Profile is the name of the profile the session was built with.
 		Profile:       opts.Profile,
 		Tools:         tools,
@@ -92,6 +93,21 @@ var environmentSection = prompt.Environment()
 // base supplies the identity too.
 var personaSection = prompt.Persona()
 
+// harnessPersona is the opener for a transport whose CLI adds an identity
+// line of its own: it says where the agent runs instead of naming what it
+// is, so the two do not compete.
+var harnessPersona = prompt.HarnessPersona()
+
+// personaFor renders the persona the model's transport needs: the harness
+// opener on the cli_agent transport, poo's own persona everywhere else.
+// The rendered model decides, so a model switch follows too.
+func personaFor(env prompt.Env) string {
+	if env.API == string(APICLIAgent) {
+		return harnessPersona.Render(env)
+	}
+	return personaSection.Render(env)
+}
+
 // buildPrompt assembles the session's prompt builder.
 //
 // The builder holds the core's own section and the sections the linked
@@ -118,7 +134,7 @@ func buildPrompt(opts *Options, between func(*prompt.Builder)) *prompt.Builder {
 	if opts.SystemPrompt != "" {
 		b.Set("base", opts.SystemPrompt)
 	} else {
-		b.SetTemplateDefault("persona", personaSection)
+		b.SetRenderDefault("persona", personaFor)
 		b.SetTemplateDefault("environment", environmentSection)
 		for _, name := range opts.ToolOrder {
 			tool, ok := opts.Tools[name]
