@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -99,94 +100,74 @@ func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opening := header("test")
 	opening.ReasoningEffort = "high"
-	low := opts.Models["fast"]
-	low.Name, low.ModelID = "low", "low"
+	low := chatModel("low", 32768)
 	low.ReasoningLevels = []string{"low"}
-	opts.Models["low"] = low
-	records := []core.Record{opening,
-		&core.ModelsChangedRecord{From: "fast", To: "low"},
-		&core.ModelsChangedRecord{From: "low", To: "fast"},
-	}
-	s, _, err := core.Restore(opts, records)
-	if err != nil {
+	opts.Models[low.Name] = low
+	opts.ReasoningEffort = opening.ReasoningEffort
+	live := newTestSession(t, opts)
+	if _, err := live.SetModel(low); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	if got := s.ReasoningLevel(); got != "off" {
-		t.Fatalf("reasoning after switching back = %q, want off", got)
+	if got := live.ReasoningLevel(); got != "off" {
+		t.Fatalf("live switch kept unsupported effort %q", got)
+	}
+	replacement := low
+	replacement.Name, replacement.ModelID = "fast", "replacement"
+	opts.Models["fast"] = replacement
+
+	for _, tc := range []struct{ via, want string }{
+		{"low", live.ReasoningLevel()},
+		{"removed", "high"}, // The replacement cannot supply the original model's levels.
+	} {
+		records := []core.Record{opening,
+			&core.ModelsChangedRecord{From: "fast", To: tc.via},
+			&core.ModelsChangedRecord{From: tc.via, To: "fast"},
+		}
+		s, _, err := core.Restore(opts, records)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.ChatModel().ModelID; got != "test-model" || s.ReasoningLevel() != tc.want {
+			t.Errorf("via %s: got %s at %s, want test-model at %s", tc.via, got, s.ReasoningLevel(), tc.want)
+		}
+		s.Close()
 	}
 }
 
-// TestRestoreSwitchKeepsTheRecordedToolsModeAfterASwitch covers the
-// tools mode the switched restore sends: a live switch leaves the tools
-// mode alone — setModelLocked replaces the transport, the model and the
-// prompt, and never touches the tools mode — so the restore of a session
-// that switched models keeps the mode the header recorded. A restore
-// that took the switched model's declared mode instead would send the
-// next request with a mode the live session never ran with.
-func TestRestoreSwitchKeepsTheRecordedToolsModeAfterASwitch(t *testing.T) {
+func TestRestoreSwitchFirstRequest(t *testing.T) {
 	created := header("test")
-	created.ToolsMode = core.ToolsText
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted([]fakeResponse{{text: "done"}}), nil }
-	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}, Tools: core.ToolCalling{Mode: core.ToolsNative}}
-	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "new"}}
-	s, _, err := core.Restore(opts, records)
+	created.ToolsMode, created.ReasoningEffort = core.ToolsText, "high"
+	sink := &recordingSink{}
+	tr := scripted([]fakeResponse{{text: "done"}})
+	opts := restoreOptions(t, tr, sink)
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return tr, nil }
+	target := chatModel("toggle", 32768)
+	target.Tools.Mode = core.ToolsNative
+	target.Reasoning = core.ReasoningControl{Mode: core.ReasoningToggle, Param: core.ReasoningPathToggle}
+	target.ReasoningLevels = []string{"off", "high"}
+	opts.Models[target.Name] = target
+	s, _, err := core.Restore(opts, []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: target.Name}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	// The run.started record carries the mode the session sends: it is
-	// what a resumed run records, and what the request's tools handling
-	// follows. The sink is the one restoreOptions installed.
-	sink := opts.Sink.(*recordingSink)
-	runSession(t, s, "hello")
-	var started *core.RunStartedRecord
-	for _, rec := range sink.allRecords() {
-		if r, ok := rec.(*core.RunStartedRecord); ok {
-			started = r
+	runSession(t, s, "again")
+	requests := tr.Requests()
+	if len(requests) != 1 {
+		t.Fatalf("got %d requests, want 1", len(requests))
+	}
+	if got := requests[0].ModelInfo.Reasoning; got.Mode != target.Reasoning.Mode || got.Param != target.Reasoning.Param || s.ReasoningLevel() != "high" {
+		t.Errorf("got control %+v at %q, want toggle at high", got, s.ReasoningLevel())
+	}
+	for _, rec := range sink.Records() {
+		if started, ok := rec.(*core.RunStartedRecord); ok {
+			if started.ToolsMode != created.ToolsMode {
+				t.Errorf("tools mode = %q, want %q", started.ToolsMode, created.ToolsMode)
+			}
+			return
 		}
 	}
-	if started == nil {
-		t.Fatal("the restored run wrote no run.started record")
-	}
-	if got := started.ToolsMode; got != core.ToolsText {
-		t.Errorf("the restored run's tools mode is %q, want the recorded %q", got, core.ToolsText)
-	}
-}
-
-// TestRestoreSwitchKeepsTheRecordedEffortWhenTheNameIsRepointed covers
-// the round trip the switch scan reads: the last record returns to the
-// opening model's name, and the settings now point that name at another
-// model_id. The effort decision is the recorded snapshot's to make — a
-// repointed name supplies nothing, the way the non-switched path's guard
-// reads — so a recorded level the restored model supports survives
-// instead of being downgraded to off.
-func TestRestoreSwitchKeepsTheRecordedEffortWhenTheNameIsRepointed(t *testing.T) {
-	created := header("test")
-	created.ReasoningEffort = "high"
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	// The opening model's name is repointed: same name, another model_id.
-	// The new model cannot take the recorded "high" level.
-	repointed := opts.Models["fast"]
-	repointed.ModelID = "repointed-model"
-	repointed.ReasoningLevels = []string{"low"}
-	opts.Models["fast"] = repointed
-	records := []core.Record{created,
-		&core.ModelsChangedRecord{From: "fast", To: "elsewhere"},
-		&core.ModelsChangedRecord{From: "elsewhere", To: "fast"},
-	}
-	s, _, err := core.Restore(opts, records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := s.ReasoningLevel(); got != "high" {
-		t.Errorf("reasoning after the round trip = %q, want the recorded high (the name points at another model)", got)
-	}
-	if got := s.ChatModel().ModelID; got != "test-model" {
-		t.Errorf("the restored model is %q, want the recorded test-model", got)
-	}
+	t.Fatal("missing run.started")
 }
 
 func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
@@ -205,191 +186,72 @@ func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
 	}
 }
 
-func TestRestoreSwitchChecksRequiredProviderBlocks(t *testing.T) {
-	for _, required := range []bool{true, false} {
-		opts := restoreOptions(t, scripted(nil), &recordingSink{})
-		opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
-		opts.Models["other"] = chatModel("other", 32768)
-		block := &core.ProviderBlock{API: core.APIAnthropicMessages, Type: "thinking_signature", Required: required, Data: json.RawMessage(`"signature"`)}
-		records := []core.Record{header("test"),
-			&core.MessageRecord{Role: core.RoleAssistant, Content: []core.ContentBlock{{Kind: core.ContentProvider, Provider: block}}},
-			&core.ModelsChangedRecord{From: "fast", To: "other"},
-		}
-		s, _, err := core.Restore(opts, records)
-		if s != nil {
-			s.Close()
-		}
-		if required && (s != nil || !errors.Is(err, core.ErrSessionIncompatible)) {
-			t.Fatalf("required block: got error %v, want session_incompatible and no session", err)
-		}
-		if !required && (s == nil || err != nil) {
-			t.Fatalf("optional block prevented restore: %v", err)
-		}
+func TestRestoreSwitchAdmission(t *testing.T) {
+	for _, tc := range []struct {
+		name, target string
+		required     bool
+		want         error
+	}{
+		{"missing model", "missing", false, core.ErrUnknownModel},
+		{"embedding only", "embed", false, core.ErrSessionIncompatible},
+		{"required foreign block", "chat", true, core.ErrSessionIncompatible},
+		{"optional foreign block", "chat", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
+			opts.Models["chat"] = chatModel("chat", 32768)
+			opts.Models["embed"] = core.ModelInfo{Name: "embed", ModelID: "embed", Ops: []core.Op{core.OpEmbed}}
+			block := &core.ProviderBlock{API: core.APIAnthropicMessages, Type: "thinking_signature", Required: tc.required, Data: json.RawMessage(`"signature"`)}
+			records := []core.Record{header("test"),
+				&core.MessageRecord{Role: core.RoleAssistant, Content: []core.ContentBlock{{Kind: core.ContentProvider, Provider: block}}},
+				&core.ModelsChangedRecord{From: "fast", To: tc.target},
+			}
+			s, _, err := core.Restore(opts, records)
+			if s != nil {
+				s.Close()
+			}
+			if !errors.Is(err, tc.want) || (s != nil) != (tc.want == nil) {
+				t.Fatalf("session opened: %t, error: %v, want %v", s != nil, err, tc.want)
+			}
+		})
 	}
 }
 
-func TestRestoreSwitchRejectsNonChatModel(t *testing.T) {
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "embed-only", Ops: []core.Op{core.OpEmbed}}
-	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "new"}}
-	s, _, err := core.Restore(opts, records)
-	if s != nil {
-		s.Close()
-		t.Fatal("restore opened a session with an embedding-only model")
-	}
-	var incompatible *core.IncompatibleError
-	if !errors.As(err, &incompatible) || incompatible.Code != core.CodeSessionIncompatible {
-		t.Fatalf("non-chat model: got %v, want session_incompatible", err)
-	}
-}
-
-func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "missing"}}
-	_, _, err := core.Restore(opts, records)
-	var incompatible *core.IncompatibleError
-	if !errors.As(err, &incompatible) || incompatible.Code != core.CodeUnknownModel {
-		t.Fatalf("missing model: got %v, want unknown_model", err)
-	}
-}
-
-// TestRestoreSwitchWarnsWhenTheTargetDeclaresNoContextLimit covers the
-// warning the restore owes the operator: a switch to a model that
-// declares no context limit keeps the window the session already had,
-// and the restore says so, the way a live switch does. A silent
-// inheritance would leave the resumed session's operator reading the
-// model's declared limit into a window the model never declared.
-func TestRestoreSwitchWarnsWhenTheTargetDeclaresNoContextLimit(t *testing.T) {
-	created := header("test")
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
-	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "new"}}
-	s, restored, err := core.Restore(opts, records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := s.ChatModel().ContextLimit; got != 32768 {
-		t.Errorf("the restored model's context limit is %d, want the inherited 32768", got)
-	}
-	joined := strings.Join(restored.Warnings, "\n")
-	if !strings.Contains(joined, "declares no context limit") {
-		t.Errorf("the restore's warnings say nothing about the inherited window: %v", restored.Warnings)
-	}
-}
-
-// TestRestoreSwitchDowngradesTheEffortTheWayALiveSwitchDoes pins the two
-// fallbacks together: a recorded level the switched model does not take
-// lands at off, whether the switch happened live or the session was
-// restored with the switch in its records. The rule has one owner
-// (resetReasoningLevel); if the restore ever grows its own copy again,
-// this test catches the two paths drifting.
-func TestRestoreSwitchDowngradesTheEffortTheWayALiveSwitchDoes(t *testing.T) {
-	created := header("test")
-	created.ReasoningEffort = "high"
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	// The switched model declares one reasoning level, so the recorded
-	// "high" is a configuration error on every request if it survives.
-	limited := opts.Models["fast"]
-	limited.Name, limited.ModelID = "limited", "limited"
-	limited.ReasoningLevels = []string{"low"}
-	opts.Models["limited"] = limited
-	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "limited"}}
-
-	s, _, err := core.Restore(opts, records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := s.ReasoningLevel(); got != "off" {
-		t.Errorf("the restored session runs at %q, want off, the level a live switch falls back to", got)
-	}
-
-	// The live side of the rule: the same switch performed on a running
-	// session ends at the same level. Both paths read one helper, so a
-	// change to the fallback moves them together.
-	opening := opts.Models["fast"]
-	opening.Reasoning = core.ReasoningControl{Mode: core.ReasoningEffort, Param: core.ReasoningPathEffort}
-	opening.ReasoningLevels = []string{"off", "low", "high"}
-	live := newTestSession(t, core.Options{
-		Transport:  scripted([]fakeResponse{{text: "ok"}}),
-		Sink:       &recordingSink{},
-		SessionID:  "live",
-		Model:      opening,
-		WorkingDir: t.TempDir(),
-	})
-	if err := live.SetReasoning("high"); err != nil {
-		t.Fatalf("setting the live level: %v", err)
-	}
-	if _, err := live.SetModel(limited); err != nil {
-		t.Fatalf("switching the live session: %v", err)
-	}
-	if got := live.ReasoningLevel(); got != "off" {
-		t.Errorf("the live switch runs at %q, want off (the restore's fallback must match)", got)
-	}
-}
-
-func TestRestoreSwitchKeepsTheTargetsReasoningControl(t *testing.T) {
-	created := header("test")
-	created.ReasoningEffort = "high"
-	tr := scripted([]fakeResponse{{text: "done"}})
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return tr, nil }
-	target := chatModel("toggle", 32768)
-	target.Reasoning = core.ReasoningControl{Mode: core.ReasoningToggle, Param: core.ReasoningPathToggle}
-	target.ReasoningLevels = []string{"off", "high"}
-	opts.Models[target.Name] = target
-	s, _, err := core.Restore(opts, []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: target.Name}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	runSession(t, s, "again")
-	requests := tr.Requests()
-	if len(requests) != 1 {
-		t.Fatalf("got %d requests, want 1", len(requests))
-	}
-	if got := requests[0].ModelInfo.Reasoning; got.Mode != core.ReasoningToggle || got.Param != core.ReasoningPathToggle || s.ReasoningLevel() != "high" {
-		t.Fatalf("got control %+v at level %q, want toggle at high", got, s.ReasoningLevel())
-	}
-}
-
-func TestRestoreSwitchIgnoresRepointedWindow(t *testing.T) {
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
-	opts.Models["fast"] = core.ModelInfo{Name: "fast", ModelID: "replacement", ContextLimit: 8192, Ops: []core.Op{core.OpChat}}
-	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
-	records := []core.Record{header("test"),
-		&core.ModelsChangedRecord{From: "fast", To: "new"},
-		&core.ModelsChangedRecord{From: "new", To: "fast"},
-		&core.ModelsChangedRecord{From: "fast", To: "new"},
-	}
-	s, restored, err := core.Restore(opts, records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := s.ChatModel().ContextLimit; got != 32768 || !strings.Contains(strings.Join(restored.Warnings, "\n"), "32768-token window") {
-		t.Fatalf("got window %d and warnings %v, want the recorded 32768-token window", got, restored.Warnings)
-	}
-}
-
-func TestRestoreSwitchInheritsWindowWhenTargetHasNoLimit(t *testing.T) {
-	opts := restoreOptions(t, scripted(nil), &recordingSink{})
-	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
-	opts.Models["large"] = core.ModelInfo{Name: "large", ModelID: "large", ContextLimit: 65536, Ops: []core.Op{core.OpChat}}
-	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Ops: []core.Op{core.OpChat}}
-	records := []core.Record{header("test"),
-		&core.ModelsChangedRecord{From: "fast", To: "large"},
-		&core.ModelsChangedRecord{From: "large", To: "new"},
-	}
-	s, _, err := core.Restore(opts, records)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if got := s.ChatModel(); got.Name != "new" || got.ContextLimit != 65536 {
-		t.Fatalf("restored %q with window %d, want new with 65536", got.Name, got.ContextLimit)
+func TestRestoreSwitchInheritsPreviousWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		via  []string
+		want int
+	}{
+		{"opening", nil, 32768},
+		{"intermediate", []string{"large"}, 65536},
+		{"repointed", []string{"new", "fast"}, 32768},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return scripted(nil), nil }
+			replacement := chatModel("fast", 8192)
+			replacement.ModelID = "replacement"
+			opts.Models["fast"] = replacement
+			opts.Models["large"] = chatModel("large", 65536)
+			opts.Models["new"] = chatModel("new", 0)
+			records := []core.Record{header("test")}
+			from := "fast"
+			for _, to := range append(tc.via, "new") {
+				records = append(records, &core.ModelsChangedRecord{From: from, To: to})
+				from = to
+			}
+			s, restored, err := core.Restore(opts, records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			warning := fmt.Sprintf("%d-token window", tc.want)
+			if got := s.ChatModel().ContextLimit; got != tc.want || !strings.Contains(strings.Join(restored.Warnings, "\n"), warning) {
+				t.Fatalf("got window %d and warnings %v, want %s", got, restored.Warnings, warning)
+			}
+		})
 	}
 }
 
