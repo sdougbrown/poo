@@ -208,9 +208,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 
 	// The recorded text already includes its sections. Applying the
 	// current sections on top would duplicate them.
-	text, hasRecordedPrompt := recordedPrompt(records, opts.Models != nil)
-	if hasRecordedPrompt {
-		opts.SystemPrompt = text
+	recorded, modelChanged := recordedPrompt(records)
+	if recorded != nil && !modelChanged {
+		opts.SystemPrompt = recorded.Text
 		opts.Prompt = nil
 	}
 	// The options are applied before the session is built, so a
@@ -224,7 +224,13 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 			fn(&opts)
 		}
 	}
-	if hasRecordedPrompt {
+	// Options can supply or remove the catalog. Without one, Restore
+	// ignores switches and keeps the prompt from the last run.
+	if recorded != nil && modelChanged && opts.Models == nil {
+		opts.SystemPrompt = recorded.Text
+		opts.Prompt = nil
+	}
+	if recorded != nil && (!modelChanged || opts.Models == nil) {
 		opts.loadPrompt = nil
 	}
 	if opts.SessionID == "" {
@@ -423,18 +429,18 @@ func sessionHeader(records []Record) *SessionCreatedRecord {
 	return nil
 }
 
-// recordedPrompt returns the last system prompt the records hold.
+// recordedPrompt returns the last system prompt and whether the model changed afterward.
 //
 // Only switches since the last prompt matter. A round trip restores
 // the same model, so its recorded prompt still applies.
-func recordedPrompt(records []Record, applySwitches bool) (string, bool) {
+func recordedPrompt(records []Record) (*SystemPromptRecord, bool) {
 	var from, to string
 	for _, rec := range slices.Backward(records) {
 		switch r := rec.(type) {
 		case *SystemPromptRecord:
-			return r.Text, from == to
+			return r, from != to
 		case *ModelsChangedRecord:
-			if applySwitches && r.To != "" {
+			if r.To != "" {
 				from = r.From
 				if to == "" {
 					to = r.To
@@ -442,7 +448,7 @@ func recordedPrompt(records []Record, applySwitches bool) (string, bool) {
 			}
 		}
 	}
-	return "", false
+	return nil, false
 }
 
 func unknownModel(name string) error {
