@@ -70,6 +70,28 @@ func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
 	}
 }
 
+func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opening := header("test")
+	opening.ReasoningEffort = "high"
+	low := opts.Models["fast"]
+	low.Name, low.ModelID = "low", "low"
+	low.ReasoningLevels = []string{"low"}
+	opts.Models["low"] = low
+	records := []core.Record{opening,
+		&core.ModelsChangedRecord{From: "fast", To: "low"},
+		&core.ModelsChangedRecord{From: "low", To: "fast"},
+	}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.ReasoningLevel(); got != "off" {
+		t.Fatalf("reasoning after switching back = %q, want off", got)
+	}
+}
+
 func TestRestoreSwitchKeepsPreviousWindowWhenUnknown(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.Models["large"] = core.ModelInfo{Name: "large", ModelID: "large", ContextLimit: 65536, Ops: []core.Op{core.OpChat}}

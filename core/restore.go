@@ -260,8 +260,13 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	for _, rec := range records {
 		if change, ok := rec.(*ModelsChangedRecord); ok && change.To != "" {
 			target = change.To
-			if limit := opts.Models[target].ContextLimit; limit > 0 {
-				window = limit
+			if model, ok := opts.Models[target]; ok {
+				if model.ContextLimit > 0 {
+					window = model.ContextLimit
+				}
+				if opts.ReasoningEffort != "" && model.CheckReasoning(opts.ReasoningEffort) != nil {
+					opts.ReasoningEffort = "off"
+				}
 			}
 		}
 	}
@@ -288,9 +293,6 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		opts.Model = model
 		opts.PromptVariant = model.PromptVariant
 		opts.ToolsMode = string(model.Tools.Mode)
-		if opts.ReasoningEffort != "" && model.CheckReasoning(opts.ReasoningEffort) != nil {
-			opts.ReasoningEffort = "off"
-		}
 	} else if role != nil {
 		model := *role
 		// A limit the recorded role leaves unknown comes from the current
