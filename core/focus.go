@@ -397,7 +397,7 @@ func (t *focusTracker) rootOf(path string) string {
 	return root
 }
 
-// repositoryRootOf returns the nearest directory at or above path that
+// RepositoryRootOf returns the nearest directory at or above path that
 // holds a .git entry, and whether that entry is a file.
 //
 // A .git directory is a checkout's root. A .git file is a linked
@@ -410,6 +410,16 @@ func (t *focusTracker) rootOf(path string) string {
 // A stat that fails for a reason other than the entry being absent — a
 // permission refusal — stops the walk with no answer: a root the walk
 // cannot read is not one it can name.
+//
+// It is exported so a reader outside the core answers the same
+// repository-root question the focus tracker does, rather than walking
+// its own.
+func RepositoryRootOf(path string) (root string, linked bool) {
+	return repositoryRootOf(path)
+}
+
+// repositoryRootOf returns the nearest directory at or above path that
+// holds a .git entry, and whether that entry is a file.
 func repositoryRootOf(path string) (root string, linked bool) {
 	if path == "" {
 		return "", false

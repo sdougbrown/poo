@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/provider/catalog"
 	"github.com/sdougbrown/poo/session"
 )
@@ -356,6 +358,234 @@ func TestTheSessionsTableAlignsEachValueUnderItsHeader(t *testing.T) {
 			t.Errorf("%s is %q, want %q:\n%s", heading, row[i], expected, out.String())
 		}
 	}
+}
+
+// writeListedSession writes one session header into a store for the
+// listing tests.
+func writeListedSession(t *testing.T, sessionDir, id, profile, workDir string) {
+	t.Helper()
+	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+		t.Fatalf("creating the session directory: %v", err)
+	}
+	store, err := session.NewStore(sessionDir)
+	if err != nil {
+		t.Fatalf("opening the store: %v", err)
+	}
+	defer store.Close()
+	created := &core.SessionCreatedRecord{
+		RecordMeta: core.NewRecordMeta("session.created"),
+		SessionMetadata: core.SessionMetadata{
+			Format:     core.FormatVersion,
+			SessionID:  id,
+			Mode:       string(session.ModeLogged),
+			CreatedAt:  "2026-10-20T00:00:00Z",
+			WorkingDir: workDir,
+			Profile:    profile,
+			Build:      core.BuildInfo{Name: "poo", Version: "0"},
+		},
+	}
+	if _, err := store.Create(context.Background(), created); err != nil {
+		t.Fatalf("creating session %s: %v", id, err)
+	}
+}
+
+// TestTheSessionsListFiltersByProfileAndPath covers the listing filters:
+// the settings' front-door profiles are the default, --all and --profiles
+// replace that default, and --here keeps only the current repository.
+func TestTheSessionsListFiltersByProfileAndPath(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	sub := filepath.Join(repo, "sub")
+	other := filepath.Join(base, "other")
+	for _, dir := range []string{filepath.Join(repo, ".git"), sub, other} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("creating %s: %v", dir, err)
+		}
+	}
+	sessionDir := filepath.Join(base, "sessions")
+	settings := filepath.Join(base, "settings.yaml")
+	body := "version: 1\nprofile: code\nrepl_profile: interactive\ntui_profile: interactive\n"
+	if err := os.WriteFile(settings, []byte(body), 0o644); err != nil {
+		t.Fatalf("writing the settings: %v", err)
+	}
+	writeListedSession(t, sessionDir, "s-interactive", "interactive", repo)
+	writeListedSession(t, sessionDir, "s-interactive-sub", "interactive", sub)
+	writeListedSession(t, sessionDir, "s-code", "code", repo)
+	writeListedSession(t, sessionDir, "s-review", "review", other)
+
+	t.Chdir(repo)
+	list := func(t *testing.T, args ...string) (int, string, string) {
+		t.Helper()
+		base := []string{"sessions", "list", "--settings", settings, "--session-dir", sessionDir}
+		return runCLIWithStdout(t, append(base, args...)...)
+	}
+
+	cases := []struct {
+		name     string
+		args     []string
+		want     []string
+		unwanted []string
+	}{
+		{
+			name:     "default shows the front-door profiles",
+			want:     []string{"s-interactive", "s-interactive-sub"},
+			unwanted: []string{"s-code", "s-review"},
+		},
+		{
+			name: "all shows every profile",
+			args: []string{"--all"},
+			want: []string{"s-interactive", "s-interactive-sub", "s-code", "s-review"},
+		},
+		{
+			name:     "profiles replaces the default",
+			args:     []string{"--profiles", "code", "--profiles", "review"},
+			want:     []string{"s-code", "s-review"},
+			unwanted: []string{"s-interactive", "s-interactive-sub"},
+		},
+		{
+			name:     "here keeps the current repository",
+			args:     []string{"--all", "--here"},
+			want:     []string{"s-interactive", "s-interactive-sub", "s-code"},
+			unwanted: []string{"s-review"},
+		},
+		{
+			name:     "here applies with the default profile filter",
+			args:     []string{"--here"},
+			want:     []string{"s-interactive", "s-interactive-sub"},
+			unwanted: []string{"s-code", "s-review"},
+		},
+		{
+			name:     "json applies the same filters",
+			args:     []string{"--json"},
+			want:     []string{"s-interactive", "s-interactive-sub"},
+			unwanted: []string{"s-code", "s-review"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			code, stderr, out := list(t, tc.args...)
+			if code != 0 {
+				t.Fatalf("sessions list exited %d: %s", code, stderr)
+			}
+			for _, id := range tc.want {
+				if !strings.Contains(out, id) {
+					t.Errorf("listing %q does not hold %s", out, id)
+				}
+			}
+			for _, id := range tc.unwanted {
+				if strings.Contains(out, id) {
+					t.Errorf("listing %q holds %s, want it filtered out", out, id)
+				}
+			}
+		})
+	}
+
+	t.Run("here from inside the repository matches its root", func(t *testing.T) {
+		t.Chdir(sub)
+		code, stderr, out := list(t, "--all", "--here")
+		if code != 0 {
+			t.Fatalf("sessions list exited %d: %s", code, stderr)
+		}
+		for _, id := range []string{"s-interactive", "s-interactive-sub", "s-code"} {
+			if !strings.Contains(out, id) {
+				t.Errorf("listing %q does not hold %s", out, id)
+			}
+		}
+		if strings.Contains(out, "s-review") {
+			t.Errorf("listing %q holds s-review, want only the repository", out)
+		}
+	})
+
+	t.Run("all and profiles are alternatives", func(t *testing.T) {
+		code, stderr, _ := list(t, "--all", "--profiles", "code")
+		if code != 2 {
+			t.Errorf("sessions list exited %d, want 2", code)
+		}
+		if !strings.Contains(stderr, "alternatives") {
+			t.Errorf("stderr is %q, want it to name the conflict", stderr)
+		}
+		code, stderr, _ = list(t, "--all", "--profiles=")
+		if code != 2 {
+			t.Errorf("--all with an empty --profiles exited %d, want 2", code)
+		}
+		if !strings.Contains(stderr, "--profiles") {
+			t.Errorf("stderr is %q, want it to name --profiles", stderr)
+		}
+	})
+
+	t.Run("the shared profile flag does not filter", func(t *testing.T) {
+		code, stderr, _ := list(t, "--profile", "code")
+		if code != 2 {
+			t.Errorf("sessions list --profile exited %d, want 2", code)
+		}
+		if !strings.Contains(stderr, "--profiles") {
+			t.Errorf("stderr is %q, want it to name --profiles", stderr)
+		}
+	})
+}
+
+// TestTheSessionsListHereMatchesRepositoryOrExactDirectory covers the
+// boundary of --here: inside a repository it matches that repository and
+// excludes a nested repository, and outside one it matches the directory
+// itself, not its children.
+func TestTheSessionsListHereMatchesRepositoryOrExactDirectory(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "repo")
+	sub := filepath.Join(repo, "sub")
+	nested := filepath.Join(repo, "nested")
+	plain := filepath.Join(base, "plain")
+	plainChild := filepath.Join(plain, "child")
+	for _, dir := range []string{filepath.Join(repo, ".git"), sub, filepath.Join(nested, ".git"), plain, plainChild} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("creating %s: %v", dir, err)
+		}
+	}
+	sessionDir := filepath.Join(base, "sessions")
+	settings := filepath.Join(base, "settings.yaml")
+	if err := os.WriteFile(settings, []byte("version: 1\n"), 0o644); err != nil {
+		t.Fatalf("writing the settings: %v", err)
+	}
+	writeListedSession(t, sessionDir, "s-repo", "code", repo)
+	writeListedSession(t, sessionDir, "s-sub", "code", sub)
+	writeListedSession(t, sessionDir, "s-nested", "code", nested)
+	writeListedSession(t, sessionDir, "s-plain", "code", plain)
+	writeListedSession(t, sessionDir, "s-plain-child", "code", plainChild)
+
+	listHere := func(t *testing.T) string {
+		t.Helper()
+		code, stderr, out := runCLIWithStdout(t,
+			"sessions", "list", "--settings", settings, "--session-dir", sessionDir,
+			"--all", "--here",
+		)
+		if code != 0 {
+			t.Fatalf("sessions list exited %d: %s", code, stderr)
+		}
+		return out
+	}
+
+	t.Run("repository root excludes a nested repository", func(t *testing.T) {
+		t.Chdir(repo)
+		out := listHere(t)
+		for _, id := range []string{"s-repo", "s-sub"} {
+			if !strings.Contains(out, id) {
+				t.Errorf("listing %q does not hold %s", out, id)
+			}
+		}
+		if strings.Contains(out, "s-nested") {
+			t.Errorf("listing %q holds s-nested, want the outer repository only", out)
+		}
+	})
+
+	t.Run("outside a repository matches the directory itself", func(t *testing.T) {
+		t.Chdir(plain)
+		out := listHere(t)
+		if !strings.Contains(out, "s-plain") {
+			t.Errorf("listing %q does not hold s-plain", out)
+		}
+		if strings.Contains(out, "s-plain-child") {
+			t.Errorf("listing %q holds s-plain-child, want the directory itself", out)
+		}
+	})
 }
 
 // captureStdout runs a function and returns what it wrote to stdout.

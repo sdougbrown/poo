@@ -11,6 +11,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/server/standard"
 	"github.com/sdougbrown/poo/session"
 	"github.com/sdougbrown/poo/ui/repl"
 )
@@ -197,16 +198,52 @@ func (o *replOptions) profileArg(inv clicontract.Invocation, settings *config.Se
 	if o.cont || o.resume != "" {
 		return nil
 	}
+	if name := interactiveProfileKey(settings, o.door); name != "" {
+		return []string{"--profile=" + name}
+	}
+	return nil
+}
+
+// interactiveProfileKey returns the interactive profile key a door names:
+// its own key, then the shared interactive_profile. An empty key counts
+// as absent.
+func interactiveProfileKey(settings *config.Settings, d door) string {
 	own := settings.ReplProfile
-	if o.door == doorTUI {
+	if d == doorTUI {
 		own = settings.TUIProfile
 	}
 	for _, name := range []*string{own, settings.InteractiveProfile} {
 		if name != nil && *name != "" {
-			return []string{"--profile=" + *name}
+			return *name
 		}
 	}
-	return nil
+	return ""
+}
+
+// doorProfileName is the profile a new conversation opens under in a
+// door. It is the profile resolution the session build reads, with the
+// door's interactive key spelled as the override the way profileArg
+// spells it for the child, so a session the default listing filters on
+// is a session the door would have opened.
+func doorProfileName(settings *config.Settings, d door) string {
+	// The standard composition is the one this binary links, so its
+	// profile names are the ones a build would resolve.
+	standardProfiles := standard.LinkedProfiles()
+	opts := config.BuildOptions{
+		Settings:       settings,
+		Overrides:      config.Overrides{Profile: interactiveProfileKey(settings, d)},
+		DefaultProfile: standard.DefaultProfile(),
+		Profiles:       standardProfiles,
+	}
+	name, err := config.ResolveProfileName(opts)
+	if err != nil {
+		// The interactive key or the settings' profile naming a profile
+		// this binary does not link fails the build the same way, so the
+		// filter answers with the name as resolved and lets the refusal
+		// say so.
+		return config.BuildOptions{Settings: settings, Overrides: config.Overrides{Profile: interactiveProfileKey(settings, d)}}.Overrides.Profile
+	}
+	return name
 }
 
 // storeError marks a failure of the session store itself: the

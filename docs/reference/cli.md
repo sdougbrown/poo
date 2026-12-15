@@ -329,17 +329,22 @@ poo auth import pi --from ~/.pi/agent/auth.json --force
 
 ### `poo sessions list`
 
-List sessions in the session store with columns `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. See [Sessions & Durability](/operations/sessions-and-durability).
+List sessions in the session store with columns `ID`, `NAME`, `WORKDIR`, `CREATED`, `PROFILE`, `RUNS`, `REASON`, `SIZE`, and `LOCKED`. By default the list shows the front-door profiles from settings. See [Sessions & Durability](/operations/sessions-and-durability).
 
 **Flags:** Accepts [Shared Flags](#shared-flags) and:
 
 | Flag | Type | Default | Description |
 |---|---|---|---|
 | `--json` | bool | `false` | Print the session summaries as JSON. |
+| `--here` | bool | `false` | Only sessions working in the current repository; outside one, the current directory exactly. |
+| `--profiles` | string (repeatable) | — | Only sessions under this profile. Replaces the default front-door profile filter. |
+| `--all` | bool | `false` | List every profile, not only the front-door profiles. Mutually exclusive with `--profiles`. |
 
 ```bash
 poo sessions list
-poo sessions list --json --session-dir /var/lib/poo/sessions
+poo sessions list --here
+poo sessions list --profiles interactive --profiles code
+poo sessions list --all --session-dir /var/lib/poo/sessions
 ```
 
 ---
