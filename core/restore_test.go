@@ -40,6 +40,7 @@ func header(sessionID string) *core.SessionCreatedRecord {
 func restoreOptions(t *testing.T, tr core.ChatTransport, sink core.RecordSink) core.Options {
 	t.Helper()
 	opts := testOptions(t, tr, &echoTool{}, sink)
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return tr, nil }
 	opts.Profiles = []core.Profile{{Name: "code", Tools: []core.ToolInfo{{Name: "echo", Class: core.ClassReadOnly}}}}
 	opts.Models = map[string]core.ModelInfo{
 		"fast": {Name: "fast", ModelID: "test-model", ContextLimit: 32768, Ops: []core.Op{core.OpChat, core.OpCompact}},
@@ -233,6 +234,23 @@ func TestRestoreSwitchFirstRequest(t *testing.T) {
 		}
 	}
 	t.Fatal("missing run.started")
+}
+
+func TestRestoreSwitchRefusesUnresolvedTransport(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.RestoreTransport = nil
+	opts.Model.Endpoint = "https://opening.example"
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", Endpoint: "https://other.example", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, _, err := core.Restore(opts, records)
+	if s != nil {
+		s.Close()
+		t.Fatal("restore reused the opening transport for a different endpoint")
+	}
+	var incompatible *core.IncompatibleError
+	if !errors.As(err, &incompatible) || incompatible.Code != core.CodeSessionIncompatible {
+		t.Fatalf("missing transport: got %v, want session_incompatible", err)
+	}
 }
 
 func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {

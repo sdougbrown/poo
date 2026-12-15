@@ -301,13 +301,17 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: fmt.Sprintf("poo: the model %q does not serve chat", target)}
 		}
 		model.ContextLimit, switchWarnings = switchWindow(target, model.ContextLimit, window)
-		if opts.RestoreTransport != nil {
-			transport, err := opts.RestoreTransport(model)
-			if err != nil {
-				return nil, Restored{}, err
+		if opts.RestoreTransport == nil {
+			return nil, Restored{}, &IncompatibleError{
+				Code:    CodeSessionIncompatible,
+				Message: fmt.Sprintf("poo: restoring the switch to %q requires RestoreTransport", target),
 			}
-			opts.Transport = transport
 		}
+		transport, err := opts.RestoreTransport(model)
+		if err != nil {
+			return nil, Restored{}, err
+		}
+		opts.Transport = transport
 		restored.Metadata.Roles.Chat = &model
 		opts.Model = model
 		opts.PromptVariant = model.PromptVariant
