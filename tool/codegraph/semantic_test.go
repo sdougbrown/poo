@@ -185,6 +185,55 @@ func TestCodegraphSemanticReadGates(t *testing.T) {
 	if err != nil || r.IsError || !strings.Contains(strings.Join(embedder.texts, "\n"), "outsidesecret") {
 		t.Errorf("allowed read root not searched: %q, texts %q, error %v", r.Text, embedder.texts, err)
 	}
+	// The row names the file the gates judged, not the link to it.
+	if strings.Contains(r.Text, "outside-link.go") || !strings.Contains(r.Text, "outside.go") {
+		t.Errorf("the row does not report the resolved target: %q", r.Text)
+	}
+}
+
+// TestCodegraphSemanticReadsAFileOnce covers a file the walk reaches
+// directly and through a link: its text is embedded once.
+func TestCodegraphSemanticReadsAFileOnce(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "real.go", "package app\n// needle onlyonce\n")
+	if err := os.Symlink(filepath.Join(dir, "real.go"), filepath.Join(dir, "alias.go")); err != nil {
+		t.Fatal(err)
+	}
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	if got := strings.Count(strings.Join(embedder.texts, "\n"), "onlyonce"); got != 1 {
+		t.Errorf("the file's text was embedded %d times, want once", got)
+	}
+}
+
+// TestCodegraphSemanticReadsTheLanguagesTheOtherVerbsRead covers the
+// source extensions: a file defs would scan is one semantic reads.
+func TestCodegraphSemanticReadsTheLanguagesTheOtherVerbsRead(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "widget.cpp", "// needle cppsource\nint size() { return 3; }\n")
+	source(t, dir, "view.jsx", "// needle jsxsource\nfunction View() { return null; }\n")
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "cppsource") || !strings.Contains(texts, "jsxsource") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
 }
 
 // TestCodegraphSemanticEmbedsOnlyTheFileNamed covers a path that names

@@ -86,6 +86,9 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 	}
 	var out []semanticText
 	skipped := 0
+	// A file the walk reaches twice, directly and through a link, is
+	// read once.
+	seen := map[string]bool{}
 	// A call that named one file walks that file alone.
 	err := filepath.WalkDir(p.canonicalPath(), func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -106,18 +109,24 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 			skipped++
 			return nil
 		}
+		if seen[resolved] {
+			return nil
+		}
+		seen[resolved] = true
 		// The extension is the resolved target's: a link's name does not
 		// make its target a source file.
-		switch strings.ToLower(filepath.Ext(resolved)) {
-		case ".go", ".py", ".ts", ".tsx", ".js", ".rs", ".c", ".h", ".md":
-		default:
+		ext := filepath.Ext(resolved)
+		if ext != ".C" {
+			ext = strings.ToLower(ext)
+		}
+		if ext != ".go" && ext != ".md" && outline.DeclarationQueries[ext] == "" {
 			return nil
 		}
 		data, err := os.ReadFile(resolved)
 		if err != nil || len(data) > outline.MaxFileBytes {
 			return nil
 		}
-		rel := displayPath(path, env.WorkingDir)
+		rel := displayPath(resolved, env.WorkingDir)
 		lines := strings.Split(string(data), "\n")
 		for i, line := range lines {
 			low := strings.ToLower(line)
