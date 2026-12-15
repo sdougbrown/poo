@@ -199,6 +199,20 @@ func (s *session) stream(ctx context.Context, req core.ChatRequest) (_ *streamRe
 	if strings.TrimSpace(system) == "" {
 		system = neutralSystemPrompt
 	}
+	first, rest, hasRest := strings.Cut(system, "\n\n")
+	if strings.HasPrefix(first, "You are a superlative ") && strings.HasSuffix(first, " agent in the poo harness.") {
+		if hasRest {
+			system = rest
+		} else {
+			system = ""
+		}
+	}
+	intro := "You are running in the poo harness, which provides your tools, rules and context below.\n\nIf the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules."
+	if system == "" {
+		system = intro
+	} else {
+		system = intro + "\n\n" + system
+	}
 	model := req.Model
 	if model == "" {
 		model = req.ModelInfo.ModelID

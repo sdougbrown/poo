@@ -237,11 +237,37 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	if err := json.Unmarshal(initRaw, &initReq); err != nil {
 		t.Fatalf("decoding initialize: %v", err)
 	}
-	if initReq.SystemPrompt != "the system prompt" {
-		t.Errorf("initialize systemPrompt = %q", initReq.SystemPrompt)
+	if !strings.HasSuffix(initReq.SystemPrompt, "\n\nthe system prompt") {
+		t.Errorf("initialize systemPrompt = %q, missing custom system prompt", initReq.SystemPrompt)
 	}
 	if len(initReq.SDKMcpServers) != 1 || initReq.SDKMcpServers[0] != "poo" {
 		t.Errorf("initialize sdkMcpServers = %v", initReq.SDKMcpServers)
+	}
+}
+
+func TestSystemPromptComposesWithCLIEnvironment(t *testing.T) {
+	tr, state := newTransport(t)
+	original := "You are a superlative code agent in the poo harness.\n\n<base>\nKeep going.\n</base>\n\n<environment>\nShell: /bin/bash -c\n</environment>"
+	r, _, err := tr.Stream(context.Background(), chatRequest("prompt", "hello", core.NewTextMessage(core.RoleSystem, original)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := drain(t, r); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(state, "initialize.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var init struct {
+		SystemPrompt string `json:"systemPrompt"`
+	}
+	if err := json.Unmarshal(raw, &init); err != nil {
+		t.Fatal(err)
+	}
+	want := "You are running in the poo harness, which provides your tools, rules and context below.\n\nIf the CLI-injected # Environment message conflicts with poo's sections, follow poo's sections, including its shell and tool rules.\n\n<base>\nKeep going.\n</base>\n\n<environment>\nShell: /bin/bash -c\n</environment>"
+	if init.SystemPrompt != want {
+		t.Errorf("system prompt = %q, want %q", init.SystemPrompt, want)
 	}
 }
 
