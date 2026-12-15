@@ -17,10 +17,12 @@ import (
 // fakeEmbedder returns vectors that score two written files against a query
 // deterministically: the file whose text contains "needle" scores high.
 type fakeEmbedder struct {
-	high string // the candidate text that should win
+	high  string // the candidate text that should win
+	texts []string
 }
 
 func (f *fakeEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	f.texts = append(f.texts, texts...)
 	out := make([][]float32, len(texts))
 	for i, t := range texts {
 		if i == 0 {
@@ -142,6 +144,159 @@ func TestCodegraphSemanticSkipsDotDirectories(t *testing.T) {
 	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
 	if err != nil || r.IsError || !strings.Contains(r.Text, "visible.go") || strings.Contains(r.Text, "cached.go") {
 		t.Fatalf("semantic search should exclude dot-directories: %q, %v", r.Text, err)
+	}
+}
+
+func TestCodegraphSemanticReadGates(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	source(t, dir, "visible.go", "package app\n// needle visible\n")
+	source(t, dir, "secret.go", "package app\n// needle protectedsecret\n")
+	source(t, outside, "outside.go", "package app\n// needle outsidesecret\n")
+	for name, target := range map[string]string{
+		"protected-link.go": filepath.Join(dir, "secret.go"),
+		"outside-link.go":   filepath.Join(outside, "outside.go"),
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := core.PrepareEnv{WorkingDir: dir, RestrictRead: true, ProtectedPaths: []string{filepath.Join(dir, "secret.go")}}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "needle visible") || strings.Contains(texts, "protectedsecret") || strings.Contains(texts, "outsidesecret") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+	if !strings.Contains(r.Text, "2 protected files skipped") || strings.Contains(r.Text, "secret.go") || strings.Contains(r.Text, "outside-link.go") {
+		t.Errorf("unexpected result: %q", r.Text)
+	}
+	env.ReadRoots = []string{outside}
+	embedder.texts = nil
+	r, err = tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || r.IsError || !strings.Contains(strings.Join(embedder.texts, "\n"), "outsidesecret") {
+		t.Errorf("allowed read root not searched: %q, texts %q, error %v", r.Text, embedder.texts, err)
+	}
+	// The row names the file the gates judged, not the link to it.
+	if strings.Contains(r.Text, "outside-link.go") || !strings.Contains(r.Text, "outside.go") {
+		t.Errorf("the row does not report the resolved target: %q", r.Text)
+	}
+}
+
+// TestCodegraphSemanticReadsAFileOnce covers a file the walk reaches
+// directly and through a link: its text is embedded once.
+func TestCodegraphSemanticReadsAFileOnce(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "real.go", "package app\n// needle onlyonce\n")
+	if err := os.Symlink(filepath.Join(dir, "real.go"), filepath.Join(dir, "alias.go")); err != nil {
+		t.Fatal(err)
+	}
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	if got := strings.Count(strings.Join(embedder.texts, "\n"), "onlyonce"); got != 1 {
+		t.Errorf("the file's text was embedded %d times, want once", got)
+	}
+}
+
+// TestCodegraphSemanticReadsTheLanguagesTheOtherVerbsRead covers the
+// source extensions: a file defs would scan is one semantic reads.
+func TestCodegraphSemanticReadsTheLanguagesTheOtherVerbsRead(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "widget.cpp", "// needle cppsource\nint size() { return 3; }\n")
+	source(t, dir, "view.jsx", "// needle jsxsource\nfunction View() { return null; }\n")
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "cppsource") || !strings.Contains(texts, "jsxsource") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+}
+
+// TestCodegraphSemanticEmbedsOnlyTheFileNamed covers a path that names
+// one file: no sibling's text reaches the embedder.
+func TestCodegraphSemanticEmbedsOnlyTheFileNamed(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "named.go", "package app\n// needle named\n")
+	source(t, dir, "sibling.go", "package app\n// needle sibling\n")
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle","path":"named.go"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "needle named") || strings.Contains(texts, "needle sibling") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+}
+
+// TestCodegraphSemanticJudgesALinkByItsTarget covers a link whose name
+// has a source extension and whose target does not: the target's text
+// stays out of the embedder.
+func TestCodegraphSemanticJudgesALinkByItsTarget(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "visible.go", "package app\n// needle visible\n")
+	source(t, dir, "data.bin", "needle binarydata\n")
+	if err := os.Symlink(filepath.Join(dir, "data.bin"), filepath.Join(dir, "alias.go")); err != nil {
+		t.Fatal(err)
+	}
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "needle visible") || strings.Contains(texts, "binarydata") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+}
+
+func TestCodegraphSemanticProtectedCountWithoutCandidates(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "secret.go", "package app\n// needle secret\n")
+	env := core.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{filepath.Join(dir, "secret.go")}}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || r.IsError || !strings.Contains(r.Text, "0 candidates") || !strings.Contains(r.Text, "1 protected file skipped") || len(embedder.texts) != 0 {
+		t.Fatalf("unexpected result %q, embedder texts %q, error %v", r.Text, embedder.texts, err)
 	}
 }
 
