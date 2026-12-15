@@ -24,18 +24,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install bubblewrap
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          # The sandbox needs unprivileged user namespaces. Ubuntu 24.04
-          # restricts them for unprivileged binaries, and the knob is
-          # absent on the kernels that do not.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
-      - name: Vet
-        run: go vet ./...
-
       - name: Format
         run: |
           unformatted="$(gofmt -l .)"
@@ -48,19 +36,15 @@ jobs:
       - name: Prompt lint
         run: ./scripts/lint-prompts.sh
 
+      - name: Vet
+        run: go vet ./...
+
   go-test:
-    name: Go test (race, shard ${{ matrix.shard }} of ${{ strategy.job-total }})
+    name: Go test (race)
     if: github.event.pull_request.draft != true
-    strategy:
-      # One runner per shard of the package list (scripts/go-shard.sh deals
-      # go list round-robin, so the shards are disjoint and together run every
-      # package). fail-fast stays off so one shard's failure does not hide the
-      # others' results.
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
     env:
-      GO_TEST_SHARDS: 4
+      # The race detector otherwise sleeps for a second before each binary exits.
+      GORACE: atexit_sleep_ms=0
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -70,6 +54,16 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+          # Keep race builds separate from the vet job's immutable cache.
+          cache-dependency-path: |
+            go.mod
+            go.sum
+
+      # pootest changes $HOME. Keep nested Go builds on the runner's caches.
+      - name: Share Go caches with test binaries
+        run: |
+          echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+          echo "GOMODCACHE=$(go env GOMODCACHE)" >> "$GITHUB_ENV"
 
       - name: Install bubblewrap
         run: |
@@ -81,41 +75,18 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: Test
-        run: go test -race $(./scripts/go-shard.sh ${{ matrix.shard }} $GO_TEST_SHARDS)
+        id: tests
+        run: go test -race -count=1 ./...
 
-  go-conformance:
-    name: Go conformance (${{ matrix.shard }})
-    if: github.event.pull_request.draft != true
-    strategy:
-      # The conformance suite is ~2 minutes; each entry is one slow protocol
-      # test (the three that dominate) or the quick MCP pair, so the split is
-      # by duration, not test count.
-      # fail-fast stays off so one group's failure does not hide the other.
-      fail-fast: false
-      matrix:
-        include:
-          - { shard: protocol, run: '^TestTheBinarySpeaksTheProtocol$' }
-          - { shard: extension, run: '^TestTheBinaryWithTheExtensionSpeaksTheProtocol$' }
-          - { shard: search-profile, run: '^TestTheBinarySpeaksTheProtocolWithTheSearchProfile$' }
-          - { shard: mcp, run: '^TestTheBinary(LinksTheMCPCallTheServersNeed|FindsAndCallsAnMCPTool)$' }
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install bubblewrap
+      # Only this test reads the executor override. The other profiles and
+      # sandbox packages already run in ./... above.
+      - name: Conformance in the sandbox
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        env:
+          POO_CONFORMANCE_EXECUTOR: bwrap
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
-      - name: Conformance
-        run: go test -race -v -run '${{ matrix.run }}' ./cmd/poo/
+          bwrap --unshare-all --ro-bind / / -- /bin/true
+          go test -race -count=1 -v -run '^TestTheBinarySpeaksTheProtocol$' ./cmd/poo/
 
   go-staticcheck:
     name: Go staticcheck
@@ -157,39 +128,3 @@ jobs:
           distribution: goreleaser
           version: '~> v2'
           args: build --snapshot --clean
-
-  executors:
-    name: Executors (bubblewrap)
-    if: github.event.pull_request.draft != true
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Install bubblewrap
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
-          # The sandbox needs unprivileged user namespaces. Ubuntu 24.04
-          # restricts them for unprivileged binaries, and the knob is
-          # absent on the kernels that do not.
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-
-      - name: Check the sandbox
-        run: |
-          if ! bwrap --unshare-all --ro-bind / / -- /bin/true; then
-            echo "::warning::bubblewrap cannot create a sandbox here; the required config, cli-registry and feed sandbox tests will fail"
-          fi
-
-      - name: Executors
-        run: go test -race -v ./config/ ./tool/cliregistry/ ./safety/exec/bwrap/ ./internal/bashverify/ ./tool/bash/ ./ext/feed/
-
-      - name: Conformance in the sandbox
-        env:
-          POO_CONFORMANCE_EXECUTOR: bwrap
-        run: go test -race -v -run TestTheBinarySpeaksTheProtocol ./cmd/poo/
