@@ -258,34 +258,89 @@ func TestStreamedThinkingDoesNotDependOnAssistantFallback(t *testing.T) {
 	}
 }
 
+func TestStreamOrderingsEmitAnswerAndUsageOnce(t *testing.T) {
+	cases := []struct {
+		name string
+		env  []string
+	}{
+		{name: "assistant after stop, usage on stream", env: nil},
+		{name: "assistant after stop, usage only on assistant", env: []string{"FAKE_CLAUDE_USAGE_ON_ASSISTANT_ONLY=1"}},
+		{name: "assistant before stop, usage on stream", env: []string{"FAKE_CLAUDE_ASSISTANT_BEFORE_STOP=1"}},
+		{name: "assistant before stop, usage only on assistant", env: []string{"FAKE_CLAUDE_ASSISTANT_BEFORE_STOP=1", "FAKE_CLAUDE_USAGE_ON_ASSISTANT_ONLY=1"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := append([]string{"FAKE_CLAUDE_REPLY=all done", "FAKE_CLAUDE_THINKING=thinking"}, tc.env...)
+			tr, _ := newTransport(t, env...)
+			r, _, err := tr.Stream(context.Background(), chatRequest("s1", "hello"))
+			if err != nil {
+				t.Fatalf("streaming: %v", err)
+			}
+			items, err := drain(t, r)
+			if err != nil {
+				t.Fatalf("draining: %v", err)
+			}
+			if got := textOf(items); got != "all done" {
+				t.Errorf("text = %q, want all done", got)
+			}
+			if got := thinkingOf(items); got != "thinking" {
+				t.Errorf("thinking = %q, want thinking", got)
+			}
+			if count := usageCountOf(items); count != 1 {
+				t.Errorf("usage items = %d, want 1", count)
+			}
+			usage := usageOf(items)
+			if usage == nil || usage.InputTokens != 192 || usage.OutputTokens != 25 {
+				t.Errorf("usage = %+v, want input 192 output 25", usage)
+			}
+		})
+	}
+}
+
 func TestLateAssistantUsageIsReportedOnAToolTurn(t *testing.T) {
-	tr, _ := newTransport(t,
-		`FAKE_CLAUDE_TOOL={"id":"call_1","name":"echo","arguments":{"text":"hi"}}`,
-		"FAKE_CLAUDE_USAGE_ON_ASSISTANT_ONLY=1")
-	tools := []core.ToolSpec{{
-		Name:        "echo",
-		Description: "Echo text",
-		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
-	}}
-	req := chatRequest("s1", "call echo")
-	req.Tools = tools
-	r, _, err := tr.Stream(context.Background(), req)
-	if err != nil {
-		t.Fatalf("streaming: %v", err)
-	}
-	items, err := drain(t, r)
-	if err != nil {
-		t.Fatalf("draining: %v", err)
-	}
-	usage := usageOf(items)
-	if usage == nil {
-		t.Fatal("no usage item on the tool turn")
-	}
-	if count := usageCountOf(items); count != 1 {
-		t.Errorf("usage items = %d, want 1", count)
-	}
-	if usage.InputTokens != 192 || usage.OutputTokens != 10 {
-		t.Errorf("usage = %+v, want input 192 output 10", usage)
+	for _, ordering := range []struct {
+		name string
+		env  []string
+	}{
+		{name: "assistant after stop"},
+		{name: "assistant before stop", env: []string{"FAKE_CLAUDE_ASSISTANT_BEFORE_STOP=1"}},
+	} {
+		t.Run(ordering.name, func(t *testing.T) {
+			env := append([]string{
+				`FAKE_CLAUDE_TOOL={"id":"call_1","name":"echo","arguments":{"text":"hi"}}`,
+				"FAKE_CLAUDE_USAGE_ON_ASSISTANT_ONLY=1",
+			}, ordering.env...)
+			tr, _ := newTransport(t, env...)
+			tools := []core.ToolSpec{{
+				Name:        "echo",
+				Description: "Echo text",
+				Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
+			}}
+			req := chatRequest("s1", "call echo")
+			req.Tools = tools
+			r, _, err := tr.Stream(context.Background(), req)
+			if err != nil {
+				t.Fatalf("streaming: %v", err)
+			}
+			items, err := drain(t, r)
+			if err != nil {
+				t.Fatalf("draining: %v", err)
+			}
+			calls := callsOf(items)
+			if len(calls) != 1 || calls[0].ID != "call_1" {
+				t.Errorf("calls = %+v, want one call_1", calls)
+			}
+			if finishOf(items) != core.FinishToolCalls {
+				t.Errorf("finish = %q, want tool_calls", finishOf(items))
+			}
+			if count := usageCountOf(items); count != 1 {
+				t.Errorf("usage items = %d, want 1", count)
+			}
+			usage := usageOf(items)
+			if usage == nil || usage.InputTokens != 192 || usage.OutputTokens != 10 {
+				t.Errorf("usage = %+v, want input 192 output 10", usage)
+			}
+		})
 	}
 }
 

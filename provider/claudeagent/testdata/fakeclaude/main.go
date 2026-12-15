@@ -220,13 +220,23 @@ func main() {
 		if !assistantOnlyUsage {
 			deltaEvent["usage"] = usage
 		}
-		emit(map[string]any{"type": "stream_event", "event": deltaEvent})
-		emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
-		if os.Getenv("FAKE_CLAUDE_NO_ASSISTANT_FALLBACK") != "1" {
+		assistantBeforeStop := os.Getenv("FAKE_CLAUDE_ASSISTANT_BEFORE_STOP") == "1"
+		emitAssistant := func() {
+			if os.Getenv("FAKE_CLAUDE_NO_ASSISTANT_FALLBACK") == "1" {
+				return
+			}
 			emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{
 				"id": msgID, "model": model, "role": "assistant",
 				"content": blocks, "usage": usage,
 			}})
+		}
+		if assistantBeforeStop {
+			emitAssistant()
+		}
+		emit(map[string]any{"type": "stream_event", "event": deltaEvent})
+		emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
+		if !assistantBeforeStop {
+			emitAssistant()
 		}
 	}
 	emitResult := func(text string, isError bool) {
