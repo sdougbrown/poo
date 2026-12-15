@@ -10,8 +10,8 @@ import (
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
-// Fleet shares one live-state reader per visible opening across all observers.
-// Pass the same fleet to each connection serving a shared hub.
+// Fleet reads live state once per visible opening for all observers.
+// When sharing a Hub, set Options.Observe to the same fleet on every server.
 type Fleet struct {
 	mu      sync.Mutex
 	rows    map[*session]protocol.Activity
@@ -27,6 +27,7 @@ func (f *Fleet) notifyLocked() {
 	f.changed = make(chan struct{})
 }
 
+// track follows an opening until markClosed removes its row.
 func (f *Fleet) track(entry *session) {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
