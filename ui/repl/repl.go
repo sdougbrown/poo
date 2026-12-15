@@ -34,6 +34,7 @@ import (
 	"github.com/sdougbrown/poo/core"
 	"github.com/sdougbrown/poo/internal/commands"
 	"github.com/sdougbrown/poo/internal/sanitize"
+	"github.com/sdougbrown/poo/internal/sessionhint"
 	"github.com/sdougbrown/poo/internal/toolview"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
@@ -64,6 +65,14 @@ type Options struct {
 	// HistoryFile holds the input history between sessions. An empty
 	// name keeps no history.
 	HistoryFile string
+	// SettingsPath is the settings file the line resolved, absolute, and
+	// empty when the line named none. The exit hint carries it so the
+	// printed command reopens the same settings.
+	SettingsPath string
+	// SessionDir is the session directory the line resolved, absolute,
+	// and empty when the line named none. The exit hint carries it so
+	// the printed command reopens the same store.
+	SessionDir string
 	// In and Out default to the process's own. Everything the person
 	// reads goes to Out; failures render there too, like the rest of
 	// the transcript.
@@ -105,7 +114,21 @@ func Run(opts Options) int {
 		r:    r,
 		ctx:  context.Background(),
 	}
-	return m.run()
+	code := m.run()
+	identity := sessionhint.Identity{
+		ID:         m.sessionID,
+		Mode:       m.sessionMode,
+		OpenName:   m.sessionName,
+		OpenDir:    opts.WorkingDir,
+		StoreFlags: sessionhint.StoreFlags(opts.SettingsPath, opts.SessionDir),
+	}
+	if line := sessionhint.Exit("poo repl", withLive(m.live, identity)); line != "" {
+		if m.r != nil && m.r.layout == nil && len(m.r.transcript.Bytes()) > 0 && m.r.transcript.Bytes()[len(m.r.transcript.Bytes())-1] != '\n' {
+			fmt.Fprintln(out)
+		}
+		fmt.Fprintln(out, line)
+	}
+	return code
 }
 
 // machine is one repl session: the connection, the session on it, the
@@ -122,6 +145,8 @@ type machine struct {
 
 	conn        *client.Conn
 	sessionID   string
+	sessionName string
+	sessionMode string
 	wait        func() error
 	serverStdin io.WriteCloser
 	// catalog holds the models models/list reported, by name: the
@@ -544,6 +569,8 @@ func (m *machine) start() error {
 		return err
 	}
 	m.sessionID = session.SessionID
+	m.sessionName = session.Name
+	m.sessionMode = session.Mode
 	// The shared footer renders the live state: the model row, the
 	// reasoning and the context's fill are the snapshot's to answer,
 	// where the repl's own status fields stood. A server that does not

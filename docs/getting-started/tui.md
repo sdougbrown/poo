@@ -147,6 +147,8 @@ The built-in footer shows the running job count. An exclamation mark signals a f
 
 `-c` opens the most recent session in the working directory, and `--resume <id>` opens the one an id names. Both work as they do for the REPL. The interface loads the session and pages its history below the sequence the load stopped at. The next prompt goes to the same session.
 
+On exit, the interface prints the session's name and the `poo tui --resume` command.
+
 ## Terminal
 
 The interface uses the terminal's alternate screen and restores it on exit. The 256-color palette is the floor: the base theme names a color index for every token, and the client paints the index.

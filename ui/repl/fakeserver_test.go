@@ -95,6 +95,11 @@ type fakeServer struct {
 	// askWhen holds the ask back until the test closes it, so the
 	// test can type ahead of the ask.
 	askWhen chan struct{}
+	// sessionName is the name create and load report for the session.
+	sessionName string
+	// sessionMode is the persistence mode create and load report; empty
+	// uses logged.
+	sessionMode string
 	// warnings are the session warnings create reports.
 	warnings []string
 	// chat is the model the session talks to.
@@ -221,6 +226,12 @@ func (s *fakeServer) line(line []byte) {
 			"models":     map[string]any{"chat": chat, "decider": s.decider},
 			"opening":    s.openingNum(),
 		}
+		if s.sessionName != "" {
+			response["name"] = s.sessionName
+		}
+		if s.sessionMode != "" {
+			response["mode"] = s.sessionMode
+		}
 		if len(s.warnings) > 0 {
 			response["warnings"] = s.warnings
 		}
@@ -247,6 +258,12 @@ func (s *fakeServer) line(line []byte) {
 			"tools":      []any{},
 			"models":     s.rolesAnswer(),
 			"opening":    s.openingNum(),
+		}
+		if s.sessionName != "" {
+			response["name"] = s.sessionName
+		}
+		if s.sessionMode != "" {
+			response["mode"] = s.sessionMode
 		}
 		if len(s.warnings) > 0 {
 			response["warnings"] = s.warnings

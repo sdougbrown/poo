@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/sdougbrown/poo/internal/sessionhint"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -140,12 +141,13 @@ func TestAResumedSessionWithNoHistoryShowsNothing(t *testing.T) {
 		t.Errorf("the transcript says older history is not shown, with no history:\n%s", drawn)
 	}
 	// The transcript holds no history items: what is drawn is the
-	// greeting and the prompt, nothing else. A history item's line
-	// would be the rest.
+	// greeting, the prompt and the exit hint, nothing else. A history
+	// item's line would be the rest.
 	for _, line := range strings.Split(drawn, "\n") {
 		if line == "" ||
 			strings.Contains(line, "poo repl — /help for the commands") ||
-			strings.Contains(line, "💩❯ ") {
+			strings.Contains(line, "💩❯ ") ||
+			strings.HasPrefix(line, "session s9: resume with poo repl --resume s9") {
 			continue
 		}
 		t.Errorf("the transcript holds a line the empty history does not draw: %q:\n%s", line, drawn)
@@ -454,4 +456,84 @@ func echoLine(transcript, text string) (string, bool) {
 		found = found[i+len(promptMark):]
 	}
 	return found, true
+}
+
+// TestTheExitHintNamesTheSessionAndResumeCommand covers the line printed
+// on exit: the session's name and the command that opens it again.
+func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
+	server := &fakeServer{t: t, sessionName: "fix tests"}
+	stdin, stdout := pipeUp(t, server)
+	dir := t.TempDir()
+	var out bytes.Buffer
+	code := Run(Options{
+		WorkingDir: dir,
+		ResumeID:   "s9",
+		In:         strings.NewReader("/quit\n"),
+		Out:        &out,
+		StartServer: func(args []string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("the repl exited %d, want 0", code)
+	}
+	drawn := ansi.Strip(out.String())
+	want := sessionhint.Resume("poo repl", "s9", "fix tests", dir, nil) // the fake server carries no store flags
+	if !strings.Contains(drawn, want) {
+		t.Errorf("the exit output does not hold %q:\n%s", want, drawn)
+	}
+	hintLine := strings.TrimSpace(drawn[strings.LastIndex(drawn, "session s9"):])
+	if strings.Contains(hintLine, "💩❯") || strings.Contains(hintLine, "> session s9") {
+		t.Errorf("the hint shares a line with the prompt: %q", hintLine)
+	}
+}
+
+// TestNoExitHintForAnEphemeralSession covers the mode with no record to
+// resume: the exit line would name a session no --resume can open.
+func TestNoExitHintForAnEphemeralSession(t *testing.T) {
+	server := &fakeServer{t: t, sessionMode: "ephemeral"}
+	stdin, stdout := pipeUp(t, server)
+	var out bytes.Buffer
+	code := Run(Options{
+		WorkingDir: t.TempDir(),
+		In:         strings.NewReader("/quit\n"),
+		Out:        &out,
+		StartServer: func(args []string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("the repl exited %d, want 0", code)
+	}
+	if drawn := ansi.Strip(out.String()); strings.Contains(drawn, "resume with poo repl") {
+		t.Errorf("the ephemeral session printed a resume hint:\n%s", drawn)
+	}
+}
+
+// TestTheExitHintCarriesTheStoreFlags covers a session opened with a
+// custom store and settings: the hint names both so the command finds it.
+func TestTheExitHintCarriesTheStoreFlags(t *testing.T) {
+	server := &fakeServer{t: t}
+	stdin, stdout := pipeUp(t, server)
+	dir := t.TempDir()
+	var out bytes.Buffer
+	code := Run(Options{
+		SettingsPath: "/custom/settings.yaml",
+		SessionDir:   "/custom/sessions",
+		WorkingDir:   dir,
+		ResumeID:     "s9",
+		In:           strings.NewReader("/quit\n"),
+		Out:          &out,
+		StartServer: func(args []string) (io.WriteCloser, io.ReadCloser, func() error, error) {
+			return stdin, stdout, func() error { return nil }, nil
+		},
+	})
+	if code != 0 {
+		t.Fatalf("the repl exited %d, want 0", code)
+	}
+	drawn := ansi.Strip(out.String())
+	want := "session s9: resume with poo repl --resume s9 --settings /custom/settings.yaml --session-dir /custom/sessions --working-dir "
+	if !strings.Contains(drawn, want) {
+		t.Errorf("the exit output does not hold %q:\n%s", want, drawn)
+	}
 }

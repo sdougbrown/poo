@@ -91,6 +91,32 @@ func (term *terminal) drain() {
 	}
 }
 
+// waitSettled waits until the interface has written nothing new for a
+// moment, so a read of what was drawn sees the whole output: a negative
+// check over a still-draining stream would pass on a snapshot that has
+// not yet received the bytes it exists to refuse.
+func (term *terminal) waitSettled(t *testing.T) {
+	t.Helper()
+	term.mu.Lock()
+	last := term.drawn.Len()
+	term.mu.Unlock()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case <-deadline:
+			t.Fatal("the interface's output never settled")
+		case <-time.After(100 * time.Millisecond):
+		}
+		term.mu.Lock()
+		now := term.drawn.Len()
+		term.mu.Unlock()
+		if now == last {
+			return
+		}
+		last = now
+	}
+}
+
 // drawn returns everything the interface has written.
 func (term *terminal) drawnText() string {
 	term.mu.Lock()
@@ -198,19 +224,29 @@ func TestTheJobsKeyAndTheLineBreakOnATerminal(t *testing.T) {
 // arrives on.
 func runOnTerminal(t *testing.T, server *fakeServer) (*terminal, chan int) {
 	t.Helper()
+	return runOnTerminalWith(t, server, nil)
+}
+
+// runOnTerminalWith is runOnTerminal with a hook to adjust the options.
+func runOnTerminalWith(t *testing.T, server *fakeServer, adjust func(*Options)) (*terminal, chan int) {
+	t.Helper()
 	stdin, stdout := server.pipeUp()
 	term := openTerminal(t)
 
 	codes := make(chan int, 1)
 	go func() {
-		codes <- Run(Options{
+		opts := Options{
 			WorkingDir: t.TempDir(),
 			In:         term.slave,
 			Out:        term.slave,
 			StartServer: func([]string) (io.WriteCloser, io.ReadCloser, func() error, error) {
 				return stdin, stdout, func() error { return nil }, nil
 			},
-		})
+		}
+		if adjust != nil {
+			adjust(&opts)
+		}
+		codes <- Run(opts)
 	}()
 
 	server.waitFor("the session", func() bool {
@@ -227,4 +263,41 @@ func runOnTerminal(t *testing.T, server *fakeServer) (*terminal, chan int) {
 	// to echo and the mode change's to discard.
 	term.waitDrawn(t, promptMark)
 	return term, codes
+}
+
+// TestTheExitHintNamesTheSessionAndResumeCommand covers the line printed
+// on exit: the session's name and the command that opens it again.
+func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
+	state := baseState("s1")
+	state.Session.Name = "fix tests"
+	state.Session.WorkingDir = "/notes/repo"
+	server := &fakeServer{t: t, sessionID: "s1", state: state}
+	term, codes := runOnTerminal(t, server)
+	shutdown(t, term, codes)
+	term.waitDrawn(t, "session s1 (fix tests): resume with poo tui --resume s1 --working-dir /notes/repo")
+}
+
+// TestTheExitHintCarriesTheStoreFlags covers a session opened with a
+// custom store: the resume command carries the flags that reach it.
+func TestTheExitHintCarriesTheStoreFlags(t *testing.T) {
+	server := &fakeServer{t: t, sessionID: "s1"}
+	term, codes := runOnTerminalWith(t, server, func(opts *Options) {
+		opts.SettingsPath = "/custom/settings.yaml"
+		opts.SessionDir = "/custom/sessions"
+	})
+	shutdown(t, term, codes)
+	term.waitDrawn(t, "session s1: resume with poo tui --resume s1 --settings /custom/settings.yaml --session-dir /custom/sessions")
+}
+
+// TestNoExitHintForAnEphemeralSession covers the mode with no record to
+// resume: the exit line would name a session no --resume can open.
+func TestNoExitHintForAnEphemeralSession(t *testing.T) {
+	server := &fakeServer{t: t, sessionID: "s1", sessionMode: "ephemeral"}
+	term, codes := runOnTerminal(t, server)
+	shutdown(t, term, codes)
+	term.waitDrawn(t, "\x1b]2;\x07")
+	term.waitSettled(t)
+	if drawn := term.drawnText(); strings.Contains(drawn, "resume with poo tui") {
+		t.Errorf("the ephemeral session printed a resume hint:\n%s", drawn)
+	}
 }

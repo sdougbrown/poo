@@ -74,11 +74,13 @@ func handleTUI(inv clicontract.Invocation, _ io.Writer, stderr io.Writer) exit {
 		return code
 	}
 	return exit{runTUI(tui.Options{
-		ServerArgs: session.serverArgs,
-		WorkingDir: session.workingDir,
-		ResumeID:   session.resumeID,
-		Mouse:      mouseCapture(inv),
-		CopyScreen: session.copyScreen,
+		ServerArgs:   session.serverArgs,
+		WorkingDir:   session.workingDir,
+		SettingsPath: session.settingsPath,
+		SessionDir:   session.sessionDir,
+		ResumeID:     session.resumeID,
+		Mouse:        mouseCapture(inv),
+		CopyScreen:   session.copyScreen,
 	})}
 }
 

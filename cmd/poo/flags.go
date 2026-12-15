@@ -129,6 +129,13 @@ func (f *sharedFlags) settings(workingDir string) (*config.Settings, error) {
 	return settings, err
 }
 
+// settingsResolved is settings with the resolved file's path: the doors
+// hand both to the interface, so the exit hint can carry the settings
+// the session actually read.
+func (f *sharedFlags) settingsResolved(workingDir string) (string, *config.Settings, error) {
+	return resolveSettings(f.settingsFile, workingDir)
+}
+
 // resolveSettings finds and loads the settings a command runs under:
 // the explicit file a flag or the environment names, then discovery
 // walking up from the working directory, then the defaults. The path

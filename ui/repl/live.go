@@ -11,6 +11,7 @@ import (
 	"github.com/sdougbrown/poo/client"
 	"github.com/sdougbrown/poo/internal/footer"
 	"github.com/sdougbrown/poo/internal/gitstatus"
+	"github.com/sdougbrown/poo/internal/sessionhint"
 	"github.com/sdougbrown/poo/wire/protocol"
 )
 
@@ -85,6 +86,31 @@ func newLive(ctx context.Context, conn *client.Conn, session string, dir string,
 	defer cancel()
 	l.applyGit(gitCtx, l.readRequestLocked())
 	return l, nil
+}
+
+// session returns the session identity the live state carries: its
+// name, its working directory and its id. The zero id says the state has
+// not carried a session yet.
+func (l *live) session() (name, dir, id string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.state.Session.Name, l.state.Session.WorkingDir, l.state.Session.ID
+}
+
+// withLive folds the live state's session identity into the exit hint's
+// identity: a state that carries no id yet leaves the opened session's
+// facts standing, and a fitted form that carries the id without the name
+// or directory keeps those from the opened session too.
+func withLive(l *live, id sessionhint.Identity) sessionhint.Identity {
+	if l == nil {
+		return id
+	}
+	name, dir, liveID := l.session()
+	if liveID == "" {
+		return id
+	}
+	id.LiveID, id.LiveName, id.LiveDir = liveID, name, dir
+	return id
 }
 
 // isMethodNotFound says a refusal is the wire's unknown-method answer.
