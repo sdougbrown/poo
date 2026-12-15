@@ -72,8 +72,10 @@ type HistoryItem struct {
 	// and "model", "tool" or "system" on a model's, a tool's or the
 	// system prompt's item. It is empty on a record that had none.
 	Origin Origin `json:"origin,omitempty"`
-	// Text is the item's text.
+	// Text is the item's visible text, excluding thinking.
 	Text string `json:"text,omitempty"`
+	// Thinking is the model's reasoning for a message.
+	Thinking string `json:"thinking,omitempty"`
 	// Handle is the tool call's handle, for a tool item.
 	Handle string `json:"handle,omitempty"`
 	// Tool is the tool the item is about.
@@ -204,7 +206,7 @@ func historyItems(records []Record) []HistoryItem {
 			item.RunID = r.RunID
 			item.Turn = r.Turn
 			item.Role = r.Role
-			item.Text = messageText(r.Content)
+			item.Text, item.Thinking = messageText(r.Content)
 			item.Attachments = r.Attachments
 		case *ToolCallRecord:
 			item.Type = HistoryToolCall
@@ -266,19 +268,19 @@ func historyItems(records []Record) []HistoryItem {
 	return items
 }
 
-// messageText returns the visible text a message's blocks hold.
-//
-// A tool call has its own entry, with the handle and the arguments, so
-// the message says only what the model read as text.
-func messageText(content []ContentBlock) string {
-	var b strings.Builder
+// messageText keeps visible text and thinking separate, in block order.
+// Tool calls have their own entries.
+func messageText(content []ContentBlock) (text, thinking string) {
+	var reply, thoughts strings.Builder
 	for _, c := range content {
 		switch c.Kind {
-		case ContentText, ContentThinking:
-			b.WriteString(c.Text)
+		case ContentText:
+			reply.WriteString(c.Text)
+		case ContentThinking:
+			thoughts.WriteString(c.Text)
 		}
 	}
-	return b.String()
+	return reply.String(), thoughts.String()
 }
 
 // History is the retained read side of the history projection.

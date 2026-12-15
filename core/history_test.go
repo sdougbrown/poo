@@ -15,6 +15,28 @@ import (
 // The history projection: a display summary computed from a session's
 // records.
 
+func TestHistorySeparatesThinkingFromReply(t *testing.T) {
+	records := []core.Record{
+		&core.MessageRecord{RecordMeta: core.RecordMeta{Seq: 1}, Role: core.RoleAssistant, Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "first "},
+			{Kind: core.ContentThinking, Text: "thought"},
+			{Kind: core.ContentText, Text: "the "},
+			{Kind: core.ContentText, Text: "answer"},
+		}},
+		&core.MessageRecord{RecordMeta: core.RecordMeta{Seq: 2}, Role: core.RoleAssistant, Content: []core.ContentBlock{
+			{Kind: core.ContentThinking, Text: "still working"},
+		}},
+	}
+	page := core.ProjectHistory(records, 0, 1)
+	if !page.HasMore || len(page.Items) != 1 || page.Items[0].Text != "" || page.Items[0].Thinking != "still working" {
+		t.Fatalf("thinking-only page: %+v", page)
+	}
+	older := core.ProjectHistory(records, page.Items[0].Seq, 1)
+	if older.HasMore || len(older.Items) != 1 || older.Items[0].Text != "the answer" || older.Items[0].Thinking != "first thought" {
+		t.Fatalf("reply page: %+v", older)
+	}
+}
+
 // denyingPolicy refuses the calls it is asked about.
 type denyingPolicy struct {
 	// denied names the tool the policy refuses.

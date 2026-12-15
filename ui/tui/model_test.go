@@ -930,7 +930,7 @@ func TestTheLiveStateWakePullsANewSnapshot(t *testing.T) {
 func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	server := &fakeServer{t: t, historyBeforeSeq: 12, history: []protocol.HistoryItem{
 		{Seq: 1, Type: "message", Role: "user", Origin: "user", Text: "earlier question"},
-		{Seq: 2, Type: "message", Role: "assistant", Text: "earlier answer"},
+		{Seq: 2, Type: "message", Role: "assistant", Thinking: "earlier reasoning", Text: "earlier answer"},
 		{Seq: 3, Type: "tool_call", RunID: "r1", Handle: "h1", Tool: "bash", Summary: "list the files"},
 		{Seq: 4, Type: "tool_result", RunID: "r1", Handle: "h1", Tool: "bash", Outcome: "ok", Text: "file one\nfile two"},
 		{Seq: 5, Type: "compaction", Text: "the session was summarized"},
@@ -947,6 +947,9 @@ func TestResumeReplaysThePriorMessageAndContinuesTheSameSession(t *testing.T) {
 	frame := screenText(m)
 	if !strings.Contains(frame, "earlier question") || !strings.Contains(frame, "earlier answer") {
 		t.Fatalf("the replayed transcript is missing the prior conversation:\n%s", frame)
+	}
+	if strings.Contains(frame, "earlier reasoning") {
+		t.Errorf("the replayed transcript exposed thinking:\n%s", frame)
 	}
 	if !strings.Contains(frame, "list the files · ⚑ ok") || strings.Contains(frame, "file one") {
 		t.Errorf("the replayed transcript did not collapse the tool result:\n%s", frame)

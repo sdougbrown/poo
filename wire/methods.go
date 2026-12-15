@@ -662,21 +662,26 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 		params.Limit = core.MaxHistoryLimit
 	}
 	records := entry.records()
-	// The ask id is how a client reconciles a re-ask with the ask it already
-	// saw, so it is part of the live-state contract rather than the history
-	// every client reads. Size each item as this client receives it so page
-	// boundaries for non-negotiated clients match pre-live-state sizing.
+	// Size and send the same fields so omitted reasoning and permission
+	// ask ids don't consume the client's page budget.
 	negotiated := s.liveStateEnabled()
-	sizer := func(item core.HistoryItem) int {
+	forClient := func(item core.HistoryItem) core.HistoryItem {
 		if !negotiated {
 			item.AskID = ""
 		}
-		encoded, _ := json.Marshal(item)
+		if !params.IncludeThinking {
+			item.Thinking = ""
+		}
+		return item
+	}
+	sizer := func(item core.HistoryItem) int {
+		encoded, _ := json.Marshal(forClient(item))
 		return len(encoded)
 	}
 	page := core.ProjectHistoryBudgetSized(records, params.BeforeSeq, params.Limit, pageBudget(s.bounds.HistoryPageBytes, s.bounds.QueueBytes), sizer)
 	items := make([]protocol.HistoryItem, 0, len(page.Items))
-	for _, item := range page.Items {
+	for _, projected := range page.Items {
+		item := forClient(projected)
 		entryItem := protocol.HistoryItem{
 			Seq:         item.Seq,
 			Type:        item.Type,
@@ -685,6 +690,7 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 			Role:        string(item.Role),
 			Origin:      string(item.Origin),
 			Text:        item.Text,
+			Thinking:    item.Thinking,
 			Handle:      item.Handle,
 			Tool:        item.Tool,
 			Summary:     item.Summary,
@@ -692,6 +698,7 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 			ElidedChars: item.ElidedChars,
 			Outcome:     string(item.Outcome),
 			Decision:    item.Decision,
+			AskID:       item.AskID,
 			Reason:      string(item.Reason),
 			At:          item.At,
 		}
@@ -702,9 +709,6 @@ func (s *server) sessionHistory(raw json.RawMessage) (any, *protocol.Error) {
 				Size:      attachment.Size,
 				Hash:      attachment.Hash,
 			})
-		}
-		if negotiated {
-			entryItem.AskID = item.AskID
 		}
 		items = append(items, entryItem)
 	}
