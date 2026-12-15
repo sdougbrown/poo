@@ -69,20 +69,28 @@ func (t *Tool) WithLocator(l Locator) *Tool {
 	return t
 }
 
-func (*Tool) Spec() core.ToolSpec {
+func (t *Tool) Spec() core.ToolSpec {
+	verbs := `"defs", "refs", "callers"`
+	verbDescription := "defs lists declarations, refs lists uses, callers lists uses inside a function or method."
+	symbolDescription := "The identifier to look up. Omit it only with defs and an explicit path: defs then lists the declarations of the file or directory the path names."
+	if t.embedder != nil {
+		verbs += `, "semantic"`
+		verbDescription += " semantic reranks keyword-prefiltered chunks by embedding similarity and returns their scores; recall is limited to the keyword prefilter."
+		symbolDescription += " For semantic, provide a natural-language query instead."
+	}
 	return core.ToolSpec{
 		Name: Name, Class: core.ClassReadOnly, PrimaryArg: "symbol",
-		Description: "Find where a symbol is declared, referenced, or called across source files, or list one file's declarations. defs covers Go, Python, TypeScript/TSX, JavaScript, and Rust: with a symbol it finds where that symbol is declared, and with a path naming a file it lists what that file declares. refs and callers cover Go, whose rows the parser resolves; they are candidates, and the header says when any are. When settings configure a language server for a file's extension, its resolved rows stand in for the candidates and the header says lsp-resolved.",
-		Schema: json.RawMessage(`{
+		Description: "Find declarations, references, or callers across Go, Python, TypeScript/TSX, JavaScript/JSX, Rust, C, and C++ files. Go refs and callers are parser-resolved; other languages' rows are name-based candidates. Configured language servers can replace candidates with resolved rows, marked lsp-resolved in the header.",
+		Schema: json.RawMessage(fmt.Sprintf(`{
   "type": "object",
   "required": ["verb"],
   "additionalProperties": false,
   "properties": {
-    "verb": {"type": "string", "enum": ["defs", "refs", "callers", "semantic"], "description": "defs lists declarations, refs lists uses, callers lists uses inside a function or method."},
-    "symbol": {"type": "string", "description": "The identifier to look up. Omit it only with defs and an explicit path: defs then lists the declarations of the file or directory the path names."},
+    "verb": {"type": "string", "enum": [%s], "description": %q},
+    "symbol": {"type": "string", "description": %q},
     "path": {"type": "string", "description": "Restrict the search to this file or directory. Omit for the whole working directory."}
   }
-}`),
+}`, verbs, verbDescription, symbolDescription)),
 	}
 }
 
