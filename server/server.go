@@ -815,12 +815,14 @@ func (f *Server) Fork(ctx context.Context, params protocol.ForkParams, env wire.
 	}
 	sess, info, err := f.Load(ctx, protocol.LoadParams{SessionID: forked.SessionID, SessionDir: dir}, env)
 	if err != nil {
-		// The client hears of no fork, so the session it does not know
-		// about is discarded: a later listing shows no fork that failed.
+		var cleanupErr error
 		if native {
-			_ = backend.Discard(context.WithoutCancel(ctx), forked.SessionID)
+			cleanupErr = backend.Discard(context.WithoutCancel(ctx), forked.SessionID)
 		} else {
-			_ = session.Discard(dir, forked.SessionID)
+			cleanupErr = session.Discard(dir, forked.SessionID)
+		}
+		if cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("discarding fork %s: %w", forked.SessionID, cleanupErr))
 		}
 		return nil, nil, err
 	}

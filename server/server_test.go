@@ -1340,8 +1340,8 @@ func TestAServedDurableSqliteSessionIsForked(t *testing.T) {
 			t.Fatal(err)
 		}
 		appendTurn()
-		if _, _, err := srv.Fork(ctx, protocol.ForkParams{SessionID: ghost.SessionID, SessionDir: dir}, wire.FactoryEnv{}); err == nil {
-			t.Fatal("served an unknown profile")
+		if _, _, err := srv.Fork(ctx, protocol.ForkParams{SessionID: ghost.SessionID, SessionDir: dir}, wire.FactoryEnv{}); !errors.Is(err, core.ErrUnknownProfile) {
+			t.Fatalf("fork: %v, want unknown profile at load", err)
 		}
 		if list, err := store.List(ctx); err != nil || len(list) != 3 {
 			t.Fatalf("sessions after failed fork: %+v, %v", list, err)
