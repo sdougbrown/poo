@@ -24,7 +24,7 @@ func (o *Observer) Next() ([]protocol.Activity, error) {
 		return nil, err
 	}
 	if msg.JSONRPC != "2.0" || msg.Method != protocol.MethodObserveUpdate {
-		return nil, fmt.Errorf("unexpected observer notification %q", msg.Method)
+		return nil, fmt.Errorf("unexpected observer notification: jsonrpc=%q method=%q", msg.JSONRPC, msg.Method)
 	}
 	var update protocol.ObserveUpdate
 	if err := json.Unmarshal(msg.Params, &update); err != nil {
