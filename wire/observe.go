@@ -106,17 +106,7 @@ func (f *Fleet) watch(entry *session, stop <-chan struct{}) {
 }
 
 func activityOf(entry *session) protocol.Activity {
-	row := entry.sess.LiveActivity()
-	return protocol.Activity{
-		SessionID:          row.SessionID,
-		Name:               row.Name,
-		WorkingDir:         row.WorkingDir,
-		Model:              row.Model,
-		Admission:          row.Admission,
-		RunID:              row.RunID,
-		Phase:              row.Phase,
-		PendingPermissions: row.PendingPermissions,
-	}
+	return protocol.Activity(entry.sess.LiveActivity())
 }
 
 // addObserver counts one attached observer and starts the watchers when the
