@@ -100,6 +100,25 @@ func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestRestoreCatalogRemovalKeepsPromptOverride(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "recorded prompt"},
+		&core.ModelsChangedRecord{From: "fast", To: "other"},
+	}
+	s, _, err := core.Restore(opts, records, func(o *core.Options) {
+		o.Models = nil
+		o.SystemPrompt = "explicit override"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if got := s.PromptState().Text; got != "explicit override" {
+		t.Fatalf("lost prompt override: %q", got)
+	}
+}
+
 func TestRestoreIgnoredSwitchPreservesExplicitPromptEdit(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opts.Models = nil

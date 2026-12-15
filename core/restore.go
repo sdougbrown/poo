@@ -231,9 +231,15 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		if modelChanged && (opts.Models == nil) != useRecorded {
 			useRecorded = opts.Models == nil
 			if useRecorded {
-				opts.SystemPrompt, opts.Prompt = recorded.Text, nil
+				if opts.SystemPrompt == base {
+					opts.SystemPrompt = recorded.Text
+				}
+				opts.Prompt = nil
 			} else {
-				opts.SystemPrompt, opts.Prompt = base, slices.Clone(sections)
+				if opts.SystemPrompt == recorded.Text {
+					opts.SystemPrompt = base
+				}
+				opts.Prompt = slices.Clone(sections)
 			}
 		}
 	}
