@@ -702,7 +702,7 @@ roles:
 // TestTheDoorFilterFallsBackToTheSettingsLayers covers the name the
 // default listing filters on when the profile resolution fails: the
 // interactive key when it is set, the settings' profile otherwise, and
-// the empty string when neither is.
+// the composition's default when neither is.
 func TestTheDoorFilterFallsBackToTheSettingsLayers(t *testing.T) {
 	cases := []struct {
 		name string
