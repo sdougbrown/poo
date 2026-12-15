@@ -204,18 +204,6 @@ type scanned struct {
 	lastActivity time.Time
 }
 
-// summaryRecord reports whether a record carries fields a summary keeps
-// beyond its timestamp: the records add() reads fields from. One list
-// answers for every store, so a summary-bearing record added here is
-// one the file-backed scan decodes whole too.
-func summaryRecord(record string) bool {
-	switch record {
-	case "session.created", "run.started", "run.settled", "session.named":
-		return true
-	}
-	return false
-}
-
 // add reads one record into the scan.
 func (s *scanned) add(line summaryLine) {
 	switch line.Record {
