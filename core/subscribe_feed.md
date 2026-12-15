@@ -1,4 +1,4 @@
-Waiting:
+Checking in on a job:
 - To check on a running job before it ends, subscribe the timer feed with once and until_job. For example, {"feed": "timer", "scope": {"schedule": "10m"}, "once": true, "until_job": "j3"} wakes you once in 10 minutes, unless j3 ends first.
 - If j3 ends first, the timer stops by itself and j3's own result is your wake. Do not cancel it.
 - Pick each wait from what the last check showed, such as progress counts or an estimated finish.
