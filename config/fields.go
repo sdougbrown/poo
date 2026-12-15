@@ -13,6 +13,7 @@ func fieldsOf(s *Settings) SettingsFields {
 	var f SettingsFields
 
 	f.Version = number(float64(s.Version))
+	f.ObserveEnabled = flag(s.Observe.Enabled)
 	f.Ui = text(s.UI)
 	f.UiCopy = text(s.UICopy)
 	f.ModelsFile = text(s.ModelsFile)

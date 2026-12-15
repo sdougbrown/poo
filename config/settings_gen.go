@@ -54,6 +54,7 @@ type SettingsFields struct {
 	McpDefaults                     *bool          "json:\"mcp.defaults,omitempty\""
 	McpPaths                        []string       "json:\"mcp.paths,omitempty\""
 	ModelsFile                      *string        "json:\"models_file,omitempty\""
+	ObserveEnabled                  *bool          "json:\"observe.enabled,omitempty\""
 	PermissionAskers                []string       "json:\"permission.askers,omitempty\""
 	PermissionChainTimeoutS         *float64       "json:\"permission.chain_timeout_s,omitempty\""
 	PermissionDecideAllow           *float64       "json:\"permission.decide.allow,omitempty\""
@@ -180,6 +181,7 @@ type SettingsAvailability struct {
 	McpDefaults                     FieldStatus
 	McpPaths                        FieldStatus
 	ModelsFile                      FieldStatus
+	ObserveEnabled                  FieldStatus
 	PermissionAskers                FieldStatus
 	PermissionChainTimeoutS         FieldStatus
 	PermissionDecideAllow           FieldStatus
@@ -383,6 +385,8 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 	McpPathsSatisfied := len(f.McpPaths) > 0
 	ModelsFileEnabled := true
 	ModelsFileSatisfied := func() bool { v := f.ModelsFile; return v != nil && *v != "" }()
+	ObserveEnabledEnabled := true
+	ObserveEnabledSatisfied := f.ObserveEnabled != nil
 	PermissionAskersEnabled := (c.HasDecider || !(contains(f.PermissionAskers, "decide")))
 	PermissionAskersSatisfied := len(f.PermissionAskers) > 0
 	PermissionChainTimeoutSEnabled := true
@@ -1639,6 +1643,28 @@ func Check(f SettingsFields, c SettingsConditions, prev SettingsFields) Settings
 			Required:  ModelsFileEnabled && false,
 			Enabled:   ModelsFileEnabled,
 			Satisfied: ModelsFileSatisfied,
+			Fair:      true,
+			Reason: func() *string {
+				var reasons []string
+				if len(reasons) == 0 {
+					return nil
+				}
+				return &reasons[0]
+			}(),
+			Reasons: func() []string {
+				var reasons []string
+				if reasons == nil {
+					reasons = []string{}
+				}
+				return reasons
+			}(),
+			Valid: nil,
+			Error: "",
+		},
+		ObserveEnabled: FieldStatus{
+			Required:  ObserveEnabledEnabled && false,
+			Enabled:   ObserveEnabledEnabled,
+			Satisfied: ObserveEnabledSatisfied,
 			Fair:      true,
 			Reason: func() *string {
 				var reasons []string
@@ -3493,6 +3519,8 @@ func depSatisfied(f SettingsFields, name string) bool {
 	case "ModelsFile":
 		v := f.ModelsFile
 		return v != nil && *v != ""
+	case "ObserveEnabled":
+		return f.ObserveEnabled != nil
 	case "PermissionAskers":
 		return len(f.PermissionAskers) > 0
 	case "PermissionChainTimeoutS":
@@ -4133,6 +4161,12 @@ func Challenge(fieldName string, f SettingsFields, c SettingsConditions, prev Se
 	case "ModelsFile", "models_file":
 		found = true
 		status = avail.ModelsFile
+		if status.Reason != nil {
+			explanations = append(explanations, "* "+*status.Reason)
+		}
+	case "ObserveEnabled", "observe.enabled":
+		found = true
+		status = avail.ObserveEnabled
 		if status.Reason != nil {
 			explanations = append(explanations, "* "+*status.Reason)
 		}

@@ -88,6 +88,31 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/attach` | Attach to a live session | Requires `session_id`, optional `after_seq`. Replays the opening's retained events after `after_seq` as `event` notifications, then returns `{session_id, opening, replayed}` and streams live events. `session_id` names a session another connection opened: the opening is reused, and hints and snapshots keep their numbers. |
 | `session/detach` | End this connection's attachment | Requires `session_id`. The session keeps running; the connection stops receiving its events. Answers `not_attached` when the connection holds no attachment. Both are methods only a hub-serving binary has: a private-hub server answers them `method_not_found`. |
 
+## Observer stream
+
+With observation enabled for any [profile](/configuration/profiles-and-prompts#visibility-by-profile), `poo serve` opens a Unix socket in a private directory.
+Other processes running as the same user can read it.
+
+Look for `observe/*/wire.sock` under the [configuration directory](/configuration/settings-discovery), one socket per process.
+On shutdown, poo removes the socket. After a crash, skip paths that refuse connections.
+
+Connecting subscribes to the whole process. You receive one JSON-RPC notification per line, starting with all visible sessions:
+
+```json
+{"jsonrpc":"2.0","method":"observe/update","params":{"sessions":[{"session_id":"example","working_dir":"/work","model":"chat","admission":"open","pending_permissions":0}]}}
+```
+
+Replace the previous list on every update. It omits sessions that are hidden or closed.
+Each row includes `name` when set and `run_id` and `phase` while a run exists.
+
+`pending_permissions` gives the number of unanswered asks. You receive no messages, tool arguments or permission details.
+Rows come from [live state](#live-state), so a short run can finish between snapshots.
+
+Disconnect to unsubscribe. The socket accepts no requests, including `poo/initialize`. If you send data, the server closes the connection.
+
+In Go, pass the connected socket to `client.NewObserver(conn)` and call `Next()` for each replacement list.
+The [Go client](/extending/go-client) needs no attachment, history or view.
+
 ## Sessions that outlive the connection
 
 A binary can serve its sessions from a hub shared across connections.

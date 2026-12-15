@@ -22,6 +22,25 @@ Additional tools are attached automatically when applicable:
 - `jobs`, `cancel_job`, and `subscribe_feed` are added by the core for its built-in timer feed and for any feed or background-capable tool the session offers.
 - `finish` is added when `finish.schema_file` is configured.
 
+## Visibility by profile
+
+To share activity with a local dashboard, enable the [observer stream](/extending/wire-protocol#observer-stream) for a named profile in `settings.yaml`:
+
+```yaml
+profiles:
+  work:
+    base: code
+    observe: {enabled: true}
+  private:
+    base: work
+    observe: {enabled: false}
+```
+
+Here, `work` shares activity. `private` inherits the tools from `work` but stays hidden.
+
+Set `observe.enabled: true` at the top level to share all profiles unless they opt out.
+When you reopen a session, poo checks visibility for the profile on record.
+
 ## Disabling tools globally
 
 Use `tools.disabled` to strip tools from every profile a settings file runs under:

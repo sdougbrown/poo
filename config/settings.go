@@ -29,7 +29,8 @@ import (
 // says what the operator wants.
 type Settings struct {
 	// Version is the settings format version. It is 1.
-	Version int `json:"version"`
+	Version int             `json:"version"`
+	Observe ObserveSettings `json:"observe,omitzero"`
 	// Endpoints are the endpoints the models are served by, by name.
 	Endpoints map[string]Endpoint `json:"endpoints,omitempty"`
 	// Models are the models the operator configured, by name.
@@ -347,10 +348,16 @@ type Decide struct {
 	TimeoutMS *int `json:"timeout_ms,omitempty"`
 }
 
+// ObserveSettings controls which sessions appear on the local observer socket.
+type ObserveSettings struct {
+	Enabled *bool `json:"enabled,omitempty"`
+}
+
 // ProfileSettings defines a named variant of a linked profile or another
 // defined profile.
 type ProfileSettings struct {
-	Base string `json:"base"`
+	Base    string          `json:"base"`
+	Observe ObserveSettings `json:"observe,omitzero"`
 	// MCPDefaults says whether the default mcp.json directory loads for a
 	// session under this profile. The profile's word wins over the
 	// settings' mcp.defaults; a key the profile does not name leaves the

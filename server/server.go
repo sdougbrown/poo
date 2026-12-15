@@ -379,6 +379,16 @@ func (f *Server) Profiles() []protocol.ProfileInfo {
 // runtime session/create falls back to.
 func (f *Server) DefaultProfile() string { return f.runtime.Profile.Name }
 
+// ObservationEnabled reports whether any available profile permits observation.
+func (f *Server) ObservationEnabled() bool {
+	for _, p := range f.runtime.Profiles {
+		if f.runtime.Observable(p.Name) {
+			return true
+		}
+	}
+	return false
+}
+
 // Capabilities returns what this binary can do.
 func (f *Server) Capabilities() protocol.Capabilities {
 	runtime, err := f.runtimeFor("", "")
@@ -600,11 +610,12 @@ func (f *Server) Create(ctx context.Context, params protocol.CreateParams, env w
 		}
 	}
 	info := &wire.Info{
-		Mode:   mode,
-		Name:   sess.Name(),
-		Tools:  toolInfos(runtime.Profile.Tools),
-		Skills: skillInfos(runtime.Skills),
-		Models: rolesOf(sess, runtime),
+		Observable: runtime.Observable(runtime.Profile.Name),
+		Mode:       mode,
+		Name:       sess.Name(),
+		Tools:      toolInfos(runtime.Profile.Tools),
+		Skills:     skillInfos(runtime.Skills),
+		Models:     rolesOf(sess, runtime),
 		// The records are the session's, and the store is what holds
 		// the session's lock.
 		Records: recorder.Records,
@@ -714,6 +725,7 @@ func (f *Server) Load(ctx context.Context, params protocol.LoadParams, env wire.
 		}
 	}
 	info := &wire.Info{
+		Observable:       runtime.Observable(runtime.Profile.Name),
 		Mode:             string(loaded.Metadata.Mode),
 		Name:             resumed.Session.Name(),
 		SessionDir:       session.StoreDir(store),

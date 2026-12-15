@@ -17,6 +17,15 @@ func (r *Runtime) HasProfile(name string) bool {
 	return err == nil
 }
 
+// Observable resolves visibility for the profile that opened the session.
+func (r *Runtime) Observable(name string) bool {
+	enabled := r.resolvedProfiles[name].observe
+	if enabled == nil {
+		enabled = r.Settings.Observe.Enabled
+	}
+	return enabled != nil && *enabled
+}
+
 type profilePromptStep struct {
 	// profileName is the custom profile that declared this step, so a
 	// read failure names the field that asked for the file.
@@ -29,6 +38,7 @@ type profilePromptStep struct {
 }
 
 type resolvedProfile struct {
+	observe          *bool
 	FeedsDefaults    *bool
 	RegistryDefaults *bool
 	ModelFamily      *bool
@@ -189,6 +199,7 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 		}
 
 		merged := resolvedProfile{
+			observe:              parent.observe,
 			FeedsDefaults:        parent.FeedsDefaults,
 			RegistryDefaults:     parent.RegistryDefaults,
 			ModelFamily:          parent.ModelFamily,
@@ -204,6 +215,9 @@ func (r *Runtime) resolveProfileDefinitions(opts BuildOptions) ([]profile.Profil
 			permissionRulesField: parent.permissionRulesField,
 			registryCommands:     cloneCommands(parent.registryCommands),
 			feedsCommands:        cloneCommands(parent.feedsCommands),
+		}
+		if definition.Observe.Enabled != nil {
+			merged.observe = definition.Observe.Enabled
 		}
 		if definition.FeedsDefaults != nil {
 			merged.FeedsDefaults = definition.FeedsDefaults

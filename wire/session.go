@@ -37,7 +37,8 @@ type session struct {
 	// sess is the core session.
 	sess *core.Session
 	// info is what the factory said about the session.
-	info *Info
+	info          *Info
+	stopObserving func()
 	// opening numbers this registration of the session on the wire. A
 	// reload of the same session id is an opening of its own, so a hint
 	// and a close name the registration they belong to.
@@ -340,6 +341,9 @@ func (entry *session) markClosing(owner *server) []*server {
 func (s *session) markClosed() {
 	s.mu.Lock()
 	s.closed = true
+	if s.stopObserving != nil {
+		s.stopObserving()
+	}
 	s.mu.Unlock()
 	s.signal()
 }

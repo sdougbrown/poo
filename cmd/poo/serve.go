@@ -91,7 +91,18 @@ func handleServe(inv clicontract.Invocation, stdout, stderr io.Writer) exit {
 	if warning := srv.Warning(); warning != "" {
 		fmt.Fprintf(stderr, "poo serve: warning: %s\n", warning)
 	}
+	var fleet *wire.Fleet
+	if srv.ObservationEnabled() {
+		fleet = wire.NewFleet()
+		closeObserve, err := listenObserve(fleet)
+		if err != nil {
+			fmt.Fprintf(stderr, "poo serve: observe: %v\n", err)
+			return exit{operationalExitCode}
+		}
+		defer closeObserve()
+	}
 	err = wire.Serve(wire.Options{
+		Observe:   fleet,
 		In:        os.Stdin,
 		Out:       stdout,
 		Factory:   srv,

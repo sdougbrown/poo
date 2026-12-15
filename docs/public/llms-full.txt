@@ -1604,6 +1604,25 @@ Additional tools are attached automatically when applicable:
 - `jobs`, `cancel_job`, and `subscribe_feed` are added by the core for its built-in timer feed and for any feed or background-capable tool the session offers.
 - `finish` is added when `finish.schema_file` is configured.
 
+## Visibility by profile
+
+To share activity with a local dashboard, enable the [observer stream](/extending/wire-protocol#observer-stream) for a named profile in `settings.yaml`:
+
+```yaml
+profiles:
+  work:
+    base: code
+    observe: {enabled: true}
+  private:
+    base: work
+    observe: {enabled: false}
+```
+
+Here, `work` shares activity. `private` inherits the tools from `work` but stays hidden.
+
+Set `observe.enabled: true` at the top level to share all profiles unless they opt out.
+When you reopen a session, poo checks visibility for the profile on record.
+
 ## Disabling tools globally
 
 Use `tools.disabled` to strip tools from every profile a settings file runs under:
@@ -5670,6 +5689,31 @@ Every method decodes its `params` object strictly via `protocol.DecodeParams`:
 | `session/attach` | Attach to a live session | Requires `session_id`, optional `after_seq`. Replays the opening's retained events after `after_seq` as `event` notifications, then returns `{session_id, opening, replayed}` and streams live events. `session_id` names a session another connection opened: the opening is reused, and hints and snapshots keep their numbers. |
 | `session/detach` | End this connection's attachment | Requires `session_id`. The session keeps running; the connection stops receiving its events. Answers `not_attached` when the connection holds no attachment. Both are methods only a hub-serving binary has: a private-hub server answers them `method_not_found`. |
 
+## Observer stream
+
+With observation enabled for any [profile](/configuration/profiles-and-prompts#visibility-by-profile), `poo serve` opens a Unix socket in a private directory.
+Other processes running as the same user can read it.
+
+Look for `observe/*/wire.sock` under the [configuration directory](/configuration/settings-discovery), one socket per process.
+On shutdown, poo removes the socket. After a crash, skip paths that refuse connections.
+
+Connecting subscribes to the whole process. You receive one JSON-RPC notification per line, starting with all visible sessions:
+
+```json
+{"jsonrpc":"2.0","method":"observe/update","params":{"sessions":[{"session_id":"example","working_dir":"/work","model":"chat","admission":"open","pending_permissions":0}]}}
+```
+
+Replace the previous list on every update. It omits sessions that are hidden or closed.
+Each row includes `name` when set and `run_id` and `phase` while a run exists.
+
+`pending_permissions` gives the number of unanswered asks. You receive no messages, tool arguments or permission details.
+Rows come from [live state](#live-state), so a short run can finish between snapshots.
+
+Disconnect to unsubscribe. The socket accepts no requests, including `poo/initialize`. If you send data, the server closes the connection.
+
+In Go, pass the connected socket to `client.NewObserver(conn)` and call `Next()` for each replacement list.
+The [Go client](/extending/go-client) needs no attachment, history or view.
+
 ## Sessions that outlive the connection
 
 A binary can serve its sessions from a hub shared across connections.
@@ -6584,6 +6628,12 @@ Every key in a poo settings file is optional except `version`. Unknown keys are 
 | `ui` | `string` | Binary's default front door (`repl`) | Interface launched by a bare `poo` invocation. Must be linked into the binary. |
 | `ui_copy` | `string` | `source` | What a drag in the fullscreen interface copies. `source` rejoins the rows the width wrapped, so a paragraph copies as one line and a split url copies whole; `screen` copies the rows exactly as they read. Must be `source` or `screen`; the REPL ignores it. |
 
+### `observe`
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `observe.enabled` | `bool` | `false` | Include sessions in the [observer stream](/extending/wire-protocol#observer-stream) by default. |
+
 ## Profiles
 
 See [Profiles & Prompts](/configuration/profiles-and-prompts) for profile inheritance and layering details.
@@ -6612,6 +6662,7 @@ Map of `<name>` to profile definition object. Each entry defines a named variant
 | Key | Type | Default / Behavior | Description |
 |---|---|---|---|
 | `profiles.<name>.base` | `string` | Required | Name of the linked or defined profile this profile inherits from. |
+| `profiles.<name>.observe.enabled` | `bool` | Inherited | Override the base profile's visibility, falling back to `observe.enabled`. |
 | `profiles.<name>.skills_defaults` | `bool` | Inherits `skills.default` | Overrides whether the settings' own skills catalog (`skills.default` and `skills.user_path`) loads for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. The settings' global `skills.paths` load whatever the word says. |
 | `profiles.<name>.user_prompt` | `bool` | Inherits `session.user_prompt` | Overrides whether the operator's instructions (`session.user_prompt_file` / `session.user_prompt`) fill the prompt's `user` section for sessions under this profile: `false` drops it, `true` restores it when a base profile suppressed it. An explicit `--user-prompt-file` on the invocation still wins over the profile's word. A `user` section set through `system_prompt.sections` is not affected. |
 | `profiles.<name>.mcp_defaults` | `bool` | Inherits `mcp.defaults` | Overrides whether poo's default `mcp` directory loads for sessions under this profile. |
