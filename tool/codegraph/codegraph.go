@@ -213,15 +213,23 @@ func prepare(a args, env core.PrepareEnv) (prepared, error) {
 // root the walk sees the target's spelling, and the globs must match the
 // spelling the call used too.
 func (p prepared) reached(path string) string {
-	if p.spelling == "" || p.spelling == p.abs {
+	if p.spelling == "" {
+		return path
+	}
+	// A single-file call reaches only its own file: the spelling is that
+	// file's, and a sibling row keeps its own path.
+	if p.file != "" {
+		if path == p.file {
+			return p.spelling
+		}
+		return path
+	}
+	if p.spelling == p.abs {
 		return path
 	}
 	rel, err := filepath.Rel(p.abs, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return path
-	}
-	if p.file != "" {
-		return p.spelling
 	}
 	return filepath.Join(p.spelling, rel)
 }

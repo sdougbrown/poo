@@ -123,7 +123,9 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 			}
 			return nil
 		}
-		resolved, reachable, guarded, gerr := readGates(env, env.ProtectedPaths, path)
+		// A file the gates cannot judge is not read. The gates match
+		// the spelling the call reached as well as the resolved path.
+		resolved, reachable, guarded, gerr := readGates(env, env.ProtectedPaths, p.reached(path))
 		if gerr != nil || !reachable {
 			return nil
 		}
