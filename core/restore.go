@@ -285,15 +285,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		if !model.HasOp(OpChat) {
 			return nil, Restored{}, &IncompatibleError{Code: CodeSessionIncompatible, Message: fmt.Sprintf("poo: the model %q does not serve chat", target)}
 		}
-		if model.ContextLimit <= 0 {
-			model.ContextLimit = window
-			// The window is inherited because the model declares none,
-			// and a live switch says so: the operator reads the same
-			// warning the switch path writes.
-			switchWarnings = append(switchWarnings, fmt.Sprintf(
-				"the model %q declares no context limit, so the session keeps the %d-token window",
-				target, window))
-		}
+		model.ContextLimit, switchWarnings = switchWindow(target, model.ContextLimit, window)
 		if opts.RestoreTransport != nil {
 			transport, err := opts.RestoreTransport(model)
 			if err != nil {
