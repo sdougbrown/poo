@@ -269,13 +269,16 @@ func (t *Tool) Prepare(raw json.RawMessage, env core.PrepareEnv) (core.Prepared,
 			}
 		}
 	}
-	abs := protect.Resolve(fileio.Resolve(a.Path, env.WorkingDir))
+	given := fileio.Resolve(a.Path, env.WorkingDir)
+	abs := protect.Resolve(given)
 	if env.RestrictEdit && env.WorkingDir != "" && !protect.Within(protect.Resolve(env.WorkingDir), abs) {
 		return nil, core.InvalidArgsf("edit: path is outside the working directory: %s", a.Path)
 	}
 	// A protected path is refused before the file is touched, so the
-	// model never changes what it holds.
-	protected, err := protect.Guarded(env.ProtectedPaths, abs)
+	// model never changes what it holds. The globs match the path as it
+	// was given and its resolved target, so a link named by a glob is
+	// refused whatever its target is called.
+	protected, err := protect.Guarded(env.ProtectedPaths, given)
 	if err != nil {
 		return nil, core.InvalidArgsf("edit: %v", err)
 	}

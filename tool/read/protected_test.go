@@ -88,3 +88,23 @@ func TestThePromptSectionIsThere(t *testing.T) {
 		t.Errorf("the section is %q, want it to talk about the ranges", section)
 	}
 }
+
+// TestALinkNamedByAProtectedGlobIsRefused covers a glob that names the
+// link's own spelling: the link is protected whatever its target is
+// called.
+func TestALinkNamedByAProtectedGlobIsRefused(t *testing.T) {
+	dir := t.TempDir()
+	target := writeFile(t, dir, "real.txt", "the secret\n")
+	link := filepath.Join(dir, "link.txt")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	raw, err := json.Marshal(map[string]any{"path": "link.txt"})
+	if err != nil {
+		t.Fatalf("marshalling args: %v", err)
+	}
+	_, err = read.New().Prepare(raw, core.PrepareEnv{WorkingDir: dir, ProtectedPaths: []string{link}})
+	if err == nil || !strings.Contains(err.Error(), "protected by configuration") {
+		t.Fatalf("a link named by a protected glob was not refused: %v", err)
+	}
+}
