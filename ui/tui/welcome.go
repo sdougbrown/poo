@@ -44,14 +44,16 @@ type welcome struct {
 // arithmetic.
 func welcomeOf(sess *session) welcome {
 	name, version := sanitize.Line(sess.init.Build.Name), sanitize.Line(sess.init.Build.Version)
+	// A release's version arrives with its own v, as v0.27.5; a bare one
+	// is given the same v, so the row reads one way whatever the source.
+	if version != "" && !strings.HasPrefix(version, "v") {
+		version = "v" + version
+	}
 	switch {
 	case name == "poo" || name == "":
-		name = ""
-		if version != "" {
-			name = "v" + version
-		}
+		name = version
 	case version != "":
-		name += " v" + version
+		name += " " + version
 	}
 	return welcome{build: name, profile: sanitize.Line(sess.openedProfile)}
 }
