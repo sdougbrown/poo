@@ -155,9 +155,11 @@ Searches files in a directory tree using Go's RE2 regular expression engine — 
 
 Answer one symbol's questions across files: where it is declared, where it is referenced, and which functions call it — or list what one file declares. The tool parses on every call and holds no index, so an answer is as fresh as the tree, and a configured language server resolves the rows for the files it claims.
 
-- `verb` (string, required): `defs` lists declarations, `refs` lists uses, and `callers` lists uses in call position inside a function or method. With an embed role, `semantic` reranks keyword-prefiltered chunks by embedding similarity and returns scored chunk locations.
+- `verb` (string, required): `defs` lists declarations, `refs` lists uses, and `callers` lists uses in call position inside a function or method. With an embed role, `semantic` reranks keyword-prefiltered declarations and Markdown sections by embedding similarity.
 - `symbol` (string): The identifier to look up, or a natural-language query for `semantic`. Omit it only with `defs` and an explicit `path`.
 - `path` (string, optional): Restrict the search to one file or directory. The default is the working directory.
+
+Semantic search scores up to 100 candidates and returns at most 20 rows. It embeds the start of each declaration or Markdown section, including contiguous comments and annotations above declarations. Each text has an estimated-token budget of the embed model's `context_limit` minus 64, or 1,500 when the model declares none. The estimate counts ASCII letters and digits as half a token, whitespace as a quarter, and each other symbol as one token. The prefilter ranks matches in that text and the declaration name, weights name matches more heavily, and excludes short words and common stopwords. Queries with no usable words need more specific terms. Recall is limited to that prefilter. Functions, methods, and containers are candidates; nested function and method lines belong to their own candidates. Other members fold into their container.
 
 A `defs` with a `path` and no `symbol` lists the declarations of the file or directory the path names. A file's listing resolves through the language server claiming its extension, falling back to the walk's own declaration list when none claims it; a file whose extension neither tier reads is refused, with [`read`](#read) or [`grep`](#grep) as the guidance. Rows carry the same provenance the other verbs' do. For example, `{"verb":"defs","path":"src/Checkout.tsx"}` lists the declarations of `src/Checkout.tsx`.
 
@@ -171,7 +173,7 @@ Rows match by name. Go answers are resolved with the parser; the other languages
 
 C++ member declarations without a body are listed as fields or methods. Method definitions, inline or out-of-class, are listed as functions, like Rust and Python function definitions.
 
-`semantic` only reranks candidates found by its keyword prefilter, so its recall is limited to those candidates. Before reading files or sending candidates to the embedder, it applies the same read-root and protected-path gates as the walk. Its header counts protected files skipped.
+`semantic` only reranks candidates found by its keyword prefilter, so its recall is limited to those candidates. Ties in prefilter rank favor non-test files; test files remain eligible. Function candidates include attached comments and decorators, and functions sharing a line can share that line's text. Before reading files or sending candidates to the embedder, it applies the same read-root and protected-path gates as the walk. Its header counts protected files skipped and files that failed or only partly parsed. If the embed model's declared context limit leaves no room for candidate text, `semantic` returns an error without embedding.
 
 When settings load an [`lsp.json` manifest](/capabilities/lsp-servers) whose server claims the file's extension, that server's resolved rows stand in for the candidates. The header reports `lsp-resolved`, each row names its server, and the walk skips the claimed extensions so one tier answers per verb. A server that fails to start or answer adds a note to the header, and the walk answers beside it.
 
