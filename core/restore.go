@@ -235,11 +235,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 					opts.SystemPrompt = recorded.Text
 				}
 				opts.Prompt = nil
-			} else {
-				if opts.SystemPrompt == recorded.Text {
-					opts.SystemPrompt = base
-				}
-				opts.Prompt = slices.Clone(sections)
+			} else if opts.SystemPrompt == recorded.Text {
+				opts.SystemPrompt = base
+				opts.Prompt = slices.Concat(sections, opts.Prompt)
 			}
 		}
 	}

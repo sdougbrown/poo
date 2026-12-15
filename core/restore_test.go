@@ -100,6 +100,31 @@ func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
 	}
 }
 
+func TestRestoreCatalogAdditionKeepsEditedPrompt(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	catalog := opts.Models
+	catalog["other"] = core.ModelInfo{Name: "other", ModelID: "other", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	opts.Models = nil
+	opts.Prompt = []func(*prompt.Builder){func(b *prompt.Builder) { b.Set("original", "existing section") }}
+	records := []core.Record{header("test"),
+		&core.SystemPromptRecord{Text: "existing section"},
+		&core.ModelsChangedRecord{From: "fast", To: "other"},
+	}
+	edit := func(o *core.Options) {
+		o.SystemPrompt += " with edit"
+		o.Prompt = append(o.Prompt, func(b *prompt.Builder) { b.Set("extra", "caller section") })
+	}
+	s, _, err := core.Restore(opts, records, edit, func(o *core.Options) { o.Models = catalog })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got := s.PromptState().Text
+	if s.ChatModel().Name != "other" || strings.Count(got, "existing section") != 1 || !strings.Contains(got, "with edit") || !strings.Contains(got, "caller section") {
+		t.Fatalf("resumed model %q with prompt %q", s.ChatModel().Name, got)
+	}
+}
+
 func TestRestoreCatalogRemovalKeepsPromptOverride(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	records := []core.Record{header("test"),
