@@ -29,10 +29,11 @@ type OpenAI struct {
 	endpoint string
 	// version is the segment the request spells after the root — the
 	// base's own word when it carried one, /v1 otherwise.
-	version string
-	model   string
-	apiKey  string
-	http    *http.Client
+	version  string
+	model    string
+	prefixes core.EmbeddingPrefixes
+	apiKey   string
+	http     *http.Client
 }
 
 // New returns a client for one model's endpoint.
@@ -45,9 +46,30 @@ func New(model core.ModelInfo, apiKey string) *OpenAI {
 		endpoint: root,
 		version:  version,
 		model:    model.ModelID,
+		prefixes: model.EmbeddingPrefixes,
 		apiKey:   apiKey,
 		http:     &http.Client{Timeout: 60 * time.Second},
 	}
+}
+
+// EmbedSearch embeds a query and its documents in one batch.
+func EmbedSearch(ctx context.Context, client Client, query string, documents []string) ([][]float32, error) {
+	if search, ok := client.(interface {
+		EmbedSearch(context.Context, string, []string) ([][]float32, error)
+	}); ok {
+		return search.EmbedSearch(ctx, query, documents)
+	}
+	return client.Embed(ctx, append([]string{query}, documents...))
+}
+
+// EmbedSearch embeds a query and its documents using the model's task prefixes.
+func (c *OpenAI) EmbedSearch(ctx context.Context, query string, documents []string) ([][]float32, error) {
+	texts := make([]string, 1, len(documents)+1)
+	texts[0] = c.prefixes.Query + query
+	for _, document := range documents {
+		texts = append(texts, c.prefixes.Document+document)
+	}
+	return c.Embed(ctx, texts)
 }
 
 // Embed calls the endpoint once per batch of inputs.

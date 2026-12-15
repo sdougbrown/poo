@@ -48,7 +48,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	for _, c := range cands {
 		texts = append(texts, c.text)
 	}
-	vectors, err := client.Embed(ctx, texts)
+	vectors, err := embed.EmbedSearch(ctx, client, texts[0], texts[1:])
 	if err != nil {
 		return failure(fmt.Errorf("semantic embed failed: %w", err))
 	}

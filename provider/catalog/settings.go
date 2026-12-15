@@ -85,6 +85,8 @@ type ModelSettings struct {
 	InputLimit int
 	// MaxOutput is the model's output limit.
 	MaxOutput int
+	// EmbeddingPrefixes are the task prefixes used for search embeddings.
+	EmbeddingPrefixes core.EmbeddingPrefixes
 	// Reasoning is how the model's reasoning is controlled.
 	Reasoning *core.ReasoningControl
 	// ReasoningLevels are the reasoning levels the model accepts, lowest
@@ -114,23 +116,24 @@ type ModelSettings struct {
 // A field the model leaves empty is left out, so the earlier layers keep it.
 func (m ModelSettings) layer(name, endpointURL string) core.ModelInfo {
 	info := core.ModelInfo{
-		Name:            name,
-		Endpoint:        endpointURL,
-		ModelID:         m.ModelID,
-		API:             m.API,
-		Ops:             m.Ops,
-		Inputs:          m.Inputs,
-		ContextLimit:    m.ContextLimit,
-		InputLimit:      m.InputLimit,
-		MaxOutput:       m.MaxOutput,
-		PrefixCache:     m.PrefixCache,
-		Temperature:     m.Temperature,
-		PromptCache:     m.PromptCache,
-		PromptVariant:   m.PromptVariant,
-		Quirks:          m.Quirks,
-		Sampling:        m.Sampling,
-		ReasoningLevels: m.ReasoningLevels,
-		Retry:           m.Retry,
+		Name:              name,
+		Endpoint:          endpointURL,
+		ModelID:           m.ModelID,
+		API:               m.API,
+		Ops:               m.Ops,
+		Inputs:            m.Inputs,
+		ContextLimit:      m.ContextLimit,
+		InputLimit:        m.InputLimit,
+		MaxOutput:         m.MaxOutput,
+		EmbeddingPrefixes: m.EmbeddingPrefixes,
+		PrefixCache:       m.PrefixCache,
+		Temperature:       m.Temperature,
+		PromptCache:       m.PromptCache,
+		PromptVariant:     m.PromptVariant,
+		Quirks:            m.Quirks,
+		Sampling:          m.Sampling,
+		ReasoningLevels:   m.ReasoningLevels,
+		Retry:             m.Retry,
 	}
 	if m.ToolsMode != "" {
 		info.Tools.Mode = m.ToolsMode

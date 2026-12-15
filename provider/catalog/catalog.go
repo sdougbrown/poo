@@ -430,6 +430,12 @@ func (c *Catalog) Explain(name string) (core.ModelInfo, []Explanation, error) {
 		{Field: fieldPromptVariant, Value: info.PromptVariant, Layer: source[fieldPromptVariant]},
 		{Field: fieldQuirks, Value: joinStrings(info.Quirks), Layer: source[fieldQuirks]},
 	}
+	if info.EmbeddingPrefixes.Query != "" {
+		out = append(out, Explanation{Field: "embedding_prefixes.query", Value: info.EmbeddingPrefixes.Query, Layer: source["embedding_prefixes.query"]})
+	}
+	if info.EmbeddingPrefixes.Document != "" {
+		out = append(out, Explanation{Field: "embedding_prefixes.document", Value: info.EmbeddingPrefixes.Document, Layer: source["embedding_prefixes.document"]})
+	}
 	if info.Retry != nil {
 		if info.Retry.Attempts > 0 {
 			out = append(out, Explanation{Field: "retry.attempts", Value: itoa(info.Retry.Attempts), Layer: source["retry.attempts"]})
@@ -774,6 +780,14 @@ func applyLayer(dst *core.ModelInfo, source map[string]string, layer string, src
 	if src.Tools.Parallel {
 		dst.Tools.Parallel = true
 		source["tools.parallel"] = layer
+	}
+	if src.EmbeddingPrefixes.Query != "" {
+		dst.EmbeddingPrefixes.Query = src.EmbeddingPrefixes.Query
+		source["embedding_prefixes.query"] = layer
+	}
+	if src.EmbeddingPrefixes.Document != "" {
+		dst.EmbeddingPrefixes.Document = src.EmbeddingPrefixes.Document
+		source["embedding_prefixes.document"] = layer
 	}
 	if src.Reasoning.Mode != "" {
 		dst.Reasoning.Mode = src.Reasoning.Mode

@@ -47,6 +47,8 @@ type ModelInfo struct {
 	MaxOutput int `json:"max_output,omitempty"`
 	// Sampling holds the model's default sampling parameters.
 	Sampling Sampling `json:"sampling,omitempty"`
+	// EmbeddingPrefixes are the task prefixes used for search embeddings.
+	EmbeddingPrefixes EmbeddingPrefixes `json:"embedding_prefixes,omitzero"`
 	// PrefixCache reports whether the endpoint caches prompt prefixes.
 	// Nil means unknown.
 	PrefixCache *bool `json:"prefix_cache,omitempty"`
@@ -133,6 +135,12 @@ func ModalityNames() []Modality {
 // ModalityKnown reports whether a name is a modality poo reads.
 func ModalityKnown(name string) bool {
 	return slices.Contains(ModalityNames(), Modality(name))
+}
+
+// EmbeddingPrefixes are prepended to search queries and documents.
+type EmbeddingPrefixes struct {
+	Query    string `json:"query,omitempty"`
+	Document string `json:"document,omitempty"`
 }
 
 // Sampling holds sampling parameters. A nil field is not sent.

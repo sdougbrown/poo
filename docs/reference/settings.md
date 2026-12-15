@@ -117,6 +117,7 @@ Map of `<name>` to model configuration object. Omitted fields inherit from the c
 | `models.<name>.context_limit` | `int` | Model default | Total context window size in tokens (prompt plus output). |
 | `models.<name>.input_limit` | `int` | Model default | Maximum prompt tokens accepted when smaller than `context_limit`. |
 | `models.<name>.max_output` | `int` | Model default | Maximum tokens the model writes in one response. |
+| `models.<name>.embedding_prefixes` | `object` | No prefixes | Literal `query` and `document` strings prepended to search embeddings. Include any trailing space in the value. |
 | `models.<name>.reasoning` | `object` | Model default | How reasoning is controlled on the wire. Contains `mode` (`none`, `toggle`, `effort`, `budget`) and `param` (wire parameter path, e.g., `reasoning_effort` or `chat_template_kwargs.enable_thinking`). |
 | `models.<name>.reasoning_levels` | `string[]` | Model default | Accepted reasoning levels from lowest to highest (e.g., `[off, minimal, low, medium, high, xhigh, max]`). Sent verbatim as spelled. |
 | `models.<name>.quirks` | `string[]` | Empty | Named transport adaptations applied in order (e.g., `audio_url`). Unknown names warn and are skipped. |

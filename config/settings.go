@@ -241,6 +241,8 @@ type Model struct {
 	InputLimit int `json:"input_limit,omitempty"`
 	// MaxOutput is the most tokens the model writes in one response.
 	MaxOutput int `json:"max_output,omitempty"`
+	// EmbeddingPrefixes are the task prefixes used for search embeddings.
+	EmbeddingPrefixes core.EmbeddingPrefixes `json:"embedding_prefixes,omitzero"`
 	// Reasoning is how the model's reasoning is controlled.
 	Reasoning *core.ReasoningControl `json:"reasoning,omitempty"`
 	// ReasoningLevels are the reasoning levels the model accepts, lowest

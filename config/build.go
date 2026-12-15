@@ -2968,21 +2968,22 @@ func (s *Settings) CatalogSettings() catalog.Settings {
 
 	for name, model := range s.Models {
 		settings.Models[name] = catalog.ModelSettings{
-			Endpoint:        model.Endpoint,
-			ModelID:         model.ModelID,
-			API:             poo.API(model.API),
-			ToolsMode:       model.ToolsMode,
-			Ops:             ops(model.Ops),
-			Inputs:          modalities(model.Inputs),
-			ContextLimit:    model.ContextLimit,
-			InputLimit:      model.InputLimit,
-			MaxOutput:       model.MaxOutput,
-			Reasoning:       model.Reasoning,
-			ReasoningLevels: model.ReasoningLevels,
-			PromptVariant:   model.PromptVariant,
-			Quirks:          model.Quirks,
-			Retry:           model.Retry,
-			Sampling:        sampling(s.Sampling[name]),
+			Endpoint:          model.Endpoint,
+			ModelID:           model.ModelID,
+			API:               poo.API(model.API),
+			ToolsMode:         model.ToolsMode,
+			Ops:               ops(model.Ops),
+			Inputs:            modalities(model.Inputs),
+			ContextLimit:      model.ContextLimit,
+			InputLimit:        model.InputLimit,
+			MaxOutput:         model.MaxOutput,
+			EmbeddingPrefixes: model.EmbeddingPrefixes,
+			Reasoning:         model.Reasoning,
+			ReasoningLevels:   model.ReasoningLevels,
+			PromptVariant:     model.PromptVariant,
+			Quirks:            model.Quirks,
+			Retry:             model.Retry,
+			Sampling:          sampling(s.Sampling[name]),
 		}
 	}
 	for role, model := range s.Roles {

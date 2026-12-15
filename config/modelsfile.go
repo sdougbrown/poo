@@ -547,6 +547,8 @@ type modelsModel struct {
 	InputLimit int `json:"input_limit,omitempty"`
 	// MaxOutput is the most tokens the model writes in one response.
 	MaxOutput int `json:"max_output,omitempty"`
+	// EmbeddingPrefixes are the task prefixes used for search embeddings.
+	EmbeddingPrefixes core.EmbeddingPrefixes `json:"embedding_prefixes,omitzero"`
 	// Reasoning is how the model's reasoning is controlled.
 	Reasoning *core.ReasoningControl `json:"reasoning,omitempty"`
 	// ReasoningLevels are the reasoning levels the model accepts, lowest first.
@@ -646,21 +648,22 @@ func (f modelsFile) layer() (catalog.FileSettings, error) {
 				return catalog.FileSettings{}, err
 			}
 			out.Models[name+"/"+id] = catalog.ModelSettings{
-				Endpoint:        name,
-				ModelID:         modelID,
-				API:             core.API(endpoint.API),
-				ToolsMode:       model.ToolsMode,
-				Ops:             model.Ops,
-				Inputs:          inputs,
-				ContextLimit:    model.ContextLimit,
-				InputLimit:      model.InputLimit,
-				MaxOutput:       model.MaxOutput,
-				Reasoning:       model.Reasoning,
-				ReasoningLevels: model.ReasoningLevels,
-				PromptVariant:   model.PromptVariant,
-				Quirks:          model.Quirks,
-				Retry:           model.Retry,
-				Sampling:        model.Sampling,
+				Endpoint:          name,
+				ModelID:           modelID,
+				API:               core.API(endpoint.API),
+				ToolsMode:         model.ToolsMode,
+				Ops:               model.Ops,
+				Inputs:            inputs,
+				ContextLimit:      model.ContextLimit,
+				InputLimit:        model.InputLimit,
+				MaxOutput:         model.MaxOutput,
+				EmbeddingPrefixes: model.EmbeddingPrefixes,
+				Reasoning:         model.Reasoning,
+				ReasoningLevels:   model.ReasoningLevels,
+				PromptVariant:     model.PromptVariant,
+				Quirks:            model.Quirks,
+				Retry:             model.Retry,
+				Sampling:          model.Sampling,
 			}
 		}
 	}
