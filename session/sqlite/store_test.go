@@ -1093,39 +1093,83 @@ func TestASymlinkedSiblingIsRefused(t *testing.T) {
 	}
 }
 
-// TestADatabasePathWithADSNQueryKeepsItsFilesPrivate covers the DSN cut:
-// a path that carries a query names the database file plus its siblings,
-// and all three are private. A store that missed the cut would leave the
-// query in a file's name and let the driver create the database with its
-// own mode.
-func TestADatabasePathWithADSNQueryKeepsItsFilesPrivate(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "test.db")
-	store := newTestStoreAt(t, path+"?_journal_mode=WAL")
-	ctx := context.Background()
-	if _, err := store.Create(ctx, createdRecord("s1")); err != nil {
-		t.Fatalf("creating the session: %v", err)
+// TestADatabasePathIsOpenedLiterally covers the file URI. A directory
+// name carrying ?, #, % or a space names one literal database file, with
+// the WAL and synchronous pragmas in effect. A concatenated DSN would
+// split the path at the first ? or #, open a sibling of the intended
+// directory instead, and lose the pragmas.
+func TestADatabasePathIsOpenedLiterally(t *testing.T) {
+	for _, name := range []string{"state?one", "state#one", "state%one", "state%23one", "state one"} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, name)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatalf("creating the session directory: %v", err)
+			}
+			path := filepath.Join(dir, "sessions.db")
+			db, err := Open(path)
+			if err != nil {
+				t.Fatalf("opening the database: %v", err)
+			}
+			defer db.Close()
+
+			var journalMode string
+			if err := db.QueryRow(`PRAGMA journal_mode`).Scan(&journalMode); err != nil {
+				t.Fatalf("reading journal_mode: %v", err)
+			}
+			if journalMode != "wal" {
+				t.Errorf("journal_mode is %q, want wal", journalMode)
+			}
+			var synchronous int
+			if err := db.QueryRow(`PRAGMA synchronous`).Scan(&synchronous); err != nil {
+				t.Fatalf("reading synchronous: %v", err)
+			}
+			if synchronous != 2 {
+				t.Errorf("synchronous is %d, want 2 (FULL)", synchronous)
+			}
+
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("statting the literal database path: %v", err)
+			}
+			rootEntries, err := os.ReadDir(root)
+			if err != nil {
+				t.Fatalf("reading the parent directory: %v", err)
+			}
+			if len(rootEntries) != 1 || rootEntries[0].Name() != name {
+				t.Errorf("the parent directory holds %v, want only the session directory", rootEntries)
+			}
+			dirEntries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatalf("reading the session directory: %v", err)
+			}
+			for _, entry := range dirEntries {
+				switch entry.Name() {
+				case "sessions.db", "sessions.db-wal", "sessions.db-shm":
+				default:
+					t.Errorf("the session directory holds unexpected %q", entry.Name())
+				}
+			}
+		})
 	}
-	if err := store.Append(ctx, runStarted("r1")); err != nil {
-		t.Fatalf("appending: %v", err)
+}
+
+// TestADoubleSlashAbsolutePathOpensItsDatabase covers the URI authority
+// edge: a path that begins with // names the same local file, not a URI
+// authority, so it opens the literal database instead of failing the file
+// URI.
+func TestADoubleSlashAbsolutePathOpensItsDatabase(t *testing.T) {
+	root := t.TempDir()
+	path := "/" + filepath.Join(root, "state?one", "sessions.db")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatalf("creating the session directory: %v", err)
 	}
-	for _, p := range []string{path, path + "-wal", path + "-shm"} {
-		info, err := os.Stat(p)
-		if err != nil {
-			t.Fatalf("reading %s: %v", p, err)
-		}
-		if got := info.Mode().Perm(); got != 0o600 {
-			t.Errorf("%s has mode %04o, want 0600", filepath.Base(p), got)
-		}
-	}
-	entries, err := os.ReadDir(dir)
+	db, err := Open(path)
 	if err != nil {
-		t.Fatalf("reading the session directory: %v", err)
+		t.Fatalf("opening the database: %v", err)
 	}
-	for _, entry := range entries {
-		if strings.Contains(entry.Name(), "?") {
-			t.Errorf("the session directory holds %q, want no file named for the DSN query", entry.Name())
-		}
+	defer db.Close()
+	if _, err := os.Stat(filepath.Clean(path)); err != nil {
+		t.Fatalf("statting the literal database path: %v", err)
 	}
 }
 
