@@ -149,7 +149,9 @@ type Restored struct {
 	// Metadata is the session's metadata, as the records hold it.
 	Metadata SessionMetadata `json:"metadata"`
 	// Warnings are the differences the check found and allowed: a
-	// changed settings hash or a changed build.
+	// changed settings hash or a changed build, and a switched model
+	// whose window the session could not keep from the model's own
+	// declaration.
 	Warnings []string `json:"warnings,omitempty"`
 	// Runs are the runs the records hold, in order.
 	Runs []string `json:"runs,omitempty"`
@@ -254,6 +256,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		window = role.ContextLimit
 	}
 	var target string
+	var switchWarnings []string
 	for _, rec := range records {
 		if change, ok := rec.(*ModelsChangedRecord); ok && change.To != "" {
 			target = change.To
@@ -269,9 +272,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 				if role != nil && target == modelLabel(*role) && role.ModelID != model.ModelID {
 					continue
 				}
-				if opts.ReasoningEffort != "" && model.CheckReasoning(opts.ReasoningEffort) != nil {
-					opts.ReasoningEffort = "off"
-				}
+				opts.ReasoningEffort = resetReasoningLevel(opts.ReasoningEffort, model)
 			}
 		}
 	}
@@ -286,6 +287,12 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		}
 		if model.ContextLimit <= 0 {
 			model.ContextLimit = window
+			// The window is inherited because the model declares none,
+			// and a live switch says so: the operator reads the same
+			// warning the switch path writes.
+			switchWarnings = append(switchWarnings, fmt.Sprintf(
+				"the model %q declares no context limit, so the session keeps the %d-token window",
+				target, window))
 		}
 		if opts.RestoreTransport != nil {
 			transport, err := opts.RestoreTransport(model)
@@ -373,6 +380,7 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		return nil, Restored{}, err
 	}
 	restored.Warnings = warnings
+	restored.Warnings = append(restored.Warnings, switchWarnings...)
 	lastCompaction, err := s.rebuild(records, &restored)
 	if err != nil {
 		s.rollbackConstruction()
