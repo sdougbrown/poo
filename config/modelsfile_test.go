@@ -13,9 +13,9 @@ import (
 
 func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
 	file := writePIModels(t, `{"endpoints":{"home":{"endpoint":"http://localhost:1234","models":{"embed":{"ops":["embed"],"embedding_prefixes":{"query":"file query: ","document":"file document: "}}}}}}`)
-	for _, tc := range []struct{ name, extra, query, document string }{
-		{"models file", "", "file query: ", "file document: "},
-		{"settings override", `,"models":{"home/embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":{"query":"settings query: "}}}`, "settings query: ", "file document: "},
+	for _, tc := range []struct{ name, extra, query, document, queryLayer, documentLayer string }{
+		{"models file", "", "file query: ", "file document: ", catalog.LayerModelsFile, catalog.LayerModelsFile},
+		{"settings override", `,"models":{"home/embed":{"endpoint":"home","model_id":"embed","embedding_prefixes":{"query":"settings query: "}}}`, "settings query: ", "file document: ", catalog.LayerSettings, catalog.LayerModelsFile},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, err := Parse([]byte(`{"version":1,"models_file":"`+file+`"`+tc.extra+`}`), FormatJSON)
@@ -40,7 +40,7 @@ func TestEmbeddingPrefixesResolveFromModelsAndSettings(t *testing.T) {
 				got[e.Field] = e
 			}
 			query, document := got["embedding_prefixes.query"], got["embedding_prefixes.document"]
-			if query.Value != tc.query || document.Value != tc.document || query.Layer == "" || document.Layer == "" {
+			if query.Value != tc.query || document.Value != tc.document || query.Layer != tc.queryLayer || document.Layer != tc.documentLayer {
 				t.Errorf("explained prefixes = %+v, %+v", query, document)
 			}
 		})
