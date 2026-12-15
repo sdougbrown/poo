@@ -81,7 +81,6 @@ const cDeclarations = `
 `
 
 const cppDeclarations = cDeclarations + `
-(field_declaration declarator: (_) @declarator) @method
 (class_specifier name: (_) @name body: (_)) @class
 (namespace_definition name: (_) @name body: (_)) @namespace
 (alias_declaration name: (type_identifier) @name) @type
