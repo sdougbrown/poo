@@ -482,9 +482,11 @@ func TestTheExitHintNamesTheSessionAndResumeCommand(t *testing.T) {
 	if !strings.Contains(drawn, want) {
 		t.Errorf("the exit output does not hold %q:\n%s", want, drawn)
 	}
-	hintLine := strings.TrimSpace(drawn[strings.LastIndex(drawn, "session s9"):])
-	if strings.Contains(hintLine, "💩❯") || strings.Contains(hintLine, "> session s9") {
-		t.Errorf("the hint shares a line with the prompt: %q", hintLine)
+	// The hint is its own line: the line that holds it starts with it, so
+	// a prompt mark or an echo beside it would fail here.
+	at := strings.LastIndex(drawn, "session s9")
+	if line, _, ok := strings.Cut(drawn[at:], "\n"); ok && !strings.HasPrefix(line, "session s9") {
+		t.Errorf("the hint shares its line with %q", line)
 	}
 }
 
