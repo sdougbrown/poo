@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sdougbrown/poo/config"
 	"github.com/sdougbrown/poo/provider/catalog"
+	"github.com/sdougbrown/poo/session"
 )
 
 // The commands that read the settings and the store: the catalog the
@@ -297,6 +300,61 @@ func TestTheSessionsListNamesTheSessions(t *testing.T) {
 	})
 	if !strings.Contains(out, "ID") {
 		t.Errorf("the listing is %q, want it to have the columns", out)
+	}
+	if !strings.Contains(out, "WORKDIR") {
+		t.Errorf("the listing is %q, want a WORKDIR column", out)
+	}
+}
+
+// TestTheSessionsTableAlignsEachValueUnderItsHeader covers the table's
+// columns: each session's values land under their headings, and a path
+// carrying a tab or a line break cannot shift the columns or split the row.
+func TestTheSessionsTableAlignsEachValueUnderItsHeader(t *testing.T) {
+	at := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
+	summaries := []session.Listing{{
+		ID:           "s1",
+		Name:         "first look",
+		WorkingDir:   "/work/a\tb\nc",
+		CreatedAt:    at,
+		Profile:      "review",
+		Runs:         3,
+		LastReason:   "end_turn",
+		LastActivity: at,
+	}}
+	var out bytes.Buffer
+	writeListingTable(&out, summaries)
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("the table has %d lines, want a header and one session row:\n%s", len(lines), out.String())
+	}
+	header := strings.Fields(lines[0])
+	var row []string
+	for _, line := range strings.Split(lines[1], "  ") {
+		if fields := strings.Fields(line); len(fields) > 0 {
+			row = append(row, strings.Join(fields, " "))
+		}
+	}
+	if len(row) != len(header) {
+		t.Fatalf("the session row has %d cells, want %d:\n%s", len(row), len(header), out.String())
+	}
+	want := map[string]string{
+		"ID":      "s1",
+		"NAME":    "first look",
+		"WORKDIR": "/work/a bc",
+		"PROFILE": "review",
+		"RUNS":    "3",
+		"REASON":  "end_turn",
+		"SIZE":    "0",
+		"LOCKED":  "false",
+	}
+	for i, heading := range header {
+		expected, ok := want[heading]
+		if !ok {
+			continue
+		}
+		if row[i] != expected {
+			t.Errorf("%s is %q, want %q:\n%s", heading, row[i], expected, out.String())
+		}
 	}
 }
 

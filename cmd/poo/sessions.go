@@ -12,6 +12,7 @@ import (
 	clicontract "github.com/sdougbrown/cli-contract"
 
 	"github.com/sdougbrown/poo/config"
+	"github.com/sdougbrown/poo/internal/sanitize"
 	"github.com/sdougbrown/poo/session"
 )
 
@@ -62,21 +63,29 @@ func handleSessionsList(inv clicontract.Invocation, stdout, stderr io.Writer) ex
 		fmt.Fprintln(stdout, string(encoded))
 		return exit{}
 	}
+	writeListingTable(stdout, summaries)
+	return exit{}
+}
+
+// writeListingTable prints the sessions as a table. The text cells run
+// through the line filter, so a path or name carrying a tab or a control
+// character cannot shift the columns or split a row.
+func writeListingTable(stdout io.Writer, summaries []session.Listing) {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ID\tNAME\tCREATED\tPROFILE\tRUNS\tREASON\tSIZE\tLOCKED")
+	fmt.Fprintln(w, "ID\tNAME\tWORKDIR\tCREATED\tPROFILE\tRUNS\tREASON\tSIZE\tLOCKED")
 	for _, summary := range summaries {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\t%s\t%d\t%t\n",
-			summary.ID,
-			summary.Name,
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%d\t%t\n",
+			sanitize.Line(summary.ID),
+			sanitize.Line(summary.Name),
+			sanitize.Line(summary.WorkingDir),
 			summary.CreatedAt.Format(time.RFC3339),
-			summary.Profile,
+			sanitize.Line(summary.Profile),
 			summary.Runs,
-			summary.LastReason,
+			sanitize.Line(summary.LastReason),
 			summary.Size,
 			summary.Locked)
 	}
 	_ = w.Flush()
-	return exit{}
 }
 
 // handleSessionsPrune executes `poo sessions prune`.
