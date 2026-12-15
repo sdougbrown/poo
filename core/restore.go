@@ -261,6 +261,14 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 				if model.ContextLimit > 0 {
 					window = model.ContextLimit
 				}
+				// The effort downgrade reads the entry the record's
+				// target names only when it is the same model the
+				// records name: a name the settings repoint at another
+				// model supplies nothing, the way the non-switched
+				// role's guard below reads.
+				if role != nil && target == modelLabel(*role) && role.ModelID != model.ModelID {
+					continue
+				}
 				if opts.ReasoningEffort != "" && model.CheckReasoning(opts.ReasoningEffort) != nil {
 					opts.ReasoningEffort = "off"
 				}
@@ -289,7 +297,6 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 		restored.Metadata.Roles.Chat = &model
 		opts.Model = model
 		opts.PromptVariant = model.PromptVariant
-		opts.ToolsMode = string(model.Tools.Mode)
 	} else if role != nil {
 		model := *role
 		// A limit the recorded role leaves unknown comes from the current

@@ -117,6 +117,43 @@ func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
 	}
 }
 
+// TestRestoreSwitchKeepsTheRecordedToolsModeAfterASwitch covers the
+// tools mode the switched restore sends: a live switch leaves the tools
+// mode alone — setModelLocked replaces the transport, the model and the
+// prompt, and never touches the tools mode — so the restore of a session
+// that switched models keeps the mode the header recorded. A restore
+// that took the switched model's declared mode instead would send the
+// next request with a mode the live session never ran with.
+func TestRestoreSwitchKeepsTheRecordedToolsModeAfterASwitch(t *testing.T) {
+	created := header("test")
+	created.ToolsMode = core.ToolsText
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}, Tools: core.ToolCalling{Mode: core.ToolsNative}}
+	records := []core.Record{created, &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, _, err := core.Restore(opts, records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// The run.started record carries the mode the session sends: it is
+	// what a resumed run records, and what the request's tools handling
+	// follows. The sink is the one restoreOptions installed.
+	sink := opts.Sink.(*recordingSink)
+	runSession(t, s, "hello")
+	var started *core.RunStartedRecord
+	for _, rec := range sink.allRecords() {
+		if r, ok := rec.(*core.RunStartedRecord); ok {
+			started = r
+		}
+	}
+	if started == nil {
+		t.Fatal("the restored run wrote no run.started record")
+	}
+	if got := started.ToolsMode; got != core.ToolsText {
+		t.Errorf("the restored run's tools mode is %q, want the recorded %q", got, core.ToolsText)
+	}
+}
+
 func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "missing"}}
