@@ -413,6 +413,51 @@ func TestSemanticMatchesBeyondEmbeddingBound(t *testing.T) {
 	}
 }
 
+// limitedEmbedder is a fake embedder whose model declares a context limit.
+type limitedEmbedder struct {
+	fakeEmbedder
+	limit int
+}
+
+func (l *limitedEmbedder) ContextLimit() int { return l.limit }
+
+// TestSemanticSizesTextToTheModelsWindow covers the embedded text's
+// bound: a model that declares a context limit gets texts sized to it,
+// and one that declares none gets the default.
+func TestSemanticSizesTextToTheModelsWindow(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "large.go", "package app\nfunc Needle() {\n/* "+strings.Repeat("filler ", 2000)+" */\n}\n")
+	env := core.PrepareEnv{WorkingDir: dir}
+	declared := &limitedEmbedder{limit: 500}
+	undeclared := &fakeEmbedder{}
+	for _, tc := range []struct {
+		name   string
+		client embed.Client
+		texts  *[]string
+		want   int
+	}{
+		{"declared limit", declared, &declared.texts, 1000},
+		{"no limit", undeclared, &undeclared.texts, 3000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := codegraph.New().WithEmbedder(tc.client)
+			p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+				t.Fatalf("semantic search: %q, %v", r.Text, err)
+			}
+			if len(*tc.texts) != 2 {
+				t.Fatalf("the embedder received %d texts, want the query and one candidate", len(*tc.texts))
+			}
+			if got := len([]rune((*tc.texts)[1])); got != tc.want {
+				t.Errorf("the candidate is %d runes, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSemanticCommentsAndParseFailures(t *testing.T) {
 	dir := t.TempDir()
 	source(t, dir, "a.go", "package app\n// requests are throttled\nfunc RateLimit() {}\nfunc Broken(\n")

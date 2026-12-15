@@ -34,7 +34,13 @@ type OpenAI struct {
 	prefixes core.EmbeddingPrefixes
 	apiKey   string
 	http     *http.Client
+	// contextLimit is the model's declared window in tokens, or zero.
+	contextLimit int
 }
+
+// ContextLimit returns the model's declared window in tokens, or zero
+// when the model declares none.
+func (c *OpenAI) ContextLimit() int { return c.contextLimit }
 
 // New returns a client for one model's endpoint.
 func New(model core.ModelInfo, apiKey string) *OpenAI {
@@ -43,12 +49,13 @@ func New(model core.ModelInfo, apiKey string) *OpenAI {
 	// did not, so chat and embeddings spell the base the same way.
 	root, version := core.SplitEndpointBase(model.Endpoint)
 	return &OpenAI{
-		endpoint: root,
-		version:  version,
-		model:    model.ModelID,
-		prefixes: model.EmbeddingPrefixes,
-		apiKey:   apiKey,
-		http:     &http.Client{Timeout: 60 * time.Second},
+		endpoint:     root,
+		version:      version,
+		model:        model.ModelID,
+		prefixes:     model.EmbeddingPrefixes,
+		apiKey:       apiKey,
+		http:         &http.Client{Timeout: 60 * time.Second},
+		contextLimit: model.ContextLimit,
 	}
 }
 

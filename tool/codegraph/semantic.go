@@ -18,7 +18,25 @@ import (
 // carries, chosen by simple name and content matching before any embedding.
 const semanticMaxCandidates = 100
 const semanticMaxRows = 20
-const semanticMaxTextRunes = 8000
+
+// semanticDefaultTextRunes bounds one candidate's embedded text when the
+// embed model declares no context limit.
+const semanticDefaultTextRunes = 3000
+
+// semanticRunesPerToken is the low end of what source text measures per
+// token, so a text sized by it fits the model's window.
+const semanticRunesPerToken = 2
+
+// semanticTextRunes is the most runes of one candidate the embedder is
+// sent: sized to the model's context limit when the client reports one.
+func semanticTextRunes(client embed.Client) int {
+	if limited, ok := client.(interface{ ContextLimit() int }); ok {
+		if tokens := limited.ContextLimit(); tokens > 0 {
+			return tokens * semanticRunesPerToken
+		}
+	}
+	return semanticDefaultTextRunes
+}
 
 // semanticText is one candidate's scored text: a function, type, or
 // declaration chunk lifted from a source file.
@@ -45,7 +63,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if len(words) == 0 {
 		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · query has no usable words; rephrase with more specific terms]", Name, p.symbol)}, nil
 	}
-	cands, skipped, failed, err := collectCandidates(ctx, p, env, words)
+	cands, skipped, failed, err := collectCandidates(ctx, p, env, words, semanticTextRunes(client))
 	if err != nil {
 		return failure(err)
 	}
@@ -98,7 +116,7 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 
 // collectCandidates ranks gated declarations and Markdown sections before
 // limiting the texts sent to the embedder.
-func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool) ([]semanticText, int, int, error) {
+func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool, maxRunes int) ([]semanticText, int, int, error) {
 	var out []semanticText
 	skipped, failed := 0, 0
 	// A file the walk reaches twice, directly and through a link, is
@@ -129,10 +147,7 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 			return nil
 		}
 		seen[resolved] = true
-		ext := filepath.Ext(resolved)
-		if ext != ".C" {
-			ext = strings.ToLower(ext)
-		}
+		ext := sourceExt(resolved)
 		if ext != ".go" && ext != ".md" && outline.DeclarationQueries[ext] == "" {
 			return nil
 		}
@@ -169,8 +184,8 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 				first = semanticCommentStart(lines, first)
 			}
 			text := []rune(strings.Join(lines[first:decl.last], "\n"))
-			if len(text) > semanticMaxTextRunes {
-				text = text[:semanticMaxTextRunes]
+			if len(text) > maxRunes {
+				text = text[:maxRunes]
 			}
 			body, name := semanticWords(string(text)), semanticWords(decl.name)
 			rank := 0
@@ -209,6 +224,10 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 	})
 	if len(out) > semanticMaxCandidates {
 		out = out[:semanticMaxCandidates]
+	}
+	// A call cancelled during the last file sends nothing to the embedder.
+	if err == nil {
+		err = ctx.Err()
 	}
 	return out, skipped, failed, err
 }
