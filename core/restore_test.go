@@ -189,6 +189,22 @@ func TestRestoreSwitchKeepsTheRecordedEffortWhenTheNameIsRepointed(t *testing.T)
 	}
 }
 
+func TestRestoreSwitchReturnsTransportErrorWithoutSession(t *testing.T) {
+	opts := restoreOptions(t, scripted(nil), &recordingSink{})
+	opts.Models["new"] = core.ModelInfo{Name: "new", ModelID: "new", ContextLimit: 32768, Ops: []core.Op{core.OpChat}}
+	want := errors.New("missing credential")
+	opts.RestoreTransport = func(core.ModelInfo) (core.ChatTransport, error) { return nil, want }
+	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "new"}}
+	s, _, err := core.Restore(opts, records)
+	if s != nil {
+		s.Close()
+		t.Fatal("restore returned a session without a working transport")
+	}
+	if !errors.Is(err, want) {
+		t.Fatalf("restore error = %v, want %v", err, want)
+	}
+}
+
 func TestRestoreSwitchRejectsUnknownModel(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	records := []core.Record{header("test"), &core.ModelsChangedRecord{From: "fast", To: "missing"}}
