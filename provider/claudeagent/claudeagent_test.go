@@ -156,12 +156,14 @@ func readJSONLines[T any](t *testing.T, path string) []T {
 }
 
 type launchRecord struct {
-	PID                int      `json:"pid"`
-	Args               []string `json:"args"`
-	Version            string   `json:"version"`
-	Entrypoint         string   `json:"entrypoint"`
-	NoPrefix           string   `json:"no_prefix"`
-	DisableAutocompact string   `json:"disable_autocompact"`
+	PID                        int      `json:"pid"`
+	Args                       []string `json:"args"`
+	Version                    string   `json:"version"`
+	Entrypoint                 string   `json:"entrypoint"`
+	NoPrefix                   string   `json:"no_prefix"`
+	DisableAutocompact         string   `json:"disable_autocompact"`
+	EnableToolSearch           string   `json:"enable_tool_search"`
+	DisableNonessentialTraffic string   `json:"disable_nonessential_traffic"`
 }
 
 type messageRecord struct {
@@ -172,7 +174,7 @@ type messageRecord struct {
 }
 
 func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
-	tr, state := newTransport(t, "FAKE_CLAUDE_REPLY=all done", "FAKE_CLAUDE_THINKING=thinking")
+	tr, state := newTransport(t, "FAKE_CLAUDE_REPLY=all done", "FAKE_CLAUDE_THINKING=thinking", "ENABLE_TOOL_SEARCH=true", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0")
 	req := chatRequest("s1", "hello")
 	req.Messages = append([]core.Message{core.NewTextMessage(core.RoleSystem, "the system prompt")}, req.Messages...)
 	r, rendered, err := tr.Stream(context.Background(), req)
@@ -214,6 +216,9 @@ func TestATurnStreamsTheAnswerAndUsage(t *testing.T) {
 	}
 	if launches[0].Entrypoint != "poo" || launches[0].NoPrefix != "1" || launches[0].DisableAutocompact != "1" {
 		t.Errorf("launch env = %+v", launches[0])
+	}
+	if launches[0].EnableToolSearch != "false" || launches[0].DisableNonessentialTraffic != "1" {
+		t.Errorf("launch env = %+v, want tool search false and nonessential traffic disabled", launches[0])
 	}
 	args := strings.Join(launches[0].Args, " ")
 	for _, want := range []string{"--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--model opus"} {
