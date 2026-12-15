@@ -830,6 +830,17 @@ func TestClaudeAgentTransportPromptPrecedence(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = tr.(*claudeagent.Transport).Close() })
+			// The build's stored transport is the one sessions use, and it
+			// was built before resolvePrompt: it decides PooSections on the
+			// state the build has at that point.
+			stored, ok := runtime.Options.Transport.(*claudeagent.Transport)
+			if !ok {
+				t.Fatalf("built transport = %T, want *claudeagent.Transport", runtime.Options.Transport)
+			}
+			if stored != tr {
+				t.Cleanup(func() { _ = tr.(*claudeagent.Transport).Close() })
+				tr = stored
+			}
 			prompt := core.PromptBuilder(runtime.Options).Render()
 			r, _, err := tr.Stream(context.Background(), core.ChatRequest{ModelInfo: model, SessionID: "prompt", Messages: []core.Message{core.NewTextMessage(core.RoleSystem, prompt), core.NewTextMessage(core.RoleUser, "hello")}})
 			if err != nil {
