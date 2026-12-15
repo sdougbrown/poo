@@ -70,6 +70,31 @@ func TestRestoreSwitchDoesNotReusePreviousModelsPrompt(t *testing.T) {
 	}
 }
 
+func TestRestoreSwitchKeepsPromptWhenModelIsUnchanged(t *testing.T) {
+	for _, name := range []string{"switch back", "no catalog"} {
+		t.Run(name, func(t *testing.T) {
+			opts := restoreOptions(t, scripted(nil), &recordingSink{})
+			records := []core.Record{header("test"),
+				&core.SystemPromptRecord{Text: "recorded prompt"},
+				&core.ModelsChangedRecord{From: "fast", To: "other"},
+			}
+			if name == "switch back" {
+				records = append(records, &core.ModelsChangedRecord{From: "other", To: "fast"})
+			} else {
+				opts.Models = nil
+			}
+			s, _, err := core.Restore(opts, records)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if got := s.PromptState().Text; got != "recorded prompt" {
+				t.Fatalf("lost recorded prompt: %q", got)
+			}
+		})
+	}
+}
+
 func TestRestoreSwitchKeepsReasoningReset(t *testing.T) {
 	opts := restoreOptions(t, scripted(nil), &recordingSink{})
 	opening := header("test")

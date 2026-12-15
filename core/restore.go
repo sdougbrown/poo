@@ -174,8 +174,9 @@ type Restored struct {
 //
 // The history comes from the records: the messages, the hook-appended
 // messages, the steering, the compactions and each run's recorded
-// system prompt. No hook runs and no prompt is rendered again, so a
-// session that was recorded under another prompt keeps that prompt.
+// system prompt. No hook runs. Restore keeps the last recorded prompt
+// unless the session resumes with a different model. In that case,
+// it renders the sections for the selected model.
 //
 // The job results that were never delivered, and a feed's accepted
 // inputs, are queued again, so they follow the session's idle policy
@@ -202,13 +203,9 @@ func Restore(opts Options, records []Record, fns ...Option) (*Session, Restored,
 	}
 	restored := Restored{Metadata: created.Metadata()}
 
-	// The prompt is the recorded one. It is never rendered from the
-	// sections again, so a change in the prompt's sections cannot reach
-	// a session that was recorded under another one. The sections the
-	// options were built with are not applied to it either: the recorded
-	// text is the whole prompt, and an edit on top of it would add a
-	// section the record already carries.
-	text, hasRecordedPrompt := recordedPrompt(records)
+	// The recorded text already includes its sections. Applying the
+	// current sections on top would duplicate them.
+	text, hasRecordedPrompt := recordedPrompt(records, opts.Models != nil)
 	if hasRecordedPrompt {
 		opts.SystemPrompt = text
 		opts.Prompt = nil
@@ -423,16 +420,20 @@ func sessionHeader(records []Record) *SessionCreatedRecord {
 
 // recordedPrompt returns the last system prompt the records hold.
 //
-// A switch after the last run invalidates the prompt rendered for the
-// previous model. Let construction render one for the new model.
-func recordedPrompt(records []Record) (string, bool) {
+// Only switches since the last prompt matter. A round trip restores
+// the same model, so its recorded prompt still applies.
+func recordedPrompt(records []Record, applySwitches bool) (string, bool) {
+	var from, to string
 	for _, rec := range slices.Backward(records) {
 		switch r := rec.(type) {
 		case *SystemPromptRecord:
-			return r.Text, true
+			return r.Text, from == to
 		case *ModelsChangedRecord:
-			if r.To != "" && r.To != r.From {
-				return "", false
+			if applySwitches && r.To != "" {
+				from = r.From
+				if to == "" {
+					to = r.To
+				}
 			}
 		}
 	}
