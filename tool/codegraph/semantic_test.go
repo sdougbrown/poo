@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/sdougbrown/poo/core"
+	"github.com/sdougbrown/poo/core/prompt"
 	"github.com/sdougbrown/poo/tool/codegraph"
 )
 
@@ -32,6 +33,52 @@ func (f *fakeEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 		}
 	}
 	return out, nil
+}
+
+func TestCodegraphAdvertisesSemanticOnlyWithEmbedder(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		tool := codegraph.New()
+		if enabled {
+			tool.WithEmbedder(&fakeEmbedder{})
+		}
+		spec := tool.Spec()
+		var schema struct {
+			Properties map[string]struct {
+				Enum        []string `json:"enum"`
+				Description string   `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(spec.Schema, &schema); err != nil {
+			t.Fatal(err)
+		}
+		verb := schema.Properties["verb"]
+		hasSemantic := false
+		for _, v := range verb.Enum {
+			hasSemantic = hasSemantic || v == "semantic"
+		}
+		if hasSemantic != enabled {
+			t.Errorf("embedder=%v: semantic enum presence = %v", enabled, hasSemantic)
+		}
+		guidance := map[string]string{"description": spec.Description, "verb": verb.Description, "symbol": schema.Properties["symbol"].Description, "prompt": tool.PromptSection(prompt.Env{})}
+		for name, text := range guidance {
+			if strings.Contains(strings.ToLower(text), "semantic") != (enabled && name != "description") {
+				t.Errorf("embedder=%v: unexpected semantic guidance in %s: %s", enabled, name, text)
+			}
+		}
+		if enabled {
+			for name, terms := range map[string][]string{
+				"verb":   {"scores", "prefilter", "recall"},
+				"symbol": {"natural-language query"},
+				"prompt": {"natural-language query", "scored", "prefilter", "recall"},
+			} {
+				for _, term := range terms {
+					if !strings.Contains(guidance[name], term) {
+						t.Errorf("%s guidance lacks %q: %s", name, term, guidance[name])
+					}
+				}
+			}
+		}
+	}
 }
 
 func TestCodegraphSemanticReranksByEmbedding(t *testing.T) {
