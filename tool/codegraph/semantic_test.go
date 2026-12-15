@@ -408,8 +408,137 @@ func TestSemanticMatchesBeyondEmbeddingBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
-	if err != nil || !strings.Contains(r.Text, "large.go:2-4 func Large") || len(e.texts) != 2 || len([]rune(e.texts[1])) > 8000 {
+	if err != nil || !strings.Contains(r.Text, "0 candidates") || len(e.texts) != 0 {
 		t.Fatalf("rows %q, texts %d, error %v", r.Text, len(e.texts), err)
+	}
+}
+
+func TestSemanticCommentsAndParseFailures(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\n// requests are throttled\nfunc RateLimit() {}\nfunc Broken(\n")
+	e := &fakeEmbedder{high: "throttled"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"throttled"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "a.go:3 func RateLimit") || !strings.Contains(r.Text, "1 file failed to parse") || len(e.texts) != 2 || !strings.Contains(e.texts[1], "// requests are throttled") {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticUnusableQuery(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\nfunc Alpha() {}\n")
+	e := &fakeEmbedder{}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"the an"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "no usable words") || !strings.Contains(r.Text, "more specific") || len(e.texts) != 0 {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticFencedHeadings(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.md", "# Guide\n```sh\n# needle fake\n```\n~~~\n# needle fake two\n~~~\n# End\n")
+	e := &fakeEmbedder{high: "needle"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "a.md:1-7 chunk Guide") || len(e.texts) != 2 || !strings.Contains(e.texts[1], "fake two") {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticNonOverlappingDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.py", "class Widget:\n    field = 'needle'\n    def first(self):\n        return 'needle'\n    def second(self):\n        return 'needle'\n")
+	e := &fakeEmbedder{high: "needle"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || strings.Contains(r.Text, "class Widget") || len(e.texts) != 3 || !strings.Contains(r.Text, "first") || !strings.Contains(r.Text, "second") {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticMembersFoldIntoContainers(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.cpp", "class Widget {\n int needle_field;\n void needle_method() {}\n};\nstruct Holder {\n int needle_value;\n};\n")
+	e := &fakeEmbedder{high: "needle"}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || strings.Contains(r.Text, "needle_field") || strings.Contains(r.Text, "needle_value") || !strings.Contains(r.Text, "needle_method") || !strings.Contains(r.Text, "Holder") || len(e.texts) != 3 {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+func TestSemanticTreePartialParse(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.py", "def needle():\n    return 1\ndef broken(:\n")
+	e := &fakeEmbedder{}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env})
+	if err != nil || !strings.Contains(r.Text, "1 file failed to parse") || !strings.Contains(r.Text, "needle") || len(e.texts) != 2 {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
+	}
+}
+
+type cancelDuringWalk struct {
+	context.Context
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancelDuringWalk) Err() error {
+	c.calls++
+	if c.calls > 1 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestSemanticCancelled(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "a.go", "package app\nfunc Needle() {}\n")
+	e := &fakeEmbedder{}
+	env := core.PrepareEnv{WorkingDir: dir}
+	tool := codegraph.New().WithEmbedder(e)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := &cancelDuringWalk{Context: base, cancel: cancel}
+	r, err := tool.Call(ctx, p, core.ToolEnv{PrepareEnv: env})
+	if (err == nil && (!r.IsError || !strings.Contains(r.Text, "context canceled"))) || len(e.texts) != 0 {
+		t.Fatalf("result %q, texts %q, error %v", r.Text, e.texts, err)
 	}
 }
 

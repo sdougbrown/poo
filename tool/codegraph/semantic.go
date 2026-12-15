@@ -36,13 +36,25 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 	if client == nil {
 		return failure(fmt.Errorf("semantic needs an embed role in settings (roles: {embed: <model>}); this session names none"))
 	}
-	cands, skipped, err := collectCandidates(ctx, p, env, p.symbol)
+	words := semanticWords(p.symbol)
+	for word := range words {
+		if len([]rune(word)) < 3 || semanticStopwords[word] {
+			delete(words, word)
+		}
+	}
+	if len(words) == 0 {
+		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · query has no usable words; rephrase with more specific terms]", Name, p.symbol)}, nil
+	}
+	cands, skipped, failed, err := collectCandidates(ctx, p, env, words)
 	if err != nil {
 		return failure(err)
 	}
 	skipNote := ""
 	if skipped > 0 {
 		skipNote = fmt.Sprintf(" · %d protected file%s skipped", skipped, pluralS(skipped))
+	}
+	if failed > 0 {
+		skipNote += fmt.Sprintf(" · %d file%s failed to parse", failed, pluralS(failed))
 	}
 	if len(cands) == 0 {
 		return core.ToolResult{Text: fmt.Sprintf("[%s semantic %s · 0 candidates matched the prefilter%s]", Name, p.symbol, skipNote)}, nil
@@ -86,18 +98,9 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 
 // collectCandidates ranks gated declarations and Markdown sections before
 // limiting the texts sent to the embedder.
-func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanticText, int, error) {
-	words := semanticWords(query)
-	for word := range words {
-		if len([]rune(word)) < 3 || semanticStopwords[word] {
-			delete(words, word)
-		}
-	}
-	if len(words) == 0 {
-		return nil, 0, nil
-	}
+func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool) ([]semanticText, int, int, error) {
 	var out []semanticText
-	skipped := 0
+	skipped, failed := 0, 0
 	err := filepath.WalkDir(p.canonicalPath(), func(path string, d os.DirEntry, err error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -133,24 +136,36 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 		rel := displayPath(resolved, env.WorkingDir)
 		lines := strings.Split(string(data), "\n")
 		var declarations []row
+		var parseErr error
 		switch ext {
 		case ".md":
 			declarations = markdownSections(lines, rel)
 		case ".go":
-			declarations, _ = goSearch(resolved, "", "defs", env.WorkingDir)
+			declarations, parseErr = goSearch(resolved, "", "defs", env.WorkingDir)
 		default:
-			declarations, _ = treeDefs(context.Background(), resolved, ext, "", env.WorkingDir)
+			declarations, parseErr = treeDefs(ctx, resolved, ext, "", env.WorkingDir)
 		}
-		for _, decl := range dedup(declarations) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if parseErr != nil {
+			failed++
+		}
+		declarations = semanticNonOverlapping(dedup(declarations))
+		for _, decl := range declarations {
 			if decl.first < 1 || decl.last < decl.first || decl.last > len(lines) {
 				continue
 			}
 			decl.path = rel
-			text := []rune(strings.Join(lines[decl.first-1:decl.last], "\n"))
-			body, name := semanticWords(string(text)), semanticWords(decl.name)
+			first := decl.first - 1
+			if ext != ".md" {
+				first = semanticCommentStart(lines, first)
+			}
+			text := []rune(strings.Join(lines[first:decl.last], "\n"))
 			if len(text) > semanticMaxTextRunes {
 				text = text[:semanticMaxTextRunes]
 			}
+			body, name := semanticWords(string(text)), semanticWords(decl.name)
 			rank := 0
 			for word := range words {
 				if body[word] || name[word] {
@@ -188,7 +203,61 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 	if len(out) > semanticMaxCandidates {
 		out = out[:semanticMaxCandidates]
 	}
-	return out, skipped, err
+	return out, skipped, failed, err
+}
+
+func semanticNonOverlapping(rows []row) []row {
+	isFunction := func(r row) bool { return r.kind == "func" || r.kind == "function" || r.kind == "method" }
+	sort.SliceStable(rows, func(i, j int) bool {
+		if isFunction(rows[i]) != isFunction(rows[j]) {
+			return isFunction(rows[i])
+		}
+		return rows[i].last-rows[i].first > rows[j].last-rows[j].first
+	})
+	var selected []row
+	for _, candidate := range rows {
+		overlaps := false
+		if !isFunction(candidate) {
+			for _, container := range rows {
+				if !isFunction(container) && container.first <= candidate.first && container.last >= candidate.last && (container.first < candidate.first || container.last > candidate.last) {
+					overlaps = true
+					break
+				}
+			}
+		}
+		for _, other := range selected {
+			if candidate.first <= other.last && other.first <= candidate.last {
+				overlaps = true
+				break
+			}
+		}
+		if !overlaps {
+			selected = append(selected, candidate)
+		}
+	}
+	return selected
+}
+
+func semanticCommentStart(lines []string, first int) int {
+	for first > 0 {
+		line := strings.TrimSpace(lines[first-1])
+		if strings.HasPrefix(line, "//") || strings.HasPrefix(line, "#") {
+			first--
+			continue
+		}
+		if strings.HasSuffix(line, "*/") {
+			start := first - 1
+			for start > 0 && !strings.Contains(lines[start], "/*") {
+				start--
+			}
+			if strings.HasPrefix(strings.TrimSpace(lines[start]), "/*") {
+				first = start
+				continue
+			}
+		}
+		break
+	}
+	return first
 }
 
 var semanticStopwords = map[string]bool{"the": true, "and": true, "for": true, "with": true, "how": true, "what": true, "where": true, "does": true, "are": true, "from": true, "that": true, "this": true, "our": true}
@@ -224,6 +293,8 @@ func semanticWords(s string) map[string]bool {
 func markdownSections(lines []string, path string) []row {
 	var rows []row
 	start, name := -1, ""
+	var fence byte
+	fenceLen := 0
 	flush := func(end int) {
 		if start >= 0 && end > start {
 			rows = append(rows, row{path: path, first: start + 1, last: end, kind: "chunk", name: name})
@@ -231,7 +302,20 @@ func markdownSections(lines []string, path string) []row {
 	}
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "#") {
+		if len(trimmed) >= 3 && (trimmed[0] == '`' || trimmed[0] == '~') {
+			n := 0
+			for n < len(trimmed) && trimmed[n] == trimmed[0] {
+				n++
+			}
+			if n >= 3 {
+				if fence == 0 {
+					fence, fenceLen = trimmed[0], n
+				} else if fence == trimmed[0] && n >= fenceLen && strings.TrimSpace(trimmed[n:]) == "" {
+					fence = 0
+				}
+			}
+		}
+		if fence == 0 && strings.HasPrefix(trimmed, "#") {
 			heading := strings.TrimLeft(trimmed, "#")
 			if len(heading) < len(trimmed) && strings.HasPrefix(heading, " ") {
 				flush(i)
@@ -244,7 +328,7 @@ func markdownSections(lines []string, path string) []row {
 			start = i
 			name = ""
 		}
-		if name == "" && trimmed == "" {
+		if fence == 0 && name == "" && trimmed == "" {
 			flush(i)
 			start = -1
 		}
