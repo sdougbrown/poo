@@ -101,6 +101,9 @@ func semanticAnswers(ctx context.Context, client embed.Client, p prepared, env c
 func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, words map[string]bool) ([]semanticText, int, int, error) {
 	var out []semanticText
 	skipped, failed := 0, 0
+	// A file the walk reaches twice, directly and through a link, is
+	// read once.
+	seen := map[string]bool{}
 	err := filepath.WalkDir(p.canonicalPath(), func(path string, d os.DirEntry, err error) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -122,6 +125,10 @@ func collectCandidates(ctx context.Context, p prepared, env core.PrepareEnv, wor
 			skipped++
 			return nil
 		}
+		if seen[resolved] {
+			return nil
+		}
+		seen[resolved] = true
 		ext := filepath.Ext(resolved)
 		if ext != ".C" {
 			ext = strings.ToLower(ext)

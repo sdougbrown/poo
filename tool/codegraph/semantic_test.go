@@ -241,7 +241,7 @@ func TestCodegraphSemanticReadGates(t *testing.T) {
 // directly and through a link: its text is embedded once.
 func TestCodegraphSemanticReadsAFileOnce(t *testing.T) {
 	dir := t.TempDir()
-	source(t, dir, "real.go", "package app\n// needle onlyonce\n")
+	source(t, dir, "real.go", "package app\n// needle onlyonce\nfunc Once() {}\n")
 	if err := os.Symlink(filepath.Join(dir, "real.go"), filepath.Join(dir, "alias.go")); err != nil {
 		t.Fatal(err)
 	}
