@@ -187,6 +187,54 @@ func TestCodegraphSemanticReadGates(t *testing.T) {
 	}
 }
 
+// TestCodegraphSemanticEmbedsOnlyTheFileNamed covers a path that names
+// one file: no sibling's text reaches the embedder.
+func TestCodegraphSemanticEmbedsOnlyTheFileNamed(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "named.go", "package app\n// needle named\n")
+	source(t, dir, "sibling.go", "package app\n// needle sibling\n")
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle","path":"named.go"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "needle named") || strings.Contains(texts, "needle sibling") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+}
+
+// TestCodegraphSemanticJudgesALinkByItsTarget covers a link whose name
+// has a source extension and whose target does not: the target's text
+// stays out of the embedder.
+func TestCodegraphSemanticJudgesALinkByItsTarget(t *testing.T) {
+	dir := t.TempDir()
+	source(t, dir, "visible.go", "package app\n// needle visible\n")
+	source(t, dir, "data.bin", "needle binarydata\n")
+	if err := os.Symlink(filepath.Join(dir, "data.bin"), filepath.Join(dir, "alias.go")); err != nil {
+		t.Fatal(err)
+	}
+	env := core.PrepareEnv{WorkingDir: dir}
+	embedder := &fakeEmbedder{}
+	tool := codegraph.New().WithEmbedder(embedder)
+	p, err := tool.Prepare(jsonArgs(`{"verb":"semantic","symbol":"needle"}`), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, err := tool.Call(t.Context(), p, core.ToolEnv{PrepareEnv: env}); err != nil || r.IsError {
+		t.Fatalf("semantic search: %q, %v", r.Text, err)
+	}
+	texts := strings.Join(embedder.texts, "\n")
+	if !strings.Contains(texts, "needle visible") || strings.Contains(texts, "binarydata") {
+		t.Errorf("embedder received unexpected texts: %q", texts)
+	}
+}
+
 func TestCodegraphSemanticProtectedCountWithoutCandidates(t *testing.T) {
 	dir := t.TempDir()
 	source(t, dir, "secret.go", "package app\n// needle secret\n")

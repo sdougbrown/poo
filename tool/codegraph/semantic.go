@@ -86,7 +86,8 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 	}
 	var out []semanticText
 	skipped := 0
-	err := filepath.WalkDir(p.abs, func(path string, d os.DirEntry, err error) error {
+	// A call that named one file walks that file alone.
+	err := filepath.WalkDir(p.canonicalPath(), func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -96,21 +97,20 @@ func collectCandidates(p prepared, env core.PrepareEnv, query string) ([]semanti
 			}
 			return nil
 		}
-		ext := strings.ToLower(filepath.Ext(path))
-		switch ext {
-		case ".go", ".py", ".ts", ".tsx", ".js", ".rs", ".c", ".h", ".md":
-		default:
-			return nil
-		}
+		// A file the gates cannot judge is not read.
 		resolved, reachable, guarded, gerr := readGates(env, env.ProtectedPaths, path)
-		if gerr != nil {
-			return gerr
-		}
-		if !reachable {
+		if gerr != nil || !reachable {
 			return nil
 		}
 		if guarded {
 			skipped++
+			return nil
+		}
+		// The extension is the resolved target's: a link's name does not
+		// make its target a source file.
+		switch strings.ToLower(filepath.Ext(resolved)) {
+		case ".go", ".py", ".ts", ".tsx", ".js", ".rs", ".c", ".h", ".md":
+		default:
 			return nil
 		}
 		data, err := os.ReadFile(resolved)
