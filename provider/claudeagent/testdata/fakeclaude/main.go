@@ -171,9 +171,14 @@ func main() {
 	}
 
 	emitMessage := func(msgID, model string, blocks []contentBlock, stop string, usage map[string]any) {
+		assistantOnlyUsage := os.Getenv("FAKE_CLAUDE_USAGE_ON_ASSISTANT_ONLY") == "1"
+		startMessage := map[string]any{"id": msgID, "model": model}
+		if !assistantOnlyUsage {
+			startMessage["usage"] = usage
+		}
 		emit(map[string]any{"type": "stream_event", "event": map[string]any{
 			"type":    "message_start",
-			"message": map[string]any{"id": msgID, "model": model, "usage": usage},
+			"message": startMessage,
 		}})
 		for i, block := range blocks {
 			switch block.Type {
@@ -208,11 +213,14 @@ func main() {
 			}
 			emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "content_block_stop", "index": i}})
 		}
-		emit(map[string]any{"type": "stream_event", "event": map[string]any{
+		deltaEvent := map[string]any{
 			"type":  "message_delta",
 			"delta": map[string]any{"stop_reason": stop},
-			"usage": usage,
-		}})
+		}
+		if !assistantOnlyUsage {
+			deltaEvent["usage"] = usage
+		}
+		emit(map[string]any{"type": "stream_event", "event": deltaEvent})
 		emit(map[string]any{"type": "stream_event", "event": map[string]any{"type": "message_stop"}})
 		if os.Getenv("FAKE_CLAUDE_NO_ASSISTANT_FALLBACK") != "1" {
 			emit(map[string]any{"type": "assistant", "parent_tool_use_id": nil, "message": map[string]any{

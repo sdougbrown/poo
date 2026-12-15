@@ -202,8 +202,23 @@ func (s *Settings) checkCLIEndpoints() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Models)) {
 		model := s.Models[name]
+		endpoint := model.Endpoint
 		api := core.API(model.API)
-		if problem := cliEndpointProblem(model.Endpoint, api); problem != "" {
+		if fileModel, ok := s.modelsFileLayer.Models[name]; ok {
+			if endpoint == "" {
+				endpoint = fileModel.Endpoint
+			}
+			if api == "" {
+				api = fileModel.API
+			}
+		}
+		if api == "" {
+			api = s.modelsFileLayer.Endpoints[endpoint].API
+		}
+		if api == "" {
+			api = core.APIChatCompletions
+		}
+		if problem := cliEndpointProblem(endpoint, api); problem != "" {
 			field := "models." + name + ".api"
 			if api == core.APICLIAgent {
 				field = "models." + name + ".endpoint"

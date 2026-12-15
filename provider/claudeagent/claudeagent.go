@@ -1026,6 +1026,7 @@ func (s *stream) handleAssistant(env *wireEnvelope) {
 		}
 	}
 	if sawToolUse && !s.streamActive && (s.stopReason == "" || s.stopReason == "tool_use") {
+		s.emitUsage()
 		s.finishToolCalls()
 	}
 }

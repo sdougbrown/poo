@@ -56,38 +56,6 @@ func TestCloseClosesTheTransportSession(t *testing.T) {
 	}
 }
 
-func TestReapplyingTheCurrentModelKeepsTheTransport(t *testing.T) {
-	oldTransport := &sessionCloserTransport{Transport: pootest.NewTransport(pootest.Turn{Text: "hello"})}
-	freshTransport := &sessionCloserTransport{Transport: pootest.NewTransport(pootest.Turn{Text: "fresh"})}
-	model := chatModel("same", 100000)
-	s := newTestSession(t, core.Options{
-		Transport:    oldTransport,
-		Tools:        map[string]core.Tool{"echo": &echoTool{}},
-		ToolOrder:    []string{"echo"},
-		Sink:         &recordingSink{},
-		SessionID:    "s1",
-		Model:        model,
-		SystemPrompt: "the system prompt",
-		WorkingDir:   t.TempDir(),
-	})
-	if _, err := s.SetModel(model, freshTransport); err != nil {
-		t.Fatalf("reapplying the model: %v", err)
-	}
-	if got := oldTransport.closedIDs(); len(got) != 0 {
-		t.Errorf("old transport closed sessions %v, want none", got)
-	}
-	if got := freshTransport.closedIDs(); len(got) != 0 {
-		t.Errorf("fresh transport closed sessions %v, want none", got)
-	}
-	runSession(t, s, "hello")
-	if got := len(oldTransport.Requests()); got != 1 {
-		t.Errorf("old transport served %d requests, want 1", got)
-	}
-	if got := len(freshTransport.Requests()); got != 0 {
-		t.Errorf("fresh transport served %d requests, want 0", got)
-	}
-}
-
 func TestModelSwitchClosesTheReplacedTransportSession(t *testing.T) {
 	oldTransport := newSessionCloser()
 	nextTransport := newSessionCloser()

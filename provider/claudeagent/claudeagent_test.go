@@ -258,6 +258,37 @@ func TestStreamedThinkingDoesNotDependOnAssistantFallback(t *testing.T) {
 	}
 }
 
+func TestLateAssistantUsageIsReportedOnAToolTurn(t *testing.T) {
+	tr, _ := newTransport(t,
+		`FAKE_CLAUDE_TOOL={"id":"call_1","name":"echo","arguments":{"text":"hi"}}`,
+		"FAKE_CLAUDE_USAGE_ON_ASSISTANT_ONLY=1")
+	tools := []core.ToolSpec{{
+		Name:        "echo",
+		Description: "Echo text",
+		Schema:      json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
+	}}
+	req := chatRequest("s1", "call echo")
+	req.Tools = tools
+	r, _, err := tr.Stream(context.Background(), req)
+	if err != nil {
+		t.Fatalf("streaming: %v", err)
+	}
+	items, err := drain(t, r)
+	if err != nil {
+		t.Fatalf("draining: %v", err)
+	}
+	usage := usageOf(items)
+	if usage == nil {
+		t.Fatal("no usage item on the tool turn")
+	}
+	if count := usageCountOf(items); count != 1 {
+		t.Errorf("usage items = %d, want 1", count)
+	}
+	if usage.InputTokens != 192 || usage.OutputTokens != 10 {
+		t.Errorf("usage = %+v, want input 192 output 10", usage)
+	}
+}
+
 func TestPooExecutesTheToolAndReturnsItsResult(t *testing.T) {
 	tr, state := newTransport(t, `FAKE_CLAUDE_TOOL={"id":"call_1","name":"echo","arguments":{"text":"hi"}}`)
 	tools := []core.ToolSpec{{

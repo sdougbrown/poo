@@ -358,6 +358,84 @@ func TestModelsFileRejectsCLIDeclarationsOnAnotherEndpoint(t *testing.T) {
 	}
 }
 
+func TestSettingsOverlayInheritsModelsFileCLIAPI(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: /custom/claude\n" +
+		"    api: cli_agent\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\n" +
+		"models_file: " + modelsPath + "\n" +
+		"models:\n" +
+		"  opus:\n" +
+		"    endpoint: claude-agent\n" +
+		"    model_id: opus\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: opus\n"
+	settings, err := config.Parse([]byte(body), config.FormatYAML)
+	if err != nil {
+		t.Fatalf("decoding settings: %v", err)
+	}
+	runtime := build(t, settings, config.Overrides{})
+	model, err := runtime.ChatModel()
+	if err != nil {
+		t.Fatalf("resolving chat model: %v", err)
+	}
+	if model.API != core.APICLIAgent {
+		t.Errorf("model API = %q, want cli_agent", model.API)
+	}
+}
+
+func TestSettingsOverlayCannotMoveAFileCLIModelToHTTP(t *testing.T) {
+	dir := t.TempDir()
+	modelsPath := filepath.Join(dir, "models.yaml")
+	modelsFile := "endpoints:\n" +
+		"  claude-agent:\n" +
+		"    command: claude\n" +
+		"    api: cli_agent\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      opus:\n" +
+		"        model_id: opus\n" +
+		"        context_limit: 200000\n" +
+		"  other:\n" +
+		"    endpoint: http://localhost:4000/v1\n" +
+		"    skip_probe: true\n" +
+		"    models:\n" +
+		"      qwen:\n" +
+		"        model_id: qwen\n"
+	if err := os.WriteFile(modelsPath, []byte(modelsFile), 0o644); err != nil {
+		t.Fatalf("writing the models file: %v", err)
+	}
+	body := "version: 1\n" +
+		"models_file: " + modelsPath + "\n" +
+		"models:\n" +
+		"  claude-agent/opus:\n" +
+		"    endpoint: other\n" +
+		"    model_id: opus\n" +
+		"    context_limit: 200000\n" +
+		"roles:\n" +
+		"  chat: claude-agent/opus\n"
+	_, err := config.Parse([]byte(body), config.FormatYAML)
+	if err == nil {
+		t.Fatal("the settings loaded, want a refusal")
+	}
+	field, _ := config.FieldOf(err)
+	if field != "models.claude-agent/opus.endpoint" {
+		t.Errorf("error = %v (field %q), want models.claude-agent/opus.endpoint", err, field)
+	}
+}
+
 func TestSettingsOverlayPreservesModelsFileCommand(t *testing.T) {
 	dir := t.TempDir()
 	modelsPath := filepath.Join(dir, "models.yaml")

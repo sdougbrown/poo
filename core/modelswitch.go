@@ -150,11 +150,10 @@ func (s *Session) setModelLocked(info ModelInfo, transport ChatTransport) (model
 	info.ModelID = modelID
 	info.API = api
 	info.ContextLimit = limit
-	// The switch itself: a fresh transport for the same model leaves the
-	// live transport in place, so a no-op reconfigure keeps its process.
+	// The switch itself: the transport, the model's identity, the
+	// window and the output limit.
 	var replaced ChatTransport
-	if transport != nil && !sameTransport(transport, s.opts.Transport) &&
-		!(s.opts.Transport != nil && sameModel(s.opts.Model, info)) {
+	if transport != nil && !sameTransport(transport, s.opts.Transport) {
 		replaced = s.opts.Transport
 		s.opts.Transport = transport
 	}
@@ -185,14 +184,6 @@ func sameTransport(a, b ChatTransport) bool {
 		return false
 	}
 	return a == b
-}
-
-func sameModel(a, b ModelInfo) bool {
-	return a.Name == b.Name &&
-		a.Provider == b.Provider &&
-		a.Endpoint == b.Endpoint &&
-		a.ModelID == b.ModelID &&
-		a.API == b.API
 }
 
 // modelSwitchCommit carries the post-lock record and event payload for a
